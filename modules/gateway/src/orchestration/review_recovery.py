@@ -11,6 +11,7 @@ import time
 import traceback
 from datetime import UTC, datetime
 from types import SimpleNamespace
+from typing import Literal
 from uuid import NAMESPACE_URL, uuid5
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -34,6 +35,7 @@ RECOVERY_ACTOR = "system:stalled-story-review"
 
 class ReviewRecoveryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    mode: Literal["review", "settle_merged"] = "review"
     expected_attempt: int = Field(strict=True, ge=1)
     expected_plan_version: int = Field(strict=True, ge=1)
     expected_run_id: str = Field(min_length=1, max_length=255)
@@ -163,6 +165,14 @@ async def prepare_recovery(session, *, org_id, node_id, actor_id, actor_role, re
 
 
 async def request_review_recovery(session, *, org_id, node_id, actor_id, actor_role, request, accept=False, resolver=None, autonomous=False):
+    if request.mode == "settle_merged":
+        if autonomous:
+            raise CycleBlockedError("human_plan_approver_required")
+        from .protected_merge_recovery import request_recovery
+
+        return await request_recovery(
+            session, org_id=org_id, node_id=node_id, actor_id=actor_id, actor_role=actor_role, request=request, accept=accept
+        )
     if autonomous:
         if actor_id != RECOVERY_ACTOR or actor_role != "engine":
             raise CycleBlockedError("recovery_actor_invalid")

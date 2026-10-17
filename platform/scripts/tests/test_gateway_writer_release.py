@@ -1,0 +1,736 @@
+"""Image-only writer rollout under controlled Kubernetes observations (#8105)."""
+
+import copy
+import hashlib
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[3]
+SPEC = importlib.util.spec_from_file_location("writer_sync", ROOT / "modules/gateway/scripts/sync-gateway-writers.py")
+script = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(script)
+REGISTRY = "123456789012.dkr.ecr.us-east-1.amazonaws.com/adp-gateway"
+NEW, OLD = (REGISTRY + "@sha256:" + c * 64 for c in ("a", "b"))
+HASHES = {p: str(i + 1) * 64 for i, p in enumerate(script.SOURCE_FILES)}
+PRIMARY, CHAT, AUX = "bedrockgateway", "chat-sandbox-gateway", "operator-probe"
+
+
+def deployment(name, *, image=OLD, container=None, command=None):
+    container = container or name
+    app = {
+        "name": container,
+        "image": image,
+        "envFrom": [{"configMapRef": {"name": "bedrockgateway-config"}}],
+        "env": [{"name": "ADP_WORK_CLAIMS_ENABLED", "value": "true"}],
+        "volumeMounts": [{"name": "tls", "mountPath": "/var/run/tls", "readOnly": True}],
+        "ports": [{"containerPort": 8443}],
+        "readinessProbe": {"httpGet": {"path": "/health", "scheme": "HTTPS", "port": 8443}},
+    }
+    if command:
+        app["command"] = command
+    return {
+        "metadata": {"name": name, "namespace": "adp-gateway", "uid": name + "-uid", "resourceVersion": "10", "generation": 1},
+        "spec": {
+            "replicas": 1,
+            "selector": {"matchLabels": {"app": name}},
+            "template": {
+                "metadata": {"labels": {"app": name}, "annotations": {"unchanged": "yes"}},
+                "spec": {
+                    "serviceAccountName": "gateway-service",
+                    "securityContext": {"runAsNonRoot": True},
+                    "volumes": [{"name": "tls", "secret": {"secretName": "existing-tls"}}],
+                    "containers": [app],
+                },
+            },
+        },
+        "status": {"observedGeneration": 1, "updatedReplicas": 1, "readyReplicas": 1, "availableReplicas": 1},
+    }
+
+
+def children(dep):
+    meta = dep["metadata"]
+    rs = {
+        "metadata": {
+            "name": meta["name"] + "-rs",
+            "namespace": "adp-gateway",
+            "uid": meta["uid"] + "-rs",
+            "ownerReferences": [{"kind": "Deployment", "name": meta["name"], "uid": meta["uid"], "controller": True}],
+        }
+    }
+    pod = {
+        "metadata": {
+            "name": meta["name"] + "-pod",
+            "namespace": "adp-gateway",
+            "uid": meta["uid"] + "-pod",
+            "ownerReferences": [{"kind": "ReplicaSet", "name": rs["metadata"]["name"], "uid": rs["metadata"]["uid"], "controller": True}],
+        },
+        "spec": copy.deepcopy(dep["spec"]["template"]["spec"]),
+        "status": {
+            "phase": "Running",
+            "containerStatuses": [
+                {"name": c["name"], "ready": True, "imageID": "docker-pullable://" + c["image"], "containerID": "containerd://" + meta["uid"]}
+                for c in dep["spec"]["template"]["spec"]["containers"]
+            ],
+        },
+    }
+    return rs, pod
+
+
+class Cluster(script.Writers):
+    def __init__(self, deployments=None, *, enrolled=True):
+        self.data = {
+            "deployments": deployments
+            if deployments is not None
+            else [
+                deployment(PRIMARY, image=NEW),
+                deployment(CHAT, command=["python", "-m", "src.agentauth.chat_tls"]),
+                deployment(AUX, container=PRIMARY),
+                deployment(
+                    "dev-box-controller", container="controller", command=["python", "-m", "controller.worker", "--manifest", "/etc/release.json"]
+                ),
+            ],
+            "replicasets": [],
+            "pods": [],
+        }
+        for dep in self.data["deployments"]:
+            rs, pod = children(dep)
+            self.data["replicasets"].append(rs)
+            self.data["pods"].append(pod)
+        inventory = [{"deployment": AUX, "uid": AUX + "-uid", "container": PRIMARY, "entrypoint": "gateway"}] if enrolled else []
+        super().__init__(namespace="adp-gateway", image=NEW, inventory=script.bindings(json.dumps(inventory)), source_hashes=HASHES, timeout=0)
+        self.calls, self.patches = [], []
+        self.denied = None
+        self.before_patch = self.after_patch = self.after_exec = None
+        self.keep_old = False
+        self.hashes = copy.deepcopy(HASHES)
+
+    def get(self, name):
+        return next(d for d in self.data["deployments"] if d["metadata"]["name"] == name)
+
+    def kubectl(self, *args, timeout=60):
+        self.calls.append(args)
+        if args[:2] == ("auth", "can-i"):
+            return "no" if args[2:4] == self.denied else "yes"
+        if args[0] == "get":
+            if args[1].startswith("deployment/"):
+                return json.dumps(self.get(args[1].split("/", 1)[1]))
+            return json.dumps({"items": copy.deepcopy(self.data[args[1]])})
+        if args[0] == "exec":
+            assert args[-4:-1] == ("python", "-S", "-c")
+            if self.after_exec:
+                action, self.after_exec = self.after_exec, None
+                action(self)
+            return json.dumps({"authority_enabled": True, "claims_enabled": True, "source_hashes": self.hashes})
+        if args[0] == "patch":
+            name = args[1].split("/", 1)[1]
+            dep = self.get(name)
+            patch = json.loads(Path(args[args.index("--patch-file") + 1]).read_text())
+            assert Path(args[args.index("--patch-file") + 1]).stat().st_mode & 0o777 == 0o600
+            if self.before_patch:
+                self.before_patch(dep)
+            # Independent RFC6902 test evaluator: a competing update must fail
+            # before image replacement, not be silently retried on a new spec.
+            for op in patch:
+                parts = op["path"].strip("/").split("/")
+                value = dep
+                for part in parts:
+                    value = value[int(part)] if isinstance(value, list) else value[part]
+                if op["op"] == "test" and value != op["value"]:
+                    raise RuntimeError("JSON Patch test failed")
+            writes = [op for op in patch if op["op"] != "test"]
+            assert len(writes) == 1 and writes[0]["op"] == "replace" and writes[0]["path"].endswith("/image")
+            self.patches.append(patch)
+            index = int(writes[0]["path"].split("/")[-2])
+            dep["spec"]["template"]["spec"]["containers"][index]["image"] = writes[0]["value"]
+            dep["metadata"]["resourceVersion"] = "11"
+            for pod in list(self.data["pods"]):
+                if pod["metadata"]["name"] != name + "-pod":
+                    continue
+                if self.keep_old:
+                    old = copy.deepcopy(pod)
+                    old["metadata"].update(name=name + "-old", uid=name + "-old-uid", deletionTimestamp="2026-01-01T00:00:00Z")
+                    self.data["pods"].append(old)
+                pod["spec"] = copy.deepcopy(dep["spec"]["template"]["spec"])
+                pod["status"]["containerStatuses"][index]["imageID"] = "docker-pullable://" + NEW
+            if self.after_patch:
+                self.after_patch(dep)
+            return "deployment.apps/" + name
+        raise AssertionError(f"Unexpected command {args[:2]}")
+
+
+def test_updates_chat_and_explicit_auxiliary_images_preserving_every_other_spec_field():
+    cluster = Cluster()
+    before = copy.deepcopy(cluster.data["deployments"])
+    report = cluster.run()
+    assert report["status"] == "verified"
+    assert len(cluster.patches) == 2
+    assert {p["enrollment"] for p in report["pods"]} == {"primary", "maintained-chat", "explicit-inventory"}
+    for original, actual in zip(before, cluster.data["deployments"], strict=True):
+        expected = copy.deepcopy(original["spec"])
+        if actual["metadata"]["name"] != "dev-box-controller":
+            expected["template"]["spec"]["containers"][0]["image"] = NEW
+        assert actual["spec"] == expected
+    assert not any("dev-box-controller" in arg for call in cluster.calls if call[0] in {"exec", "patch"} for arg in call)
+    for patch in cluster.patches:
+        assert [(op["op"], op["path"]) for op in patch[:3]] == [("test", "/metadata/uid"), ("test", "/metadata/resourceVersion"), ("test", "/spec")]
+
+
+def test_preview_observes_all_writers_without_changes_or_secret_reads():
+    cluster = Cluster()
+    report = cluster.run(preview=True)
+    assert report["status"] == "preview" and len(report["pods"]) == 3
+    assert not cluster.patches
+    assert {c[1] for c in cluster.calls if c[0] == "get"} == {"deployments", "replicasets", "pods"}
+    assert all("spec" not in row and "spec_sha256" in row for row in report["deployments"])
+
+
+def test_replay_is_idempotent_and_verification_performs_no_patch():
+    cluster = Cluster()
+    cluster.run()
+    cluster.patches.clear()
+    assert cluster.run()["status"] == "verified"
+    assert cluster.run(verify_only=True)["status"] == "verified"
+    assert not cluster.patches
+
+
+def test_optional_chat_absence_is_supported():
+    cluster = Cluster([deployment(PRIMARY, image=NEW)], enrolled=False)
+    assert len(cluster.run()["pods"]) == 1
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "{}",
+        "null",
+        "[null]",
+        '[{"deployment":"x"}]',
+        '[{"deployment":"bedrockgateway","uid":"u","container":"x","entrypoint":"gateway"}]',
+        '[{"deployment":"x","uid":"u","container":"x","entrypoint":"controller"}]',
+        '[{"deployment":"x","uid":"u","container":"x","entrypoint":"gateway","extra":true}]',
+        '[{"deployment":"../x","uid":"u","container":"x","entrypoint":"gateway"}]',
+        '[{"deployment":"x","uid":3,"container":"x","entrypoint":"gateway"}]',
+    ],
+)
+def test_malformed_or_conflicting_inventory_is_rejected(raw):
+    with pytest.raises(ValueError):
+        script.bindings(raw)
+
+
+@pytest.mark.parametrize("same_uid", [False, True])
+def test_duplicate_names_or_uids_are_rejected(same_uid):
+    first = {"deployment": "one", "uid": "first-uid", "container": "gateway", "entrypoint": "gateway"}
+    second = {**first, "deployment": "two"} if same_uid else {**first, "uid": "second-uid"}
+    with pytest.raises(ValueError, match="Duplicate"):
+        script.bindings(json.dumps([first, second]))
+
+
+@pytest.mark.parametrize(
+    "change,message",
+    [
+        (lambda d: d["metadata"].update(uid="replacement"), "UID changed"),
+        (lambda d: d["spec"]["template"]["spec"].update(serviceAccountName="another"), "service account"),
+        (lambda d: d["spec"]["template"]["spec"]["containers"][0].update(command=["python", "-m", "controller.worker"]), "entrypoint"),
+        (lambda d: d["spec"]["template"]["spec"]["containers"][0].update(image=REGISTRY + ":latest"), "pinned"),
+        (lambda d: d["spec"]["template"]["spec"]["containers"][0].update(image=OLD.replace("123456789012", "999999999999")), "entrypoint"),
+    ],
+)
+def test_enrollment_drift_fails_before_any_patch(change, message):
+    cluster = Cluster()
+    change(cluster.get(AUX))
+    with pytest.raises(ValueError, match=message):
+        cluster.run()
+    assert not cluster.patches
+
+
+def test_unregistered_application_fails_before_any_patch():
+    cluster = Cluster(enrolled=False)
+    with pytest.raises(ValueError, match="Unregistered"):
+        cluster.run()
+    assert not cluster.patches
+
+
+@pytest.mark.parametrize("field", ["containers", "initContainers", "ephemeralContainers"])
+def test_unknown_active_pod_or_sidecar_is_not_hidden_by_deployment_inventory(field):
+    cluster = Cluster()
+    rogue = copy.deepcopy(cluster.data["pods"][0])
+    rogue["metadata"].update(name="unknown-pod", uid="unknown-uid", ownerReferences=[])
+    rogue["spec"][field] = [{"name": "unregistered", "image": OLD}]
+    if field != "containers":
+        rogue["spec"]["containers"] = [{"name": "ordinary", "image": "example.invalid/other:v1"}]
+    cluster.data["pods"].append(rogue)
+    with pytest.raises(ValueError, match="Unregistered"):
+        cluster.run()
+    assert not cluster.patches
+
+
+@pytest.mark.parametrize(
+    "change",
+    [lambda d: d["metadata"].update(uid="new-uid"), lambda d: d["metadata"].update(resourceVersion="new-rv"), lambda d: d["spec"].update(replicas=3)],
+)
+def test_compare_and_swap_rejects_concurrent_identity_revision_or_spec_change(change):
+    cluster = Cluster()
+    cluster.before_patch = change
+    with pytest.raises(RuntimeError, match="JSON Patch test failed"):
+        cluster.run()
+    assert not cluster.patches
+    assert cluster.get(CHAT)["spec"]["template"]["spec"]["containers"][0]["image"] == OLD
+
+
+def test_readback_rejects_admission_or_concurrent_changes_to_tls_spec():
+    cluster = Cluster()
+    cluster.after_patch = lambda d: d["spec"]["template"]["spec"].update(volumes=[])
+    with pytest.raises(ValueError, match="image-only patch readback"):
+        cluster.run()
+
+
+def test_stale_terminating_writer_prevents_release_success():
+    cluster = Cluster()
+    cluster.keep_old = True
+    with pytest.raises(ValueError, match="old terminating processes"):
+        cluster.run()
+    assert any(p["metadata"].get("deletionTimestamp") for p in cluster.data["pods"])
+
+
+def test_mismatched_runtime_guard_hash_prevents_release_success():
+    cluster = Cluster()
+    cluster.hashes["src/orchestration/work_claims.py"] = "f" * 64
+    with pytest.raises(ValueError, match="claim-cleanup source"):
+        cluster.run()
+
+
+def test_verify_only_does_not_fix_drift():
+    cluster = Cluster()
+    with pytest.raises(ValueError, match="incomplete"):
+        cluster.run(verify_only=True)
+    assert not cluster.patches
+
+
+@pytest.mark.parametrize("permission", [("list", "pods"), ("create", "pods/exec"), ("patch", "deployment/" + AUX)])
+def test_missing_permissions_are_reported_without_mutation(permission):
+    cluster = Cluster()
+    cluster.denied = permission
+    with pytest.raises(ValueError, match="Release identity lacks"):
+        cluster.run()
+    assert not cluster.patches
+
+
+def test_pod_restart_during_hash_readback_is_not_accepted():
+    cluster = Cluster()
+    cluster.after_exec = lambda c: c.data["pods"][0]["status"]["containerStatuses"][0].update(containerID="containerd://replacement")
+    with pytest.raises(ValueError, match="changed during runtime"):
+        cluster.run()
+
+
+def test_preview_retries_only_proven_pod_turnover():
+    cluster = Cluster()
+
+    def turnover(c):
+        c.data["pods"][0]["status"]["containerStatuses"][0]["containerID"] = "containerd://replacement"
+        raise RuntimeError("pod exited during exec")
+
+    cluster.after_exec = turnover
+    report = cluster.run(preview=True)
+    assert report["status"] == "preview" and len(report["pods"]) == 3
+    assert not cluster.patches
+    assert sum(c[0] == "exec" for c in cluster.calls) == 4
+
+
+def test_preview_does_not_retry_stable_exec_failure():
+    cluster = Cluster()
+
+    def failure(c):
+        raise RuntimeError("permission denied")
+
+    cluster.after_exec = failure
+    with pytest.raises(RuntimeError, match="permission denied"):
+        cluster.run(preview=True)
+    assert sum(c[0] == "exec" for c in cluster.calls) == 1
+    assert not cluster.patches
+
+
+def test_preview_turnover_retry_is_bounded():
+    cluster = Cluster()
+
+    def turnover(c):
+        c.data["pods"][0]["status"]["containerStatuses"][0]["containerID"] += "x"
+        c.after_exec = turnover
+        raise RuntimeError("pod exited during exec")
+
+    cluster.after_exec = turnover
+    with pytest.raises(script.InventoryTurnoverError):
+        cluster.run(preview=True)
+    assert sum(c[0] == "exec" for c in cluster.calls) == 3
+
+
+@pytest.mark.parametrize("surface", ["deployment", "pod"])
+def test_gateway_principal_with_renamed_image_cannot_evade_inventory(surface):
+    cluster = Cluster()
+    rogue = deployment("hidden-writer", image="example.invalid/private/app:v1")
+    target = rogue["spec"]["template"]["spec"]["containers"][0]
+    target.pop("env")
+    target.pop("envFrom")
+    if surface == "deployment":
+        cluster.data["deployments"].append(rogue)
+    else:
+        _, pod = children(rogue)
+        cluster.data["pods"].append(pod)
+    with pytest.raises(ValueError, match="Unregistered"):
+        cluster.run()
+    assert not cluster.patches
+
+
+def inject_init(pod, *, state=None, restart_policy=None):
+    init = {"name": "opentelemetry-auto-instrumentation", "image": "example.invalid/otel/injector:v1"}
+    if restart_policy:
+        init["restartPolicy"] = restart_policy
+    pod["spec"]["initContainers"] = [init]
+    pod["status"]["initContainerStatuses"] = [{"name": init["name"], "state": state or {"running": {"startedAt": "2026-01-01T00:00:00Z"}}}]
+
+
+def test_completed_injected_init_is_not_an_active_writer():
+    cluster = Cluster()
+    for pod in cluster.data["pods"]:
+        inject_init(pod, state={"terminated": {"exitCode": 0}})
+    assert len(cluster.run(preview=True)["pods"]) == 3
+    assert not cluster.patches
+
+
+@pytest.mark.parametrize(
+    "state,restart_policy",
+    [({"running": {}}, None), ({"waiting": {}}, None), ({"terminated": {"exitCode": 1}}, None), ({"terminated": {"exitCode": 0}}, "Always")],
+)
+def test_active_or_restarting_init_never_passes_the_initial_inventory(state, restart_policy):
+    cluster = Cluster()
+    inject_init(cluster.data["pods"][0], state=state, restart_policy=restart_policy)
+    with pytest.raises(ValueError, match="Unregistered"):
+        cluster.run()
+    assert not cluster.patches
+
+
+def test_completed_ephemeral_process_is_excluded_but_running_process_is_not():
+    cluster = Cluster()
+    pod = cluster.data["pods"][0]
+    pod["spec"]["ephemeralContainers"] = [{"name": "debug", "image": "example.invalid/debug:v1"}]
+    pod["status"]["ephemeralContainerStatuses"] = [{"name": "debug", "state": {"terminated": {"exitCode": 1}}}]
+    assert len(cluster.run(preview=True)["pods"]) == 3
+    pod["status"]["ephemeralContainerStatuses"][0]["state"] = {"running": {}}
+    with pytest.raises(ValueError, match="Unregistered"):
+        cluster.run(preview=True)
+
+
+def pending_init_after_patch(cluster, *, restart_policy=None):
+    def inject(dep):
+        name = dep["metadata"]["name"]
+        pod = next(p for p in cluster.data["pods"] if p["metadata"]["name"] == name + "-pod")
+        inject_init(pod, restart_policy=restart_policy)
+        pod["status"]["phase"] = "Pending"
+        pod["status"]["containerStatuses"][0]["ready"] = False
+
+    return inject
+
+
+def test_full_apply_waits_for_ordinary_injected_init_then_verifies_new_processes(monkeypatch):
+    cluster = Cluster()
+    cluster.timeout = 10
+    cluster.after_patch = pending_init_after_patch(cluster)
+    waited = []
+
+    def complete_init(seconds):
+        waited.append(seconds)
+        assert len(cluster.patches) == 2
+        assert not any(c[0] == "exec" for c in cluster.calls)
+        for pod in cluster.data["pods"]:
+            if "initContainerStatuses" in pod["status"]:
+                pod["status"]["initContainerStatuses"][0]["state"] = {"terminated": {"exitCode": 0}}
+                pod["status"]["phase"] = "Running"
+                pod["status"]["containerStatuses"][0]["ready"] = True
+
+    monkeypatch.setattr(script.time, "sleep", complete_init)
+    report = cluster.run()
+    assert report["status"] == "verified" and len(report["pods"]) == 3
+    assert len(waited) == 1
+
+
+def test_full_apply_refuses_ordinary_init_still_active_at_deadline():
+    cluster = Cluster()
+    cluster.after_patch = pending_init_after_patch(cluster)
+    with pytest.raises(script.WriterStartupPendingError, match="initialization is still active"):
+        cluster.run()
+    assert len(cluster.patches) == 2
+    assert not any(c[0] == "exec" for c in cluster.calls)
+
+
+def test_full_apply_never_treats_unknown_native_sidecar_as_waitable_ordinary_init(monkeypatch):
+    cluster = Cluster()
+    cluster.timeout = 10
+    cluster.after_patch = pending_init_after_patch(cluster, restart_policy="Always")
+    monkeypatch.setattr(script.time, "sleep", lambda _: pytest.fail("Must not wait on an unknown native sidecar"))
+    with pytest.raises(ValueError, match="Unregistered"):
+        cluster.run()
+
+
+def test_starting_init_requires_enrolled_deployment_owner():
+    cluster = Cluster()
+    pod = cluster.data["pods"][0]
+    pod["metadata"]["ownerReferences"] = []
+    pod["status"]["phase"] = "Pending"
+    inject_init(pod)
+    with pytest.raises(ValueError, match="Unregistered"):
+        cluster.inspect(cluster.snapshot(), allow_starting_init=True)
+
+
+@pytest.mark.parametrize("surface", ["later-pod", "same-pod-sidecar"])
+def test_starting_init_does_not_mask_other_unknown_active_writers(surface):
+    cluster = Cluster()
+    pod = cluster.data["pods"][0]
+    pod["status"]["phase"] = "Pending"
+    inject_init(pod)
+    if surface == "later-pod":
+        rogue = copy.deepcopy(pod)
+        rogue["metadata"].update(name="unknown-later-pod", uid="unknown-uid", ownerReferences=[])
+        cluster.data["pods"].append(rogue)
+    else:
+        pod["spec"]["initContainers"].append({"name": "unknown-native-sidecar", "image": OLD, "restartPolicy": "Always"})
+    with pytest.raises(ValueError, match="Unregistered"):
+        cluster.inspect(cluster.snapshot(), allow_starting_init=True)
+
+
+def mark_pending_init(pod):
+    inject_init(pod)
+    pod["status"]["phase"] = "Pending"
+    for status in pod["status"]["containerStatuses"]:
+        status.update(ready=False, state={"waiting": {"reason": "PodInitializing"}})
+
+
+def test_orphan_controller_init_is_not_waitable_even_when_main_container_is_excluded(monkeypatch):
+    cluster = Cluster()
+    cluster.timeout = 10
+
+    def append_orphan(dep):
+        if dep["metadata"]["name"] == AUX:
+            orphan = copy.deepcopy(cluster.data["pods"][-1])  # The controller process itself is an explicit nonwriter.
+            orphan["metadata"].update(name="orphan-controller", uid="orphan-uid", ownerReferences=[])
+            mark_pending_init(orphan)
+            cluster.data["pods"].append(orphan)
+
+    cluster.after_patch = append_orphan
+    monkeypatch.setattr(script.time, "sleep", lambda _: pytest.fail("Must not wait on orphan init"))
+    with pytest.raises(ValueError, match="Unregistered") as raised:
+        cluster.run()
+    assert not isinstance(raised.value, script.WriterStartupPendingError)
+
+
+def test_final_runtime_observation_retries_init_turnover_only_after_completion(monkeypatch):
+    cluster = Cluster()
+    cluster.timeout = 10
+    cluster.after_exec = lambda c: mark_pending_init(c.data["pods"][0])
+    sleeps = []
+
+    def finish(seconds):
+        sleeps.append(seconds)
+        assert sum(call[0] == "exec" for call in cluster.calls) == 3
+        pod = cluster.data["pods"][0]
+        pod["status"]["initContainerStatuses"][0]["state"] = {"terminated": {"exitCode": 0}}
+        pod["status"]["phase"] = "Running"
+        for status in pod["status"]["containerStatuses"]:
+            status.update(ready=True, state={"running": {}})
+
+    monkeypatch.setattr(script.time, "sleep", finish)
+    assert cluster.run()["status"] == "verified"
+    assert len(sleeps) == 1
+    assert sum(call[0] == "exec" for call in cluster.calls) == 6  # Every runtime is independently observed again.
+
+
+def test_verify_only_refuses_init_appearing_during_final_observation_without_waiting(monkeypatch):
+    cluster = Cluster()
+    cluster.run()
+    cluster.calls.clear()
+    cluster.patches.clear()
+    cluster.after_exec = lambda c: mark_pending_init(c.data["pods"][0])
+    monkeypatch.setattr(script.time, "sleep", lambda _: pytest.fail("Verify-only cannot wait on newly observed init"))
+    with pytest.raises(script.WriterStartupPendingError):
+        cluster.run(verify_only=True)
+    assert not cluster.patches
+
+
+def test_native_sidecar_appearing_during_final_observation_cannot_pass_even_with_zero_exit(monkeypatch):
+    cluster = Cluster()
+    cluster.timeout = 10
+
+    def restart(c):
+        pod = c.data["pods"][0]
+        mark_pending_init(pod)
+        pod["spec"]["initContainers"][0]["restartPolicy"] = "Always"
+        pod["status"]["initContainerStatuses"][0]["state"] = {"terminated": {"exitCode": 0}}
+
+    cluster.after_exec = restart
+    monkeypatch.setattr(script.time, "sleep", lambda _: pytest.fail("Must not wait on an unknown native sidecar"))
+    with pytest.raises(ValueError, match="Unregistered") as raised:
+        cluster.run()
+    assert not isinstance(raised.value, script.WriterStartupPendingError)
+
+
+def test_workflow_uses_maintained_helper_and_pinned_digest_before_release_receipts():
+    source = (ROOT / ".github/workflows/gateway-deploy.yml").read_text()
+    doc = yaml.safe_load(source)
+    backend = doc["jobs"]["deploy-backend"]
+    assert "vars.ADP_GATEWAY_WRITER_INVENTORY" in backend["env"]["ADP_GATEWAY_WRITER_INVENTORY"]
+    steps = backend["steps"]
+    names = [s.get("name") for s in steps]
+    load = next(s for s in steps if s.get("name") == "Load maintained deployment guards")
+    assert "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/sync-gateway-writers.py" in load["run"]
+    for name in ("Converge registered auxiliary gateway writers", "Verify every active gateway writer before release evidence"):
+        step = next(s for s in steps if s.get("name") == name)
+        assert "@${{ steps.release.outputs.digest }}" in step["env"]["WRITER_IMAGE"]
+        assert '--gateway-root modules/gateway --source-revision "$WRITER_SOURCE"' in step["run"]
+        assert names.index(name) < names.index("Record gateway-backend build evidence")
+    assert names.index("Converge registered auxiliary gateway writers") < names.index("Update the scheduled orchestration engine")
+    assert "--verify-only" in next(s for s in steps if s.get("name") == "Verify every active gateway writer before release evidence")["run"]
+    assert "sync-gateway-writers" in source.split('echo "backend=$BACKEND"')[0]
+
+
+def test_runtime_probe_hashes_real_bytes_and_exposes_only_allowlisted_fields(tmp_path):
+    for relative in script.SOURCE_FILES:
+        path = tmp_path / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("source: " + relative)
+    probe = script.RUNTIME_READ.replace("Path('/app')", "Path(" + repr(str(tmp_path)) + ")")
+    env = {**os.environ, "AGENT_AUTHORITY_ENABLED": "true", "ADP_WORK_CLAIMS_ENABLED": "false", "PRIVATE_TEST_TOKEN": "must-not-appear"}
+    raw = subprocess.check_output([sys.executable, "-S", "-c", probe], env=env, text=True)
+    result = json.loads(raw)
+    assert set(result) == {"authority_enabled", "claims_enabled", "source_hashes"}
+    assert result["authority_enabled"] is True and result["claims_enabled"] is False
+    assert result["source_hashes"] == {p: hashlib.sha256((tmp_path / p).read_bytes()).hexdigest() for p in script.SOURCE_FILES}
+    assert "must-not-appear" not in raw
+
+
+def commit_fixture(gateway_root):
+    checkout = gateway_root.parents[1]
+    subprocess.check_call(["git", "-C", str(checkout), "add", "modules/gateway"], stdout=subprocess.DEVNULL)
+    subprocess.check_call(
+        [
+            "git",
+            "-C",
+            str(checkout),
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "user.name=WriterTests",
+            "-c",
+            "user.email=writer@example.invalid",
+            "commit",
+            "-qm",
+            "fixture source",
+        ],
+        stdout=subprocess.DEVNULL,
+    )
+    return subprocess.check_output(["git", "-C", str(checkout), "rev-parse", "HEAD"], text=True).strip()
+
+
+@pytest.fixture
+def cli(monkeypatch, tmp_path):
+    checkout = tmp_path
+    subprocess.check_call(["git", "init", "-q", str(checkout)])
+    tmp_path = checkout / "modules/gateway"
+    for relative in script.SOURCE_FILES:
+        path = tmp_path / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("# selected source\n")
+    (tmp_path / "src/orchestration/work_claims.py").write_text(
+        "async def _unfinished_bound_review(): pass\nasync def release_work(): await _unfinished_bound_review()\n"
+    )
+    revision = commit_fixture(tmp_path)
+    args = [
+        "writers.py",
+        "--namespace",
+        "adp-gateway",
+        "--account",
+        "123456789012",
+        "--region",
+        "us-east-1",
+        "--cluster",
+        "test-cluster",
+        "--image",
+        NEW,
+        "--gateway-root",
+        str(tmp_path),
+        "--source-revision",
+        revision,
+        "--report",
+        str(tmp_path / "report.json"),
+    ]
+    monkeypatch.setattr(sys, "argv", args)
+    monkeypatch.delenv("ADP_GATEWAY_WRITER_INVENTORY", raising=False)
+    calls = []
+
+    def command(argv):
+        calls.append(argv)
+        if argv[:2] == ["aws", "sts"]:
+            return json.dumps({"Account": "123456789012"})
+        if argv[:3] == ["kubectl", "config", "view"]:
+            return "arn:aws:eks:us-east-1:123456789012:cluster/test-cluster"
+        if argv[0] == "git":
+            return subprocess.check_output(argv, text=True).strip()
+        raise AssertionError("Unexpected external command")
+
+    monkeypatch.setattr(script, "command", command)
+    return tmp_path, args, calls
+
+
+@pytest.mark.parametrize(
+    "guard", ["async def release_work(): pass\n", "async def _unfinished_bound_review(): pass\nasync def release_work(): pass\n"]
+)
+def test_cli_refuses_source_without_called_delivery_retention_guard(cli, guard):
+    path, args, calls = cli
+    (path / "src/orchestration/work_claims.py").write_text(guard)
+    args[args.index("--source-revision") + 1] = commit_fixture(path)
+    with pytest.raises(ValueError, match="claim-retention guard"):
+        script.main()
+    assert all(c[0] == "git" or c[:2] in (["aws", "sts"], ["kubectl", "config"]) for c in calls)
+    assert not (path / "report.json").exists()
+
+
+@pytest.mark.parametrize("field,value", [("--account", "999999999999"), ("--cluster", "another-cluster"), ("--image", REGISTRY + ":latest")])
+def test_cli_refuses_wrong_target_and_mutable_image_before_kubernetes_access(cli, field, value):
+    _, args, calls = cli
+    args[args.index(field) + 1] = value
+    with pytest.raises((ValueError, SystemExit)):
+        script.main()
+    assert all(c[:2] in (["aws", "sts"], ["kubectl", "config"]) for c in calls)
+
+
+def test_cli_private_report_is_bound_to_selected_source_and_exact_local_hashes(cli, monkeypatch):
+    path, args, _ = cli
+    captured = {}
+
+    def run(self, **kwargs):
+        captured.update(self.source_hashes)
+        return {"status": "verified", "deployments": [], "pods": []}
+
+    monkeypatch.setattr(script.Writers, "run", run)
+    script.main()
+    report = path / "report.json"
+    assert report.stat().st_mode & 0o777 == 0o600
+    assert json.loads(report.read_text())["source_revision"] == args[args.index("--source-revision") + 1]
+    assert captured == {p: hashlib.sha256((path / p).read_bytes()).hexdigest() for p in script.SOURCE_FILES}
+
+
+@pytest.mark.parametrize("dirty", [True, False])
+def test_cli_refuses_dirty_or_fabricated_source_before_kubernetes_access(cli, dirty):
+    path, args, calls = cli
+    if dirty:
+        (path / "src/orchestration/work_claims.py").write_text("# altered source\n")
+    else:
+        args[args.index("--source-revision") + 1] = "f" * 40
+    with pytest.raises(ValueError, match="source"):
+        script.main()
+    assert all(c[0] == "git" or c[:2] in (["aws", "sts"], ["kubectl", "config"]) for c in calls)
+    assert not (path / "report.json").exists()

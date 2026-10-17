@@ -21,6 +21,7 @@ on:
       - 'modules/gateway/scripts/pricing-rollout.py'
       - 'modules/gateway/scripts/migrate-before-rollout.py'
       - 'modules/gateway/scripts/sync-gateway-engine.py'
+      - 'modules/gateway/scripts/sync-gateway-writers.py'
       - 'modules/gateway/scripts/build-budget-lambda-archives.py'
       - 'modules/gateway/lambda/shared/root_principal.py'
       # Issue #4969: shared pricing policy, vendored into both budget Lambda zips
@@ -157,7 +158,7 @@ jobs:
           FRONTEND=false
           MIGRATIONS=false
           BUDGET_LAMBDAS=false
-          if echo "$CHANGED" | grep -qE '^(modules/gateway/src/|modules/gateway/deployment_evidence/|modules/gateway/cli/|modules/gateway/Dockerfile|modules/gateway/k8s/|modules/gateway/scripts/(migrate-before-rollout|sync-gateway-engine)\.py|modules/gateway/scripts/stage-contracts\.sh$|modules/harness/jobs/harness_jobs/identity\.py$)'; then
+          if echo "$CHANGED" | grep -qE '^(modules/gateway/src/|modules/gateway/deployment_evidence/|modules/gateway/cli/|modules/gateway/Dockerfile|modules/gateway/k8s/|modules/gateway/scripts/(migrate-before-rollout|sync-gateway-engine|sync-gateway-writers)\.py|modules/gateway/scripts/stage-contracts\.sh$|modules/harness/jobs/harness_jobs/identity\.py$)'; then
             BACKEND=true
           fi
           if echo "$CHANGED" | grep -qE '^modules/gateway/frontend/'; then
@@ -193,6 +194,10 @@ jobs:
     name: Build and Deploy Backend
     runs-on: arc-runner-org
     environment: adp-gateway-deploy-${{ inputs.environment || 'dev' }}
+    env:
+      # Durable explicit bindings for operator-owned auxiliary application writers.
+      # See sync-gateway-writers.py for the exact deployment/UID/container schema.
+      ADP_GATEWAY_WRITER_INVENTORY: ${{ vars.ADP_GATEWAY_WRITER_INVENTORY || '[]' }}
     needs: changes
     if: github.ref == 'refs/heads/main' && (needs.changes.outputs.backend == 'true')
     # AWS authority comes from the protected deployment environment.
@@ -230,6 +235,7 @@ jobs:
           git show "$ADP_WORKFLOW_REVISION:scripts/check-assistant-deploy-boundary.sh" > "$RUNNER_TEMP/adp-gateway-control/assistant-guard.sh"
           git show "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/gateway-deployment-receipt.py" > "$RUNNER_TEMP/adp-gateway-control/receipt.py"
           git show "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/deployment-release-evidence.py" > "$RUNNER_TEMP/adp-gateway-control/release-evidence.py"
+          git show "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/sync-gateway-writers.py" > "$RUNNER_TEMP/adp-gateway-control/writers.py"
 
       - name: Resolve last successfully deployed revision
         id: deployed
@@ -1036,6 +1042,16 @@ jobs:
           # HPA may add replicas during rollout, and each replacement needs its
           # readiness probe before the previous pod can drain.
           kubectl rollout status deployment/bedrockgateway -n ${{ env.NAMESPACE }} --timeout=1200s
+      - name: Converge registered auxiliary gateway writers
+        env:
+          WRITER_IMAGE: ${{ steps.vars.outputs.registry }}/adp-gateway@${{ steps.release.outputs.digest }}
+          WRITER_SOURCE: ${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}
+        run: |
+          python3 "$RUNNER_TEMP/adp-gateway-control/writers.py" \
+            --image "$WRITER_IMAGE" --account "$ACCOUNT_ID" --region "$AWS_REGION" \
+            --cluster "$EKS_CLUSTER" --namespace "$NAMESPACE" \
+            --gateway-root modules/gateway --source-revision "$WRITER_SOURCE" \
+            --report "$RUNNER_TEMP/gateway-writers-rollout.json"
       - name: Update the scheduled orchestration engine
         env:
           ENGINE_IMAGE: ${{ steps.vars.outputs.registry }}/adp-gateway:${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}
@@ -1202,6 +1218,17 @@ jobs:
           python3 modules/gateway/scripts/sync-gateway-engine.py \
             --verify-only --image "$ENGINE_IMAGE" --account "$ACCOUNT_ID" --region "$AWS_REGION" \
             --environment "$ENVIRONMENT" --namespace "$NAMESPACE"
+
+      - name: Verify every active gateway writer before release evidence
+        env:
+          WRITER_IMAGE: ${{ steps.vars.outputs.registry }}/adp-gateway@${{ steps.release.outputs.digest }}
+          WRITER_SOURCE: ${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}
+        run: |
+          python3 "$RUNNER_TEMP/adp-gateway-control/writers.py" --verify-only \
+            --image "$WRITER_IMAGE" --account "$ACCOUNT_ID" --region "$AWS_REGION" \
+            --cluster "$EKS_CLUSTER" --namespace "$NAMESPACE" \
+            --gateway-root modules/gateway --source-revision "$WRITER_SOURCE" \
+            --report "$RUNNER_TEMP/gateway-writers-verified.json"
 
       - name: Record gateway-backend build evidence
         env:

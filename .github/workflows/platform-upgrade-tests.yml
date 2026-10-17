@@ -24,6 +24,8 @@ on:
       - 'modules/gateway/infra/release-configuration.tf'
       - 'modules/agent-factory/webhook-ingress/infra/release-configuration.tf'
       - 'modules/gateway/scripts/sync-gateway-engine.py'
+      - 'modules/gateway/scripts/sync-gateway-writers.py'
+      - 'platform/scripts/tests/test_gateway_writer_release.py'
       - 'platform/scripts/tests/test_gateway_engine_release.py'
       - '.github/workflows/gateway-deploy.yml'
       - 'deploy.sh'
@@ -106,6 +108,8 @@ on:
       - 'modules/gateway/infra/release-configuration.tf'
       - 'modules/agent-factory/webhook-ingress/infra/release-configuration.tf'
       - 'modules/gateway/scripts/sync-gateway-engine.py'
+      - 'modules/gateway/scripts/sync-gateway-writers.py'
+      - 'platform/scripts/tests/test_gateway_writer_release.py'
       - 'platform/scripts/tests/test_gateway_engine_release.py'
       - '.github/workflows/gateway-deploy.yml'
       - 'deploy.sh'
@@ -265,6 +269,7 @@ jobs:
       - run: python -m unittest discover -s platform/scripts/tests -p test_update_safety.py -v
       - run: python -m unittest discover -s platform/scripts/tests -p test_deployment_recovery.py -v
       - run: python -m unittest discover -s platform/scripts/tests -p test_gateway_engine_release.py -v
+      - run: python -m pytest platform/scripts/tests/test_gateway_writer_release.py -q
       - run: python -m unittest discover -s platform/scripts/tests -p test_gateway_deployment_render.py -v
       - run: python -m unittest discover -s platform/scripts/tests -p test_self_managed_parity.py -v
       - run: bash platform/scripts/tests/test-configmap-render-parity.sh

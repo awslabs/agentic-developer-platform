@@ -49,7 +49,9 @@ async def prepared_merge(ctx, monkeypatch, *, merge_sha="c" * 40, reviewer_owned
     await ctx.finish(reviewer)
     doc = json.loads(json.dumps(deepcopy(APPROVE)).replace(APPROVE["subject"]["reviewed_head_sha"], ctx.head))
     doc["scope"].update(org_id=node.org_id, flow_id=node.flow_id, node_id=node.id, execution_id=execution.id, cycle=ctx.identity.cycle)
-    doc["authority"].update(accepted_plan_version=1, claim_id=ctx.identity.claim_id, claim_generation=ctx.identity.claim_generation)
+    doc["authority"].update(
+        accepted_plan_version=ctx.identity.accepted_plan_version, claim_id=ctx.identity.claim_id, claim_generation=ctx.identity.claim_generation
+    )
     doc["repository"].update(repo=ctx.binding.repo, provider_repository_id=123)
     doc["subject"].update(pr_number=ctx.binding.pr_number, provider_pr_node_id=ctx.binding.provider_pr_node_id, reviewed_head_sha=ctx.head)
     doc["lineage"].update(author_run_id=ctx.root, reviewer_run_id=reviewer)

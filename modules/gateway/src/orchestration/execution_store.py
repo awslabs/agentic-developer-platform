@@ -955,6 +955,95 @@ async def record_observation(
     return ExecutionOutcome(kind=OutcomeKind.APPLIED, record=_to_record(row), action=_to_action_record(action))
 
 
+async def settle_released_merge(
+    session: AsyncSession,
+    *,
+    identity: ExecutionIdentity,
+    expected_revision: int,
+    reviewer_run_id: str,
+    released_at: datetime,
+    receipt,
+    verification: dict,
+) -> ExecutionOutcome:
+    """Record an observed merge and conclude exactly its released generation.
+
+    The owner recovery service authenticates the successful reviewer, accepted
+    review and current provider evidence. This specialized writer permits no
+    dispatch, effect intent, claim adoption or attempt consumption. The ordinary
+    action writers still require held ownership.
+    """
+    from dataclasses import asdict
+    from hashlib import sha256
+
+    from .merge_controller import MERGE_KIND, MergeReceipt, encode
+
+    receipt = MergeReceipt.model_validate(receipt)
+    if (
+        receipt.verification_kind != "post_merge_verification"
+        or any(getattr(receipt, key) != value for key, value in asdict(identity).items())
+        or receipt.eligibility_digest != sha256(encode(verification).encode()).hexdigest()
+        or verification.get("review_state") != "approved"
+    ):
+        raise ExecutionStoreError("invalid_merge_settlement", "An exact, verified external merge is required.")
+    current = await load_execution(session, identity=identity, for_update=True, released_failure_run_id=reviewer_run_id)
+    if current is None or current.kind is not OutcomeKind.APPLIED:
+        return current or _unbound_conflict("unknown_execution")
+    row = await _locked_execution(session, identity)
+    claim = await session.get(OrchestrationWorkClaim, identity.claim_id, populate_existing=True)
+    if (
+        row.phase != ExecutionPhase.MERGE_READY.value
+        or row.status != ExecutionStatus.RUNNABLE.value
+        or row.pending_action_key is not None
+        or row.claim_generation != identity.claim_generation
+        or row.id != receipt.execution_id
+        or row.flow_id != receipt.flow_id
+        or claim.state != ClaimState.RELEASED.value
+        or claim.release_reason != "completed"
+        or claim.claim_event_id != reviewer_run_id
+        or claim.active_run_id is not None
+        or claim.released_at != released_at
+        or released_at is None
+    ):
+        return _conflict(row, "released_merge_assignment_changed")
+    if await session.scalar(
+        select(OrchestrationAction.id)
+        .where(
+            OrchestrationAction.org_id == identity.org_id,
+            OrchestrationAction.execution_id == row.id,
+            OrchestrationAction.kind == MERGE_KIND,
+        )
+        .limit(1)
+    ):
+        return _conflict(row, "merge_action_requires_reconciliation")
+    advanced = await advance_execution(
+        session,
+        identity=identity,
+        released_failure_run_id=reviewer_run_id,
+        advance=PhaseAdvance(
+            phase=ExecutionPhase.CONCLUDED,
+            status=ExecutionStatus.CONCLUDED,
+            expected_revision=expected_revision,
+            progress_note="Owner accepted verified existing merge after premature claim release.",
+        ),
+    )
+    if advanced.kind is not OutcomeKind.APPLIED:
+        return advanced
+    action = OrchestrationAction(
+        org_id=identity.org_id,
+        execution_id=row.id,
+        operation_key=receipt.operation_key,
+        kind=MERGE_KIND,
+        status=ActionStatus.SUCCEEDED.value,
+        attempt=row.attempts,
+        receipt_ref=f"github/verified-merge/{receipt.merge_sha}",
+        detail={"post_merge_verification": verification, "merge_mutation_performed": False},
+        observed_at=receipt.observed_at,
+    )
+    session.add(action)
+    await session.flush()
+    return ExecutionOutcome(kind=OutcomeKind.APPLIED, record=advanced.record, action=_to_action_record(action))
+
+
 async def advance_execution(
     session: AsyncSession,
     *,

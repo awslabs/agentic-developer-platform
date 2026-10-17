@@ -69,6 +69,7 @@ async def cycle(pg_url, store, monkeypatch, request):  # noqa: F811
     now = datetime.now(UTC)
     delivery = getattr(request, "param", {}).get("delivery", False)
     plan_version = getattr(request, "param", {}).get("plan_version", 1)
+    claim_generation = getattr(request, "param", {}).get("claim_generation", 5)
     policy = ExecutionPolicy(
         schema_version=2 if delivery else 1,
         user_credentials={
@@ -121,7 +122,7 @@ async def cycle(pg_url, store, monkeypatch, request):  # noqa: F811
             owner_kind="engine_flow",
             owner_ref=flow.id,
             state="held",
-            generation=5,
+            generation=claim_generation,
             active_run_id=root,
             claim_event_id=root,
         )
@@ -146,7 +147,7 @@ async def cycle(pg_url, store, monkeypatch, request):  # noqa: F811
         )
         db.add_all([plan, claim, binding])
         await db.flush()
-        identity = ExecutionIdentity(ORG, node.id, 1, plan_version, claim.id, 5)
+        identity = ExecutionIdentity(ORG, node.id, 1, plan_version, claim.id, claim_generation)
         created = await create_execution(db, identity=identity, flow_id=flow.id, next_check_at=now)
         if not getattr(request, "param", {}).get("missing_handoff", False):
             await commit_handoff(db, identity=identity, now=now, next_check_at=now)

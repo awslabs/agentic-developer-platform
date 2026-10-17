@@ -1,0 +1,386 @@
+"""Owner terminal settlement using real PostgreSQL, accepted review bytes and GitHub reads."""
+
+# ruff: noqa: F811
+
+import asyncio
+import json
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from unittest.mock import AsyncMock
+
+import pytest
+from sqlalchemy import select
+
+from src.orchestration.execution_state import OutcomeKind
+from src.orchestration.execution_store import load_execution
+from src.orchestration.merge_controller import MERGE_KIND, MergeReceipt
+from src.orchestration.models import (
+    OrchestrationAcceptedPlan,
+    OrchestrationAction,
+    OrchestrationDecision,
+    OrchestrationExecution,
+    OrchestrationFlow,
+    OrchestrationPullRequestBinding,
+    OrchestrationWorkClaim,
+)
+from src.orchestration.protected_merge_recovery import request_recovery
+from src.orchestration.review_cycle import CycleBlockedError
+from src.orchestration.review_recovery import ReviewRecoveryRequest
+from src.orchestration.work_claims import ClaimBinding, ClaimOwner, OwnerKind, claim_work
+from tests.orchestration.test_merge_controller import merge, prepared_merge  # noqa: F401
+from tests.orchestration.test_protected_developer_recovery import amend_to_v3
+from tests.orchestration.test_review_cycle import ORG, cycle, pg_server, pg_url, state, store  # noqa: F401
+
+pytestmark = pytest.mark.parametrize("cycle", [{"plan_version": 2, "claim_generation": 2}], indirect=True)
+
+
+async def stranded(ctx):
+    execution, claim, _, _ = await state(ctx)
+    reviewer = claim.active_run_id
+    raw = ctx.store._read(f"TENANT#{ORG}", f"EXEC#{reviewer}")
+    raw.update(
+        workload_binding={"S": "pod:completed-reviewer"},
+        terminal_report_digest={"S": "e" * 64},
+        terminal_recorded_at={"S": datetime.now(UTC).isoformat()},
+    )
+    ctx.store.client.put_item(TableName=ctx.store.table, Item=raw)
+    # Simulate the old auxiliary writer. The current release guard must refuse
+    # this transition; this fixture does not change or bypass production policy.
+    async with ctx.factory() as db:
+        claim = await db.get(OrchestrationWorkClaim, claim.id)
+        claim.state, claim.active_run_id, claim.release_reason = "released", None, "completed"
+        claim.claim_event_id, claim.released_at = reviewer, datetime.now(UTC)
+        # The original developer's missing handoff must remain missing even
+        # though a later owner recovery obtained an authentic accepted review.
+        (await db.get(OrchestrationExecution, execution.id)).handoff_receipt_ref = None
+        await db.commit()
+    ctx.merge_remote()
+    return ReviewRecoveryRequest(
+        mode="settle_merged",
+        expected_attempt=1,
+        expected_plan_version=ctx.plan.version,
+        expected_run_id=reviewer,
+        expected_head_sha=ctx.head,
+        reason="Owner accepts verified existing delivery after premature claim release.",
+    ), raw
+
+
+async def call(ctx, request, *, accept=False, actor_id="human"):
+    async with ctx.factory() as db:
+        result = await request_recovery(
+            db,
+            org_id=ORG,
+            node_id=ctx.node.id,
+            actor_id=actor_id,
+            actor_role="owner",
+            request=request,
+            accept=accept,
+            services=ctx.merge_services,
+        )
+        if accept:
+            await db.commit()
+        return result
+
+
+async def history(ctx):
+    async with ctx.factory() as db:
+        actions = list(await db.scalars(select(OrchestrationAction).order_by(OrchestrationAction.id)))
+        decisions = list(await db.scalars(select(OrchestrationDecision).order_by(OrchestrationDecision.id)))
+        return [dict(id=r.id, kind=r.kind, status=r.status, detail=r.detail, artifact=r.artifact_ref, attempt=r.attempt) for r in actions], [
+            r.id for r in decisions
+        ]
+
+
+async def test_preview_accept_and_replay_preserve_generation_review_attempts_spend_and_plan3(merge, monkeypatch):
+    ctx = merge
+    req, raw = await stranded(ctx)
+    await amend_to_v3(ctx, monkeypatch)
+    req.expected_plan_version = 3
+    # Conclusion is observation, not a new paid admission. Exhausted spend stays
+    # exhausted and cannot cause replay of the successful reviewer.
+    ctx.spend = Decimal(100)
+    before = await state(ctx)
+    old_history = await history(ctx)
+    calls = list(ctx.calls)
+    preview = await call(ctx, req)
+    assert preview["accepted_plan_version"] == 2 and preview["plan_version"] == 3 and preview["claim_generation"] == 2
+    assert await history(ctx) == old_history
+    assert (await state(ctx))[0].revision == before[0].revision
+    req.expected_snapshot = preview["snapshot"]
+    accepted = await call(ctx, req, accept=True)
+    assert accepted["created"]
+    execution, claim, node, _ = await state(ctx)
+    assert execution.id == before[0].id and execution.revision == before[0].revision + 1
+    assert execution.phase == execution.status == "concluded" and execution.next_check_at is None and node.state == "passed"
+    assert execution.claim_generation == claim.generation == 2 and execution.accepted_plan_version == 2
+    assert claim.state == "released" and claim.claim_event_id == req.expected_run_id and claim.active_run_id is None
+    assert execution.attempts == before[0].attempts and node.attempts == 1
+    assert execution.handoff_receipt_ref == before[0].handoff_receipt_ref is None and ctx.spend == Decimal(100)
+    assert ctx.calls == calls and not ctx.mutations
+    assert ctx.store._read(f"TENANT#{ORG}", f"EXEC#{req.expected_run_id}") == raw
+    after_history = await history(ctx)
+    assert [r for r in after_history[0] if r["kind"] != MERGE_KIND] == old_history[0]
+    action = next(r for r in after_history[0] if r["kind"] == MERGE_KIND)
+    receipt = MergeReceipt.model_validate(action["detail"]["merge_receipt"])
+    assert receipt.claim_generation == 2 and receipt.accepted_plan_version == 2 and receipt.adopted
+    assert action["detail"]["merge_mutation_performed"] is False and action["attempt"] == before[0].attempts
+    assert len(after_history[1]) == len(old_history[1]) + 2
+    assert (await call(ctx, req, accept=True))["created"] is False
+    assert await history(ctx) == after_history
+    req.reason = "A changed request cannot replay the original owner settlement."
+    with pytest.raises(CycleBlockedError, match="recovery_receipt_conflict"):
+        await call(ctx, req, accept=True)
+    async with ctx.factory() as db:
+        assert (await load_execution(db, identity=ctx.identity)).kind is OutcomeKind.CONFLICT
+    for mint in ctx.mint.call_args_list:
+        assert all(value == "read" for value in mint.kwargs["permissions"].values())
+
+
+async def test_concurrent_accept_has_one_terminal_receipt(merge):
+    req, _ = await stranded(merge)
+    req.expected_snapshot = (await call(merge, req))["snapshot"]
+    before = await state(merge)
+    results = await asyncio.gather(call(merge, req, accept=True), call(merge, req, accept=True))
+    assert sorted(r["created"] for r in results) == [False, True]
+    assert (await state(merge))[0].revision == before[0].revision + 1
+    assert len([r for r in (await history(merge))[0] if r["kind"] == MERGE_KIND]) == 1
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "active",
+        "failed",
+        "revoked",
+        "workload",
+        "terminal_digest",
+        "terminal_time",
+        "grant",
+        "head",
+        "unmerged",
+        "review",
+        "checks_pending",
+        "checks_failed",
+        "missing_check",
+        "binding",
+        "scope",
+        "revision",
+        "release_time",
+        "release_event",
+        "successor",
+        "policy",
+        "expired",
+        "paused",
+        "actor",
+        "review_evidence",
+        "artifact",
+        "merge_action",
+        "merge_sha",
+        "provider_unavailable",
+    ],
+)
+async def test_accept_refuses_changed_or_unverified_evidence(merge, change, monkeypatch):
+    ctx = merge
+    req, raw = await stranded(ctx)
+    req.expected_snapshot = (await call(ctx, req))["snapshot"]
+    actor = "human"
+    if change in {"active", "failed", "revoked", "workload", "terminal_digest", "terminal_time"}:
+        if change in {"workload", "terminal_digest", "terminal_time"}:
+            raw.pop({"workload": "workload_binding", "terminal_digest": "terminal_report_digest", "terminal_time": "terminal_recorded_at"}[change])
+        else:
+            raw["terminal_outcome" if change == "failed" else "status"] = {"S": change}
+        ctx.store.client.put_item(TableName=ctx.store.table, Item=raw)
+    elif change == "grant":
+        ctx.store.authority.revoke_grant(principal=req.expected_run_id + "#1", tenant_id=ORG)
+    elif change == "actor":
+        actor = "other"
+        monkeypatch.setattr("src.orchestration.protected_merge_recovery.policy_owner_matches", AsyncMock(return_value=False))
+    elif change == "artifact":
+        ctx.objects[ctx.artifact_key] = b"{}"
+    elif change == "provider_unavailable":
+        ctx.unavailable = True
+    elif change == "merge_sha":
+        ctx.remote["pr"]["merge_commit_sha"] = "f" * 40
+        ctx.remote["graphql"]["data"]["repository"]["pullRequest"]["mergeCommit"] = {"oid": "f" * 40}
+    elif change in {"head", "unmerged", "review"}:
+        pr = ctx.remote["graphql"]["data"]["repository"]["pullRequest"]
+        if change == "head":
+            pr["headRefOid"] = "f" * 40
+        elif change == "unmerged":
+            ctx.remote["pr"]["merged"], pr["merged"] = False, False
+        else:
+            pr["reviewDecision"] = "CHANGES_REQUESTED"
+            pr["reviews"]["nodes"][0]["state"] = "CHANGES_REQUESTED"
+    elif change in {"checks_pending", "checks_failed", "missing_check"}:
+        if change == "missing_check":
+            ctx.remote["checks"]["check_runs"] = []
+            ctx.remote["checks"]["total_count"] = 0
+        else:
+            ctx.remote["checks"]["check_runs"][0].update(
+                status="in_progress" if change == "checks_pending" else "completed",
+                conclusion=None if change == "checks_pending" else "failure",
+            )
+    else:
+        async with ctx.factory() as db:
+            if change == "successor":
+                await claim_work(db, binding=ClaimBinding(ORG, 123, 43), owner=ClaimOwner(OwnerKind.ENGINE_FLOW, ctx.flow.id), event_id="successor")
+            elif change == "revision":
+                execution = await db.get(OrchestrationExecution, ctx.execution.id)
+                execution.revision += 1
+            elif change == "paused":
+                (await db.get(OrchestrationFlow, ctx.flow.id)).execution_paused = True
+            elif change in {"release_time", "release_event"}:
+                claim = await db.get(OrchestrationWorkClaim, ctx.identity.claim_id)
+                if change == "release_time":
+                    claim.released_at += timedelta(seconds=1)
+                else:
+                    claim.claim_event_id = "other"
+            elif change in {"policy", "expired"}:
+                plan = await db.get(OrchestrationAcceptedPlan, ctx.plan.id)
+                policy = dict(plan.plan_document["execution_policy"])
+                policy["policy_hash" if change == "policy" else "expires_at"] = (
+                    "c" * 64 if change == "policy" else (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+                )
+                plan.plan_document = {"execution_policy": policy}
+            elif change == "review_evidence":
+                action = await db.scalar(select(OrchestrationAction).where(OrchestrationAction.kind == "review_evidence"))
+                action.detail = dict(action.detail, publication_outstanding="true")
+            elif change == "merge_action":
+                db.add(
+                    OrchestrationAction(org_id=ORG, execution_id=ctx.execution.id, operation_key="uncertain-merge", kind=MERGE_KIND, status="unknown")
+                )
+            else:
+                binding = await db.get(OrchestrationPullRequestBinding, ctx.binding.id)
+                if change == "binding":
+                    binding.revision += 1
+                else:
+                    binding.accepted_scope = "{}"
+            await db.commit()
+    unchanged = await history(ctx)
+    with pytest.raises(CycleBlockedError):
+        await call(ctx, req, accept=True, actor_id=actor)
+    assert await history(ctx) == unchanged and not ctx.mutations
+    assert (await state(ctx))[2].state == "running"
+
+
+async def test_deployment_delivery_is_not_terminal_settlement(cycle, monkeypatch):
+    async with prepared_merge(cycle, monkeypatch) as ctx:
+        req, _ = await stranded(ctx)
+        async with ctx.factory() as db:
+            plan = await db.get(OrchestrationAcceptedPlan, ctx.plan.id)
+            document = json.loads(json.dumps(plan.plan_document))
+            document["execution_policy"]["allowed_actions"].append("deploy")
+            plan.plan_document = document
+            await db.commit()
+        with pytest.raises(CycleBlockedError, match="code_only_settlement_required"):
+            await call(ctx, req)
+
+
+@pytest.mark.parametrize("change", ["repository", "org", "merge_gate"])
+async def test_current_policy_must_still_authorize_this_delivery(merge, monkeypatch, change):
+    req, _ = await stranded(merge)
+    await amend_to_v3(merge, monkeypatch)
+    req.expected_plan_version = 3
+    async with merge.factory() as db:
+        plan = await db.scalar(select(OrchestrationAcceptedPlan).where(OrchestrationAcceptedPlan.version == 3))
+        document = json.loads(json.dumps(plan.plan_document))
+        field, value = {"repository": ("repository_ids", ["other/repo"]), "org": ("org_id", "other-org"), "merge_gate": ("human_gates", ["merge"])}[
+            change
+        ]
+        document["execution_policy"][field] = value
+        plan.plan_document = document
+        await db.commit()
+    with pytest.raises(CycleBlockedError):
+        await call(merge, req)
+
+
+@pytest.mark.parametrize("change", ["definition", "prerequisite", "actor"])
+async def test_unpreserved_plan3_refuses_prior_review(merge, monkeypatch, change):
+    req, _ = await stranded(merge)
+    await amend_to_v3(merge, monkeypatch, change)
+    req.expected_plan_version = 3
+    with pytest.raises(CycleBlockedError, match="current_execution_changed"):
+        await call(merge, req)
+
+
+async def test_standing_negative_app_review_cannot_be_withdrawn_by_recovery(merge, monkeypatch):
+    from dataclasses import replace
+
+    from src.orchestration.merge_evidence import GitHubEvidenceSource
+
+    req, _ = await stranded(merge)
+    req.expected_snapshot = (await call(merge, req))["snapshot"]
+    original = GitHubEvidenceSource.bound_pull_request
+
+    async def negative(self, **kwargs):
+        evidence = await original(self, **kwargs)
+        return replace(evidence, review_approved=False, review_state="changes_requested", foreign_changes_requested=False)
+
+    monkeypatch.setattr(GitHubEvidenceSource, "bound_pull_request", negative)
+    with pytest.raises(CycleBlockedError, match="merged_pr_review_not_approved"):
+        await call(merge, req, accept=True)
+    assert not merge.mutations and (await state(merge))[2].state == "running"
+
+
+async def test_existing_owner_surface_selects_explicit_terminal_mode(merge, monkeypatch):
+    from src.orchestration.review_recovery import request_review_recovery
+
+    req, _ = await stranded(merge)
+    monkeypatch.setattr("src.orchestration.review_cycle_dispatch.get_engine_authority_writer", lambda: merge.service.writer)
+    monkeypatch.setattr("src.orchestration.merge_controller.MergeProvider", lambda: merge.merge_services.provider)
+    monkeypatch.setattr("src.orchestration.merge_review.boto3.client", lambda *args, **kwargs: merge.merge_services.storage)
+    async with merge.factory() as db:
+        preview = await request_review_recovery(db, org_id=ORG, node_id=merge.node.id, actor_id="human", actor_role="owner", request=req)
+        assert preview["next_action"] == "conclude_verified_merge"
+    async with merge.factory() as db:
+        with pytest.raises(CycleBlockedError, match="human_plan_approver_required"):
+            await request_review_recovery(
+                db,
+                org_id=ORG,
+                node_id=merge.node.id,
+                actor_id="system:stalled-story-review",
+                actor_role="engine",
+                request=req,
+                autonomous=True,
+            )
+
+
+@pytest.mark.parametrize("change", ["successor", "revision"])
+async def test_final_database_fence_rejects_race_after_last_provider_read(merge, monkeypatch, change):
+    from src.orchestration import protected_merge_recovery as recovery
+
+    req, _ = await stranded(merge)
+    req.expected_snapshot = (await call(merge, req))["snapshot"]
+    before = await state(merge)
+    original = recovery.terminal
+    calls = 0
+
+    async def raced(*args, **kwargs):
+        nonlocal calls
+        answer = await original(*args, **kwargs)
+        calls += 1
+        if calls == 2:
+            async with merge.factory() as db:
+                if change == "successor":
+                    await claim_work(
+                        db,
+                        binding=ClaimBinding(ORG, 123, 43),
+                        owner=ClaimOwner(OwnerKind.ENGINE_FLOW, merge.flow.id),
+                        event_id="new-authorized-owner",
+                    )
+                else:
+                    row = await db.get(OrchestrationExecution, before[0].id)
+                    row.revision += 1
+                await db.commit()
+        return answer
+
+    monkeypatch.setattr(recovery, "terminal", raced)
+    old_history = await history(merge)
+    with pytest.raises(CycleBlockedError):
+        await call(merge, req, accept=True)
+    after = await state(merge)
+    assert calls == 2
+    assert after[0].phase == "merge_ready" and after[2].state == "running"
+    assert after[0].attempts == before[0].attempts and after[2].attempts == before[2].attempts
+    assert after[1].generation == (3 if change == "successor" else 2)
+    assert await history(merge) == old_history and not merge.mutations

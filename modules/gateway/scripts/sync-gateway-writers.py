@@ -1,0 +1,539 @@
+"""Release every registered gateway application writer without replacing its spec.
+
+The ordinary gateway and optional restricted chat listener are maintained here.
+Other Deployments require ADP_GATEWAY_WRITER_INVENTORY in the protected deployment
+environment: [{"deployment": "operator-app", "uid": "observed-kubernetes-uid",
+"container": "gateway", "entrypoint": "gateway"}]. Entrypoint is gateway or
+chat-tls. Bindings are exact, durable identities, not image/name selectors.
+
+--preview is read-only. Updates use image-only JSON Patch with UID, resourceVersion
+and complete spec tests. No Secrets, TLS resources, authority flags or schedules
+are read or changed. Unknown application processes fail closed, even if their
+current flags are disabled: a later configuration rollout can enable cleanup.
+"""
+
+import argparse
+import ast
+import copy
+import hashlib
+import json
+import os
+import re
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+PRIMARY = "bedrockgateway"
+MAINTAINED = {
+    PRIMARY: {"container": PRIMARY, "entrypoint": "gateway", "enrollment": "primary"},
+    "chat-sandbox-gateway": {
+        "container": "chat-sandbox-gateway",
+        "entrypoint": "chat-tls",
+        "enrollment": "maintained-chat",
+    },
+}
+NAME = re.compile(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?\Z")
+SOURCE_FILES = ("src/app.py", "src/orchestration/work_admission.py", "src/orchestration/work_claims.py")
+RUNTIME_READ = """import hashlib,json,os
+from pathlib import Path
+print(json.dumps({
+ 'authority_enabled':os.environ.get('AGENT_AUTHORITY_ENABLED','false').lower()=='true',
+ 'claims_enabled':os.environ.get('ADP_WORK_CLAIMS_ENABLED','false').lower()=='true',
+ 'source_hashes':{p:hashlib.sha256((Path('/app')/p).read_bytes()).hexdigest() for p in
+ ['src/app.py','src/orchestration/work_admission.py','src/orchestration/work_claims.py']}
+}))
+"""
+
+
+def command(args, *, timeout=60):
+    try:
+        return subprocess.check_output(args, text=True, stderr=subprocess.PIPE, timeout=timeout).strip()
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        # Never echo API objects, complete specs or exec output on failure.
+        raise RuntimeError(f"Release inspection command failed: {args[0]} {args[1]}") from exc
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def bindings(raw):
+    if len(raw) > 8192:
+        raise ValueError("Writer inventory is too large")
+    entries = json.loads(raw)
+    if not isinstance(entries, list) or len(entries) > 16:
+        raise ValueError("Writer inventory must be an array of at most 16 bindings")
+    result = copy.deepcopy(MAINTAINED)
+    seen_uids = set()
+    for entry in entries:
+        if not isinstance(entry, dict) or set(entry) != {"deployment", "uid", "container", "entrypoint"}:
+            raise ValueError("Writer binding requires deployment, uid, container and entrypoint")
+        if any(not isinstance(entry[k], str) for k in entry):
+            raise ValueError("Writer binding fields must be strings")
+        name, uid = entry["deployment"], entry["uid"]
+        if not NAME.fullmatch(name) or not NAME.fullmatch(entry["container"]):
+            raise ValueError("Invalid writer binding name")
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9-]{0,127}", uid):
+            raise ValueError("Invalid writer binding UID")
+        if name in result or uid in seen_uids:
+            raise ValueError("Duplicate or conflicting writer binding")
+        if entry["entrypoint"] not in {"gateway", "chat-tls"}:
+            raise ValueError("Unsupported writer entrypoint")
+        seen_uids.add(uid)
+        result[name] = {**entry, "enrollment": "explicit-inventory"}
+    return result
+
+
+def entrypoint(container, registry):
+    """Recognize the actual command, never enroll a container by its image alone."""
+    image = container.get("image", "")
+    gateway_image = image.startswith(registry + "@") or image.startswith(registry + ":")
+    argv = container.get("command", []) + container.get("args", [])
+    claims_config = any(e.get("name") in {"AGENT_AUTHORITY_ENABLED", "ADP_WORK_CLAIMS_ENABLED"} for e in container.get("env", [])) or any(
+        e.get("configMapRef", {}).get("name") in {"bedrockgateway-config", "adp-worker-authority-config"} for e in container.get("envFrom", [])
+    )
+    if not argv:
+        return "gateway" if gateway_image else ("unknown" if claims_config else None)  # Gateway Dockerfile CMD.
+    argv = [Path(argv[0]).name, *argv[1:]]
+    if re.fullmatch(r"python(?:3(?:\.\d+)?)?", argv[0]):
+        if len(argv) >= 3 and argv[1:3] == ["-m", "src.agentauth.chat_tls"]:
+            return "chat-tls"
+        if len(argv) >= 3 and argv[1:3] == ["-m", "controller.worker"]:
+            return "controller"  # Shares the image; does not run src.app.
+        if len(argv) >= 3 and argv[1:3] == ["-m", "uvicorn"]:
+            argv = argv[2:]
+    if argv[0] == "uvicorn" and "src.app:create_app" in argv[1:]:
+        return "gateway"
+    if argv[0] == "uvicorn" and "src.agentauth.chat_tls:create_app" in argv[1:]:
+        return "chat-tls"
+    if gateway_image or claims_config or any("src.app" in x or "src.agentauth.chat_tls" in x for x in argv):
+        return "unknown"
+    return None
+
+
+def containers(spec):
+    return [c for field in ("containers", "initContainers", "ephemeralContainers") for c in spec.get(field, [])]
+
+
+def active_pod_containers(pod):
+    for field, status_field in (
+        ("containers", "containerStatuses"),
+        ("initContainers", "initContainerStatuses"),
+        ("ephemeralContainers", "ephemeralContainerStatuses"),
+    ):
+        statuses = {s["name"]: s for s in pod.get("status", {}).get(status_field, [])}
+        for container in pod["spec"].get(field, []):
+            terminated = statuses.get(container["name"], {}).get("state", {}).get("terminated")
+            if terminated is not None and (
+                field == "ephemeralContainers"
+                or (field == "initContainers" and container.get("restartPolicy") != "Always" and terminated.get("exitCode") == 0)
+            ):
+                continue  # These processes have finished; ordinary init must succeed and cannot be a native sidecar.
+            yield field, container
+
+
+def starting_init(pod, field, container):
+    """Only ordinary, pre-application Pod initialization may be waited on."""
+    return (
+        field == "initContainers"
+        and container.get("restartPolicy") != "Always"
+        and pod.get("status", {}).get("phase") == "Pending"
+        and not any("running" in s.get("state", {}) for s in pod.get("status", {}).get("containerStatuses", []))
+    )
+
+
+def potential_writer(container, spec, registry):
+    kind = entrypoint(container, registry)
+    # A renamed image running as the gateway principal must not evade discovery.
+    return "unknown" if kind is None and spec.get("serviceAccountName") == "gateway-service" else kind
+
+
+class InventoryTurnoverError(ValueError):
+    """A fresh read proved process turnover; bounded retries may observe its successor."""
+
+
+class WriterStartupPendingError(ValueError):
+    """Unknown ordinary init is still active; never attested as a safe writer."""
+
+
+def runtime_fingerprint(managed, pods):
+    return digest(
+        {
+            "deployments": {
+                name: {
+                    "uid": d["metadata"]["uid"],
+                    "spec": d["spec"],
+                    "generation": d["metadata"].get("generation"),
+                    "status": {
+                        k: d.get("status", {}).get(k) for k in ("observedGeneration", "updatedReplicas", "readyReplicas", "availableReplicas")
+                    },
+                }
+                for name, d in managed.items()
+            },
+            "pods": sorted(
+                [
+                    {
+                        "uid": p["metadata"]["uid"],
+                        "name": p["metadata"]["name"],
+                        "deletion": p["metadata"].get("deletionTimestamp"),
+                        "spec": p["spec"],
+                        "phase": p.get("status", {}).get("phase"),
+                        "containers": p.get("status", {}).get("containerStatuses"),
+                    }
+                    for _, p, _ in pods
+                ],
+                key=lambda p: p["uid"],
+            ),
+        }
+    )
+
+
+def source_blobs(gateway_root, revision):
+    """Derive evidence from immutable Git blobs, not an arbitrary SHA label."""
+    checkout = Path(command(["git", "-C", str(gateway_root), "rev-parse", "--show-toplevel"]))
+    if gateway_root.resolve() != (checkout / "modules/gateway").resolve():
+        raise ValueError("Gateway root must be modules/gateway in the selected checkout")
+    blobs = {}
+    for path in SOURCE_FILES:
+        try:
+            blob = subprocess.check_output(
+                ["git", "-C", str(checkout), "show", f"{revision}:modules/gateway/{path}"], stderr=subprocess.PIPE, timeout=30
+            )
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+            raise ValueError("Selected source revision is not available in the checkout") from exc
+        if (gateway_root / path).read_bytes() != blob:
+            raise ValueError("Local gateway source differs from the selected immutable revision")
+        blobs[path] = blob
+    return blobs
+
+
+class Writers:
+    def __init__(self, *, namespace, image, inventory, source_hashes, timeout=1200):
+        self.namespace, self.image = namespace, image
+        self.registry = image.split("@", 1)[0]
+        self.inventory, self.source_hashes, self.timeout = inventory, source_hashes, timeout
+
+    def kubectl(self, *args, timeout=60):
+        return command(["kubectl", "-n", self.namespace, *args], timeout=timeout)
+
+    def permissions(self):
+        checks = [(verb, resource) for resource in ("deployments", "replicasets", "pods") for verb in ("get", "list")]
+        checks += [(verb, "pods/exec") for verb in ("get", "create")]
+        for verb, resource in checks:
+            if self.kubectl("auth", "can-i", verb, resource) != "yes":
+                raise ValueError(f"Release identity lacks {verb} {resource} in the selected namespace")
+
+    def patch_permissions(self, managed):
+        for name in managed:
+            if name != PRIMARY and self.kubectl("auth", "can-i", "patch", "deployment/" + name) != "yes":
+                raise ValueError(f"Release identity lacks patch deployment/{name} in the selected namespace")
+
+    def snapshot(self):
+        result = {}
+        for kind in ("deployments", "replicasets", "pods"):
+            items = json.loads(self.kubectl("get", kind, "-o", "json"))["items"]
+            if not isinstance(items, list) or len(items) > 1000:
+                raise ValueError("Writer inventory exceeds bounded namespace scan")
+            if any(x["metadata"].get("namespace") != self.namespace for x in items):
+                raise ValueError("Writer inventory crossed the selected namespace")
+            result[kind] = items
+        return result
+
+    def inspect(self, snapshot, *, allow_starting_init=False):
+        deployments = {x["metadata"]["name"]: x for x in snapshot["deployments"]}
+        if PRIMARY not in deployments:
+            raise ValueError("Primary gateway is missing")
+        managed = {}
+        for name, binding in self.inventory.items():
+            deployment = deployments.get(name)
+            if deployment is None:
+                if binding["enrollment"] == "maintained-chat":
+                    continue  # Delegated chat is optional, not a fresh install prerequisite.
+                raise ValueError(f"Enrolled writer Deployment is missing: {name}")
+            meta = deployment["metadata"]
+            if not meta.get("uid") or not meta.get("resourceVersion") or meta.get("deletionTimestamp"):
+                raise ValueError(f"Writer Deployment identity is unavailable: {name}")
+            if binding.get("uid", meta["uid"]) != meta["uid"]:
+                raise ValueError(f"Writer Deployment UID changed: {name}")
+            spec = deployment["spec"]["template"]["spec"]
+            target = [x for x in spec["containers"] if x["name"] == binding["container"]]
+            if spec.get("serviceAccountName") != "gateway-service" or len(target) != 1:
+                raise ValueError(f"Writer service account or container changed: {name}")
+            if entrypoint(target[0], self.registry) != binding["entrypoint"]:
+                raise ValueError(f"Writer entrypoint changed: {name}")
+            if not re.fullmatch(re.escape(self.registry) + r"@sha256:[0-9a-f]{64}", target[0]["image"]):
+                raise ValueError(f"Writer image must be a pinned target gateway image: {name}")
+            managed[name] = deployment
+        for name, deployment in deployments.items():
+            for container in containers(deployment["spec"]["template"]["spec"]):
+                kind = potential_writer(container, deployment["spec"]["template"]["spec"], self.registry)
+                if kind in {None, "controller"}:
+                    continue
+                if name not in managed or container["name"] != self.inventory[name]["container"]:
+                    raise ValueError(f"Unregistered or uncertain application writer: {name}/{container['name']}")
+        replicasets = {x["metadata"]["uid"]: x for x in snapshot["replicasets"]}
+        pods = []
+        pending_init = []
+        for pod in snapshot["pods"]:
+            if pod.get("status", {}).get("phase") in {"Succeeded", "Failed"}:
+                continue
+            for field, container in active_pod_containers(pod):
+                kind = potential_writer(container, pod["spec"], self.registry)
+                if kind in {None, "controller"}:
+                    continue
+                owners = [x for x in pod["metadata"].get("ownerReferences", []) if x.get("controller") and x["kind"] == "ReplicaSet"]
+                rs = replicasets.get(owners[0]["uid"]) if len(owners) == 1 else None
+                parents = [x for x in (rs or {}).get("metadata", {}).get("ownerReferences", []) if x.get("controller") and x["kind"] == "Deployment"]
+                parent = parents[0] if len(parents) == 1 else {}
+                name = parent.get("name")
+                if name not in managed or parent.get("uid") != managed[name]["metadata"]["uid"]:
+                    raise ValueError(f"Unregistered or uncertain active writer pod: {pod['metadata']['name']}")
+                if allow_starting_init and starting_init(pod, field, container):
+                    pending_init.append(pod["metadata"]["name"])
+                    continue  # Scan every remaining process before permitting a bounded startup wait.
+                if container["name"] != self.inventory[name]["container"] or kind != self.inventory[name]["entrypoint"]:
+                    raise ValueError(f"Unregistered or uncertain active writer pod: {pod['metadata']['name']}")
+                pods.append((name, pod, container))  # Include terminating old processes.
+        if pending_init:
+            raise WriterStartupPendingError(f"Writer initialization is still active: {','.join(sorted(set(pending_init)))}")
+        return managed, pods
+
+    def observe(self, name, pod, container):
+        observation = json.loads(
+            self.kubectl(
+                "exec",
+                "pod/" + pod["metadata"]["name"],
+                "-c",
+                container["name"],
+                "--",
+                "python",
+                "-S",
+                "-c",
+                RUNTIME_READ,
+            )
+        )
+        if (
+            set(observation) != {"authority_enabled", "claims_enabled", "source_hashes"}
+            or type(observation["authority_enabled"]) is not bool
+            or type(observation["claims_enabled"]) is not bool
+            or not isinstance(observation["source_hashes"], dict)
+            or set(observation["source_hashes"]) != set(SOURCE_FILES)
+            or any(not re.fullmatch(r"[0-9a-f]{64}", value) for value in observation["source_hashes"].values())
+        ):
+            raise ValueError("Invalid bounded writer runtime observation")
+        statuses = [x for x in pod.get("status", {}).get("containerStatuses", []) if x["name"] == container["name"]]
+        status = statuses[0] if len(statuses) == 1 else {}
+        return {
+            "deployment": name,
+            "enrollment": self.inventory[name]["enrollment"],
+            "pod": pod["metadata"]["name"],
+            "pod_uid": pod["metadata"]["uid"],
+            "container": container["name"],
+            "image_id": status.get("imageID", "").removeprefix("docker-pullable://"),
+            "terminating": bool(pod["metadata"].get("deletionTimestamp")),
+            **observation,
+        }
+
+    def observe_stable(self, managed, pods):
+        before = runtime_fingerprint(managed, pods)
+        try:
+            observations = [self.observe(n, p, c) for n, p, c in pods]
+        except RuntimeError:
+            fresh = self.inspect(self.snapshot(), allow_starting_init=True)
+            if runtime_fingerprint(*fresh) != before:
+                raise InventoryTurnoverError("Writer inventory changed during runtime inspection") from None
+            raise  # Stable permission, missing source or exec errors are not rollout retries.
+        fresh = self.inspect(self.snapshot(), allow_starting_init=True)
+        if runtime_fingerprint(*fresh) != before:
+            raise InventoryTurnoverError("Writer inventory changed during runtime inspection")
+        return observations
+
+    def patch(self, deployment):
+        meta = deployment["metadata"]
+        name = meta["name"]
+        containers = deployment["spec"]["template"]["spec"]["containers"]
+        index = next(i for i, c in enumerate(containers) if c["name"] == self.inventory[name]["container"])
+        expected = copy.deepcopy(deployment["spec"])
+        expected["template"]["spec"]["containers"][index]["image"] = self.image
+        if containers[index]["image"] == self.image:
+            return expected
+        patch = [
+            {"op": "test", "path": "/metadata/uid", "value": meta["uid"]},
+            {"op": "test", "path": "/metadata/resourceVersion", "value": meta["resourceVersion"]},
+            {"op": "test", "path": "/spec", "value": deployment["spec"]},
+            {"op": "replace", "path": f"/spec/template/spec/containers/{index}/image", "value": self.image},
+        ]
+        # Avoid placing a complete (potentially sensitive) spec in argv or logs.
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json") as file:
+            json.dump(patch, file)
+            file.flush()
+            self.kubectl("patch", "deployment/" + name, "--type=json", "--patch-file", file.name, "-o", "name")
+        after = json.loads(self.kubectl("get", "deployment/" + name, "-o", "json"))
+        if after["metadata"]["uid"] != meta["uid"] or after["spec"] != expected:
+            raise ValueError(f"Writer image-only patch readback changed identity or spec: {name}")
+        return expected
+
+    def converged(self, managed, pods, expected_specs):
+        for name, deployment in managed.items():
+            if name in expected_specs and deployment["spec"] != expected_specs[name]:
+                raise ValueError(f"Writer spec changed during rollout: {name}")
+            target = next(c for c in deployment["spec"]["template"]["spec"]["containers"] if c["name"] == self.inventory[name]["container"])
+            status, replicas = deployment.get("status", {}), deployment["spec"].get("replicas", 1)
+            if type(replicas) is not int or replicas < (1 if name == PRIMARY else 0):
+                raise ValueError(f"Invalid active writer replica count: {name}")
+            if (
+                target["image"] != self.image
+                or status.get("observedGeneration", 0) < deployment["metadata"].get("generation", 1)
+                or any(status.get(k, 0) != replicas for k in ("updatedReplicas", "readyReplicas", "availableReplicas"))
+            ):
+                return False
+            ready = [p for owner, p, _ in pods if owner == name and not p["metadata"].get("deletionTimestamp")]
+            if len(ready) < replicas:
+                return False
+        for _, pod, container in pods:
+            statuses = [c for c in pod.get("status", {}).get("containerStatuses", []) if c["name"] == container["name"]]
+            if (
+                pod.get("status", {}).get("phase") != "Running"
+                or len(statuses) != 1
+                or statuses[0].get("imageID", "").removeprefix("docker-pullable://") != self.image
+                or container["image"] != self.image
+                or (not pod["metadata"].get("deletionTimestamp") and not statuses[0].get("ready"))
+            ):
+                return False
+        return True
+
+    def plans(self, managed):
+        return [
+            {
+                "deployment": name,
+                "uid": d["metadata"]["uid"],
+                "resource_version": d["metadata"]["resourceVersion"],
+                "enrollment": self.inventory[name]["enrollment"],
+                "entrypoint": self.inventory[name]["entrypoint"],
+                "container": self.inventory[name]["container"],
+                "spec_sha256": digest(d["spec"]),
+                "image_before": next(
+                    c["image"] for c in d["spec"]["template"]["spec"]["containers"] if c["name"] == self.inventory[name]["container"]
+                ),
+            }
+            for name, d in managed.items()
+        ]
+
+    def run(self, *, preview=False, verify_only=False):
+        self.permissions()
+        managed, pods = self.inspect(self.snapshot())  # Entire inventory before the first patch.
+        plans = self.plans(managed)
+        report = {
+            "namespace": self.namespace,
+            "image": self.image,
+            "expected_source_hashes": self.source_hashes,
+            "deployments": plans,
+            "status": "preview" if preview else "verified",
+        }
+        if preview:
+            for attempt in range(3):
+                try:
+                    report["pods"] = self.observe_stable(managed, pods)
+                    report["deployments"] = self.plans(managed)
+                    return report
+                except InventoryTurnoverError:
+                    if attempt == 2:
+                        raise
+                    managed, pods = self.inspect(self.snapshot())
+        expected_specs = {}
+        if not verify_only:
+            # Primary image rollout is owned by the gateway manifest stage.
+            primary = next(p for p in plans if p["deployment"] == PRIMARY)
+            if primary["image_before"] != self.image:
+                raise ValueError("Primary gateway must already use the selected immutable release")
+            self.patch_permissions(managed)
+            for name, deployment in managed.items():
+                if name != PRIMARY:
+                    expected_specs[name] = self.patch(deployment)
+        deadline = time.monotonic() + self.timeout
+        original_uids = {n: d["metadata"]["uid"] for n, d in managed.items()}
+        while True:
+            try:
+                managed, pods = self.inspect(self.snapshot(), allow_starting_init=not verify_only)
+            except WriterStartupPendingError:
+                if verify_only or time.monotonic() >= deadline:
+                    raise
+                time.sleep(min(5, max(0, deadline - time.monotonic())))
+                continue
+            if {n: d["metadata"]["uid"] for n, d in managed.items()} != original_uids:
+                raise ValueError("Writer inventory changed during release")
+            if self.converged(managed, pods, expected_specs):
+                try:
+                    observations = self.observe_stable(managed, pods)
+                except (InventoryTurnoverError, WriterStartupPendingError):
+                    if verify_only or time.monotonic() >= deadline:
+                        raise
+                    time.sleep(min(5, max(0, deadline - time.monotonic())))
+                    continue
+                if any(p["source_hashes"] != self.source_hashes for p in observations):
+                    raise ValueError("Running claim-cleanup source differs from the selected release")
+                report["pods"] = observations
+                for plan in report["deployments"]:
+                    plan["image_after"] = self.image
+                return report
+            if verify_only or time.monotonic() >= deadline:
+                raise ValueError("Writer release is incomplete, including old terminating processes")
+            time.sleep(min(5, max(0, deadline - time.monotonic())))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--namespace", required=True)
+    parser.add_argument("--image", required=True)
+    parser.add_argument("--account", required=True)
+    parser.add_argument("--region", required=True)
+    parser.add_argument("--cluster", required=True)
+    parser.add_argument("--gateway-root", required=True)
+    parser.add_argument("--source-revision", required=True)
+    parser.add_argument("--report", required=True)
+    parser.add_argument("--timeout", type=int, default=1200)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--preview", action="store_true")
+    mode.add_argument("--verify-only", action="store_true")
+    args = parser.parse_args()
+    inventory = bindings(os.environ.get("ADP_GATEWAY_WRITER_INVENTORY", "[]"))
+    registry = f"{args.account}.dkr.ecr.{args.region}.amazonaws.com/adp-gateway"
+    if (
+        not re.fullmatch(r"[0-9]{12}", args.account)
+        or not NAME.fullmatch(args.namespace)
+        or not re.fullmatch(r"[0-9a-f]{40}", args.source_revision)
+        or not 0 <= args.timeout <= 1800
+        or not re.fullmatch(re.escape(registry) + r"@sha256:[0-9a-f]{64}", args.image)
+    ):
+        parser.error("Invalid immutable release target")
+    identity = json.loads(command(["aws", "sts", "get-caller-identity", "--output", "json"]))
+    cluster = command(["kubectl", "config", "view", "--minify", "-o", "jsonpath={.contexts[0].context.cluster}"])
+    if identity.get("Account") != args.account or cluster != f"arn:aws:eks:{args.region}:{args.account}:cluster/{args.cluster}":
+        raise ValueError("AWS account or active Kubernetes cluster differs from release target")
+    gateway_root = Path(args.gateway_root)
+    blobs = source_blobs(gateway_root, args.source_revision)
+    claims = ast.parse(blobs["src/orchestration/work_claims.py"])
+    release = next((node for node in claims.body if isinstance(node, ast.AsyncFunctionDef) and node.name == "release_work"), None)
+    if (
+        not any(isinstance(node, ast.AsyncFunctionDef) and node.name == "_unfinished_bound_review" for node in claims.body)
+        or release is None
+        or not any(
+            isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_unfinished_bound_review"
+            for node in ast.walk(release)
+        )
+    ):
+        raise ValueError("Selected release lacks the bound delivery claim-retention guard")
+    source_hashes = {p: hashlib.sha256(blob).hexdigest() for p, blob in blobs.items()}
+    result = Writers(namespace=args.namespace, image=args.image, inventory=inventory, source_hashes=source_hashes, timeout=args.timeout).run(
+        preview=args.preview, verify_only=args.verify_only
+    )
+    result["source_revision"] = args.source_revision
+    with os.fdopen(os.open(args.report, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as file:
+        json.dump(result, file, indent=2)
+        file.write("\n")
+    print(json.dumps({"status": result["status"], "deployments": len(result["deployments"]), "pods": len(result["pods"])}))
+
+
+if __name__ == "__main__":
+    main()
