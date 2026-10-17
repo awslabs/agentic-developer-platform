@@ -45,7 +45,7 @@ async def runtime(store, db_session_factory, tmp_path):
         "source_ref": {"repo": "chat/session-a"},
         "arrived_at": datetime.fromtimestamp(now, UTC).isoformat(),
     }
-    provision_root(store, envelope, source="chat", human_id="human", now=datetime.fromtimestamp(now, UTC))
+    provision_root(store, envelope, source="chat", human_id="human", team_id="team", now=datetime.fromtimestamp(now, UTC))
     store.bind(invocation_id="run-a", digest=envelope_digest(envelope), pod=POD, now=datetime.fromtimestamp(now, UTC))
     table = boto3.resource("dynamodb", region_name="us-east-1").create_table(
         TableName="context",

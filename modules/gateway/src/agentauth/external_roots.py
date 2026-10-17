@@ -23,12 +23,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from src.agentauth.bootstrap import BootstrapRefusedError, BootstrapStore, envelope_digest
-from src.agentauth.chat_authority import current_tenant_member
+from src.agentauth.chat_authority import current_tenant_member, tenant_member_user
 from src.agentauth.grants import AgentAction, AuthorityReference, DelegatedGrant, TargetRelationship
 from src.agentauth.model_policy import ModelPolicyError, canonical_json, ensure_snapshot_report_only, registered_compatibility_class
 from src.agentauth.store import AuthorityStoreError
 from src.agentauth.work_routes import PROOF_HEADER, verify_producer
 from src.shared.database import get_db
+from src.shared.identity.workspaces import primary_team_for_workspace
 from src.shared.models.organization import User
 from src.shared.models.vault import UserIdentity
 
@@ -110,8 +111,29 @@ async def canonical_human(session: AsyncSession, binding: RootBinding, subject: 
     return users[0].id
 
 
-def provision_root(store: BootstrapStore, envelope: dict, *, source: str, human_id: str, now: datetime, service_identity: str | None = None) -> None:
-    """Self-monitoring model authority; this never grants dispatch or control."""
+async def canonical_team(session: AsyncSession, binding: RootBinding, human_id: str) -> str:
+    """The team the chat launch will carry, derived exactly as ``admit_chat`` does.
+
+    The intake envelope's ``team_id`` belongs to the session principal's user row,
+    which for a human with duplicate rows is not the canonical member; registering
+    it would refuse every invoke and finalize against the admitted launch.
+    """
+    user = await tenant_member_user(session, binding.tenant_id, human_id)
+    if user is None:
+        raise HTTPException(403, "model root refused")
+    team = await primary_team_for_workspace(session, user, binding.tenant_id)
+    return team.id if team else ""
+
+
+def provision_root(
+    store: BootstrapStore, envelope: dict, *, source: str, human_id: str, team_id: str, now: datetime, service_identity: str | None = None
+) -> None:
+    """Self-monitoring model authority; this never grants dispatch or control.
+
+    ``human_id`` and ``team_id`` are the canonical owner tuple admission will bind
+    (``tenant_member_user`` + ``primary_team_for_workspace``), never the intake
+    principal's own row or team from the envelope.
+    """
     invocation, tenant = envelope["message_id"], envelope["tenant_id"]
     repo = envelope["source_ref"]["repo"]
     created = datetime.fromisoformat(envelope["arrived_at"].replace("Z", "+00:00"))
@@ -169,7 +191,7 @@ def provision_root(store: BootstrapStore, envelope: dict, *, source: str, human_
         if input_table is None or (input_expiry <= int(now.timestamp()) and store._read(f"INVOCATION#{invocation}", "DISPATCH") is None):
             raise BootstrapRefusedError("retained chat input unavailable")
         metadata["chat_user_turn"], input_item = protected_user_turn(envelope, human_id=human_id, expires_at=input_expiry)
-        delivery = protected_delivery(envelope, human_id)
+        delivery = protected_delivery(envelope, human_id, team_id)
         if delivery is not None:
             metadata["chat_delivery"] = delivery
         retained_chat_input = (input_table.name, input_item)
@@ -218,6 +240,7 @@ async def admit_root(
 
             await require_managed_association(session, binding)
         human_id = await canonical_human(session, binding, body.subject)
+        team_id = await canonical_team(session, binding, human_id) if body.source == "chat" else ""
         invocation = envelope["message_id"]
         if not isinstance(invocation, str) or not 1 <= len(invocation) <= 128:
             raise ValueError()
@@ -265,7 +288,7 @@ async def admit_root(
                 except (ChatAuthorizationUnavailableError, BotoCoreError, ClientError):
                     raise HTTPException(503, "chat mailbox unavailable") from None
                 envelope["session_mode"] = selected_mode
-        await run_in_threadpool(provision_root, store, envelope, source=body.source, human_id=human_id, now=datetime.now(UTC))
+        await run_in_threadpool(provision_root, store, envelope, source=body.source, human_id=human_id, team_id=team_id, now=datetime.now(UTC))
         snapshot = await ensure_snapshot_report_only(session, store=store, invocation_id=invocation)
         if mailbox is not None and selected_mode == "persistent":
             try:

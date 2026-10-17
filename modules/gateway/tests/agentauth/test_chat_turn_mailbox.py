@@ -720,7 +720,7 @@ async def test_followup_root_guard_with_synthetic_committed_cursor(mailbox, chan
             "message": "Follow up",
             "team_id": "team",
         }
-        provision_root(runtime[1].store, envelope, source="chat", human_id="another", now=datetime.fromtimestamp(runtime[-1], UTC))
+        provision_root(runtime[1].store, envelope, source="chat", human_id="another", team_id="team", now=datetime.fromtimestamp(runtime[-1], UTC))
     elif change != "missing_root":
         changes = {"session_id": "other-session", "source_ref": {"repo": "chat/other-session"}} if change == "other_session" else {}
         prepare(runtime, message_id="run-followup", message="Follow up", team_id="team", **changes)

@@ -13,13 +13,16 @@ from httpx import AsyncClient
 
 from src.agentauth import external_roots
 from src.agentauth.bootstrap import envelope_digest
+from src.agentauth.chat_authority import tenant_member_user
+from src.agentauth.chat_delivery import ChatDelivery, delivery_lookup_key
 from src.agentauth.chat_session_mailbox import ChatSessionMailbox
 from src.agentauth.external_roots import RootAdmission
 from src.agentauth.model_policy import _resolve_principal
 from src.orchestration import intake_wiring
 from src.shared.database import get_db
+from src.shared.identity.workspaces import primary_team_for_workspace
 from src.shared.models.onboarding import TenantMembership
-from src.shared.models.organization import Organization, User
+from src.shared.models.organization import Organization, Team, TeamMembership, User
 from src.shared.models.vault import UserIdentity
 from tests.agentauth.test_bootstrap_routes import store as store_fixture
 from tests.agentauth.test_work_producer import ROLE, proof
@@ -477,3 +480,57 @@ def test_supervisor_role_cannot_reuse_ingress_producer_identity(monkeypatch):
     with pytest.raises(HTTPException) as refusal:
         external_roots.root_bindings()
     assert refusal.value.status_code == 503
+
+
+# The intake session principal (a duplicate user row, #8011) carries its own team
+# in the ingest envelope; the canonical member resolved by the root has another.
+INTAKE_ROUTING = {
+    "channel": "webchat",
+    "org_id": "tenant",
+    "team_id": "intake-team",
+    "user_id": "shadow-row",
+    "task_id": "task-a",
+    "thread_id": "thread-a",
+    "owner_principal": '["tenant","tenant","intake-team","shadow-row","webchat"]',
+    "session_generation": 1_700_000_000,
+}
+
+
+@pytest.mark.parametrize("canonical_team", ["", "tenant-team"])
+async def test_chat_root_registers_the_delivery_with_the_canonical_tenant_team(root_client, store, db_session, monkeypatch, canonical_team):
+    """Dev defect (#8041): the registered delivery took ``team_id`` from the intake
+    principal while admission binds the canonical human's primary team in the
+    tenant (``""`` when they have none), so every invoke and finalize was refused.
+    The delivery must carry the admission team; the intake routing key stays."""
+    monkeypatch.setenv("ADP_CHAT_DATA_ENABLED", "true")
+    if canonical_team:
+        db_session.add_all(
+            [
+                Team(id=canonical_team, org_id="tenant", department_id="department", name="Tenant team"),
+                TeamMembership(id="human-primary", org_id="tenant", user_id="human", team_id=canonical_team, is_primary=True),
+            ]
+        )
+        await db_session.commit()
+    document = body()
+    document["envelope"].update(INTAKE_ROUTING)
+    response = await post(root_client, document)
+    assert response.status_code == 200, response.text
+    delivery = ChatDelivery.model_validate_json(store._read("TENANT#tenant", "EXEC#root-a")["chat_delivery"]["S"])
+    member = await tenant_member_user(db_session, "tenant", "human")
+    admitted = await primary_team_for_workspace(db_session, member, "tenant")
+    assert delivery.team_id == (admitted.id if admitted else "") == canonical_team
+    assert delivery.team_id != INTAKE_ROUTING["team_id"]
+    assert (delivery.user_id, delivery.tenant_id, delivery.session_id, delivery.run_id) == ("human", "tenant", "session-a", "root-a")
+    assert delivery.owner_principal == INTAKE_ROUTING["owner_principal"]
+    assert response.json()["envelope"]["owner_principal"] == INTAKE_ROUTING["owner_principal"]
+    lookup = delivery_lookup_key("tenant", "session-a", "task-a")
+    assert store._read(lookup["pk"]["S"], lookup["sk"]["S"])["run_id"] == {"S": "root-a"}
+    assert (await post(root_client, document)).json()["envelope"] == response.json()["envelope"]
+
+
+async def test_chat_root_still_refuses_a_forged_intake_routing_key(root_client, store, monkeypatch):
+    monkeypatch.setenv("ADP_CHAT_DATA_ENABLED", "true")
+    document = body()
+    document["envelope"].update(INTAKE_ROUTING, owner_principal='["tenant","tenant","","human","webchat"]')
+    assert (await post(root_client, document)).status_code == 403
+    assert store._read("TENANT#tenant", "EXEC#root-a") is None

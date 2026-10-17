@@ -217,7 +217,7 @@ async def test_persistent_pending_handoff_recovers_publication_after_lock_promot
             "source_ref": {"repo": "chat/session-a"},
             "correlation": {"correlation_id": "run-next", "root_human_id": "human", "is_human_rooted": True},
         }
-        provision_root(runtime[1].store, final, source="chat", human_id="human", now=datetime.fromtimestamp(runtime[-1], UTC))
+        provision_root(runtime[1].store, final, source="chat", human_id="human", team_id="team", now=datetime.fromtimestamp(runtime[-1], UTC))
         ChatSessionMailbox(runtime[2]).accept(
             session_id="session-a",
             owner=("tenant", "team", "human"),

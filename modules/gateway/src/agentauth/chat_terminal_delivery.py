@@ -5,7 +5,7 @@ from decimal import Decimal
 
 from src.agentauth.bootstrap import envelope_digest
 from src.agentauth.chat_capability import ChatAuthorizationRefusedError, ChatAuthorizationUnavailableError
-from src.agentauth.chat_delivery import ChatDelivery
+from src.agentauth.chat_delivery import ChatDelivery, owner_mismatch
 
 
 def prepare_terminal_delivery(execution, launch, terminal, reply):
@@ -15,10 +15,11 @@ def prepare_terminal_delivery(execution, launch, terminal, reply):
         return None
     try:
         delivery = ChatDelivery.model_validate_json(execution["chat_delivery"]["S"])
-        if any(getattr(delivery, field) != getattr(launch, field) for field in ("run_id", "tenant_id", "user_id", "team_id", "session_id")):
-            raise ValueError
     except (KeyError, TypeError, ValueError):
         raise ChatAuthorizationRefusedError("chat terminal delivery owner mismatch") from None
+    mismatch = owner_mismatch(delivery, launch)
+    if mismatch:
+        raise ChatAuthorizationRefusedError("chat terminal delivery owner mismatch: " + ",".join(mismatch))
     outcome = terminal["outcome"]
     if outcome == "completed":
         content = reply.get("content") if isinstance(reply, dict) else None

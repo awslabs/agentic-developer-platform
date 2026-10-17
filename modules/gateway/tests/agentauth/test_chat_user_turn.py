@@ -47,7 +47,7 @@ def prepare(runtime, **changes):
         "attachments": ["art_0123456789ab"],
         **changes,
     }
-    provision_root(runtime[1].store, envelope, source="chat", human_id="human", now=datetime.fromtimestamp(runtime[-1], UTC))
+    provision_root(runtime[1].store, envelope, source="chat", human_id="human", team_id="team", now=datetime.fromtimestamp(runtime[-1], UTC))
     return envelope
 
 
@@ -349,7 +349,7 @@ async def test_consumed_input_retry_survives_input_expiry_and_verifies_scrubbed_
     launch = chat_admission.ChatLaunchStore(runtime[1].store).load("run-user")
     chat_admission.renew_lease(runtime[1], launch, now=runtime[-1] + 3)
     monkeypatch.setattr(chat_data_routes, "clock", lambda: runtime[-1] + 6)
-    provision_root(runtime[1].store, envelope, source="chat", human_id="human", now=datetime.fromtimestamp(runtime[-1] + 6, UTC))
+    provision_root(runtime[1].store, envelope, source="chat", human_id="human", team_id="team", now=datetime.fromtimestamp(runtime[-1] + 6, UTC))
     assert (await accept(client, runtime, envelope)).status_code == 200
     message = next(row for row in rows(runtime) if row["SK"].startswith("msg#"))
     assert message["content"] == "Inspect π [REDACTED:PASSWORD]"

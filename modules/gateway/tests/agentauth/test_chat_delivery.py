@@ -308,10 +308,33 @@ async def test_ndjson_path_also_relays_before_returning_receipt(model, transport
 
 def test_registration_rejects_inconsistent_owner_and_keeps_canonical_identity():
     envelope = {**ROUTING, "message_id": "run-a", "session_id": "session-a", "tenant_id": "tenant"}
-    retained = protected_delivery(envelope, "canonical-human")
-    assert json.loads(retained["S"])["user_id"] == "canonical-human"
+    retained = json.loads(protected_delivery(envelope, "canonical-human", "")["S"])
+    # The comparison fields are the canonical owner tuple admission binds; the
+    # intake routing key the response Lambda needs is kept exactly as supplied.
+    assert (retained["user_id"], retained["team_id"]) == ("canonical-human", "")
+    assert retained["owner_principal"] == OWNER
     with pytest.raises(ValueError):
-        protected_delivery({**envelope, "owner_principal": "forged"}, "human")
+        protected_delivery({**envelope, "owner_principal": "forged"}, "human", "team")
+
+
+@pytest.mark.parametrize(
+    ("changes", "named"),
+    [
+        ({"team_id": "intake-team"}, "team_id"),
+        ({"team_id": ""}, "team_id"),
+        ({"user_id": "other"}, "user_id"),
+        ({"user_id": "other", "team_id": "intake-team"}, "user_id,team_id"),
+        ({"session_id": "other-session"}, "session_id"),
+    ],
+)
+def test_owner_delivery_refusal_names_only_the_differing_fields(model, changes, named):
+    launch = model.launch.model_copy(update=changes)
+    with pytest.raises(chat_delivery.ChatAuthorizationRefusedError, match=rf"^chat owner delivery mismatch: {named}$"):
+        chat_delivery.load_delivery(model.runtime[1], launch)
+    registered = chat_delivery.load_delivery(model.runtime[1], model.launch)
+    assert registered.team_id == "team"
+    with pytest.raises(chat_delivery.ChatAuthorizationRefusedError, match=rf"^chat stream delivery changed: {named}$"):
+        append_stream_event(model.runtime[1], launch, registered, "foreign", {}, now=int(time.time()))
 
 
 async def test_large_text_is_split_into_bounded_browser_frames(model, transport):

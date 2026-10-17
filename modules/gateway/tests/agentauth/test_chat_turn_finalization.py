@@ -1,13 +1,16 @@
 """Trusted terminal reconciliation through real HTTP and transactional emulators."""
 
 import json
+from types import SimpleNamespace
 
 import pytest
 from botocore.exceptions import EndpointConnectionError
 
 from src.agentauth.bootstrap import envelope_digest
 from src.agentauth.chat_capability import ChatAuthorizationRefusedError
+from src.agentauth.chat_delivery import protected_delivery
 from src.agentauth.chat_model_journal import ChatModelJournal
+from src.agentauth.chat_terminal_delivery import prepare_terminal_delivery
 from tests.agentauth import test_chat_history_write as history
 from tests.agentauth import test_chat_turn_result as results
 from tests.agentauth.test_chat_sandbox_exit import supervisor
@@ -339,3 +342,52 @@ async def test_corrupt_accounting_fails_closed_and_can_be_reconciled_after_seali
     model_operation(runtime)
     assert (await request(client, runtime)).json()["accounting_status"] == "unresolved"
     assert runtime[1].store._read(item["pk"]["S"], item["sk"]["S"])["document"] != item["document"]
+
+
+OWNER_LAUNCH = {"run_id": "run-write", "tenant_id": "tenant", "user_id": "human", "team_id": "team", "session_id": "session-a"}
+TERMINAL = {"outcome": "completed", "retryable": False, "accounting_status": "settled"}
+
+
+def registered_delivery(team_id="team"):
+    envelope = {
+        "message_id": "run-write",
+        "session_id": "session-a",
+        "tenant_id": "tenant",
+        "channel": "webchat",
+        "org_id": "tenant",
+        "team_id": "intake-team",
+        "user_id": "shadow-row",
+        "task_id": "task-a",
+        "thread_id": "thread-a",
+        "owner_principal": '["tenant","tenant","intake-team","shadow-row","webchat"]',
+        "session_generation": 1_700_000_000,
+    }
+    return {"chat_delivery": protected_delivery(envelope, "human", team_id)}
+
+
+@pytest.mark.parametrize(
+    ("changes", "named"),
+    [
+        ({"team_id": "intake-team"}, "team_id"),
+        ({"team_id": ""}, "team_id"),
+        ({"user_id": "other"}, "user_id"),
+        ({"run_id": "run-other", "user_id": "other"}, "run_id,user_id"),
+        ({"tenant_id": "elsewhere", "session_id": "session-b"}, "tenant_id,session_id"),
+    ],
+)
+def test_terminal_delivery_refusal_names_only_the_differing_owner_fields(changes, named):
+    launch = SimpleNamespace(**{**OWNER_LAUNCH, **changes})
+    with pytest.raises(ChatAuthorizationRefusedError, match=rf"^chat terminal delivery owner mismatch: {named}$"):
+        prepare_terminal_delivery(registered_delivery(), launch, TERMINAL, {"content": "Reply"})
+
+
+def test_terminal_delivery_binds_the_registered_canonical_team_not_the_intake_team():
+    """The delivery registered with the canonical tenant team (``""`` here, as on
+    dev) is accepted by a launch admitted with that same team even though the
+    intake routing key names another team."""
+    item = prepare_terminal_delivery(registered_delivery(""), SimpleNamespace(**{**OWNER_LAUNCH, "team_id": ""}), TERMINAL, {"content": "Reply"})
+    delivery = json.loads(item["document"]["S"])["delivery"]
+    assert delivery["team_id"] == ""
+    assert delivery["owner_principal"] == '["tenant","tenant","intake-team","shadow-row","webchat"]'
+    with pytest.raises(ChatAuthorizationRefusedError, match="^chat terminal delivery owner mismatch$"):
+        prepare_terminal_delivery({"chat_delivery": {"S": "not json"}}, SimpleNamespace(**OWNER_LAUNCH), TERMINAL, {"content": "Reply"})

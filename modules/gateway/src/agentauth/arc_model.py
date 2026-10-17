@@ -211,6 +211,7 @@ async def arc_model_decision(body: ArcModelRequest, request: Request, db: AsyncS
                 envelope,
                 source="github_actions",
                 human_id=owner,
+                team_id="",
                 now=now,
                 service_identity=None if human else binding.service_identity,
             )

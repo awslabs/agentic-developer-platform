@@ -79,7 +79,7 @@ async def admit_other_user(client, runtime, db_session_factory, monkeypatch, ten
         "message": "Another user's prompt",
         "attachments": [],
     }
-    provision_root(runtime[1].store, envelope, source="chat", human_id="other-human", now=datetime.fromtimestamp(runtime[-1], UTC))
+    provision_root(runtime[1].store, envelope, source="chat", human_id="other-human", team_id=team, now=datetime.fromtimestamp(runtime[-1], UTC))
     runtime[4]["uid"] = "other-chat-pod"
     response = await admit(client, runtime, run_id="run-other", envelope_digest=envelope_digest(envelope), pod_uid="other-chat-pod")
     assert response.status_code == 200, response.text
