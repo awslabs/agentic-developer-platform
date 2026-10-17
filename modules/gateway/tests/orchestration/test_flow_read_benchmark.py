@@ -347,7 +347,8 @@ def test_cleanup_stops_only_identified_owned_clients(tmp_path, monkeypatch):
     alive = [True]
     calls = []
     monkeypatch.setattr(command, "process_start", lambda pid: "start-time" if alive[0] else None)
-    monkeypatch.setattr(command, "active_owned_group", lambda pid, start: alive[0])
+    monkeypatch.setattr(command, "active_owned_group", lambda pid, start, owner=None: alive[0])
+    monkeypatch.setattr(command, "marked_clients", lambda owner, start: [])
 
     def terminate(pid, signal):
         calls.append((pid, signal))

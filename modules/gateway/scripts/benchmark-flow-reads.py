@@ -56,7 +56,8 @@ class RunBudget:
                     "active_seconds": self.clock() - self.started, "active_limit_seconds": MAX_ACTIVE_SECONDS,
                     "reader_limit": 5, "drain_limit_seconds": DRAIN_SECONDS, "consecutive_failures": self.failures,
                     "state": self.state, "run_id": self.run_id, "owned_workspace": str(self.workspace.resolve()),
-                    "owned_fixtures": [], "client_pid": self.client_pid, "client_start": self.client_start}
+                    "owned_fixtures": [], "client_pid": self.client_pid, "client_start": self.client_start,
+                    "client_owner": self.run_id if self.client_pid is not None else None}
         temporary = self.manifest.with_name(self.manifest.name + ".tmp")
         temporary.write_text(json.dumps(manifest, indent=2) + "\n")
         temporary.chmod(0o600)
@@ -83,7 +84,32 @@ def process_start(pid: int) -> str | None:
         return None
 
 
-def active_owned_group(pid: int, start: str) -> bool:
+CLIENT_OWNER_ENV = "ADP_FLOW_READ_BENCHMARK_OWNER"
+
+
+def marked_clients(owner: str | None, start: str) -> list[tuple[int, str]]:
+    """Find this launch's detached children even after their parent has exited."""
+    if owner is None:
+        return []
+    marker = f"{CLIENT_OWNER_ENV}={owner}".encode()
+    clients = []
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdecimal():
+            continue
+        try:
+            fields = (entry / "stat").read_text().rsplit(")", 1)[1].split()
+            if fields[0] == "Z" or int(fields[19]) < int(start):
+                continue
+            # The marker is passed only in the launched child's environment,
+            # never added to this process or to unrelated operator commands.
+            if marker in (entry / "environ").read_bytes().split(b"\0"):
+                clients.append((int(entry.name), fields[19]))
+        except (OSError, IndexError):
+            continue
+    return clients
+
+
+def active_owned_group(pid: int, start: str, owner: str | None = None) -> bool:
     """An exited launcher does not imply its browser descendants have exited."""
     current = process_start(pid)
     if current is not None and current != start:
@@ -101,27 +127,37 @@ def active_owned_group(pid: int, start: str) -> bool:
             raise ValueError("client session identity changed")
         if fields[0] != "Z":
             return True
-    return False
+    return bool(marked_clients(owner, start))
 
 
-def stop_owned_group(pid: int, start: str, *, reap=lambda: None, deadline: float | None = None) -> bool:
+def stop_owned_group(pid: int, start: str, *, owner: str | None = None, reap=lambda: None, deadline: float | None = None) -> bool:
     """Drain only the recorded session, including children after launcher exit."""
     deadline = deadline if deadline is not None else time.monotonic() + DRAIN_SECONDS
     for sig, until in ((signal.SIGTERM, deadline - min(5, DRAIN_SECONDS / 2)), (signal.SIGKILL, deadline)):
         reap()
-        if not active_owned_group(pid, start):
+        if not active_owned_group(pid, start, owner):
             return True
         try:
             os.killpg(pid, sig)
         except ProcessLookupError:
-            return True
-        while time.monotonic() < until:
+            pass  # Detached children may still carry this launch's marker.
+        signalled = set()
+        while True:
+            for child, identity in marked_clients(owner, start):
+                if (child, identity) not in signalled and process_start(child) == identity:
+                    try:
+                        os.kill(child, sig)
+                    except ProcessLookupError:
+                        pass
+                    signalled.add((child, identity))
             reap()
-            if not active_owned_group(pid, start):
+            if not active_owned_group(pid, start, owner):
                 return True
+            if time.monotonic() >= until:
+                break
             time.sleep(min(0.1, max(0, until - time.monotonic())))
     reap()
-    return not active_owned_group(pid, start)
+    return not active_owned_group(pid, start, owner)
 
 
 def cleanup_owned(manifest: Path, *, drain_deadline: float | None = None) -> dict:
@@ -134,11 +170,15 @@ def cleanup_owned(manifest: Path, *, drain_deadline: float | None = None) -> dic
     receipt = {"run_id": run_id, "removed_workspace": False, "client_stopped": False,
                "owned_fixture_remnants": ownership.get("owned_fixtures", []), "failures": []}
     pid, start = ownership.get("client_pid"), ownership.get("client_start")
+    receipt["client_stopped"] = pid is None
+    owner = ownership.get("client_owner")
+    if owner is not None and owner != run_id:
+        raise ValueError("client ownership marker mismatch")
     if pid is not None and start is None:
         receipt["failures"].append("client_identity_unavailable")
     if pid is not None and start is not None:
         try:
-            receipt["client_stopped"] = stop_owned_group(pid, start, deadline=drain_deadline)
+            receipt["client_stopped"] = stop_owned_group(pid, start, owner=owner, deadline=drain_deadline)
             if not receipt["client_stopped"]:
                 receipt["failures"].append("client_not_stopped")
         except (OSError, ValueError):
@@ -177,7 +217,7 @@ async def run_browser(environment: dict[str, str], budget: RunBudget) -> int:
         raise TimeoutError("active time limit reached")
     process = subprocess.Popen(
         ["npx", "playwright", "test", "--config", "tests/e2e/flow-read-benchmark.config.ts"],
-        cwd=FRONTEND, env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        cwd=FRONTEND, env={**environment, CLIENT_OWNER_ENV: budget.run_id}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         start_new_session=True,
     )
     budget.client_pid = process.pid
@@ -194,7 +234,7 @@ async def run_browser(environment: dict[str, str], budget: RunBudget) -> int:
     finally:
         budget.drain_deadline = time.monotonic() + DRAIN_SECONDS
         if budget.client_start is None or not stop_owned_group(
-            process.pid, budget.client_start, reap=process.poll, deadline=budget.drain_deadline
+            process.pid, budget.client_start, owner=budget.run_id, reap=process.poll, deadline=budget.drain_deadline
         ):
             raise RuntimeError("owned browser session did not stop")
         budget.client_pid = None
