@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { readFile } from 'node:fs/promises';
 import { request } from 'node:https';
+import { supervisorLog } from './supervisor-log';
 import { buildSandboxPod, validateSandboxAssignment, type SandboxPodInput } from './sandbox-pod';
 import { bindSandboxGateway, SANDBOX_CA_NAME, SANDBOX_GATEWAY_HOST, type SandboxGatewayBinding } from './sandbox-gateway-binding';
 import {
@@ -97,6 +98,16 @@ export const SANDBOX_START_POLL_MS = 500;
 const SANDBOX_START_DEADLINE_DEFAULT_MS = 60_000;
 const SANDBOX_START_DEADLINE_MIN_MS = 5_000;
 const SANDBOX_START_DEADLINE_MAX_MS = 300_000;
+const SANDBOX_PULL_ALLOWANCE_DEFAULT_MS = 180_000;
+const SANDBOX_PULL_ALLOWANCE_MAX_MS = 600_000;
+/**
+ * Container waiting reasons under which the sandbox can never start: the kubelet has given up
+ * on the image or the container configuration, so waiting for the deadline only delays the
+ * failure (#8059).
+ */
+const SANDBOX_START_FAILURE_REASONS: ReadonlySet<string> = new Set([
+  'ImagePullBackOff', 'ErrImagePull', 'InvalidImageName', 'CreateContainerConfigError', 'CreateContainerError',
+]);
 
 /**
  * How long the supervisor waits for a created sandbox pod to reach Running before it
@@ -114,12 +125,41 @@ export function sandboxStartDeadlineMs(env: NodeJS.ProcessEnv = process.env): nu
 }
 
 /**
+ * Extra time the supervisor grants once, on top of the start deadline, while the kubelet is
+ * still creating the sandbox container (which is where a new image digest is pulled; a cold
+ * node needed 1 m 49 s on dev, #8059). ADP_CHAT_SANDBOX_PULL_ALLOWANCE_MS, 0..600 s; default
+ * 180 s. A failed pull is never waited for (see SANDBOX_START_FAILURE_REASONS).
+ */
+export function sandboxPullAllowanceMs(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env.ADP_CHAT_SANDBOX_PULL_ALLOWANCE_MS;
+  if (raw === undefined || raw === '') return SANDBOX_PULL_ALLOWANCE_DEFAULT_MS;
+  const value = /^[0-9]{1,6}$/.test(raw) ? Number(raw) : NaN;
+  if (!Number.isSafeInteger(value) || value > SANDBOX_PULL_ALLOWANCE_MAX_MS) {
+    throw new Error('Chat sandbox pull allowance invalid');
+  }
+  return value;
+}
+
+export type SandboxStartState = 'running' | 'pending' | 'pulling' | 'failed' | 'ended';
+
+/** Waiting reasons of the expected containers (`ContainerCreating`, `ImagePullBackOff`, ...). */
+export function sandboxWaitingReasons(pod: ObservedPod | null, containers: readonly string[]): string[] {
+  return (pod?.status?.containerStatuses ?? [])
+    .filter(status => typeof status.name === 'string' && containers.includes(status.name))
+    .map(status => (status.state as { waiting?: { reason?: unknown } } | undefined)?.waiting?.reason)
+    .filter((reason): reason is string => typeof reason === 'string');
+}
+
+/**
  * Mirrors the gateway's workload verifier (src/agentauth/workload.py::verify_bound): a pod is
  * started only when its phase is Running, every expected container is in the `running` state
  * and a podIP is assigned. A pod that reached a terminal phase or whose container already
- * terminated cannot come back under restartPolicy Never, so it is reported as ended.
+ * terminated cannot come back under restartPolicy Never, so it is reported as ended; a
+ * container the kubelet cannot create (image pull or configuration failure) is `failed`.
+ * `pulling` is a container still being created — the kubelet reports an image pull as
+ * `ContainerCreating` — which earns the one-off pull allowance in waitForSandboxStart.
  */
-export function sandboxStartState(pod: ObservedPod | null, containers: readonly string[]): 'running' | 'pending' | 'ended' {
+export function sandboxStartState(pod: ObservedPod | null, containers: readonly string[]): SandboxStartState {
   if (pod === null || sandboxPodEnded(pod)) return 'ended';
   const phase = pod.status?.phase;
   const statuses = pod.status?.containerStatuses ?? [];
@@ -128,8 +168,13 @@ export function sandboxStartState(pod: ObservedPod | null, containers: readonly 
     return matching.length === 1 && matching[0].state !== undefined && matching[0].state !== null && 'running' in matching[0].state;
   });
   if (phase === 'Running' && running && typeof pod.status?.podIP === 'string' && pod.status.podIP.length > 0) return 'running';
+  const reasons = sandboxWaitingReasons(pod, containers);
+  if (reasons.some(reason => SANDBOX_START_FAILURE_REASONS.has(reason))) return 'failed';
+  if (reasons.includes('ContainerCreating')) return 'pulling';
   return 'pending';
 }
+
+export type SandboxStartLog = (status: 'pulling' | 'started', fields: Record<string, string | number>) => void;
 
 export async function waitForSandboxStart(
   api: Pick<SandboxPodApi, 'inspect'>,
@@ -137,14 +182,32 @@ export async function waitForSandboxStart(
   containers: readonly string[],
   timing: SandboxStartTiming = {},
   deadlineMs: number = sandboxStartDeadlineMs(),
+  pullAllowanceMs: number = sandboxPullAllowanceMs(),
+  log: SandboxStartLog = (status, fields) => supervisorLog('', 'sandbox_start', status, fields),
 ): Promise<void> {
   const now = timing.now ?? (() => performance.now());
   const sleep = timing.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
-  const deadline = now() + deadlineMs;
+  const started = now();
+  let deadline = started + deadlineMs;
+  let extended = false;
   for (;;) {
-    const state = sandboxStartState(await api.inspect(pod.name, pod.uid), containers);
-    if (state === 'running') return;
+    const observed = await api.inspect(pod.name, pod.uid);
+    const state = sandboxStartState(observed, containers);
+    if (state === 'running') {
+      log('started', { elapsed_ms: Math.round(now() - started), pull_allowance_used: extended ? 1 : 0 });
+      return;
+    }
     if (state === 'ended') throw new Error('Chat sandbox did not start');
+    if (state === 'failed') {
+      throw new Error(`Chat sandbox cannot start: ${sandboxWaitingReasons(observed, containers).join(',')}`);
+    }
+    if (state === 'pulling' && !extended) {
+      // Image pulls happen while the container is being created. Grant the allowance once so
+      // a cold node can finish pulling a new digest, and leave evidence of it (#8059).
+      extended = true;
+      deadline += pullAllowanceMs;
+      log('pulling', { elapsed_ms: Math.round(now() - started), deadline_ms: deadlineMs, pull_allowance_ms: pullAllowanceMs });
+    }
     if (now() >= deadline) throw new Error('Chat sandbox did not start before the supervisor deadline');
     await sleep(Math.max(0, Math.min(SANDBOX_START_POLL_MS, deadline - now())));
   }
@@ -225,7 +288,9 @@ export async function withSandboxPod<Result>(
     // The gateway admits a pod only once it is Running with a podIP (its workload verifier
     // refuses anything else), so the caller must not be handed the pod before that. A pod
     // that never starts is removed here regardless of the caller's cleanup choice.
-    await waitForSandboxStart(api, { name, uid }, expected.containers.map(container => container.name), timing);
+    await waitForSandboxStart(api, { name, uid }, expected.containers.map(container => container.name), timing,
+      sandboxStartDeadlineMs(), sandboxPullAllowanceMs(),
+      (status, fields) => supervisorLog(input.runId, 'sandbox_start', status, { pod: name, ...fields }));
     validated = true;
     return await run({ name, uid });
   } finally {

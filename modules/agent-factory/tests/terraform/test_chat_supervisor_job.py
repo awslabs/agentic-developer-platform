@@ -106,6 +106,30 @@ def test_renderer_accepts_the_api_gateway_stage_url_in_the_supervisor_region():
     assert env["ADP_CHAT_DATA_URL"] == stage
 
 
+def test_supervisor_job_declares_an_explicit_sandbox_start_deadline():
+    """The launcher's ADP_CHAT_SANDBOX_START_DEADLINE_MS is rendered rather than left to its
+    60 s default, so the value is visible on the live ScaledJob and parity-tested (#8059)."""
+    env = {entry["name"]: entry["value"] for entry in JOB["spec"]["template"]["spec"]["containers"][0]["env"]}
+    assert env["ADP_CHAT_SANDBOX_START_DEADLINE_MS"] == "REPLACE_WITH_SANDBOX_START_DEADLINE_MS"
+
+
+def test_renderer_pins_the_sandbox_start_deadline_with_a_bounded_default():
+    def deadline(result):
+        assert result.returncode == 0, result.stderr
+        env = {item["name"]: item["value"] for item in yaml.safe_load(result.stdout)["spec"]["template"]["spec"]["containers"][0]["env"]}
+        return env["ADP_CHAT_SANDBOX_START_DEADLINE_MS"]
+
+    assert deadline(render_job()) == "120000"
+    assert deadline(render_job({"ADP_CHAT_SANDBOX_START_DEADLINE_MS": ""})) == "120000"
+    assert deadline(render_job({"ADP_CHAT_SANDBOX_START_DEADLINE_MS": "90000"})) == "90000"
+    assert deadline(render_job({"ADP_CHAT_SANDBOX_START_DEADLINE_MS": "300000"})) == "300000"
+    # Same bounds as sandbox-launcher.ts::sandboxStartDeadlineMs (5 s..300 s).
+    for invalid in ("4999", "300001", "60s", "0", "1e5", "-1"):
+        result = render_job({"ADP_CHAT_SANDBOX_START_DEADLINE_MS": invalid})
+        assert result.returncode == 1, invalid
+        assert result.stdout == "" and "rendering refused" in result.stderr, invalid
+
+
 def test_renderer_refuses_mismatched_role_queue_image_or_gateway():
     invalid_assignments = (
         {"SUPERVISOR_ROLE_ARN": "arn:aws:iam::000000000000:role/adp-test-chat-worker-role"},

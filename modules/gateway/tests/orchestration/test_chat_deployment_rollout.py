@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -197,9 +198,23 @@ def test_workflow_publishes_context_and_both_release_artifacts_after_rollout():
     assert names.index("Guard engine delivery revisions") < names.index("Record engine deployment context") < names.index("Build image via CodeBuild")
     assert (
         names.index("Update chat ScaledJob manifest")
+        < names.index("Assert live chat rollout matches SSM and the build")
         < names.index("Record verified release manifests")
         < names.index("Publish engine chat-worker release")
     )
+    # The drift step (#8058/#8059) judges the LIVE objects against SSM and the build outputs,
+    # independently of what the deploy script resolved, and only when the rollout ran.
+    drift = next(step for step in steps if step.get("name") == "Assert live chat rollout matches SSM and the build")
+    rollout_step = next(step for step in steps if step.get("name") == "Update chat ScaledJob manifest")
+    assert drift["if"] == rollout_step["if"]
+    assert drift["env"] == {
+        "SUPERVISOR_IMAGE": "${{ steps.build_info.outputs.supervisor_image }}",
+        "SANDBOX_IMAGE": "${{ steps.build_info.outputs.sandbox_image }}",
+    }
+    assert drift["run"].strip() == "bash modules/agent-factory/agent/k8s/verify-chat-rollout.sh"
+    # The rollout step passes no Crew value; the script resolves them from SSM (#8058).
+    assert "ADP_CREW_" not in json.dumps(rollout_step.get("env", {}))
+    assert not any(line.strip().startswith(("ADP_CREW_", "export ADP_CREW_")) for line in rollout_step["run"].splitlines())
     # Deployment evidence is published to the signed S3 store, never to GitHub artifacts (#7624).
     assert not any(step.get("uses", "").startswith("actions/upload-artifact@") for step in steps)
     assert document["env"]["ADP_DEPLOYMENT_EVIDENCE_STORE"] == "s3-oidc-v1"
@@ -280,6 +295,7 @@ def test_build_outputs_treat_source_as_data_not_shell_code(tmp_path, context_env
 
 def test_deploy_script_and_publisher_are_bash_syntax_valid():
     subprocess.run(["bash", "-n", str(SCRIPT)], check=True)
+    subprocess.run(["bash", "-n", str(ROOT / "modules/agent-factory/agent/k8s/verify-chat-rollout.sh")], check=True)
     subprocess.run(["bash", "-n", str(ROOT / "modules/agent-factory/agent/scripts/publish-chat-sandbox-image.sh")], check=True)
 
 
@@ -336,12 +352,16 @@ elif args[:2] == ['get', 'job']:
     sys.exit(1)
 elif args[:2] == ['get', 'scaledjob']:
     print(os.environ['SUPERVISOR_IMAGE'])
+elif args[:2] == ['get', 'daemonset']:
+    print(f"prepull={os.environ['SUPERVISOR_IMAGE']}\\nprepull-sandbox={os.environ['SANDBOX_IMAGE']}")
 elif args[0] == 'create':
     print(json.dumps(yaml.safe_load(Path(args[args.index('-f') + 1]).read_text())))
 elif args[0] == 'apply' and args[1] == '-f' and args[2].endswith('objects.json'):
     contents = json.loads(Path(args[2]).read_text())
     Path(os.environ['MOCK_APPLIED']).write_text(json.dumps(contents))
-elif args[0] not in ('apply', 'wait'):
+elif args[0] == 'apply' and args[1] == '-f' and args[2].endswith('prepull.json'):
+    Path(os.environ['MOCK_PREPULL']).write_text(Path(args[2]).read_text())
+elif args[0] not in ('apply', 'wait', 'rollout'):
     sys.exit('unexpected kubectl action')
 """)
     stubs = {
@@ -354,7 +374,17 @@ if [[ "$1" == output ]]; then
   esac
 fi
 """,
-        "aws": "#!/bin/bash\necho 123456789012\n",
+        # Only sts get-caller-identity and the SSM-backed Crew values (#8058) are read.
+        "aws": """#!/bin/bash
+if [[ "$1 $2" == "ssm get-parameter" ]]; then
+  case "$*" in
+    *crew-dashboard-origin*) echo "$MOCK_CREW_ORIGIN" ;;
+    *) echo "ParameterNotFound" >&2; exit 254 ;;
+  esac
+  exit 0
+fi
+echo 123456789012
+""",
         "bash": "#!/bin/bash\nexit 0\n",
     }
     for name, source in stubs.items():
@@ -368,13 +398,17 @@ fi
         "PATH": f"{binaries}:{os.environ['PATH']}",
         "MOCK_COMMANDS": str(commands),
         "MOCK_APPLIED": str(tmp_path / "applied.json"),
+        "MOCK_PREPULL": str(tmp_path / "prepull.json"),
         "MOCK_CA_CONFIGMAP": json.dumps(published_gateway_ca),
         "MOCK_SCALER_ROLE": scaler_role,
+        "MOCK_CREW_ORIGIN": "https://crew.example.test",
         "ENVIRONMENT": "dev",
         "NAMESPACE": "adp-gateway-agents",
         "ADP_CHAT_EXISTING_NAMESPACE_ONLY": "true",
         "ADP_CHAT_MODEL_POLICY_ENABLED": "true",
     }
+    env.pop("ADP_CREW_DASHBOARD_ORIGIN", None)
+    env.pop("ADP_CHAT_SANDBOX_START_DEADLINE_MS", None)
     result = subprocess.run(["/bin/bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=20)
     if scaler_role != f"arn:aws:iam::{ACCOUNT}:role/adp-dev-chat-worker-role":
         assert result.returncode != 0
@@ -402,12 +436,32 @@ fi
     supervisor_env = {item["name"]: item["value"] for item in template["containers"][0]["env"]}
     assert supervisor_env["ADP_CHAT_DATA_URL"] == GATEWAY
     assert supervisor_env["ADP_CHAT_SANDBOX_CA_CONFIGMAP"] == published_gateway_ca["metadata"]["name"]
+    # The Crew dashboard origin came from SSM because the caller (like chat-agent-deploy.yml)
+    # did not set it (#8058); the sandbox start deadline is explicit on the ScaledJob (#8059).
+    assert supervisor_env["ADP_CREW_DASHBOARD_ORIGIN"] == "https://crew.example.test"
+    assert supervisor_env["ADP_CHAT_SANDBOX_START_DEADLINE_MS"] == "120000"
+    assert "[deploy-chat] ADP_CREW_DASHBOARD_ORIGIN from ssm /adp/dev/gateway/crew-dashboard-origin: https://crew.example.test" in result.stdout
     config = next(item for item in applied if item["kind"] == "ConfigMap")
     assert json.loads(config["data"]["pod.json"])["spec"]["containers"][0]["image"] == SANDBOX
+    # Both release digests are pre-pulled on every node, and waited for, before the ScaledJob (#8059).
+    prepull = json.loads((tmp_path / "prepull.json").read_text())
+    assert prepull["kind"] == "DaemonSet" and prepull["metadata"]["name"] == "chat-agent-image-prepull"
+    containers = prepull["spec"]["template"]["spec"]["containers"]
+    assert [(c["name"], c["image"]) for c in containers] == [("prepull", SUPERVISOR), ("prepull-sandbox", SANDBOX)]
+    assert containers[0]["securityContext"] == containers[1]["securityContext"]
+    assert containers[0]["command"] == containers[1]["command"]
     log = commands.read_text()
     assert "chat-scaledjob.yaml" not in log
     assert "chat-sandbox-admission.yaml" in log and "chat-crew-pod-admission.yaml" in log
     assert log.index("chat-sandbox-admission.yaml") < log.index("objects.json")
+    applied_at = lambda name: next(m.start() for m in re.finditer(r"kubectl apply -f \S+/" + re.escape(name), log))  # noqa: E731
+    assert (
+        applied_at("prepull.json")
+        < log.index("kubectl rollout status daemonset/chat-agent-image-prepull -n adp-gateway-agents --timeout=600s")
+        < log.index("kubectl get daemonset chat-agent-image-prepull")
+        < applied_at("supervisor.yaml")
+        < applied_at("objects.json")
+    )
     assert "get configmaps -n adp-gateway-agents" in log
 
     monkeypatch.setenv("ADP_CHAT_DATA_ENABLED", "false")

@@ -110,6 +110,25 @@ Deploy: `modules/agent-factory/scripts/deploy-gateway.sh`
 | SQS consumer | ScaledJob | `kubectl get scaledjobs -n adp-gateway-agents` | ScaledJob listed |
 | Consumer image | ECR | `aws ecr describe-images --repository-name adp-agent-gateway --query 'imageDetails[0].imageTags'` | Image tagged |
 
+### Agent Factory — Delegated chat (ScaledJob + pre-pull DaemonSet)
+
+Deploy: `modules/agent-factory/agent/k8s/deploy-chat-scaledjob.sh`, run by `deploy-all.sh --chat delegated`
+(self-managed) and by `.github/workflows/chat-agent-deploy.yml` (ADP-managed). On both paths the script
+resolves the Crew values from SSM when the caller leaves them unset (#8058) and pins both release digests
+into the `chat-agent-image-prepull` DaemonSet, waiting for every node, before it applies the ScaledJob
+(#8059). One-shot check of every row below (what the workflow's drift step runs):
+`ENVIRONMENT=<env> SUPERVISOR_IMAGE=<registry>/adp-chat-agent@sha256:<supervisor> SANDBOX_IMAGE=<registry>/adp-chat-agent@sha256:<sandbox> bash modules/agent-factory/agent/k8s/verify-chat-rollout.sh`.
+
+| Resource | AWS Service | Validation Command | Expected |
+|----------|------------|-------------------|----------|
+| Chat ScaledJob | KEDA | `kubectl -n adp-gateway-agents get scaledjob chat-agent-worker -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}'` | `True` |
+| ScaledJob env == SSM (#8058) | SSM / KEDA | `diff <(kubectl -n adp-gateway-agents get scaledjob chat-agent-worker -o jsonpath='{.spec.jobTargetRef.template.spec.containers[0].env[?(@.name=="ADP_CREW_DASHBOARD_ORIGIN")].value}') <(aws ssm get-parameter --name /adp/<env>/gateway/crew-dashboard-origin --query Parameter.Value --output text 2>/dev/null \| sed 's/^None$//' \| tr -d '\n')` | no output (identical; both empty while the Crew dashboard edge is off) |
+| Sandbox start deadline on the ScaledJob (#8059) | KEDA | `kubectl -n adp-gateway-agents get scaledjob chat-agent-worker -o jsonpath='{.spec.jobTargetRef.template.spec.containers[0].env[?(@.name=="ADP_CHAT_SANDBOX_START_DEADLINE_MS")].value}'` | `120000` (or the `ADP_CHAT_SANDBOX_START_DEADLINE_MS` the deploy exported; always 5000..300000) |
+| DaemonSet digest == ScaledJob sandbox digest (#8059) | EKS | `diff <(kubectl -n adp-gateway-agents get daemonset chat-agent-image-prepull -o jsonpath='{.spec.template.spec.containers[?(@.name=="prepull-sandbox")].image}') <(kubectl -n adp-gateway-agents get scaledjob chat-agent-worker -o jsonpath='{.spec.jobTargetRef.template.spec.containers[0].env[?(@.name=="ADP_CHAT_SANDBOX_IMAGE")].value}')` | no output |
+| DaemonSet digest == ScaledJob supervisor digest | EKS | `diff <(kubectl -n adp-gateway-agents get daemonset chat-agent-image-prepull -o jsonpath='{.spec.template.spec.containers[?(@.name=="prepull")].image}') <(kubectl -n adp-gateway-agents get scaledjob chat-agent-worker -o jsonpath='{.spec.jobTargetRef.template.spec.containers[0].image}')` | no output |
+| Pre-pull DaemonSet converged | EKS | `kubectl -n adp-gateway-agents get daemonset chat-agent-image-prepull` | DESIRED == UP-TO-DATE == READY (node count); a first turn on any node then shows `Pulled ... already present` rather than a multi-minute pull |
+| Supervisor tolerates a pull (#8059) | EKS | `kubectl -n adp-gateway-agents logs job/<chat-agent-worker job> \| grep '"step":"sandbox_start"'` | `status=pulling` only on a node without the digest, then `status=started`; never `did not start before the supervisor deadline` |
+
 ## Dev Box Module (optional)
 
 Module: `modules/user-services/dev-box/`. Deployed by `deploy-all.sh --dev-box on` /

@@ -1,13 +1,54 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ "${ADP_CHAT_CREW_CONTROLS_ONLY:-false}" == true ]]; then
-  SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-  if [[ -n "${ADP_CREW_S3_INTERFACE_IP:-}" ]]; then
-    python3 - "$ADP_CREW_S3_INTERFACE_IP" <<'PYTHON'
+# SSM-backed Crew values (#8058). deploy-all.sh --chat delegated reads these from SSM
+# before calling this script; chat-agent-deploy.yml does not, and every ADP-managed
+# image deploy used to re-apply the ScaledJob with ADP_CREW_DASHBOARD_ORIGIN blank.
+# Both deploy paths reach the same ScaledJob, so the script resolves each value
+# itself when the caller leaves the variable unset or empty; a caller-provided value
+# wins. `None` (SSM text output for a null value) and blank values mean "not set".
+#   ADP_CREW_DASHBOARD_ORIGIN  <- /adp/<env>/gateway/crew-dashboard-origin  (https origin, or empty = Crew edge off)
+#   ADP_CREW_S3_INTERFACE_IP   <- /adp/<env>/gateway/crew-s3-interface-ip   (RFC 1918 IPv4, or empty = no S3 egress rule)
+# GATEWAY_HTTPS_ORIGIN is the only other value deploy-all.sh derives from SSM
+# (apigw-invoke-url); it stays a required explicit input on both paths (the
+# workflow passes vars.GATEWAY_HTTPS_ORIGIN) and is validated by the renderer.
+_chat_normalise() {
+  local value="$1"
+  value="${value#"${value%%[![:space:]]*}"}"
+  value="${value%"${value##*[![:space:]]}"}"
+  [[ "$value" == None ]] && value=""
+  printf '%s' "$value"
+}
+_chat_ssm_value() {
+  aws ssm get-parameter --name "$1" --query Parameter.Value --output text --region "$AWS_REGION" 2>/dev/null || echo ""
+}
+# resolve_chat_value VARIABLE PARAMETER_SUFFIX: env wins when set; otherwise SSM. Always logs the source.
+resolve_chat_value() {
+  local name="$1" parameter="/adp/${ENVIRONMENT}/gateway/$2" value source
+  value="$(_chat_normalise "${!name:-}")"
+  if [[ -n "$value" ]]; then
+    source="env"
+  else
+    value="$(_chat_normalise "$(_chat_ssm_value "$parameter")")"
+    source="ssm ${parameter}"
+  fi
+  printf -v "$name" '%s' "$value"
+  export "${name?}"
+  echo "[deploy-chat] ${name} from ${source}: ${value:-<empty>}"
+}
+validate_crew_dashboard_origin() {
+  [[ -z "$ADP_CREW_DASHBOARD_ORIGIN" || "$ADP_CREW_DASHBOARD_ORIGIN" =~ ^https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] \
+    || { echo "Crew dashboard origin must be an https origin with no path, port or query (ADP_CREW_DASHBOARD_ORIGIN / SSM crew-dashboard-origin): ${ADP_CREW_DASHBOARD_ORIGIN}" >&2; exit 1; }
+}
+validate_crew_s3_interface_ip() {
+  [[ -n "$ADP_CREW_S3_INTERFACE_IP" ]] || return 0
+  python3 - "$ADP_CREW_S3_INTERFACE_IP" <<'PYTHON'
 import ipaddress
 import sys
-address = ipaddress.ip_address(sys.argv[1])
+try:
+    address = ipaddress.ip_address(sys.argv[1])
+except ValueError:
+    raise SystemExit('Crew S3 interface IP must be a private IPv4 address')
 if address.version != 4 or not (
     address in ipaddress.ip_network('10.0.0.0/8') or
     address in ipaddress.ip_network('172.16.0.0/12') or
@@ -15,7 +56,15 @@ if address.version != 4 or not (
 ):
     raise SystemExit('Crew S3 interface IP must be a private IPv4 address')
 PYTHON
-  fi
+}
+
+if [[ "${ADP_CHAT_CREW_CONTROLS_ONLY:-false}" == true ]]; then
+  SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  ENVIRONMENT="${ENVIRONMENT:?environment required}"
+  AWS_REGION="${AWS_REGION:-us-east-1}"
+  [[ "$ENVIRONMENT" =~ ^[a-z][a-z0-9-]{1,20}$ ]] || { echo 'Crew controls require a valid environment name' >&2; exit 1; }
+  resolve_chat_value ADP_CREW_S3_INTERFACE_IP crew-s3-interface-ip
+  validate_crew_s3_interface_ip
   kubectl apply -f "${SCRIPT_DIR}/chat-crew-ebs-storage.yaml"
   kubectl apply -f "${SCRIPT_DIR}/chat-crew-service-account-admission.yaml"
   kubectl delete networkpolicy chat-crew-helper-s3-egress -n adp-gateway-agents --ignore-not-found
@@ -63,6 +112,12 @@ INFRA_DIR="${SCRIPT_DIR}/../../infra"
 kubectl get namespace "$NAMESPACE" -o name > /dev/null
 bash "${SCRIPT_DIR}/../../../../platform/scripts/enable-bedrock-models.sh" --verify --region "$AWS_REGION"
 STATE_BUCKET="${STATE_BUCKET:-adp-terraform-state-$(aws sts get-caller-identity --query Account --output text)}"
+resolve_chat_value ADP_CREW_DASHBOARD_ORIGIN crew-dashboard-origin
+validate_crew_dashboard_origin
+# Rendered into the ScaledJob so the value is visible and parity-tested (#8059); the
+# renderer bounds it to the launcher's 5 s..300 s.
+export ADP_CHAT_SANDBOX_START_DEADLINE_MS="${ADP_CHAT_SANDBOX_START_DEADLINE_MS:-120000}"
+echo "[deploy-chat] ADP_CHAT_SANDBOX_START_DEADLINE_MS: ${ADP_CHAT_SANDBOX_START_DEADLINE_MS}"
 pushd "$INFRA_DIR" > /dev/null
 terraform init -backend-config="../../../environments/${ENVIRONMENT}/modules/agent-factory-backend.tfvars" \
   -backend-config="bucket=${STATE_BUCKET}" -input=false -reconfigure > /dev/null
@@ -131,6 +186,38 @@ if [[ "${ADP_CHAT_VERIFY_EXISTING_CONTROLS:-false}" != true ]]; then
   # without this Role every admit answers 404 "not admitted" (dev 2026-10-17).
   kubectl apply -f "${SCRIPT_DIR}/chat-model-rbac.yaml"
 fi
+# Pre-pull both release digests on every node BEFORE the ScaledJob can schedule a turn
+# (#8059): the sandbox image is large, and a cold node pulling the new digest (1 m 49 s
+# on dev) ran past the supervisor's start deadline, killing the first turn per node.
+# image-prepull-daemonset.yaml is the single source of the pod shape; this script pins
+# the supervisor digest, appends the `prepull-sandbox` container with the sandbox
+# digest and waits for every node, on both deploy paths. deploy-all.sh does not apply
+# the DaemonSet itself in delegated mode.
+PREPULL_TIMEOUT="${ADP_CHAT_PREPULL_TIMEOUT:-600s}"
+[[ "$PREPULL_TIMEOUT" =~ ^[0-9]{1,4}s$ ]] || { echo 'ADP_CHAT_PREPULL_TIMEOUT must be <seconds>s' >&2; exit 1; }
+sed -e "s|REPLACE_WITH_AGENT_IMAGE|${SUPERVISOR_IMAGE}|g" "${SCRIPT_DIR}/image-prepull-daemonset.yaml" > "$WORK/prepull.yaml"
+kubectl create --dry-run=client --validate=false -f "$WORK/prepull.yaml" -o json > "$WORK/prepull-base.json"
+python3 - "$WORK/prepull-base.json" "$SUPERVISOR_IMAGE" "$SANDBOX_IMAGE" > "$WORK/prepull.json" <<'PYCODE'
+import copy, json, sys
+from pathlib import Path
+daemonset = json.loads(Path(sys.argv[1]).read_text())
+supervisor, sandbox = sys.argv[2:]
+if daemonset.get("kind") != "DaemonSet" or daemonset["metadata"]["name"] != "chat-agent-image-prepull":
+    sys.exit("image-prepull-daemonset.yaml must render the chat-agent-image-prepull DaemonSet")
+containers = daemonset["spec"]["template"]["spec"]["containers"]
+if [c["name"] for c in containers] != ["prepull"] or containers[0]["image"] != supervisor:
+    sys.exit("image-prepull-daemonset.yaml must declare exactly one pre-pull container pinned to the supervisor digest")
+restricted = copy.deepcopy(containers[0])
+restricted.update({"name": "prepull-sandbox", "image": sandbox})
+containers.append(restricted)
+print(json.dumps(daemonset))
+PYCODE
+kubectl apply -f "$WORK/prepull.json"
+kubectl rollout status daemonset/chat-agent-image-prepull -n "$NAMESPACE" --timeout="$PREPULL_TIMEOUT"
+PREPULL_IMAGES="$(kubectl get daemonset chat-agent-image-prepull -n "$NAMESPACE" -o jsonpath='{range .spec.template.spec.containers[*]}{.name}={.image}{"\n"}{end}')"
+[[ "$PREPULL_IMAGES" == *"prepull=${SUPERVISOR_IMAGE}"* && "$PREPULL_IMAGES" == *"prepull-sandbox=${SANDBOX_IMAGE}"* ]] \
+  || { echo 'Pre-pull DaemonSet does not carry the release digests' >&2; exit 1; }
+echo '[deploy-chat] chat-agent-image-prepull caches the supervisor and sandbox digests on every node.'
 if kubectl get job adp-chat-supervisor-once -n "$NAMESPACE" -o json > "$WORK/existing.json" 2>/dev/null; then
   python3 - "$WORK/existing.json" <<'PYCODE'
 import json, sys

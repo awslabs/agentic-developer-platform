@@ -1,6 +1,6 @@
 import {
   withSandboxPod, InClusterSandboxPodApi, isUnsetSelector, sandboxStartDeadlineMs, sandboxStartState, waitForSandboxStart,
-  SANDBOX_START_POLL_MS, type ObservedPod, type SandboxPodApi, sandboxPodEnded,
+  sandboxPullAllowanceMs, sandboxWaitingReasons, SANDBOX_START_POLL_MS, type ObservedPod, type SandboxPodApi, sandboxPodEnded,
 } from './sandbox-launcher';
 import { buildSandboxPod, sandboxCreationName } from './sandbox-pod';
 import { gatewayBinding, runningSandboxPod } from './sandbox-gateway.fixture';
@@ -48,6 +48,10 @@ function api(overrides: Partial<SandboxPodApi> = {}): jest.Mocked<SandboxPodApi>
 
 const pendingPod = (): ObservedPod => ({ metadata: { ...identity },
   status: { phase: 'Pending', containerStatuses: [{ name: 'chat-agent', state: { waiting: { reason: 'ContainerCreating' } } }] } });
+// Scheduled but not yet handed to the kubelet: no container status at all, so no image pull.
+const unscheduledPod = (): ObservedPod => ({ metadata: { ...identity }, status: { phase: 'Pending' } });
+const waitingPod = (reason: string): ObservedPod => ({ metadata: { ...identity },
+  status: { phase: 'Pending', containerStatuses: [{ name: 'chat-agent', state: { waiting: { reason, message: 'back-off' } } }] } });
 
 function clock() {
   let elapsed = 0;
@@ -83,7 +87,7 @@ test('does not read the pod back before admission has approved the returned temp
 });
 
 test('tears the pod down without dispatch when it has not started by the deadline', async () => {
-  const pods = api({ inspect: jest.fn(async () => pendingPod()) });
+  const pods = api({ inspect: jest.fn(async () => unscheduledPod()) });
   const { timing, sleep, elapsed } = clock();
   const run = jest.fn();
   await expect(withSandboxPod(input, pods, run, () => false, timing)).rejects.toThrow('Chat sandbox did not start');
@@ -93,6 +97,92 @@ test('tears the pod down without dispatch when it has not started by the deadlin
   expect(pods.inspect).toHaveBeenCalledTimes(121);
   // The caller asked to retain pods on failure; a pod that never started is removed regardless.
   expect(pods.remove).toHaveBeenCalledWith(identity.name, identity.uid);
+});
+
+describe('image pulls during container creation (#8059)', () => {
+  let logged: string[];
+  beforeEach(() => { logged = []; jest.spyOn(console, 'log').mockImplementation(line => { logged.push(String(line)); }); });
+  afterEach(() => { jest.restoreAllMocks(); });
+  const supervisorLines = () => logged.filter(line => line.startsWith('[supervisor] ')).map(line => JSON.parse(line.slice('[supervisor] '.length)));
+
+  test('a container still being created extends the deadline exactly once by the pull allowance and logs it', async () => {
+    const pods = api({ inspect: jest.fn(async () => pendingPod()) });
+    const { timing, sleep, elapsed } = clock();
+    const run = jest.fn();
+    await expect(withSandboxPod(input, pods, run, () => true, timing)).rejects.toThrow('Chat sandbox did not start before the supervisor deadline');
+    expect(run).not.toHaveBeenCalled();
+    expect(elapsed()).toBe(60_000 + 180_000);
+    expect(sleep).toHaveBeenCalledTimes(480);
+    expect(pods.remove).toHaveBeenCalledWith(identity.name, identity.uid);
+    const pulling = supervisorLines().filter(line => line.step === 'sandbox_start' && line.status === 'pulling');
+    expect(pulling).toEqual([{ run_id: input.runId, step: 'sandbox_start', status: 'pulling', pod: identity.name,
+      elapsed_ms: 0, deadline_ms: 60_000, pull_allowance_ms: 180_000 }]);
+  });
+
+  test('the allowance is bounded by the environment and never granted twice', async () => {
+    const inspect = jest.fn()
+      .mockResolvedValueOnce(pendingPod())
+      .mockResolvedValueOnce(unscheduledPod())
+      .mockResolvedValue(pendingPod());
+    const { timing, elapsed } = clock();
+    await expect(waitForSandboxStart({ inspect }, identity, ['chat-agent'], timing, 5_000, 1_500)).rejects.toThrow('supervisor deadline');
+    expect(elapsed()).toBe(6_500);
+    expect(supervisorLines().filter(line => line.status === 'pulling')).toHaveLength(1);
+  });
+
+  test('a pod that starts after the pull is dispatched and the start is logged with the allowance used', async () => {
+    const inspect = jest.fn()
+      .mockResolvedValueOnce(pendingPod())
+      .mockResolvedValueOnce(pendingPod())
+      .mockResolvedValueOnce(runningSandboxPod(identity.name, identity.uid));
+    const pods = api({ inspect });
+    const { timing } = clock();
+    await expect(withSandboxPod(input, pods, async () => 'started', () => true, timing)).resolves.toBe('started');
+    expect(supervisorLines().map(line => line.status)).toEqual(['pulling', 'started']);
+    expect(supervisorLines()[1]).toMatchObject({ run_id: input.runId, step: 'sandbox_start', pod: identity.name, elapsed_ms: 1_000, pull_allowance_used: 1 });
+  });
+
+  test.each(['ImagePullBackOff', 'ErrImagePull', 'CreateContainerConfigError', 'InvalidImageName', 'CreateContainerError'])(
+    'fails the turn at once and removes the pod when the kubelet reports %s', async reason => {
+      const pods = api({ inspect: jest.fn(async () => waitingPod(reason)) });
+      const { timing, sleep } = clock();
+      const run = jest.fn();
+      await expect(withSandboxPod(input, pods, run, () => true, timing)).rejects.toThrow(`Chat sandbox cannot start: ${reason}`);
+      expect(run).not.toHaveBeenCalled();
+      expect(sleep).not.toHaveBeenCalled();
+      expect(pods.remove).toHaveBeenCalledWith(identity.name, identity.uid);
+      expect(supervisorLines().filter(line => line.status === 'pulling')).toEqual([]);
+    });
+
+  test('a pull failure after the allowance was granted still fails fast', async () => {
+    const inspect = jest.fn().mockResolvedValueOnce(pendingPod()).mockResolvedValueOnce(waitingPod('ImagePullBackOff'));
+    const { timing, sleep } = clock();
+    await expect(waitForSandboxStart({ inspect }, identity, ['chat-agent'], timing)).rejects.toThrow('Chat sandbox cannot start: ImagePullBackOff');
+    expect(sleep).toHaveBeenCalledTimes(1);
+  });
+
+  test('start states distinguish creating, failed and other pending containers', () => {
+    expect(sandboxStartState(pendingPod(), ['chat-agent'])).toBe('pulling');
+    expect(sandboxStartState(unscheduledPod(), ['chat-agent'])).toBe('pending');
+    expect(sandboxStartState(waitingPod('ImagePullBackOff'), ['chat-agent'])).toBe('failed');
+    expect(sandboxStartState(waitingPod('PodInitializing'), ['chat-agent'])).toBe('pending');
+    // Only the expected containers count.
+    expect(sandboxStartState({ metadata: { ...identity }, status: { phase: 'Pending',
+      containerStatuses: [{ name: 'other', state: { waiting: { reason: 'ImagePullBackOff' } } }] } }, ['chat-agent'])).toBe('pending');
+    expect(sandboxWaitingReasons(waitingPod('ErrImagePull'), ['chat-agent'])).toEqual(['ErrImagePull']);
+    expect(sandboxWaitingReasons(runningSandboxPod(identity.name, identity.uid), ['chat-agent'])).toEqual([]);
+    expect(sandboxWaitingReasons(null, ['chat-agent'])).toEqual([]);
+  });
+
+  test('the pull allowance is configurable within bounds and defaults to three minutes', () => {
+    expect(sandboxPullAllowanceMs({})).toBe(180_000);
+    expect(sandboxPullAllowanceMs({ ADP_CHAT_SANDBOX_PULL_ALLOWANCE_MS: '' })).toBe(180_000);
+    expect(sandboxPullAllowanceMs({ ADP_CHAT_SANDBOX_PULL_ALLOWANCE_MS: '0' })).toBe(0);
+    expect(sandboxPullAllowanceMs({ ADP_CHAT_SANDBOX_PULL_ALLOWANCE_MS: '600000' })).toBe(600_000);
+    for (const value of ['600001', '-1', '60s', '1e5', 'NaN']) {
+      expect(() => sandboxPullAllowanceMs({ ADP_CHAT_SANDBOX_PULL_ALLOWANCE_MS: value })).toThrow('pull allowance invalid');
+    }
+  });
 });
 
 test.each([
@@ -133,10 +223,15 @@ test('the start deadline is configurable within bounds and defaults to sixty sec
 });
 
 test('waitForSandboxStart caps the final sleep at the remaining deadline', async () => {
-  const inspect = jest.fn().mockResolvedValueOnce(pendingPod()).mockResolvedValueOnce(pendingPod()).mockResolvedValueOnce(runningSandboxPod(identity.name, identity.uid));
+  const inspect = jest.fn().mockResolvedValueOnce(unscheduledPod()).mockResolvedValueOnce(unscheduledPod()).mockResolvedValueOnce(runningSandboxPod(identity.name, identity.uid));
   const { timing, sleep } = clock();
   await expect(waitForSandboxStart({ inspect }, identity, ['chat-agent'], timing, 700)).resolves.toBeUndefined();
   expect(sleep.mock.calls).toEqual([[500], [200]]);
+  // The cap follows the extended deadline while the container is being created.
+  const pulling = jest.fn().mockResolvedValueOnce(pendingPod()).mockResolvedValueOnce(pendingPod()).mockResolvedValueOnce(runningSandboxPod(identity.name, identity.uid));
+  const extended = clock();
+  await expect(waitForSandboxStart({ inspect: pulling }, identity, ['chat-agent'], extended.timing, 700, 100, () => {})).resolves.toBeUndefined();
+  expect(extended.sleep.mock.calls).toEqual([[500], [300]]);
 });
 
 test('reads back only the created pod and treats a replaced or absent pod as gone', async () => {

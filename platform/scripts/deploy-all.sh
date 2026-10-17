@@ -2242,6 +2242,10 @@ ok = (u.scheme == "https" and not u.username and not u.password and not u.port a
       and re.fullmatch(r"/[A-Za-z0-9_-]+/?", u.path))
 print(f"https://{host}{u.path.rstrip(chr(47))}" if ok else "")' "$GATEWAY_HTTPS_ORIGIN")
     [ -n "$GATEWAY_HTTPS_ORIGIN" ] || fail "Delegated chat needs the gateway API stage URL (https://<id>.execute-api.${AWS_REGION}.amazonaws.com/<stage>) in SSM /adp/${ENVIRONMENT}/gateway/apigw-invoke-url or gateway infra output api_gateway_invoke_url"
+    # Optional Crew values. deploy-chat-scaledjob.sh resolves both from the same SSM
+    # parameters itself when the caller leaves them unset (#8058: the ADP-managed
+    # chat-agent-deploy.yml sets neither); they are read here so this run's log and
+    # journal show the values the ScaledJob will carry.
     ADP_CREW_DASHBOARD_ORIGIN=$(_chat_ssm "/adp/${ENVIRONMENT}/gateway/crew-dashboard-origin")
     [ "$ADP_CREW_DASHBOARD_ORIGIN" != "None" ] || ADP_CREW_DASHBOARD_ORIGIN=""
     ADP_CREW_S3_INTERFACE_IP=$(_chat_ssm "/adp/${ENVIRONMENT}/gateway/crew-s3-interface-ip")
@@ -2305,7 +2309,9 @@ sys.exit(0 if all(data.get(k) == v for k, v in desired.items()) else 1)'; then
     fi
     # Reviewed Crew pod controls first (same set chat-agent-deploy.yml applies), then
     # the supervisor/sandbox ScaledJob. deploy-chat-scaledjob.sh re-checks every
-    # precondition (model access, Terraform outputs, Service, CA ConfigMap).
+    # precondition (model access, Terraform outputs, Service, CA ConfigMap) and, before
+    # the ScaledJob, pins both release digests into the chat-agent-image-prepull
+    # DaemonSet and waits for every node (#8059) — no separate DaemonSet apply here.
     ENVIRONMENT="$ENVIRONMENT" AWS_REGION="$AWS_REGION" STATE_BUCKET="$STATE_BUCKET" \
       ADP_CREW_S3_INTERFACE_IP="$ADP_CREW_S3_INTERFACE_IP" ADP_CHAT_CREW_CONTROLS_ONLY=true \
       bash "$ROOT_DIR/modules/agent-factory/agent/k8s/deploy-chat-scaledjob.sh" \
@@ -2430,9 +2436,12 @@ sys.exit(0 if all(data.get(k) == v for k, v in desired.items()) else 1)'; then
   fi
 
   if [ "$CHAT_MODE" = delegated ]; then
-    # Images were built and the ScaledJob applied before retirement (Step 10c above);
-    # keep the node cache warm for the supervisor image.
-    step "Step 10c/11: Cache delegated chat supervisor image"
+    # Images were built and the ScaledJob applied before retirement (Step 10c above).
+    # deploy-chat-scaledjob.sh already rendered the pre-pull DaemonSet with BOTH release
+    # digests (containers prepull + prepull-sandbox) and waited for it before the
+    # ScaledJob, on this path and on chat-agent-deploy.yml alike (#8059). Re-applying
+    # the single-container manifest here would drop the sandbox digest again.
+    step "Step 10c/11: Delegated chat images cached by deploy-chat-scaledjob.sh"
   else
     # Cache the release image without launching the retired credentialed worker.
     # Delegated chat activation requires its separate qualification (#6937) and
@@ -2447,10 +2456,10 @@ sys.exit(0 if all(data.get(k) == v for k, v in desired.items()) else 1)'; then
     CHAT_IMAGE=$(python3 "$ROOT_DIR/platform/scripts/resolve-ecr-image.py" \
       "${ADP_RELEASE_CHAT_AGENT_IMAGE:-$REGISTRY/adp-chat-agent:$IMAGE_TAG}") \
       || fail "Chat agent release digest could not be verified"
+    sed -e "s|REPLACE_WITH_AGENT_IMAGE|${CHAT_IMAGE}|g" \
+      "$ROOT_DIR/modules/agent-factory/agent/k8s/image-prepull-daemonset.yaml" | kubectl apply -f -
+    kubectl rollout status daemonset/chat-agent-image-prepull -n adp-gateway-agents --timeout=600s
   fi
-  sed -e "s|REPLACE_WITH_AGENT_IMAGE|${CHAT_IMAGE}|g" \
-    "$ROOT_DIR/modules/agent-factory/agent/k8s/image-prepull-daemonset.yaml" | kubectl apply -f -
-  kubectl rollout status daemonset/chat-agent-image-prepull -n adp-gateway-agents --timeout=600s
   case "$CHAT_MODE" in
     delegated) ok "Delegated chat is live (supervisor $SUPERVISOR_IMAGE, sandbox $SANDBOX_IMAGE); legacy worker retired. Exception record: $CHAT_EXCEPTION" ;;
     keep-legacy) warn "Chat image cached; the legacy credentialed chat worker remains running (keep-legacy)" ;;

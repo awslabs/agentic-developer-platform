@@ -4,6 +4,7 @@ import { Hash } from '@smithy/hash-node';
 import { SignatureV4 } from '@smithy/signature-v4';
 import { canonicalJson } from '../invocability-probe/canonical-json';
 import { sandboxPodEnded, withSandboxPod, type SandboxPodApi, type SandboxPodIdentity } from './sandbox-launcher';
+import { supervisorLog } from './supervisor-log';
 import { sandboxCreationName, supervisorGatewayTarget, validateSandboxAssignment, type SandboxPodInput } from './sandbox-pod';
 
 type Credentials = { accessKeyId: string; secretAccessKey: string; sessionToken?: string };
@@ -112,9 +113,7 @@ export function isRemovalUnconfirmed(error: unknown): error is SupervisorRespons
  * One structured line per supervisor step (#7990): `[supervisor] {"run_id":…,"step":…,"status":…}`.
  * Values are limited to identifiers, step names and numbers; no envelope or receipt content.
  */
-export function supervisorLog(runId: string, step: string, status: string, fields: Record<string, string | number | boolean> = {}): void {
-  console.log(`[supervisor] ${JSON.stringify({ run_id: runId, step, status, ...fields })}`);
-}
+export { supervisorLog };
 
 async function readErrorDetail(response: Response): Promise<string> {
   if (!response.body) return '';

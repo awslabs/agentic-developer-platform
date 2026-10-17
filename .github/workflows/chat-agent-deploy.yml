@@ -294,6 +294,9 @@ jobs:
           echo "registry=${REGISTRY}" >> "$GITHUB_OUTPUT"
 
       # ── 3. Update the chat ScaledJob to use the new image tag ───────────
+      # deploy-chat-scaledjob.sh resolves the SSM-backed Crew values itself
+      # (/adp/<env>/gateway/crew-dashboard-origin, crew-s3-interface-ip) when the
+      # variable is unset or empty (#8058); a repository variable only overrides.
       - name: Apply reviewed Crew controls only
         if: ${{ inputs.skip_deploy != true && inputs.crew_controls_only == true }}
         env:
@@ -322,10 +325,22 @@ jobs:
           export NAMESPACE="${{ env.NAMESPACE }}"
 
           # deploy-chat-scaledjob.sh reads Terraform outputs from
-          # modules/agent-factory/infra/ and does the sed+kubectl apply.
+          # modules/agent-factory/infra/, resolves ADP_CREW_DASHBOARD_ORIGIN from SSM
+          # (#8058), pins both digests into the chat-agent-image-prepull DaemonSet and
+          # waits for every node before it applies the ScaledJob (#8059).
           bash modules/agent-factory/agent/k8s/deploy-chat-scaledjob.sh
 
           echo "Chat supervisor and sandbox images are pinned to separate digests."
+
+      # Independent of what the script resolved: the LIVE ScaledJob env must equal SSM
+      # and the build outputs, and the DaemonSet must carry the same digests. Any drift
+      # fails the run (#8058 AC-03, #8059 AC-03).
+      - name: Assert live chat rollout matches SSM and the build
+        if: ${{ inputs.skip_deploy != true && inputs.crew_controls_only != true }}
+        env:
+          SUPERVISOR_IMAGE: ${{ steps.build_info.outputs.supervisor_image }}
+          SANDBOX_IMAGE: ${{ steps.build_info.outputs.sandbox_image }}
+        run: bash modules/agent-factory/agent/k8s/verify-chat-rollout.sh
 
       - name: Record verified release manifests
         if: ${{ inputs.skip_deploy != true }}

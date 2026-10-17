@@ -13,8 +13,15 @@ import subprocess
 import tempfile
 import unittest
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[3]
 SOURCE = (ROOT / "platform/scripts/deploy-all.sh").read_text()
+K8S = ROOT / "modules/agent-factory/agent/k8s"
+SCALEDJOB_SCRIPT = (K8S / "deploy-chat-scaledjob.sh").read_text()
+ACCOUNT = "123456789012"
+SUPERVISOR = f"{ACCOUNT}.dkr.ecr.us-east-1.amazonaws.com/adp-chat-agent@sha256:{'a' * 64}"
+SANDBOX = f"{ACCOUNT}.dkr.ecr.us-east-1.amazonaws.com/adp-chat-agent@sha256:{'b' * 64}"
 
 
 def gate_block():
@@ -234,6 +241,304 @@ class ScaledJobGuardTests(unittest.TestCase):
         })
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("model policy must be enabled", result.stderr)
+
+
+
+class ScaledJobSsmResolutionTests(unittest.TestCase):
+    """deploy-chat-scaledjob.sh resolves the SSM-backed Crew values itself (#8058).
+
+    The helper functions are extracted from the script and run with an `aws` shell double,
+    so the contract — env wins when set, otherwise SSM; `None`/blank mean unset; invalid
+    shapes fail with a named message; the source is logged — is proven without a cluster.
+    """
+
+    def helpers(self):
+        start = SCALEDJOB_SCRIPT.index("_chat_normalise() {")
+        end = SCALEDJOB_SCRIPT.index('if [[ "${ADP_CHAT_CREW_CONTROLS_ONLY:-false}" == true ]]; then')
+        return SCALEDJOB_SCRIPT[start:end]
+
+    def resolve(self, body, ssm=None, env=None):
+        cases = "".join(f'    "{name}") printf "%s\\n" "{value}" ;;\n' for name, value in (ssm or {}).items())
+        script = f"""set -euo pipefail
+ENVIRONMENT=dev; AWS_REGION=us-east-1
+aws() {{
+  echo "aws $*" >> "$CALLS"
+  [[ "$1 $2 $3" == "ssm get-parameter --name" ]] || {{ echo "unexpected aws $*" >&2; exit 9; }}
+  case "$4" in
+{cases}    *) echo "ParameterNotFound" >&2; return 254 ;;
+  esac
+}}
+{self.helpers()}
+{body}
+"""
+        child = {k: v for k, v in os.environ.items() if not k.startswith("ADP_CREW_")}
+        child.update(env or {})
+        with tempfile.TemporaryDirectory() as tmp:
+            calls = Path(tmp) / "calls"
+            calls.touch()
+            child["CALLS"] = str(calls)
+            result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=child)
+            return result, calls.read_text()
+
+    ORIGIN = "resolve_chat_value ADP_CREW_DASHBOARD_ORIGIN crew-dashboard-origin\nvalidate_crew_dashboard_origin\n" \
+             'bash -c \'printf "child=%s\\n" "$ADP_CREW_DASHBOARD_ORIGIN"\'\n'
+    S3_IP = "resolve_chat_value ADP_CREW_S3_INTERFACE_IP crew-s3-interface-ip\nvalidate_crew_s3_interface_ip\n" \
+            'bash -c \'printf "child=%s\\n" "$ADP_CREW_S3_INTERFACE_IP"\'\n'
+
+    def test_unset_variable_is_resolved_from_ssm_and_exported(self):
+        result, calls = self.resolve(self.ORIGIN, ssm={"/adp/dev/gateway/crew-dashboard-origin": "https://d19slsojnl7bhj.cloudfront.net"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("[deploy-chat] ADP_CREW_DASHBOARD_ORIGIN from ssm /adp/dev/gateway/crew-dashboard-origin: https://d19slsojnl7bhj.cloudfront.net",
+                      result.stdout)
+        self.assertIn("child=https://d19slsojnl7bhj.cloudfront.net", result.stdout)
+        self.assertIn("aws ssm get-parameter --name /adp/dev/gateway/crew-dashboard-origin --query Parameter.Value --output text --region us-east-1", calls)
+
+    def test_set_variable_wins_without_reading_ssm(self):
+        result, calls = self.resolve(self.ORIGIN, ssm={"/adp/dev/gateway/crew-dashboard-origin": "https://other.example.test"},
+                                     env={"ADP_CREW_DASHBOARD_ORIGIN": "https://crew.example.test"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("[deploy-chat] ADP_CREW_DASHBOARD_ORIGIN from env: https://crew.example.test", result.stdout)
+        self.assertIn("child=https://crew.example.test", result.stdout)
+        self.assertEqual(calls, "")
+
+    def test_none_blank_and_missing_values_resolve_to_empty(self):
+        for label, ssm, env in (
+            ("None", {"/adp/dev/gateway/crew-dashboard-origin": "None"}, {}),
+            ("blank", {"/adp/dev/gateway/crew-dashboard-origin": " "}, {}),
+            ("missing", {}, {}),
+            ("env blank falls back to a missing parameter", {}, {"ADP_CREW_DASHBOARD_ORIGIN": " "}),
+            ("env None falls back", {}, {"ADP_CREW_DASHBOARD_ORIGIN": "None"}),
+        ):
+            with self.subTest(label=label):
+                result, calls = self.resolve(self.ORIGIN, ssm=ssm, env=env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("[deploy-chat] ADP_CREW_DASHBOARD_ORIGIN from ssm /adp/dev/gateway/crew-dashboard-origin: <empty>", result.stdout)
+                self.assertIn("child=\n", result.stdout)
+                self.assertIn("crew-dashboard-origin", calls)
+
+    def test_invalid_dashboard_origin_fails_with_a_named_message_from_either_source(self):
+        for value in ("http://crew.example.test", "https://crew.example.test/", "https://crew.example.test:8443",
+                      "https://crew.example.test/path", "123456789012", "https://Crew.example.test", "crew.example.test"):
+            for source in ("ssm", "env"):
+                with self.subTest(value=value, source=source):
+                    ssm = {"/adp/dev/gateway/crew-dashboard-origin": value} if source == "ssm" else {}
+                    env = {"ADP_CREW_DASHBOARD_ORIGIN": value} if source == "env" else {}
+                    result, _ = self.resolve(self.ORIGIN, ssm=ssm, env=env)
+                    self.assertEqual(result.returncode, 1, result.stdout)
+                    self.assertIn("Crew dashboard origin must be an https origin", result.stderr)
+                    self.assertNotIn("child=", result.stdout)
+
+    def test_s3_interface_ip_is_resolved_and_must_be_private_ipv4(self):
+        result, _ = self.resolve(self.S3_IP, ssm={"/adp/dev/gateway/crew-s3-interface-ip": "10.0.12.34"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("[deploy-chat] ADP_CREW_S3_INTERFACE_IP from ssm /adp/dev/gateway/crew-s3-interface-ip: 10.0.12.34", result.stdout)
+        self.assertIn("child=10.0.12.34", result.stdout)
+        result, calls = self.resolve(self.S3_IP, env={"ADP_CREW_S3_INTERFACE_IP": "172.16.0.5"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("from env: 172.16.0.5", result.stdout)
+        self.assertEqual(calls, "")
+        result, _ = self.resolve(self.S3_IP, ssm={"/adp/dev/gateway/crew-s3-interface-ip": "None"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("child=\n", result.stdout)
+        for value in ("8.8.8.8", "not-an-ip", "fd00::1", "169.254.169.254", "100.64.0.1"):
+            with self.subTest(value=value):
+                result, _ = self.resolve(self.S3_IP, ssm={"/adp/dev/gateway/crew-s3-interface-ip": value})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Crew S3 interface IP must be a private IPv4 address", result.stderr)
+
+    def test_script_resolves_exactly_the_parameters_deploy_all_sources_for_it(self):
+        """Parity (#7898, #8058): the SSM keys the script resolves are the ones deploy-all.sh
+        --chat delegated reads and passes; the ADP-managed workflow passes none of them."""
+        stage = SOURCE[SOURCE.index('step "Step 10c/11: Delegated chat rollout'):SOURCE.index('ok "Delegated chat ScaledJob is Ready')]
+        passed = set(re.findall(r'(ADP_CREW_[A-Z0-9_]+)=\$\(_chat_ssm "/adp/\$\{ENVIRONMENT\}/gateway/([a-z0-9-]+)"\)', stage))
+        resolved = set(re.findall(r"resolve_chat_value (ADP_CREW_[A-Z0-9_]+) ([a-z0-9-]+)", SCALEDJOB_SCRIPT))
+        self.assertEqual(resolved, {("ADP_CREW_DASHBOARD_ORIGIN", "crew-dashboard-origin"), ("ADP_CREW_S3_INTERFACE_IP", "crew-s3-interface-ip")})
+        self.assertEqual(passed, resolved)
+        self.assertIn('parameter="/adp/${ENVIRONMENT}/gateway/$2"', SCALEDJOB_SCRIPT)
+        for name, _ in resolved:
+            self.assertIn(f'{name}="${name}"', stage, f"deploy-all.sh passes {name} to the script")
+        workflow = yaml.safe_load((ROOT / ".github/workflows/chat-agent-deploy.yml").read_text())
+        steps = {step.get("name"): step for step in workflow["jobs"]["build-and-deploy"]["steps"]}
+        update = steps["Update chat ScaledJob manifest"]
+        self.assertNotIn("ADP_CREW_", json.dumps(update.get("env", {})))
+        self.assertIsNone(re.search(r"^\s*(export\s+)?ADP_CREW_", update["run"], re.M), "the workflow exports no Crew value")
+        # Full mode resolves the dashboard origin only after the model verify, never before the image checks.
+        full = SCALEDJOB_SCRIPT[SCALEDJOB_SCRIPT.index('NAMESPACE="${NAMESPACE:-adp-gateway-agents}"'):]
+        self.assertLess(full.index("enable-bedrock-models.sh"), full.index("resolve_chat_value ADP_CREW_DASHBOARD_ORIGIN"))
+        self.assertLess(full.index("resolve_chat_value ADP_CREW_DASHBOARD_ORIGIN"), full.index("render-chat-supervisor-job.mjs"))
+        # The explicit sandbox start deadline is rendered with its default (#8059).
+        self.assertIn('export ADP_CHAT_SANDBOX_START_DEADLINE_MS="${ADP_CHAT_SANDBOX_START_DEADLINE_MS:-120000}"', full)
+
+
+class PrepullOwnershipTests(unittest.TestCase):
+    """The pre-pull DaemonSet is rendered and waited for by deploy-chat-scaledjob.sh before the
+    ScaledJob, on both deploy paths; deploy-all.sh applies it itself only outside delegated
+    mode (#8059)."""
+
+    def test_script_prepulls_both_digests_and_waits_before_the_scaledjob(self):
+        full = SCALEDJOB_SCRIPT[SCALEDJOB_SCRIPT.index('NAMESPACE="${NAMESPACE:-adp-gateway-agents}"'):]
+        role_check = full.index("Unexpected chat queue polling role")
+        admission = full.index('kubectl apply -f "${SCRIPT_DIR}/chat-sandbox-admission.yaml"')
+        prepull = full.index('kubectl apply -f "$WORK/prepull.json"')
+        wait = full.index('kubectl rollout status daemonset/chat-agent-image-prepull -n "$NAMESPACE" --timeout="$PREPULL_TIMEOUT"')
+        verify = full.index("Pre-pull DaemonSet does not carry the release digests")
+        supervisor = full.index('kubectl apply -f "$WORK/supervisor.yaml"')
+        objects = full.index('kubectl apply -f "$WORK/objects.json"')
+        self.assertLess(role_check, admission)
+        self.assertLess(admission, prepull)
+        self.assertLess(prepull, wait)
+        self.assertLess(wait, verify)
+        self.assertLess(verify, supervisor)
+        self.assertLess(supervisor, objects)
+        self.assertIn('PREPULL_TIMEOUT="${ADP_CHAT_PREPULL_TIMEOUT:-600s}"', SCALEDJOB_SCRIPT)
+
+    def render_prepull(self, supervisor, sandbox, manifest=None):
+        start = SCALEDJOB_SCRIPT.index("<<'PYCODE'", SCALEDJOB_SCRIPT.index('python3 - "$WORK/prepull-base.json"')) + len("<<'PYCODE'\n")
+        code = SCALEDJOB_SCRIPT[start:SCALEDJOB_SCRIPT.index("\nPYCODE\n", start)]
+        manifest = manifest if manifest is not None else yaml.safe_load(
+            (K8S / "image-prepull-daemonset.yaml").read_text().replace("REPLACE_WITH_AGENT_IMAGE", supervisor))
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "prepull-base.json"
+            base.write_text(json.dumps(manifest))
+            return subprocess.run(["python3", "-", str(base), supervisor, sandbox], input=code, capture_output=True, text=True)
+
+    def test_manifest_declares_one_container_and_the_script_adds_the_sandbox_digest(self):
+        manifest = yaml.safe_load((K8S / "image-prepull-daemonset.yaml").read_text())
+        containers = manifest["spec"]["template"]["spec"]["containers"]
+        self.assertEqual([(c["name"], c["image"]) for c in containers], [("prepull", "REPLACE_WITH_AGENT_IMAGE")])
+        result = self.render_prepull(SUPERVISOR, SANDBOX)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rendered = json.loads(result.stdout)["spec"]["template"]["spec"]["containers"]
+        self.assertEqual([(c["name"], c["image"]) for c in rendered], [("prepull", SUPERVISOR), ("prepull-sandbox", SANDBOX)])
+        self.assertEqual(rendered[0]["securityContext"], rendered[1]["securityContext"])
+        self.assertEqual(rendered[0]["command"], rendered[1]["command"])
+        self.assertEqual(rendered[0]["resources"], rendered[1]["resources"])
+        # A manifest that drifted from the one-container contract is refused rather than guessed at.
+        drifted = yaml.safe_load((K8S / "image-prepull-daemonset.yaml").read_text().replace("REPLACE_WITH_AGENT_IMAGE", SUPERVISOR))
+        drifted["spec"]["template"]["spec"]["containers"].append({"name": "extra", "image": SANDBOX})
+        self.assertNotEqual(self.render_prepull(SUPERVISOR, SANDBOX, drifted).returncode, 0)
+        base = yaml.safe_load((K8S / "image-prepull-daemonset.yaml").read_text().replace("REPLACE_WITH_AGENT_IMAGE", SUPERVISOR))
+        self.assertNotEqual(self.render_prepull(SANDBOX, SUPERVISOR, base).returncode, 0, "the base image must be the supervisor digest")
+
+    def test_deploy_all_applies_the_daemonset_only_outside_delegated_mode(self):
+        self.assertEqual(SOURCE.count("image-prepull-daemonset.yaml"), 1)
+        stage = SOURCE[SOURCE.index('step "Step 10c/11: Delegated chat rollout'):SOURCE.index('ok "Delegated chat ScaledJob is Ready')]
+        self.assertNotIn("image-prepull-daemonset.yaml", stage)
+        self.assertNotIn("rollout status daemonset", stage)
+        delegated = SOURCE.index('step "Step 10c/11: Delegated chat images cached by deploy-chat-scaledjob.sh"')
+        legacy = SOURCE.index('step "Step 10c/11: Cache chat release image (delegated chat not selected)"')
+        apply = SOURCE.index("image-prepull-daemonset.yaml")
+        wait = SOURCE.index("kubectl rollout status daemonset/chat-agent-image-prepull -n adp-gateway-agents --timeout=600s")
+        branch_end = SOURCE.index("\n  fi\n", legacy)
+        self.assertLess(delegated, legacy)
+        self.assertLess(legacy, apply)
+        self.assertLess(apply, wait)
+        self.assertLess(wait, branch_end, "the DaemonSet apply sits inside the non-delegated branch")
+        self.assertLess(branch_end, SOURCE.index('case "$CHAT_MODE" in\n    delegated) ok "Delegated chat is live'))
+
+
+class VerifyChatRolloutTests(unittest.TestCase):
+    """verify-chat-rollout.sh judges the live ScaledJob and DaemonSet against SSM and the
+    release independently of the deploy script (chat-agent-deploy.yml drift step)."""
+
+    SCRIPT = K8S / "verify-chat-rollout.sh"
+
+    def live(self, crew_origin="https://crew.example.test", sandbox_env=SANDBOX, prepull_sandbox=SANDBOX, prepull=SUPERVISOR,
+             deadline="120000", ready="True", updated=3):
+        scaledjob = {"kind": "ScaledJob", "spec": {"jobTargetRef": {"template": {"spec": {
+            "serviceAccountName": "adp-chat-supervisor",
+            "containers": [{"name": "supervisor", "image": SUPERVISOR, "env": [
+                {"name": "ADP_CHAT_SANDBOX_IMAGE", "value": sandbox_env},
+                {"name": "ADP_CREW_DASHBOARD_ORIGIN", "value": crew_origin},
+                {"name": "ADP_CHAT_SANDBOX_START_DEADLINE_MS", "value": deadline},
+            ]}]}}}}, "status": {"conditions": [{"type": "Ready", "status": ready}]}}
+        daemonset = {"kind": "DaemonSet", "spec": {"template": {"spec": {"containers": [
+            {"name": "prepull", "image": prepull}, {"name": "prepull-sandbox", "image": prepull_sandbox}]}}},
+            "status": {"desiredNumberScheduled": 3, "updatedNumberScheduled": updated, "numberReady": updated}}
+        return scaledjob, daemonset
+
+    def run_verify(self, scaledjob, daemonset, ssm_origin="https://crew.example.test", env=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            binaries = Path(tmp) / "bin"
+            binaries.mkdir()
+            (binaries / "kubectl").write_text(
+                "#!/bin/bash\n"
+                'echo "kubectl $*" >> "$CALLS"\n'
+                'case "$2" in scaledjob) cat "$MOCK_SCALEDJOB" ;; daemonset) cat "$MOCK_DAEMONSET" ;; *) exit 9 ;; esac\n')
+            (binaries / "aws").write_text(
+                "#!/bin/bash\n"
+                'echo "aws $*" >> "$CALLS"\n'
+                '[[ "$1 $2 $3 $4" == "ssm get-parameter --name /adp/dev/gateway/crew-dashboard-origin" ]] || exit 9\n'
+                '[[ -n "$MOCK_SSM_ORIGIN" ]] || { echo ParameterNotFound >&2; exit 254; }\n'
+                'echo "$MOCK_SSM_ORIGIN"\n')
+            for binary in binaries.iterdir():
+                binary.chmod(0o755)
+            (Path(tmp) / "scaledjob.json").write_text(json.dumps(scaledjob))
+            (Path(tmp) / "daemonset.json").write_text(json.dumps(daemonset))
+            calls = Path(tmp) / "calls"
+            calls.touch()
+            child = {k: v for k, v in os.environ.items() if not k.startswith("ADP_CREW_") and not k.startswith("ADP_CHAT_")}
+            child.update({
+                "PATH": f"{binaries}:{os.environ['PATH']}", "CALLS": str(calls), "MOCK_SSM_ORIGIN": ssm_origin,
+                "MOCK_SCALEDJOB": str(Path(tmp) / "scaledjob.json"), "MOCK_DAEMONSET": str(Path(tmp) / "daemonset.json"),
+                "ENVIRONMENT": "dev", "AWS_REGION": "us-east-1", "SUPERVISOR_IMAGE": SUPERVISOR, "SANDBOX_IMAGE": SANDBOX,
+            })
+            child.update(env or {})
+            result = subprocess.run(["bash", str(self.SCRIPT)], capture_output=True, text=True, env=child)
+            return result, calls.read_text()
+
+    def test_matching_live_objects_pass_and_the_expectation_comes_from_ssm(self):
+        result, calls = self.run_verify(*self.live())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("[verify-chat] expected ADP_CREW_DASHBOARD_ORIGIN from ssm /adp/dev/gateway/crew-dashboard-origin: https://crew.example.test", result.stdout)
+        self.assertIn("[verify-chat] live ScaledJob and pre-pull DaemonSet match SSM and the release.", result.stdout)
+        self.assertIn("ok DaemonSet container prepull-sandbox image (== ScaledJob ADP_CHAT_SANDBOX_IMAGE)", result.stdout)
+        self.assertIn("kubectl get scaledjob chat-agent-worker -n adp-gateway-agents -o json", calls)
+        self.assertIn("kubectl get daemonset chat-agent-image-prepull -n adp-gateway-agents -o json", calls)
+        # Both empty is the Crew-edge-off steady state, not drift.
+        result, _ = self.run_verify(*self.live(crew_origin=""), ssm_origin="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result, _ = self.run_verify(*self.live(crew_origin=""), ssm_origin="None")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_drift_fails_with_a_named_line_per_mismatch(self):
+        for label, live, ssm, expected in (
+            ("dashboard origin blanked (dev 2026-10-17)", self.live(crew_origin=""), "https://crew.example.test",
+             "DRIFT ScaledJob env ADP_CREW_DASHBOARD_ORIGIN: live='' expected='https://crew.example.test'"),
+            ("DaemonSet still on the previous sandbox digest", self.live(prepull_sandbox=SANDBOX.replace("b" * 64, "c" * 64)),
+             "https://crew.example.test", "DRIFT DaemonSet container prepull-sandbox image"),
+            ("DaemonSet supervisor digest", self.live(prepull=SANDBOX), "https://crew.example.test",
+             "DRIFT DaemonSet container prepull image (supervisor)"),
+            ("ScaledJob sandbox env differs from the build", self.live(sandbox_env=SANDBOX.replace("b" * 64, "c" * 64)),
+             "https://crew.example.test", "DRIFT ScaledJob env ADP_CHAT_SANDBOX_IMAGE"),
+            ("missing deadline", self.live(deadline=""), "https://crew.example.test",
+             "DRIFT ScaledJob env ADP_CHAT_SANDBOX_START_DEADLINE_MS: live='' expected 5000..300000"),
+            ("ScaledJob not Ready", self.live(ready="False"), "https://crew.example.test", "DRIFT ScaledJob Ready"),
+            ("DaemonSet not rolled out", self.live(updated=1), "https://crew.example.test", "DRIFT DaemonSet updatedNumberScheduled"),
+        ):
+            with self.subTest(label=label):
+                result, _ = self.run_verify(*live, ssm_origin=ssm)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(expected, result.stderr)
+                self.assertIn("live chat rollout drifts from SSM or the release", result.stderr)
+
+    def test_explicit_expectations_override_ssm_and_the_default_deadline(self):
+        result, calls = self.run_verify(*self.live(crew_origin="https://override.example.test", deadline="90000"),
+                                        env={"ADP_CREW_DASHBOARD_ORIGIN": "https://override.example.test",
+                                             "ADP_CHAT_SANDBOX_START_DEADLINE_MS": "90000"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("expected ADP_CREW_DASHBOARD_ORIGIN from env", result.stdout)
+        self.assertNotIn("aws ", calls)
+        result, _ = self.run_verify(*self.live(deadline="120000"), env={"ADP_CHAT_SANDBOX_START_DEADLINE_MS": "90000"})
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("DRIFT ScaledJob env ADP_CHAT_SANDBOX_START_DEADLINE_MS: live='120000' expected='90000'", result.stderr)
+
+    def test_inputs_are_validated_before_any_cluster_access(self):
+        for env in ({"SUPERVISOR_IMAGE": "adp-chat-agent:latest"}, {"SANDBOX_IMAGE": SUPERVISOR}, {"ENVIRONMENT": "Dev"}, {"NAMESPACE": "other"}):
+            with self.subTest(env=env):
+                result, calls = self.run_verify(*self.live(), env=env)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(calls, "")
 
 
 if __name__ == "__main__":
