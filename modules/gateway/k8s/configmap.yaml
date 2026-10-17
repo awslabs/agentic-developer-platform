@@ -336,6 +336,21 @@ data:
   BG_MODEL_PROBE_MAX_BUDGET_USD_PER_ATTEMPT: "__MODEL_PROBE_MAX_BUDGET_USD_PER_ATTEMPT__"
   BG_MODEL_PROBE_MODEL_ALLOWLIST: '__MODEL_PROBE_MODEL_ALLOWLIST__'
   BG_MODEL_PROBE_EVIDENCE_TTL_HOURS: "__MODEL_PROBE_EVIDENCE_TTL_HOURS__"
+  # Dev Box (#7998), an OPTIONAL module (modules/user-services/dev-box). Its
+  # self-managed stage (deploy-all.sh --dev-box on / --dev-box-only ->
+  # modules/user-services/dev-box/scripts/deploy-dev-box.sh) publishes these under
+  # SSM /adp/<env>/dev-box/* from infra/self_managed.tf; both renderers read them
+  # on every deploy. Without the module the parameters do not exist and the
+  # renderers put "" / "0" here: src/cloud_desktop/routes.py then answers 403
+  # "Dev Box admission is disabled" and the frontend never shows the desktop
+  # option (it follows /crew/runtime allowed_targets, which the module's seed
+  # sets). Deployment-wide bounds are fail-closed: "0" refuses every admission.
+  BG_DEV_BOX_DEPLOYMENT_ID: "__BG_DEV_BOX_DEPLOYMENT_ID__"
+  BG_DEV_BOX_MAX_DEPLOYMENT_LIVE_BOXES: "__BG_DEV_BOX_MAX_DEPLOYMENT_LIVE_BOXES__"
+  BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_BOXES: "__BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_BOXES__"
+  BG_DEV_BOX_MAX_DEPLOYMENT_STORAGE_GB: "__BG_DEV_BOX_MAX_DEPLOYMENT_STORAGE_GB__"
+  BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_HOURS: "__BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_HOURS__"
+  BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD: "__BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD__"
   BG_PLATFORM_BEDROCK_ACCOUNT_ID: "__PLATFORM_BEDROCK_ACCOUNT_ID__"
   # Exact platform-account role ARNs arranged by the platform administrator for
   # engine operations whose deploy/verify target lives in the platform account

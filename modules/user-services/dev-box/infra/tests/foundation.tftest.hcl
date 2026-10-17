@@ -7,6 +7,7 @@ mock_provider "aws" {
 variables {
   account_id                     = "000000000000"
   region                         = "us-east-1"
+  environment                    = "example"
   deployment_id                  = "example-deployment"
   vpc_id                         = "vpc-0123456789abcdef0"
   private_subnet_id              = "subnet-0123456789abcdef0"
@@ -53,8 +54,10 @@ run "private_base" {
 run "approved_host_gateway" {
   command = apply
   variables {
-    run_table_arn       = "arn:aws:dynamodb:us-east-1:000000000000:table/example-runs"
-    gateway_execute_arn = "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev"
+    run_table_arn         = "arn:aws:dynamodb:us-east-1:000000000000:table/example-runs"
+    gateway_execute_arn   = "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev"
+    crew_profile_revision = "crew-r1"
+    crew_model_id         = "example-model"
   }
 
   assert {
@@ -82,15 +85,20 @@ run "approved_host_gateway" {
 run "reject_foreign_gateway" {
   command = plan
   variables {
-    run_table_arn       = "arn:aws:dynamodb:us-east-1:000000000000:table/example-runs"
-    gateway_execute_arn = "arn:aws:execute-api:us-east-1:111111111111:exampleapi/dev"
+    run_table_arn         = "arn:aws:dynamodb:us-east-1:000000000000:table/example-runs"
+    gateway_execute_arn   = "arn:aws:execute-api:us-east-1:111111111111:exampleapi/dev"
+    crew_profile_revision = "crew-r1"
+    crew_model_id         = "example-model"
   }
   expect_failures = [aws_iam_role_policy.guest_gateway]
 }
 
 run "gateway_only_dashboard" {
   command = apply
-  variables { dashboard_enabled = true }
+  variables {
+    dashboard_enabled     = true
+    crew_profile_revision = "crew-r1"
+  }
 
   assert {
     condition     = length(aws_vpc_security_group_ingress_rule.dashboard) == 1 && aws_vpc_security_group_ingress_rule.dashboard[0].referenced_security_group_id == var.gateway_security_group_id
@@ -108,4 +116,57 @@ run "reject_broad_dashboard_source" {
   command = plan
   variables { gateway_security_group_id = "0.0.0.0/0" }
   expect_failures = [var.gateway_security_group_id]
+}
+
+run "self_managed_controller_runtime" {
+  command = apply
+  variables {
+    controller_principal_arn = ""
+    eks_oidc_provider_arn    = "arn:aws:iam::000000000000:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/EXAMPLE0123456789ABCDEF"
+    rds_resource_id          = "db-EXAMPLERESOURCE"
+    policy_org_id            = "example-org"
+  }
+
+  assert {
+    condition     = length(aws_iam_role.controller_runtime) == 1 && aws_iam_role.controller_runtime[0].name == "adp-example-dev-box-controller-runtime"
+    error_message = "Without a supplied principal the module owns the controller runtime identity."
+  }
+  assert {
+    condition     = strcontains(aws_iam_role.controller.assume_role_policy, "adp-example-dev-box-controller-runtime") || strcontains(aws_iam_role.controller.assume_role_policy, aws_iam_role.controller_runtime[0].arn)
+    error_message = "The fenced controller role trusts the runtime role."
+  }
+  assert {
+    condition     = jsondecode(aws_iam_role.controller_runtime[0].assume_role_policy).Statement[0].Condition.StringEquals["oidc.eks.us-east-1.amazonaws.com/id/EXAMPLE0123456789ABCDEF:sub"] == "system:serviceaccount:adp-gateway:dev-box-controller"
+    error_message = "Only the controller service account may assume the runtime role."
+  }
+  assert {
+    condition     = length([for statement in jsondecode(aws_iam_role_policy.controller_runtime[0].policy).Statement : statement if statement.Sid == "GatewayDatabaseIamAuth" && statement.Resource == "arn:aws:rds-db:us-east-1:000000000000:dbuser:db-EXAMPLERESOURCE/bgadmin"]) == 1
+    error_message = "The runtime connects to the gateway database as the configured user only."
+  }
+  assert {
+    condition     = aws_ssm_parameter.stage["deployment-id"].name == "/adp/example/dev-box/deployment-id" && aws_ssm_parameter.stage["max-deployment-live-boxes"].value == "2" && aws_ssm_parameter.stage["policy-org-id"].value == "example-org"
+    error_message = "The renderers read the deployment identity and bounds from /adp/<env>/dev-box/*."
+  }
+  assert {
+    condition     = length(output.policy_spec.allowed_sizes) == 1 && output.policy_spec.allowed_sizes[0] == "t3.small" && output.policy_spec.max_disk_gb == 40 && output.policy_spec.max_storage_gb == 160 && output.policy_spec.template.image_ref == var.image_id
+    error_message = "Policy defaults derive from the instance size and workspace disk."
+  }
+}
+
+run "gateway_route_requires_pinned_crew_profile" {
+  command = apply
+  variables {
+    run_table_arn       = "arn:aws:dynamodb:us-east-1:000000000000:table/example-runs"
+    gateway_execute_arn = "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev"
+    dashboard_enabled   = true
+  }
+
+  assert {
+    condition     = length(aws_iam_role_policy.guest_gateway) == 0 && length(aws_vpc_security_group_ingress_rule.dashboard) == 0 && output.gateway_execute_arn == "" && output.dashboard_enabled == false
+    error_message = "Without a Crew profile and model pin the guest gets no gateway route and no dashboard ingress; the manifest says the same."
+  }
+  assert {
+    condition     = aws_ssm_parameter.stage["gateway-execute-arn"].value == " " && aws_ssm_parameter.stage["run-table-arn"].value == var.run_table_arn
+    error_message = "SSM reflects the effective route and the registry."
+  }
 }

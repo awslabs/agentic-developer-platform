@@ -21,6 +21,8 @@ set -euo pipefail
 #   ./platform/scripts/deploy-all.sh --skip-broker              # Skip broker Lambda deploy (step 7)
 #   ./platform/scripts/deploy-all.sh --skip-admin-bootstrap     # Skip first-admin DB seeding (step 8)
 #   ./platform/scripts/deploy-all.sh --skip-webhook-ingress     # Skip webhook-ingress stack (step 9)
+#   ./platform/scripts/deploy-all.sh --dev-box on               # Also run the optional Dev Box module (step 12)
+#   ./platform/scripts/deploy-all.sh --dev-box-only             # Platform + Dev Box only (existing environment)
 # =============================================================================
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -63,6 +65,10 @@ ALLOW_KNOWN_CLAUDE_GAP=false
 # Chat rollout mode (#7899): retire (default, today's behaviour) | delegated | keep-legacy.
 CHAT_MODE="${ADP_CHAT_MODE:-retire}"
 CHAT_EXCEPTION="${ADP_CHAT_EXCEPTION:-}"
+# Dev Box (#7998): OPTIONAL module. on | off | "" (decide from the environment's
+# dev-box.tfvars stage_enabled); --dev-box-only runs platform + Dev Box alone.
+DEV_BOX_MODE="${ADP_DEV_BOX:-}"
+DEV_BOX_ONLY=false
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -91,6 +97,8 @@ while [ "$#" -gt 0 ]; do
     --confirm-destructive) CONFIRM_DESTRUCTIVE=true ;;
     --chat) CHAT_MODE="${2:?--chat requires retire, delegated or keep-legacy}"; shift ;;
     --chat-exception) CHAT_EXCEPTION="${2:?--chat-exception requires a qualification/exception record reference}"; shift ;;
+    --dev-box) DEV_BOX_MODE="${2:?--dev-box requires on or off}"; shift ;;
+    --dev-box-only) DEV_BOX_ONLY=true; DEV_BOX_MODE=on ;;
     --help)
       echo "Usage: $0 [OPTIONS]"
       echo ""
@@ -106,13 +114,14 @@ while [ "$#" -gt 0 ]; do
       echo "  --resume               Resume completed named phases for this source and target"
       echo "  --from PHASE           Rerun PHASE and later phases (requires matching checkpoints)"
       echo "  --allow-known-claude-gap Accept the reviewed pricing gap across accounts"
-      echo "  Phases: bootstrap platform gateway-infra gateway gateway-alb broker admin webhook factory context finalize frontend verify"
+      echo "  Phases: bootstrap platform gateway-infra gateway gateway-alb broker admin webhook factory dev-box context finalize frontend verify"
       echo "Target: --env <dev|staging|prod> --region <aws-region> (AWS_PROFILE selects account)"
       echo ""
       echo "Scope:"
       echo "  --gateway-only         Platform + gateway only"
       echo "  --agent-factory-only   Platform + agent-factory only"
       echo "  --agent-context-only   Platform + agent-context only"
+      echo "  --dev-box-only         Platform + Dev Box only (add the optional module to an existing environment)"
       echo "  --insights-only        Deploy isolated Insights infrastructure only"
       echo "  --tools-only           Deploy the independently gated tools module"
       echo ""
@@ -135,6 +144,11 @@ while [ "$#" -gt 0 ]; do
       echo "                         the legacy worker. Requires --chat-exception."
       echo "  --chat-exception REF   Qualification/exception record for delegated chat (#6937 evidence ID);"
       echo "                         recorded in the deployment journal"
+      echo ""
+      echo "Dev Box (Step 12, optional module; ADP_DEV_BOX sets the same value):"
+      echo "  --dev-box on|off       Run modules/user-services/dev-box/scripts/deploy-dev-box.sh after the"
+      echo "                         agent factory (default: off unless environments/<env>/modules/dev-box.tfvars"
+      echo "                         sets stage_enabled = true, as dev does). Off deploys exactly today's platform."
       exit 0
       ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
@@ -191,6 +205,32 @@ if [ "${SUPERPLANE_ENABLED:-false}" = true ]; then
 fi
 
 # =============================================================================
+# Dev Box mode (#7998) — optional module, decided before preflight or any apply.
+# =============================================================================
+# off  (default) Nothing Dev Box-related runs; a fresh environment is exactly
+#      today's platform. The gateway renders empty BG_DEV_BOX_* values.
+# on   Step 12 calls modules/user-services/dev-box/scripts/deploy-dev-box.sh
+#      (platform prerequisites, AMI, foundation, controller, seed, verification).
+#      Requires environments/<env>/modules/dev-box.tfvars.
+# An empty mode is decided by that tfvars file: `stage_enabled = true` turns the
+# stage on (dev), anything else leaves it off.
+DEV_BOX_TFVARS="$ROOT_DIR/environments/$ENVIRONMENT/modules/dev-box.tfvars"
+if [ -z "$DEV_BOX_MODE" ]; then
+  DEV_BOX_MODE=off
+  if [ -f "$DEV_BOX_TFVARS" ] && grep -Eq '^[[:space:]]*stage_enabled[[:space:]]*=[[:space:]]*true' "$DEV_BOX_TFVARS"; then
+    DEV_BOX_MODE=on
+  fi
+fi
+case "$DEV_BOX_MODE" in
+  on)
+    [ -f "$DEV_BOX_TFVARS" ] || fail "--dev-box on requires environments/$ENVIRONMENT/modules/dev-box.tfvars (copy environments/dev/modules/dev-box.tfvars and set the platform-account values); refusing before any apply"
+    ok "Dev Box: on — Step 12 runs modules/user-services/dev-box/scripts/deploy-dev-box.sh ($DEV_BOX_TFVARS)" ;;
+  off) [ "$DEV_BOX_ONLY" = false ] || fail "--dev-box-only cannot combine with --dev-box off"
+       echo "Dev Box: off (optional module not selected; --dev-box on or stage_enabled = true in environments/$ENVIRONMENT/modules/dev-box.tfvars enables it)" ;;
+  *) fail "--dev-box must be on or off (got: $DEV_BOX_MODE)" ;;
+esac
+
+# =============================================================================
 # Mutual exclusion checks
 # =============================================================================
 if [ "$UPDATE_MODE" = true ] && [ "$DESTROY" = true ]; then
@@ -200,7 +240,7 @@ if [ "$UPDATE_MODE" = true ] && [ "$CI_MODE" = true ]; then
   fail "--update and --ci are mutually exclusive"
 fi
 _SCOPE_COUNT=0
-for _scope in "$GATEWAY_ONLY" "$AGENT_FACTORY_ONLY" "$AGENT_CONTEXT_ONLY" "$INSIGHTS_ONLY" "$TOOLS_ONLY"; do
+for _scope in "$GATEWAY_ONLY" "$AGENT_FACTORY_ONLY" "$AGENT_CONTEXT_ONLY" "$DEV_BOX_ONLY" "$INSIGHTS_ONLY" "$TOOLS_ONLY"; do
   [ "$_scope" != true ] || _SCOPE_COUNT=$((_SCOPE_COUNT + 1))
 done
 [ "$_SCOPE_COUNT" -le 1 ] || fail "Choose only one scope flag"
@@ -234,7 +274,7 @@ worker_migration() {
 # source, account, manifest and every artifact before any infrastructure apply.
 if [ -n "${ADP_RELEASE_DIR:-}" ]; then
   [ "$UPDATE_MODE" = true ] && [ "$ENVIRONMENT" = dev ] && [ "$AWS_REGION" = us-east-1 ] || fail "Prepared releases require --update --env dev --region us-east-1"
-  for flag in "$DESTROY" "$CI_MODE" "$LOCAL_MODE" "$CONFIRM_DESTRUCTIVE" "$GATEWAY_ONLY" "$AGENT_FACTORY_ONLY" "$AGENT_CONTEXT_ONLY" "$SKIP_FRONTEND" "$SKIP_BROKER" "$SKIP_ADMIN_BOOTSTRAP" "$SKIP_WEBHOOK_INGRESS" "$SKIP_AGENT_CONTEXT"; do
+  for flag in "$DESTROY" "$CI_MODE" "$LOCAL_MODE" "$CONFIRM_DESTRUCTIVE" "$GATEWAY_ONLY" "$AGENT_FACTORY_ONLY" "$AGENT_CONTEXT_ONLY" "$DEV_BOX_ONLY" "$SKIP_FRONTEND" "$SKIP_BROKER" "$SKIP_ADMIN_BOOTSTRAP" "$SKIP_WEBHOOK_INGRESS" "$SKIP_AGENT_CONTEXT"; do
     [ "$flag" = false ] || fail "Release upgrades require the full deployment and safety gates"
   done
   python3 "$SCRIPT_DIR/release/artifacts.py" verify-prepared --directory "$ADP_RELEASE_DIR"
@@ -294,12 +334,18 @@ if [ "$CI_MODE" = false ] && [ "$DESTROY" = false ]; then
   if [ -n "$CHAT_EXCEPTION" ]; then
     deploy_checkpoint note chat-exception "$CHAT_EXCEPTION" || fail "Cannot record the chat exception in the deployment journal"
   fi
+  # The optional Dev Box module leaves no footprint unless selected: the journal
+  # note is written only when the stage is on (the mode is always in the resume
+  # binding, so a resumed run cannot flip it).
+  if [ "$DEV_BOX_MODE" = on ]; then
+    deploy_checkpoint note dev-box-mode "$DEV_BOX_MODE" || fail "Cannot record the Dev Box mode in the deployment journal"
+  fi
 fi
 
 
 # Validate admin selection before provisioning; updates keep existing administrators.
 if [ "$UPDATE_MODE" = false ] && [ "$DESTROY" = false ] && [ "$CI_MODE" = false ] && \
-   [ "$AGENT_FACTORY_ONLY" = false ] && [ "$AGENT_CONTEXT_ONLY" = false ] && [ "$SKIP_ADMIN_BOOTSTRAP" = false ]; then
+   [ "$AGENT_FACTORY_ONLY" = false ] && [ "$AGENT_CONTEXT_ONLY" = false ] && [ "$DEV_BOX_ONLY" = false ] && [ "$SKIP_ADMIN_BOOTSTRAP" = false ]; then
   python3 "$ROOT_DIR/modules/gateway/scripts/bootstrap-admin.py" --env "$ENVIRONMENT" --check-config \
     || fail "Select ADP_BOOTSTRAP_ADMIN_EMAIL before installing (see bootstrap-administrator.md)."
 fi
@@ -1386,6 +1432,21 @@ print(json.dumps(v, separators=(",", ":")))')
   MODEL_PROBE_MODEL_ALLOWLIST_SED=${MODEL_PROBE_MODEL_ALLOWLIST_SED//|/\\|}
   MODEL_PROBE_EVIDENCE_TTL_HOURS=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/model-probe-evidence-ttl-hours" "24")
   [[ "$MODEL_PROBE_EVIDENCE_TTL_HOURS" =~ ^[0-9]+$ ]] || MODEL_PROBE_EVIDENCE_TTL_HOURS="24"
+  # Dev Box (#7998, optional module): /adp/${ENVIRONMENT}/dev-box/* exists only
+  # where modules/user-services/dev-box/scripts/deploy-dev-box.sh ran. Absent =>
+  # "" / "0": admission disabled, bounds fail closed, no desktop option in the UI.
+  BG_DEV_BOX_DEPLOYMENT_ID=$(_get_ssm "/adp/${ENVIRONMENT}/dev-box/deployment-id" "")
+  [ "$BG_DEV_BOX_DEPLOYMENT_ID" != "None" ] && [ "$BG_DEV_BOX_DEPLOYMENT_ID" != " " ] || BG_DEV_BOX_DEPLOYMENT_ID=""
+  BG_DEV_BOX_MAX_DEPLOYMENT_LIVE_BOXES=$(_get_ssm "/adp/${ENVIRONMENT}/dev-box/max-deployment-live-boxes" "0")
+  [[ "$BG_DEV_BOX_MAX_DEPLOYMENT_LIVE_BOXES" =~ ^[0-9]+$ ]] || BG_DEV_BOX_MAX_DEPLOYMENT_LIVE_BOXES="0"
+  BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_BOXES=$(_get_ssm "/adp/${ENVIRONMENT}/dev-box/max-deployment-running-boxes" "0")
+  [[ "$BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_BOXES" =~ ^[0-9]+$ ]] || BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_BOXES="0"
+  BG_DEV_BOX_MAX_DEPLOYMENT_STORAGE_GB=$(_get_ssm "/adp/${ENVIRONMENT}/dev-box/max-deployment-storage-gb" "0")
+  [[ "$BG_DEV_BOX_MAX_DEPLOYMENT_STORAGE_GB" =~ ^[0-9]+$ ]] || BG_DEV_BOX_MAX_DEPLOYMENT_STORAGE_GB="0"
+  BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_HOURS=$(_get_ssm "/adp/${ENVIRONMENT}/dev-box/max-deployment-running-hours" "0")
+  [[ "$BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_HOURS" =~ ^[0-9]+$ ]] || BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_HOURS="0"
+  BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD=$(_get_ssm "/adp/${ENVIRONMENT}/dev-box/max-deployment-budget-usd" "0")
+  [[ "$BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD" =~ ^[0-9]+(\.[0-9]{1,6})?$ ]] || BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD="0"
 
   # Issue #3960: CIDRs the gateway may dial an in-pod control listener in.
   # This is the SSRF allowlist for the one outbound path that deliberately
@@ -1505,6 +1566,12 @@ print(json.dumps(v, separators=(",", ":")))')
       -e "s|__MODEL_PROBE_MAX_BUDGET_USD_PER_ATTEMPT__|${MODEL_PROBE_MAX_BUDGET_USD_PER_ATTEMPT}|g" \
       -e "s|__MODEL_PROBE_MODEL_ALLOWLIST__|${MODEL_PROBE_MODEL_ALLOWLIST_SED}|g" \
       -e "s|__MODEL_PROBE_EVIDENCE_TTL_HOURS__|${MODEL_PROBE_EVIDENCE_TTL_HOURS}|g" \
+      -e "s|__BG_DEV_BOX_DEPLOYMENT_ID__|${BG_DEV_BOX_DEPLOYMENT_ID}|g" \
+      -e "s|__BG_DEV_BOX_MAX_DEPLOYMENT_LIVE_BOXES__|${BG_DEV_BOX_MAX_DEPLOYMENT_LIVE_BOXES}|g" \
+      -e "s|__BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_BOXES__|${BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_BOXES}|g" \
+      -e "s|__BG_DEV_BOX_MAX_DEPLOYMENT_STORAGE_GB__|${BG_DEV_BOX_MAX_DEPLOYMENT_STORAGE_GB}|g" \
+      -e "s|__BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_HOURS__|${BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_HOURS}|g" \
+      -e "s|__BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD__|${BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD}|g" \
       -e "s|__AGENT_CONTROL_CLUSTER_POD_CIDRS__|${AGENT_CONTROL_CLUSTER_POD_CIDRS}|g" \
       -e "s|__AGENT_AUTHORITY_ENABLED__|${AGENT_AUTHORITY_ENABLED}|g" \
       -e "s|__ADP_WORK_CLAIMS_ENABLED__|${ADP_WORK_CLAIMS_ENABLED}|g" \
@@ -2344,6 +2411,31 @@ fi
 deploy_phase_complete
 fi
 
+# =============================================================================
+# Step 12: Dev Box (optional module — --dev-box on / --dev-box-only, #7998)
+# =============================================================================
+# Runs after the agent factory and chat (Steps 10 and 10c): the module's entrypoint
+# owns everything Dev Box-specific (two Terraform stacks, AMI build, controller
+# Deployment, gateway seed, live verification); this block only decides whether to
+# call it and in which mode. Off is a no-op so an environment without the module
+# gets exactly today's platform.
+if deploy_phase_begin dev-box; then
+if [ "$DEV_BOX_MODE" = on ]; then
+  step "Step 12 (optional): Dev Box (modules/user-services/dev-box)"
+  refresh_credentials
+  DEV_BOX_ARGS=(--env "$ENVIRONMENT" --region "$AWS_REGION")
+  [ "$UPDATE_MODE" = false ] || DEV_BOX_ARGS+=(--update)
+  [ "$CONFIRM_DESTRUCTIVE" = false ] || DEV_BOX_ARGS+=(--confirm-destructive)
+  bash "$ROOT_DIR/modules/user-services/dev-box/scripts/deploy-dev-box.sh" "${DEV_BOX_ARGS[@]}" \
+    || fail "Dev Box stage failed; fix the named input and re-run with --resume (or --dev-box-only)"
+  ok "Dev Box stage complete"
+else
+  step "Step 12 (optional): Skipping Dev Box (--dev-box on enables it)"
+fi
+
+deploy_phase_complete
+fi
+
 refresh_credentials
 # =============================================================================
 # Step 11/11: Agent Context (optional — gated by AGENT_CONTEXT_ENABLED or --agent-context-only)
@@ -2481,6 +2573,7 @@ CF_DOMAIN=$(aws ssm get-parameter --name "/adp/$ENVIRONMENT/gateway/cloudfront-d
 [ "$DEPLOY_WEBHOOK" = true ] && echo "Hosted agents: kubectl get scaledjobs -n adp-agents (check admission pause status)"
 [ "$DEPLOY_FACTORY" = true ] && echo "Factory workers: kubectl get scaledjobs -n adp-gateway-agents"
 [ "$DEPLOY_AGENT_CONTEXT" = true ] && echo "Context:   kubectl get pods -n agent-context"
+[ "$DEV_BOX_MODE" = on ] && echo "Dev Box:   kubectl -n adp-gateway logs deploy/dev-box-controller; acceptance: modules/user-services/dev-box/scripts/verify-dev-box.py --env $ENVIRONMENT"
 GW_WS=$(cd "$ROOT_DIR/modules/agent-factory/infra" && terraform output -raw gateway_ws_endpoint 2>/dev/null) || true
 [ -n "$GW_WS" ] && [ "$GW_WS" != "" ] && echo "AgentGW:   $GW_WS"
 
@@ -2492,7 +2585,7 @@ if [ -n "$CF_DOMAIN" ] && [ "$CF_DOMAIN" != "None" ]; then
 fi
 
 # --- Next steps (manual — GitHub App wiring; skipped in update mode) ---
-if [ "$UPDATE_MODE" = false ] && [ "$GATEWAY_ONLY" = false ] && [ "$AGENT_CONTEXT_ONLY" = false ]; then
+if [ "$UPDATE_MODE" = false ] && [ "$GATEWAY_ONLY" = false ] && [ "$AGENT_CONTEXT_ONLY" = false ] && [ "$DEV_BOX_ONLY" = false ]; then
   echo ""
   echo "━━━ Next steps (manual) ━━━"
   echo "To complete the agent path, wire a GitHub App:"

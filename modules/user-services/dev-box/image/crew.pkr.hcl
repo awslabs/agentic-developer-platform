@@ -45,6 +45,11 @@ variable "region" { type = string }
 variable "subnet_id" { type = string }
 variable "build_instance_profile" { type = string }
 variable "kms_key_id" { type = string }
+variable "security_group_id" {
+  description = "Security group for the temporary build instance; empty lets Packer create one. The self-managed build passes the module's SSM-only builder group."
+  type        = string
+  default     = ""
+}
 
 source "amazon-ebs" "crew" {
   source_ami                  = var.source_ami
@@ -55,6 +60,7 @@ source "amazon-ebs" "crew" {
   ssh_interface               = "session_manager"
   ssh_username                = "ec2-user"
   iam_instance_profile        = var.build_instance_profile
+  security_group_ids          = var.security_group_id == "" ? null : [var.security_group_id]
   encrypt_boot                = true
   kms_key_id                  = var.kms_key_id
   ami_name                    = "adp-crew-${var.image_revision}-${var.source_revision}"

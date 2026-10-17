@@ -22,7 +22,15 @@ variable "gateway_security_group_id" {
   }
 }
 variable "ssm_endpoint_security_group_id" { type = string }
-variable "controller_principal_arn" { type = string }
+variable "controller_principal_arn" {
+  description = "Principal that may assume the fenced controller role. Empty selects the self-managed IRSA runtime role declared in self_managed.tf (requires eks_oidc_provider_arn)."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.controller_principal_arn == "" || can(regex("^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$", var.controller_principal_arn))
+    error_message = "Supply an exact IAM role ARN or leave empty for the self-managed controller runtime."
+  }
+}
 variable "run_table_arn" {
   type    = string
   default = ""
@@ -93,7 +101,7 @@ resource "aws_vpc_security_group_egress_rule" "ssm" {
 }
 
 resource "aws_vpc_security_group_ingress_rule" "dashboard" {
-  count                        = var.dashboard_enabled ? 1 : 0
+  count                        = local.dashboard_enabled ? 1 : 0
   security_group_id            = aws_security_group.guest.id
   referenced_security_group_id = var.gateway_security_group_id
   ip_protocol                  = "tcp"
@@ -116,7 +124,7 @@ resource "aws_iam_role_policy_attachment" "guest_ssm" {
 }
 
 resource "aws_iam_role_policy" "guest_gateway" {
-  count = var.run_table_arn != "" && var.gateway_execute_arn != "" ? 1 : 0
+  count = var.run_table_arn != "" && local.gateway_execute_arn != "" ? 1 : 0
   role  = aws_iam_role.guest.id
   name  = "approved-model-route-only"
   policy = jsonencode({
@@ -124,12 +132,12 @@ resource "aws_iam_role_policy" "guest_gateway" {
     Statement = [{
       Effect   = "Allow"
       Action   = ["execute-api:Invoke"]
-      Resource = ["${var.gateway_execute_arn}/POST/agent/model/*/invoke", "${var.gateway_execute_arn}/POST/agent/crew/model-token/refresh", "${var.gateway_execute_arn}/POST/agent/crew/host-restore/context", "${var.gateway_execute_arn}/POST/agent/crew/host-restore/grant", "${var.gateway_execute_arn}/POST/agent/crew/host-restore/release"]
+      Resource = ["${local.gateway_execute_arn}/POST/agent/model/*/invoke", "${local.gateway_execute_arn}/POST/agent/crew/model-token/refresh", "${local.gateway_execute_arn}/POST/agent/crew/host-restore/context", "${local.gateway_execute_arn}/POST/agent/crew/host-restore/grant", "${local.gateway_execute_arn}/POST/agent/crew/host-restore/release"]
     }]
   })
   lifecycle {
     precondition {
-      condition     = startswith(var.gateway_execute_arn, "arn:aws:execute-api:${var.region}:${var.account_id}:")
+      condition     = startswith(local.gateway_execute_arn, "arn:aws:execute-api:${var.region}:${var.account_id}:")
       error_message = "The model gateway must be in the selected account and region."
     }
   }
@@ -189,7 +197,7 @@ resource "aws_iam_role" "controller" {
   name_prefix = "adp-dev-box-controller-"
   assume_role_policy = jsonencode({
     Version   = "2012-10-17"
-    Statement = [{ Effect = "Allow", Action = "sts:AssumeRole", Principal = { AWS = var.controller_principal_arn } }]
+    Statement = [{ Effect = "Allow", Action = "sts:AssumeRole", Principal = { AWS = local.controller_principal_arn } }]
   })
   tags = local.tags
 }

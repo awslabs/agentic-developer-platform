@@ -98,6 +98,11 @@ while [[ $# -gt 0 ]]; do
     --chat|--chat-exception)
       [ "$#" -ge 2 ] && [ -n "$2" ] && [[ "$2" != -* ]] || { echo "$1 requires a value" >&2; exit 2; }
       EXTRA_ARGS+=("$1" "$2"); shift 2 ;;
+    # Dev Box (#7998): optional module; on|off, or --dev-box-only for an existing environment.
+    --dev-box)
+      [ "$#" -ge 2 ] && [[ "$2" =~ ^(on|off)$ ]] || { echo "--dev-box requires on or off" >&2; exit 2; }
+      EXTRA_ARGS+=("$1" "$2"); shift 2 ;;
+    --dev-box-only)  EXTRA_ARGS+=("$1"); shift ;;
     --dry-run)       DRY_RUN=true; shift ;;
     --anthropic-use-case)
       [ "$#" -ge 2 ] || { echo "--anthropic-use-case requires a JSON file" >&2; exit 2; }

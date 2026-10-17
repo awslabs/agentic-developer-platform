@@ -89,6 +89,8 @@ modules/gateway/contracts/
 
 # Local deployment checkpoints and target locks (distinct from agent phase notes).
 .adp-deploy-checkpoints/
+# Dev Box stage working directory (release manifest, outputs, receipt, plans)
+.adp-dev-box/
 
 # Private teardown plans, state backups and target binding
 .adp-teardown/

@@ -1,0 +1,95 @@
+version: 0.2
+# Dev Box AMI build (#7998). Runs the module's Packer templates from the
+# per-build source zip: image/base.pkr.hcl always, image/crew.pkr.hcl when the
+# operator supplied an approved Crew bundle and profile (uploaded by
+# scripts/build-dev-box-image.sh to s3://<state-bucket>/dev-box/image-inputs/).
+# The temporary build instance is private (no public IP, builder security group,
+# Session Manager transport over the module's SSM endpoints). On success the
+# selected AMI id and its revisions are published to SSM under ${SSM_PREFIX}:
+#   image-id              the AMI the foundation stack deploys (Crew image when built, else base)
+#   image-revision        its adp:image-revision tag
+#   image-source-revision the commit the images were built from (ADP_SOURCE_SHA)
+#   base-image-id         the clean base AMI
+#   profile-revision      the Crew profile revision baked in, or " " (SSM's empty) for base-only
+# Nothing secret enters the image: the bundle and profile are removed by the
+# Packer provisioner and no token or run id exists at build time.
+env:
+  variables:
+    IMAGE_REVISION: ""
+    SOURCE_AMI: ""
+    CREW_BUNDLE_S3_URI: ""
+    CREW_MANIFEST_S3_URI: ""
+    PROFILE_REVISION: ""
+    PACKER_VERSION: "1.12.0"
+phases:
+  install:
+    commands:
+      - |
+        set -euo pipefail
+        curl -fsSL "https://releases.hashicorp.com/packer/${PACKER_VERSION}/packer_${PACKER_VERSION}_linux_amd64.zip" -o /tmp/packer.zip
+        curl -fsSL "https://releases.hashicorp.com/packer/${PACKER_VERSION}/packer_${PACKER_VERSION}_SHA256SUMS" -o /tmp/packer.sums
+        (cd /tmp && grep " packer_${PACKER_VERSION}_linux_amd64.zip$" packer.sums | sha256sum -c -)
+        unzip -o -q /tmp/packer.zip -d /usr/local/bin && packer version
+        curl -fsSL "https://s3.amazonaws.com/session-manager-downloads/plugin/latest/linux_64bit/session-manager-plugin.rpm" -o /tmp/session-manager-plugin.rpm
+        yum install -y -q /tmp/session-manager-plugin.rpm && session-manager-plugin --version
+  pre_build:
+    commands:
+      - |
+        set -euo pipefail
+        : "${ADP_SOURCE_SHA:?codebuild-run.sh sets ADP_SOURCE_SHA}"
+        [[ "$ADP_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "ADP_SOURCE_SHA must be a full commit" >&2; exit 2; }
+        [ -n "$IMAGE_REVISION" ] || IMAGE_REVISION="base-$(date -u +%Y%m%d)-${ADP_SOURCE_SHA:0:12}"
+        [[ "$IMAGE_REVISION" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || { echo "IMAGE_REVISION is not a valid revision" >&2; exit 2; }
+        if [ -z "$SOURCE_AMI" ]; then
+          SOURCE_AMI=$(aws ssm get-parameter --region "$REGION" --name /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-6.1-x86_64 --query Parameter.Value --output text)
+        fi
+        [[ "$SOURCE_AMI" =~ ^ami-[0-9a-f]{8,17}$ ]] || { echo "SOURCE_AMI is not an AMI id" >&2; exit 2; }
+        if [ -n "$CREW_BUNDLE_S3_URI" ] || [ -n "$CREW_MANIFEST_S3_URI" ] || [ -n "$PROFILE_REVISION" ]; then
+          [ -n "$CREW_BUNDLE_S3_URI" ] && [ -n "$CREW_MANIFEST_S3_URI" ] && [ -n "$PROFILE_REVISION" ] \
+            || { echo "A Crew image needs CREW_BUNDLE_S3_URI, CREW_MANIFEST_S3_URI and PROFILE_REVISION together" >&2; exit 2; }
+          [[ "$PROFILE_REVISION" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || { echo "PROFILE_REVISION is not a valid revision" >&2; exit 2; }
+          mkdir -p /tmp/crew-inputs
+          aws s3 cp --region "$REGION" "$CREW_BUNDLE_S3_URI" /tmp/crew-inputs/crew.tar.gz
+          aws s3 cp --region "$REGION" "$CREW_MANIFEST_S3_URI" /tmp/crew-inputs/profile.json
+          python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); assert m.get("revision")==sys.argv[2], "profile manifest revision differs from PROFILE_REVISION"' /tmp/crew-inputs/profile.json "$PROFILE_REVISION"
+        fi
+        printf '%s\n' "IMAGE_REVISION=$IMAGE_REVISION" "SOURCE_AMI=$SOURCE_AMI" > /tmp/build.env
+        cd modules/user-services/dev-box/image && packer init base.pkr.hcl && packer init crew.pkr.hcl
+  build:
+    commands:
+      - |
+        set -euo pipefail
+        source /tmp/build.env
+        cd modules/user-services/dev-box/image
+        packer build -color=false \
+          -var "source_ami=$SOURCE_AMI" -var "source_revision=$ADP_SOURCE_SHA" -var "image_revision=$IMAGE_REVISION" \
+          -var "region=$REGION" -var "subnet_id=$SUBNET_ID" -var "build_instance_profile=$BUILD_INSTANCE_PROFILE" \
+          -var "kms_key_id=$KMS_KEY_ID" -var "security_group_id=$SECURITY_GROUP_ID" base.pkr.hcl
+        BASE_AMI=$(python3 -c 'import json; print(json.load(open("image-manifest.json"))["builds"][-1]["artifact_id"].split(":")[1])')
+        [[ "$BASE_AMI" =~ ^ami-[0-9a-f]{8,17}$ ]] || { echo "Packer did not report a base AMI" >&2; exit 1; }
+        SELECTED_AMI="$BASE_AMI"; SELECTED_REVISION="$IMAGE_REVISION"; SELECTED_PROFILE=" "
+        if [ -n "$PROFILE_REVISION" ]; then
+          CREW_REVISION="${IMAGE_REVISION}-crew-${PROFILE_REVISION}"
+          packer build -color=false \
+            -var "source_ami=$BASE_AMI" -var "source_revision=$ADP_SOURCE_SHA" -var "image_revision=$CREW_REVISION" \
+            -var "profile_revision=$PROFILE_REVISION" -var "crew_bundle_path=/tmp/crew-inputs/crew.tar.gz" \
+            -var "crew_manifest_path=/tmp/crew-inputs/profile.json" \
+            -var "region=$REGION" -var "subnet_id=$SUBNET_ID" -var "build_instance_profile=$BUILD_INSTANCE_PROFILE" \
+            -var "kms_key_id=$KMS_KEY_ID" -var "security_group_id=$SECURITY_GROUP_ID" crew.pkr.hcl
+          SELECTED_AMI=$(python3 -c 'import json; print(json.load(open("crew-image-manifest.json"))["builds"][-1]["artifact_id"].split(":")[1])')
+          [[ "$SELECTED_AMI" =~ ^ami-[0-9a-f]{8,17}$ ]] || { echo "Packer did not report a Crew AMI" >&2; exit 1; }
+          SELECTED_REVISION="$CREW_REVISION"; SELECTED_PROFILE="$PROFILE_REVISION"
+        fi
+        printf '%s\n' "BASE_AMI=$BASE_AMI" "SELECTED_AMI=$SELECTED_AMI" "SELECTED_REVISION=$SELECTED_REVISION" "SELECTED_PROFILE=$SELECTED_PROFILE" >> /tmp/build.env
+  post_build:
+    commands:
+      - |
+        set -euo pipefail
+        source /tmp/build.env
+        put() { aws ssm put-parameter --region "$REGION" --name "${SSM_PREFIX}/$1" --type String --overwrite --value "$2" >/dev/null; }
+        put base-image-id "$BASE_AMI"
+        put image-revision "$SELECTED_REVISION"
+        put image-source-revision "$ADP_SOURCE_SHA"
+        put profile-revision "$SELECTED_PROFILE"
+        put image-id "$SELECTED_AMI"
+        echo "dev-box image published: ${SSM_PREFIX}/image-id=$SELECTED_AMI revision=$SELECTED_REVISION profile=$SELECTED_PROFILE base=$BASE_AMI source=$ADP_SOURCE_SHA"

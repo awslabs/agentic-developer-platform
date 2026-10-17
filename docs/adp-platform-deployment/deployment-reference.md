@@ -940,6 +940,70 @@ curl -s "https://${CF}/api/health"   # {"status":"healthy"} — assert the BODY;
 
 ---
 
+## Phase 12 — Dev Box (optional module)
+
+The EC2 developer desktop (`modules/user-services/dev-box/`) is **not part of the
+core platform**. A fresh environment without it is exactly today's platform: no new
+inputs, no new failures, empty `BG_DEV_BOX_*` values in the gateway and no desktop
+option in the UI. It joins a deployment in one of three ways:
+
+| How | Effect |
+|---|---|
+| `deploy-all.sh --dev-box on` (or `ADP_DEV_BOX=on`; `deploy.sh` passes both through) | Step 12 runs after the agent factory and chat (Steps 10 and 10c) |
+| `environments/<env>/modules/dev-box.tfvars` with `stage_enabled = true` | same, by default for that environment (dev does this); `--dev-box off` overrides |
+| `deploy-all.sh --dev-box-only` | platform (Steps 1–2) + Step 12 only — add the module to an existing environment |
+
+Step 12 is one call into the module's own entrypoint,
+`modules/user-services/dev-box/scripts/deploy-dev-box.sh --env <env> --region <region> [--update]`,
+which can also be run standalone. It needs the gateway already deployed (it reads
+`bedrockgateway-config` and execs into `deploy/bedrockgateway`), the two tfvars
+files (`dev-box.tfvars`, `dev-box-platform.tfvars`) and AWS + kubectl access to the
+platform account, and it refuses with a named input when any is missing. What it does:
+
+1. **Platform prerequisites** (`infra/platform`, state key
+   `<env>/modules/dev-box-platform/terraform.tfstate`): workspace KMS key, `ssm` /
+   `ssmmessages` / `ec2messages` interface endpoints + their security group in the
+   platform VPC (the VPC has ECR/S3 endpoints only), and the AMI CodeBuild project
+   `adp-<env>-dev-box-image`. Handed to the next steps through SSM
+   `/adp/<env>/dev-box/{kms-key-arn,ssm-endpoint-security-group-id,image-builder-project}`.
+2. **Image**: reuses `/adp/<env>/dev-box/image-id` or runs
+   `scripts/build-dev-box-image.sh` (Packer in CodeBuild, Session Manager transport,
+   private build instance) to publish it. Base image only by default; a Crew image
+   needs the approved bundle + profile (`--crew-bundle --crew-manifest --profile-revision`).
+3. **Foundation** (`infra`, key `<env>/modules/dev-box/terraform.tfstate`): guest and
+   fenced controller roles, launch template, the controller runtime IRSA role, and
+   SSM `/adp/<env>/dev-box/*` (deployment id, deployment-wide bounds, role ARNs).
+4. **Release**: the same manifest the ADP-managed workflow produces
+   (`scripts/self_managed_release.py` → `release.create_manifest`), read back against
+   the live AMI tags, network and IAM by `runtime.py`; receipt kept under
+   `.adp-dev-box/<env>/release/`.
+5. **Gateway + controller**: patches `BG_DEV_BOX_DEPLOYMENT_ID` and the five
+   `BG_DEV_BOX_MAX_DEPLOYMENT_*` bounds into the live ConfigMap (both renderers
+   re-render the same values from SSM on every deploy) with a gateway rollout, then
+   applies `k8s/controller.yaml`: Deployment `dev-box-controller` in `adp-gateway`,
+   gateway image, `controller/*.py` + manifest/outputs from ConfigMaps, IRSA =
+   `adp-<env>-dev-box-controller-runtime`.
+6. **Seed**: `kubectl exec deploy/bedrockgateway -- python -m src.cloud_desktop.seed`
+   upserts the `dev_box_policies` row and the approved `dev_box_template_versions`
+   row from Terraform's `policy_spec` output and adds `ec2-instance` to the
+   organization's `crew.allowed_targets` (never raw SQL). Idempotent.
+7. **Verify**: `scripts/verify-dev-box.py` when an operator token exists (`ADP_TOKEN`
+   or `adp login`): creates the operator's box via the API, waits for `running`,
+   checks the instance is `Online` in SSM, reports Crew readiness, releases it.
+   Exit codes 0/1/2/3/4 are documented in the script header.
+
+**Verify**: `kubectl -n adp-gateway get deploy dev-box-controller` Ready 1/1;
+`aws ssm get-parameter --name /adp/<env>/dev-box/deployment-id`; the gateway's
+`GET /cloud-desktops/policy` answers `admission_allowed: true` for a member of the
+policy's organization; the UI shows Settings → Runtime → "Kiro Crew on my EC2 box"
+and the chat "Open my EC2 Crew" action.
+
+**Known limits (dev, 2026-10-17)**: the guest reaches only the gateway group and the
+SSM endpoints (module contract). Model-route calls from the box to API Gateway need
+a pinned Crew image (`crew_profile_revision` + `crew_model_id`), which also arms the
+guest's `execute-api` grant and the dashboard ingress; until then `verify-dev-box.py`
+reports `crew_ready: false` (exit 0; `--require-crew` turns it into exit 3).
+
 ## Operator-set configuration a new environment must not miss
 
 Everything below is declared in code and applied by the self-managed path
@@ -1034,6 +1098,19 @@ set `model_probe_enabled = false` (gateway tfvars) and `persona_model_probe_enab
 false` (webhook-ingress tfvars) and redeploy; the CronJob re-suspends and the gateway
 refuses every claim. Note that delegated chat then stops answering once the evidence
 TTL lapses.
+
+### Dev Box (optional module, #7998)
+
+| What | Where it is declared | Applied / rendered by |
+|---|---|---|
+| Stage selection: `--dev-box on\|off`, `ADP_DEV_BOX`, `--dev-box-only`; default off unless `stage_enabled = true` in the environment's tfvars | `environments/<env>/modules/dev-box.tfvars` (+ `dev-box-platform.tfvars`, both backend files); dev ships them | deploy-all.sh Step 12 → `modules/user-services/dev-box/scripts/deploy-dev-box.sh`; journal `notes.dev-box-mode` (written only when on; a default run's journal is unchanged); the mode is part of the resume binding |
+| Platform prerequisites: KMS key `alias/adp-<env>-dev-box-workspace`, SSM interface endpoints + group, CodeBuild `adp-<env>-dev-box-image`; SSM `/adp/<env>/dev-box/{kms-key-arn,ssm-endpoint-security-group-id,image-builder-project}` | `modules/user-services/dev-box/infra/platform` | stage step 1 |
+| AMI: SSM `/adp/<env>/dev-box/{image-id,image-revision,image-source-revision,base-image-id,profile-revision}` (script-owned) | `modules/user-services/dev-box/image/buildspec.yml`, `image/*.pkr.hcl` | `scripts/build-dev-box-image.sh` (stage step 2 when image-id is absent, or on demand with the Crew bundle) |
+| Foundation: guest/controller IAM, launch template, controller runtime IRSA role `adp-<env>-dev-box-controller-runtime`; SSM `/adp/<env>/dev-box/{deployment-id,max-deployment-*,policy-org-id,launch-template-*,controller-*,guest-*,run-table-arn,gateway-execute-arn,...}` | `modules/user-services/dev-box/infra` (`main.tf` + `self_managed.tf`), values in `dev-box.tfvars`; `image_id`/`source_revision`/`crew_profile_revision`/`kms_key_arn`/`ssm_endpoint_security_group_id`/`eks_oidc_provider_arn`/`rds_resource_id` resolved by the stage | stage step 3 |
+| Gateway keys `BG_DEV_BOX_DEPLOYMENT_ID`, `BG_DEV_BOX_MAX_DEPLOYMENT_{LIVE_BOXES,RUNNING_BOXES,STORAGE_GB,RUNNING_HOURS,BUDGET_USD}` | ConfigMap placeholders in `modules/gateway/k8s/configmap.yaml`; parity test `modules/gateway/tests/features/test_dev_box_flag_parity.py` | Step 4 and `gateway-deploy.yml` read `/adp/<env>/dev-box/*` on every deploy (absent ⇒ `""` / `"0"`, admission disabled); stage step 5 patches the live ConfigMap in the same run |
+| Controller Deployment `dev-box-controller` (namespace `adp-gateway`, SA `dev-box-controller`, gateway image, ConfigMaps `dev-box-controller-code` + `dev-box-release`) | `modules/user-services/dev-box/k8s/controller.yaml` | stage step 5 |
+| Admission rows (`dev_box_policies`, `dev_box_template_versions`) and the organization's `crew.allowed_targets` += `ec2-instance` | Terraform output `policy_spec` → `python -m src.cloud_desktop.seed` (`modules/gateway/src/cloud_desktop/seed.py`) | stage step 6, via `kubectl exec` into the gateway; never raw SQL |
+| Live acceptance (AC-01, #7223 re-run) | `modules/user-services/dev-box/scripts/verify-dev-box.py` | stage step 7 when a token is available; otherwise run it as the operator |
 
 ### Orchestration runtime verifier access
 

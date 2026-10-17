@@ -1,3 +1,9 @@
+# ADP-managed alternative for a CUSTOMER connection (GitHub protected environment,
+# vaulted connection, ARC runner). The platform account is deployed by the
+# self-managed stage instead: deploy-all.sh --dev-box on / --dev-box-only ->
+# modules/user-services/dev-box/scripts/deploy-dev-box.sh (#7998), which needs no
+# GitHub environment. Both paths apply the same foundation (infra/main.tf) and
+# produce the same release manifest (release.create_manifest).
 name: Dev Box module deploy
 run-name: ${{ inputs.adp_correlation && format('ADP deployment {0}', inputs.adp_correlation) || '' }}
 on:

@@ -398,3 +398,44 @@ mint envelope; a missing or stale receipt fails closed. No certificate or
 signing secret is embedded in the profile. The controller sets database `crew_ready` only after the on-box exact-version
 restore, trusted gateway client CA publication, receipt readback and service
 health succeed; the offline installer does not assert those steps happened.
+
+## Self-managed deployment in the platform account (optional module)
+
+Dev Box is an **optional module**: the core platform never requires it, and an
+environment without `environments/<env>/modules/dev-box.tfvars` is exactly
+today's platform (empty `BG_DEV_BOX_*` in the gateway, no desktop option in the
+UI, no Dev Box call in `deploy-all.sh`). Everything Dev Box-specific lives in this
+directory; `platform/scripts/deploy-all.sh` holds only the switch, the journal note
+and one call into `scripts/deploy-dev-box.sh`.
+
+| Path | Purpose |
+|---|---|
+| `scripts/deploy-dev-box.sh` | The stage entrypoint (`deploy-all.sh --dev-box on` Step 12, `--dev-box-only`, or standalone). Seven steps: platform prerequisites → image → foundation → release manifest + `runtime.py` read-back → gateway ConfigMap + controller → seed → live verification. Refuses with the missing input named (exit 2). |
+| `scripts/build-dev-box-image.sh` | Runs `image/buildspec.yml` in CodeBuild `adp-<env>-dev-box-image` (Packer, Session Manager transport, private build instance); publishes `/adp/<env>/dev-box/image-id` and its revisions. Add `--crew-bundle --crew-manifest --profile-revision` for the Crew image. |
+| `scripts/self_managed_release.py` | Builds the same release manifest as the ADP-managed workflow from the foundation's `release_context` output. |
+| `scripts/verify-dev-box.py` | Live acceptance: creates the operator's box through the API, waits for `running`, checks SSM `Online`, reports Crew readiness, releases. Exit codes in the header. |
+| `infra/platform/` | Workspace KMS key, SSM interface endpoints + group, image CodeBuild project (platform VPC has none of these). |
+| `infra/` (`main.tf` + `self_managed.tf`) | The foundation, plus the controller runtime IRSA role, the policy/template values and SSM `/adp/<env>/dev-box/*`. |
+| `k8s/controller.yaml` | How `controller/worker.py` runs: Deployment `dev-box-controller` in `adp-gateway`, gateway image, code and release from ConfigMaps, IRSA `adp-<env>-dev-box-controller-runtime`. |
+| `.github/workflows/dev-box-deploy.yml` | The ADP-managed alternative for a customer connection (GitHub protected environment). Same foundation, same manifest. |
+
+Operator sequence on an environment whose gateway is deployed:
+
+```bash
+# 1. inputs (dev ships them): environments/<env>/modules/dev-box.tfvars + dev-box-platform.tfvars
+# 2. whole platform with the module, or the module alone on an existing environment
+./platform/scripts/deploy-all.sh --update --dev-box on        # or: --dev-box-only
+# 3. acceptance as the owner (also what the stage runs when `adp token` works)
+python3 modules/user-services/dev-box/scripts/verify-dev-box.py --env <env>
+# later: a Crew image with a pinned profile arms the guest's model route and the dashboard
+modules/user-services/dev-box/scripts/build-dev-box-image.sh --env <env> \
+  --crew-bundle crew.tar.gz --crew-manifest profile.json --profile-revision <rev>
+# then set crew_model_id in dev-box.tfvars and re-run the stage
+```
+
+The seed never writes SQL from the operator box: `python -m src.cloud_desktop.seed`
+runs inside a gateway pod with Terraform's `policy_spec` output and reports
+`changed: false` on repeat. The UI shows the desktop option once the seed has added
+`ec2-instance` to the organization's `crew.allowed_targets` and the gateway carries
+`BG_DEV_BOX_DEPLOYMENT_ID`; both renderers (gateway-deploy.yml and deploy-all.sh)
+read that value from `/adp/<env>/dev-box/deployment-id` on every deploy.

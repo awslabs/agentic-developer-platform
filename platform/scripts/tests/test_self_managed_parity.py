@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -200,6 +201,149 @@ warn() {{ echo "WARN: $*"; }}
                      "run-probe-cycle.sh", "probing_disabled", "modules/gateway/infra/model-probe.tf"):
             self.assertIn(item, section)
         self.assertNotIn("| `adp-deploy-<env>` | `ADP_DEPLOY_ROLE_ARN`", section)
+
+    # Dev Box (#7998): an OPTIONAL module. Off by default, on for dev through its
+    # tfvars, ordered after chat; deploy-all.sh owns only the switch, the journal
+    # note and one call into the module's entrypoint.
+    def test_dev_box_stage_is_optional_and_module_owned(self):
+        self.assertIn('--dev-box) DEV_BOX_MODE=', DEPLOY_ALL)
+        self.assertIn('--dev-box-only) DEV_BOX_ONLY=true; DEV_BOX_MODE=on ;;', DEPLOY_ALL)
+        self.assertIn('DEV_BOX_MODE="${ADP_DEV_BOX:-}"', DEPLOY_ALL)
+        # Journal note only when selected: a default run's journal is unchanged.
+        note = DEPLOY_ALL.index('deploy_checkpoint note dev-box-mode "$DEV_BOX_MODE"')
+        self.assertIn('if [ "$DEV_BOX_MODE" = on ]; then', DEPLOY_ALL[DEPLOY_ALL.rindex("\n", 0, note - 1) - 60:note])
+        # One call, inside the on-branch, after the agent factory and chat.
+        entrypoint = 'bash "$ROOT_DIR/modules/user-services/dev-box/scripts/deploy-dev-box.sh"'
+        self.assertEqual(DEPLOY_ALL.count(entrypoint), 1)
+        step = DEPLOY_ALL.index('if deploy_phase_begin dev-box; then')
+        self.assertLess(DEPLOY_ALL.index('step "Step 10c/11: Cache chat release image'), step)
+        self.assertLess(DEPLOY_ALL.index('python3 "$SCRIPT_DIR/upgrade-chat.py" drain'), step)
+        self.assertLess(step, DEPLOY_ALL.index('if deploy_phase_begin context; then'))
+        block = DEPLOY_ALL[step:DEPLOY_ALL.index('if deploy_phase_begin context; then')]
+        self.assertIn('if [ "$DEV_BOX_MODE" = on ]; then', block)
+        self.assertIn(entrypoint, block)
+        self.assertIn('step "Step 12 (optional): Skipping Dev Box (--dev-box on enables it)"', block)
+        dev_box_block = block[:block.index("deploy_phase_complete")]
+        self.assertNotRegex(dev_box_block, r"Step \d+/\d+", "the optional step carries no /N denominator")
+        # Nothing Dev Box-specific lives under platform/scripts.
+        self.assertFalse(list((ROOT / "platform/scripts").glob("*dev-box*")))
+        self.assertFalse(list((ROOT / "platform/scripts").glob("*dev_box*")))
+        for script in ("deploy-dev-box.sh", "build-dev-box-image.sh", "verify-dev-box.py", "self_managed_release.py"):
+            self.assertTrue((ROOT / "modules/user-services/dev-box/scripts" / script).exists(), script)
+        self.assertTrue((ROOT / "modules/user-services/dev-box/k8s/controller.yaml").exists())
+        # Launcher passthrough and checkpoint phase order.
+        launcher = (ROOT / "deploy.sh").read_text()
+        self.assertIn("--dev-box)", launcher)
+        self.assertIn("--dev-box-only)  EXTRA_ARGS+=", launcher)
+        phases = (ROOT / "platform/scripts/deploy-checkpoints.py").read_text()
+        self.assertIn("webhook factory dev-box context finalize", phases)
+        self.assertIn("${DEV_BOX_MODE:-off}:${DEV_BOX_ONLY:-false}", (ROOT / "platform/scripts/deploy-checkpoints.sh").read_text())
+
+    def _dev_box_gate(self):
+        # Defaults + option parser (shared with the chat gate), then the Dev Box gate
+        # itself, which sits after the chat gate and before the mutual-exclusion checks.
+        start = DEPLOY_ALL.index('DEV_BOX_MODE="${ADP_DEV_BOX:-}"')
+        start = DEPLOY_ALL.rindex("\n", 0, start) + 1
+        parser_end = DEPLOY_ALL.index("export AWS_DEFAULT_REGION=\"$AWS_REGION\" ADP_REGION=\"$AWS_REGION\"")
+        gate_start = DEPLOY_ALL.index("# Dev Box mode (#7998)")
+        gate_start = DEPLOY_ALL.rindex("\n", 0, gate_start) + 1
+        gate_end = DEPLOY_ALL.index("# Mutual exclusion checks")
+        gate_end = DEPLOY_ALL.rindex("\n", 0, gate_end) + 1
+        return ("set -euo pipefail\nAWS_REGION=us-east-1\n"
+                "ok() { echo \"ok: $1\"; }; warn() { echo \"warn: $1\"; }; fail() { echo \"fail: $1\" >&2; exit 1; }\n"
+                + DEPLOY_ALL[start:parser_end] + DEPLOY_ALL[gate_start:gate_end]
+                + '\nprintf "dev_box=%s only=%s\\n" "$DEV_BOX_MODE" "$DEV_BOX_ONLY"\n')
+
+    def _run_dev_box_gate(self, root, *args, env=None):
+        child = {k: v for k, v in os.environ.items() if not k.startswith(("ADP_CHAT_", "ADP_DEV_BOX"))}
+        child.update(env or {})
+        script = "ROOT_DIR=%r; ENVIRONMENT=%s\n" % (str(root), child.get("ENVIRONMENT", "dev")) + self._dev_box_gate()
+        result = subprocess.run(["bash", "-c", script, "deploy-all.sh", *args], capture_output=True, text=True, env=child)
+        return result.returncode, re.sub(r"\x1b\[[0-9;]*m", "", result.stdout + result.stderr)
+
+    def test_default_run_makes_no_dev_box_call_without_the_environment_tfvars(self):
+        with tempfile.TemporaryDirectory() as root:
+            (Path(root) / "environments/dev/modules").mkdir(parents=True)
+            code, out = self._run_dev_box_gate(root)
+            self.assertEqual(code, 0, out)
+            self.assertIn("dev_box=off only=false", out)
+            self.assertIn("Dev Box: off", out)
+            code, out = self._run_dev_box_gate(root, "--dev-box", "on")
+            self.assertNotEqual(code, 0)
+            self.assertIn("requires environments/dev/modules/dev-box.tfvars", out)
+            code, out = self._run_dev_box_gate(root, "--dev-box", "maybe")
+            self.assertNotEqual(code, 0)
+            self.assertIn("--dev-box must be on or off", out)
+
+    def test_dev_tfvars_turn_the_stage_on_and_the_switch_overrides_them(self):
+        code, out = self._run_dev_box_gate(ROOT)
+        self.assertEqual(code, 0, out)
+        self.assertIn("dev_box=on only=false", out)
+        self.assertIn("Dev Box: on", out)
+        code, out = self._run_dev_box_gate(ROOT, "--dev-box", "off")
+        self.assertEqual(code, 0, out)
+        self.assertIn("dev_box=off only=false", out)
+        code, out = self._run_dev_box_gate(ROOT, env={"ADP_DEV_BOX": "off"})
+        self.assertIn("dev_box=off only=false", out)
+        code, out = self._run_dev_box_gate(ROOT, "--dev-box-only")
+        self.assertEqual(code, 0, out)
+        self.assertIn("dev_box=on only=true", out)
+        code, out = self._run_dev_box_gate(ROOT, "--dev-box-only", "--dev-box", "off")
+        self.assertNotEqual(code, 0)
+        self.assertIn("--dev-box-only cannot combine with --dev-box off", out)
+        tfvars = (ROOT / "environments/dev/modules/dev-box.tfvars").read_text()
+        self.assertRegex(tfvars, r"(?m)^stage_enabled\s*=\s*true")
+
+    def _dev_box_step(self, mode, update=False):
+        start = DEPLOY_ALL.index("if deploy_phase_begin dev-box; then")
+        end = DEPLOY_ALL.index('if deploy_phase_begin context; then')
+        block = DEPLOY_ALL[start:DEPLOY_ALL.rindex("refresh_credentials", start, end)]
+        doubles = (
+            "set -euo pipefail\n"
+            "ENVIRONMENT=dev; AWS_REGION=us-east-1; ROOT_DIR=/repo; UPDATE_MODE=%s; CONFIRM_DESTRUCTIVE=false\n"
+            "DEV_BOX_MODE=%s\n"
+            "step() { echo \"STEP $1\"; }; ok() { echo \"OK $1\"; }; warn() { echo \"WARN $1\"; }; fail() { echo \"FAIL $1\"; exit 1; }\n"
+            "refresh_credentials() { :; }\n"
+            "deploy_phase_begin() { echo \"BEGIN $1\"; return 0; }; deploy_phase_complete() { echo COMPLETE; }\n"
+            "bash() { echo \"CALL bash $*\"; }\n"
+        ) % ("true" if update else "false", mode)
+        result = subprocess.run(["bash", "-c", doubles + block], capture_output=True, text=True)
+        return result.returncode, result.stdout + result.stderr
+
+    def test_default_off_step_calls_nothing_and_on_calls_the_module_entrypoint_once(self):
+        code, out = self._dev_box_step("off")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("deploy-dev-box.sh", out)
+        self.assertIn("Skipping Dev Box", out)
+        self.assertIn("COMPLETE", out)
+        code, out = self._dev_box_step("on")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.count("CALL bash /repo/modules/user-services/dev-box/scripts/deploy-dev-box.sh --env dev --region us-east-1"), 1)
+        code, out = self._dev_box_step("on", update=True)
+        self.assertIn("deploy-dev-box.sh --env dev --region us-east-1 --update", out)
+
+    def test_dev_box_only_scope_runs_only_that_entrypoint(self):
+        scope = (ROOT / "platform/scripts/upgrade-scope.sh").read_text()
+        self.assertIn('if [ "${DEV_BOX_ONLY:-false}" = true ]; then\n    DEPLOY_GATEWAY=false; DEPLOY_WEBHOOK=false; DEPLOY_FACTORY=false; DEPLOY_AGENT_CONTEXT=false', scope)
+        shell = 'source "%s"; fail() { echo "$*" >&2; exit 1; }; DEV_BOX_ONLY=true resolve_deploy_scope; echo "$DEPLOY_GATEWAY $DEPLOY_WEBHOOK $DEPLOY_FACTORY $DEPLOY_AGENT_CONTEXT"' % (ROOT / "platform/scripts/upgrade-scope.sh")
+        result = subprocess.run(["bash", "-c", shell], capture_output=True, text=True, env={k: v for k, v in os.environ.items() if k not in ("UPDATE_MODE", "AGENT_CONTEXT_ENABLED")})
+        self.assertEqual(result.stdout.strip(), "false false false false", result.stderr)
+        # The admin bootstrap check and the manual next steps follow the other scopes.
+        self.assertIn('[ "$DEV_BOX_ONLY" = false ] && [ "$SKIP_ADMIN_BOOTSTRAP" = false ]; then', DEPLOY_ALL)
+        self.assertIn('for _scope in "$GATEWAY_ONLY" "$AGENT_FACTORY_ONLY" "$AGENT_CONTEXT_ONLY" "$DEV_BOX_ONLY"', DEPLOY_ALL)
+
+    def test_docs_describe_the_optional_dev_box_stage(self):
+        doc = (ROOT / "docs/adp-platform-deployment/deployment-reference.md").read_text()
+        self.assertIn("## Phase 12 — Dev Box (optional module)", doc)
+        section = doc[doc.index("## Operator-set configuration"):doc.index("## When it breaks")]
+        self.assertIn("### Dev Box (optional module, #7998)", section)
+        for item in ("--dev-box on", "--dev-box-only", "modules/user-services/dev-box/scripts/deploy-dev-box.sh",
+                     "build-dev-box-image.sh", "verify-dev-box.py", "python -m src.cloud_desktop.seed", "/adp/<env>/dev-box/",
+                     "environments/<env>/modules/dev-box.tfvars", "dev-box-platform.tfvars"):
+            self.assertIn(item, section, item)
+        readme = (ROOT / "modules/user-services/dev-box/README.md").read_text()
+        self.assertIn("## Self-managed deployment in the platform account (optional module)", readme)
+        self.assertIn("deploy-all.sh --dev-box on", readme)
 
 
 if __name__ == "__main__":

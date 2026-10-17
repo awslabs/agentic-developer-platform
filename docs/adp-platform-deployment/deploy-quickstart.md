@@ -148,6 +148,21 @@ written to the deployment journal; the run refuses before any build without it.
   --chat delegated --chat-exception "#6937 evidence <id>"
 ```
 
+### Dev Box (optional module)
+
+The EC2 developer desktop is not part of the core platform. `--dev-box on` (or
+`ADP_DEV_BOX=on`; passed through by `deploy.sh`) runs its stage after the agent
+factory; `--dev-box-only` adds it to an existing environment on its own. Both call
+`modules/user-services/dev-box/scripts/deploy-dev-box.sh`, which needs
+`environments/<env>/modules/dev-box.tfvars` and `dev-box-platform.tfvars` (dev ships
+them with `stage_enabled = true`, so dev runs the stage by default; `--dev-box off`
+skips it). Without the module nothing changes. See the "Dev Box" sections of
+[deployment-reference.md](deployment-reference.md).
+
+```bash
+./deploy.sh --aws-profile customer --env dev --region us-east-1 --update --dev-box-only
+```
+
 ## 3. Sign in and connect GitHub
 
 Full deployment includes the gateway, frontend, broker, first administrator,
