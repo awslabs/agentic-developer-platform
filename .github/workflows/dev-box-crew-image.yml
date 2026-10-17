@@ -70,9 +70,9 @@ jobs:
           [ -z "$PROFILE_REVISION" ] || args+=(--profile-revision "$PROFILE_REVISION")
           adp-cred assume --service aws --label "$ADP_CONNECTION_LABEL" --exec \
             bash modules/user-services/dev-box/scripts/release-crew-image.sh "${args[@]}"
-      - uses: actions/upload-artifact@v4
+      - uses: ./.github/actions/upload-ci-evidence-s3
         with:
           name: adp-dev-box-crew-image-${{ inputs.environment }}-${{ github.run_attempt }}
           path: crew-image/
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 90
