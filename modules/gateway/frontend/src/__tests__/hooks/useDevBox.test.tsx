@@ -4,7 +4,7 @@
  */
 import { beforeEach, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { useDevBox, costSummary, describeFailure } from '@/hooks/useDevBox';
+import { useDevBox, boxState, costSummary, describeFailure } from '@/hooks/useDevBox';
 import { apiClient } from '@/services/api';
 import { resolveCrewDashboardDestination } from '@/services/crewDashboard';
 
@@ -190,3 +190,17 @@ it('names a fenced lease as a state and keeps it out of the enrollment step', as
   expect(result.current.enrollmentRequired).toBe(false);
   expect(result.current.failure).toBeNull();
 });
+
+it('boxState settles only on matching status, observed and desired state', () => {
+  expect(boxState(null)).toBeNull();
+  expect(boxState({ status: 'running', observed_state: 'running', desired_state: 'running' })).toBe('running');
+  expect(boxState({ status: 'running', observed_state: 'running' })).toBe('running');
+  expect(boxState({ status: 'stopped', observed_state: 'stopped', desired_state: 'stopped' })).toBe('stopped');
+  expect(boxState({ status: 'running', observed_state: 'running', desired_state: 'stopped' })).toBe('transitioning');
+  expect(boxState({ status: 'stopped', observed_state: 'stopped', desired_state: 'running' })).toBe('transitioning');
+  expect(boxState({ status: 'requested', observed_state: 'unknown', desired_state: 'running' })).toBe('transitioning');
+  expect(boxState({ status: 'running', observed_state: 'unknown', desired_state: 'running' })).toBe('transitioning');
+  expect(boxState({ status: 'failed', observed_state: 'unknown', desired_state: 'running' })).toBe('failed');
+  expect(boxState({ status: 'released', observed_state: 'unknown', desired_state: 'released' })).toBe('released');
+});
+

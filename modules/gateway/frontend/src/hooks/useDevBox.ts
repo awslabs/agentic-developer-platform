@@ -134,6 +134,25 @@ export function describeFailure(failure: DevBoxFailure | null): string | null {
   return failure.progress ? `${named} at step “${failure.progress}”` : named;
 }
 
+/**
+ * The settled state a box is in, derived from status + observed_state (+ desired_state when
+ * present). Only `running` and `stopped` may offer state-changing actions; anything else is a
+ * transition the controller owns (requested launch, replace in flight, start/stop not yet
+ * observed) or a terminal state, and the page shows the lifecycle only.
+ */
+export type BoxState = 'running' | 'stopped' | 'transitioning' | 'failed' | 'released';
+
+export function boxState(box: Pick<DevBox, 'status' | 'observed_state' | 'desired_state'> | null | undefined): BoxState | null {
+  if (!box) return null;
+  if (box.status === 'released') return 'released';
+  if (box.status === 'failed') return 'failed';
+  const settled = (state: 'running' | 'stopped') =>
+    box.status === state && box.observed_state === state && (box.desired_state === undefined || box.desired_state === state);
+  if (settled('running')) return 'running';
+  if (settled('stopped')) return 'stopped';
+  return 'transitioning';
+}
+
 /** One sentence per named Crew-target state, shared by the page and the chat action. */
 export const CREW_TARGET_SENTENCE: Record<Exclude<CrewTargetState, 'unknown'>, string> = {
   ready: 'Crew is ready on this host.',

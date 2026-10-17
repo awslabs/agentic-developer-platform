@@ -10,8 +10,16 @@
  *   policy denied    → one sentence from GET /cloud-desktops/policy, nothing clickable
  *   no box, admitted → Provision (primary)
  *   provisioning     → Lifecycle timeline + live phase
- *   box present      → actions by state (running: Open dashboard / Connect via SSH / Stop / Release;
- *                      stopped: Start / Replace / Release), lifecycle card, resources
+ *   box present      → actions derived from boxState(status, observed_state, desired_state):
+ *                        running        Open dashboard / Connect via SSH / Stop / Replace (disabled: the API
+ *                                       requires a stopped, verified workspace) / Release
+ *                        stopped        Start / Replace / Release
+ *                        transitioning  (requested launch, replace in flight, start/stop not yet observed)
+ *                                       no state-changing buttons — lifecycle + Refresh only
+ *                        failed         Release only
+ *                      Start is never offered while the box is running or an operation is in flight.
+ *                      Primary call-to-action: Provision when there is no box; afterwards whatever the
+ *                      lifecycle needs next (enrollment while running-but-not-enrolled, then Open dashboard).
  *   failure          → named from the operation's error_class / progress, never raw JSON
  */
 import { useState } from 'react';
@@ -24,7 +32,7 @@ import ReleaseDialog from '@/components/devbox/ReleaseDialog';
 import CrewHostEnrollment from '@/components/chat/CrewHostEnrollment';
 import { useAuth } from '@/hooks/useAuth';
 import { useFeatures } from '@/hooks/useFeatures';
-import { CREW_TARGET_SENTENCE, costSummary, describeFailure, useDevBox, type WorkspaceRetention } from '@/hooks/useDevBox';
+import { CREW_TARGET_SENTENCE, boxState, costSummary, describeFailure, useDevBox, type WorkspaceRetention } from '@/hooks/useDevBox';
 import { AdminRole } from '@/types';
 
 export default function DevBoxPage() {
@@ -36,8 +44,10 @@ export default function DevBoxPage() {
   const [releasing, setReleasing] = useState(false);
 
   const handoffUrl = features.crew_dashboard_origin ? `${features.crew_dashboard_origin}/crew/handoff` : null;
-  const running = box?.status === 'running' && box.observed_state === 'running';
-  const stopped = box?.status === 'stopped' && box.observed_state === 'stopped';
+  const state = boxState(box);
+  const running = state === 'running';
+  const stopped = state === 'stopped';
+  const transitioning = state === 'transitioning';
   const isAdmin = hasRole(AdminRole.PLATFORM_ADMIN) || hasRole(AdminRole.ORG_ADMIN);
   // The enrollment step renders the crew_target_missing state in words; do not also show it as an error.
   // Likewise a blocked pop-up is rendered as the "Open in new tab" line, not as an error.
@@ -80,16 +90,20 @@ export default function DevBoxPage() {
 
     {!loading && (box || busy || timeline.length > 0) && <>
       {box && <section aria-label="Dev Box actions" className="mt-6 flex flex-wrap gap-2">
-        {running && <Button type="button" disabled={busy || !dashboardReady} title={dashboardReason ?? undefined}
+        {running && <Button type="button" variant={dashboardReady ? 'primary' : 'outline'} disabled={busy || !dashboardReady} title={dashboardReason ?? undefined}
           aria-describedby={dashboardReason ? 'open-dashboard-reason' : undefined}
           onClick={() => { if (handoffUrl) void devBox.openDashboard(handoffUrl); }}>Open dashboard</Button>}
         {running && <Button type="button" variant="secondary" aria-expanded={showSsh} onClick={() => setShowSsh(value => !value)}>Connect via SSH</Button>}
         {running && <Button type="button" variant="outline" disabled={busy} onClick={() => void devBox.act('stop')}>Stop</Button>}
+        {running && <Button type="button" variant="outline" disabled title="Stop the box first: replacement requires a stopped, verified workspace.">Replace</Button>}
         {stopped && <Button type="button" disabled={busy} onClick={() => void devBox.act('start')}>Start</Button>}
         {stopped && <Button type="button" variant="outline" disabled={busy} onClick={() => void devBox.act('replace')}>Replace</Button>}
-        {!running && !stopped && <Button type="button" variant="secondary" disabled={busy} onClick={() => void devBox.refresh()}>Refresh</Button>}
-        <Button type="button" variant="danger" disabled={busy} onClick={() => setReleasing(true)}>Release</Button>
+        {transitioning && <Button type="button" variant="secondary" disabled={busy} onClick={() => void devBox.refresh()}>Refresh</Button>}
+        {(running || stopped || state === 'failed') && <Button type="button" variant="danger" disabled={busy} onClick={() => setReleasing(true)}>Release</Button>}
       </section>}
+      {transitioning && box && <p role="status" className="mt-2 text-sm" data-testid="transitioning">
+        The controller is moving this box ({box.status}, observed {box.observed_state}{box.desired_state ? `, wanted ${box.desired_state}` : ''}). Actions return once the state is verified.
+      </p>}
       {running && dashboardReason && <p id="open-dashboard-reason" className="mt-1 text-sm text-gray-600 dark:text-gray-300">{dashboardReason}</p>}
       {pendingDestination && <p className="mt-2 text-sm">The browser blocked the new tab.{' '}
         <a href={pendingDestination} target="_blank" rel="noopener noreferrer" className="underline">Open in new tab</a></p>}

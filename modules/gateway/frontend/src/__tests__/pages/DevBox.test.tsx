@@ -231,7 +231,8 @@ describe('ready state', () => {
     await screen.findByRole('button', { name: 'Stop' });
     api.items = [stopped];
     fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Replace' }));
+    await screen.findByRole('button', { name: 'Start' }); // stopped: Replace is now enabled (while running it is visible but disabled)
+    fireEvent.click(screen.getByRole('button', { name: 'Replace' }));
     await waitFor(() => expect(apiClient.request).toHaveBeenCalledWith('/cloud-desktops/owned/replace', expect.objectContaining({ method: 'POST' })));
     const used = keys();
     expect(used).toHaveLength(4);
@@ -267,3 +268,59 @@ describe('ready state', () => {
     expect(panel).toHaveTextContent(/Template\s*approved \(revision 3\)/);
   });
 });
+
+describe('action matrix — buttons derive from status + observed_state', () => {
+  const names = () => screen.getAllByRole('button').map(button => button.textContent?.trim()).sort();
+  const enabled = () => screen.getAllByRole('button').filter(button => !button.hasAttribute('disabled')).map(button => button.textContent?.trim()).sort();
+
+  it.each([
+    ['running', running, ['Connect via SSH', 'Open dashboard', 'Release', 'Replace', 'Stop'], ['Connect via SSH', 'Open dashboard', 'Release', 'Stop']],
+    ['stopped', stopped, ['Release', 'Replace', 'Start'], ['Release', 'Replace', 'Start']],
+    ['requested (launching)', { ...running, status: 'requested', observed_state: 'unknown', desired_state: 'running' }, ['Refresh'], ['Refresh']],
+    ['replacing (requested, generation advanced)', { ...running, status: 'requested', observed_state: 'unknown', desired_state: 'running', machine_generation: 12 }, ['Refresh'], ['Refresh']],
+    ['start admitted but not yet observed', { ...running, status: 'stopped', observed_state: 'stopped', desired_state: 'running' }, ['Refresh'], ['Refresh']],
+    ['stop admitted but not yet observed', { ...running, status: 'running', observed_state: 'running', desired_state: 'stopped' }, ['Refresh'], ['Refresh']],
+    ['failed', { ...running, status: 'failed', observed_state: 'unknown', desired_state: 'running' }, ['Release'], ['Release']],
+  ] as const)('%s', async (_label, box, expectedButtons, expectedEnabled) => {
+    api.items = [box];
+    renderPage();
+    await screen.findByRole('region', { name: 'Dev Box actions' });
+    await waitFor(() => expect(names()).toEqual([...expectedButtons].sort()));
+    await waitFor(() => expect(enabled()).toEqual([...expectedEnabled].sort()));
+    expect(screen.queryByRole('button', { name: 'Provision my Dev Box' })).not.toBeInTheDocument();
+    if (box.status === 'running') expect(screen.queryByRole('button', { name: 'Start' })).not.toBeInTheDocument();
+    if (box.status === 'requested') expect(screen.getByTestId('transitioning')).toHaveTextContent('requested, observed unknown, wanted running');
+  });
+
+  it('released: the box is gone, so the only call to action is Provision', async () => {
+    api.items = [{ ...running, status: 'released', observed_state: 'unknown', desired_state: 'released' }];
+    renderPage();
+    const provision = await screen.findByRole('button', { name: 'Provision my Dev Box' });
+    expect(screen.getAllByRole('button')).toEqual([provision]);
+    expect(screen.queryByRole('region', { name: 'Dev Box actions' })).not.toBeInTheDocument();
+  });
+
+  it('running: no POST other than stop, replace or release can be triggered from the page', async () => {
+    api.items = [running];
+    vi.mocked(apiClient.request).mockImplementation(async endpoint => ({ contract_version: 1, desktop_id: 'owned', operation_id: 'op', status: 'pending', progress: endpoint }));
+    renderPage();
+    await screen.findByRole('region', { name: 'Dev Box actions' });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Open dashboard' })).toBeEnabled());
+    // Replace is visible but disabled; Start is absent. Click everything that is not disabled except the ones that open a tab/panel.
+    for (const label of ['Replace', 'Stop', 'Connect via SSH', 'Release']) {
+      const button = screen.getByRole('button', { name: label });
+      if (!button.hasAttribute('disabled')) fireEvent.click(button);
+      if (label === 'Stop') { await waitFor(() => expect(apiClient.request).toHaveBeenCalled()); api.items = [running]; await screen.findByRole('button', { name: 'Stop' }); }
+    }
+    expect(screen.queryByRole('button', { name: 'Start' })).not.toBeInTheDocument();
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('radio', { name: /Retain the workspace/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Release' }));
+    await waitFor(() => expect(apiClient.request).toHaveBeenCalledTimes(2));
+    const posted = vi.mocked(apiClient.request).mock.calls.map(([endpoint]) => endpoint.split('/').pop());
+    expect(posted).toEqual(['stop', 'release']);
+    for (const action of posted) expect(['stop', 'replace', 'release']).toContain(action);
+    expect(posted).not.toContain('start');
+  });
+});
+
