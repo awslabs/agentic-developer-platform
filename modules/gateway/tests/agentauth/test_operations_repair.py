@@ -397,3 +397,49 @@ async def test_edit_validation_rechecks_current_operations_authority_without_a_p
     authorized.operations_repair = False
     with pytest.raises(OperationRefusedError, match="operations story"):
         await _perform(request, authorized, current, now=datetime.now(UTC))
+
+
+@pytest.mark.parametrize("operation", ["read_repository", "merge_pull_request"])
+@pytest.mark.parametrize("status_state", ["success", "failure"])
+async def test_repair_route_can_read_commit_status_without_bypassing_failure(provider_data, monkeypatch, operation, status_state):
+    """GitHub requires statuses:read separately from checks:read, even with no statuses."""
+    from src.agentauth import github_operation_routes as routes
+
+    rec, _, _, _ = provider_data
+    rec.overrides[f"GET /repos/acme/widgets/commits/{HEAD}/status"] = httpx.Response(200, json={"total_count": 1, "state": status_state})
+    authorized = authorization()
+    authorized.assignment = _assignment()
+    minted = []
+
+    async def mint(**kwargs):
+        minted.append(kwargs["permissions"])
+        return "gateway-held-test-token"
+
+    def handler(request):
+        if request.url.path.endswith("/status") and minted[-1].get("statuses") != "read":
+            return httpx.Response(403, json={"message": "Resource not accessible by integration"})
+        return rec.handler(request)
+
+    @asynccontextmanager
+    async def scoped_provider(**kwargs):
+        async with httpx.AsyncClient(base_url="https://api.github.com", transport=httpx.MockTransport(handler)) as client:
+            async with GitHubProvider(**kwargs, client=client) as gh:
+                yield gh
+
+    monkeypatch.setattr(routes, "installation_token", mint)
+    monkeypatch.setattr(routes, "GitHubProvider", scoped_provider)
+    monkeypatch.setattr("src.agentauth.operations_repair.ensure_repair_readiness", AsyncMock())
+    result = await routes._perform(
+        routes.OperationRequest(operation=operation, pull_number=7, expected_head=HEAD),
+        authorized,
+        AsyncMock(return_value=authorized),
+        now=datetime.now(UTC),
+    )
+    assert minted[0]["statuses"] == "read"
+    if operation == "read_repository":
+        assert all(value == "read" for value in minted[0].values())
+        assert result["repair"]["checks_verified"] is (status_state == "success")
+        assert not any(method == "PUT" for method, _, _ in rec.requests)
+    else:
+        assert result["merge"]["merged"] is (status_state == "success")
+        assert any(method == "PUT" for method, _, _ in rec.requests) is (status_state == "success")
