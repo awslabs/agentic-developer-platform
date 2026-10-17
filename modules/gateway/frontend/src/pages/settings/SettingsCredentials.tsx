@@ -87,8 +87,11 @@ export default function SettingsCredentials() {
       ? tools.consented_tools.filter((name) => name !== tool)
       : [...tools.consented_tools, tool];
     try {
-      setTools(await setToolsConsent(next));
+      setTools(await setToolsConsent(next, tools.revision));
     } catch (err: unknown) {
+      if ((err as { status?: number }).status === 409) {
+        try { setTools(await getToolsConsent()); } catch { setTools(null); }
+      }
       setError(extractCredentialError(err));
     } finally {
       setSavingConsent(null);

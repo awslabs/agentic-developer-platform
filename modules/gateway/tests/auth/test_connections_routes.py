@@ -14,6 +14,7 @@ from sqlalchemy.pool import StaticPool
 from src.auth import connections_routes
 from src.auth.middleware import get_current_user_context
 from src.shared.database import get_db
+from src.shared.models.audit import AuditLog
 from src.shared.models.base import Base
 from src.shared.models.organization import Department, Organization, Team, User
 from src.shared.models.vault import OAuthConnectionAttempt, UserCredential
@@ -98,6 +99,12 @@ async def test_jira_consent_creates_only_owner_pointer_after_callback(api, sessi
     assert rows[0].org_id == "org-acme" and rows[0].user_id == "user-alice"
     assert rows[0].service == "jira" and rows[0].provider == "agentcore-identity"
     assert rows[0].credential_type == "oauth_token" and rows[0].secret_arn.startswith("agentcore-identity:")
+    receipts = (await session.execute(select(AuditLog).where(AuditLog.event_type == "oauth_connection_created"))).scalars().all()
+    assert len(receipts) == 1
+    assert receipts[0].actor_id == "user-alice" and receipts[0].org_id == "org-acme"
+    assert receipts[0].details["connection_id"] == rows[0].id
+    assert receipts[0].details["provider"] == "atlassian"
+    assert "opaque-session" not in str(receipts[0].details)
     from src.auth.vault_schemas import CredentialResponse
 
     visible = CredentialResponse.from_model(rows[0]).model_dump()
@@ -174,6 +181,10 @@ async def test_disconnect_removes_only_owned_pointer_and_cancels_pending_consent
     result = client.delete("/auth/connections/oauth/atlassian")
     assert result.status_code == 200 and result.json() == {"status": "disconnected", "identity_token_revoked": False}
     assert (await session.execute(select(UserCredential))).scalars().all() == []
+    receipts = (await session.execute(select(AuditLog).where(AuditLog.event_type == "oauth_connection_disconnected"))).scalars().all()
+    assert len(receipts) == 1
+    assert receipts[0].details["connection_id"] == "oauth-alice"
+    assert receipts[0].actor_id == "user-alice" and receipts[0].details["user_id"] == "user-alice"
     assert client.delete("/auth/connections/oauth/atlassian").status_code == 200
     started = client.post("/auth/connections/oauth/atlassian/start")
     state = started.json()["state"]
@@ -181,6 +192,15 @@ async def test_disconnect_removes_only_owned_pointer_and_cancels_pending_consent
     refused = client.post("/auth/connections/oauth/return", json={"state": state, "session_uri": "opaque-session"})
     assert refused.status_code == 403
     identity.complete_resource_token_auth.assert_not_called()
+    cancelled = (await session.execute(select(AuditLog).where(AuditLog.event_type == "oauth_connection_cancelled"))).scalars().all()
+    assert len(cancelled) == 1 and cancelled[0].actor_id == "user-alice"
+    reconnect = client.post("/auth/connections/oauth/atlassian/start")
+    result = client.post("/auth/connections/oauth/return", json={"state": reconnect.json()["state"], "session_uri": "opaque-session"})
+    assert result.status_code == 201
+    created = (await session.execute(select(AuditLog).where(AuditLog.event_type == "oauth_connection_created"))).scalars().all()
+    assert len(created) == 1 and created[0].details["connection_id"] == result.json()["id"]
+    assert created[0].details["connection_id"] != receipts[0].details["connection_id"]
+    assert created[0].actor_id == receipts[0].actor_id == "user-alice"
 
 
 @pytest.mark.asyncio

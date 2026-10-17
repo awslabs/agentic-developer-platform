@@ -32,6 +32,7 @@ from src.auth.middleware import validate_cognito_jwt
 from src.auth.tenant_context import membership
 from src.budget.enforcement_service import BudgetEnforcementService
 from src.internal.tool_entitlements import effective_entitlement
+from src.internal.tools_catalogue import gateway_catalogue
 from src.internal.tools_policy import ToolsPolicyStore
 from src.ratelimit.routes import get_rate_limit_service
 from src.shared.config import get_settings
@@ -200,6 +201,8 @@ async def tools_authorize(
         or not all(isinstance(name, str) for name in allowed_tools + consented_tools)
     ):
         raise HTTPException(503, "tool policy unavailable")
+    catalogue = await run_in_threadpool(gateway_catalogue)
+    deployed = {entry["name"] for entry in catalogue["tools"]}
     entitlements = {}
 
     async def entitlement(permission):
@@ -210,10 +213,32 @@ async def tools_authorize(
                 raise HTTPException(503, "tool entitlement unavailable") from None
         return entitlements[permission]
 
+    async def eligible(tool):
+        permission = tool.replace("___", ".", 1)
+        if permission not in deployed:
+            return None, "tool_undeployed"
+        granted, grant_ceiling = await entitlement(permission)
+        if not granted:
+            return None, "tool_not_entitled"
+        if permission not in allowed_tools:
+            return None, "tool_not_allowed"
+        if permission not in consented_tools:
+            return None, "tool_not_consented"
+        try:
+            ceiling = Decimal(str(policy.get("tool_max_cost_usd", {}).get(permission)))
+        except (AttributeError, InvalidOperation):
+            return None, "tool_cost_policy_missing"
+        if not ceiling.is_finite() or ceiling <= 0:
+            return None, "tool_cost_policy_missing"
+        if grant_ceiling is not None:
+            ceiling = min(ceiling, grant_ceiling)
+        return ceiling, None
+
+    preflight = None
     if body.action == "call":
-        permission = body.tool.replace("___", ".", 1)
-        if permission not in allowed_tools or permission not in consented_tools or not (await entitlement(permission))[0]:
-            raise HTTPException(403, "tool authority refused")
+        preflight = await eligible(body.tool)
+        if preflight[1] is not None:
+            raise HTTPException(403, preflight[1])
 
     receipt_id = str(uuid4())
     budget_context = TokenContext(
@@ -226,20 +251,9 @@ async def tools_authorize(
     )
 
     async def permitted(tool):
-        permission = tool.replace("___", ".", 1)
-        if permission not in allowed_tools or permission not in consented_tools:
-            return False
-        granted, grant_ceiling = await entitlement(permission)
-        if not granted:
-            return False
-        try:
-            ceiling = Decimal(str(policy.get("tool_max_cost_usd", {}).get(permission)))
-        except (AttributeError, InvalidOperation):
-            raise HTTPException(403, "tool cost ceiling unavailable") from None
-        if not ceiling.is_finite() or ceiling <= 0:
-            raise HTTPException(403, "tool cost ceiling unavailable")
-        if grant_ceiling is not None:
-            ceiling = min(ceiling, grant_ceiling)
+        ceiling, denial = preflight if preflight is not None else await eligible(tool)
+        if denial is not None:
+            return None
         if body.action == "call":
             try:
                 rate = await get_rate_limit_service(request).consume_tool_rate_limit(budget_context, tool)

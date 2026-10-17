@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import ToolEntitlements from '@/pages/admin/ToolEntitlements';
 import { getOrganizations, getOrgTeams } from '@/services/admin';
-import { getToolsCatalog, getToolEntitlements, putToolEntitlement } from '@/services/toolEntitlements';
+import { getToolAccess, getToolsCatalog, getToolEntitlements, putToolEntitlement } from '@/services/toolEntitlements';
 
 const state = { allowed: true, platform: false, orgId: 'tenant-one' };
 vi.mock('@/hooks/usePermissions', () => ({
@@ -16,7 +16,7 @@ vi.mock('@/hooks/usePermissions', () => ({
 }));
 vi.mock('@/services/admin', () => ({ getOrganizations: vi.fn(), getOrgTeams: vi.fn() }));
 vi.mock('@/services/toolEntitlements', () => ({
-  getToolsCatalog: vi.fn(), getToolEntitlements: vi.fn(), putToolEntitlement: vi.fn(),
+  getToolAccess: vi.fn(), getToolsCatalog: vi.fn(), getToolEntitlements: vi.fn(), putToolEntitlement: vi.fn(),
 }));
 
 const tenant = { team_id: null, tool_name: 'browser.start', enabled: true, max_cost_usd: '0.20', revision: 4 };
@@ -43,6 +43,11 @@ beforeEach(() => {
     tenant_id: org, team_id: team, entitlements: team === 'team-x' ? [tenant, denied] : [tenant],
   }));
   vi.mocked(putToolEntitlement).mockResolvedValue(denied);
+  vi.mocked(getToolAccess).mockResolvedValue({
+    schema_version: '1.0', tenant_id: 'tenant-one', user_id: 'user-one', team_id: 'team-x',
+    tools: [{ name: 'browser.start', ready: false, reason: 'team_disabled', max_cost_usd: null },
+      { name: 'browser.step', ready: true, reason: null, discovery_reason: 'catalogue_stale', max_cost_usd: '0.20' }],
+  });
 });
 
 describe('tool entitlement admin page', () => {
@@ -106,4 +111,18 @@ describe('tool entitlement admin page', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('reload and retry');
     expect(getToolEntitlements).toHaveBeenCalledWith('tenant-two', null);
   });
+});
+
+
+it('checks the actual user team without changing tenant entitlement', async () => {
+  const user = userEvent.setup();
+  view();
+  await screen.findByRole('checkbox', { name: 'browser.start' });
+  await user.type(screen.getByRole('textbox', { name: 'User ID' }), 'user-one');
+  await user.click(screen.getByRole('button', { name: 'Check access' }));
+  expect(getToolAccess).toHaveBeenCalledWith('tenant-one', 'user-one');
+  expect(await screen.findByText('browser.start: team disabled')).toBeInTheDocument();
+  expect(screen.getByText('browser.step: Policy ready; hidden from discovery: catalogue stale')).toBeInTheDocument();
+  expect(screen.getByText(/does not verify a live provider/)).toBeInTheDocument();
+  expect(putToolEntitlement).not.toHaveBeenCalled();
 });

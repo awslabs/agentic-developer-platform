@@ -1,0 +1,132 @@
+"""Read the READY gateway target schemas used for provisioning and authorization."""
+
+import os
+import re
+
+import boto3
+import yaml
+from botocore.exceptions import BotoCoreError, ClientError
+from fastapi import HTTPException
+
+from src.agentauth.task_tool_policy import TOOL_PATTERN
+
+# These provider operations are reached through the facade's owned recovery routes.
+PROVIDER_RECOVERY_TOOLS = frozenset(
+    f"{family}.{operation}"
+    for family in ("websearch", "code_interpreter", "browser")
+    for operation in ("operation_get", "artifact_read", "execution_close")
+)
+
+
+def public_tool_schema(raw: dict | None) -> dict:
+    if raw is None:
+        return {"type": "object"}
+    if not isinstance(raw, dict) or raw.get("type") != "object":
+        raise ValueError("invalid gateway tool schema")
+    fields = raw.get("properties", [])
+    if isinstance(fields, list):
+        if any(not isinstance(field, dict) or not isinstance(field.get("name"), str) for field in fields):
+            raise ValueError("invalid gateway tool fields")
+        properties = {
+            field["name"]: {"type": field["type"], "description": field.get("description", "")}
+            for field in fields
+            if field["name"] not in {"execution_id", "request_id", "adp_assertion"}
+        }
+        required = [field["name"] for field in fields if field.get("required") is True and field["name"] in properties]
+    elif isinstance(fields, dict):
+        properties = {name: field for name, field in fields.items() if name not in {"execution_id", "request_id", "adp_assertion"}}
+        required = [name for name in raw.get("required", []) if name in properties]
+    else:
+        raise ValueError("invalid gateway tool fields")
+    return {"type": "object", "properties": properties, "required": required}
+
+
+def openapi_tool_schema(path: dict, action: dict) -> dict | None:
+    body = action.get("requestBody", {}).get("content", {}).get("application/json", {}).get("schema")
+    parameters = {(parameter["in"], parameter["name"]): parameter for parameter in [*path.get("parameters", []), *action.get("parameters", [])]}
+    if not parameters:
+        return body
+    schema = public_tool_schema(body)
+    properties = schema.setdefault("properties", {})
+    required = schema.setdefault("required", [])
+    for (_, name), parameter in parameters.items():
+        properties[name] = dict(parameter["schema"])
+        if "description" in parameter:
+            properties[name].setdefault("description", parameter["description"])
+        if parameter.get("required") and name not in required:
+            required.append(name)
+    return schema
+
+
+def gateway_catalogue() -> dict:
+    """Read tools from the configured gateway's control-plane target schemas."""
+    role = os.environ.get("ADP_TOOLS_GATEWAY_ROLE_ARN")
+    if not role:
+        raise HTTPException(503, "tool catalogue unavailable")
+    try:
+        control = boto3.client("bedrock-agentcore-control")
+        gateways = control.get_paginator("list_gateways").paginate()
+        matching = [
+            gateway["gatewayId"]
+            for page in gateways
+            for gateway in page["items"]
+            if gateway.get("name") == "adp-tools" and control.get_gateway(gatewayIdentifier=gateway["gatewayId"]).get("roleArn") == role
+        ]
+        if len(matching) != 1:
+            raise ValueError("gateway identity is unavailable or ambiguous")
+        targets = control.get_paginator("list_gateway_targets").paginate(gatewayIdentifier=matching[0])
+        catalogue = []
+        connectors = []
+        for page in targets:
+            for target in page["items"]:
+                if target.get("status") != "READY":
+                    continue
+                detail = control.get_gateway_target(gatewayIdentifier=matching[0], targetId=target["targetId"])
+                name = detail["name"]
+                if not re.fullmatch(r"[a-z][a-z0-9_-]{0,47}", name):
+                    raise ValueError("invalid gateway target")
+                mcp = detail["targetConfiguration"]["mcp"]
+                if "lambda" in mcp:
+                    operations = [
+                        (entry["name"], entry.get("description", ""), entry.get("inputSchema"))
+                        for entry in mcp["lambda"]["toolSchema"]["inlinePayload"]
+                    ]
+                elif "openApiSchema" in mcp:
+                    spec = yaml.safe_load(mcp["openApiSchema"]["inlinePayload"])
+                    operations = [
+                        (
+                            action["operationId"],
+                            action.get("description") or action.get("summary", ""),
+                            openapi_tool_schema(path, action),
+                        )
+                        for path in spec["paths"].values()
+                        for method, action in path.items()
+                        if method.lower() in {"get", "post", "put", "patch", "delete"}
+                    ]
+                elif "mcpServer" in mcp:
+                    operations = []
+                else:
+                    raise ValueError("unsupported gateway target")
+                credential_kinds = sorted({config["credentialProviderType"] for config in detail.get("credentialProviderConfigurations", [])})
+                connectors.append({"name": name, "credential_kinds": credential_kinds, "dynamic": "mcpServer" in mcp})
+                for operation, description, input_schema in operations:
+                    tool = f"{name.replace('-', '_')}.{operation}"
+                    if not re.fullmatch(TOOL_PATTERN, tool):
+                        raise ValueError("invalid gateway tool")
+                    if tool in PROVIDER_RECOVERY_TOOLS:
+                        continue
+                    catalogue.append(
+                        {
+                            "name": tool,
+                            "description": description or tool,
+                            "connector": name,
+                            "credential_kinds": credential_kinds,
+                            "inputSchema": public_tool_schema(input_schema),
+                        }
+                    )
+        if len(catalogue) > 256 or len({entry["name"] for entry in catalogue}) != len(catalogue):
+            raise ValueError("duplicate or oversized gateway catalogue")
+        return {"tools": sorted(catalogue, key=lambda entry: entry["name"]), "connectors": sorted(connectors, key=lambda entry: entry["name"])}
+
+    except (BotoCoreError, ClientError, KeyError, TypeError, ValueError, yaml.YAMLError):
+        raise HTTPException(503, "tool catalogue unavailable") from None

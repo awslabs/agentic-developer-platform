@@ -4,12 +4,14 @@ import { usePermissions } from '@/hooks/usePermissions';
 import { Permission } from '@/types';
 import { getOrganizations, getOrgTeams } from '@/services/admin';
 import {
+  getToolAccess,
   getToolsCatalog,
   getToolEntitlements,
   putToolEntitlement,
   type CatalogTool,
   type ToolCatalog,
   type ToolEntitlement,
+  type ToolAccessReport,
 } from '@/services/toolEntitlements';
 
 interface Option {
@@ -41,6 +43,9 @@ export default function ToolEntitlements() {
   const [saving, setSaving] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [accessUser, setAccessUser] = useState('');
+  const [access, setAccess] = useState<ToolAccessReport | null>(null);
+  const [accessLoading, setAccessLoading] = useState(false);
 
   useEffect(() => {
     if (platformAdmin) return;
@@ -48,6 +53,7 @@ export default function ToolEntitlements() {
     setTeamId("");
     setCatalog(null);
     setEntitlements([]);
+    setAccess(null);
   }, [platformAdmin, user?.orgId]);
 
   useEffect(() => {
@@ -106,6 +112,7 @@ export default function ToolEntitlements() {
     setError(null);
     setCatalog(null);
     setEntitlements([]);
+    setAccess(null);
     void refresh(tenantId, teamId).then(({ nextCatalog, nextEntitlements }) => {
       if (!active) return;
       setCatalog(nextCatalog);
@@ -125,6 +132,7 @@ export default function ToolEntitlements() {
     setError(null);
     setNotice(null);
     try {
+      setAccess(null);
       await putToolEntitlement({
         tenant_id: tenantId, team_id: selectedTeam, tool_name: tool.name,
         enabled, max_cost_usd: cost, expected_revision: row?.revision ?? 0,
@@ -140,6 +148,20 @@ export default function ToolEntitlements() {
       } catch { setCatalog(null); }
     } finally {
       setSaving(null);
+    }
+  }
+
+  async function checkAccess() {
+    if (!tenantId || !accessUser.trim()) return;
+    setAccessLoading(true);
+    setAccess(null);
+    setError(null);
+    try {
+      setAccess(await getToolAccess(tenantId, accessUser.trim()));
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setAccessLoading(false);
     }
   }
 
@@ -168,6 +190,19 @@ export default function ToolEntitlements() {
           {teams.map(team => <option key={team.id} value={team.id}>{team.name}</option>)}
         </select>
       </label>}
+      {tenantId && <section aria-label="Effective tool access" className="rounded border p-4">
+        <h2 className="font-semibold">Check a user's effective access</h2>
+        <p>This read-only check uses the user's actual team. Policy ready does not verify a live provider or remaining budget.</p>
+        <label>User ID <input className="ml-2 rounded border p-1" value={accessUser}
+          onChange={event => { setAccessUser(event.target.value); setAccess(null); }} /></label>
+        <button className="ml-2 rounded border px-3 py-1" type="button"
+          disabled={!accessUser.trim() || accessLoading} onClick={() => void checkAccess()}>Check access</button>
+        {access && <div role="status"><p>User {access.user_id} · team {access.team_id}</p>
+          <ul>{access.tools.map(tool => <li key={tool.name}>
+            {tool.name}: {tool.ready ? 'Policy ready' : tool.reason?.replace(/_/g, ' ')}{tool.discovery_reason && `; hidden from discovery: ${tool.discovery_reason.replace(/_/g, ' ')}`}
+          </li>)}</ul>
+        </div>}
+      </section>}
       {error && <p role="alert" className="text-red-700">{error}</p>}
       {notice && <p role="status" className="text-green-700">{notice}</p>}
       {loading && <p role="status">Loading tools…</p>}

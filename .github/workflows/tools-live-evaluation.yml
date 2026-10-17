@@ -21,7 +21,7 @@ on:
         required: true
         type: string
       scenario_filter:
-        description: Scenario glob, full or l5 for complete regression
+        description: "Scenario glob; full/l5 = legacy TLS; repair = all repair cases (SCN-8065-04 requires a separate live run)"
         required: false
         default: SCN-TLS-00*
         type: string

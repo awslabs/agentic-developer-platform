@@ -1988,7 +1988,7 @@ Wire up a tool (config only — sign in once, then set up as many as you like):
     hermes setup          Configure Hermes for the selected ADP auth proxy
     mcp configure --client claude-code|codex
                           Register adp-tools without changing model settings
-    tools status          Show the selected login's token expiry
+    tools status          Show token expiry; add --access [--json] for read-only tool readiness
     tools logout          Revoke the login and remove adp-tools from clients
 
 Run a tool:
@@ -2484,8 +2484,12 @@ main() {
         status)  cmd_status "$@" ;;
         tools)   case "${1:-}" in
                      logout) shift; cmd_tools_logout "$@" ;;
-                     status) shift; cmd_status "$@" ;;
-                     *) print_error "Usage: adp tools status|logout"; return 1 ;;
+                     status) shift; if [ "${1:-}" = "--access" ]; then
+                                 shift; exec_python_helper "adp-doctor.py" "doctor" "--checks" "tools-access" "$@"
+                             else
+                                 cmd_status "$@"
+                             fi ;;
+                     *) print_error "Usage: adp tools status [--access [--json]]|logout"; return 1 ;;
                  esac ;;
         mcp)     if [ "${1:-}" = "configure" ]; then
                      shift; cmd_mcp_configure "$@"

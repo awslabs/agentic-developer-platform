@@ -157,6 +157,7 @@ def test_pr_ci_runs_tag_lint_before_unit_fixtures():
     source = "\n".join(step.get("run", "") for step in workflow["jobs"]["verify"]["steps"])
     assert "python -m tests.e2e.tools.runner --lint" in source
     assert "python -m pytest -q tests/e2e/tools" in source
+    assert "python -m pip install -e modules/gateway -e modules/tools/facade moto==5.0.27 'aiosqlite>=0.20.0'" in source
 
 
 def test_default_filter_includes_lifecycle_faults_without_false_green(tmp_path, monkeypatch):
@@ -196,8 +197,84 @@ def test_full_and_l5_include_prior_gates_and_every_lifecycle_id():
     expected |= {f"{number:04}" for number in range(50, 60)}
     for selection in ("full", "l5", "SCN-TLS-00*"):
         cases = runner.select_scenarios(selection)
-        assert {case.identifier.removeprefix("SCN-TLS-") for case in cases} == expected
-        assert {case.identifier for case in cases} >= {f"SCN-TLS-{number:04}" for number in range(50, 60)}
+        identifiers = {case.identifier for case in cases}
+        assert {identifier.removeprefix("SCN-TLS-") for identifier in identifiers if identifier.startswith("SCN-TLS-")} == expected
+        assert identifiers >= {f"SCN-TLS-{number:04}" for number in range(50, 60)}
+        assert all(identifier.startswith("SCN-TLS-") for identifier in identifiers)
+
+
+def test_repair_registry_keeps_both_story_families_and_local_acceptance_mapping(tmp_path, monkeypatch):
+    expected_actions = {
+        8064: ("contract_ac01", "contract_ac02", "contract_ac03", "contract_ac04"),
+        8065: ("access_ac01", "access_ac02", "access_ac03", "access_live"),
+    }
+    expected = {f"SCN-{issue}-{number:02}": (issue, number, action)
+                for issue, actions in expected_actions.items()
+                for number, action in enumerate(actions, 1)}
+    cases = runner.select_scenarios("repair")
+    assert {case.identifier: case.action for case in cases} == {
+        identifier: mapping[2] for identifier, mapping in expected.items()
+    }
+    for issue in expected_actions:
+        assert {case.identifier for case in runner.select_scenarios(f"SCN-{issue}-*")} == {
+            identifier for identifier, mapping in expected.items() if mapping[0] == issue
+        }
+
+    success, report = evaluate(tmp_path, monkeypatch, pattern="repair")
+    assert not success and report["live_attestation"] is False
+    assert set(report["selected_scenario_ids"]) == set(expected)
+    rows = report["scenarios"]
+    assert len(rows) == 10
+    assert {row["scenario_id"] for row in rows} == set(expected)
+    for row in rows:
+        issue, number, _ = expected[row["scenario_id"]]
+        assert row["issue_number"] == issue
+        assert row["local_scenario_id"] == f"SCN-{number:02}"
+        assert row["tags"] == [f"@scenario {row['scenario_id']}", f"@story {issue}",
+                                f"@acceptance AC-{number:02}"]
+        assert row["status"] == "not-run" and row["reason"]
+    assert {row["client"] for row in rows if row["scenario_id"] == "SCN-8064-04"} == set(runner.CLIENTS)
+    suite = ElementTree.parse(tmp_path / "junit.xml").getroot()
+    names = [entry.attrib["name"] for entry in suite.findall("testcase")]
+    assert len(set(names)) == len(rows)
+    assert suite.attrib["failures"] == str(len(rows))
+
+
+@pytest.mark.parametrize("local_id", ("SCN-01", "SCN-02", "SCN-03", "SCN-04"))
+def test_ambiguous_local_selector_is_rejected_with_qualified_guidance(tmp_path, monkeypatch, local_id):
+    with pytest.raises(ValueError, match="story-qualified selector"):
+        runner.select_scenarios(local_id)
+    success, report = evaluate(tmp_path, monkeypatch, pattern=local_id)
+    assert not success and not report["scenarios"]
+    assert "ambiguous local scenario ID" in report["selection_error"]
+
+
+def test_live_repair_selection_retains_every_id_and_requires_separate_bounded_access_run(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "verify_gateway", lambda *_: pytest.fail("must refuse before network use"))
+    success = runner.evaluate("repair", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE, IMAGE,
+                              command=["adp", "mcp"], live=True,
+                              client_factory=lambda *_: pytest.fail("must refuse before client start"))
+    report = json.loads((tmp_path / "evidence.json").read_text())
+    assert not success and not report["scenarios"]
+    assert set(report["selected_scenario_ids"]) == {
+        f"SCN-{issue}-{number:02}" for issue in (8064, 8065) for number in range(1, 5)
+    }
+    assert "SCN-8065-04 must run alone" in report["selection_error"]
+    assert "qualification must enumerate every repair case" in report["selection_error"]
+
+
+@pytest.mark.parametrize("number", (1, 2, 3))
+def test_local_access_integration_cannot_pass_as_live_acceptance(tmp_path, monkeypatch, number):
+    monkeypatch.setattr(runner, "verify_gateway", lambda *_: None)
+    success = runner.evaluate(f"SCN-8065-{number:02}", tmp_path, "https://example.invalid", SHA,
+                              GATEWAY_IMAGE, IMAGE, command=["adp", "mcp"], live=True,
+                              client_factory=FixtureClient,
+                              integration_driver_factory=lambda *_: pytest.fail("local driver must not run as live"))
+    report = json.loads((tmp_path / "evidence.json").read_text())
+    row, = report["scenarios"]
+    assert not success and row["status"] == "blocked"
+    assert row["evidence_scope"] == "repository-integration"
+    assert "cannot establish deployed acceptance" in row["reason"]
 
 
 def test_real_clients_and_workloads_have_separate_nonpassing_cells(tmp_path, monkeypatch):
@@ -280,7 +357,8 @@ class ContractClient:
         return {"content": [{"type": "text", "text": json.dumps(receipt)}], "isError": False}
 
 
-def test_contract_ac01_valid_calls_are_schema_supported_but_not_live_evidence(tmp_path, monkeypatch):
+@pytest.mark.parametrize("live", (False, True))
+def test_contract_ac01_valid_calls_are_schema_supported_but_not_live_evidence(tmp_path, monkeypatch, live):
     monkeypatch.setattr(runner, "verify_gateway", lambda url: None)
     created = []
 
@@ -290,11 +368,11 @@ def test_contract_ac01_valid_calls_are_schema_supported_but_not_live_evidence(tm
         return client
 
     fixture = {"query": "isolated search", "code": "print(1)", "language": "python"}
-    success = runner.evaluate("SCN-01", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE, IMAGE,
-                              command=["adp", "mcp"], client_factory=client_factory, contract_fixture=fixture)
+    success = runner.evaluate("SCN-8064-01", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE, IMAGE,
+                              command=["adp", "mcp"], client_factory=client_factory, contract_fixture=fixture, live=live)
     assert not success
     row = json.loads((tmp_path / "evidence.json").read_text())["scenarios"][0]
-    assert row["tags"] == ["@scenario SCN-01", "@acceptance AC-01"]
+    assert row["tags"] == ["@scenario SCN-8064-01", "@story 8064", "@acceptance AC-01"]
     assert row["status"] == "blocked" and row["observations"]["cleanup"]["status"] == "not-verified"
     assert row["observations"]["close_receipt_status"] == "confirmed"
     assert len(row["observations"]["request_ids"]) == len(created[0].calls) == 4
@@ -305,7 +383,7 @@ def test_contract_ac01_valid_calls_are_schema_supported_but_not_live_evidence(tm
 
 
 def test_contract_ac01_requires_fixture_and_does_not_claim_execution(tmp_path, monkeypatch):
-    success, report = evaluate(tmp_path, monkeypatch, pattern="SCN-01")
+    success, report = evaluate(tmp_path, monkeypatch, pattern="SCN-8064-01")
     assert not success
     assert report["scenarios"][0]["status"] == "not-run"
     assert report["scenarios"][0]["reason"] == "isolated search and interpreter fixture unavailable"
@@ -333,7 +411,8 @@ class RejectingClient:
                 "message": messages[len(self.calls) - 1]}}
 
 
-def test_contract_ac02_rejects_injected_and_malformed_calls_without_claiming_dispatch(tmp_path, monkeypatch):
+@pytest.mark.parametrize("live", (False, True))
+def test_contract_ac02_rejects_injected_and_malformed_calls_without_claiming_dispatch(tmp_path, monkeypatch, live):
     monkeypatch.setattr(runner, "verify_gateway", lambda url: None)
     created = []
 
@@ -343,11 +422,11 @@ def test_contract_ac02_rejects_injected_and_malformed_calls_without_claiming_dis
         return client
 
     fixture = {"foreign_ref": "00000000-0000-4000-8000-000000000098", "foreign_session": "other-owner"}
-    success = runner.evaluate("SCN-02", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE, IMAGE,
-                              command=["adp", "mcp"], client_factory=client_factory, contract_fixture=fixture)
+    success = runner.evaluate("SCN-8064-02", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE, IMAGE,
+                              command=["adp", "mcp"], client_factory=client_factory, contract_fixture=fixture, live=live)
     assert not success
     row = json.loads((tmp_path / "evidence.json").read_text())["scenarios"][0]
-    assert row["tags"] == ["@scenario SCN-02", "@acceptance AC-02"]
+    assert row["tags"] == ["@scenario SCN-8064-02", "@story 8064", "@acceptance AC-02"]
     assert row["status"] == "blocked" and row["observations"] == {"rejected_calls": 4,
                                                                "provider_dispatch": "not-verified"}
     assert len(created[0].calls) == 4 and created[0].provider_calls == 0
@@ -365,7 +444,7 @@ def test_contract_ac02_does_not_accept_unknown_as_rejection(tmp_path, monkeypatc
             return packet
 
     fixture = {"foreign_ref": "00000000-0000-4000-8000-000000000098", "foreign_session": "other-owner"}
-    success = runner.evaluate("SCN-02", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE, IMAGE,
+    success = runner.evaluate("SCN-8064-02", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE, IMAGE,
                               command=["adp", "mcp"], client_factory=UncertainClient, contract_fixture=fixture)
     assert not success
     row = json.loads((tmp_path / "evidence.json").read_text())["scenarios"][0]
@@ -381,7 +460,7 @@ def test_contract_ac02_real_stdio_rejects_before_gateway_request(tmp_path, monke
                                 environ={**os.environ, "BG_CONFIG_DIR": str(tmp_path)})
 
     fixture = {"foreign_ref": "00000000-0000-4000-8000-000000000098", "foreign_session": "other-owner"}
-    success = runner.evaluate("SCN-02", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE, IMAGE,
+    success = runner.evaluate("SCN-8064-02", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE, IMAGE,
                               command=["adp", "mcp"], client_factory=client_factory, contract_fixture=fixture)
     assert not success
     row = json.loads((tmp_path / "evidence.json").read_text())["scenarios"][0]
@@ -440,7 +519,8 @@ class RecoveryClient:
 
 
 @pytest.mark.parametrize("repeat", [False, True])
-def test_contract_ac03_reconnect_preserves_payload_and_detects_repeat(tmp_path, monkeypatch, repeat):
+@pytest.mark.parametrize("live", (False, True))
+def test_contract_ac03_reconnect_preserves_payload_and_detects_repeat(tmp_path, monkeypatch, repeat, live):
     monkeypatch.setattr(runner, "verify_gateway", lambda url: None)
     driver = LostReplyDriver()
     driver.repeated = repeat
@@ -452,16 +532,16 @@ def test_contract_ac03_reconnect_preserves_payload_and_detects_repeat(tmp_path, 
         return client
 
     def driver_factory(case, client_name, tool):
-        assert (case.identifier, client_name, tool) == ("SCN-03", "cli", "contract")
+        assert (case.identifier, client_name, tool) == ("SCN-8064-03", "cli", "contract")
         return driver
 
     fixture = {"query": "original", "changed_query": "changed"}
-    success = runner.evaluate("SCN-03", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE, IMAGE,
+    success = runner.evaluate("SCN-8064-03", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE, IMAGE,
                               command=["adp", "mcp"], client_factory=client_factory,
-                              fault_driver_factory=driver_factory, contract_fixture=fixture)
+                              fault_driver_factory=driver_factory, contract_fixture=fixture, live=live)
     assert not success
     row = json.loads((tmp_path / "evidence.json").read_text())["scenarios"][0]
-    assert row["tags"] == ["@scenario SCN-03", "@acceptance AC-03"]
+    assert row["tags"] == ["@scenario SCN-8064-03", "@story 8064", "@acceptance AC-03"]
     assert len(clients) == 2 and len(clients[0].calls) == 1 and len(clients[1].calls) == 3
     assert clients[1].calls[1]["arguments"]["arguments"] == {"query": "changed"}
     assert clients[1].calls[2]["arguments"]["arguments"] == {"query": "original"}
@@ -475,11 +555,11 @@ def test_contract_ac03_reconnect_preserves_payload_and_detects_repeat(tmp_path, 
 
 
 def test_contract_ac03_missing_fault_driver_cannot_dispatch(tmp_path, monkeypatch):
-    success, report = evaluate(tmp_path, monkeypatch, pattern="SCN-03")
+    success, report = evaluate(tmp_path, monkeypatch, pattern="SCN-8064-03")
     assert not success and report["scenarios"][0]["status"] == "not-run"
     assert report["scenarios"][0]["reason"] == "isolated lost-reply fixture or fault driver unavailable"
     monkeypatch.setattr(runner, "verify_gateway", lambda url: None)
-    success = runner.evaluate("SCN-03", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE, IMAGE,
+    success = runner.evaluate("SCN-8064-03", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE, IMAGE,
                               command=["adp", "mcp"], client_factory=FixtureClient,
                               fault_driver_factory=lambda *args: None,
                               contract_fixture={"query": "original", "changed_query": "changed"})
@@ -507,7 +587,7 @@ def test_contract_ac04_missing_authority_pricing_or_bounds_blocks_fixture(field,
 
 
 def test_contract_ac04_requires_pinned_adapters_without_claiming_live_success(tmp_path, monkeypatch):
-    success, report = evaluate(tmp_path, monkeypatch, pattern="SCN-04")
+    success, report = evaluate(tmp_path, monkeypatch, pattern="SCN-8064-04")
     assert not success
     assert [(row["client"], row["status"], row["client_version"]) for row in report["scenarios"]] == [
         (name, "not-run", None) for name in ("cli", "claude-code", "codex")]
@@ -523,14 +603,14 @@ def test_contract_ac04_isolated_cells_remain_blocked_without_provider_readback(t
         created.append((client_name, client))
         return client
 
-    success = runner.evaluate("SCN-04", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE, IMAGE,
+    success = runner.evaluate("SCN-8064-04", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE, IMAGE,
                               command=["adp", "mcp"], client_factory=FixtureClient,
                               contract_fixture=priced_client_fixtures(), pinned_client_factory=pinned_factory)
     assert not success
     rows = json.loads((tmp_path / "evidence.json").read_text())["scenarios"]
     assert [(row["client"], row["cell_id"], row["client_version"]) for row in rows] == [
         (name, name + ":contract", "test-client") for name in ("cli", "claude-code", "codex")]
-    assert all(row["status"] == "blocked" and row["tags"] == ["@scenario SCN-04", "@acceptance AC-04"]
+    assert all(row["status"] == "blocked" and row["tags"] == ["@scenario SCN-8064-04", "@story 8064", "@acceptance AC-04"]
                for row in rows)
     assert all(row["observations"]["cleanup"]["status"] == "not-verified" and
                row["observations"]["receipt_ids"] == [f"receipt-{index}" for index in range(1, 5)]
@@ -538,6 +618,19 @@ def test_contract_ac04_isolated_cells_remain_blocked_without_provider_readback(t
     assert [len(client.calls) for _, client in created] == [4, 4, 4]
     assert all(row["fixture_bounds"] == {"max_seconds": 300, "session_ttl_seconds": 300,
                                          "cleanup_seconds": 600, "max_cost_usd": 5} for row in rows)
+
+
+def test_contract_ac04_live_mode_cannot_replace_independent_provider_observer(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "verify_gateway", lambda *_: None)
+    success = runner.evaluate("SCN-8064-04", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE, IMAGE,
+                              command=["adp", "mcp"], client_factory=FixtureClient, live=True,
+                              contract_fixture=priced_client_fixtures(),
+                              pinned_client_factory=lambda *_: pytest.fail("observer required before paid calls"))
+    rows = json.loads((tmp_path / "evidence.json").read_text())["scenarios"]
+    assert not success and len(rows) == 3
+    assert all(row["status"] == "not-run" and
+               row["reason"] == "pinned client adapter or independent provider observer unavailable"
+               for row in rows)
 
 
 def test_contract_ac04_missing_authority_and_run_wide_cost_prevent_calls(tmp_path, monkeypatch):
@@ -552,7 +645,7 @@ def test_contract_ac04_missing_authority_and_run_wide_cost_prevent_calls(tmp_pat
     fixtures["cli"]["authority_confirmed"] = False
     fixtures["claude-code"]["max_cost_usd"] = 20
     fixtures["codex"]["max_cost_usd"] = 5
-    success = runner.evaluate("SCN-04", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE, IMAGE,
+    success = runner.evaluate("SCN-8064-04", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE, IMAGE,
                               command=["adp", "mcp"], client_factory=FixtureClient,
                               contract_fixture=fixtures, pinned_client_factory=pinned_factory)
     assert not success and created == ["claude-code"]

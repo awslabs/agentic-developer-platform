@@ -52,3 +52,16 @@ export function getToolEntitlements(tenantId: string, teamId: string | null): Pr
 export function putToolEntitlement(body: EntitlementWrite): Promise<ToolEntitlement> {
   return apiClient.put('/admin/tools/entitlements', body);
 }
+
+
+export interface ToolAccessReport {
+  schema_version: '1.0';
+  tenant_id: string;
+  user_id: string;
+  team_id: string;
+  tools: { name: string; ready: boolean; reason: string | null; discovery_reason?: string | null; max_cost_usd: string | null }[];
+}
+
+export function getToolAccess(tenantId: string, userId: string): Promise<ToolAccessReport> {
+  return apiClient.get(`/admin/tools/users/${encodeURIComponent(userId)}/access${buildQueryString({ tenant_id: tenantId })}`);
+}

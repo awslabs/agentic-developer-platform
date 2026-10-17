@@ -181,7 +181,7 @@ compatibility, but does not advertise it to new clients. These recovery steps
 have local fake-gateway tests, not deployed pinned-client acceptance evidence.
 See [execution lifecycle](architecture.md#5-execution-lifecycle-and-recovery-target).
 
-The opt-in `SCN-04` runner selector reserves a separate MCP client and at most one
+The opt-in `SCN-8064-04` runner selector reserves a separate MCP client and at most one
 stateful session for each CLI, Claude Code and Codex cell. It refuses a cell
 without confirmed authority, pinned client version and private pricing, and
 caps the entire run at $20, each session at 300 seconds, and cleanup readback
@@ -190,6 +190,37 @@ the coordinator must bind private per-client fixtures, ordinary-MCP client
 adapters and an independent provider observer in the protected workflow after
 release. Missing bindings remain `not-run`; synthetic receipts and unconfirmed
 provider cleanup cannot establish live acceptance.
+
+Repair scenarios use story-qualified global IDs because both #8064 and #8065
+retain their original local `SCN-01`–`SCN-04` and `AC-01`–`AC-04` mappings:
+
+| Global selector | Story | Local scenario / acceptance | Coverage |
+| --- | --- | --- | --- |
+| `SCN-8064-01` | #8064 | SCN-01 / AC-01 | Client-facing schemas and stateful calls |
+| `SCN-8064-02` | #8064 | SCN-02 / AC-02 | Foreign session/operation denial |
+| `SCN-8064-03` | #8064 | SCN-03 / AC-03 | Lost-reply recovery |
+| `SCN-8064-04` | #8064 | SCN-04 / AC-04 | Pinned CLI, Claude Code and Codex clients |
+| `SCN-8065-01` | #8065 | SCN-01 / AC-01 | Entitlement, user policy and consent routes |
+| `SCN-8065-02` | #8065 | SCN-02 / AC-02 | Access denials without provider dispatch |
+| `SCN-8065-03` | #8065 | SCN-03 / AC-03 | Revision conflicts and target removal |
+| `SCN-8065-04` | #8065 | SCN-04 / AC-04 | Bounded grant/consent/revoke/disconnect lifecycle |
+
+Evidence records the global ID, issue number, local scenario ID and acceptance
+tag. Unqualified `SCN-01`–`SCN-04` selectors are ambiguous and rejected.
+`--scenario-filter repair` selects all eight repair cases; `SCN-8064-*` and
+`SCN-8065-*` select individual story families. Existing `SCN-TLS-*`, `full` and
+`l5` selectors retain the original TLS suite and do not qualify these repairs.
+
+Final qualification must enumerate all eight global IDs and retain a result for
+every selected client cell. It must run `SCN-8065-04` in a separate protected
+invocation to preserve its $20 run bound; a combined live `repair` invocation
+fails with that instruction before starting a client. The repair suite mixes
+local integration checks and opt-in live checks. `SCN-8065-01`–`SCN-8065-03` run
+without live mode; they remain blocked if requested as deployed acceptance.
+Selecting `repair` or setting
+live mode does not supply missing adapters, authorized fixtures or independent
+observers, and synthetic results do not establish deployed acceptance. Missing
+fixtures remain `not-run` or `blocked` and fail qualification.
 
 ADP activity records approved calls with an authorization receipt and
 **estimated** cost, not a final provider bill or proof that work finished. The

@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -19,7 +20,9 @@ from src.budget import enforcement_service
 from src.budget.config import BudgetConfig
 from src.budget.reservations import ReservationOutcome
 from src.internal import tools_authorize as routes
+from src.internal import tools_catalogue
 from src.internal.tool_entitlements import effective_entitlement as real_effective_entitlement
+from src.internal.tools_policy import ToolsPolicyStore
 from src.shared.database import get_db
 from src.shared.models.budget import BudgetUsage
 from src.shared.models.organization import User
@@ -65,6 +68,16 @@ def decision_api(monkeypatch):
     }
     read = Mock(return_value=policy)
     monkeypatch.setattr(routes, "ToolsPolicyStore", lambda **kwargs: SimpleNamespace(get=read))
+    deployed = [
+        "websearch.search",
+        "browser.start",
+        "code_interpreter.start",
+        "github.get_user",
+        "jira.get_issue",
+        "slack.get_user",
+        "slack.post_message",
+    ]
+    monkeypatch.setattr(routes, "gateway_catalogue", lambda: {"tools": [{"name": name} for name in deployed]})
     monkeypatch.setattr(routes, "effective_entitlement", AsyncMock(return_value=(True, None)))
     budget = AsyncMock(return_value=SimpleNamespace(allowed=True))
     monkeypatch.setattr(routes, "BudgetEnforcementService", lambda: SimpleNamespace(check_budget_hierarchy=budget))
@@ -703,7 +716,17 @@ async def test_production_route_denies_team_x_and_allows_other_team(decision_api
             assert inherited.status_code == 200
             assert budget.call_args.args[1] == Decimal("0.05")
             billed = budget.await_count
+            recorded = client.app.state.tool_activity_recorder.call_count
+            monkeypatch.setattr(routes, "gateway_catalogue", lambda: {"tools": []})
+            removed = await transport.post("/internal/v1/tools/authorize", json=body, headers=HEADERS)
+            assert removed.status_code == 403 and removed.json()["detail"] == "tool_undeployed"
+            assert (await transport.post("/internal/v1/tools/authorize", json=listing, headers=HEADERS)).json()["tools"] == []
+            assert budget.await_count == billed
+            assert client.app.state.tool_activity_recorder.call_count == recorded
+            monkeypatch.setattr(routes, "gateway_catalogue", lambda: {"tools": [{"name": "browser.start"}]})
             async with sessions() as db:
+                owner = await db.get(User, HUMAN)
+                owner.team_id = "team-y"
                 tenant = await db.get(ToolEntitlement, ("tenant-one", "", "browser.start"))
                 tenant.enabled = False
                 await db.commit()
@@ -712,6 +735,16 @@ async def test_production_route_denies_team_x_and_allows_other_team(decision_api
             assert budget.await_count == billed
     finally:
         await engine.dispose()
+
+
+def test_unavailable_gateway_catalogue_fails_closed_before_provider_work(decision_api, monkeypatch):
+    client, _, _, policy, budget, _ = decision_api
+    policy["catalog"] = [{"name": "websearch___search", "description": "Search", "inputSchema": {"type": "object"}}]
+    monkeypatch.setattr(routes, "gateway_catalogue", Mock(side_effect=HTTPException(503, "tool catalogue unavailable")))
+    for body in (BODY, {"schema_version": "1.0", "action": "list"}):
+        denied = client.post("/internal/v1/tools/authorize", json=body, headers=HEADERS)
+        assert denied.status_code == 503 and denied.json()["detail"] == "tool catalogue unavailable"
+    budget.assert_not_awaited()
 
 
 def test_tool_entitlement_database_failure_refuses_without_billing(decision_api, monkeypatch):
@@ -724,3 +757,146 @@ def test_tool_entitlement_database_failure_refuses_without_billing(decision_api,
     listing = client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "action": "list"}, headers=HEADERS)
     assert listing.status_code == 503 and listing.json()["detail"] == "tool entitlement unavailable"
     budget.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "restriction,reason",
+    [
+        ("tenant", "tool_not_entitled"),
+        ("user", "tool_not_allowed"),
+        ("consent", "tool_not_consented"),
+        ("cost", "tool_cost_policy_missing"),
+    ],
+)
+def test_call_and_list_share_tenant_first_eligibility_without_provider_work(decision_api, monkeypatch, restriction, reason):
+    client, _, _, policy, budget, db = decision_api
+    policy["catalog"] = [{"name": "websearch___search", "description": "Search", "inputSchema": {"type": "object"}}]
+    if restriction == "tenant":
+        monkeypatch.setattr(routes, "effective_entitlement", AsyncMock(return_value=(False, None)))
+        policy["allowed_tools"] = []
+    elif restriction == "user":
+        policy["allowed_tools"] = []
+    elif restriction == "consent":
+        policy["consented_tools"] = []
+    else:
+        policy["tool_max_cost_usd"] = {}
+    rate = Mock(side_effect=AssertionError("rate must not run for a denied tool"))
+    monkeypatch.setattr(routes, "get_rate_limit_service", rate)
+    denied = client.post("/internal/v1/tools/authorize", json=BODY, headers=HEADERS)
+    assert denied.status_code == 403 and denied.json()["detail"] == reason
+    assert db.scalar.await_count == 1
+    hidden = client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "action": "list"}, headers=HEADERS)
+    assert hidden.status_code == 200 and hidden.json()["tools"] == []
+    assert budget.await_count == 0
+    rate.assert_not_called()
+
+
+def test_missing_cost_policy_hides_only_affected_tool_on_list(decision_api):
+    client, _, _, policy, budget, _ = decision_api
+    policy["allowed_tools"].append("browser.start")
+    policy["consented_tools"].append("browser.start")
+    policy["catalog"] = [
+        {"name": "websearch___search", "description": "Search", "inputSchema": {"type": "object"}},
+        {"name": "browser___start", "description": "Browse", "inputSchema": {"type": "object"}},
+    ]
+    listed = client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "action": "list"}, headers=HEADERS)
+    assert listed.status_code == 200
+    assert [entry["name"] for entry in listed.json()["tools"]] == ["websearch___search"]
+    assert budget.await_count == 1
+
+
+@pytest.mark.parametrize(
+    ("connector", "operation", "properties"),
+    [
+        ("jira", "get_issue", {"cloudId": {"type": "string"}, "issueIdOrKey": {"type": "string"}}),
+        ("slack", "get_user", {"user": {"type": "string"}}),
+        ("slack", "post_message", {"channel": {"type": "string"}, "text": {"type": "string"}}),
+    ],
+)
+def test_connector_parameters_survive_policy_and_discovery(decision_api, monkeypatch, connector, operation, properties):
+    client, _, _, policy, _, _ = decision_api
+    control = Mock()
+    monkeypatch.setenv("ADP_TOOLS_GATEWAY_ROLE_ARN", "test-tools-role")
+    control.get_gateway.return_value = {"roleArn": "test-tools-role"}
+    control.get_paginator.side_effect = lambda name: SimpleNamespace(
+        paginate=lambda **kwargs: [
+            {
+                "items": [{"gatewayId": "gateway-one", "name": "adp-tools"}]
+                if name == "list_gateways"
+                else [{"targetId": connector, "status": "READY"}]
+            }
+        ]
+    )
+    spec = Path(__file__).resolve().parents[3] / "tools" / "platform" / "schemas" / f"{connector}.yaml"
+    control.get_gateway_target.return_value = {
+        "name": connector,
+        "targetConfiguration": {"mcp": {"openApiSchema": {"inlinePayload": spec.read_text()}}},
+        "credentialProviderConfigurations": [{"credentialProviderType": "OAUTH"}],
+    }
+    monkeypatch.setattr(tools_catalogue.boto3, "client", lambda service: control)
+    tool_name = f"{connector}.{operation}"
+    tool = next(entry for entry in tools_catalogue.gateway_catalogue()["tools"] if entry["name"] == tool_name)
+    expected = {"type": "object", "properties": properties, "required": list(properties)}
+    assert tool["inputSchema"] == expected
+    catalog = [{"name": tool_name.replace(".", "___"), "description": tool["description"], "inputSchema": tool["inputSchema"]}]
+    authority = Mock()
+    authority.get_item.return_value = {}
+    store = ToolsPolicyStore(table_name="authority", client=authority)
+    store.put_allowed(
+        tenant_id="tenant-one",
+        owner_id=HUMAN,
+        allowed_tools=[tool_name],
+        tool_max_cost_usd={tool_name: Decimal("0.20")},
+        catalog=catalog,
+        expected_revision=0,
+    )
+    authority.get_item.return_value = {"Item": authority.put_item.call_args.kwargs["Item"]}
+    policy.clear()
+    policy.update(store.get(tenant_id="tenant-one", owner_id=HUMAN))
+    assert policy["catalog"][0]["inputSchema"] == expected
+    policy["consented_tools"] = [tool_name]
+    response = client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "action": "list"}, headers=HEADERS)
+    assert response.status_code == 200
+    assert response.json()["tools"] == catalog
+
+
+def test_fresh_user_policy_catalogue_becomes_discoverable_only_after_consent(decision_api):
+    client, _, _, policy, budget, _ = decision_api
+    authority = Mock()
+    authority.get_item.return_value = {}
+    catalog = [
+        {"name": "browser___start", "description": "Start browser", "inputSchema": {"type": "object", "properties": {"url": {"type": "string"}}}},
+        {"name": "code_interpreter___start", "description": "Start interpreter", "inputSchema": {"type": "object"}},
+    ]
+    store = ToolsPolicyStore(table_name="authority", client=authority)
+    created = store.put_allowed(
+        tenant_id="tenant-one",
+        owner_id=HUMAN,
+        allowed_tools=["browser.start", "code_interpreter.start"],
+        tool_max_cost_usd={"browser.start": Decimal("0.20"), "code_interpreter.start": Decimal("0.30")},
+        catalog=catalog,
+        expected_revision=0,
+    )
+    assert created["consented_tools"] == []
+    authority.get_item.return_value = {"Item": authority.put_item.call_args.kwargs["Item"]}
+    policy.clear()
+    policy.update(store.get(tenant_id="tenant-one", owner_id=HUMAN))
+    listing = {"schema_version": "1.0", "action": "list"}
+    before = client.post("/internal/v1/tools/authorize", json=listing, headers=HEADERS)
+    assert before.status_code == 200 and before.json()["tools"] == []
+    budget.assert_not_awaited()
+    policy["consented_tools"] = ["browser.start", "code_interpreter.start"]
+    after = client.post("/internal/v1/tools/authorize", json=listing, headers=HEADERS)
+    assert after.status_code == 200
+    assert after.json()["tools"] == catalog
+    called = client.post(
+        "/internal/v1/tools/authorize",
+        json={
+            "schema_version": "1.0",
+            "tool": "browser___start",
+            "arguments": {"url": "https://example.test"},
+        },
+        headers=HEADERS,
+    )
+    assert called.status_code == 200
+    assert called.json()["allowed"] is True

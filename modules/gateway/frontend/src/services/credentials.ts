@@ -98,14 +98,15 @@ export async function setCredentialAgentConsent(id: string, agentConsent: boolea
 export interface ToolsConsent {
   allowed_tools: string[];
   consented_tools: string[];
+  revision: number;
 }
 
 export async function getToolsConsent(): Promise<ToolsConsent> {
   return apiClient.get<ToolsConsent>('/auth/tools/consent');
 }
 
-export async function setToolsConsent(consentedTools: string[]): Promise<ToolsConsent> {
-  return apiClient.put<ToolsConsent>('/auth/tools/consent', { consented_tools: consentedTools });
+export async function setToolsConsent(consentedTools: string[], expectedRevision: number): Promise<ToolsConsent> {
+  return apiClient.put<ToolsConsent>('/auth/tools/consent', { consented_tools: consentedTools, expected_revision: expectedRevision });
 }
 
 // ---------------------------------------------------------------------------

@@ -83,17 +83,28 @@ async def write_admin_audit(
             if user is None:
                 raise RuntimeError("Audit target owner unavailable")
             target_org = user.org_id
+        tool_fields = (
+            {"revision", "team_id", "enabled", "max_cost_usd"}
+            if target_type == "tool_entitlement"
+            else {"revision", "allowed_tools", "consented_tools", "tool_max_cost_usd"}
+            if target_type == "tools_policy"
+            else set()
+        )
+        allowed_fields = {
+            "user_id",
+            "provider",
+            "github_org_id",
+            "expected_projection_org_id",
+            "observed_projection_org_id",
+            "authoritative_org_id",
+        } | tool_fields
         operation.terminal = {
             "event_type": f"{_PREFIX}{action}",
             "outcome": outcome,
             "target_type": target_type,
             "target_id": target_id,
             "org_id": target_org,
-            "extra": {
-                k: v
-                for k, v in (extra or {}).items()
-                if k in {"user_id", "provider", "github_org_id", "expected_projection_org_id", "observed_projection_org_id", "authoritative_org_id"}
-            },
+            "extra": {k: v for k, v in (extra or {}).items() if k in allowed_fields},
         }
         return
     try:

@@ -22,15 +22,16 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.concurrency import run_in_threadpool
 
 from src.agentauth.routes import get_agent_runtime
+from src.internal.tools_access import tool_access_report
 from src.internal.tools_policy import ToolsPolicyStore
 from src.shared.config import get_settings
 from src.shared.database import get_db
@@ -173,6 +174,7 @@ class AgentConsentUpdate(BaseModel):
 class ToolsConsentUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     consented_tools: list[str] = Field(max_length=64)
+    expected_revision: int = Field(ge=0)
 
 
 def _tools_policy(runtime) -> ToolsPolicyStore:
@@ -206,6 +208,29 @@ async def update_agent_consent(
     return CredentialResponse.from_model(credential)
 
 
+@router.get("/tools/access")
+async def get_tools_access(
+    token_context=Depends(get_current_user_context),
+    db: AsyncSession = Depends(get_db),
+    runtime=Depends(get_agent_runtime),
+) -> dict:
+    await _resolve_user_id_in_context(token_context, db)
+    if token_context.account_type != "human" or not token_context.org_id:
+        raise HTTPException(403, "human authority required")
+    owner = await db.scalar(select(User).where(User.id == token_context.user_id, User.org_id == token_context.org_id))
+    if owner is None or owner.user_kind != "human" or owner.is_shadow or not owner.team_id:
+        raise HTTPException(403, "tool authority refused")
+    policy = await run_in_threadpool(
+        _tools_policy(runtime).get,
+        tenant_id=token_context.org_id,
+        owner_id=owner.id,
+    )
+    from src.admin.tool_routes import gateway_catalogue
+
+    catalogue = await run_in_threadpool(gateway_catalogue)
+    return await tool_access_report(db, tenant_id=token_context.org_id, owner=owner, policy=policy, catalogue=catalogue)
+
+
 @router.get("/tools/consent")
 async def get_tools_consent(
     token_context=Depends(get_current_user_context),
@@ -227,7 +252,27 @@ async def get_tools_consent(
         or not all(isinstance(tool, str) for tool in allowed + consented)
     ):
         raise HTTPException(503, "tool policy unavailable")
-    return {"allowed_tools": allowed, "consented_tools": consented}
+    return {"allowed_tools": allowed, "consented_tools": consented, "revision": int(policy.get("revision", 0))}
+
+
+async def _record_tools_consent_audit(db, *, caller, operation_id, event_type, revision, previous, requested, outcome):
+    async with async_sessionmaker(db.bind, expire_on_commit=False)() as audit_db:
+        audit_db.add(
+            AuditLog(
+                org_id=caller.org_id,
+                actor_id=caller.user_id,
+                event_type=event_type,
+                details={
+                    "operation_id": operation_id,
+                    "owner_id": caller.user_id,
+                    "revision": revision,
+                    "previous_consent": previous,
+                    "requested_consent": requested,
+                    "outcome": outcome,
+                },
+            )
+        )
+        await audit_db.commit()
 
 
 @router.put("/tools/consent")
@@ -240,14 +285,52 @@ async def update_tools_consent(
     current = await get_tools_consent(token_context, db, runtime)
     if len(body.consented_tools) != len(set(body.consented_tools)) or not set(body.consented_tools).issubset(current["allowed_tools"]):
         raise HTTPException(400, "consent must name distinct entitled tools")
-    await run_in_threadpool(
-        _tools_policy(runtime).put_consent,
-        tenant_id=token_context.org_id,
-        owner_id=token_context.user_id,
-        allowed_tools=current["allowed_tools"],
-        consented_tools=body.consented_tools,
-    )
-    return {"allowed_tools": current["allowed_tools"], "consented_tools": body.consented_tools}
+    if body.expected_revision != current["revision"]:
+        raise HTTPException(409, "tool policy changed; reload and retry")
+    operation_id = str(uuid4())
+    audit = {
+        "db": db,
+        "caller": token_context,
+        "operation_id": operation_id,
+        "previous": current["consented_tools"],
+        "requested": body.consented_tools,
+    }
+    try:
+        await _record_tools_consent_audit(**audit, event_type="tools_consent_started", revision=current["revision"], outcome="pending")
+    except Exception:
+        raise HTTPException(503, detail={"error": "tool_consent_audit_unavailable", "operation_id": operation_id}) from None
+    try:
+        await run_in_threadpool(
+            _tools_policy(runtime).put_consent,
+            tenant_id=token_context.org_id,
+            owner_id=token_context.user_id,
+            allowed_tools=current["allowed_tools"],
+            consented_tools=body.consented_tools,
+            previous_consent=current["consented_tools"],
+            expected_revision=current["revision"],
+        )
+    except Exception as exc:
+        outcome = "denied" if isinstance(exc, HTTPException) and exc.status_code == 409 else "reconciliation_required"
+        try:
+            await _record_tools_consent_audit(
+                **audit,
+                event_type="tools_consent_refused" if outcome == "denied" else "tools_consent_failed",
+                revision=current["revision"],
+                outcome=outcome,
+            )
+        except Exception:
+            raise HTTPException(503, detail={"error": "tool_consent_audit_reconciliation_required", "operation_id": operation_id}) from None
+        raise
+    try:
+        await _record_tools_consent_audit(**audit, event_type="tools_consent_updated", revision=current["revision"] + 1, outcome="success")
+    except Exception:
+        raise HTTPException(503, detail={"error": "tool_consent_audit_reconciliation_required", "operation_id": operation_id}) from None
+    return {
+        "allowed_tools": current["allowed_tools"],
+        "consented_tools": body.consented_tools,
+        "revision": current["revision"] + 1,
+        "operation_id": operation_id,
+    }
 
 
 @router.get(

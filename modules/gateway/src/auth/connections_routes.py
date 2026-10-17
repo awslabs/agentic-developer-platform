@@ -19,6 +19,7 @@ from src.shared.config import get_settings
 from src.shared.database import get_db
 from src.shared.identity.oauth_providers import PROVIDER_SCOPES
 from src.shared.models.audit import AuditLog
+from src.shared.models.base import new_uuid
 from src.shared.models.vault import OAuthConnectionAttempt, UserCredential
 
 from .middleware import get_current_user_context
@@ -165,6 +166,7 @@ async def complete_connection(
         raise HTTPException(status_code=502, detail={"error": "identity_unavailable"}) from None
     attempt.consumed_at = datetime.now(UTC)
     credential = UserCredential(
+        id=new_uuid(),
         org_id=caller.org_id,
         user_id=caller.user_id,
         service=service,
@@ -182,7 +184,7 @@ async def complete_connection(
             org_id=caller.org_id,
             actor_id=caller.user_id,
             event_type="oauth_connection_created",
-            details={"service": service, "provider": attempt.provider},
+            details={"service": service, "provider": attempt.provider, "user_id": caller.user_id, "connection_id": credential.id},
         )
     )
     await db.commit()
@@ -209,7 +211,7 @@ async def disconnect_connection(
         )
         .with_for_update()
     )
-    await db.execute(
+    cancelled = await db.execute(
         delete(OAuthConnectionAttempt).where(
             OAuthConnectionAttempt.org_id == caller.org_id,
             OAuthConnectionAttempt.user_id == caller.user_id,
@@ -223,7 +225,22 @@ async def disconnect_connection(
                 org_id=caller.org_id,
                 actor_id=caller.user_id,
                 event_type="oauth_connection_disconnected",
-                details={"service": service, "provider": provider, "identity_token_revoked": False},
+                details={
+                    "service": service,
+                    "provider": provider,
+                    "user_id": caller.user_id,
+                    "connection_id": pointer.id,
+                    "identity_token_revoked": False,
+                },
+            )
+        )
+    elif cancelled.rowcount:
+        db.add(
+            AuditLog(
+                org_id=caller.org_id,
+                actor_id=caller.user_id,
+                event_type="oauth_connection_cancelled",
+                details={"service": service, "provider": provider, "user_id": caller.user_id},
             )
         )
     await db.commit()

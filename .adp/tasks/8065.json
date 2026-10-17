@@ -1,0 +1,948 @@
+{
+  "version": 2,
+  "issue": 8065,
+  "updated_at": "2026-10-17T20:54:15.389Z",
+  "node_address": "adp-tools-access-repair-8063/epic-8063/foundation/access",
+  "flow_id": "5b378bef-98e2-4130-8ace-30a44612e249",
+  "plan": [
+    {
+      "id": "grant",
+      "title": "Make new and existing users eligible for selected tools without database edits",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-c3",
+        "AC-01-t3",
+        "AC-01-t4"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "deny",
+      "title": "Explain and enforce why each tool is unavailable",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "reconcile",
+      "title": "Keep concurrent edits safe and removed targets inaccessible",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "live",
+      "title": "Make the selected dev-tenant journey auditable and verifiable after release",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "SCN-04-c1",
+        "SCN-04-t1",
+        "AC-04-t2",
+        "SCN-04-t2",
+        "AC-04-t3"
+      ],
+      "completed": 4,
+      "total": 7
+    },
+    {
+      "id": "scenarios",
+      "title": "Provide repeatable scenario evidence for every acceptance path",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-01-i1"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "repair-schemas",
+      "title": "Keep required connector inputs visible through provisioning and discovery",
+      "status": "done",
+      "taskIds": [
+        "F1-c1",
+        "F1-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "repair-team-scope",
+      "title": "Make access diagnostics agree with human-call team authorization",
+      "status": "done",
+      "taskIds": [
+        "F2-c1",
+        "F2-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Provision catalogue-backed tenant and team grants with cost ceilings",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained: committed 56a4341.",
+      "planStep": {
+        "id": "grant",
+        "title": "Make new and existing users eligible for selected tools without database edits"
+      },
+      "commits": [
+        "56a4341"
+      ],
+      "started_at": "2026-10-17T18:13:45.378Z",
+      "finished_at": "2026-10-17T18:15:43.863Z",
+      "run_id": "orch:60f1fb73-2d72-5603-a52a-68d1c3d33e42",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained: committed 56a4341."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Provision and reconcile per-user allowed tools through an audited administrator interface",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained: committed 2e8a852; administrator allowance does not imply consent.",
+      "planStep": {
+        "id": "grant",
+        "title": "Make new and existing users eligible for selected tools without database edits"
+      },
+      "commits": [
+        "2e8a852"
+      ],
+      "started_at": "2026-10-17T18:15:43.863Z",
+      "finished_at": "2026-10-17T18:18:13.749Z",
+      "run_id": "orch:60f1fb73-2d72-5603-a52a-68d1c3d33e42",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained: committed 2e8a852; administrator allowance does not imply consent."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway route tests for catalogue-backed tenant/team grants and cost ceilings",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Administrator route suite passed in the current 179-test gateway run.",
+      "planStep": {
+        "id": "grant",
+        "title": "Make new and existing users eligible for selected tools without database edits"
+      },
+      "started_at": "2026-10-17T18:15:43.863Z",
+      "finished_at": "2026-10-17T18:15:43.863Z",
+      "run_id": "orch:60f1fb73-2d72-5603-a52a-68d1c3d33e42",
+      "attempt": 1,
+      "checkpoint_note": "Administrator route suite passed in the current 179-test gateway run."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Enforce a single tenant-first effective-access decision before provider work",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained: committed df42c80.",
+      "planStep": {
+        "id": "deny",
+        "title": "Explain and enforce why each tool is unavailable"
+      },
+      "commits": [
+        "df42c80"
+      ],
+      "started_at": "2026-10-17T18:18:13.749Z",
+      "finished_at": "2026-10-17T18:20:08.352Z",
+      "run_id": "orch:60f1fb73-2d72-5603-a52a-68d1c3d33e42",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained: committed df42c80."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Expose effective-access reasons through the existing tools UI and CLI readiness paths",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; authoritative diagnostic team selection is repaired separately under F2.",
+      "planStep": {
+        "id": "deny",
+        "title": "Explain and enforce why each tool is unavailable"
+      },
+      "commits": [
+        "b3276e5"
+      ],
+      "started_at": "2026-10-17T18:22:30.349Z",
+      "finished_at": "2026-10-17T18:29:31.087Z",
+      "run_id": "orch:60f1fb73-2d72-5603-a52a-68d1c3d33e42",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; authoritative diagnostic team selection is repaired separately under F2."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway authorization and UI/CLI contract tests for effective-access reasons",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Gateway authorization, access-report and CLI suites passed. Prior frontend result retained; frontend tests were not rerun in this repair batch.",
+      "planStep": {
+        "id": "deny",
+        "title": "Explain and enforce why each tool is unavailable"
+      },
+      "commits": [
+        "db3ac24"
+      ],
+      "started_at": "2026-10-17T18:29:31.087Z",
+      "finished_at": "2026-10-17T18:29:31.087Z",
+      "run_id": "orch:60f1fb73-2d72-5603-a52a-68d1c3d33e42",
+      "attempt": 1,
+      "checkpoint_note": "Gateway authorization, access-report and CLI suites passed. Prior frontend result retained; frontend tests were not rerun in this repair batch."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway denial tests for team and tenant restrictions before provider calls",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Gateway authorization and local denial-scenario suites passed.",
+      "planStep": {
+        "id": "deny",
+        "title": "Explain and enforce why each tool is unavailable"
+      },
+      "commits": [
+        "49eb7d0"
+      ],
+      "started_at": "2026-10-17T18:20:08.352Z",
+      "finished_at": "2026-10-17T18:20:08.352Z",
+      "run_id": "orch:60f1fb73-2d72-5603-a52a-68d1c3d33e42",
+      "attempt": 1,
+      "checkpoint_note": "Gateway authorization and local denial-scenario suites passed."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway denial tests for missing user consent before provider calls",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Authorization and local denial-scenario suites passed; no live provider work was performed.",
+      "planStep": {
+        "id": "deny",
+        "title": "Explain and enforce why each tool is unavailable"
+      },
+      "started_at": "2026-10-17T18:20:08.352Z",
+      "finished_at": "2026-10-17T18:20:08.352Z",
+      "run_id": "orch:60f1fb73-2d72-5603-a52a-68d1c3d33e42",
+      "attempt": 1,
+      "checkpoint_note": "Authorization and local denial-scenario suites passed; no live provider work was performed."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway cross-tenant isolation tests before provider calls",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Gateway isolation and local cross-tenant scenario tests passed.",
+      "planStep": {
+        "id": "deny",
+        "title": "Explain and enforce why each tool is unavailable"
+      },
+      "started_at": "2026-10-17T18:20:08.352Z",
+      "finished_at": "2026-10-17T18:20:08.352Z",
+      "run_id": "orch:60f1fb73-2d72-5603-a52a-68d1c3d33e42",
+      "attempt": 1,
+      "checkpoint_note": "Gateway isolation and local cross-tenant scenario tests passed."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reject stale policy and entitlement revisions without losing grants or creating consent",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained: committed 70fe226.",
+      "planStep": {
+        "id": "reconcile",
+        "title": "Keep concurrent edits safe and removed targets inaccessible"
+      },
+      "commits": [
+        "70fe226"
+      ],
+      "started_at": "2026-10-17T18:29:31.087Z",
+      "finished_at": "2026-10-17T18:34:28.340Z",
+      "run_id": "orch:60f1fb73-2d72-5603-a52a-68d1c3d33e42",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained: committed 70fe226."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reconcile removed targets without leaving obsolete callable permissions",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained: committed 891447a.",
+      "planStep": {
+        "id": "reconcile",
+        "title": "Keep concurrent edits safe and removed targets inaccessible"
+      },
+      "commits": [
+        "891447a"
+      ],
+      "started_at": "2026-10-17T18:34:28.340Z",
+      "finished_at": "2026-10-17T18:37:38.680Z",
+      "run_id": "orch:60f1fb73-2d72-5603-a52a-68d1c3d33e42",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained: committed 891447a."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway concurrency tests with stale revisions and failed writes",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Policy, administrator route and local conflict-scenario suites passed.",
+      "planStep": {
+        "id": "reconcile",
+        "title": "Keep concurrent edits safe and removed targets inaccessible"
+      },
+      "commits": [
+        "c6f3a97"
+      ],
+      "started_at": "2026-10-17T18:34:28.340Z",
+      "finished_at": "2026-10-17T18:34:28.340Z",
+      "run_id": "orch:60f1fb73-2d72-5603-a52a-68d1c3d33e42",
+      "attempt": 1,
+      "checkpoint_note": "Policy, administrator route and local conflict-scenario suites passed."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway tests for removal denying obsolete callable targets",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Gateway authorization and local target-removal scenario tests passed.",
+      "planStep": {
+        "id": "reconcile",
+        "title": "Keep concurrent edits safe and removed targets inaccessible"
+      },
+      "commits": [
+        "c785d7d"
+      ],
+      "started_at": "2026-10-17T18:37:38.680Z",
+      "finished_at": "2026-10-17T18:37:38.680Z",
+      "run_id": "orch:60f1fb73-2d72-5603-a52a-68d1c3d33e42",
+      "attempt": 1,
+      "checkpoint_note": "Gateway authorization and local target-removal scenario tests passed."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Attribute grants, consent, revocation and reconnection in audit-ready diagnostics",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained: committed f0243ba; live acceptance remains unverified.",
+      "planStep": {
+        "id": "live",
+        "title": "Make the selected dev-tenant journey auditable and verifiable after release"
+      },
+      "commits": [
+        "f0243ba"
+      ],
+      "started_at": "2026-10-17T18:37:38.680Z",
+      "finished_at": "2026-10-17T18:41:55.281Z",
+      "run_id": "orch:60f1fb73-2d72-5603-a52a-68d1c3d33e42",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained: committed f0243ba; live acceptance remains unverified."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run protected live dev-tenant grant/consent/invoke/revoke/reconnect scenario",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: coordinator and developer after merge; requires approved private fixtures, OAuth apps, interactive consent, write channel, cost authority and protected workflow.",
+      "planStep": {
+        "id": "live",
+        "title": "Make the selected dev-tenant journey auditable and verifiable after release"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: coordinator and developer after merge; requires approved private fixtures, OAuth apps, interactive consent, write channel, cost authority and protected workflow."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Implement isolated fresh-user grant-and-consent scenario selector",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/access_integration.py",
+        "tests/e2e/tools/runner.py"
+      ],
+      "note": "Prior completion retained: committed a7c27eb.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Provide repeatable scenario evidence for every acceptance path"
+      },
+      "commits": [
+        "a7c27eb"
+      ],
+      "started_at": "2026-10-17T18:45:31.791Z",
+      "finished_at": "2026-10-17T18:52:46.166Z",
+      "run_id": "orch:60f1fb73-2d72-5603-a52a-68d1c3d33e42",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained: committed a7c27eb."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run local scenario-runner tests with isolated fresh-user fixture",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/test_access_ac01.py"
+      ],
+      "note": "Passed within the current 392-test tools run.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Provide repeatable scenario evidence for every acceptance path"
+      },
+      "commits": [
+        "de843b1"
+      ],
+      "started_at": "2026-10-17T18:52:46.166Z",
+      "finished_at": "2026-10-17T18:52:46.166Z",
+      "run_id": "orch:60f1fb73-2d72-5603-a52a-68d1c3d33e42",
+      "attempt": 1,
+      "checkpoint_note": "Passed within the current 392-test tools run."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Implement isolated denial and cross-tenant scenario selector",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/access_integration.py",
+        "tests/e2e/tools/runner.py"
+      ],
+      "note": "Prior completion retained: committed f83d7ca.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Provide repeatable scenario evidence for every acceptance path"
+      },
+      "commits": [
+        "f83d7ca"
+      ],
+      "started_at": "2026-10-17T18:52:46.166Z",
+      "finished_at": "2026-10-17T18:56:28.806Z",
+      "run_id": "orch:60f1fb73-2d72-5603-a52a-68d1c3d33e42",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained: committed f83d7ca."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run local scenario-runner tests with denial and provider-call-counter fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/test_access_ac01.py",
+        "tests/e2e/tools/test_access_ac02.py"
+      ],
+      "note": "Passed within the current 392-test tools run.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Provide repeatable scenario evidence for every acceptance path"
+      },
+      "commits": [
+        "f39ab5c"
+      ],
+      "started_at": "2026-10-17T18:56:28.806Z",
+      "finished_at": "2026-10-17T18:56:28.806Z",
+      "run_id": "orch:60f1fb73-2d72-5603-a52a-68d1c3d33e42",
+      "attempt": 1,
+      "checkpoint_note": "Passed within the current 392-test tools run."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Implement revision-conflict and target-removal scenario selector",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/access_integration.py",
+        "tests/e2e/tools/runner.py",
+        "modules/gateway/src/internal/tools_policy.py"
+      ],
+      "note": "Prior completion retained: committed 3c753af.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Provide repeatable scenario evidence for every acceptance path"
+      },
+      "commits": [
+        "3c753af"
+      ],
+      "started_at": "2026-10-17T18:56:28.806Z",
+      "finished_at": "2026-10-17T19:01:14.984Z",
+      "run_id": "orch:60f1fb73-2d72-5603-a52a-68d1c3d33e42",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained: committed 3c753af."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run local scenario-runner tests with concurrent-edit and removed-target fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/test_access_ac01.py",
+        "tests/e2e/tools/test_access_ac03.py",
+        "modules/gateway/tests/internal/test_tools_policy.py"
+      ],
+      "note": "Scenario tests passed within the 392-test tools run; gateway policy tests also passed.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Provide repeatable scenario evidence for every acceptance path"
+      },
+      "commits": [
+        "92d9a07"
+      ],
+      "started_at": "2026-10-17T19:01:14.984Z",
+      "finished_at": "2026-10-17T19:01:14.984Z",
+      "run_id": "orch:60f1fb73-2d72-5603-a52a-68d1c3d33e42",
+      "attempt": 1,
+      "checkpoint_note": "Scenario tests passed within the 392-test tools run; gateway policy tests also passed."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Implement bounded protected-live audit and reconnection scenario selector",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained: committed f6aadfa.",
+      "planStep": {
+        "id": "live",
+        "title": "Make the selected dev-tenant journey auditable and verifiable after release"
+      },
+      "commits": [
+        "f6aadfa"
+      ],
+      "started_at": "2026-10-17T18:41:55.281Z",
+      "finished_at": "2026-10-17T18:45:31.791Z",
+      "run_id": "orch:60f1fb73-2d72-5603-a52a-68d1c3d33e42",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained: committed f6aadfa."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run protected live scenario with isolated dev fixture and cleanup evidence",
+      "status": "blocked",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: coordinator and developer after release; requires private bindings and approved pricing/authority, one owned session, 300-second TTL, 600-second cleanup deadline and $20 maximum.",
+      "planStep": {
+        "id": "live",
+        "title": "Make the selected dev-tenant journey auditable and verifiable after release"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: coordinator and developer after release; requires private bindings and approved pricing/authority, one owned session, 300-second TTL, 600-second cleanup deadline and $20 maximum."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway policy and route tests for fresh/existing users, cost policy and independent consent",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Policy, administrator route and consent suites passed in the current 179-test gateway run.",
+      "planStep": {
+        "id": "grant",
+        "title": "Make new and existing users eligible for selected tools without database edits"
+      },
+      "commits": [
+        "3d86a26"
+      ],
+      "started_at": "2026-10-17T18:18:13.749Z",
+      "finished_at": "2026-10-17T18:18:13.749Z",
+      "run_id": "orch:60f1fb73-2d72-5603-a52a-68d1c3d33e42",
+      "attempt": 1,
+      "checkpoint_note": "Policy, administrator route and consent suites passed in the current 179-test gateway run."
+    },
+    {
+      "id": "AC-01-c3",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Populate a usable discovery catalogue when creating and reconciling a user policy",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; the assigned connector-schema defect is repaired separately under F1.",
+      "planStep": {
+        "id": "grant",
+        "title": "Make new and existing users eligible for selected tools without database edits"
+      },
+      "commits": [
+        "e1024d3"
+      ],
+      "started_at": "2026-10-17T18:20:08.352Z",
+      "finished_at": "2026-10-17T18:22:30.349Z",
+      "run_id": "orch:60f1fb73-2d72-5603-a52a-68d1c3d33e42",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; the assigned connector-schema defect is repaired separately under F1."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway integration tests proving fresh-user tool discovery from a provisioned policy",
+      "status": "done",
+      "covers": [
+        "AC-01-c3"
+      ],
+      "files": [],
+      "note": "Fresh-user discovery and connector policy/discovery regressions passed in the current gateway run.",
+      "planStep": {
+        "id": "grant",
+        "title": "Make new and existing users eligible for selected tools without database edits"
+      },
+      "commits": [
+        "88b7272"
+      ],
+      "started_at": "2026-10-17T18:22:30.349Z",
+      "finished_at": "2026-10-17T18:22:30.349Z",
+      "run_id": "orch:60f1fb73-2d72-5603-a52a-68d1c3d33e42",
+      "attempt": 1,
+      "checkpoint_note": "Fresh-user discovery and connector policy/discovery regressions passed in the current gateway run."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run local gateway audit and diagnostic tests for grant, consent, revocation and reconnection",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Administrator audit, consent, connections and diagnostic suites passed in the current 179-test gateway run.",
+      "planStep": {
+        "id": "live",
+        "title": "Make the selected dev-tenant journey auditable and verifiable after release"
+      },
+      "commits": [
+        "ea150a3"
+      ],
+      "started_at": "2026-10-17T18:41:55.281Z",
+      "finished_at": "2026-10-17T18:41:55.281Z",
+      "run_id": "orch:60f1fb73-2d72-5603-a52a-68d1c3d33e42",
+      "attempt": 1,
+      "checkpoint_note": "Administrator audit, consent, connections and diagnostic suites passed in the current 179-test gateway run."
+    },
+    {
+      "id": "SCN-04-t2",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run local selector tests for bounds, fixture isolation and cleanup",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Included in the current 392 passing tools/CI-contract/facade/interceptor tests. Synthetic evidence only.",
+      "planStep": {
+        "id": "live",
+        "title": "Make the selected dev-tenant journey auditable and verifiable after release"
+      },
+      "commits": [
+        "410bb1a"
+      ],
+      "started_at": "2026-10-17T18:45:31.791Z",
+      "finished_at": "2026-10-17T18:45:31.791Z",
+      "run_id": "orch:60f1fb73-2d72-5603-a52a-68d1c3d33e42",
+      "attempt": 1,
+      "checkpoint_note": "Included in the current 392 passing tools/CI-contract/facade/interceptor tests. Synthetic evidence only."
+    },
+    {
+      "id": "SCN-01-i1",
+      "kind": "infra",
+      "criterion": "SCN-01",
+      "title": "Install gateway and façade dependencies in the existing tools CI job",
+      "status": "done",
+      "covers": [
+        "SCN-01-t1"
+      ],
+      "files": [
+        ".github/workflows/tools-ci.yml",
+        "tests/e2e/tools/test_runner.py"
+      ],
+      "note": "Prior completion retained: committed 00c3400. No CI configuration or infrastructure changed in this batch.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Provide repeatable scenario evidence for every acceptance path"
+      },
+      "commits": [
+        "00c3400"
+      ],
+      "started_at": "2026-10-17T18:52:46.166Z",
+      "finished_at": "2026-10-17T18:52:46.166Z",
+      "run_id": "orch:60f1fb73-2d72-5603-a52a-68d1c3d33e42",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained: committed 00c3400. No CI configuration or infrastructure changed in this batch."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run the full gateway lint and format gate for the changed tool-access files",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c3"
+      ],
+      "files": [],
+      "note": "Ruff 0.9.6 lint passed across gateway src/tests; formatting check passed for all 2,014 files.",
+      "planStep": {
+        "id": "grant",
+        "title": "Make new and existing users eligible for selected tools without database edits"
+      },
+      "commits": [
+        "92bcdce"
+      ],
+      "started_at": "2026-10-17T19:44:48.782Z",
+      "finished_at": "2026-10-17T19:44:48.782Z",
+      "run_id": "orch:60f1fb73-2d72-5603-a52a-68d1c3d33e42",
+      "attempt": 1,
+      "checkpoint_note": "Ruff 0.9.6 lint passed across gateway src/tests; formatting check passed for all 2,014 files."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Obtain a passing full non-live gateway suite in a supported local test runtime",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Prior unfinished status retained. This batch ran affected suites on Python 3.12, not the full non-live gateway suite; the prior full local run did not pass.",
+      "planStep": {
+        "id": "reconcile",
+        "title": "Keep concurrent edits safe and removed targets inaccessible"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior unfinished status retained. This batch ran affected suites on Python 3.12, not the full non-live gateway suite; the prior full local run did not pass."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Obtain a passing release-contracts CI check before review and deployment",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Prior unresolved status retained; this batch did not inspect GitHub checks. Controller/release-CI owner must confirm and clear applicable required checks.",
+      "planStep": {
+        "id": "live",
+        "title": "Make the selected dev-tenant journey auditable and verifiable after release"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior unresolved status retained; this batch did not inspect GitHub checks. Controller/release-CI owner must confirm and clear applicable required checks."
+    },
+    {
+      "id": "F1-c1",
+      "kind": "code",
+      "criterion": "F1",
+      "title": "Preserve connector parameters in public discovery schemas",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/tools_catalogue.py"
+      ],
+      "note": "Local repair merges inherited and operation parameters with body fields, preserves schemas and required inputs, and retains public-field filtering.",
+      "planStep": {
+        "id": "repair-schemas",
+        "title": "Keep required connector inputs visible through provisioning and discovery"
+      },
+      "started_at": "2026-10-17T20:54:15.389Z",
+      "finished_at": "2026-10-17T20:54:15.389Z",
+      "run_id": "3610d305-836b-5dc9-8325-51e349d2d13d",
+      "attempt": 1,
+      "checkpoint_note": "Local repair merges inherited and operation parameters with body fields, preserves schemas and required inputs, and retains public-field filtering."
+    },
+    {
+      "id": "F1-t1",
+      "kind": "test",
+      "criterion": "F1",
+      "title": "Verify real connector specifications, parameter overrides and persisted discovery schemas",
+      "status": "done",
+      "covers": [
+        "F1-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_tools_catalogue.py",
+        "modules/gateway/tests/internal/test_tools_authorize.py"
+      ],
+      "note": "Jira and Slack regressions failed before repair and pass afterward. Coverage includes body compatibility, overrides, schema constraints, internal-field exclusion, policy storage and discovery.",
+      "planStep": {
+        "id": "repair-schemas",
+        "title": "Keep required connector inputs visible through provisioning and discovery"
+      },
+      "started_at": "2026-10-17T20:54:15.389Z",
+      "finished_at": "2026-10-17T20:54:15.389Z",
+      "run_id": "3610d305-836b-5dc9-8325-51e349d2d13d",
+      "attempt": 1,
+      "checkpoint_note": "Jira and Slack regressions failed before repair and pass afterward. Coverage includes body compatibility, overrides, schema constraints, internal-field exclusion, policy storage and discovery."
+    },
+    {
+      "id": "F2-c1",
+      "kind": "code",
+      "criterion": "F2",
+      "title": "Use authoritative membership for diagnostic entitlement scope",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/tools_access.py"
+      ],
+      "note": "Local repair uses the existing primary-team resolver consistently for entitlement selection and reported team ID, retaining canonical user ownership and authorization-compatible fallback.",
+      "planStep": {
+        "id": "repair-team-scope",
+        "title": "Make access diagnostics agree with human-call team authorization"
+      },
+      "started_at": "2026-10-17T20:54:15.389Z",
+      "finished_at": "2026-10-17T20:54:15.389Z",
+      "run_id": "3610d305-836b-5dc9-8325-51e349d2d13d",
+      "attempt": 1,
+      "checkpoint_note": "Local repair uses the existing primary-team resolver consistently for entitlement selection and reported team ID, retaining canonical user ownership and authorization-compatible fallback."
+    },
+    {
+      "id": "F2-t1",
+      "kind": "test",
+      "criterion": "F2",
+      "title": "Verify diagnostic agreement for stale team pointers and membership failures",
+      "status": "done",
+      "covers": [
+        "F2-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_tools_access.py",
+        "modules/gateway/tests/admin/test_tool_routes.py"
+      ],
+      "note": "The stale-pointer regression failed before repair and passes afterward. Real SQLite membership and human-authentication paths verify team denial, legacy fallback, unchanged ownership and revision reporting; failure tests verify fail-closed behavior.",
+      "planStep": {
+        "id": "repair-team-scope",
+        "title": "Make access diagnostics agree with human-call team authorization"
+      },
+      "started_at": "2026-10-17T20:54:15.389Z",
+      "finished_at": "2026-10-17T20:54:15.389Z",
+      "run_id": "3610d305-836b-5dc9-8325-51e349d2d13d",
+      "attempt": 1,
+      "checkpoint_note": "The stale-pointer regression failed before repair and passes afterward. Real SQLite membership and human-authentication paths verify team denial, legacy fallback, unchanged ownership and revision reporting; failure tests verify fail-closed behavior."
+    }
+  ]
+}

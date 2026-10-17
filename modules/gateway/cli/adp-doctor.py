@@ -586,6 +586,31 @@ def parser():
 
 
 def run(args, client=common.api):
+    if args.verb == COMMAND and args.checks == "tools-access":
+        report = client("GET", "/auth/tools/access", timeout=30)
+        if (not isinstance(report, dict) or report.get("schema_version") != "1.0"
+                or not isinstance(report.get("tools"), list) or len(report["tools"]) > 320
+                or any(not isinstance(tool, dict) or not isinstance(tool.get("name"), str)
+                       or not re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", tool["name"])
+                       or not isinstance(tool.get("ready"), bool)
+                       or (tool["ready"] and tool.get("reason") is not None)
+                       or (not tool["ready"] and (not isinstance(tool.get("reason"), str)
+                           or not re.fullmatch(r"[a-z_]+", tool["reason"])))
+                       or (tool.get("discovery_reason") is not None and
+                           (not isinstance(tool["discovery_reason"], str)
+                            or not re.fullmatch(r"[a-z_]+", tool["discovery_reason"]))) for tool in report["tools"])):
+            raise CliError("Tool access report is unavailable or unsupported.", "schema_unsupported", 5)
+        if args.json:
+            print(json.dumps(report, sort_keys=True))
+        else:
+            for tool in report["tools"]:
+                reason = tool.get("reason")
+                status = "policy ready" if tool["ready"] else reason.replace("_", " ")
+                if tool.get("discovery_reason"):
+                    status += f"; hidden from discovery: {tool['discovery_reason'].replace('_', ' ')}"
+                print(f"{tool['name']}: {status}")
+            print("Policy readiness does not verify live providers or remaining budget.")
+        return 4 if any(not tool["ready"] or tool.get("discovery_reason") for tool in report["tools"]) else 0
     if args.verb == CAPABILITIES_COMMAND:
         document, _ = fetch(refresh=args.refresh, request=client)
         return emit_capabilities(document, args)

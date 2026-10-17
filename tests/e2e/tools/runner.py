@@ -3,6 +3,7 @@
 import argparse
 import fnmatch
 import hashlib
+import importlib
 import json
 import math
 import os
@@ -18,6 +19,8 @@ from urllib.request import urlopen
 from uuid import UUID
 from xml.etree import ElementTree
 
+from tests.e2e.tools.access_integration import access_ac01, access_ac02, access_ac03
+from tests.e2e.tools.access_scenarios import ACCESS_LIVE_FIXTURE, access_verdict, run_access_fixture
 from tests.e2e.tools.scenarios import (
     BASE_STORIES,
     CLIENTS,
@@ -32,6 +35,7 @@ from tests.e2e.tools.scenarios import (
 
 REVISION = re.compile(r"[0-9a-f]{40}\Z")
 IMAGE = re.compile(r"[a-z0-9./-]+@sha256:[0-9a-f]{64}\Z")
+REPAIR_SCENARIO = re.compile(r"SCN-([1-9][0-9]*)-(0[1-4])\Z")
 
 
 @dataclass(frozen=True)
@@ -45,10 +49,14 @@ SCENARIOS = tuple(
     Scenario("SCN-TLS-" + number, stories, "list_tools" if number == "0017" else "unavailable")
     for number, stories in BASE_STORIES.items()
 ) + tuple(Scenario(fixture.identifier, fixture.stories, "lifecycle") for fixture in LIFECYCLE_FIXTURES) + (
-    Scenario("SCN-01", ("AC-01",), "contract_ac01"),
-    Scenario("SCN-02", ("AC-02",), "contract_ac02"),
-    Scenario("SCN-03", ("AC-03",), "contract_ac03"),
-    Scenario("SCN-04", ("AC-04",), "contract_ac04"),
+    Scenario("SCN-8064-01", ("AC-01",), "contract_ac01"),
+    Scenario("SCN-8064-02", ("AC-02",), "contract_ac02"),
+    Scenario("SCN-8064-03", ("AC-03",), "contract_ac03"),
+    Scenario("SCN-8064-04", ("AC-04",), "contract_ac04"),
+    Scenario("SCN-8065-01", ("AC-01",), "access_ac01"),
+    Scenario("SCN-8065-02", ("AC-02",), "access_ac02"),
+    Scenario("SCN-8065-03", ("AC-03",), "access_ac03"),
+    Scenario("SCN-8065-04", ("AC-04",), "access_live"),
 )
 FIXTURES = {fixture.identifier: fixture for fixture in LIFECYCLE_FIXTURES}
 
@@ -56,8 +64,9 @@ FIXTURES = {fixture.identifier: fixture for fixture in LIFECYCLE_FIXTURES}
 def validate_scenarios(scenarios):
     identifiers = set()
     for case in scenarios:
-        if not re.fullmatch(r"SCN-(?:TLS-[0-9]{4}|0[1-4])", case.identifier) or case.identifier in identifiers:
-            raise ValueError("scenario IDs must be unique SCN-TLS-nnnn or SCN-0n values")
+        if (not (re.fullmatch(r"SCN-TLS-[0-9]{4}", case.identifier) or REPAIR_SCENARIO.fullmatch(case.identifier))
+                or case.identifier in identifiers):
+            raise ValueError("scenario IDs must be unique SCN-TLS-nnnn or SCN-<issue>-0n values")
         if not case.stories or len(set(case.stories)) != len(case.stories) or any(
             not re.fullmatch(r"(?:TLS-(?:S|C|D)[0-9]{2}|AC-0[1-4])", story) for story in case.stories
         ):
@@ -67,9 +76,24 @@ def validate_scenarios(scenarios):
         raise ValueError("scenario registry is empty")
 
 
+def private_access_bindings():
+    module_name = os.environ.get("ADP_TOOLS_ACCESS_FIXTURE_MODULE", "")
+    if not re.fullmatch(r"tests\.e2e\.tools\.private_access_[a-z0-9_]+", module_name):
+        return None, None
+    try:
+        module = importlib.import_module(module_name)
+        return module.driver_factory, module.observer
+    except (ImportError, AttributeError):
+        return None, None
+
+
 def select_scenarios(pattern, scenarios=SCENARIOS):
+    if re.fullmatch(r"SCN-0[1-4]", pattern):
+        raise ValueError("ambiguous local scenario ID; use a story-qualified selector such as SCN-8064-01 or SCN-8065-01")
     selected = [case for case in scenarios if (pattern in {"full", "l5"} and
-                case.identifier.startswith("SCN-TLS-")) or fnmatch.fnmatchcase(case.identifier, pattern)]
+                case.identifier.startswith("SCN-TLS-")) or
+                (pattern == "repair" and REPAIR_SCENARIO.fullmatch(case.identifier)) or
+                fnmatch.fnmatchcase(case.identifier, pattern)]
     if not selected:
         raise ValueError("scenario filter selected no registered scenarios")
     return selected
@@ -343,7 +367,9 @@ def write_results(directory, report):
 
 def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, facade_image, *, command,
              scenarios=SCENARIOS, client_factory=MCPClient, fault_driver_factory=None,
-             provider_observer=None, live=False, contract_fixture=None, pinned_client_factory=None):
+             provider_observer=None, access_driver_factory=None, access_observer=None,
+             integration_driver_factory=None, integration_observer=None, live=False,
+             contract_fixture=None, pinned_client_factory=None):
     if not IMAGE.fullmatch(facade_image) or not IMAGE.fullmatch(gateway_image) or not REVISION.fullmatch(gateway_revision):
         raise ValueError("verified gateway and façade images and expected revision required")
     report = {"evidence_schema": "workflow-evaluation/v1", "schema_version": 1,
@@ -355,10 +381,19 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
               "harness_revision": os.environ.get("GITHUB_SHA")}
     try:
         validate_scenarios(scenarios)
-        selected = select_scenarios(pattern, scenarios)
+        try:
+            selected = select_scenarios(pattern, scenarios)
+            report["selected_scenario_ids"] = [case.identifier for case in selected]
+            if live and any(case.action == "access_live" for case in selected) and len(selected) != 1:
+                raise ValueError("SCN-8065-04 must run alone to preserve the $20 test-run bound; "
+                                 "qualification must enumerate every repair case and run it separately")
+        except ValueError as exc:
+            report["selection_error"] = str(exc)
+            raise
         selected_cells = [(case, client_name, tool) for case in selected for client_name, tool in
                           ([(client_name, "contract") for client_name in CLIENTS] if case.action == "contract_ac04"
                            else [("cli", "contract")] if case.action in {"contract_ac01", "contract_ac02", "contract_ac03"}
+                           else [("cli", "gateway")] if case.action == "access_live"
                            else matrix_cells(case.identifier))]
         for case, client_name, tool in selected_cells:
             report["scenarios"].append({"scenario_id": case.identifier,
@@ -368,6 +403,10 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
                                          for story in case.stories],
                                         "client": client_name, "tool": tool,
                                         "client_version": None, "status": "not-run"})
+            if match := REPAIR_SCENARIO.fullmatch(case.identifier):
+                row = report["scenarios"][-1]
+                row.update({"issue_number": int(match[1]), "local_scenario_id": "SCN-" + match[2]})
+                row["tags"].insert(1, "@story " + match[1])
         verify_gateway(gateway_url)
         reserved_cost_usd = 0
         with client_factory(command) as client:
@@ -375,6 +414,37 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
                 if client_name == "cli" and case.action != "contract_ac04":
                     row["client_version"] = client.version
                 try:
+                    if case.action in {"access_ac01", "access_ac02", "access_ac03"}:
+                        row["cleanup"] = {"status": "not-run"}
+                        row["evidence_scope"] = "repository-integration"
+                        if live:
+                            row["status"] = "blocked"
+                            row["reason"] = "local integration scenario cannot establish deployed acceptance; run it without live mode"
+                            continue
+                        try:
+                            driver = integration_driver_factory(case, client_name, tool) if integration_driver_factory else None
+                            selector = {"access_ac01": access_ac01, "access_ac02": access_ac02,
+                                        "access_ac03": access_ac03}[case.action]
+                            row.update(selector(driver, integration_observer))
+                        except FixtureUnavailable:
+                            row["reason"] = "isolated access fixture and independent observer unavailable"
+                        continue
+                    if case.action == "access_live":
+                        row["fixture"] = {"scope": "run-owned-isolated", "max_sessions": 1,
+                                          "ttl_seconds": 300, "cleanup_seconds": 600, "max_cost_usd": "20"}
+                        row["cleanup"] = {"status": "not-run", "provider_termination": None}
+                        if not live or client_name != "cli":
+                            row["reason"] = "protected selected-tenant fixture unavailable"
+                            continue
+                        try:
+                            driver = access_driver_factory(case, client_name, tool) if access_driver_factory else None
+                            row.update(run_access_fixture(ACCESS_LIVE_FIXTURE, driver))
+                            row["status"], row["reason"] = access_verdict(
+                                ACCESS_LIVE_FIXTURE, row, observer=access_observer, live=live,
+                            )
+                        except FixtureUnavailable:
+                            row["reason"] = "approved private fixture and independent observer unavailable"
+                        continue
                     if case.action == "contract_ac04":
                         fixture = contract_fixture.get(client_name) if isinstance(contract_fixture, dict) else None
                         try:
@@ -496,8 +566,10 @@ def main(argv=None):
     if not all((args.output, args.gateway_url, args.gateway_revision, args.gateway_image, args.facade_image)):
         parser.error("output, gateway URL, revision and image digests are required for a live run")
     live = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and os.environ.get("GITHUB_REF") == "refs/heads/main"
+    access_driver_factory, access_observer = private_access_bindings() if live else (None, None)
     passed = evaluate(args.scenario_filter, args.output, args.gateway_url, args.gateway_revision,
-                      args.gateway_image, args.facade_image, command=["modules/gateway/cli/adp", "mcp"], live=live)
+                      args.gateway_image, args.facade_image, command=["modules/gateway/cli/adp", "mcp"],
+                      access_driver_factory=access_driver_factory, access_observer=access_observer, live=live)
     return 0 if passed else 1
 
 

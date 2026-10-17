@@ -574,6 +574,13 @@
     "classification": "durable-operation"
   },
   {
+    "method": "PUT",
+    "path": "/admin/tools/users/{user_id}/policy",
+    "module": "src.admin.tool_routes",
+    "endpoint": "put_user_tool_policy",
+    "classification": "durable-operation"
+  },
+  {
     "method": "POST",
     "path": "/api/admin/identity/organizations",
     "module": "src.admin.identity.router",

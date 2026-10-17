@@ -37,7 +37,7 @@ describe('agent consent settings', () => {
     vi.clearAllMocks();
     vi.mocked(listCredentials).mockResolvedValue([credential]);
     vi.mocked(getToolsConsent).mockResolvedValue({
-      allowed_tools: ['websearch.search'], consented_tools: [],
+      allowed_tools: ['websearch.search'], consented_tools: [], revision: 1,
     });
   });
 
@@ -54,7 +54,7 @@ describe('agent consent settings', () => {
 
   it('renders entitled tools and saves only selected consent', async () => {
     vi.mocked(setToolsConsent).mockResolvedValueOnce({
-      allowed_tools: ['websearch.search'], consented_tools: ['websearch.search'],
+      allowed_tools: ['websearch.search'], consented_tools: ['websearch.search'], revision: 2,
     });
     const user = userEvent.setup();
     showSettings();
@@ -63,7 +63,7 @@ describe('agent consent settings', () => {
     expect(toggle).not.toBeChecked();
     await user.click(toggle);
     await waitFor(() => expect(toggle).toBeChecked());
-    expect(setToolsConsent).toHaveBeenCalledWith(['websearch.search']);
+    expect(setToolsConsent).toHaveBeenCalledWith(['websearch.search'], 1);
   });
 
   it('does not display a rejected credential choice as saved', async () => {
@@ -85,5 +85,20 @@ describe('agent consent settings', () => {
     await user.click(toggle);
     await screen.findByText('Save failed');
     expect(toggle).not.toBeChecked();
+  });
+
+  it('reloads the observed consent revision after a concurrent edit', async () => {
+    vi.mocked(setToolsConsent).mockRejectedValueOnce({ status: 409, detail: 'tool policy changed; reload and retry' });
+    vi.mocked(getToolsConsent).mockResolvedValueOnce({ allowed_tools: ['websearch.search'], consented_tools: [], revision: 1 })
+      .mockResolvedValueOnce({ allowed_tools: ['websearch.search'], consented_tools: ['websearch.search'], revision: 2 });
+    const user = userEvent.setup();
+    showSettings();
+    await user.click(screen.getByRole('tab', { name: 'Tools' }));
+    const toggle = await screen.findByRole('checkbox', { name: 'Available to agents: websearch.search' });
+    await user.click(toggle);
+    await waitFor(() => expect(getToolsConsent).toHaveBeenCalledTimes(2));
+    expect(toggle).toBeChecked();
+    expect(setToolsConsent).toHaveBeenCalledWith(['websearch.search'], 1);
+    expect(screen.getByText('Save failed')).toBeInTheDocument();
   });
 });
