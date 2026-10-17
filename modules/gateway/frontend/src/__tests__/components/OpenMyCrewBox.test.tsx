@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import OpenMyCrewBox from '@/components/chat/OpenMyCrewBox';
 import { apiClient } from '@/services/api';
 import { resolveCrewDashboardDestination } from '@/services/crewDashboard';
@@ -13,11 +14,14 @@ const box = { desktop_id: 'owned', template: 'approved', profile: 'crew', status
   observed_state: 'running', machine_generation: 2, infrastructure_cost: cost };
 const ready = { health: 'ready', lease: { target_kind: 'ec2-instance', target_ref: 'owned', generation: 2 } };
 const handoff = 'https://crew.example.test/crew/handoff';
+const destination = 'https://crew.example.test/?token=test';
 
-function tab() {
-  const windowTab = { opener: window, location: { href: '' }, close: vi.fn() };
-  vi.spyOn(window, 'open').mockReturnValue(windowTab as unknown as Window);
-  return windowTab;
+function renderAction() {
+  return render(<MemoryRouter><OpenMyCrewBox handoffUrl={handoff} /></MemoryRouter>);
+}
+
+function openSpy(result: Window | null = { opener: null } as unknown as Window) {
+  return vi.spyOn(window, 'open').mockReturnValue(result);
 }
 
 beforeEach(() => {
@@ -31,14 +35,15 @@ beforeEach(() => {
     throw new Error(`Unexpected endpoint: ${endpoint}`);
   });
   vi.mocked(apiClient.request).mockReset().mockResolvedValue({ desktop_id: 'owned', operation_id: 'op', status: 'pending', progress: 'requested' });
-  vi.mocked(resolveCrewDashboardDestination).mockReset().mockResolvedValue('https://crew.example.test/?token=test');
+  vi.mocked(resolveCrewDashboardDestination).mockReset().mockResolvedValue(destination);
 });
 
-it('selects an approved template, polls owner operation and verifies host readiness before opening', async () => {
-  const windowTab = tab();
-  render(<OpenMyCrewBox handoffUrl={handoff} />);
+it('selects an approved template, polls owner operation, verifies host readiness, then opens the resolved destination', async () => {
+  const open = openSpy();
+  renderAction();
   fireEvent.click(screen.getByRole('button', { name: 'Open my EC2 Crew' }));
-  await waitFor(() => expect(windowTab.location.href).toBe('https://crew.example.test/?token=test'));
+  await waitFor(() => expect(open).toHaveBeenCalledWith(destination, '_blank', 'noopener,noreferrer'));
+  expect(open).toHaveBeenCalledOnce();
   expect(apiClient.request).toHaveBeenCalledWith('/cloud-desktops/ensure', expect.objectContaining({
     method: 'POST', body: { template: 'approved', profile: 'crew' },
     headers: { 'Idempotency-Key': expect.any(String) }, signal: expect.any(AbortSignal),
@@ -46,11 +51,11 @@ it('selects an approved template, polls owner operation and verifies host readin
   expect(apiClient.get).toHaveBeenCalledWith('/cloud-desktops/owned/operations/op', expect.any(AbortSignal));
   expect(apiClient.get).toHaveBeenCalledWith('/crew/target', expect.any(AbortSignal));
   expect(screen.getByText(/Estimated usage: \$1.25.*Total cost unknown.*Retained storage: workspace_disk \(30 GB\)/)).toBeInTheDocument();
-  expect(windowTab.close).not.toHaveBeenCalled();
+  expect(screen.queryByRole('link', { name: 'Open in new tab' })).not.toBeInTheDocument();
 });
 
-it('retains the existing box and cost when waking, and does not infer Crew readiness from running', async () => {
-  const windowTab = tab();
+it('never opens a tab before the destination is known, and retains the existing box and cost when waking', async () => {
+  const open = openSpy();
   vi.mocked(apiClient.get).mockImplementation(async endpoint => {
     if (endpoint === '/cloud-desktops') return { contract_version: 1, items: [{ ...box, status: 'stopped', observed_state: 'stopped' }] };
     if (endpoint === '/cloud-desktops/owned') return box;
@@ -58,19 +63,48 @@ it('retains the existing box and cost when waking, and does not infer Crew readi
     if (endpoint === '/crew/target') return new Promise(() => {});
     throw new Error('unexpected endpoint');
   });
-  const view = render(<OpenMyCrewBox handoffUrl={handoff} />);
+  const view = renderAction();
   fireEvent.click(screen.getByRole('button', { name: 'Open my EC2 Crew' }));
   await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Machine running; waiting for verified Crew readiness'));
-  expect(windowTab.location.href).toBe('');
+  expect(open).not.toHaveBeenCalled();
   expect(resolveCrewDashboardDestination).not.toHaveBeenCalled();
   expect(apiClient.get).not.toHaveBeenCalledWith('/cloud-desktops/crew-template', expect.anything());
   expect(screen.getByText(/Retained storage: workspace_disk/)).toBeInTheDocument();
   view.unmount();
-  expect(windowTab.close).toHaveBeenCalledOnce();
+  expect(open).not.toHaveBeenCalled();
+});
+
+it('offers the resolved URL as a link when the browser blocks the late pop-up', async () => {
+  openSpy(null);
+  renderAction();
+  fireEvent.click(screen.getByRole('button', { name: 'Open my EC2 Crew' }));
+  const link = await screen.findByRole('link', { name: 'Open in new tab' });
+  expect(link).toHaveAttribute('href', destination);
+  expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  expect(screen.getByRole('alert')).toHaveTextContent('The browser blocked the new tab');
+  expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+});
+
+it('names the missing host enrollment instead of waiting, and points at the Dev Box page', async () => {
+  const open = openSpy();
+  vi.mocked(apiClient.get).mockImplementation(async endpoint => {
+    if (endpoint === '/cloud-desktops') return { contract_version: 1, items: [box] };
+    if (endpoint === '/cloud-desktops/owned') return box;
+    if (endpoint === '/crew/target') throw { status: 404, detail: { error: 'crew_target_missing' } };
+    throw new Error('unexpected endpoint');
+  });
+  vi.mocked(apiClient.request).mockResolvedValueOnce({ desktop_id: 'owned', operation_id: null, status: 'succeeded', progress: 'last_observed_running' });
+  renderAction();
+  fireEvent.click(screen.getByRole('button', { name: 'Open my EC2 Crew' }));
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Crew is installed; enroll this host from this browser to start it.'));
+  expect(screen.getByRole('link', { name: 'Enroll this host' })).toHaveAttribute('href', '/settings/dev-box');
+  expect(vi.mocked(apiClient.get).mock.calls.filter(([endpoint]) => endpoint === '/crew/target')).toHaveLength(1);
+  expect(open).not.toHaveBeenCalled();
+  expect(resolveCrewDashboardDestination).not.toHaveBeenCalled();
 });
 
 it('refuses another host generation and never sends a handoff', async () => {
-  const windowTab = tab();
+  const open = openSpy();
   vi.mocked(apiClient.get).mockImplementation(async endpoint => {
     if (endpoint === '/cloud-desktops') return { contract_version: 1, items: [box] };
     if (endpoint === '/cloud-desktops/owned') return box;
@@ -78,25 +112,25 @@ it('refuses another host generation and never sends a handoff', async () => {
     throw new Error('unexpected endpoint');
   });
   vi.mocked(apiClient.request).mockResolvedValueOnce({ desktop_id: 'owned', operation_id: null, status: 'succeeded', progress: 'last_observed_running' });
-  render(<OpenMyCrewBox handoffUrl={handoff} />);
+  renderAction();
   fireEvent.click(screen.getByRole('button', { name: 'Open my EC2 Crew' }));
   await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('crew_target_mismatch'));
-  expect(windowTab.close).toHaveBeenCalledOnce();
+  expect(open).not.toHaveBeenCalled();
   expect(resolveCrewDashboardDestination).not.toHaveBeenCalled();
 });
 
 it('refuses another desktop profile before invoking ensure', async () => {
-  const windowTab = tab();
+  const open = openSpy();
   vi.mocked(apiClient.get).mockResolvedValueOnce({ contract_version: 1, items: [{ ...box, profile: 'other' }] });
-  render(<OpenMyCrewBox handoffUrl={handoff} />);
+  renderAction();
   fireEvent.click(screen.getByRole('button', { name: 'Open my EC2 Crew' }));
   await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('desktop_profile_conflict'));
-  expect(windowTab.close).toHaveBeenCalledOnce();
+  expect(open).not.toHaveBeenCalled();
   expect(apiClient.request).not.toHaveBeenCalled();
 });
 
 it('shows provider progress and refuses a failed operation without claiming the machine is ready', async () => {
-  const windowTab = tab();
+  const open = openSpy();
   let finish!: (operation: unknown) => void;
   vi.mocked(apiClient.get).mockImplementation(async endpoint => {
     if (endpoint === '/cloud-desktops') return { contract_version: 1, items: [] };
@@ -104,18 +138,18 @@ it('shows provider progress and refuses a failed operation without claiming the 
     if (endpoint === '/cloud-desktops/owned/operations/op') return new Promise(resolve => { finish = resolve; });
     throw new Error('unexpected endpoint');
   });
-  render(<OpenMyCrewBox handoffUrl={handoff} />);
+  renderAction();
   fireEvent.click(screen.getByRole('button', { name: 'Open my EC2 Crew' }));
   await waitFor(() => expect(finish).toBeTypeOf('function'));
   finish({ desktop_id: 'owned', operation_id: 'op', status: 'failed', progress: 'provider_unavailable', error_class: 'provider_unavailable' });
   await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('desktop_operation_failed'));
-  expect(windowTab.close).toHaveBeenCalledOnce();
+  expect(open).not.toHaveBeenCalled();
   expect(apiClient.get).not.toHaveBeenCalledWith('/crew/target', expect.anything());
   expect(resolveCrewDashboardDestination).not.toHaveBeenCalled();
 });
 
 it('reports a blocked Crew migration without opening the dashboard or hiding retained storage', async () => {
-  const windowTab = tab();
+  const open = openSpy();
   vi.mocked(apiClient.get).mockImplementation(async endpoint => {
     if (endpoint === '/cloud-desktops') return { contract_version: 1, items: [{ ...box, status: 'stopped' }] };
     if (endpoint === '/cloud-desktops/owned') return { ...box, status: 'stopped' };
@@ -124,10 +158,10 @@ it('reports a blocked Crew migration without opening the dashboard or hiding ret
     };
     throw new Error(`Unexpected endpoint: ${endpoint}`);
   });
-  render(<OpenMyCrewBox handoffUrl={handoff} />);
+  renderAction();
   fireEvent.click(screen.getByRole('button', { name: 'Open my EC2 Crew' }));
   await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Crew upgrade blocked: workspace compatibility is not verified; existing data is preserved.'));
   expect(screen.getByText(/Retained storage: workspace_disk/)).toBeInTheDocument();
-  expect(windowTab.close).toHaveBeenCalledOnce();
+  expect(open).not.toHaveBeenCalled();
   expect(resolveCrewDashboardDestination).not.toHaveBeenCalled();
 });

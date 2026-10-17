@@ -10,9 +10,12 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import DevBoxPage from '@/pages/settings/DevBox';
 import { apiClient } from '@/services/api';
 import { resolveCrewDashboardDestination } from '@/services/crewDashboard';
+import { enrollCrewHost } from '@/services/crewHostEnrollment';
+import { MemoryRouter } from 'react-router-dom';
 
 vi.mock('@/services/api', () => ({ apiClient: { get: vi.fn(), request: vi.fn() } }));
 vi.mock('@/services/crewDashboard', () => ({ resolveCrewDashboardDestination: vi.fn() }));
+vi.mock('@/services/crewHostEnrollment', () => ({ enrollCrewHost: vi.fn() }));
 vi.mock('@/hooks/useFeatures', () => ({ useFeatures: () => ({ crew_dashboard: true, crew_dashboard_origin: 'https://crew.example.test' }) }));
 const hasRole = vi.fn(() => false);
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ hasRole }) }));
@@ -27,8 +30,14 @@ const ready = { health: 'ready', lease: { target_kind: 'ec2-instance', target_re
 const resources = { contract_version: 1, items: [{ resource_id: 'r1', resource_kind: 'workspace_disk', provider_resource_id: 'vol-1',
   machine_generation: 2, retention_state: 'retained', deletion_state: null, encrypted: true, size_gb: 30 }] };
 
-type Api = { items: unknown[]; operation: unknown; policy: unknown };
-const api: Api = { items: [], operation: null, policy: { contract_version: 1, admission_allowed: true, reason: null } };
+type Api = { items: unknown[]; operation: unknown; policy: unknown; target: () => unknown };
+const api: Api = { items: [], operation: null, policy: { contract_version: 1, admission_allowed: true, reason: null }, target: () => ready };
+const notEnrolled = () => { throw { status: 404, detail: { error: 'crew_target_missing' } }; };
+const fenced = () => { throw { status: 409, detail: { error: 'lease_fenced' } }; };
+
+function renderPage() {
+  return render(<MemoryRouter><DevBoxPage /></MemoryRouter>);
+}
 
 function keys(): string[] {
   return vi.mocked(apiClient.request).mock.calls.map(([, options]) => (options?.headers as Record<string, string>)['Idempotency-Key']);
@@ -40,6 +49,8 @@ beforeEach(() => {
   api.items = [];
   api.operation = { desktop_id: 'owned', operation_id: 'op', status: 'succeeded', progress: 'running' };
   api.policy = { contract_version: 1, admission_allowed: true, reason: null };
+  api.target = () => ready;
+  vi.mocked(enrollCrewHost).mockReset().mockResolvedValue(undefined);
   vi.mocked(apiClient.get).mockReset().mockImplementation(async endpoint => {
     if (endpoint === '/cloud-desktops') return { contract_version: 1, items: api.items };
     if (endpoint === '/cloud-desktops/policy') return api.policy;
@@ -47,7 +58,7 @@ beforeEach(() => {
     if (endpoint === '/cloud-desktops/owned') return api.items[0] ?? running;
     if (endpoint === '/cloud-desktops/owned/resources') return resources;
     if (endpoint === '/cloud-desktops/owned/operations/op') return api.operation;
-    if (endpoint === '/crew/target') return ready;
+    if (endpoint === '/crew/target') return api.target();
     throw new Error(`Unexpected endpoint: ${endpoint}`);
   });
   vi.mocked(apiClient.request).mockReset().mockImplementation(async (endpoint, options) => {
@@ -66,11 +77,11 @@ beforeEach(() => {
 
 describe('provisioning', () => {
   it('provisions a Crew-ready box and shows the lifecycle with timestamps', async () => {
-    const view = render(<DevBoxPage />);
+    const view = renderPage();
     const provision = await screen.findByRole('button', { name: 'Provision my Dev Box' });
     fireEvent.click(provision);
     const timeline = await screen.findByRole('list', { name: 'Provisioning timeline' });
-    await waitFor(() => expect(within(timeline).getAllByRole('listitem')[4].textContent).toMatch(/^✓ Crew ready — /));
+    await waitFor(() => expect(within(timeline).getAllByRole('listitem')[5].textContent).toMatch(/^✓ Crew ready — /));
     expect(apiClient.request).toHaveBeenCalledWith('/cloud-desktops/ensure', expect.objectContaining({
       method: 'POST', body: { template: 'approved', profile: 'crew' }, headers: { 'Idempotency-Key': expect.any(String) },
     }));
@@ -79,8 +90,9 @@ describe('provisioning', () => {
     expect(steps[1]).toMatch(/^✓ Launching — /);
     expect(steps[2]).toMatch(/^✓ Running — /);
     expect(steps[3]).toMatch(/^✓ Installing Crew \(user-data bootstrap\) — .*\(user-data bootstrap\)/);
-    expect(steps[4]).toMatch(/^✓ Crew ready — /);
-    expect(view.container.querySelectorAll('time[datetime]').length).toBeGreaterThanOrEqual(5);
+    expect(steps[4]).toMatch(/^✓ Enroll this host — /);
+    expect(steps[5]).toMatch(/^✓ Crew ready — /);
+    expect(view.container.querySelectorAll('time[datetime]').length).toBeGreaterThanOrEqual(6);
     for (const time of Array.from(timeline.querySelectorAll('time[datetime]'))) {
       expect(Number.isNaN(Date.parse(time.getAttribute('datetime') ?? ''))).toBe(false);
     }
@@ -93,7 +105,7 @@ describe('provisioning', () => {
 
   it('names a bootstrap failure from the operation error_class and progress without raw JSON', async () => {
     api.operation = { desktop_id: 'owned', operation_id: 'op', status: 'failed', progress: 'installing_assistant', error_class: 'crew_bootstrap_failed' };
-    render(<DevBoxPage />);
+    renderPage();
     fireEvent.click(await screen.findByRole('button', { name: 'Provision my Dev Box' }));
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('desktop_operation_failed — crew_bootstrap_failed at step “installing_assistant”');
@@ -109,7 +121,7 @@ describe('provisioning', () => {
       if (endpoint === '/cloud-desktops/crew-template') throw { status: 403, detail: 'EC2 Crew is not permitted' };
       throw new Error(`Unexpected endpoint: ${endpoint}`);
     });
-    render(<DevBoxPage />);
+    renderPage();
     fireEvent.click(await screen.findByRole('button', { name: 'Provision my Dev Box' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('EC2 Crew is not permitted');
     expect(apiClient.request).not.toHaveBeenCalled();
@@ -119,7 +131,7 @@ describe('provisioning', () => {
 describe('policy denied', () => {
   it('renders the policy reason and nothing clickable', async () => {
     api.policy = { contract_version: 1, admission_allowed: false, reason: 'Dev Box policy is disabled or incomplete' };
-    render(<DevBoxPage />);
+    renderPage();
     expect(await screen.findByTestId('policy-denied')).toHaveTextContent('Dev Box policy is disabled or incomplete');
     expect(screen.queryAllByRole('button')).toHaveLength(0);
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
@@ -130,19 +142,69 @@ describe('policy denied', () => {
 describe('ready state', () => {
   beforeEach(() => { api.items = [running]; });
 
-  it('opens the dashboard through the shared ensure flow', async () => {
-    const tab = { opener: window, location: { href: '' }, close: vi.fn() };
-    vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window);
-    render(<DevBoxPage />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Open dashboard' }));
-    await waitFor(() => expect(tab.location.href).toBe('https://crew.example.test/?token=test'));
+  it('opens the dashboard only after the destination is resolved, through the shared ensure flow', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue({} as Window);
+    renderPage();
+    const button = await screen.findByRole('button', { name: 'Open dashboard' });
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(screen.getByTestId('crew-target')).toHaveTextContent('ready — Crew is ready on this host.');
+    fireEvent.click(button);
+    await waitFor(() => expect(open).toHaveBeenCalledExactlyOnceWith('https://crew.example.test/?token=test', '_blank', 'noopener,noreferrer'));
     expect(resolveCrewDashboardDestination).toHaveBeenCalledWith('https://crew.example.test/crew/handoff');
     expect(apiClient.get).toHaveBeenCalledWith('/crew/target', expect.any(AbortSignal));
-    expect(tab.close).not.toHaveBeenCalled();
+    expect(screen.queryByRole('link', { name: 'Open in new tab' })).not.toBeInTheDocument();
+  });
+
+  it('shows an "Open in new tab" link instead of a blank tab when the pop-up is blocked', async () => {
+    vi.spyOn(window, 'open').mockReturnValue(null);
+    renderPage();
+    const button = await screen.findByRole('button', { name: 'Open dashboard' });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    const link = await screen.findByRole('link', { name: 'Open in new tab' });
+    expect(link).toHaveAttribute('href', 'https://crew.example.test/?token=test');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(screen.getByText(/The browser blocked the new tab/)).toBeInTheDocument();
+  });
+
+  it('shows the enrollment step and keeps Open dashboard disabled while the host is not enrolled', async () => {
+    api.target = notEnrolled;
+    const open = vi.spyOn(window, 'open');
+    renderPage();
+    const step = await screen.findByRole('region', { name: 'Enroll this host' });
+    expect(within(step).getByTestId('enrollment-state')).toHaveTextContent('Crew is installed; enroll this host from this browser to start it.');
+    const button = screen.getByRole('button', { name: 'Open dashboard' });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute('title', 'Crew is installed; enroll this host from this browser to start it.');
+    expect(screen.getByText('Crew is installed; enroll this host from this browser to start it.', { selector: '#open-dashboard-reason' })).toBeInTheDocument();
+    expect(screen.getByTestId('crew-target')).toHaveTextContent('crew_target_missing');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(open).not.toHaveBeenCalled();
+    expect(vi.mocked(apiClient.get).mock.calls.filter(([endpoint]) => endpoint === '/crew/target')).toHaveLength(1);
+
+    // Enrolling from this page re-checks the target; once it resolves, the dashboard opens.
+    api.target = () => ready;
+    fireEvent.click(within(step).getByRole('button', { name: 'Enroll my Crew box' }));
+    await waitFor(() => expect(enrollCrewHost).toHaveBeenCalledWith('owned', expect.any(AbortSignal)));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Open dashboard' })).toBeEnabled());
+    expect(screen.queryByRole('region', { name: 'Enroll this host' })).not.toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Provisioning timeline' })).toHaveTextContent(/✓ Enroll this host — .*✓ Crew ready — /);
+  });
+
+  it('names a fenced lease as a state, not an error, and shows the bootstrap receipt when the read carries it', async () => {
+    api.target = fenced;
+    api.items = [{ ...running, crew_bootstrap_receipt: { status: 'ok', profile_revision: 'crew-20261017-abc123def456' } }];
+    renderPage();
+    expect(await screen.findByTestId('lease-fenced')).toHaveTextContent('Host enrolled; the controller has not verified Crew on this host yet (lease fenced).');
+    expect(screen.getByRole('button', { name: 'Open dashboard' })).toBeDisabled();
+    expect(screen.queryByRole('region', { name: 'Enroll this host' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByTestId('bootstrap-receipt')).toHaveTextContent('ok (profile crew-20261017-abc123def456)');
   });
 
   it('shows the SSH alias and CLI steps and never fetches or renders a credential', async () => {
-    const view = render(<DevBoxPage />);
+    const view = renderPage();
     fireEvent.click(await screen.findByRole('button', { name: 'Connect via SSH' }));
     expect(screen.getByTestId('ssh-alias')).toHaveTextContent('adp-devbox-assistant');
     expect(screen.getByTestId('ssh-setup')).toHaveTextContent('adp update adp devbox ssh-config assistant adp devbox ssh assistant');
@@ -156,7 +218,7 @@ describe('ready state', () => {
   });
 
   it('stops with an idempotency key, then offers start and replace with fresh keys', async () => {
-    render(<DevBoxPage />);
+    renderPage();
     fireEvent.click(await screen.findByRole('button', { name: 'Stop' }));
     await waitFor(() => expect(apiClient.request).toHaveBeenCalledWith('/cloud-desktops/owned/stop', expect.objectContaining({
       method: 'POST', body: undefined, headers: { 'Idempotency-Key': expect.any(String) },
@@ -178,7 +240,7 @@ describe('ready state', () => {
   });
 
   it('requires an explicit retain or delete choice before releasing', async () => {
-    render(<DevBoxPage />);
+    renderPage();
     fireEvent.click(await screen.findByRole('button', { name: 'Release' }));
     const dialog = screen.getByRole('dialog');
     const confirm = within(dialog).getByRole('button', { name: 'Release' });
@@ -194,12 +256,12 @@ describe('ready state', () => {
   });
 
   it('shows the read-only release values only to admins', async () => {
-    const member = render(<DevBoxPage />);
+    const member = renderPage();
     await screen.findByRole('button', { name: 'Open dashboard' });
     expect(screen.queryByRole('region', { name: 'Release values' })).not.toBeInTheDocument();
     member.unmount();
     hasRole.mockReturnValue(true);
-    render(<DevBoxPage />);
+    renderPage();
     const panel = await screen.findByRole('region', { name: 'Release values' });
     expect(panel).toHaveTextContent(/Crew bootstrap mode\s*user-data/);
     expect(panel).toHaveTextContent(/Template\s*approved \(revision 3\)/);

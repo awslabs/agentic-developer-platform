@@ -7,13 +7,14 @@
  * retained resources the owner is paying for.
  */
 import { useEffect, useState } from 'react';
-import type { DevBox, DevBoxResource, LifecycleEvent, LifecycleStep } from '@/hooks/useDevBox';
+import { CREW_TARGET_SENTENCE, type CrewTargetState, type DevBox, type DevBoxResource, type LifecycleEvent, type LifecycleStep } from '@/hooks/useDevBox';
 
 const STEPS: Array<{ step: LifecycleStep; label: string }> = [
   { step: 'requested', label: 'Requested' },
   { step: 'launching', label: 'Launching' },
   { step: 'running', label: 'Running' },
   { step: 'installing_crew', label: 'Installing Crew' },
+  { step: 'enroll_host', label: 'Enroll this host' },
   { step: 'crew_ready', label: 'Crew ready' },
 ];
 
@@ -39,11 +40,12 @@ function formatTime(iso: string): string {
   return Number.isNaN(date.getTime()) ? iso : date.toLocaleTimeString();
 }
 
-export default function Lifecycle({ box, timeline, resources, phase }: {
+export default function Lifecycle({ box, timeline, resources, phase, crewTarget = 'unknown' }: {
   box: DevBox | null;
   timeline: LifecycleEvent[];
   resources: DevBoxResource[] | null;
   phase: string | null;
+  crewTarget?: CrewTargetState;
 }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -74,6 +76,10 @@ export default function Lifecycle({ box, timeline, resources, phase }: {
       {box.template && <><dt>Template</dt><dd>{box.template}{box.template_revision != null ? ` rev ${box.template_revision}` : ''}</dd></>}
       {box.crew_bootstrap && <><dt>Crew bootstrap</dt><dd>{box.crew_bootstrap}</dd></>}
       {typeof box.crew_ready === 'boolean' && <><dt>Crew ready</dt><dd>{box.crew_ready ? 'yes' : 'not yet'}</dd></>}
+      {box.crew_bootstrap_receipt && <><dt>Bootstrap receipt</dt><dd data-testid="bootstrap-receipt">
+        {box.crew_bootstrap_receipt.status ?? 'unknown'}{box.crew_bootstrap_receipt.profile_revision ? ` (profile ${box.crew_bootstrap_receipt.profile_revision})` : ''}
+        {box.crew_bootstrap_receipt.error ? ` — ${box.crew_bootstrap_receipt.error}` : ''}</dd></>}
+      {crewTarget !== 'unknown' && <><dt>Crew target</dt><dd data-testid="crew-target">{crewTarget} — {CREW_TARGET_SENTENCE[crewTarget]}</dd></>}
       {lease && <><dt>Lease</dt><dd>{lease}{box.lease_expires_at ? <> (<time dateTime={box.lease_expires_at}>{new Date(box.lease_expires_at).toLocaleString()}</time>)</> : null}</dd></>}
     </dl>}
     {resources && resources.length > 0 && <>

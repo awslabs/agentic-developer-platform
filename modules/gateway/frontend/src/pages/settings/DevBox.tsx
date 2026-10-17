@@ -21,16 +21,17 @@ import { Spinner } from '@/components/ui/Spinner';
 import ConnectSsh from '@/components/devbox/ConnectSsh';
 import Lifecycle from '@/components/devbox/Lifecycle';
 import ReleaseDialog from '@/components/devbox/ReleaseDialog';
+import CrewHostEnrollment from '@/components/chat/CrewHostEnrollment';
 import { useAuth } from '@/hooks/useAuth';
 import { useFeatures } from '@/hooks/useFeatures';
-import { costSummary, describeFailure, useDevBox, type WorkspaceRetention } from '@/hooks/useDevBox';
+import { CREW_TARGET_SENTENCE, costSummary, describeFailure, useDevBox, type WorkspaceRetention } from '@/hooks/useDevBox';
 import { AdminRole } from '@/types';
 
 export default function DevBoxPage() {
   const features = useFeatures();
   const { hasRole } = useAuth();
   const devBox = useDevBox({ autoLoad: true });
-  const { box, cost, policy, resources, phase, failure, timeline, loading, busy } = devBox;
+  const { box, cost, policy, resources, phase, failure, timeline, loading, busy, crewTarget, pendingDestination, enrollmentRequired } = devBox;
   const [showSsh, setShowSsh] = useState(false);
   const [releasing, setReleasing] = useState(false);
 
@@ -38,7 +39,14 @@ export default function DevBoxPage() {
   const running = box?.status === 'running' && box.observed_state === 'running';
   const stopped = box?.status === 'stopped' && box.observed_state === 'stopped';
   const isAdmin = hasRole(AdminRole.PLATFORM_ADMIN) || hasRole(AdminRole.ORG_ADMIN);
-  const failureText = describeFailure(failure);
+  // The enrollment step renders the crew_target_missing state in words; do not also show it as an error.
+  // Likewise a blocked pop-up is rendered as the "Open in new tab" line, not as an error.
+  const failureText = (failure?.code === 'crew_target_missing' && enrollmentRequired) || failure?.code === 'popup_blocked' ? null : describeFailure(failure);
+  const dashboardReady = running && crewTarget === 'ready' && Boolean(handoffUrl);
+  const dashboardReason = !handoffUrl ? 'Crew dashboard origin is not configured.'
+    : crewTarget === 'ready' ? null
+    : crewTarget === 'unknown' ? 'Checking whether Crew is ready on this host…'
+    : CREW_TARGET_SENTENCE[crewTarget];
 
   const confirmRelease = (retention: WorkspaceRetention) => {
     setReleasing(false);
@@ -72,7 +80,8 @@ export default function DevBoxPage() {
 
     {!loading && (box || busy || timeline.length > 0) && <>
       {box && <section aria-label="Dev Box actions" className="mt-6 flex flex-wrap gap-2">
-        {running && <Button type="button" disabled={busy || !handoffUrl} title={handoffUrl ? undefined : 'Crew dashboard origin is not configured'}
+        {running && <Button type="button" disabled={busy || !dashboardReady} title={dashboardReason ?? undefined}
+          aria-describedby={dashboardReason ? 'open-dashboard-reason' : undefined}
           onClick={() => { if (handoffUrl) void devBox.openDashboard(handoffUrl); }}>Open dashboard</Button>}
         {running && <Button type="button" variant="secondary" aria-expanded={showSsh} onClick={() => setShowSsh(value => !value)}>Connect via SSH</Button>}
         {running && <Button type="button" variant="outline" disabled={busy} onClick={() => void devBox.act('stop')}>Stop</Button>}
@@ -81,7 +90,18 @@ export default function DevBoxPage() {
         {!running && !stopped && <Button type="button" variant="secondary" disabled={busy} onClick={() => void devBox.refresh()}>Refresh</Button>}
         <Button type="button" variant="danger" disabled={busy} onClick={() => setReleasing(true)}>Release</Button>
       </section>}
-      <Lifecycle box={box} timeline={timeline} resources={resources} phase={phase} />
+      {running && dashboardReason && <p id="open-dashboard-reason" className="mt-1 text-sm text-gray-600 dark:text-gray-300">{dashboardReason}</p>}
+      {pendingDestination && <p className="mt-2 text-sm">The browser blocked the new tab.{' '}
+        <a href={pendingDestination} target="_blank" rel="noopener noreferrer" className="underline">Open in new tab</a></p>}
+      {enrollmentRequired && box && <section aria-label="Enroll this host" className="mt-6 rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm dark:border-blue-800 dark:bg-blue-900/20">
+        <h2 className="font-semibold">Enroll this host</h2>
+        <p className="mt-1" data-testid="enrollment-state">{CREW_TARGET_SENTENCE.crew_target_missing}</p>
+        <CrewHostEnrollment onSubmitted={() => void devBox.provision()} />
+        <Button type="button" size="sm" variant="outline" className="mt-2" disabled={busy} onClick={() => void devBox.recheckTarget()}>Check again</Button>
+      </section>}
+      {running && crewTarget === 'lease_fenced' && <p role="status" className="mt-2 text-sm" data-testid="lease-fenced">{CREW_TARGET_SENTENCE.lease_fenced}{' '}
+        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void devBox.recheckTarget()}>Check again</Button></p>}
+      <Lifecycle box={box} timeline={timeline} resources={resources} phase={phase} crewTarget={crewTarget} />
       <p className="mt-2 text-sm">{costSummary(cost)}</p>
       {box && showSsh && <ConnectSsh box={box} />}
     </>}

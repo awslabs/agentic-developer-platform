@@ -18,6 +18,9 @@
  *
  * It never calls `/ssh-access`: that route mints short-lived credentials for the
  * CLI's ProxyCommand only, and nothing in the browser should ever hold them.
+ *
+ * Host enrollment (`components/chat/CrewHostEnrollment`) is the owner's action; this hook
+ * only names the state (`crewTarget === 'crew_target_missing'`) so a page can offer it.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiClient } from '@/services/api';
@@ -46,6 +49,8 @@ export type DevBox = {
   crew_bootstrap?: 'image' | 'user-data' | string;
   /** Controller-verified Crew readiness when the desktop read carries it (#8056). */
   crew_ready?: boolean;
+  /** On-box bootstrap receipt (/run/adp/crew-bootstrap.json) when the desktop read carries it; shape may grow. */
+  crew_bootstrap_receipt?: { status?: string; profile_revision?: string; error?: string | null } | null;
   infrastructure_cost: DevBoxCost;
 };
 
@@ -73,7 +78,16 @@ export type DevBoxResource = {
 export type DevBoxAction = 'start' | 'stop' | 'replace' | 'release';
 export type WorkspaceRetention = 'retain' | 'delete';
 
-export type LifecycleStep = 'requested' | 'launching' | 'running' | 'installing_crew' | 'crew_ready';
+export type LifecycleStep = 'requested' | 'launching' | 'running' | 'installing_crew' | 'enroll_host' | 'crew_ready';
+
+/**
+ * What GET /crew/target last said about this box:
+ *   unknown              not asked yet
+ *   ready                200 and the lease names exactly this desktop + generation
+ *   crew_target_missing  404 — Crew is installed but this host has not been enrolled from the owner's browser
+ *   lease_fenced         409 — the host lease exists but is fenced or not yet verified by the controller
+ */
+export type CrewTargetState = 'unknown' | 'ready' | 'crew_target_missing' | 'lease_fenced';
 export type LifecycleEvent = { step: LifecycleStep; at: string; detail?: string };
 
 /** Machine-readable failure plus the provider's own naming, for pages that show more than the code. */
@@ -111,10 +125,28 @@ export function describeFailure(failure: DevBoxFailure | null): string | null {
   if (failure.code === 'crew_migration_blocked') {
     return 'Crew upgrade blocked: workspace compatibility is not verified; existing data is preserved.';
   }
+  if (failure.code === 'crew_target_missing') return CREW_TARGET_SENTENCE.crew_target_missing;
+  if (failure.code === 'lease_fenced') return CREW_TARGET_SENTENCE.lease_fenced;
+  if (failure.code === 'popup_blocked') return 'The browser blocked the new tab. Use the "Open in new tab" link.';
   if (failure.detail) return failure.detail;
   // Names stay verbatim: they are the identifiers an operator will search the controller logs for.
   const named = failure.errorClass && failure.errorClass !== failure.code ? `${failure.code} — ${failure.errorClass}` : failure.code;
   return failure.progress ? `${named} at step “${failure.progress}”` : named;
+}
+
+/** One sentence per named Crew-target state, shared by the page and the chat action. */
+export const CREW_TARGET_SENTENCE: Record<Exclude<CrewTargetState, 'unknown'>, string> = {
+  ready: 'Crew is ready on this host.',
+  crew_target_missing: 'Crew is installed; enroll this host from this browser to start it.',
+  lease_fenced: 'Host enrolled; the controller has not verified Crew on this host yet (lease fenced).',
+};
+
+/** Classify a thrown apiClient error from GET /crew/target; null when it is not one of the named states. */
+export function crewTargetError(error: unknown): Exclude<CrewTargetState, 'unknown' | 'ready'> | null {
+  const status = httpStatus(error);
+  if (status === 404) return 'crew_target_missing';
+  if (status === 409) return 'lease_fenced';
+  return null;
 }
 
 class DevBoxError extends Error {
@@ -153,14 +185,16 @@ export function useDevBox({ autoLoad = false }: { autoLoad?: boolean } = {}) {
   const [phase, setPhase] = useState<string | null>(null);
   const [failure, setFailure] = useState<DevBoxFailure | null>(null);
   const [timeline, setTimeline] = useState<LifecycleEvent[]>([]);
+  const [crewTarget, setCrewTarget] = useState<CrewTargetState>('unknown');
+  /** A resolved dashboard URL the browser refused to open in a new tab; rendered as a visible link. */
+  const [pendingDestination, setPendingDestination] = useState<string | null>(null);
   const [loading, setLoading] = useState(autoLoad);
   const request = useRef<AbortController | null>(null);
-  const reservedTab = useRef<Window | null>(null);
   const mounted = useRef(true);
 
   useEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; request.current?.abort(); reservedTab.current?.close(); };
+    return () => { mounted.current = false; request.current?.abort(); };
   }, []);
 
   const mark = useCallback((step: LifecycleStep, detail?: string) => {
@@ -202,6 +236,29 @@ export function useDevBox({ autoLoad = false }: { autoLoad?: boolean } = {}) {
   }, [mark]);
 
   /**
+   * Ask GET /crew/target once and record the named state. 200 must name exactly this box and
+   * generation; anything else is a mismatch, never "ready".
+   */
+  const checkTarget = useCallback(async (current: DevBox, signal?: AbortSignal): Promise<CrewTargetState> => {
+    let target: CrewTarget | null = null;
+    try {
+      target = await apiClient.get<CrewTarget>('/crew/target', signal);
+    } catch (error) {
+      const named = crewTargetError(error);
+      if (!named) throw error;
+      if (mounted.current) setCrewTarget(named);
+      return named;
+    }
+    if (target.health !== 'ready' || target.lease?.target_kind !== 'ec2-instance' ||
+        target.lease.target_ref !== current.desktop_id || target.lease.generation !== current.machine_generation) {
+      if (mounted.current) setCrewTarget('unknown');
+      throw new DevBoxError({ code: 'crew_target_mismatch' });
+    }
+    if (mounted.current) setCrewTarget('ready');
+    return 'ready';
+  }, []);
+
+  /**
    * Ensure the canonical Crew box exists and is running, then wait until the controller
    * has verified Crew readiness for exactly this host generation. Resolves with the last
    * verified desktop read. Throws DevBoxError with a stable code (and the provider's
@@ -237,30 +294,28 @@ export function useDevBox({ autoLoad = false }: { autoLoad?: boolean } = {}) {
         mark('running');
         mark('installing_crew', latest.crew_bootstrap === 'user-data' ? 'user-data bootstrap' : undefined);
         setPhase('Machine running; waiting for verified Crew readiness…');
-        let target: CrewTarget | null = null;
-        try {
-          target = await apiClient.get<CrewTarget>('/crew/target', signal);
-        } catch (error) {
-          const status = httpStatus(error);
-          if (status !== 404 && status !== 409) throw error;
+        const target = await checkTarget(latest, signal);
+        if (target === 'crew_target_missing') {
+          // Enrollment is an owner action in this browser; nothing to wait for until it happens.
+          mark('enroll_host');
+          throw new DevBoxError({ code: 'crew_target_missing' });
         }
-        if (target) {
-          if (target.health !== 'ready' || target.lease?.target_kind !== 'ec2-instance' ||
-              target.lease.target_ref !== latest.desktop_id || target.lease.generation !== latest.machine_generation)
-            throw new DevBoxError({ code: 'crew_target_mismatch' });
+        if (target === 'ready') {
           const verified = await apiClient.get<DevBox>(desktopPath(latest.desktop_id), signal);
           if (verified.desktop_id !== latest.desktop_id || verified.machine_generation !== latest.machine_generation ||
               verified.status !== 'running' || verified.observed_state !== 'running')
             throw new DevBoxError({ code: 'desktop_status_invalid' });
           adoptBox(verified);
+          mark('enroll_host');
           mark('crew_ready');
           return verified;
         }
+        setPhase(`Machine running; ${CREW_TARGET_SENTENCE.lease_fenced}`);
       } else setPhase(`Machine ${latest.status}; Crew readiness not verified.`);
       await sleep(POLL_INTERVAL_MS);
     }
     throw new DevBoxError({ code: 'crew_readiness_timeout' });
-  }, [adoptBox, listCurrent, mark, pollOperation]);
+  }, [adoptBox, checkTarget, listCurrent, mark, pollOperation]);
 
   /** Runs `work` as the single in-flight request; reports failures through `failure`. */
   const run = useCallback(async <T>(work: (signal: AbortSignal) => Promise<T>, onFailure?: () => void): Promise<T | null> => {
@@ -290,6 +345,11 @@ export function useDevBox({ autoLoad = false }: { autoLoad?: boolean } = {}) {
       if (current.length === 1 && current[0].profile === 'crew') {
         adoptBox(current[0]);
         setPolicy(null);
+        if (current[0].status === 'running' && current[0].observed_state === 'running') {
+          try { await checkTarget(current[0], controller.signal); } catch { /* mismatch is reported by the next provision() */ }
+        } else {
+          setCrewTarget('unknown');
+        }
         try {
           const found = await apiClient.get<{ contract_version: number; items: DevBoxResource[] }>(`${desktopPath(current[0].desktop_id)}/resources`, controller.signal);
           if (mounted.current) setResources(Array.isArray(found.items) ? found.items : []);
@@ -309,7 +369,7 @@ export function useDevBox({ autoLoad = false }: { autoLoad?: boolean } = {}) {
     } finally {
       if (mounted.current) setLoading(false);
     }
-  }, [adoptBox, listCurrent]);
+  }, [adoptBox, checkTarget, listCurrent]);
 
   useEffect(() => { if (autoLoad) void refresh(); }, [autoLoad, refresh]);
 
@@ -323,26 +383,34 @@ export function useDevBox({ autoLoad = false }: { autoLoad?: boolean } = {}) {
   }, [ensureReady, refresh, run]);
 
   /**
-   * Reserve a tab synchronously (pop-up blockers need the click), ensure readiness, then
-   * navigate the tab to the Crew handoff. The tab is closed on any failure or unmount.
+   * Ensure readiness, resolve the handoff destination, and only THEN open a tab on it.
+   * Never opens a blank tab that waits: a tab opened before the destination is known sits
+   * empty for as long as readiness takes (minutes, or forever when the host is not enrolled).
+   * If the browser blocks the late window.open, the URL is kept in `pendingDestination`
+   * for the caller to render as a visible "Open in new tab" link.
    */
   const openDashboard = useCallback(async (handoffUrl: string) => {
-    if (request.current) return null;
-    const tab = window.open('', '_blank');
-    if (!tab) { setFailure({ code: 'Allow pop-ups to open your Crew.' }); return null; }
-    tab.opener = null;
-    reservedTab.current = tab;
+    setPendingDestination(null);
     setCost(null);
     setTimeline([]);
-    const ready = await run(async signal => {
-      const verified = await ensureReady(signal);
-      tab.location.href = await resolveCrewDashboardDestination(handoffUrl);
-      reservedTab.current = null;
+    return run(async signal => {
+      await ensureReady(signal);
+      const destination = await resolveCrewDashboardDestination(handoffUrl);
       setPhase(null);
-      return verified;
-    }, () => { tab.close(); reservedTab.current = null; });
-    return ready;
+      const tab = window.open(destination, '_blank', 'noopener,noreferrer');
+      if (!tab) {
+        setPendingDestination(destination);
+        throw new DevBoxError({ code: 'popup_blocked' });
+      }
+      return destination;
+    });
   }, [ensureReady, run]);
+
+  /** Re-ask GET /crew/target for the current box (after host enrollment, or on demand). */
+  const recheckTarget = useCallback(async () => {
+    if (!box) return 'unknown' as CrewTargetState;
+    try { return await checkTarget(box); } catch { return 'unknown' as CrewTargetState; }
+  }, [box, checkTarget]);
 
   /** start | stop | replace | release with a fresh idempotency key; polls the receipt, then refreshes. */
   const act = useCallback(async (action: DevBoxAction, retention?: WorkspaceRetention) => {
@@ -369,11 +437,12 @@ export function useDevBox({ autoLoad = false }: { autoLoad?: boolean } = {}) {
     });
   }, [box, pollOperation, refresh, run]);
 
-  const cancel = useCallback(() => { request.current?.abort(); request.current = null; reservedTab.current?.close(); reservedTab.current = null; setPhase(null); }, []);
+  const cancel = useCallback(() => { request.current?.abort(); request.current = null; setPhase(null); }, []);
 
   return {
-    box, cost, policy, resources, phase, failure, timeline, loading,
+    box, cost, policy, resources, phase, failure, timeline, loading, crewTarget, pendingDestination,
     busy: phase !== null,
-    refresh, provision, openDashboard, act, cancel,
+    enrollmentRequired: box?.status === 'running' && box.observed_state === 'running' && crewTarget === 'crew_target_missing',
+    refresh, provision, openDashboard, recheckTarget, act, cancel,
   };
 }

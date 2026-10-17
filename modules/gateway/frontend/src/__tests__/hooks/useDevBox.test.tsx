@@ -58,7 +58,7 @@ it('provision records the lifecycle in order with ISO timestamps and resolves wi
   await act(async () => { verified = await result.current.provision(); });
   expect(verified).toEqual(box);
   const steps = result.current.timeline.map(event => event.step);
-  expect(steps).toEqual(['requested', 'launching', 'running', 'installing_crew', 'crew_ready']);
+  expect(steps).toEqual(['requested', 'launching', 'running', 'installing_crew', 'enroll_host', 'crew_ready']);
   for (const event of result.current.timeline) expect(new Date(event.at).toISOString()).toBe(event.at);
   expect(result.current.timeline[0].detail).toBe('requested');
   expect(result.current.timeline[1].detail).toBe('running');
@@ -121,23 +121,72 @@ it('sends a fresh idempotency key per action and polls the receipt', async () =>
   expect(vi.mocked(apiClient.get).mock.calls.filter(([endpoint]) => endpoint === '/cloud-desktops/owned/operations/op')).toHaveLength(2);
 });
 
-it('openDashboard reserves a tab, navigates it when ready, and closes it on failure', async () => {
-  const tab = { opener: window, location: { href: '' }, close: vi.fn() };
-  vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window);
+it('openDashboard resolves the destination first, opens it, and falls back to a visible link when blocked', async () => {
+  const open = vi.spyOn(window, 'open').mockReturnValue({} as Window);
   const { result } = renderHook(() => useDevBox());
-  await act(async () => { await result.current.openDashboard('https://crew.example.test/crew/handoff'); });
-  expect(tab.opener).toBeNull();
-  expect(tab.location.href).toBe('https://crew.example.test/?token=test');
-  expect(tab.close).not.toHaveBeenCalled();
+  let opened: unknown;
+  await act(async () => { opened = await result.current.openDashboard('https://crew.example.test/crew/handoff'); });
+  expect(opened).toBe('https://crew.example.test/?token=test');
+  expect(open).toHaveBeenCalledExactlyOnceWith('https://crew.example.test/?token=test', '_blank', 'noopener,noreferrer');
+  expect(result.current.pendingDestination).toBeNull();
+  expect(result.current.crewTarget).toBe('ready');
 
-  const failing = { opener: window, location: { href: '' }, close: vi.fn() };
-  vi.spyOn(window, 'open').mockReturnValue(failing as unknown as Window);
+  open.mockReturnValue(null);
+  await act(async () => { await result.current.openDashboard('https://crew.example.test/crew/handoff'); });
+  expect(result.current.pendingDestination).toBe('https://crew.example.test/?token=test');
+  expect(result.current.failure).toEqual({ code: 'popup_blocked' });
+
+  open.mockClear();
   vi.mocked(apiClient.get).mockImplementation(async endpoint => {
     if (endpoint === '/cloud-desktops') return { contract_version: 1, items: [{ ...box, profile: 'other' }] };
     throw new Error(`Unexpected endpoint: ${endpoint}`);
   });
   await act(async () => { await result.current.openDashboard('https://crew.example.test/crew/handoff'); });
   expect(result.current.failure).toEqual({ code: 'desktop_profile_conflict' });
-  expect(failing.close).toHaveBeenCalledOnce();
-  expect(failing.location.href).toBe('');
+  expect(result.current.pendingDestination).toBeNull();
+  expect(open).not.toHaveBeenCalled();
+});
+
+it('names a missing Crew target (host not enrolled) after one check instead of polling, and marks the enrollment step', async () => {
+  items = [box];
+  vi.mocked(apiClient.get).mockImplementation(async endpoint => {
+    if (endpoint === '/cloud-desktops') return { contract_version: 1, items };
+    if (endpoint === '/cloud-desktops/owned') return box;
+    if (endpoint === '/cloud-desktops/owned/resources') return { contract_version: 1, items: [] };
+    if (endpoint === '/crew/target') throw { status: 404, detail: { error: 'crew_target_missing' } };
+    throw new Error(`Unexpected endpoint: ${endpoint}`);
+  });
+  const { result } = renderHook(() => useDevBox({ autoLoad: true }));
+  await waitFor(() => expect(result.current.crewTarget).toBe('crew_target_missing'));
+  expect(result.current.enrollmentRequired).toBe(true);
+  vi.mocked(apiClient.request).mockResolvedValueOnce({ desktop_id: 'owned', operation_id: null, status: 'succeeded', progress: 'last_observed_running' });
+  await act(async () => { await result.current.provision(); });
+  expect(result.current.failure).toEqual({ code: 'crew_target_missing' });
+  expect(describeFailure(result.current.failure)).toBe('Crew is installed; enroll this host from this browser to start it.');
+  expect(result.current.timeline.map(event => event.step)).toEqual(['requested', 'running', 'installing_crew', 'enroll_host']);
+  expect(vi.mocked(apiClient.get).mock.calls.filter(([endpoint]) => endpoint === '/crew/target')).toHaveLength(2);
+
+  vi.mocked(apiClient.get).mockImplementation(async endpoint => {
+    if (endpoint === '/crew/target') return ready;
+    throw new Error(`Unexpected endpoint: ${endpoint}`);
+  });
+  let state: unknown;
+  await act(async () => { state = await result.current.recheckTarget(); });
+  expect(state).toBe('ready');
+  expect(result.current.crewTarget).toBe('ready');
+  expect(result.current.enrollmentRequired).toBe(false);
+});
+
+it('names a fenced lease as a state and keeps it out of the enrollment step', async () => {
+  items = [box];
+  vi.mocked(apiClient.get).mockImplementation(async endpoint => {
+    if (endpoint === '/cloud-desktops') return { contract_version: 1, items };
+    if (endpoint === '/cloud-desktops/owned/resources') return { contract_version: 1, items: [] };
+    if (endpoint === '/crew/target') throw { status: 409, detail: { error: 'lease_fenced' } };
+    throw new Error(`Unexpected endpoint: ${endpoint}`);
+  });
+  const { result } = renderHook(() => useDevBox({ autoLoad: true }));
+  await waitFor(() => expect(result.current.crewTarget).toBe('lease_fenced'));
+  expect(result.current.enrollmentRequired).toBe(false);
+  expect(result.current.failure).toBeNull();
 });

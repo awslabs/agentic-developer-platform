@@ -7,7 +7,13 @@ type DesktopList = {
   items: Array<{ desktop_id: string; profile: string; status: string }>;
 };
 
-export default function CrewHostEnrollment() {
+/**
+ * Owner-initiated host enrollment for the current Crew box. Used by Settings → Runtime and,
+ * since #8094, by Settings → Dev Box as the "Enroll this host" lifecycle step. `onSubmitted`
+ * fires after the sealed enrollment is accepted so a caller can re-check GET /crew/target;
+ * submission alone never means the dashboard is ready.
+ */
+export default function CrewHostEnrollment({ onSubmitted }: { onSubmitted?: () => void } = {}) {
   const [phase, setPhase] = useState<'idle' | 'submitting' | 'pending' | 'unavailable'>('idle');
   const request = useRef<AbortController | null>(null);
 
@@ -24,7 +30,7 @@ export default function CrewHostEnrollment() {
       const current = desktops.items.filter(box => box?.profile === 'crew' && box.status !== 'released');
       if (current.length !== 1) throw new Error('No unique Crew box');
       if (!controller.signal.aborted) await enrollCrewHost(current[0].desktop_id, controller.signal);
-      if (!controller.signal.aborted) setPhase('pending');
+      if (!controller.signal.aborted) { setPhase('pending'); onSubmitted?.(); }
     } catch {
       if (!controller.signal.aborted) setPhase('unavailable');
     } finally {
