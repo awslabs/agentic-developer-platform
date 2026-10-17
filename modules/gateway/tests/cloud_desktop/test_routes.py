@@ -1192,6 +1192,16 @@ async def test_idle_stop_then_explicit_retain_release_keeps_owned_workspace_and_
     identifier = setup["desktop_id"]
     ec2.volume["Files"] = {"memory.db": "acknowledged owner work"}
     now = datetime.now(UTC)
+
+    # This assertion checks that release preserves already-metered cost. Keep
+    # metering at one instant; wall time between scans legitimately adds storage
+    # cost, which made exact equality depend on how busy the CI runner was.
+    class MeteringClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now
+
+    monkeypatch.setattr("controller.usage.datetime", MeteringClock)
     async with database() as db:
         box = await db.get(DevBox, identifier)
         box.created_at = now - timedelta(minutes=30)
