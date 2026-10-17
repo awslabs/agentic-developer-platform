@@ -225,7 +225,7 @@ def _iam(manifest: dict, outputs: dict, iam) -> None:
     key_policy = iam.get_role_policy(RoleName=controller, PolicyName="selected-ebs-key-only")["PolicyDocument"]
     key_statements = key_policy.get("Statement", [])
     expected_key_actions = [
-        {"kms:DescribeKey", "kms:Decrypt", "kms:GenerateDataKeyWithoutPlaintext"},
+        {"kms:DescribeKey", "kms:Decrypt", "kms:GenerateDataKeyWithoutPlaintext", "kms:ReEncryptFrom", "kms:ReEncryptTo"},
         {"kms:CreateGrant"},
     ]
     require(

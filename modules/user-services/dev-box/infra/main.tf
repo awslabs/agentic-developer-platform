@@ -264,7 +264,10 @@ resource "aws_iam_role_policy" "controller_kms" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
-      { Effect = "Allow", Action = ["kms:DescribeKey", "kms:Decrypt", "kms:GenerateDataKeyWithoutPlaintext"], Resource = var.kms_key_arn, Condition = { StringEquals = { "kms:ViaService" = "ec2.${var.region}.amazonaws.com", "kms:CallerAccount" = var.account_id } } },
+      # EC2 pre-validates the launching principal's EBS key permissions before any KMS
+      # call; without ReEncrypt* an instance launched from the CMK-encrypted AMI is
+      # terminated with Client.InvalidKMSKey.InvalidState (third live launch on dev).
+      { Effect = "Allow", Action = ["kms:DescribeKey", "kms:Decrypt", "kms:GenerateDataKeyWithoutPlaintext", "kms:ReEncryptFrom", "kms:ReEncryptTo"], Resource = var.kms_key_arn, Condition = { StringEquals = { "kms:ViaService" = "ec2.${var.region}.amazonaws.com", "kms:CallerAccount" = var.account_id } } },
       { Effect = "Allow", Action = ["kms:CreateGrant"], Resource = var.kms_key_arn, Condition = { Bool = { "kms:GrantIsForAWSResource" = "true" }, StringEquals = { "kms:ViaService" = "ec2.${var.region}.amazonaws.com", "kms:CallerAccount" = var.account_id } } }
     ]
   })

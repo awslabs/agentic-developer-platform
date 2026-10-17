@@ -173,7 +173,7 @@ class IamFixture:
                 "Statement": [
                     {
                         "Effect": "Allow",
-                        "Action": ["kms:DescribeKey", "kms:Decrypt", "kms:GenerateDataKeyWithoutPlaintext"],
+                        "Action": ["kms:DescribeKey", "kms:Decrypt", "kms:GenerateDataKeyWithoutPlaintext", "kms:ReEncryptFrom", "kms:ReEncryptTo"],
                         "Resource": manifest["kms_key_arn"],
                         "Condition": service,
                     },
