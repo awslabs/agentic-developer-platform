@@ -89,6 +89,21 @@ export const REMOVAL_UNCONFIRMED_CODE = 'chat_sandbox_removal_unconfirmed';
 const REMOVAL_UNCONFIRMED_MESSAGE = 'chat sandbox removal not confirmed';
 const ERROR_DETAIL_LIMIT = 1024;
 
+/**
+ * A sandbox pod was created but removed again before any admission request: it never reached
+ * Running (image pull or scheduling past the start deadline, an ended container) or came back
+ * with a changed spec. The pod identity travels with the error so the supervisor can name it
+ * in the log and hand its uid to the gateway's pre-admission cleanup (#8061).
+ */
+export class SandboxStartError extends Error {
+  readonly pod: SandboxPodIdentity;
+  constructor(cause: unknown, pod: SandboxPodIdentity) {
+    super(cause instanceof Error ? cause.message : 'Chat sandbox did not start');
+    this.name = 'SandboxStartError';
+    this.pod = pod;
+  }
+}
+
 export class SupervisorResponseError extends Error {
   /** The first kilobyte of the gateway's error body, if it could be read. */
   readonly detail: string;
@@ -567,7 +582,32 @@ export async function withAdmittedSandboxPod<Result>(
   const podAssignment = assignment.sessionMode === 'persistent' ?
     { ...assignment, executor, ownerKey: userScope ? minted!.owner_key : assignment.ownerKey,
       runBindingId: assignment.runBindingId ?? minted!.run_id, crewScope: userScope ? 'user' as const : undefined } : assignment;
+  // Observe the pod withSandboxPod creates and removes, so a start failure is attributable: the
+  // launcher deletes a pod that never starts before the error surfaces, and without its identity
+  // the operator had only "did not start" and the gateway only a pod it could no longer see (#8061).
+  let created: SandboxPodIdentity | undefined;
+  let started = false;
+  let removedUnstarted = false;
+  const observed: SandboxPodApi = {
+    resolveGateway: () => api.resolveGateway(),
+    create: async template => {
+      const pod = await api.create(template);
+      const name = pod.metadata?.name;
+      const uid = pod.metadata?.uid;
+      if (typeof name === 'string' && typeof uid === 'string') created = { name, uid };
+      return pod;
+    },
+    inspect: (name, uid) => api.inspect(name, uid),
+    remove: async (name, uid, options) => {
+      if (!started && created?.name === name && created.uid === uid) {
+        removedUnstarted = true;
+        supervisorLog(assignment.runId, 'sandbox_start', 'failed', { pod_name: name, pod_uid: uid });
+      }
+      await (options === undefined ? api.remove(name, uid) : api.remove(name, uid, options));
+    },
+  };
   const admitPod = async (pod: SandboxPodIdentity) => {
+    started = true;
     if (userScope && !minted?.activated) {
       await provisionCrewLease({ ...assignment, executor }, pod, minted!, identity, send, load);
       await activateCrewRun({ ...assignment, executor }, pod, minted!, identity, send, load);
@@ -581,5 +621,10 @@ export async function withAdmittedSandboxPod<Result>(
     return result;
   };
   if (reservedPod) return admitPod(reservedPod);
-  return withSandboxPod(podAssignment, api, admitPod, () => completed ? !userScope : cleanupOnFailure, timing);
+  try {
+    return await withSandboxPod(podAssignment, observed, admitPod, () => completed ? !userScope : cleanupOnFailure, timing);
+  } catch (error) {
+    if (created && removedUnstarted && !started) throw new SandboxStartError(error, created);
+    throw error;
+  }
 }

@@ -150,9 +150,11 @@ def contract_errors(function):
             raise HTTPException(503, detail={"error": str(error)}, headers={"Cache-Control": "no-store"}) from None
         # Before the generic history conflict (its subclass): the supervisor waits for the pod's
         # removal on this code and treats every other 409 as a plain retry (#8047).
-        except ChatSandboxRemovalUnconfirmedError:
+        except ChatSandboxRemovalUnconfirmedError as error:
+            _log_conflict(function, error)
             raise HTTPException(409, detail={"error": "chat_sandbox_removal_unconfirmed"}, headers={"Cache-Control": "no-store"}) from None
-        except ChatHistoryConflictError:
+        except ChatHistoryConflictError as error:
+            _log_conflict(function, error)
             raise HTTPException(409, detail={"error": "chat_history_conflict"}, headers={"Cache-Control": "no-store"}) from None
         except ChatMemoryConflictError:
             raise HTTPException(409, detail={"error": "chat_memory_conflict"}, headers={"Cache-Control": "no-store"}) from None
@@ -208,6 +210,20 @@ def contract_errors(function):
     return wrapped
 
 
+def _log_conflict(function, error: BaseException) -> None:
+    """Name the reason behind an anonymous 409 in the gateway log (#8061).
+
+    The supervisor retries ``chat_history_conflict`` for its whole reconciliation window, so a
+    conflict the gateway raises on every attempt (for example "chat reserved pod exit not
+    confirmed") used to be invisible without the API Gateway execution log. Like refusals
+    (#8035), only the exception class and its bounded message are logged.
+    """
+    logger.warning(
+        "Chat data route conflict",
+        extra={"route": getattr(function, "__name__", "?"), "error_class": type(error).__name__, "error_detail": str(error)[:300]},
+    )
+
+
 def _log_unavailable(function, error: BaseException) -> None:
     """Name the cause of an anonymous 503 in the gateway log (#7983).
 
@@ -228,6 +244,17 @@ class ResumeRequest(BaseModel):
 
     run_id: Identifier
     envelope_digest: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class SupervisorResumeRequest(ResumeRequest):
+    """Resume may name the reserved pod the supervisor created but never admitted (#8061).
+
+    Only the resume route accepts these; they stay off ``ResumeRequest`` so the body-bound
+    producer proof of every other supervisor route is unchanged.
+    """
+
+    pod_name: str | None = Field(default=None, min_length=1, max_length=253)
+    pod_uid: Identifier | None = None
 
 
 class AdmissionRequest(ResumeRequest):
@@ -2240,11 +2267,11 @@ async def finalize_chat(body: AdmissionRequest, request: Request, services=Depen
 
 @router.post("/internal/v1/agent/chat/data/resume", dependencies=[Depends(enabled)])
 @contract_errors
-async def resume_chat(body: ResumeRequest, request: Request, services=Depends(runtime), db: AsyncSession = Depends(get_db)):
+async def resume_chat(body: SupervisorResumeRequest, request: Request, services=Depends(runtime), db: AsyncSession = Depends(get_db)):
     bindings = [binding for binding in root_bindings() if binding.source == "chat" and binding.chat_supervisor_role is not None]
     role = await verify_producer(
         request.headers.get(PROOF_HEADER, ""),
-        envelope_digest(body.model_dump()),
+        envelope_digest(body.model_dump(exclude_none=True)),
         allowed_roles={binding.chat_supervisor_role for binding in bindings},
     )
     authority, capabilities = services

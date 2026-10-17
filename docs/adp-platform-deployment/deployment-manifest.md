@@ -109,6 +109,7 @@ Deploy: `modules/agent-factory/scripts/deploy-gateway.sh`
 | KEDA | Helm | `kubectl get pods -n keda` | KEDA operator Running |
 | SQS consumer | ScaledJob | `kubectl get scaledjobs -n adp-gateway-agents` | ScaledJob listed |
 | Consumer image | ECR | `aws ecr describe-images --repository-name adp-agent-gateway --query 'imageDetails[0].imageTags'` | Image tagged |
+| Chat start-failure recovery (#8061) | EKS + SQS | Force one sandbox start failure on dev (e.g. a temporarily low `ADP_CHAT_SANDBOX_START_DEADLINE_MS` on the chat-agent ScaledJob), send a turn, then `kubectl logs -n adp-gateway-agents -l app.kubernetes.io/name=chat-agent-worker --since=30m \| grep '"step":"sandbox_start"'` and `aws sqs get-queue-attributes --queue-url $(aws sqs get-queue-url --queue-name adp-dev-agent-gateway-dlq.fifo --query QueueUrl --output text) --attribute-names ApproximateNumberOfMessages` | Log names the pod (`"status":"failed","pod_uid":…`) and ends with `"status":"reconciled"`, or the redelivered turn completes (`"step":"dispatch","status":"completed"`) with no `reconciliation deadline exceeded`; the turn ends as a retryable interruption instead of hanging; DLQ `ApproximateNumberOfMessages` unchanged |
 
 ### Agent Factory — Delegated chat (ScaledJob + pre-pull DaemonSet)
 

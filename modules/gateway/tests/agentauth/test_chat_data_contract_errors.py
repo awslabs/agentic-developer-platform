@@ -60,3 +60,39 @@ async def test_refusals_stay_404_but_name_the_check_in_the_log(caplog):
     assert records[0].error_class == "ChatAuthorizationRefusedError"
     assert records[0].error_detail == "chat crew run refused"
     assert not [r for r in caplog.records if r.getMessage() == "Chat data route unavailable"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("error", "expected_body", "expected_class"),
+    [
+        ("history", "chat_history_conflict", "ChatHistoryConflictError"),
+        ("removal", "chat_sandbox_removal_unconfirmed", "ChatSandboxRemovalUnconfirmedError"),
+    ],
+)
+async def test_conflicts_stay_409_but_name_the_reason_in_the_log(caplog, error, expected_body, expected_class):
+    """#8061: the supervisor retries every 409 for its whole window; the gateway log says why it keeps conflicting."""
+    from src.agentauth.chat_history_write import ChatHistoryConflictError
+    from src.agentauth.chat_teardown import ChatSandboxRemovalUnconfirmedError
+
+    raised_error = (
+        ChatHistoryConflictError("chat reserved pod exit not confirmed")
+        if error == "history"
+        else ChatSandboxRemovalUnconfirmedError("chat sandbox removal not confirmed")
+    )
+
+    @contract_errors
+    async def resume_chat():
+        raise raised_error
+
+    with caplog.at_level(logging.WARNING, logger="src.agentauth.chat_data_routes"):
+        with pytest.raises(HTTPException) as raised:
+            await resume_chat()
+    assert raised.value.status_code == 409
+    assert raised.value.detail == {"error": expected_body}
+    records = [r for r in caplog.records if r.getMessage() == "Chat data route conflict"]
+    assert len(records) == 1
+    assert records[0].route == "resume_chat"
+    assert records[0].error_class == expected_class
+    assert records[0].error_detail == str(raised_error)
+    assert not [r for r in caplog.records if r.getMessage() in {"Chat data route refused", "Chat data route unavailable"}]

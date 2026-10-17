@@ -83,7 +83,12 @@ def resume_supervisor_turn(authority, capabilities, body, role, bindings, *, now
         if "workload_binding" in execution or creation is not None:
             if removed and (execution.get("pod_name") != {"S": body.pod_name} or execution.get("workload_binding") != {"S": body.pod_uid}):
                 raise ChatAuthorizationRefusedError("chat cleanup pod refused")
-            cleanup = recover_bound_cleanup(authority, delivery, pointer, execution, removed=removed, now=now, creation=creation)
+            # A supervisor that watched its reserved pod fail to start names it on resume (#8061);
+            # the name must be the reserved one, the uid is only used when no exit is observable.
+            named_name, named_uid = (None, None) if removed else (getattr(body, "pod_name", None), getattr(body, "pod_uid", None))
+            if named_name is not None and execution.get("pod_name") != {"S": named_name}:
+                raise ChatAuthorizationRefusedError("chat cleanup pod refused")
+            cleanup = recover_bound_cleanup(authority, delivery, pointer, execution, removed=removed, now=now, creation=creation, pod_uid=named_uid)
             if cleanup["removed"]:
                 if creation is not None and "crew_run_id" in creation:
                     crew_store = current_crew_store()

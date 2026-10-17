@@ -199,7 +199,10 @@ test('fails the turn, deletes the pod and leaves delivery pending when the sandb
   const timing = { now: () => elapsed, sleep: jest.fn(async (ms: number) => { elapsed += ms; }) };
   const queue = { receive: async () => [{ Body: body, ReceiptHandle: 'receipt' }], acknowledge: jest.fn() };
   await expect(runOneSupervisorDispatch(settings, queue, api, send, load, timing)).rejects.toThrow('Chat sandbox did not start');
-  expect(send.mock.calls.map(call => String(call[0]).split('/').pop())).toEqual(['resume', 'reserve']);
+  // After deleting the pod the supervisor resumes once more naming it (#8061); this gateway has no
+  // cleanup to offer, so the original failure stands and the delivery stays pending.
+  expect(send.mock.calls.map(call => String(call[0]).split('/').pop())).toEqual(['resume', 'reserve', 'resume']);
+  expect(JSON.parse(String((send.mock.calls[2][1] as RequestInit).body))).toMatchObject({ run_id: 'run-a', pod_name: pod.name, pod_uid: pod.uid });
   expect(elapsed).toBe(60_000);
   expect(api.remove).toHaveBeenCalledWith(pod.name, pod.uid);
   expect(queue.acknowledge).not.toHaveBeenCalled();

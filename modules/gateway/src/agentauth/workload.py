@@ -559,7 +559,12 @@ class KubernetesWorkloadVerifier:
         return {"api_server": str(self._client.base_url), "namespace": self._namespace, "service_account": self._service_account}
 
     def is_absent(self, *, name: str) -> bool:
-        """Confirm deletion only after the caller durably recorded UID-bound exit."""
+        """Confirm deletion only after the caller durably recorded UID-bound exit.
+
+        The one exception is a reserved sandbox that was never admitted (no LAUNCH, no POD
+        binding): nothing was ever issued to it, so its absence is the only exit evidence a pod
+        that never ran can give (#8061, ``chat_pre_admission_cleanup``).
+        """
         if not _NAME.fullmatch(name):
             return False
         try:

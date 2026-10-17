@@ -4,7 +4,7 @@ import { canonicalJson } from '../invocability-probe/canonical-json';
 import { type SandboxPodApi, type SandboxPodIdentity } from './sandbox-launcher';
 import { sandboxCreationName } from './sandbox-pod';
 import {
-  COMPLETE_PATH, RESUME_PATH, RESERVE_PATH, SESSION_COMMIT_PATH, SupervisorResponseError, isRemovalUnconfirmed, reconcileAdmittedSandbox,
+  COMPLETE_PATH, RESUME_PATH, RESERVE_PATH, SESSION_COMMIT_PATH, SandboxStartError, SupervisorResponseError, isRemovalUnconfirmed, reconcileAdmittedSandbox,
   supervisorLog, supervisorRequest, waitForSandboxRemoval,
   admitSandboxPod, sandboxPodExited, validateSandboxTerminal, waitForCrewReadiness, withAdmittedSandboxPod,
   type Admission, type Assignment, type RegisteredAssignment, type SandboxTerminalReceipt, type SupervisorIdentity, type SupervisorTiming,
@@ -16,21 +16,51 @@ type Restored = ({ pod: SandboxPodIdentity; attempt: number; sessionRunId?: stri
   { state: 'queued_completed' } | { state: 'creation_reserved'; attempt: number; pod?: SandboxPodIdentity; crewRunId?: string } |
   { state: 'session_recovery'; assignment: RegisteredAssignment };
 
+/** Distinct retry reasons logged per reconciliation loop; later distinct reasons are counted, not printed. */
+export const RETRY_LOG_LIMIT = 8;
+
+function retryReason(error: unknown): { key: string; fields: Record<string, string | number> } {
+  if (error instanceof SupervisorResponseError) {
+    const detail = error.detail.slice(0, 200);
+    return { key: `${error.status} ${detail}`, fields: { http_status: error.status, gateway_error: detail } };
+  }
+  const name = error instanceof Error ? error.name : 'Error';
+  return { key: name, fields: { error: name } };
+}
+
+/**
+ * Retries a gateway request for up to a minute. Each distinct HTTP status + body (first 200
+ * bytes; never a token or payload) is logged once as `[supervisor] step=<path> status=retrying`,
+ * bounded by RETRY_LOG_LIMIT, so a 409 the gateway answers on every attempt is visible in the
+ * supervisor log rather than only in the API Gateway execution log (#8061, #7990). The deadline
+ * error names the last response for the same reason.
+ */
 async function retrySupervisorRequest(
   request: () => Promise<unknown>,
   waiting: boolean,
   timing: SupervisorTiming,
+  context: { runId: string; step: string },
 ): Promise<unknown> {
   const now = timing.now ?? (() => performance.now());
   const sleep = timing.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
   const deadline = now() + 60_000;
+  const logged = new Set<string>();
+  let last: string | undefined;
   for (;;) {
-    if (now() >= deadline) throw new Error('Chat supervisor reconciliation deadline exceeded');
+    if (now() >= deadline) {
+      throw new Error(`Chat supervisor reconciliation deadline exceeded${last ? `; last gateway response: ${last}` : ''}`);
+    }
     try { return await request(); }
     catch (error) {
       if (!(error instanceof TypeError || (error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name)) ||
           (error instanceof SupervisorResponseError && ([429, 502, 503, 504].includes(error.status) || (waiting && error.status === 409))))) {
         throw error;
+      }
+      const reason = retryReason(error);
+      last = error instanceof SupervisorResponseError ? `HTTP ${error.status} ${error.detail.slice(0, 200)}` : reason.key;
+      if (!logged.has(reason.key) && logged.size < RETRY_LOG_LIMIT) {
+        logged.add(reason.key);
+        supervisorLog(context.runId, context.step, 'retrying', reason.fields);
       }
     }
     await sleep(Math.max(0, Math.min(1000, deadline - now())));
@@ -97,18 +127,24 @@ async function requestTurnCompletion(
   }
 }
 
+/**
+ * Resumes the turn from the gateway's durable state. `pod` is given only by a supervisor that
+ * watched its own reserved pod fail to start: the gateway then knows the uid of a pod it may no
+ * longer be able to observe and can record the pre-admission cleanup against it (#8061).
+ */
 export async function restoreSupervisorTurn(
   assignment: RegisteredAssignment,
   identity: SupervisorIdentity,
   send: typeof fetch,
   load: typeof fromTokenFile,
   timing: SupervisorTiming,
+  pod: SandboxPodIdentity | null = null,
 ): Promise<Restored | undefined> {
   const value = await retrySupervisorRequest(async () => {
-    const value = await supervisorRequest(assignment, null, identity, RESUME_PATH, send, load) as Record<string, unknown> | null;
+    const value = await supervisorRequest(assignment, pod, identity, RESUME_PATH, send, load) as Record<string, unknown> | null;
     if (value?.state === 'session_pending') throw new SupervisorResponseError(409);
     return value;
-  }, true, timing);
+  }, true, timing, { runId: assignment.runId, step: 'resume' });
   const receipt = value as Record<string, unknown> | null;
   if (!receipt || receipt.run_id !== assignment.runId || receipt.session_id !== assignment.sessionId ||
       receipt.task_id !== assignment.taskId || receipt.session_generation !== assignment.sessionGeneration) {
@@ -235,11 +271,75 @@ export async function reconcileSupervisorDelivery(
   }
   if (resume?.state === 'queued_completed') return;
   if (resume?.state === 'pre_admission_cleanup') {
-    try { await api.remove(resume.pod.name, resume.pod.uid); } catch {}
-    await waitForSandboxRemoval(assignment, resume.pod, identity, send, load, timing, api);
-    await waitForCleanedTurnCompletion(assignment, resume.pod, resume.attempt, identity, send, load, timing, api);
+    await completePreAdmissionCleanup(assignment, resume, api, identity, send, load, timing);
     return;
   }
+  try {
+    await launchSupervisedTurn(assignment, resume, api, identity, send, load, timing);
+  } catch (error) {
+    if (!(error instanceof SandboxStartError)) throw error;
+    await reconcileUnstartedSandbox(assignment, error, api, identity, send, load, timing);
+  }
+}
+
+async function completePreAdmissionCleanup(
+  assignment: RegisteredAssignment,
+  resume: Extract<Restored, { state: 'pre_admission_cleanup' }>,
+  api: SandboxPodApi,
+  identity: SupervisorIdentity,
+  send: typeof fetch,
+  load: typeof fromTokenFile,
+  timing: SupervisorTiming,
+): Promise<void> {
+  try { await api.remove(resume.pod.name, resume.pod.uid); } catch {}
+  await waitForSandboxRemoval(assignment, resume.pod, identity, send, load, timing, api);
+  await waitForCleanedTurnCompletion(assignment, resume.pod, resume.attempt, identity, send, load, timing, api);
+}
+
+/**
+ * A reserved pod that never started was already deleted by the launcher. Instead of exiting and
+ * leaving the delivery to come back after the visibility timeout, resume once more naming the
+ * pod: the gateway can then record the pre-admission cleanup from the pod's absence (it was never
+ * admitted, so there is no capability to revoke) and the turn ends as a retryable interruption
+ * within this dispatch (#8061). Anything other than that cleanup state, or a reconciliation that
+ * does not commit within the window, re-raises the original start failure so the redelivery
+ * path (which records a stable sentinel uid) takes over.
+ */
+async function reconcileUnstartedSandbox(
+  assignment: RegisteredAssignment,
+  failure: SandboxStartError,
+  api: SandboxPodApi,
+  identity: SupervisorIdentity,
+  send: typeof fetch,
+  load: typeof fromTokenFile,
+  timing: SupervisorTiming,
+): Promise<void> {
+  const pod = { pod_name: failure.pod.name, pod_uid: failure.pod.uid };
+  supervisorLog(assignment.runId, 'sandbox_start', 'reconciling', { ...pod, error: failure.message });
+  let resume: Restored | undefined;
+  try {
+    resume = await restoreSupervisorTurn(assignment, identity, send, load, timing, failure.pod);
+  } catch (error) {
+    supervisorLog(assignment.runId, 'sandbox_start', 'unreconciled', { ...pod, error: error instanceof Error ? error.message : 'unknown' });
+    throw failure;
+  }
+  if (resume?.state !== 'pre_admission_cleanup') {
+    supervisorLog(assignment.runId, 'sandbox_start', 'unreconciled', { ...pod, state: resume?.state ?? 'unstarted' });
+    throw failure;
+  }
+  await completePreAdmissionCleanup(assignment, resume, api, identity, send, load, timing);
+  supervisorLog(assignment.runId, 'sandbox_start', 'reconciled', { ...pod, sandbox_uid: resume.pod.uid });
+}
+
+async function launchSupervisedTurn(
+  assignment: RegisteredAssignment,
+  resume: Exclude<Restored, { state: 'queued_completed' | 'pre_admission_cleanup' | 'session_recovery' }> | undefined,
+  api: SandboxPodApi,
+  identity: SupervisorIdentity,
+  send: typeof fetch,
+  load: typeof fromTokenFile,
+  timing: SupervisorTiming,
+): Promise<void> {
   let launchAssignment = resume?.state === 'admitted' && resume.sessionRunId ?
     { ...assignment, sessionMode: 'persistent' as const, sessionRunId: resume.sessionRunId,
       ...(resume.verifiedCrewOwner ? { executor: 'kirocrew' as const, verifiedCrewOwner: resume.verifiedCrewOwner } : {}) } : assignment;

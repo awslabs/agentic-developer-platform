@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { fromTokenFile } from '@aws-sdk/credential-provider-web-identity';
 import { canonicalJson } from '../invocability-probe/canonical-json';
 import { runOneSupervisorDispatch } from './chat-supervisor';
+import { RETRY_LOG_LIMIT } from './sandbox-supervisor-completion';
 import { buildSandboxPod, sandboxCreationName } from './sandbox-pod';
 import { gatewayBinding, runningSandboxPod } from './sandbox-gateway.fixture';
 import type { SandboxPodApi } from './sandbox-launcher';
@@ -477,5 +478,110 @@ describe('completion retries (#8047)', () => {
     expect(state.timing.now()).toBeGreaterThanOrEqual(120_000);
     expect(state.timing.now()).toBeLessThan(130_000);
     expect(queue.acknowledge).not.toHaveBeenCalled();
+  });
+});
+
+describe('a reserved pod that never starts (#8061)', () => {
+  const pending = (name: string, uid: string) => ({ metadata: { name, uid },
+    status: { phase: 'Pending', containerStatuses: [{ name: 'chat-agent', state: { waiting: { reason: 'ContainerCreating' } } }] } });
+  const resumeBodies = (state: ReturnType<typeof fixture>) => state.send.mock.calls
+    .filter(call => String(call[0]).endsWith('/resume')).map(call => JSON.parse(String((call[1] as RequestInit).body)) as Record<string, unknown>);
+  // Collects [supervisor] lines; sandbox_start lines are also sequenced into the fixture's events
+  // so their order relative to pod deletion and gateway calls can be asserted.
+  const capture = (state: ReturnType<typeof fixture>) => {
+    const lines: Record<string, unknown>[] = [];
+    const spy = jest.spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
+      const line = String(args[0]);
+      if (!line.startsWith('[supervisor] ')) return;
+      const parsed = JSON.parse(line.slice('[supervisor] '.length)) as Record<string, unknown>;
+      lines.push(parsed);
+      if (parsed.step === 'sandbox_start') state.events.push(`log:${parsed.status}`);
+    });
+    return { lines, restore: () => spy.mockRestore() };
+  };
+
+  test('is named in the log before deletion and reconciled within the same dispatch with its uid', async () => {
+    const state = fixture();
+    state.api.inspect.mockImplementation(async (name: string, uid: string) => pending(name, uid));
+    const log = capture(state);
+    try { await expect(state.run()).resolves.toBe('completed'); } finally { log.restore(); }
+    // The pod is named in the log before the launcher's delete call, then named again on resume.
+    expect(state.events).toEqual(['resume', 'reserve', 'create', 'log:failed', 'delete-pod', 'log:reconciling', 'resume', 'delete-pod',
+      'teardown', 'complete', 'log:reconciled', 'acknowledge']);
+    expect(state.api.create).toHaveBeenCalledTimes(1);
+    expect(state.timing.now()).toBeGreaterThanOrEqual(60_000);
+    const [first, second] = resumeBodies(state);
+    expect(Object.keys(first).sort()).toEqual(['envelope_digest', 'run_id']);
+    expect(second).toMatchObject({ run_id: 'run-a', pod_name: pod.name, pod_uid: pod.uid });
+    expect(state.queue.acknowledge).toHaveBeenCalledWith('first-receipt');
+    expect(state.queue.acknowledge).toHaveBeenCalledTimes(1);
+    expect(log.lines).toContainEqual({ run_id: 'run-a', step: 'sandbox_start', status: 'failed', pod_name: pod.name, pod_uid: pod.uid });
+    expect(log.lines).toContainEqual(expect.objectContaining({ step: 'sandbox_start', status: 'reconciling', pod_uid: pod.uid,
+      error: 'Chat sandbox did not start before the supervisor deadline' }));
+    expect(log.lines).toContainEqual(expect.objectContaining({ step: 'sandbox_start', status: 'reconciled', pod_uid: pod.uid, sandbox_uid: pod.uid }));
+    expect(log.lines).toContainEqual(expect.objectContaining({ step: 'dispatch', status: 'completed' }));
+  });
+
+  test('re-raises the start failure when the gateway keeps conflicting, logging each distinct 409 body once, and completes on redelivery', async () => {
+    const state = fixture();
+    state.api.inspect.mockImplementation(async (name: string, uid: string) => pending(name, uid));
+    const original = state.send.getMockImplementation()!;
+    let conflicts = 0;
+    state.send.mockImplementation(async (url, request) => {
+      if (!String(url).endsWith('/resume') || !String(request?.body).includes('pod_uid')) return original(url, request);
+      conflicts += 1;
+      return new Response(JSON.stringify({ detail: { error: 'chat_history_conflict', reason: conflicts > 30 ? 'later' : 'early' } }), { status: 409 });
+    });
+    const log = capture(state);
+    try { await expect(state.run()).rejects.toThrow('Chat sandbox did not start before the supervisor deadline'); } finally { log.restore(); }
+    expect(conflicts).toBeGreaterThan(30);
+    expect(conflicts).toBeLessThanOrEqual(61);
+    expect(state.queue.acknowledge).not.toHaveBeenCalled();
+    const retrying = log.lines.filter(line => line.step === 'resume' && line.status === 'retrying');
+    expect(retrying).toEqual([
+      { run_id: 'run-a', step: 'resume', status: 'retrying', http_status: 409, gateway_error: expect.stringContaining('"reason":"early"') },
+      { run_id: 'run-a', step: 'resume', status: 'retrying', http_status: 409, gateway_error: expect.stringContaining('"reason":"later"') },
+    ]);
+    expect(retrying.every(line => String(line.gateway_error).length <= 200)).toBe(true);
+    expect(log.lines).toContainEqual(expect.objectContaining({ step: 'sandbox_start', status: 'unreconciled', pod_uid: pod.uid,
+      error: expect.stringMatching(/reconciliation deadline exceeded; last gateway response: HTTP 409 .*chat_history_conflict/) }));
+    expect(log.lines).toContainEqual(expect.objectContaining({ step: 'dispatch', status: 'failed',
+      error: 'Chat sandbox did not start before the supervisor deadline' }));
+    // The redelivery no longer knows the uid; the gateway's recorded cleanup completes the turn without another sandbox.
+    state.send.mockImplementation(original);
+    await expect(state.redeliver()).resolves.toBe('completed');
+    expect(state.api.create).toHaveBeenCalledTimes(1);
+    expect(state.queue.acknowledge).toHaveBeenCalledWith('redelivery-receipt');
+    expect(state.events.slice(-3)).toEqual(['teardown', 'complete', 'acknowledge']);
+  });
+
+  test('bounds the retry log to RETRY_LOG_LIMIT distinct responses', async () => {
+    const state = fixture();
+    state.api.inspect.mockImplementation(async (name: string, uid: string) => pending(name, uid));
+    const original = state.send.getMockImplementation()!;
+    let conflicts = 0;
+    state.send.mockImplementation(async (url, request) => {
+      if (!String(url).endsWith('/resume') || !String(request?.body).includes('pod_uid')) return original(url, request);
+      conflicts += 1;
+      return new Response(JSON.stringify({ detail: { error: 'chat_history_conflict', attempt: conflicts } }), { status: 409 });
+    });
+    const log = capture(state);
+    try { await expect(state.run()).rejects.toThrow('Chat sandbox did not start'); } finally { log.restore(); }
+    expect(conflicts).toBeGreaterThan(RETRY_LOG_LIMIT);
+    expect(log.lines.filter(line => line.step === 'resume' && line.status === 'retrying')).toHaveLength(RETRY_LOG_LIMIT);
+  });
+
+  test('a gateway that answers anything but the cleanup state leaves the delivery pending with the original failure', async () => {
+    const state = fixture();
+    state.api.inspect.mockImplementation(async (name: string, uid: string) => pending(name, uid));
+    const original = state.send.getMockImplementation()!;
+    state.send.mockImplementation(async (url, request) => String(url).endsWith('/resume') && String(request?.body).includes('pod_uid') ?
+      new Response(JSON.stringify({ run_id: 'run-a', session_id: 'session-a', task_id: 'task-a', session_generation: envelope.session_generation,
+        state: 'unstarted' })) : original(url, request));
+    const log = capture(state);
+    try { await expect(state.run()).rejects.toThrow('Chat sandbox did not start before the supervisor deadline'); } finally { log.restore(); }
+    expect(log.lines).toContainEqual(expect.objectContaining({ step: 'sandbox_start', status: 'unreconciled', state: 'unstarted' }));
+    expect(state.queue.acknowledge).not.toHaveBeenCalled();
+    expect(state.events.filter(event => event === 'create')).toHaveLength(1);
   });
 });
