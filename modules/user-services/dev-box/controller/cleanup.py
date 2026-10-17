@@ -1,11 +1,13 @@
 """Reconcile an explicit release without inventing resource ownership or deletion."""
 
 import asyncio
+import logging
 import uuid
+from types import SimpleNamespace
 
 from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy import select
-from src.shared.models.base import utcnow
+from src.shared.models.base import new_uuid, utcnow
 from src.shared.models.dev_box import (
     DevBoxEvent,
     DevBoxInstance,
@@ -20,7 +22,10 @@ from controller.fencing import (
     maintained_lease,
     require_access_fenced,
 )
+from controller.launch import inventory, ownership_tags, private_host_address
 from controller.storage import observed_volume
+
+logger = logging.getLogger(__name__)
 
 
 def provider_instance(ec2, instance, tags):
@@ -69,9 +74,14 @@ async def release_instance(session_factory, ec2, operation_id, worker_id, lease_
             await db.rollback()
             return error
         instance = await db.get(DevBoxInstance, instance_id)
-        if instance.box_id != box.id or instance.machine_generation > box.machine_generation or not instance.provider_instance_id:
+        if instance.box_id != box.id or instance.machine_generation > box.machine_generation:
             await db.rollback()
             return "machine_inventory_unresolved"
+        if not instance.provider_instance_id:
+            # #8037: resolve_launch proved by inventory that this generation's launch never produced a machine.
+            absent = instance.observed_state == "absent"
+            await db.rollback()
+            return None if absent else "machine_inventory_unresolved"
         tags = {"adp:component": "dev-box", "adp:owner-id": box.user_id,
                 "adp:deployment-id": box.deployment_id, "adp:box-id": box.id,
                 "adp:generation": str(instance.machine_generation)}
@@ -188,6 +198,70 @@ async def release_disk(session_factory, ec2, operation_id, worker_id, lease_gene
     return None
 
 
+async def resolve_launch(session_factory, ec2, operation_id, worker_id, lease_generation, launch_id, launch_template):
+    """Settle a failed launch before release: prove it absent by inventory or adopt the machine it did produce.
+
+    #8037: a refused or unconfirmed launch keeps `provider_request_ref = launch:<token>` so it is never mistaken
+    for a resolved machine. Release may proceed only after an inventory read with the launch's own ClientToken and
+    ownership tags; a launch that is still pending/unknown, or an inventory read that errors, stays unresolved.
+    """
+    async with session_factory() as db:
+        _, box, error = await current(db, operation_id, worker_id, lease_generation)
+        if error:
+            await db.rollback()
+            return error
+        launch = await db.get(DevBoxOperation, launch_id)
+        if launch is None or launch.status != "failed":
+            await db.rollback()
+            return "launch_inventory_unresolved"
+        # Plain values only: the inventory read runs in a thread after this session is closed.
+        intent = SimpleNamespace(id=launch.id, box_id=launch.box_id, provider_token=launch.provider_token,
+                                 machine_generation=launch.machine_generation)
+        tags = ownership_tags(box, intent)
+        await db.rollback()
+    try:
+        observed = await asyncio.to_thread(inventory, ec2, intent, tags)
+    except (ValueError, OSError, BotoCoreError, ClientError):
+        return "launch_inventory_unresolved"
+    async with session_factory() as db:
+        _, box, error = await current(db, operation_id, worker_id, lease_generation)
+        if error:
+            await db.rollback()
+            return error
+        recorded = await db.get(DevBoxOperation, intent.id)
+        instance = await db.scalar(select(DevBoxInstance).where(
+            DevBoxInstance.box_id == box.id, DevBoxInstance.machine_generation == recorded.machine_generation,
+        ))
+        if observed is None:
+            recorded.provider_request_ref = f"launch-absent:{recorded.provider_token}"
+            if instance is not None and not instance.provider_instance_id:
+                instance.observed_state = "absent"
+                instance.readiness_class = None
+                instance.error_class = "launch_absent"
+            await emit(db, recorded, "launch_absent", recorded.id)
+            outcome = "absent"
+        else:
+            if instance is None:
+                instance = DevBoxInstance(
+                    id=new_uuid(), box_id=box.id, user_id=box.user_id, org_id=box.org_id, deployment_id=box.deployment_id,
+                    machine_generation=recorded.machine_generation, template_revision=box.template_revision,
+                    region=launch_template.region, observed_state="unknown",
+                )
+                db.add(instance)
+            instance.provider_instance_id = observed["InstanceId"]
+            instance.provider_account_ref = launch_template.account_id
+            instance.availability_zone = observed.get("Placement", {}).get("AvailabilityZone")
+            instance.private_address = private_host_address(observed)
+            instance.observed_state = observed["State"]["Name"]
+            recorded.provider_request_ref = observed["InstanceId"]
+            await emit(db, recorded, "launch_adopted", recorded.id)
+            outcome = f"adopted:{observed['InstanceId']}"
+        await db.commit()
+    logger.info("dev-box release resolved failed launch operation_id=%s launch_operation_id=%s box_id=%s outcome=%s",
+                operation_id, intent.id, intent.box_id, outcome)
+    return None
+
+
 async def reconcile_release(session_factory, ec2, operation_id, worker_id, launch_template):
     lease_generation = await claim(session_factory, operation_id, worker_id, ("release",))
     if lease_generation is None:
@@ -206,17 +280,29 @@ async def reconcile_release(session_factory, ec2, operation_id, worker_id, launc
             finish(operation, fence_error)
             await db.commit()
             return True
+        unresolved = list(await db.scalars(select(DevBoxOperation.id).where(
+            DevBoxOperation.box_id == box.id, DevBoxOperation.action.in_(("setup", "replace")),
+            DevBoxOperation.provider_request_ref.like("launch:%"),
+        ).order_by(DevBoxOperation.created_at, DevBoxOperation.id)))
+        await db.commit()
+    for launch_id in unresolved:
+        error = await resolve_launch(session_factory, ec2, operation_id, worker_id, lease_generation, launch_id, launch_template)
+        if error:
+            return await report(session_factory, operation_id, worker_id, lease_generation, error)
+    async with session_factory() as db:
+        operation, box, error = await current(db, operation_id, worker_id, lease_generation)
+        if operation is None:
+            await db.rollback()
+            return False
+        if error:
+            finish(operation, error)
+            await db.commit()
+            return True
         instances = list(await db.scalars(select(DevBoxInstance.id).where(DevBoxInstance.box_id == box.id).order_by(DevBoxInstance.machine_generation)))
         resources = list(await db.scalars(select(DevBoxResource.id).where(
             DevBoxResource.box_id == box.id, DevBoxResource.resource_kind.in_(("workspace_disk", "snapshot")),
         )))
-        unresolved = await db.scalar(select(DevBoxOperation.id).where(
-            DevBoxOperation.box_id == box.id, DevBoxOperation.action.in_(("setup", "replace")),
-            DevBoxOperation.provider_request_ref.like("launch:%"),
-        ))
         await db.commit()
-    if unresolved:
-        return await report(session_factory, operation_id, worker_id, lease_generation, "launch_inventory_unresolved")
     for instance_id in instances:
         error = await release_instance(session_factory, ec2, operation_id, worker_id, lease_generation, instance_id)
         if error:

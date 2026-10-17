@@ -188,7 +188,15 @@ operation `failed` with `error_class = launch_unconfirmed`. The gateway reads
 the same bound: a `release` or `replace` admitted against an `unknown` launch
 past the bound (and without a live lease) marks that launch `failed` and
 records `launch_abandoned`; a `pending` operation, or a fresh or leased
-`unknown` one, still returns 409. Every tick that changes an operation writes
+`unknown` one, still returns 409. The release reconciler then settles each
+`failed` launch by one inventory read with the launch's own token and
+ownership tags: no instance proves the launch absent (`provider_request_ref`
+becomes `launch-absent:<token>`, event `launch_absent`) and the release
+continues; a machine found that way is adopted (`launch_adopted`) and
+terminated like any recorded instance. A launch that is not `failed`, or an
+inventory read that errors, keeps the release `unknown` with
+`launch_inventory_unresolved` — a box is never released blind. Every tick that
+changes an operation writes
 one structured line (`operation_id`, action, status, progress, error class,
 provider code) to the controller pod log.
 

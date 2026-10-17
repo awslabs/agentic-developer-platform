@@ -303,6 +303,149 @@ async def test_exhausted_launch_stays_unknown_while_inventory_cannot_be_read(con
     assert len(ec2.calls) == 1 and events == []
 
 
+class ReleaseEC2(RefusingEC2):
+    """Refuses launches; answers inventory by ClientToken or InstanceIds; records terminations."""
+
+    def __init__(self):
+        super().__init__()
+        self.stray = None
+        self.inventory_error = None
+        self.describes = []
+        self.terminated = []
+
+    def describe_instances(self, **kwargs):
+        self.describes.append(kwargs)
+        if self.inventory_error:
+            raise self.inventory_error
+        if "InstanceIds" in kwargs:
+            matches = [self.stray] if self.stray and self.stray["InstanceId"] in kwargs["InstanceIds"] else []
+        else:
+            token = next(item["Values"][0] for item in kwargs["Filters"] if item["Name"] == "client-token")
+            matches = [self.stray] if self.stray and self.stray["ClientToken"] == token else []
+        return {"Reservations": [{"Instances": matches}]} if matches else {"Reservations": []}
+
+    def terminate_instances(self, **kwargs):
+        self.terminated.extend(kwargs["InstanceIds"])
+        self.stray["State"] = {"Name": "terminated"}
+
+
+async def admit_release(controller_database, retention="retain"):
+    async with controller_database() as session:
+        box = await session.get(DevBox, "box")
+        box.desired_state = "released"
+        session.add(DevBoxOperation(id="release", box_id="box", user_id="example-owner", org_id="example-org",
+                                    deployment_id="example-deployment", machine_generation=1, action="release", status="pending",
+                                    idempotency_key="release-key", request_digest="digest", actor_user_id="example-owner",
+                                    provider_token="b" * 64, progress="admitted", retention_choice=retention))
+        await session.commit()
+
+
+async def read_release(controller_database):
+    async with controller_database() as session:
+        release = await session.get(DevBoxOperation, "release")
+        launch = await session.get(DevBoxOperation, "operation")
+        box = await session.get(DevBox, "box")
+        instance = await session.scalar(select(DevBoxInstance))
+        events = list(await session.scalars(select(DevBoxEvent.event_type).order_by(DevBoxEvent.created_at, DevBoxEvent.id)))
+        return release, launch, box, instance, events
+
+
+@pytest.mark.asyncio
+async def test_release_completes_after_refused_launch_is_proven_absent_without_provider_mutation(controller_database):
+    from controller import cleanup
+
+    ec2 = ReleaseEC2()
+    launch = MODULE.LaunchTemplate("lt-example", "4", "us-east-1", account_id="000000000000")
+    assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "worker-one", launch)
+    operation, _, _ = await read_operation(controller_database)
+    assert operation.status == "failed" and operation.provider_request_ref == "launch:" + "a" * 64
+    await admit_release(controller_database)
+    assert await cleanup.reconcile_release(controller_database, ec2, "release", "worker-two", launch)
+    release, failed_launch, box, instance, events = await read_release(controller_database)
+    assert release.status == "succeeded" and release.progress == "release_verified" and release.error_class is None
+    assert box.status == "released" and box.observed_state == "released"
+    assert failed_launch.status == "failed" and failed_launch.provider_request_ref == "launch-absent:" + "a" * 64
+    assert instance.provider_instance_id is None and instance.observed_state == "absent" and instance.error_class == "launch_absent"
+    assert set(events) >= {"launch_refused", "launch_absent", "release_verified"}
+    assert len(ec2.calls) == 1 and ec2.terminated == []
+    # The absent launch is settled once: a later release tick does not read inventory for it again.
+    assert not await cleanup.reconcile_release(controller_database, ec2, "release", "worker-three", launch)
+
+
+@pytest.mark.asyncio
+async def test_release_adopts_and_terminates_a_stray_instance_found_by_the_launch_token(controller_database):
+    from controller import cleanup
+
+    ec2 = ReleaseEC2()
+    launch = MODULE.LaunchTemplate("lt-example", "4", "us-east-1", account_id="000000000000")
+    assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "worker-one", launch)
+    async with controller_database() as session:
+        box = await session.get(DevBox, "box")
+        operation = await session.get(DevBoxOperation, "operation")
+        tags = MODULE.ownership_tags(box, operation)
+    ec2.stray = {
+        "InstanceId": "i-stray", "ClientToken": "a" * 64, "State": {"Name": "running"}, "PrivateIpAddress": "10.4.0.9",
+        "Placement": {"AvailabilityZone": "us-east-1a"}, "Tags": [{"Key": key, "Value": value} for key, value in tags.items()],
+    }
+    await admit_release(controller_database)
+    assert await cleanup.reconcile_release(controller_database, ec2, "release", "worker-two", launch)
+    release, failed_launch, box, instance, events = await read_release(controller_database)
+    assert release.status == "succeeded" and box.status == "released"
+    assert ec2.terminated == ["i-stray"]
+    assert failed_launch.status == "failed" and failed_launch.provider_request_ref == "i-stray"
+    assert instance.provider_instance_id == "i-stray" and instance.observed_state == "terminated"
+    assert instance.availability_zone == "us-east-1a" and instance.provider_account_ref == "000000000000"
+    assert set(events) >= {"launch_refused", "launch_adopted", "instance_terminated", "release_verified"}
+    assert len(ec2.calls) == 1
+
+
+@pytest.mark.parametrize("status", ["pending", "unknown", "succeeded"])
+@pytest.mark.asyncio
+async def test_release_keeps_an_unsettled_launch_unresolved_without_reading_inventory(controller_database, status):
+    from controller import cleanup
+    from sqlalchemy import text
+
+    ec2 = ReleaseEC2()
+    launch = MODULE.LaunchTemplate("lt-example", "4", "us-east-1")
+    async with controller_database() as session:
+        # Gateway admission never lets a release coexist with an open launch; drop the guard index here to
+        # exercise the controller's own fence against releasing before the launch outcome is settled.
+        await session.execute(text("DROP INDEX uq_dev_box_active_operation"))
+        open_launch = await session.get(DevBoxOperation, "operation")
+        open_launch.status = status
+        open_launch.progress = "launch_intent"
+        open_launch.provider_request_ref = "launch:" + "a" * 64
+        await session.commit()
+    await admit_release(controller_database)
+    assert await cleanup.reconcile_release(controller_database, ec2, "release", "worker", launch)
+    release, open_launch, box, _, events = await read_release(controller_database)
+    assert release.status == "unknown" and release.error_class == "launch_inventory_unresolved"
+    assert open_launch.status == status and open_launch.provider_request_ref == "launch:" + "a" * 64
+    assert box.status == "requested" and events == []
+    assert ec2.describes == [] and ec2.terminated == []
+
+
+@pytest.mark.asyncio
+async def test_release_stays_unresolved_while_launch_inventory_cannot_be_read(controller_database):
+    from controller import cleanup
+
+    ec2 = ReleaseEC2()
+    launch = MODULE.LaunchTemplate("lt-example", "4", "us-east-1")
+    assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "worker-one", launch)
+    await admit_release(controller_database, retention="delete")
+    ec2.inventory_error = ConnectionError("describe timed out")
+    assert await cleanup.reconcile_release(controller_database, ec2, "release", "worker-two", launch)
+    release, failed_launch, box, _, events = await read_release(controller_database)
+    assert release.status == "unknown" and release.error_class == "launch_inventory_unresolved"
+    assert box.status == "requested" and failed_launch.provider_request_ref == "launch:" + "a" * 64
+    assert "launch_absent" not in events and ec2.terminated == []
+    ec2.inventory_error = None
+    assert await cleanup.reconcile_release(controller_database, ec2, "release", "worker-three", launch)
+    release, failed_launch, box, _, events = await read_release(controller_database)
+    assert release.status == "succeeded" and box.status == "released"
+    assert failed_launch.provider_request_ref == "launch-absent:" + "a" * 64 and "launch_absent" in events
+
+
 @pytest.mark.asyncio
 async def test_lease_renewal_fences_other_workers_and_old_epochs(controller_database):
     from controller.fencing import claim, renew
