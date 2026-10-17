@@ -33,6 +33,7 @@ from src.auth.tenant_context import membership
 from src.budget.enforcement_service import BudgetEnforcementService
 from src.internal.tool_entitlements import effective_entitlement
 from src.internal.tools_catalogue import gateway_catalogue
+from src.internal.tools_platform import is_platform_tool
 from src.internal.tools_policy import ToolsPolicyStore
 from src.ratelimit.routes import get_rate_limit_service
 from src.shared.config import get_settings
@@ -215,6 +216,10 @@ async def tools_authorize(
 
     async def eligible(tool):
         permission = tool.replace("___", ".", 1)
+        if is_platform_tool(permission):
+            # First-party read-only tools execute inside the gateway under the owner's chat
+            # identity (/v1/chat/data/tools/call); the façade and AgentCore never run them (#8113).
+            return None, "tool_chat_data_plane_only"
         if permission not in deployed:
             return None, "tool_undeployed"
         granted, grant_ceiling = await entitlement(permission)

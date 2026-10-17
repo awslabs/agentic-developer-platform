@@ -109,6 +109,7 @@ target is deployed, enabled or granted to you:
 | `credentials___*` | List permitted metadata or use a consented credential through a broker | Optional target, **not live-verified**. There is no raw-read gateway tool. |
 | `github___get_user`, `jira___get_issue`, `slack___get_user` | Read user details or a Jira issue through a connected account | Optional OAuth targets; require a released connector, approved tool consent, **Available to agents** enabled on the connection, and the user's `read:user`, `read:jira-work`, or `users:read` scope respectively. |
 | `slack___post_message` | Post a message as the connected Slack user | Defined in source but currently denied: the available connection grants `users:read`, not the required `chat:write`. |
+| `platform___my_flows`, `platform___my_agent_runs`, `platform___my_work_items`, `platform___my_budget` | Read your own ADP state from Agent Chat: delivery flows, agent runs, GitHub issues/PRs you authored or are assigned to (via the tenant's GitHub App installation), your budget position | First-party, read-only, in-gateway (#8113). Available to the chat assistant once an administrator enables them for the tenant and you consent in Settings → Tools; no admin per-user policy write and no cost ceiling is needed. Not callable through the façade or `adp mcp`. |
 
 See [the tools architecture](architecture.md#6-tools) for the complete design;
 the live list in your client determines what you can actually request.
@@ -141,7 +142,11 @@ In ADP Settings → Credentials, switch **Available to agents** on only for
 credentials you intend to share with agents. In the Tools tab, enable the
 organization-permitted tools you want. New and existing credentials default
 off; if there is no permitted tool to select, ask an administrator to check
-policy. Enabling a switch cannot create an entitlement. Turning it off blocks
+policy. The first-party `platform___*` read tools appear in that tab as soon
+as your tenant enables them, even before an administrator has written your
+per-user tool policy; consenting to one records the same audited consent
+receipt as any other tool, and the chat assistant lists only the tools you
+consented to (asking you to enable the rest rather than guessing). Enabling a switch cannot create an entitlement. Turning it off blocks
 new authorized calls subject to the released gateway's enforcement, but does
 not prove an already-started provider session has stopped. Third-party tools also need their own connection consent and approved scopes after release.
 In Settings → Connections, the **Third-party accounts for agents** section lists GitHub, Atlassian

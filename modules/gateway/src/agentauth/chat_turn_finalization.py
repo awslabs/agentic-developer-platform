@@ -8,6 +8,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from pydantic import ValidationError
 
 from src.agentauth.chat_admission import _encoded
+from src.agentauth.chat_answer_evidence import AnswerEvidence
 from src.agentauth.chat_authority import ChatSessionLease
 from src.agentauth.chat_capability import ChatAuthorizationRefusedError, ChatAuthorizationUnavailableError, ChatLaunchStore
 from src.agentauth.chat_history_store import history_version
@@ -172,6 +173,14 @@ class ChatTurnFinalizer(ChatHistoryWriter):
                 if candidate.get("outcome") != "completed" or candidate["reply_granularity"] != "row":
                     raise ChatAuthorizationRefusedError("chat result candidate changed")
                 expected["reply_granularity"] = candidate["reply_granularity"]
+            if "evidence" in candidate:
+                try:
+                    evidence_document = AnswerEvidence.model_validate(candidate["evidence"]).document()
+                except ValidationError:
+                    raise ChatAuthorizationRefusedError("chat result candidate changed") from None
+                if candidate.get("outcome") != "completed" or evidence_document != candidate["evidence"]:
+                    raise ChatAuthorizationRefusedError("chat result candidate changed")
+                expected["evidence"] = candidate["evidence"]
             if candidate != expected or candidate.get("outcome") not in {"completed", "failed"}:
                 raise ChatAuthorizationRefusedError("chat result candidate changed")
             outcome = candidate["outcome"]

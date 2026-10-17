@@ -52,6 +52,19 @@ The automatic-only `intent-refinement` persona is also registered. It has no
 mention or standard label mapping; the platform selects it for intent refinement.
 It is distinct from the explicitly mentionable Codex Intent Refinement persona.
 
+For Agent Chat, the persona text is **rendered by the gateway**, not by the sandbox
+(#8113): `/v1/chat/turn/next` returns a `system_prompt` composed of a fixed ADP
+platform preamble (`modules/gateway/src/agentauth/chat_persona_prompt.py`) and the
+run's persona markdown from `modules/agent-factory/rules/personas/`, staged into the
+gateway image by `modules/gateway/scripts/stage-contracts.sh`. The `prompt_revision`
+is content-addressed and recorded on the run's EXEC record for audit. The preamble
+tells the model what ADP is, which `platform___*` tools read the owner's platform
+state, and that platform questions are answered from tool results before any
+intake-style interviewing; the persona's `update_draft` expectation is met by the
+sandbox's gateway-backed draft tool rather than stripped from the text. Editing a
+persona file therefore changes the chat prompt on the next gateway build, with a new
+revision.
+
 **Note on the two label columns:** the webhook label and the ARC label are *different
 names for different dispatch systems* and they do not agree. See
 [Label triggers](#label-triggers).

@@ -6,6 +6,7 @@ import { policyBody } from '../../model-policy-body';
 import { canonicalJson } from '../../invocability-probe/canonical-json';
 import { qualificationClaim, qualificationFixtures, qualificationPlan, qualificationResult, QualificationFixtures } from '../qualification-contract';
 import { validateBaseUrl } from '../../lib/url-guard';
+import { AnswerEvidence, answerEvidenceSchema } from './answer-evidence';
 import { ChatModelRequest, modelOutputBlock, modelRequestSchema } from './chat-model-contract';
 import { MODEL_STREAM_TYPE, ModelStreamBinding, ModelStreamError, ModelTextListener, readModelStream } from './chat-model-stream';
 
@@ -55,7 +56,10 @@ const acceptedTurnSchema = z.object({
       }).strict()).max(32),
     }).strict(),
   }).strict(),
-}).strict();
+  // Gateway-rendered system prompt and its content-addressed revision (#8113); both or neither.
+  system_prompt: z.string().min(1).max(16_000).optional(),
+  prompt_revision: z.string().regex(/^[A-Za-z0-9_.:-]{1,128}$/).optional(),
+}).strict().refine(turn => (turn.system_prompt === undefined) === (turn.prompt_revision === undefined));
 
 const missingArtifactErrorSchema = z.object({
   detail: z.object({ error: z.literal('chat_artifact_missing') }).strict(),
@@ -151,7 +155,7 @@ export const TURN_ERROR_MESSAGE_MAX_LENGTH = 1024;
 const turnErrorMessage = z.string().min(1).max(TURN_ERROR_MESSAGE_MAX_LENGTH).regex(/^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f]+$/);
 const turnResultSchema = z.discriminatedUnion('outcome', [
   z.object({ outcome: z.literal('completed'), message_id: identifier,
-    reply_granularity: z.literal('row').optional() }).strict(),
+    reply_granularity: z.literal('row').optional(), evidence: answerEvidenceSchema.optional() }).strict(),
   z.object({ outcome: z.literal('failed'), error_class: z.enum(['executor_not_wired', 'executor_down']).optional(),
     error_message: turnErrorMessage.optional() }).strict(),
 ]);
@@ -178,6 +182,9 @@ const runOperations = {
   'memory/read': ['memory_id'],
   'memory/search': ['query', 'kinds', 'limit', 'cursor', 'labels'],
   'memory/write': ['memory_id', 'expected_version', 'idempotency_key', 'content', 'kind', 'tags', 'purpose', 'labels'],
+  // First-party platform tools the owner is entitled to and has consented to (#8113).
+  'tools/list': [],
+  'tools/call': ['tool', 'arguments', 'request_id'],
 } satisfies Record<string, string[]>;
 type RunOperation = keyof typeof runOperations;
 type ErrorCode = 'unavailable' | 'denied' | 'missing' | 'conflict' | 'expired' | 'incomplete' | 'invalid_response' | 'invalid_request' | 'scope_mismatch' | 'rate_limited';
@@ -256,11 +263,17 @@ async function responseErrorCode(response: Response): Promise<Classified> {
     const named = namedErrorBodySchema.safeParse(body);
     return named.success ? { code: fallback, detail: 'detail' in named.data ? named.data.detail.error : named.data.error } : { code: fallback };
   }
-  if (response.status !== 404 && response.status !== 401) {
+  if (response.status !== 404 && response.status !== 401 && response.status !== 403) {
     await response.body?.cancel().catch(() => undefined);
     return { code: fallback };
   }
   const body = await boundedJsonBody(response);
+  if (response.status === 403) {
+    // A refused platform tool names its reason (`tool_not_consented`, ...) so the model can
+    // tell the owner what to enable instead of guessing (#8113).
+    const named = namedErrorBodySchema.safeParse(body);
+    return named.success ? { code: fallback, detail: 'detail' in named.data ? named.data.detail.error : named.data.error } : { code: fallback };
+  }
   if (response.status === 404) {
     return { code: body !== undefined && missingArtifactErrorSchema.safeParse(body).success ? 'missing' : fallback };
   }
@@ -529,7 +542,7 @@ export class ChatDataClient {
     ));
   }
 
-  async nextTurn(): Promise<z.infer<typeof acceptedTurnSchema>['turn'] & { session_sequence?: number }> {
+  async nextTurn(): Promise<z.infer<typeof acceptedTurnSchema>['turn'] & { session_sequence?: number; system_prompt?: string; prompt_revision?: string }> {
     return this.#withBinding(async binding => {
       if (!binding.lease_generation || !binding.attempt) throw new ChatDataError('invalid_response');
       const raw = await this.#request('next', JSON.stringify({
@@ -548,7 +561,9 @@ export class ChatDataClient {
         throw new ChatDataError('invalid_response');
       }
       return { ...parsed.data.turn, ...(parsed.data.session_sequence !== undefined
-        ? { session_sequence: parsed.data.session_sequence } : {}) };
+        ? { session_sequence: parsed.data.session_sequence } : {}),
+      ...(parsed.data.system_prompt !== undefined && parsed.data.prompt_revision !== undefined
+        ? { system_prompt: parsed.data.system_prompt, prompt_revision: parsed.data.prompt_revision } : {}) };
     });
   }
 
@@ -566,10 +581,13 @@ export class ChatDataClient {
         error_class: z.enum(['executor_not_wired', 'executor_down']).optional(),
         error_message: turnErrorMessage.optional(),
         reply_granularity: z.literal('row').optional(),
+        evidence: answerEvidenceSchema.optional(),
       }).strict().safeParse(raw);
+      const submittedEvidence = parsed.data.outcome === 'completed' ? parsed.data.evidence : undefined;
       if (!receipt.success || receipt.data.run_id !== binding.run_id || receipt.data.session_id !== binding.session_id ||
           receipt.data.attempt !== binding.attempt || receipt.data.lease_generation !== binding.lease_generation ||
           receipt.data.outcome !== parsed.data.outcome ||
+          canonicalJson(receipt.data.evidence ?? null) !== canonicalJson(submittedEvidence ?? null) ||
           receipt.data.error_class !== (parsed.data.outcome === 'failed' ? parsed.data.error_class : undefined) ||
           receipt.data.error_message !== (parsed.data.outcome === 'failed' ? parsed.data.error_message : undefined) ||
           receipt.data.reply_granularity !== (parsed.data.outcome === 'completed' ? parsed.data.reply_granularity : undefined) ||
@@ -799,9 +817,12 @@ export class ChatDataClient {
     return result.data;
   }
 
-  async invokeModel(operationId: string, input: ChatModelRequest, onText?: ModelTextListener, deliverResponse = false) {
+  async invokeModel(operationId: string, input: ChatModelRequest, onText?: ModelTextListener, deliverResponse = false, evidence?: AnswerEvidence) {
     const request = modelRequestSchema.safeParse(input);
     if (!identifier.safeParse(operationId).success || !request.success) throw new ChatDataError('invalid_request');
+    // Evidence rides only a delivered invocation: the relay attaches it to the streamed reply (#8113).
+    const reported = evidence === undefined ? undefined : answerEvidenceSchema.safeParse(evidence);
+    if (reported !== undefined && (!reported.success || !deliverResponse)) throw new ChatDataError('invalid_request');
     const snapshot = canonicalJson(request.data);
     if (Buffer.byteLength(snapshot) > 65_536) throw new ChatDataError('invalid_request');
     const digest = createHash('sha256').update(snapshot).digest('hex');
@@ -811,6 +832,7 @@ export class ChatDataClient {
       const raw = await this.#request('invoke', JSON.stringify({
         run_id: binding.run_id, session_id: binding.session_id, operation_id: operationId, request: JSON.parse(snapshot),
         ...(deliverResponse ? { deliver_response: true } : {}),
+        ...(reported?.success ? { evidence: reported.data } : {}),
       }), {
         Authorization: `Bearer ${binding.capability}`, 'X-Adp-Workload-Token': await this.#readWorkloadToken(), Accept: MODEL_STREAM_TYPE,
         ...(this.#crewRunId ? { 'x-agent-runid': this.#crewRunId } : {}),

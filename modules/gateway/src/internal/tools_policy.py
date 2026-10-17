@@ -4,6 +4,8 @@ from boto3.dynamodb.types import TypeDeserializer, TypeSerializer
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import HTTPException
 
+from src.internal.tools_platform import implicitly_allowed
+
 
 class ToolsPolicyStore:
     def __init__(self, *, table_name, client):
@@ -33,6 +35,46 @@ class ToolsPolicyStore:
         except (TypeError, ValueError, KeyError):
             raise HTTPException(503, "tool policy unavailable") from None
         return policy
+
+    def ensure_policy(self, *, tenant_id, owner_id):
+        """Create the owner's empty active policy row when none exists (#8113).
+
+        First-party read-only tools are implicitly allowed once the tenant entitles them,
+        so an owner may consent before any admin has written their ``allowed_tools``.
+        Consent needs a row to fence on; this writes the same shape ``put_allowed`` creates,
+        with nothing allowed and nothing consented, at revision 0. A concurrent creator
+        winning the race is not an error: the row exists either way.
+        """
+        serializer = TypeSerializer()
+        try:
+            self.client.put_item(
+                TableName=self.table_name,
+                Item={
+                    "pk": {"S": f"TENANT#{tenant_id}"},
+                    "sk": {"S": f"TOOLS_POLICY#{owner_id}"},
+                    **{
+                        name: serializer.serialize(value)
+                        for name, value in {
+                            "record_type": "TOOLS_POLICY",
+                            "schema_version": "1.0",
+                            "tenant_id": tenant_id,
+                            "owner_id": owner_id,
+                            "status": "active",
+                            "allowed_tools": [],
+                            "consented_tools": [],
+                            "tool_max_cost_usd": {},
+                            "catalog": [],
+                            "revision": 0,
+                        }.items()
+                    },
+                },
+                ConditionExpression="attribute_not_exists(pk)",
+            )
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                raise HTTPException(503, "tool policy unavailable") from None
+        except BotoCoreError:
+            raise HTTPException(503, "tool policy unavailable") from None
 
     def put_consent(self, *, tenant_id, owner_id, allowed_tools, consented_tools, previous_consent, expected_revision):
         revision_condition = "(attribute_not_exists(revision) OR revision = :expected)" if expected_revision == 0 else "revision = :expected"
@@ -78,7 +120,9 @@ class ToolsPolicyStore:
         consented = current.get("consented_tools", []) if current else []
         if not isinstance(consented, list) or not all(isinstance(tool, str) for tool in consented):
             raise HTTPException(503, "tool policy unavailable")
-        consented = [tool for tool in consented if tool in allowed_tools]
+        # Consent to a first-party read-only tool rides on the tenant entitlement, not on this
+        # per-user allow list, so an admin write never silently revokes it (#8113).
+        consented = [tool for tool in consented if tool in allowed_tools or implicitly_allowed(tool)]
         serializer = TypeSerializer()
         key = {"pk": {"S": f"TENANT#{tenant_id}"}, "sk": {"S": f"TOOLS_POLICY#{owner_id}"}}
         values = {

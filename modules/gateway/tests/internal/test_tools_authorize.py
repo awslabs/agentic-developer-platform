@@ -900,3 +900,19 @@ def test_fresh_user_policy_catalogue_becomes_discoverable_only_after_consent(dec
     )
     assert called.status_code == 200
     assert called.json()["allowed"] is True
+
+
+def test_first_party_platform_tools_are_never_authorized_for_the_facade(decision_api, monkeypatch):
+    """#8113: platform tools run on the chat data plane; the façade/AgentCore path refuses them by name, not as 'undeployed'."""
+    client, _, _, policy, budget, _ = decision_api
+    policy["allowed_tools"].append("platform.my_work_items")
+    policy["consented_tools"].append("platform.my_work_items")
+    policy["tool_max_cost_usd"]["platform.my_work_items"] = "0.01"
+    monkeypatch.setattr(routes, "gateway_catalogue", lambda: {"tools": [{"name": "platform.my_work_items"}, {"name": "websearch.search"}]})
+    reply = client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "tool": "platform___my_work_items"}, headers=HEADERS)
+    assert reply.status_code == 403 and reply.json()["detail"] == "tool_chat_data_plane_only"
+    budget.assert_not_awaited()
+    client.app.state.tool_activity_recorder.assert_not_called()
+    listing = client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "action": "list"}, headers=HEADERS)
+    assert listing.status_code == 200
+    assert "platform___my_work_items" not in {tool["name"] for tool in listing.json()["tools"]}

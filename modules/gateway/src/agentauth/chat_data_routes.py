@@ -66,6 +66,7 @@ from src.agentauth.chat_history_store import ChatHistoryExpiredError, ChatHistor
 from src.agentauth.chat_history_summary import ChatSummaryWriter, SummaryAppend
 from src.agentauth.chat_history_write import AssistantAppend, ChatHistoryConflictError, ChatHistoryWriter
 from src.agentauth.chat_memory import ChatMemoryConflictError, ChatMemoryStore, MemoryId, MemorySearch, MemoryWrite
+from src.agentauth.chat_platform_tools import ToolsCallRequest, ToolsListRequest, execute_platform_tool, owner_tools, tool_listing
 from src.agentauth.chat_qualification import (
     ChatQualification,
     QualificationClaim,
@@ -611,6 +612,46 @@ async def read_activity_work(
         request, launch, activity_service, since=since, until=until, page_size=body.page_size, last_key=body.last_key, timezone=body.timezone
     )
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/v1/chat/data/tools/list", dependencies=[Depends(enabled)])
+@contract_errors
+async def list_turn_tools(body: ToolsListRequest, token: Capability, services=Depends(runtime), db: AsyncSession = Depends(get_db)):
+    """The first-party tools this turn may call: catalogue ∩ tenant entitlement ∩ owner consent (#8113).
+
+    Evaluated for the launch's tenant principal, never for a caller-named user. Tools the
+    owner has not consented to are named as withheld so the assistant can point them at
+    Settings → Tools; tools the tenant has not entitled are not revealed at all.
+    """
+    authority, capabilities = services
+    launch = await run_in_threadpool(capabilities.verify_run, token, run_id=body.run_id, operation="tools.invoke", now=clock())
+    tools = await owner_tools(db, authority.store, launch)
+    return JSONResponse(tool_listing(tools), headers={"Cache-Control": "no-store"})
+
+
+@router.post("/v1/chat/data/tools/call", dependencies=[Depends(enabled)])
+@contract_errors
+async def call_turn_tool(
+    body: ToolsCallRequest,
+    token: Capability,
+    services=Depends(runtime),
+    db: AsyncSession = Depends(get_db),
+    activity_service=Depends(get_activity_service),
+):
+    """Execute one offered first-party tool server-side under the turn capability (#8113).
+
+    The offer is re-evaluated at call time (consent may have been withdrawn since the
+    listing); a tool outside it is refused with its reason, which the sandbox surfaces to
+    the model as a tool error rather than a failed turn.
+    """
+    authority, capabilities = services
+    launch = await run_in_threadpool(capabilities.verify_run, token, run_id=body.run_id, operation="tools.invoke", now=clock())
+    tools = await owner_tools(db, authority.store, launch)
+    if body.tool not in tools.offered:
+        reason = next((entry["reason"] for entry in tools.withheld if entry["name"] == body.tool), "tool_not_entitled")
+        raise HTTPException(403, detail={"error": f"tool_{reason}" if reason == "not_consented" else reason}, headers={"Cache-Control": "no-store"})
+    result = await execute_platform_tool(body.tool, body.arguments, db=db, launch=launch, owner_id=tools.owner_id, activity_service=activity_service)
+    return JSONResponse({**result, "request_id": body.request_id}, headers={"Cache-Control": "no-store"})
 
 
 @router.post("/v1/chat/data/history/read", dependencies=[Depends(enabled)])

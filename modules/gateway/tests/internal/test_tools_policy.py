@@ -217,3 +217,49 @@ def test_consent_and_admin_changes_reject_stale_snapshots_without_losing_consent
                 store.put_consent(tenant_id=TENANT, owner_id=OWNER, allowed_tools=[], consented_tools=[], previous_consent=[], expected_revision=3)
         assert refused.value.status_code == 503
         assert store.get(tenant_id=TENANT, owner_id=OWNER) == final
+
+
+def test_first_party_consent_survives_admin_policy_writes_and_can_precede_them(monkeypatch):
+    """#8113: consent to an implicitly allowed platform tool rides the tenant entitlement, not `allowed_tools`."""
+    import boto3
+    from moto import mock_aws
+
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
+    with mock_aws():
+        client = boto3.client("dynamodb", region_name="us-east-1")
+        client.create_table(
+            TableName="authority",
+            BillingMode="PAY_PER_REQUEST",
+            KeySchema=[{"AttributeName": "pk", "KeyType": "HASH"}, {"AttributeName": "sk", "KeyType": "RANGE"}],
+            AttributeDefinitions=[{"AttributeName": "pk", "AttributeType": "S"}, {"AttributeName": "sk", "AttributeType": "S"}],
+        )
+        store = ToolsPolicyStore(table_name="authority", client=client)
+        assert store.get(tenant_id=TENANT, owner_id=OWNER) is None
+        store.ensure_policy(tenant_id=TENANT, owner_id=OWNER)
+        store.ensure_policy(tenant_id=TENANT, owner_id=OWNER)  # a lost race is not an error
+        created = store.get(tenant_id=TENANT, owner_id=OWNER)
+        assert created["status"] == "active" and created["allowed_tools"] == [] and created["consented_tools"] == [] and created["revision"] == 0
+        store.put_consent(
+            tenant_id=TENANT, owner_id=OWNER, allowed_tools=[], consented_tools=["platform.my_work_items"], previous_consent=[], expected_revision=0
+        )
+        assert store.get(tenant_id=TENANT, owner_id=OWNER)["consented_tools"] == ["platform.my_work_items"]
+        # An admin later grants a third-party tool: the platform consent is kept, a stale third-party consent is not.
+        store.put_allowed(
+            tenant_id=TENANT,
+            owner_id=OWNER,
+            allowed_tools=["browser.start"],
+            tool_max_cost_usd={"browser.start": Decimal("0.20")},
+            catalog=CATALOG,
+            expected_revision=1,
+        )
+        store.put_consent(
+            tenant_id=TENANT,
+            owner_id=OWNER,
+            allowed_tools=["browser.start"],
+            consented_tools=["platform.my_work_items", "browser.start"],
+            previous_consent=["platform.my_work_items"],
+            expected_revision=2,
+        )
+        store.put_allowed(tenant_id=TENANT, owner_id=OWNER, allowed_tools=[], tool_max_cost_usd={}, catalog=[], expected_revision=3)
+        assert store.get(tenant_id=TENANT, owner_id=OWNER)["consented_tools"] == ["platform.my_work_items"]

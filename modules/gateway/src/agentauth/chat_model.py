@@ -13,6 +13,7 @@ from typing import Literal
 
 from anyio.to_thread import run_sync
 from botocore.config import Config
+from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,6 +22,8 @@ from starlette.responses import JSONResponse, Response
 
 from src.agentauth.agentcore_recall import AgentCoreRecall, RecallUnavailableError, insert_recalled_context, recallable_user_message
 from src.agentauth.bootstrap import BootstrapRefusedError, envelope_digest
+from src.agentauth.chat_admission import _encoded
+from src.agentauth.chat_answer_evidence import AnswerEvidence
 from src.agentauth.chat_capability import (
     ChatAuthorizationRefusedError,
     ChatAuthorizationUnavailableError,
@@ -34,6 +37,7 @@ from src.agentauth.chat_delivery import ChatDeliveryRelay
 from src.agentauth.chat_history_store import ChatHistoryStore
 from src.agentauth.chat_model_execution import ChatModelExecution, CrewModelIdentity
 from src.agentauth.chat_model_stream import MEDIA_TYPE, model_stream_response
+from src.agentauth.chat_persona_prompt import RenderedPrompt, render_system_prompt
 from src.agentauth.chat_session_mailbox import ChatSessionMailbox
 from src.agentauth.chat_user_turn import load_user_turn, verify_user_turn
 from src.agentauth.external_roots import root_store
@@ -393,6 +397,9 @@ class SandboxModelInvocation(BaseModel):
     operation_id: Identifier
     request: SandboxProviderRequest
     deliver_response: bool = Field(default=False, strict=True)
+    # Source coverage gathered from this turn's tool calls (#8113); delivered to the owner's
+    # screen as the AG-UI `answer_evidence` event alongside the streamed reply.
+    evidence: AnswerEvidence | None = None
 
 
 class SandboxToolEvent(BaseModel):
@@ -640,6 +647,8 @@ async def sandbox_model_invoke(
     model_request, memory_coverage = await recalled_model_request(body, authority, services[1], token, launch, base_request)
     recalled_kwargs = {"recalled_request": model_request} if model_request is not base_request else {}
     relay = await ChatDeliveryRelay.create(authority, launch, body.operation_id, authorize) if body.deliver_response else None
+    if relay is not None and body.evidence is not None:
+        relay.evidence = body.evidence.document()
 
     if request.headers.get("accept") == MEDIA_TYPE:
         await authorize()
@@ -708,6 +717,42 @@ def _accepted_turn(authority, launch):
     return message_ref, reference
 
 
+def _record_prompt_revision(store, launch, rendered: RenderedPrompt, now: int) -> None:
+    """Record the gateway-rendered prompt revision on the run's ``EXEC`` record (#8113).
+
+    Idempotent per revision so repeated ``turn/next`` reads in a persistent session do
+    not churn the record that every other chat transaction fences on. A record that
+    cannot be written is an unavailable turn, not a silently unaudited one.
+    """
+    raw = store._read(f"TENANT#{launch.tenant_id}", f"EXEC#{launch.run_id}") or {}
+    fields = rendered.record()
+    if all(raw.get(name) == {"S": value} for name, value in fields.items()):
+        return
+    try:
+        store.client.update_item(
+            TableName=store.table,
+            Key=_encoded({"pk": f"TENANT#{launch.tenant_id}", "sk": f"EXEC#{launch.run_id}"}),
+            UpdateExpression="SET " + ", ".join(f"{name} = :{name}" for name in fields) + ", chat_prompt_rendered_at = :now",
+            ConditionExpression="#status = :active AND current_attempt = :attempt",
+            ExpressionAttributeNames={"#status": "status"},
+            ExpressionAttributeValues=_encoded(
+                {**{f":{name}": value for name, value in fields.items()}, ":now": now, ":active": "active", ":attempt": launch.attempt}
+            ),
+        )
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            raise ChatAuthorizationRefusedError("chat prompt record refused") from None
+        raise ChatAuthorizationUnavailableError("chat prompt record unavailable") from None
+    except BotoCoreError:
+        raise ChatAuthorizationUnavailableError("chat prompt record unavailable") from None
+
+
+def _rendered_turn_prompt(store, launch, now: int) -> RenderedPrompt:
+    rendered = render_system_prompt(_execution_persona(store, launch))
+    _record_prompt_revision(store, launch, rendered, now)
+    return rendered
+
+
 @router.post("/v1/chat/turn/next")
 @contract_errors
 async def sandbox_turn_next(
@@ -746,6 +791,7 @@ async def sandbox_turn_next(
             message=result["entries"][0]["message"]["content"],
             now=now,
         )
+    rendered = await run_in_threadpool(_rendered_turn_prompt, authority.store, launch, now)
     await run_in_threadpool(
         capabilities.verify, token, run_id=launch.run_id, session_id=launch.session_id, operation="turn.next", now=int(datetime.now(UTC).timestamp())
     )
@@ -755,6 +801,8 @@ async def sandbox_turn_next(
             "session_id": launch.session_id,
             "lease_generation": launch.lease_generation,
             "turn": result["entries"][0],
+            "system_prompt": rendered.system_prompt,
+            "prompt_revision": rendered.prompt_revision,
             **({"session_sequence": sequence} if sequence is not None else {}),
         },
         headers={"Cache-Control": "no-store"},

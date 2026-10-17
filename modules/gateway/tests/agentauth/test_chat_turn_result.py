@@ -306,3 +306,37 @@ async def test_valid_history_capability_does_not_imply_result_permission(client,
     assert (await commit(client, token)).status_code == 404
     assert (await fixtures.append(client, token)).status_code == 200
     assert "result_candidate" not in turn(runtime)
+
+
+EVIDENCE = {
+    "status": "ok",
+    "from": "2026-09-04T12:00:00Z",
+    "to": "2026-10-04T12:00:00Z",
+    "timezone": "UTC",
+    "observed_at": "2026-10-04T12:00:00Z",
+    "coverage": [{"source": "platform___my_work_items:github.work_items", "status": "available"}],
+    "sources": [{"label": "acme/widgets#14", "url": "https://github.com/acme/widgets/issues/14"}],
+    "has_more": False,
+}
+
+
+async def test_completed_result_records_the_answer_evidence_and_refuses_it_elsewhere(client, runtime, capability):
+    """#8113: the sources an answer rested on are part of the durable turn result."""
+    message_id = (await fixtures.append(client, capability)).json()["message_id"]
+    assert (await commit(client, capability, evidence=EVIDENCE)).status_code == 422
+    assert (
+        await commit(client, capability, outcome="completed", message_id=message_id, evidence={**EVIDENCE, "status": "guessed"})
+    ).status_code == 422
+    assert (
+        await commit(
+            client, capability, outcome="completed", message_id=message_id, evidence={**EVIDENCE, "sources": [{"label": "x", "url": "javascript:1"}]}
+        )
+    ).status_code == 422
+    assert "result_candidate" not in turn(runtime)
+    first = await commit(client, capability, outcome="completed", message_id=message_id, evidence=EVIDENCE)
+    assert first.status_code == 200, first.text
+    assert first.json()["evidence"] == EVIDENCE
+    assert turn(runtime)["result_candidate"]["evidence"] == EVIDENCE
+    assert (await commit(client, capability, outcome="completed", message_id=message_id, evidence=EVIDENCE)).json() == first.json()
+    changed = await commit(client, capability, outcome="completed", message_id=message_id, evidence={**EVIDENCE, "has_more": True})
+    assert changed.status_code == 409

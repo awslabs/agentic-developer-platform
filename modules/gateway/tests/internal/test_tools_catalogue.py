@@ -1,5 +1,7 @@
 """Public OpenAPI inputs retain parameters alongside request-body fields."""
 
+import pytest
+
 from src.internal.tools_catalogue import openapi_tool_schema, public_tool_schema
 
 
@@ -52,3 +54,41 @@ def test_path_parameters_operation_overrides_and_body_share_public_schema():
     assert path["parameters"][1]["required"] is True
     assert "description" not in action["parameters"][1]["schema"]
     assert action["requestBody"]["content"]["application/json"]["schema"]["required"] == ["text", "execution_id"]
+
+
+def test_tool_catalogue_adds_first_party_platform_tools_and_distinguishes_unconfigured_from_unavailable(monkeypatch):
+    """#8113: first-party read-only tools are catalogue entries governed like every other tool."""
+    from fastapi import HTTPException
+
+    from src.internal import tools_catalogue
+    from src.internal.tools_platform import PLATFORM_TOOL_NAMES
+
+    monkeypatch.delenv("ADP_TOOLS_GATEWAY_ROLE_ARN", raising=False)
+    only_first_party = tools_catalogue.tool_catalogue()
+    assert [tool["name"] for tool in only_first_party["tools"]] == sorted(PLATFORM_TOOL_NAMES)
+    assert all(tool["first_party"] is True and tool["read_only"] is True and tool["credential_kinds"] == [] for tool in only_first_party["tools"])
+    assert all(tool["inputSchema"]["type"] == "object" and tool["inputSchema"]["additionalProperties"] is False for tool in only_first_party["tools"])
+    assert only_first_party["connectors"] == [{"name": "platform", "credential_kinds": [], "dynamic": False, "first_party": True}]
+
+    monkeypatch.setenv("ADP_TOOLS_GATEWAY_ROLE_ARN", "arn:aws:iam::123456789012:role/tools")
+    deployed = {
+        "tools": [{"name": "browser.start", "connector": "browser"}],
+        "connectors": [{"name": "browser", "credential_kinds": [], "dynamic": False}],
+    }
+    monkeypatch.setattr(tools_catalogue, "gateway_catalogue", lambda: deployed)
+    merged = tools_catalogue.tool_catalogue()
+    assert [tool["name"] for tool in merged["tools"]] == ["browser.start", *sorted(PLATFORM_TOOL_NAMES)]
+    assert [connector["name"] for connector in merged["connectors"]] == ["browser", "platform"]
+
+    def unavailable():
+        raise HTTPException(503, "tool catalogue unavailable")
+
+    monkeypatch.setattr(tools_catalogue, "gateway_catalogue", unavailable)
+    with pytest.raises(HTTPException) as error:
+        tools_catalogue.tool_catalogue()
+    assert error.value.status_code == 503
+    monkeypatch.setattr(
+        tools_catalogue, "gateway_catalogue", lambda: {"tools": [{"name": "platform.other", "connector": "platform"}], "connectors": []}
+    )
+    with pytest.raises(HTTPException):
+        tools_catalogue.tool_catalogue()

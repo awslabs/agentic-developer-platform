@@ -31,7 +31,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.concurrency import run_in_threadpool
 
 from src.agentauth.routes import get_agent_runtime
+from src.internal.tool_entitlements import entitled_tools
 from src.internal.tools_access import tool_access_report
+from src.internal.tools_platform import PLATFORM_TOOL_NAMES
 from src.internal.tools_policy import ToolsPolicyStore
 from src.shared.config import get_settings
 from src.shared.database import get_db
@@ -42,6 +44,7 @@ from src.shared.identity.verification import (
     delivery_proves_ownership,
     is_proven,
 )
+from src.shared.identity.workspaces import primary_team_for_workspace
 from src.shared.models.audit import AuditLog
 from src.shared.models.organization import User
 from src.shared.models.vault import MagicLinkNonce, UserCredential, UserIdentity
@@ -225,24 +228,36 @@ async def get_tools_access(
         tenant_id=token_context.org_id,
         owner_id=owner.id,
     )
-    from src.admin.tool_routes import gateway_catalogue
+    from src.admin.tool_routes import tool_catalogue
 
-    catalogue = await run_in_threadpool(gateway_catalogue)
+    catalogue = await run_in_threadpool(tool_catalogue)
     return await tool_access_report(db, tenant_id=token_context.org_id, owner=owner, policy=policy, catalogue=catalogue)
 
 
-@router.get("/tools/consent")
-async def get_tools_consent(
-    token_context=Depends(get_current_user_context),
-    db: AsyncSession = Depends(get_db),
-    runtime=Depends(get_agent_runtime),
-) -> dict:
+async def _implicitly_allowed_tools(db, token_context) -> list[str]:
+    """First-party read-only tools the tenant entitles for this owner's team (#8113).
+
+    They need no admin per-user ``allowed_tools`` grant, so consent offers them whenever
+    the tenant has enabled them; a missing or non-human owner row offers nothing.
+    """
+    owner = await db.scalar(select(User).where(User.id == token_context.user_id, User.org_id == token_context.org_id))
+    if owner is None or owner.user_kind != "human" or owner.is_shadow:
+        return []
+    primary = await primary_team_for_workspace(db, owner, token_context.org_id)
+    team_id = primary.id if primary else owner.team_id
+    return await entitled_tools(db, tenant_id=token_context.org_id, team_id=team_id, names=PLATFORM_TOOL_NAMES)
+
+
+async def _consent_state(token_context, db, runtime) -> dict:
     await _resolve_user_id_in_context(token_context, db)
     if token_context.account_type != "human" or not token_context.org_id:
         raise HTTPException(403, "human authority required")
     policy = await run_in_threadpool(_tools_policy(runtime).get, tenant_id=token_context.org_id, owner_id=token_context.user_id)
+    implicit = await _implicitly_allowed_tools(db, token_context)
     if policy is None:
-        raise HTTPException(404, "tool policy not found")
+        if not implicit:
+            raise HTTPException(404, "tool policy not found")
+        return {"policy": None, "stored_allowed": [], "allowed_tools": implicit, "consented_tools": [], "revision": 0}
     allowed = policy.get("allowed_tools")
     consented = policy.get("consented_tools", [])
     if (
@@ -252,7 +267,23 @@ async def get_tools_consent(
         or not all(isinstance(tool, str) for tool in allowed + consented)
     ):
         raise HTTPException(503, "tool policy unavailable")
-    return {"allowed_tools": allowed, "consented_tools": consented, "revision": int(policy.get("revision", 0))}
+    return {
+        "policy": policy,
+        "stored_allowed": allowed,
+        "allowed_tools": [*allowed, *[tool for tool in implicit if tool not in allowed]],
+        "consented_tools": consented,
+        "revision": int(policy.get("revision", 0)),
+    }
+
+
+@router.get("/tools/consent")
+async def get_tools_consent(
+    token_context=Depends(get_current_user_context),
+    db: AsyncSession = Depends(get_db),
+    runtime=Depends(get_agent_runtime),
+) -> dict:
+    state = await _consent_state(token_context, db, runtime)
+    return {key: state[key] for key in ("allowed_tools", "consented_tools", "revision")}
 
 
 async def _record_tools_consent_audit(db, *, caller, operation_id, event_type, revision, previous, requested, outcome):
@@ -282,7 +313,7 @@ async def update_tools_consent(
     db: AsyncSession = Depends(get_db),
     runtime=Depends(get_agent_runtime),
 ) -> dict:
-    current = await get_tools_consent(token_context, db, runtime)
+    current = await _consent_state(token_context, db, runtime)
     if len(body.consented_tools) != len(set(body.consented_tools)) or not set(body.consented_tools).issubset(current["allowed_tools"]):
         raise HTTPException(400, "consent must name distinct entitled tools")
     if body.expected_revision != current["revision"]:
@@ -300,11 +331,15 @@ async def update_tools_consent(
     except Exception:
         raise HTTPException(503, detail={"error": "tool_consent_audit_unavailable", "operation_id": operation_id}) from None
     try:
+        if current["policy"] is None:
+            # Consent to an implicitly allowed first-party tool before any admin wrote this
+            # owner's policy: create the empty row the consent write fences on (#8113).
+            await run_in_threadpool(_tools_policy(runtime).ensure_policy, tenant_id=token_context.org_id, owner_id=token_context.user_id)
         await run_in_threadpool(
             _tools_policy(runtime).put_consent,
             tenant_id=token_context.org_id,
             owner_id=token_context.user_id,
-            allowed_tools=current["allowed_tools"],
+            allowed_tools=current["stored_allowed"],
             consented_tools=body.consented_tools,
             previous_consent=current["consented_tools"],
             expected_revision=current["revision"],

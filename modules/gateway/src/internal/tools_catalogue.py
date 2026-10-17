@@ -130,3 +130,31 @@ def gateway_catalogue() -> dict:
 
     except (BotoCoreError, ClientError, KeyError, TypeError, ValueError, yaml.YAMLError):
         raise HTTPException(503, "tool catalogue unavailable") from None
+
+
+def tool_catalogue() -> dict:
+    """The tenant tool catalogue: deployed AgentCore targets plus first-party platform tools (#8113).
+
+    ``gateway_catalogue()`` keeps its fail-closed contract for the façade authorization
+    path, where every tool must be a READY gateway target. Admin entitlement, per-user
+    policy, consent and access reporting use this composed view so first-party tools
+    are governed by the same layers. "Not configured" is distinguished from
+    "unavailable": a deployment without the tools platform (no
+    ``ADP_TOOLS_GATEWAY_ROLE_ARN``) still has its first-party tools, while a configured
+    gateway that cannot be read stays a 503 rather than a silently shorter catalogue.
+    """
+    from src.internal.tools_platform import PLATFORM_CONNECTOR, platform_catalogue
+
+    first_party = platform_catalogue()
+    if not os.environ.get("ADP_TOOLS_GATEWAY_ROLE_ARN"):
+        return first_party
+    deployed = gateway_catalogue()
+    if any(entry["connector"] == PLATFORM_CONNECTOR for entry in deployed["tools"]) or any(
+        connector["name"] == PLATFORM_CONNECTOR for connector in deployed["connectors"]
+    ):
+        # A gateway target that borrows the first-party namespace would make one name mean two tools.
+        raise HTTPException(503, "tool catalogue unavailable")
+    return {
+        "tools": sorted([*deployed["tools"], *first_party["tools"]], key=lambda entry: entry["name"]),
+        "connectors": sorted([*deployed["connectors"], *first_party["connectors"]], key=lambda entry: entry["name"]),
+    }

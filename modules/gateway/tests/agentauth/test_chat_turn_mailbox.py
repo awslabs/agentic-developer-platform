@@ -113,7 +113,7 @@ async def next_turn(client, token, *, workload="sandbox-token", **changes):
 
 
 async def test_bound_sandbox_reads_only_its_accepted_turn(mailbox):
-    client, _, token, _, envelope = mailbox
+    client, runtime, token, _, envelope = mailbox
     response = await next_turn(client, token)
     assert response.status_code == 200, response.text
     assert response.headers["cache-control"] == "no-store"
@@ -123,6 +123,23 @@ async def test_bound_sandbox_reads_only_its_accepted_turn(mailbox):
     assert response.json()["turn"]["message"]["content"] == envelope["message"]
     assert response.json()["turn"]["message"]["parts"] == [{"type": "file", "artifactId": "art_0123456789ab"}]
     assert token not in response.text
+    # The gateway renders the system prompt (#8113): platform preamble plus the EXEC persona,
+    # content-addressed and recorded on the EXEC record for audit.
+    from src.agentauth.chat_persona_prompt import PLATFORM_PREAMBLE, render_system_prompt
+
+    rendered = render_system_prompt("developer")
+    assert rendered.persona_source == "rules"
+    assert response.json()["system_prompt"] == rendered.system_prompt
+    assert response.json()["system_prompt"].startswith(PLATFORM_PREAMBLE)
+    assert response.json()["prompt_revision"] == rendered.prompt_revision
+    execution = runtime[1].store._read("TENANT#tenant", "EXEC#run-user")
+    assert execution["chat_prompt_revision"] == {"S": rendered.prompt_revision}
+    assert execution["chat_prompt_persona_source"] == {"S": "rules"}
+    assert execution["chat_prompt_rendered_at"] == {"N": str(runtime[-1])}
+    again = await next_turn(client, token)
+    assert again.status_code == 200, again.text
+    assert again.json()["prompt_revision"] == rendered.prompt_revision
+    assert runtime[1].store._read("TENANT#tenant", "EXEC#run-user") == execution
 
 
 @pytest.mark.parametrize("forgery", [{"run_id": "run-a"}, {"session_id": "session-other"}, {"user_id": "other"}])

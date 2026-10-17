@@ -9,6 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from src.agentauth.task_tool_policy import valid_tools
 from src.internal.tools_authorize import VENDOR_TOOL_SCOPES
+from src.internal.tools_platform import implicitly_allowed
 from src.shared.config import get_settings
 from src.shared.identity.oauth_providers import PROVIDER_SCOPES
 from src.shared.identity.workspaces import primary_team_for_workspace
@@ -68,10 +69,14 @@ async def tool_access_report(db, *, tenant_id, owner, policy, catalogue):
             reason = "tenant_disabled"
         elif team_grant is not None and not team_grant.enabled:
             reason = "team_disabled"
-        elif name not in allowed:
+        elif name not in allowed and not implicitly_allowed(name):
             reason = "not_allowed"
         elif name not in consented:
             reason = "not_consented"
+        elif implicitly_allowed(name):
+            # First-party read-only tools have no provider cost and no credential: tenant
+            # entitlement plus the owner's consent is the whole decision (#8113).
+            ceiling = Decimal(0)
         else:
             try:
                 ceiling = Decimal(str(costs.get(name)))

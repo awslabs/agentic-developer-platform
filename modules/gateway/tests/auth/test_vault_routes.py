@@ -242,6 +242,21 @@ async def _insert_identity(
 # ===========================================================================
 
 
+async def _add_entitlement(db, tool_name, *, enabled=True):
+    from sqlalchemy import select as _select
+
+    from src.shared.models.tool_entitlement import ToolEntitlement
+
+    row = await db.scalar(
+        _select(ToolEntitlement).where(ToolEntitlement.org_id == "org-acme", ToolEntitlement.team_id == "", ToolEntitlement.tool_name == tool_name)
+    )
+    if row is None:
+        db.add(ToolEntitlement(org_id="org-acme", team_id="", tool_name=tool_name, enabled=enabled))
+    else:
+        row.enabled = enabled
+    await db.commit()
+
+
 class TestAgentConsent:
     def test_owner_toggle_persists_and_non_owner_cannot_toggle(self, db, sm):
         event_loop = asyncio.get_event_loop()
@@ -278,6 +293,39 @@ class TestAgentConsent:
         assert write.call_count == 1
         assert client.put("/auth/tools/consent", json={"consented_tools": [], "expected_revision": 1}).status_code == 409
         assert write.call_count == 1
+
+    def test_entitled_first_party_tools_are_consentable_without_an_admin_policy_row(self, db, sm, monkeypatch):
+        """#8113: tenant entitlement is the admin grant for read-only platform tools; the owner still consents."""
+        asyncio.get_event_loop().run_until_complete(_add_entitlement(db, "platform.my_work_items"))
+        policy = {"row": None}
+        ensured = []
+
+        def ensure_policy(**kwargs):
+            ensured.append(kwargs)
+            policy["row"] = {"status": "active", "allowed_tools": [], "consented_tools": [], "revision": 0}
+
+        def write(**changes):
+            assert changes["allowed_tools"] == policy["row"]["allowed_tools"]
+            policy["row"]["consented_tools"] = changes["consented_tools"]
+            policy["row"]["revision"] += 1
+
+        store = SimpleNamespace(get=lambda **kwargs: policy["row"], ensure_policy=ensure_policy, put_consent=write)
+        monkeypatch.setattr(vault_routes, "_tools_policy", lambda runtime: store)
+        client = _make_app(ALICE, db, sm)
+        client.app.dependency_overrides[get_agent_runtime] = lambda: object()
+        assert client.get("/auth/tools/consent").json() == {"allowed_tools": ["platform.my_work_items"], "consented_tools": [], "revision": 0}
+        assert client.put("/auth/tools/consent", json={"consented_tools": ["platform.my_budget"], "expected_revision": 0}).status_code == 400
+        granted = client.put("/auth/tools/consent", json={"consented_tools": ["platform.my_work_items"], "expected_revision": 0})
+        assert granted.status_code == 200 and granted.json()["revision"] == 1
+        assert ensured == [{"tenant_id": "org-acme", "owner_id": "user-alice"}]
+        assert client.get("/auth/tools/consent").json()["consented_tools"] == ["platform.my_work_items"]
+        # A later admin policy row for a third-party tool is unioned with the entitled platform tools.
+        policy["row"]["allowed_tools"] = ["websearch.search"]
+        assert client.get("/auth/tools/consent").json()["allowed_tools"] == ["websearch.search", "platform.my_work_items"]
+        # A tenant that entitles nothing first-party keeps the pre-existing 404 for a missing policy.
+        asyncio.get_event_loop().run_until_complete(_add_entitlement(db, "platform.my_work_items", enabled=False))
+        policy["row"] = None
+        assert client.get("/auth/tools/consent").status_code == 404
 
     def test_consent_grant_and_revoke_have_independent_revisioned_audit_receipts(self, db, sm, monkeypatch):
         policy = {"status": "active", "allowed_tools": ["browser.start"], "consented_tools": [], "revision": 1}
@@ -1394,7 +1442,7 @@ def test_effective_tool_access_is_self_scoped_without_admin_permission(db, sm, m
         await db.commit()
 
     asyncio.get_event_loop().run_until_complete(seed())
-    monkeypatch.setattr(tool_routes, "gateway_catalogue", lambda: {"tools": [{"name": "browser.start"}]})
+    monkeypatch.setattr(tool_routes, "tool_catalogue", lambda: {"tools": [{"name": "browser.start"}]})
     policy = MagicMock(
         side_effect=lambda **kw: {
             "status": "active",

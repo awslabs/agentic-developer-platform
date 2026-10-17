@@ -39,7 +39,7 @@ async def test_admin_routes_require_scoped_human_and_reject_stale_or_foreign_tea
     monkeypatch.setattr(tool_routes.AccessControl, "check_permission", check_permission)
     monkeypatch.setattr(
         tool_routes,
-        "gateway_catalogue",
+        "tool_catalogue",
         lambda: {
             "tools": [
                 {
@@ -162,7 +162,7 @@ def test_catalogue_reads_deployed_target_schemas_and_refuses_ambiguity(monkeypat
         },
     ]
     monkeypatch.setattr(tools_catalogue.boto3, "client", lambda service: client)
-    assert tool_routes.gateway_catalogue() == {
+    assert tools_catalogue.gateway_catalogue() == {
         "tools": [
             {
                 "name": "browser.start",
@@ -190,11 +190,11 @@ def test_catalogue_reads_deployed_target_schemas_and_refuses_ambiguity(monkeypat
         if name == "list_gateways"
         else SimpleNamespace(paginate=lambda **kwargs: [{"items": [{"targetId": "t1", "status": "DELETING"}]}])
     )
-    assert tool_routes.gateway_catalogue()["tools"] == []
+    assert tools_catalogue.gateway_catalogue()["tools"] == []
     client.get_gateway_target.assert_not_called()
     client.get_gateway.return_value = {"roleArn": "another-role"}
     with pytest.raises(HTTPException) as error:
-        tool_routes.gateway_catalogue()
+        tools_catalogue.gateway_catalogue()
     assert error.value.status_code == 503
 
 
@@ -216,7 +216,7 @@ async def test_user_policy_admin_route_is_scoped_audited_and_cannot_consent(monk
     monkeypatch.setattr(tool_routes.AccessControl, "check_permission", check_permission)
     monkeypatch.setattr(
         tool_routes,
-        "gateway_catalogue",
+        "tool_catalogue",
         lambda: {
             "tools": [
                 {"name": "browser.start", "description": "Start browser", "inputSchema": {"type": "object"}},
@@ -352,7 +352,7 @@ def test_public_catalogue_omits_provider_recovery_and_preserves_other_connectors
         ]
     )
     monkeypatch.setattr(tools_catalogue.boto3, "client", lambda service: client)
-    catalogue = tool_routes.gateway_catalogue()
+    catalogue = tools_catalogue.gateway_catalogue()
     public_names = {f"{family.replace('-', '_')}.{name}" for family, names in public_operations.items() for name in names}
     assert {tool["name"] for tool in catalogue["tools"]} == public_names | {
         "github.operation_get",

@@ -412,3 +412,26 @@ def test_terminal_delivery_binds_the_registered_canonical_team_not_the_intake_te
     assert delivery["owner_principal"] == '["tenant","tenant","intake-team","shadow-row","webchat"]'
     with pytest.raises(ChatAuthorizationRefusedError, match="^chat terminal delivery owner mismatch$"):
         prepare_terminal_delivery({"chat_delivery": {"S": "not json"}}, SimpleNamespace(**OWNER_LAUNCH), TERMINAL, {"content": "Reply"})
+
+
+async def test_completed_result_with_evidence_finalizes_and_a_tampered_record_is_refused(client, runtime, ready):
+    """#8113: finalization accepts the recorded evidence verbatim and refuses an altered candidate."""
+    message_id = (await history.append(client, ready)).json()["message_id"]
+    assert (await results.commit(client, ready, outcome="completed", message_id=message_id, evidence=results.EVIDENCE)).status_code == 200
+    response = await request(client, runtime)
+    assert response.status_code == 200, response.text
+    assert response.json()["outcome"] == "completed" and response.json()["message_id"] == message_id
+    assert "evidence" not in response.json()  # the terminal delivery contract (response Lambda) is unchanged
+    assert results.turn(runtime)["result_candidate"]["evidence"] == results.EVIDENCE
+
+
+async def test_tampered_evidence_on_the_candidate_refuses_finalization(client, runtime, ready):
+    message_id = (await history.append(client, ready)).json()["message_id"]
+    assert (await results.commit(client, ready, outcome="completed", message_id=message_id, evidence=results.EVIDENCE)).status_code == 200
+    runtime[2].update_item(
+        Key=results.TURN,
+        UpdateExpression="SET result_candidate.evidence.#status = :forged",
+        ExpressionAttributeNames={"#status": "status"},
+        ExpressionAttributeValues={":forged": "invented"},
+    )
+    assert (await request(client, runtime)).status_code == 404

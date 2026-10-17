@@ -206,6 +206,33 @@ Catalogue lookup fails closed when that gateway is unavailable or ambiguous. The
 are not themselves credential access: owner consent, connected-account scopes and the
 credential broker still control use.
 
+**First-party platform tools (#8113, repository implementation).** The composed catalogue
+(`tool_catalogue()` in `src/internal/tools_catalogue.py`) is the AgentCore gateway's READY
+targets **plus** the gateway's own read-only platform tools declared in
+`src/internal/tools_platform.py` (`platform.my_flows`, `platform.my_agent_runs`,
+`platform.my_work_items`, `platform.my_budget`; connector `platform`, `first_party: true`,
+`read_only: true`, no credential kinds). Admin entitlement, per-user policy validation,
+consent and the access report use the composed view; the façade authorization path keeps
+reading the gateway targets only and refuses a first-party tool as
+`tool_chat_data_plane_only`, because these tools never run through the façade or AgentCore.
+They execute inside the gateway, under the chat turn capability, for the launch's tenant
+principal: `POST /v1/chat/data/tools/list` returns catalogue ∩ tenant entitlement ∩ owner
+consent for that principal (tools the tenant has not entitled are not revealed; consented
+but entitled-only tools are named as `withheld` with `not_consented`), and
+`POST /v1/chat/data/tools/call` re-evaluates that set, runs the read and records the same
+`tool_authorized` activity row the façade path writes, with a zero estimate. "Not configured"
+(no `ADP_TOOLS_GATEWAY_ROLE_ARN`) yields the first-party tools alone; a configured gateway
+that cannot be read still fails closed. Two deliberate deviations from the third-party
+rule set, both declared on the tool rather than inferred: first-party read-only tools are
+**implicitly allowed** for every tenant member once the tenant entitles them (no admin
+per-user `allowed_tools` write; `PUT /auth/tools/consent` offers them, creating the
+owner's empty policy row when none exists, and an admin policy write never prunes that
+consent), and they carry **no positive cost ceiling** (no provider spend, no budget
+reservation, no rate bucket). Consented MCP-backed tools are *not* offered to the default
+chat turn: the Crew relay (`/v1/chat/data/tools`) requires a persistent Crew binding the
+default sandbox turn does not hold, which the listing reports as
+`tools.mcp: unavailable (crew_binding_required)` instead of bypassing the relay.
+
 A missing or disabled **tenant** tool grant denies calls and omits that tool from discovery.
 A team's optional override inherits an enabled tenant grant when absent; an explicit team
 disable narrows it, but a team enable never broadens a disabled tenant grant. A team's cost
@@ -467,6 +494,7 @@ and evidence references for accounting reconciliation; an absent response does n
 | `credentials___*` | OpenAPI | vault broker routes | §7 [TLS-S07] |
 | `github___get_user`, `jira___get_issue`, `slack___get_user`, `slack___post_message` | OpenAPI | vendor APIs | optional OAuth targets; the signed decision and interceptor enforce each tool's connection scope [TLS-S15] |
 | `x_amz_bedrock_agentcore_search` | built-in | gateway | semantic tool discovery; keeps prompts small as the catalogue grows |
+| `platform___my_flows`, `platform___my_agent_runs`, `platform___my_work_items`, `platform___my_budget` | first-party (in-gateway) | orchestration flows, activity index, tenant GitHub App installation (read-only `issues`/`pull_requests`/`metadata`), `/me/budget` | chat data plane only (`/v1/chat/data/tools/*`), owner-scoped, results carry `source`/`observed_at`/`coverage` [#8113] |
 
 Search/interpreter/browser targets also expose the shared recovery operations in §5.3. They propagate the
 original execution, generation and operation identity into provider requests and the browser queue/consumer.

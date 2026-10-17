@@ -216,3 +216,40 @@ async def test_unavailable_team_resolution_never_reports_ready(monkeypatch, fail
         )
     assert refused.value.status_code == 503
     db.scalars.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_first_party_platform_tools_need_entitlement_and_consent_but_no_per_user_allow_or_cost(resolved_team):
+    """#8113: the access report applies the implicit allow and the zero ceiling of first-party read-only tools."""
+    db = SimpleNamespace(
+        scalars=AsyncMock(
+            return_value=SimpleNamespace(
+                all=lambda: [
+                    grant("platform.my_work_items"),
+                    grant("platform.my_budget"),
+                    grant("platform.my_flows"),
+                    grant("platform.my_flows", team="team-x", enabled=False),
+                ]
+            )
+        )
+    )
+    owner = SimpleNamespace(id="owner-one", team_id="team-x")
+    catalogue = {
+        "tools": [{"name": name} for name in ("platform.my_work_items", "platform.my_budget", "platform.my_flows", "platform.my_agent_runs")]
+    }
+    policy = {
+        "status": "active",
+        "allowed_tools": [],
+        "consented_tools": ["platform.my_work_items", "platform.my_flows"],
+        "tool_max_cost_usd": {},
+        "catalog": [],
+    }
+    report = await tools_access.tool_access_report(db, tenant_id="tenant-one", owner=owner, policy=policy, catalogue=catalogue)
+    by_name = {tool["name"]: tool for tool in report["tools"]}
+    assert by_name["platform.my_work_items"]["ready"] is True and by_name["platform.my_work_items"]["max_cost_usd"] == "0"
+    assert by_name["platform.my_budget"] == {**by_name["platform.my_budget"], "ready": False, "reason": "not_consented"}
+    assert by_name["platform.my_flows"]["reason"] == "team_disabled"
+    assert by_name["platform.my_agent_runs"]["reason"] == "tenant_disabled"
+    # No policy row at all: entitled first-party tools are still reported, waiting only on consent.
+    report = await tools_access.tool_access_report(db, tenant_id="tenant-one", owner=owner, policy=None, catalogue=catalogue)
+    assert {tool["name"]: tool["reason"] for tool in report["tools"]}["platform.my_work_items"] == "not_consented"

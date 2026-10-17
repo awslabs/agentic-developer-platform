@@ -81,6 +81,13 @@ cp -f "${REPO_ROOT}/modules/harness/jobs/harness_jobs/identity.py" "${TARGET}/ha
 mkdir -p "${TARGET}/harness-jobs/harness_jobs"
 find "${REPO_ROOT}/modules/harness/jobs/harness_jobs" -maxdepth 1 -name '*.py' -type f -exec cp -f {} "${TARGET}/harness-jobs/harness_jobs/" \;
 
+# Chat persona grounding (#8113): the gateway renders the sandbox's system prompt from
+# the same persona markdown the agent runtimes ship. Stage the rules tree so the image
+# reads `contracts/chat-personas/<persona>.md`; a checkout reads the rules tree directly
+# (src/agentauth/chat_persona_prompt.py). Never a hand-maintained copy.
+mkdir -p "${TARGET}/chat-personas"
+find "${REPO_ROOT}/modules/agent-factory/rules/personas" -maxdepth 1 -name '*.md' -type f -exec cp -f {} "${TARGET}/chat-personas/" \;
+
 # The README explains the no-install rule the staged copy depends on; keep it with
 # the copy so a reader inside the image is not left guessing.
 if [[ -f "${SOURCE}/README.md" ]]; then

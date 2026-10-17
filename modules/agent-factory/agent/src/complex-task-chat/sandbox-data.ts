@@ -3,8 +3,12 @@ import { GatewayArtifactStore } from './artifacts/gateway-artifact-store';
 import { GatewayContextManager } from './context/gateway-context';
 import { GatewaySummarizer } from './context/summarize/gateway-summarizer';
 import { AgentTool, AgentToolResult } from './context/types';
+import { GatewayDraftStore } from './draft/gateway-draft-store';
+import { draftToolsForTurn } from './draft/tools';
+import { AnswerEvidence } from './gateway/answer-evidence';
 import { ChatDataClient, ChatDataError } from './gateway/chat-data-client';
 import { GatewayMemoryProvider } from './memory/gateway-memory';
+import { EvidenceCollector, platformTools, toolListingSchema } from './platform/tools';
 
 type Scope = Awaited<ReturnType<ChatDataClient['sessionScope']>>;
 type AcceptedTurn = Awaited<ReturnType<ChatDataClient['nextTurn']>>;
@@ -16,6 +20,8 @@ export class SandboxDataRuntime {
   private readonly registered: Map<string, AgentTool>;
   private readonly memoryTools: string[];
   private readonly artifactTools: string[];
+  private readonly evidence = new EvidenceCollector();
+  private platformToolNames: string[] = [];
   private readonly scope: Scope;
   private readonly turn: AcceptedTurn;
 
@@ -29,7 +35,39 @@ export class SandboxDataRuntime {
     const artifactTools = this.artifacts.toolsForTurn({ sessionId: scope.session_id });
     this.memoryTools = memoryTools.map(tool => tool.name);
     this.artifactTools = artifactTools.map(tool => tool.name);
-    this.registered = new Map([...this.context.tools(), ...memoryTools, ...artifactTools].map(tool => [tool.name, tool]));
+    // The intent-refinement persona the gateway renders into the prompt expects `update_draft`
+    // (#8113); the gateway draft store already serves this session, so the tool is provided
+    // rather than its instructions stripped.
+    const draftTools = draftToolsForTurn(new GatewayDraftStore(client, scope.session_id), { sessionId: scope.session_id });
+    this.registered = new Map([...this.context.tools(), ...memoryTools, ...artifactTools, ...draftTools].map(tool => [tool.name, tool]));
+  }
+
+  /**
+   * First-party platform tools (#8113): the gateway lists only what the owner's tenant
+   * entitles and the owner consented to (tools layer, #7245), evaluated for this run's
+   * principal. A gateway without the listing route, or one that refuses it, leaves the
+   * turn without platform tools rather than with tools that cannot work; a broken
+   * capability still fails the turn.
+   */
+  private async registerPlatformTools(): Promise<void> {
+    let raw: unknown;
+    try {
+      raw = await this.client.runRequest('tools/list');
+    } catch (error) {
+      if (!(error instanceof ChatDataError) || error.code === 'expired' || error.reason !== undefined) throw error;
+      console.error(`[sandbox] platform tools unavailable on this gateway (${error.code}); continuing without them`);
+      return;
+    }
+    const listing = toolListingSchema.safeParse(raw);
+    if (!listing.success) throw new ChatDataError('invalid_response');
+    for (const tool of platformTools(this.client, listing.data, this.evidence)) {
+      if (this.registered.has(tool.name)) throw new ChatDataError('invalid_response');
+      this.registered.set(tool.name, tool);
+      this.platformToolNames.push(tool.name);
+    }
+    if (listing.data.withheld.length) {
+      console.error(`[sandbox] platform tools withheld: ${listing.data.withheld.map(entry => `${entry.name} (${entry.reason})`).join(', ')}`);
+    }
   }
 
   /**
@@ -68,7 +106,18 @@ export class SandboxDataRuntime {
       attachments.push({ id: part.artifactId, path: destination });
     }
     this.withdrawUnconfiguredTools();
+    await this.registerPlatformTools();
     return { ...history, memories, attachments, userMessage: this.turn.message.content };
+  }
+
+  /** Names of the first-party platform tools this turn may call (after `prepare`). */
+  platformTools(): string[] {
+    return [...this.platformToolNames];
+  }
+
+  /** Source coverage gathered from the platform tools called so far; undefined when none was. */
+  answerEvidence(): AnswerEvidence | undefined {
+    return this.evidence.compose();
   }
 
   tools(): AgentTool[] {
@@ -97,7 +146,9 @@ export class SandboxDataRuntime {
       userMessage: { role: 'user', content: this.turn.message.content },
       assistantMessage: { role: 'assistant', content: assistantContent },
     });
+    const evidence = this.answerEvidence();
     await this.client.submitTurnResult({ outcome: 'completed', message_id: messageId,
-      ...(replyGranularity ? { reply_granularity: replyGranularity } : {}) });
+      ...(replyGranularity ? { reply_granularity: replyGranularity } : {}),
+      ...(evidence ? { evidence } : {}) });
   }
 }

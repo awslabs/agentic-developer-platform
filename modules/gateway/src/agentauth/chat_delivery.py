@@ -142,6 +142,8 @@ class ChatDeliveryRelay:
         self.sequence = 0
         self.started = False
         self.text_bytes = 0
+        # Set by the model route when the sandbox reports its sources (#8113).
+        self.evidence = None
 
     @classmethod
     async def create(cls, authority, launch, operation_id, authorize):
@@ -223,6 +225,10 @@ class ChatDeliveryRelay:
         if not self.started:
             await self.publish({"event_type": "RUN_STARTED", "threadId": self.delivery.thread_id, "runId": self.delivery.task_id})
             await self.publish({"event_type": "TEXT_MESSAGE_START", "messageId": message_id, "role": "assistant"})
+            if self.evidence is not None:
+                # The frontend binds evidence to the assistant bubble by messageId (useAgUiEvents
+                # `answer_evidence`), so it is published as soon as that bubble exists.
+                await self.publish({"event_type": "CUSTOM", "name": "answer_evidence", "value": {"messageId": message_id, "evidence": self.evidence}})
             self.started = True
         for offset in range(0, len(event["text"]), 1024):
             await self.publish({"event_type": "TEXT_MESSAGE_CONTENT", "messageId": message_id, "delta": event["text"][offset : offset + 1024]})
