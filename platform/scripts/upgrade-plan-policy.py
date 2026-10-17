@@ -187,7 +187,8 @@ def agent_factory_retirement(resource, plan, account):
         current_sids = legacy_sids | {"HostedTaskChatSessionsWrite"}
         # Delegated chat (#7899) adds one bounded write grant on the chat-context
         # table (retained chat input + session mailbox partitions). It is accepted
-        # only with exactly these actions, resource and leading-key condition.
+        # only with exactly these actions (the #7983 shape adds the transaction
+        # ConditionCheck and partition Query), resource and leading-key condition.
         chat_data_sids = current_sids | {"ChatDataPlaneWrite"}
         if (set(old_by_sid) not in (legacy_sids, current_sids, chat_data_sids)
                 or len(old_by_sid) != len(statements) or len(new_by_sid) != len(new_statements)
@@ -198,7 +199,9 @@ def agent_factory_retirement(resource, plan, account):
         if "ChatDataPlaneWrite" in new_by_sid:
             grant = new_by_sid["ChatDataPlaneWrite"]
             if (grant.get("Effect") != "Allow"
-                    or set(grant.get("Action", [])) != {"dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"}
+                    or set(grant.get("Action", [])) not in ({"dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"},
+                                                     {"dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem",
+                                                      "dynamodb:ConditionCheckItem", "dynamodb:Query"})
                     or grant.get("Resource") != [chat_context]
                     or grant.get("Condition") != {"ForAllValues:StringLike": {"dynamodb:LeadingKeys": ["chat-input#*", "session#*"]}}):
                 return False

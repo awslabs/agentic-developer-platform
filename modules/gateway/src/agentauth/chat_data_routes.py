@@ -4,6 +4,7 @@ import asyncio
 import functools
 import hashlib
 import json
+import logging
 import os
 import time
 from datetime import UTC, datetime, timedelta
@@ -98,6 +99,8 @@ from src.shared.identity.workspaces import primary_team_for_workspace
 from src.shared.models.crew_executor import CrewExecutor
 from src.shared.schemas.auth import TokenContext
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(tags=["chat-data"])
 
 
@@ -169,7 +172,15 @@ def contract_errors(function):
         # anonymous outage: the body names the reason so the sandbox can end the turn visibly.
         except ChatModelPolicyUnavailableError as error:
             raise HTTPException(503, detail=error.detail(), headers={"Cache-Control": "no-store"}) from None
-        except (ChatAuthorizationUnavailableError, WorkloadUnavailableError, AuthorityStoreError, BotoCoreError, ClientError, SQLAlchemyError):
+        except (
+            ChatAuthorizationUnavailableError,
+            WorkloadUnavailableError,
+            AuthorityStoreError,
+            BotoCoreError,
+            ClientError,
+            SQLAlchemyError,
+        ) as error:
+            _log_unavailable(function, error)
             raise HTTPException(503, detail={"error": "chat_authority_unavailable"}, headers={"Cache-Control": "no-store"}) from None
         # Authentication failures are 401 so the sandbox knows to refresh or re-bootstrap;
         # a genuine capability that lacks authority for a resource stays a non-enumerating 404.
@@ -179,11 +190,27 @@ def contract_errors(function):
             raise HTTPException(401, detail={"error": "capability_invalid"}, headers={"Cache-Control": "no-store"}) from None
         except (ChatAuthorizationRefusedError, BootstrapRefusedError, WorkloadRefusedError):
             raise HTTPException(404, detail={"error": "chat_scope_refused"}, headers={"Cache-Control": "no-store"}) from None
-        except ValidationError:
+        except ValidationError as error:
             # A stored record that no longer matches its contract is unavailable data, not a caller error.
+            _log_unavailable(function, error)
             raise HTTPException(503, detail={"error": "chat_authority_unavailable"}, headers={"Cache-Control": "no-store"}) from None
 
     return wrapped
+
+
+def _log_unavailable(function, error: BaseException) -> None:
+    """Name the cause of an anonymous 503 in the gateway log (#7983).
+
+    The response body stays ``chat_authority_unavailable`` so callers learn nothing
+    about the store, but the operator reading the gateway log sees which exception
+    (for example a DynamoDB ``AccessDeniedException`` on a transaction item) made the
+    route unavailable. Only the exception class and its bounded message are logged;
+    tokens and payloads never reach this path.
+    """
+    logger.warning(
+        "Chat data route unavailable",
+        extra={"route": getattr(function, "__name__", "?"), "error_class": type(error).__name__, "error_detail": str(error)[:300]},
+    )
 
 
 class ResumeRequest(BaseModel):
