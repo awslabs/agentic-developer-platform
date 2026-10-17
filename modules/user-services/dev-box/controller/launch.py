@@ -226,7 +226,10 @@ async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_
                         ClientToken=operation.provider_token,
                         LaunchTemplate={"LaunchTemplateId": launch_template.template_id, "Version": launch_template.version},
                         MinCount=1, MaxCount=1,
-                        TagSpecifications=[{"ResourceType": kind, "Tags": tag_list} for kind in ("instance", "volume")],
+                        # The controller policy authorizes RunInstances on instance, volume AND
+                        # network-interface resources only when each carries the ownership
+                        # request tags, so the primary ENI must be tagged at launch too.
+                        TagSpecifications=[{"ResourceType": kind, "Tags": tag_list} for kind in ("instance", "volume", "network-interface")],
                     )
             except ClientError as failure:
                 # Only a synchronous RunInstances error is classified: a refused describe says nothing about the launch.

@@ -603,3 +603,11 @@ def test_controller_carries_only_approved_image_profile_revision():
     seal()
     with pytest.raises(ValueError, match="profile is not pinned"):
         validate_release(manifest, outputs, "example-deployment")
+
+
+def test_launch_tags_instance_volume_and_primary_interface(tmp_path):
+    """The controller policy requires ownership request tags on instance, volume and ENI."""
+    import inspect
+
+    source = inspect.getsource(MODULE.reconcile_setup)
+    assert '("instance", "volume", "network-interface")' in source
