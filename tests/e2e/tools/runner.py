@@ -4,6 +4,7 @@ import argparse
 import fnmatch
 import hashlib
 import json
+import math
 import os
 import re
 import select
@@ -14,10 +15,12 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.request import urlopen
+from uuid import UUID
 from xml.etree import ElementTree
 
 from tests.e2e.tools.scenarios import (
     BASE_STORIES,
+    CLIENTS,
     LIFECYCLE_FIXTURES,
     FixtureUnavailable,
     fixture_for_cell,
@@ -41,17 +44,22 @@ class Scenario:
 SCENARIOS = tuple(
     Scenario("SCN-TLS-" + number, stories, "list_tools" if number == "0017" else "unavailable")
     for number, stories in BASE_STORIES.items()
-) + tuple(Scenario(fixture.identifier, fixture.stories, "lifecycle") for fixture in LIFECYCLE_FIXTURES)
+) + tuple(Scenario(fixture.identifier, fixture.stories, "lifecycle") for fixture in LIFECYCLE_FIXTURES) + (
+    Scenario("SCN-01", ("AC-01",), "contract_ac01"),
+    Scenario("SCN-02", ("AC-02",), "contract_ac02"),
+    Scenario("SCN-03", ("AC-03",), "contract_ac03"),
+    Scenario("SCN-04", ("AC-04",), "contract_ac04"),
+)
 FIXTURES = {fixture.identifier: fixture for fixture in LIFECYCLE_FIXTURES}
 
 
 def validate_scenarios(scenarios):
     identifiers = set()
     for case in scenarios:
-        if not re.fullmatch(r"SCN-TLS-[0-9]{4}", case.identifier) or case.identifier in identifiers:
-            raise ValueError("scenario IDs must be unique SCN-TLS-nnnn values")
+        if not re.fullmatch(r"SCN-(?:TLS-[0-9]{4}|0[1-4])", case.identifier) or case.identifier in identifiers:
+            raise ValueError("scenario IDs must be unique SCN-TLS-nnnn or SCN-0n values")
         if not case.stories or len(set(case.stories)) != len(case.stories) or any(
-            not re.fullmatch(r"TLS-(?:S|C|D)[0-9]{2}", story) for story in case.stories
+            not re.fullmatch(r"(?:TLS-(?:S|C|D)[0-9]{2}|AC-0[1-4])", story) for story in case.stories
         ):
             raise ValueError(f"{case.identifier}: at least one valid, unique story tag is required")
         identifiers.add(case.identifier)
@@ -60,8 +68,8 @@ def validate_scenarios(scenarios):
 
 
 def select_scenarios(pattern, scenarios=SCENARIOS):
-    selected = [case for case in scenarios if pattern in {"full", "l5"} or
-                fnmatch.fnmatchcase(case.identifier, pattern)]
+    selected = [case for case in scenarios if (pattern in {"full", "l5"} and
+                case.identifier.startswith("SCN-TLS-")) or fnmatch.fnmatchcase(case.identifier, pattern)]
     if not selected:
         raise ValueError("scenario filter selected no registered scenarios")
     return selected
@@ -98,7 +106,7 @@ class MCPClient:
                 self.process.kill()
                 self.process.communicate(timeout=3)
 
-    def request(self, method, params=None):
+    def request_raw(self, method, params=None):
         self.sequence += 1
         payload = {"jsonrpc": "2.0", "id": self.sequence, "method": method}
         if params is not None:
@@ -117,9 +125,192 @@ class MCPClient:
         line, _, rest = self.pending.partition(b"\n")
         self.pending = bytearray(rest)
         decoded = json.loads(line)
+        if decoded.get("id") != self.sequence or decoded.get("jsonrpc") != "2.0":
+            raise ValueError("MCP request returned an unexpected response")
+        return decoded
+
+    def request(self, method, params=None):
+        decoded = self.request_raw(method, params)
         if decoded.get("id") != self.sequence or decoded.get("jsonrpc") != "2.0" or "error" in decoded:
             raise ValueError("MCP request failed or returned an unexpected response")
         return decoded["result"]
+
+
+def contract_ac01(client, fixture):
+    """Exercise advertised arguments without claiming synthetic results as live acceptance."""
+    if set(fixture) != {"query", "code", "language"} or not all(
+        isinstance(value, str) and value for value in fixture.values()
+    ):
+        raise ValueError("isolated search and interpreter fixture required")
+    listing = client.request("tools/list")
+    required = {"websearch___search": ["query"], "code_interpreter___start": [],
+                "code_interpreter___execute": ["session_id", "code", "language", "execution_ref"],
+                "code_interpreter___close": ["session_id", "execution_ref"]}
+    schemas = {tool["name"]: tool["inputSchema"] for tool in listing["tools"]}
+    for name, fields in required.items():
+        schema = schemas[name]
+        if (schema.get("x-adp-schema-version") != "1.0" or
+                set(schema.get("required", [])) != set(fields) or
+                not set(fields) <= set(schema.get("properties", {})) or
+                {"request_id", "execution_id", "adp_assertion"} & set(schema.get("properties", {}))):
+            raise ValueError("advertised tool schema requires unusable authority")
+
+    def invoke(name, arguments):
+        response = client.request("tools/call", {"name": name, "arguments": arguments})
+        receipt = json.loads(response["content"][0]["text"])
+        if response.get("isError") or receipt.get("status") != "confirmed":
+            raise ValueError("tool did not return a confirmed receipt")
+        return receipt
+
+    search = invoke("websearch___search", {"query": fixture["query"]})
+    start = invoke("code_interpreter___start", {})
+    session = start.get("result")
+    while isinstance(session, dict) and "session_id" not in session:
+        session = session.get("result")
+    if not isinstance(session, dict) or not isinstance(session.get("session_id"), str):
+        raise ValueError("start did not return a session handle")
+    reference = str(UUID(start["operation_ref"]))
+    binding = {"execution_ref": reference, "session_id": session["session_id"]}
+    try:
+        execute = invoke("code_interpreter___execute", {**binding, "code": fixture["code"],
+                                                          "language": fixture["language"]})
+    finally:
+        close = invoke("code_interpreter___close", binding)
+    return {"request_ids": [str(UUID(receipt["operation_ref"])) for receipt in (search, start, execute, close)],
+            "execution_id": str(UUID(start["execution_id"])), "close_receipt_status": close["status"],
+            "receipt_ids": [receipt.get("receipt_id") for receipt in (search, start, execute, close)],
+            "cleanup": {"status": "not-verified", "provider_termination": None}}
+
+
+def contract_ac02(client, fixture):
+    if (set(fixture) != {"foreign_ref", "foreign_session"} or
+            not isinstance(fixture["foreign_ref"], str) or
+            not isinstance(fixture["foreign_session"], str) or not fixture["foreign_session"] or
+            str(UUID(fixture["foreign_ref"])) != fixture["foreign_ref"]):
+        raise ValueError("isolated foreign-handle fixture required")
+    cases = [
+        ({"name": "websearch___search", "arguments": {"query": "isolated search"},
+          "request_id": fixture["foreign_ref"]}, ("Tool name and object arguments required",)),
+        ({"name": "websearch___search", "arguments": {"query": "isolated search",
+          "adp_assertion": "untrusted"}}, ("Server-owned authority arguments are not accepted",)),
+        ({"name": "code_interpreter___execute", "arguments": {"execution_ref": fixture["foreign_ref"],
+          "session_id": fixture["foreign_session"], "code": "print(1)", "language": "python"}},
+         ("Unknown operation reference", "Execution reference belongs to a different login")),
+        ({"name": "websearch___search", "arguments": {"query": 42}},
+         ("Arguments do not match the advertised client schema",)),
+    ]
+    for params, messages in cases:
+        packet = client.request_raw("tools/call", params)
+        error = packet.get("error", {})
+        if (packet.get("jsonrpc") != "2.0" or error.get("code") != -32603 or
+                not any(message in error.get("message", "") for message in messages) or "result" in packet):
+            raise ValueError("invalid call was not rejected before dispatch")
+    return {"rejected_calls": len(cases), "provider_dispatch": "not-verified"}
+
+
+def contract_ac03(client, client_factory, command, fault_driver, fixture):
+    if (set(fixture) != {"query", "changed_query"} or
+            not all(isinstance(value, str) and value for value in fixture.values()) or
+            fixture["query"] == fixture["changed_query"]):
+        raise ValueError("isolated lost-reply fixture required")
+    before = fault_driver.provider_calls()
+    fault_driver.arm_drop()
+    try:
+        client.request("tools/call", {"name": "websearch___search", "arguments": {"query": fixture["query"]}})
+    except TimeoutError:
+        pass
+    else:
+        raise ValueError("reply-loss injection did not occur")
+
+    with client_factory(command) as recovered:
+        listed = recovered.request("tools/call", {"name": "adp___operations_list", "arguments": {}})
+        operations = json.loads(listed["content"][0]["text"])["operations"]
+        if len(operations) != 1 or operations[0]["tool"] != "websearch___search":
+            raise ValueError("original operation was not retained in the isolated store")
+        reference = str(UUID(operations[0]["operation_ref"]))
+        if operations[0]["status"] != "unknown":
+            raise ValueError("lost reply did not preserve uncertain operation")
+
+        def retry(query):
+            response = recovered.request("tools/call", {"name": "adp___operation_retry", "arguments": {
+                "operation_ref": reference, "tool": "websearch___search", "arguments": {"query": query}}})
+            return json.loads(response["content"][0]["text"])
+
+        conflict = retry(fixture["changed_query"])
+        if conflict.get("status") != "rejected" or conflict.get("operation_ref") != reference:
+            raise ValueError("changed payload did not conflict with original operation")
+        receipt = retry(fixture["query"])
+        if receipt.get("status") != "confirmed" or receipt.get("operation_ref") != reference:
+            raise ValueError("original operation could not be recovered")
+    if fault_driver.provider_calls() - before != 1:
+        raise ValueError("provider action was repeated after reconnect")
+    return {"request_id": reference, "status": "confirmed", "changed_payload": "rejected",
+            "observed_provider_calls": 1, "provider_dispatch": "not-independently-verified",
+            "cleanup": {"status": "not-applicable", "reason": "read-only search"}}
+
+
+def validate_contract_ac04_fixture(fixture):
+    fields = {"query", "code", "language", "client_version", "max_seconds", "cleanup_seconds",
+              "session_ttl_seconds", "max_cost_usd", "unit_cost_usd", "pricing_source", "authority_confirmed"}
+    if not isinstance(fixture, dict) or set(fixture) != fields:
+        raise FixtureUnavailable("private client, pricing and authority fixture required")
+    if (fixture["authority_confirmed"] is not True or
+            any(not isinstance(fixture[name], str) or not fixture[name] for name in
+                ("query", "code", "language", "client_version", "pricing_source")) or
+            type(fixture["max_seconds"]) is not int or not 0 < fixture["max_seconds"] <= 300 or
+            type(fixture["session_ttl_seconds"]) is not int or not 0 < fixture["session_ttl_seconds"] <= 300 or
+            type(fixture["cleanup_seconds"]) is not int or not 0 < fixture["cleanup_seconds"] <= 600 or
+            any(type(fixture[name]) not in {int, float} or not math.isfinite(fixture[name]) or fixture[name] <= 0 for name in
+                ("max_cost_usd", "unit_cost_usd")) or
+            fixture["max_cost_usd"] > 20 or fixture["unit_cost_usd"] * 4 > fixture["max_cost_usd"]):
+        raise FixtureUnavailable("confirmed authority and priced bounded fixture required")
+
+
+def contract_ac04(client, fixture, observer, *, live=False, clock=time.monotonic):
+    validate_contract_ac04_fixture(fixture)
+    if getattr(client, "version", None) != fixture["client_version"]:
+        raise ValueError("pinned client version does not match fixture")
+    started = clock()
+    result = contract_ac01(client, {key: fixture[key] for key in ("query", "code", "language")})
+    if clock() - started > fixture["max_seconds"]:
+        raise ValueError("stateful fixture exceeded its bounded duration")
+    if not all(isinstance(receipt_id, str) and receipt_id for receipt_id in result["receipt_ids"]):
+        raise ValueError("client did not retain authorization receipts")
+    if not live or observer is None or not callable(getattr(observer, "observe", None)):
+        return "blocked", "independent provider readback and cleanup unavailable", result
+    try:
+        observed = observer.observe(execution_id=result["execution_id"],
+                                    request_ids=tuple(result["request_ids"]),
+                                    timeout=fixture["cleanup_seconds"])
+    except (FixtureUnavailable, ValueError, TimeoutError, OSError, KeyError):
+        return "blocked", "independent provider readback unavailable", result
+    if (not isinstance(observed, dict) or
+            any(not isinstance(observed.get(name), list) or
+                any(not isinstance(value, str) for value in observed[name])
+                for name in ("request_ids", "receipt_ids"))):
+        return "blocked", "independent provider readback unavailable", result
+    if (observed.get("source") != "provider-control-plane" or
+            observed.get("execution_id") != result["execution_id"] or
+            set(observed.get("request_ids", [])) != set(result["request_ids"]) or
+            set(observed.get("receipt_ids", [])) != set(result["receipt_ids"])):
+        return "blocked", "provider readback does not match client receipts", result
+    if observed.get("termination") == "failed" or observed.get("cleanup_status") == "failed":
+        return "fail", "provider cleanup failed", result
+    if (observed.get("termination") != "stopped" or observed.get("cleanup_status") != "confirmed" or
+            not observed.get("termination_observed_at") or
+            type(observed.get("provider_request_count")) is not int or
+            type(observed.get("session_count")) is not int or
+            type(observed.get("session_ttl_seconds")) is not int or
+            type(observed.get("cleanup_elapsed_seconds")) not in {int, float} or
+            type(observed.get("cost_usd")) not in {int, float}):
+        return "blocked", "independent provider count, session, cost or cleanup missing", result
+    if (observed["provider_request_count"] != 4 or observed["session_count"] != 1 or
+            not 0 < observed["session_ttl_seconds"] <= fixture["session_ttl_seconds"] or
+            not 0 <= observed["cleanup_elapsed_seconds"] <= fixture["cleanup_seconds"] or
+            not 0 <= observed["cost_usd"] <= fixture["max_cost_usd"]):
+        return "fail", "provider calls, session, cleanup or cost exceeded bounds", result
+    result["cleanup"] = {"status": "confirmed", "provider_termination": "stopped"}
+    return "pass", "independent provider requests and cleanup confirmed", result
 
 
 def verify_gateway(url):
@@ -152,7 +343,7 @@ def write_results(directory, report):
 
 def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, facade_image, *, command,
              scenarios=SCENARIOS, client_factory=MCPClient, fault_driver_factory=None,
-             provider_observer=None, live=False):
+             provider_observer=None, live=False, contract_fixture=None, pinned_client_factory=None):
     if not IMAGE.fullmatch(facade_image) or not IMAGE.fullmatch(gateway_image) or not REVISION.fullmatch(gateway_revision):
         raise ValueError("verified gateway and façade images and expected revision required")
     report = {"evidence_schema": "workflow-evaluation/v1", "schema_version": 1,
@@ -165,21 +356,84 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
     try:
         validate_scenarios(scenarios)
         selected = select_scenarios(pattern, scenarios)
-        selected_cells = [(case, client_name, tool) for case in selected
-                          for client_name, tool in matrix_cells(case.identifier)]
+        selected_cells = [(case, client_name, tool) for case in selected for client_name, tool in
+                          ([(client_name, "contract") for client_name in CLIENTS] if case.action == "contract_ac04"
+                           else [("cli", "contract")] if case.action in {"contract_ac01", "contract_ac02", "contract_ac03"}
+                           else matrix_cells(case.identifier))]
         for case, client_name, tool in selected_cells:
             report["scenarios"].append({"scenario_id": case.identifier,
                                         "cell_id": client_name + ":" + tool,
                                         "tags": ["@scenario " + case.identifier] +
-                                        ["@story " + story for story in case.stories],
+                                        [("@acceptance " if story.startswith("AC-") else "@story ") + story
+                                         for story in case.stories],
                                         "client": client_name, "tool": tool,
                                         "client_version": None, "status": "not-run"})
         verify_gateway(gateway_url)
+        reserved_cost_usd = 0
         with client_factory(command) as client:
             for (case, client_name, tool), row in zip(selected_cells, report["scenarios"]):
-                if client_name == "cli":
+                if client_name == "cli" and case.action != "contract_ac04":
                     row["client_version"] = client.version
                 try:
+                    if case.action == "contract_ac04":
+                        fixture = contract_fixture.get(client_name) if isinstance(contract_fixture, dict) else None
+                        try:
+                            validate_contract_ac04_fixture(fixture)
+                        except FixtureUnavailable:
+                            row["reason"] = "priced authorized per-client fixture unavailable"
+                            continue
+                        if reserved_cost_usd + fixture["max_cost_usd"] > 20:
+                            row["reason"] = "run-wide $20 cost bound exceeded"
+                            continue
+                        row["fixture_bounds"] = {key: fixture[key] for key in
+                                                 ("max_seconds", "session_ttl_seconds", "cleanup_seconds", "max_cost_usd")}
+                        if pinned_client_factory is None or (live and provider_observer is None):
+                            row["reason"] = "pinned client adapter or independent provider observer unavailable"
+                            continue
+                        try:
+                            adapter = pinned_client_factory(client_name, fixture)
+                        except FixtureUnavailable:
+                            adapter = None
+                        if adapter is None:
+                            row["reason"] = "pinned client adapter unavailable"
+                            continue
+                        reserved_cost_usd += fixture["max_cost_usd"]
+                        with adapter as pinned:
+                            row["client_version"] = getattr(pinned, "version", None)
+                            row["status"], row["reason"], row["observations"] = contract_ac04(
+                                pinned, fixture, provider_observer, live=live)
+                        continue
+                    if case.action == "contract_ac01":
+                        if contract_fixture is None:
+                            row["reason"] = "isolated search and interpreter fixture unavailable"
+                            continue
+                        row["observations"] = contract_ac01(client, contract_fixture)
+                        row["status"] = "blocked"
+                        row["reason"] = "independent provider readback and cleanup unavailable"
+                        continue
+                    if case.action == "contract_ac02":
+                        if contract_fixture is None:
+                            row["reason"] = "isolated foreign-handle fixture unavailable"
+                            continue
+                        row["observations"] = contract_ac02(client, contract_fixture)
+                        row["status"] = "blocked"
+                        row["reason"] = "independent provider dispatch counter unavailable"
+                        continue
+                    if case.action == "contract_ac03":
+                        if contract_fixture is None or fault_driver_factory is None:
+                            row["reason"] = "isolated lost-reply fixture or fault driver unavailable"
+                            continue
+                        try:
+                            driver = fault_driver_factory(case, client_name, tool)
+                        except FixtureUnavailable:
+                            driver = None
+                        if driver is None:
+                            row["reason"] = "isolated lost-reply fault driver unavailable"
+                            continue
+                        row["observations"] = contract_ac03(client, client_factory, command, driver, contract_fixture)
+                        row["status"] = "blocked"
+                        row["reason"] = "independent provider dispatch readback unavailable"
+                        continue
                     if case.action == "lifecycle":
                         fixture = fixture_for_cell(FIXTURES[case.identifier], tool)
                         row["fixture"] = fixture_summary(fixture)

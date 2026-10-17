@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from tools_facade import server
-from tools_facade.server import GatewayAuthorizer, create_app
+from tools_facade.server import GatewayAuthorizer, ToolDescription, client_tool_description, create_app
 
 TOOL = {"name": "websearch___search", "description": "Search the web", "inputSchema": {"type": "object"}}
 CALL = {"tool": TOOL["name"], "arguments": {"query": "example"},
@@ -57,8 +57,58 @@ def test_laptop_lists_only_gateway_authorized_tools(path):
     gateway, provider = FakeGateway(), FakeAgentCore()
     response = TestClient(create_app(gateway=gateway, agentcore=provider)).get(path, headers=BEARER)
     assert response.status_code == 200
-    assert response.json() == {"tools": [TOOL], "receipt_id": "gateway-receipt", "root_human_id": "person-one"}
+    assert response.json() == {"tools": [client_tool_description(ToolDescription.model_validate(TOOL))],
+                               "receipt_id": "gateway-receipt", "root_human_id": "person-one"}
     assert gateway.calls == ["Bearer laptop-access-token"]
+    assert provider.calls == []
+
+
+def test_discovery_hides_provider_authority_and_requires_owned_state_reference():
+    class SchemaGateway(FakeGateway):
+        async def list_tools(self, headers):
+            listing = await super().list_tools(headers)
+            provider_schema = {"type": "object", "properties": {"execution_id": {"type": "string"},
+                "request_id": {"type": "string"}, "adp_assertion": {"type": "string"},
+                "query": {"type": "string"}}, "required": ["execution_id", "request_id", "query"]}
+            listing["tools"] = [{**TOOL, "inputSchema": provider_schema},
+                {"name": "code_interpreter___start", "description": "Start", "inputSchema": provider_schema},
+                {"name": "code_interpreter___execute", "description": "Execute", "inputSchema": provider_schema},
+                {"name": "browser___start", "description": "Start browser", "inputSchema": provider_schema},
+                {"name": "browser___step", "description": "Step", "inputSchema": provider_schema}]
+            return listing
+
+    gateway, provider = SchemaGateway(), FakeAgentCore()
+    response = TestClient(create_app(gateway=gateway, agentcore=provider)).get("/agent/tools", headers=BEARER)
+    assert response.status_code == 200
+    schemas = {tool["name"]: tool["inputSchema"] for tool in response.json()["tools"]}
+    assert schemas["websearch___search"]["required"] == ["query"]
+    assert schemas["code_interpreter___start"]["required"] == []
+    assert schemas["browser___start"]["required"] == ["url"]
+    for name in ("code_interpreter___execute", "browser___step"):
+        assert "execution_ref" in schemas[name]["required"]
+    for schema in schemas.values():
+        assert schema["x-adp-schema-version"] == "1.0"
+        assert schema["additionalProperties"] is False
+        assert not {"execution_id", "request_id", "adp_assertion"} & set(schema["properties"])
+    assert provider.calls == []
+
+
+def test_facade_invalid_search_rejects_before_provider_dispatch():
+    class SearchGateway(FakeGateway):
+        async def authorize(self, tool, arguments, headers):
+            return self.decision(headers)
+
+    class SearchProvider(server.AgentCoreClient):
+        def __init__(self):
+            self.calls = []
+
+        async def invoke(self, tool, arguments, decision):
+            self.calls.append(arguments)
+
+    gateway, provider = SearchGateway(), SearchProvider()
+    response = TestClient(create_app(gateway=gateway, agentcore=provider)).post("/agent/tools/call",
+        json={**CALL, "arguments": {"query": "example", "execution_id": CALL["request_id"]}}, headers=BEARER)
+    assert response.status_code == 422
     assert provider.calls == []
 
 

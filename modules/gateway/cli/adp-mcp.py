@@ -111,17 +111,69 @@ def gateway_request(path, body=None, *, context=None):
 LOCAL_TOOLS = [
     {"name": "adp___operations_list", "description": "List locally stored ADP operation references for recovery.",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "adp___operation_retry", "description": "Read a known receipt, or explicitly retry the saved ID and payload after a lost reply.",
-     "inputSchema": {"type": "object", "properties": {"request_id": {"type": "string"}}, "required": ["request_id"]}},
+    {"name": "adp___operation_retry", "description": "Read or explicitly retry a saved operation; supplied tool and arguments must match.",
+     "inputSchema": {"type": "object", "properties": {"operation_ref": {"type": "string", "format": "uuid"},
+         "tool": {"type": "string"}, "arguments": {"type": "object"}}, "required": ["operation_ref"],
+         "additionalProperties": False}},
     {"name": "adp___operation_status", "description": "Read the owner-authorized receipt without resubmitting the operation.",
-     "inputSchema": {"type": "object", "properties": {"request_id": {"type": "string"}}, "required": ["request_id"]}},
+     "inputSchema": {"type": "object", "properties": {"operation_ref": {"type": "string", "format": "uuid"}},
+                     "required": ["operation_ref"]}},
     {"name": "adp___artifact_read", "description": "Read a bounded chunk of an owned result artifact; sha256 covers the full result.",
-     "inputSchema": {"type": "object", "properties": {"request_id": {"type": "string"},
+     "inputSchema": {"type": "object", "properties": {"operation_ref": {"type": "string", "format": "uuid"},
          "offset": {"type": "integer", "minimum": 0}, "length": {"type": "integer", "minimum": 1, "maximum": 8192}},
-         "required": ["request_id"]}},
+         "required": ["operation_ref"]}},
     {"name": "adp___execution_close", "description": "Fence an owned execution; cleanup may remain pending after close.",
-     "inputSchema": {"type": "object", "properties": {"request_id": {"type": "string"}}, "required": ["request_id"]}},
+     "inputSchema": {"type": "object", "properties": {"operation_ref": {"type": "string", "format": "uuid"}},
+                     "required": ["operation_ref"]}},
 ]
+LOCAL_TOOLS = [{**tool, "inputSchema": {**tool["inputSchema"], "additionalProperties": False,
+                                       "x-adp-schema-version": "1.0"}} for tool in LOCAL_TOOLS]
+
+TOOL_ARGUMENTS = {
+    "websearch___search": ({"query"}, set()),
+    "code_interpreter___start": (set(), set()),
+    "code_interpreter___execute": ({"execution_ref", "session_id", "code", "language"}, set()),
+    "code_interpreter___result": ({"execution_ref", "session_id", "provider_id"}, set()),
+    "code_interpreter___file": ({"execution_ref", "session_id", "path"}, set()),
+    "code_interpreter___close": ({"execution_ref", "session_id"}, set()),
+    "browser___start": ({"url"}, set()),
+    "browser___step": ({"execution_ref", "session_id", "view_id", "action"},
+                       {"candidate_id", "url", "seconds"}),
+    "browser___inspect": ({"execution_ref", "session_id", "view_id"}, set()),
+    "browser___close": ({"execution_ref", "session_id"}, set()),
+}
+AUTHORITY_ARGUMENTS = {"request_id", "execution_id", "adp_assertion", "user_id", "tenant_id",
+                       "root_human_id", "run_id", "workload_id"}
+
+
+def validate_arguments(tool, arguments):
+    if AUTHORITY_ARGUMENTS & arguments.keys():
+        raise ToolError("Server-owned authority arguments are not accepted")
+    fields = TOOL_ARGUMENTS.get(tool)
+    if fields is None:
+        return
+    required, optional = fields
+    if required - arguments.keys() or arguments.keys() - required - optional:
+        raise ToolError("Arguments do not match the advertised client schema")
+    if any((type(value) is not int if name == "seconds" else not isinstance(value, str) or not value)
+           for name, value in arguments.items()):
+        raise ToolError("Arguments do not match the advertised client schema")
+
+
+def validate_local_arguments(tool, arguments):
+    allowed = {"operation_ref", "request_id"} | ({"offset", "length"} if tool == "adp___artifact_read" else set())
+    if tool == "adp___operation_retry":
+        allowed |= {"tool", "arguments"}
+        if (("tool" in arguments) != ("arguments" in arguments) or
+                ("tool" in arguments and (not isinstance(arguments["tool"], str) or
+                                          not isinstance(arguments["arguments"], dict)))):
+            raise ToolError("Arguments do not match the advertised client schema")
+    if (arguments.keys() - allowed or
+            ("operation_ref" in arguments and "request_id" in arguments) or
+            (tool != "adp___operations_list" and not isinstance(
+                arguments.get("operation_ref", arguments.get("request_id")), str)) or
+            (tool == "adp___operations_list" and arguments)):
+        raise ToolError("Arguments do not match the advertised client schema")
 
 
 def operation_directory():
@@ -194,18 +246,21 @@ def operation_result(receipt, request_id):
     succeeded = receipt.get("status") == "confirmed" and receipt.get("result_status") == "success"
     if not succeeded:
         result["recovery"] = (
-            "Check the original operation. Use adp___operation_retry with this request_id only "
+            "Check the original operation. Use adp___operation_retry with this operation_ref only "
             "when explicitly requested; never invent a new ID after an uncertain result."
         )
     return {"content": [{"type": "text", "text": json.dumps(result, sort_keys=True)}], "isError": not succeeded}
 
 
 def submit_operation(record, *, recover=False):
+    if recover and record.get("status") == "rejected":
+        return operation_result({"status": "rejected", "message": "Original operation was rejected before dispatch"},
+                                record["request_id"])
     try:
         context = gateway_context()
         binding = context["binding"]
         reading_receipt = recover and bool(record.get("execution_id"))
-        if not reading_receipt and (not binding or (recover and record.get("binding") != binding)):
+        if not binding or (recover and record.get("binding") != binding):
             return operation_result({"status": "rejected", "message":
                 "Original login, deployment or run binding is missing or changed; restore it before recovery. "
                 "Do not submit this operation under a new ID."}, record["request_id"])
@@ -226,7 +281,7 @@ def submit_operation(record, *, recover=False):
         if not isinstance(receipt, dict):
             raise ToolError("Gateway returned an invalid operation receipt")
     except ToolError as exc:
-        status = "rejected" if isinstance(exc, GatewayHTTPError) and exc.status in {400, 403, 404, 409} else "unknown"
+        status = "rejected" if isinstance(exc, GatewayHTTPError) and exc.status in {400, 403, 404, 409, 422} else "unknown"
         record["status"] = status
         store_operation(record)
         return operation_result({"status": status, "message": str(exc)}, record["request_id"])
@@ -236,6 +291,12 @@ def submit_operation(record, *, recover=False):
         return operation_result({"status": "unknown", "message": "Gateway returned a different operation reference"}, record["request_id"])
     record["execution_id"] = receipt.get("execution_id") or record.get("execution_id")
     record["status"] = receipt.get("status", "unknown")
+    if record["tool"] in {"code_interpreter___start", "browser___start"} and record["status"] == "confirmed":
+        result = receipt.get("result")
+        while isinstance(result, dict) and "session_id" not in result:
+            result = result.get("result")
+        if isinstance(result, dict) and isinstance(result.get("session_id"), str):
+            record["session_id"] = result["session_id"]
     if "result_status" in receipt:
         record["result_status"] = receipt["result_status"]
     store_operation(record)
@@ -251,13 +312,36 @@ def recent_operations():
             record = load_operation(filename.removesuffix(".json"))
         except ToolError:
             continue
-        records.append({"request_id": record["request_id"], "tool": record["tool"],
+        records.append({"operation_ref": record["request_id"], "request_id": record["request_id"],
+                        "tool": record["tool"],
                         "execution_id": record.get("execution_id"), "status": record.get("status", "pending")})
     return records
 
 
+def stateful_binding(tool, arguments):
+    family, _, action = tool.partition("___")
+    if family not in {"code_interpreter", "browser"} or action == "start":
+        return arguments, None
+    reference = arguments.get("execution_ref")
+    if not isinstance(reference, str):
+        raise ToolError("An owned execution_ref from the start operation is required")
+    record = load_operation(reference)
+    if (record["tool"] != family + "___start" or record.get("status") != "confirmed"
+            or not record.get("execution_id") or not record.get("session_id")):
+        raise ToolError("Execution reference is not a completed start for this tool")
+    if record.get("binding") != gateway_context()["binding"]:
+        raise ToolError("Execution reference belongs to a different login, deployment or run")
+    try:
+        execution_id = str(UUID(record["execution_id"]))
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise ToolError("Invalid saved execution reference") from exc
+    if arguments.get("session_id") != record["session_id"]:
+        raise ToolError("Session handle does not belong to this execution reference")
+    return {key: value for key, value in arguments.items() if key != "execution_ref"}, execution_id
+
+
 def lifecycle_call(name, arguments):
-    record = load_operation(arguments.get("request_id"))
+    record = load_operation(arguments.get("operation_ref", arguments.get("request_id")))
     request_id = record["request_id"]
     execution_id = record.get("execution_id")
     if not execution_id:
@@ -314,22 +398,33 @@ def handle(message):
         return {"tools": listing["tools"] + LOCAL_TOOLS}
     if method == "tools/call":
         params = message.get("params") or {}
-        if not isinstance(params.get("name"), str) or not isinstance(params.get("arguments", {}), dict):
+        if (not isinstance(params, dict) or not isinstance(params.get("name"), str)
+                or not isinstance(params.get("arguments", {}), dict)
+                or set(params) - {"name", "arguments", "_meta"}):
             raise ValueError("Tool name and object arguments required")
         tool = params["name"]
         arguments = params.get("arguments", {})
+        if tool.startswith("adp___"):
+            validate_local_arguments(tool, arguments)
         if tool == "adp___operations_list":
             return {"content": [{"type": "text", "text": json.dumps({"operations": recent_operations()})}]}
         if tool == "adp___operation_retry":
-            record = load_operation(arguments.get("request_id"))
+            record = load_operation(arguments.get("operation_ref", arguments.get("request_id")))
+            if "tool" in arguments and (arguments["tool"] != record["tool"] or
+                                        arguments["arguments"] != record.get("client_arguments", record["arguments"])):
+                return operation_result({"status": "rejected", "message": "Operation reference conflicts with stored tool or input"},
+                                        record["request_id"])
             return submit_operation(record, recover=True)
         if tool in {"adp___operation_status", "adp___artifact_read", "adp___execution_close"}:
             return lifecycle_call(tool, arguments)
-        request_id = params.get("request_id") or str(uuid4())
-        record = {"request_id": request_id, "tool": tool, "arguments": arguments, "status": "pending",
-                  "caller_execution_id": params.get("execution_id")}
-        if params.get("execution_id"):
-            record["execution_id"] = params["execution_id"]
+        validate_arguments(tool, arguments)
+        provider_arguments, execution_id = stateful_binding(tool, arguments)
+        request_id = str(uuid4())
+        record = {"request_id": request_id, "tool": tool, "arguments": provider_arguments,
+                  "client_arguments": arguments, "status": "pending",
+                  "caller_execution_id": execution_id}
+        if execution_id:
+            record["execution_id"] = execution_id
         try:
             store_operation(record, create=True)
         except ExistingOperationError:

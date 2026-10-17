@@ -1,0 +1,669 @@
+{
+  "version": 2,
+  "issue": 8064,
+  "updated_at": "2026-10-17T20:20:11.442Z",
+  "node_address": "adp-tools-access-repair-8063/epic-8063/foundation/contract",
+  "flow_id": "5b378bef-98e2-4130-8ace-30a44612e249",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Make advertised search and stateful calls usable through ordinary MCP clients",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P2",
+      "title": "Reject unsafe calls without mistaking known failures for uncertain dispatch",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4",
+        "AC-02-t5"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "P3",
+      "title": "Recover lost replies without repeating an action",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P4",
+      "title": "Prove the repaired contracts with reproducible scenarios",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "P5",
+      "title": "Prepare served-client verification while leaving live acceptance to its owner",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "SCN-04-c1",
+        "SCN-04-t1",
+        "AC-04-t2",
+        "SCN-04-t2"
+      ],
+      "completed": 4,
+      "total": 6
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Publish versioned client-facing search and stateful discovery schemas",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/facade/tools_facade/server.py"
+      ],
+      "note": "Preserved unchanged; public schemas and provider-recovery filtering inspected, with regressions passing.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make advertised search and stateful calls usable through ordinary MCP clients"
+      },
+      "commits": [
+        "8f91e27"
+      ],
+      "started_at": "2026-10-17T18:13:35.862Z",
+      "finished_at": "2026-10-17T18:16:41.853Z",
+      "run_id": "orch:a2c3c63f-89ea-5107-8e35-2927d9aa922c",
+      "attempt": 1,
+      "checkpoint_note": "Preserved unchanged; public schemas and provider-recovery filtering inspected, with regressions passing."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Bind owned execution and session references into the facade envelope",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-mcp.py"
+      ],
+      "note": "Owner-bound start-operation resolution preserved and inspected; relevant tests pass.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make advertised search and stateful calls usable through ordinary MCP clients"
+      },
+      "started_at": "2026-10-17T18:16:41.853Z",
+      "finished_at": "2026-10-17T18:16:41.853Z",
+      "run_id": "orch:a2c3c63f-89ea-5107-8e35-2927d9aa922c",
+      "attempt": 1,
+      "checkpoint_note": "Owner-bound start-operation resolution preserved and inspected; relevant tests pass."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run unit and local integration tests for schema-valid search and stateful calls",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/tools/facade/tests/test_cli_recovery.py",
+        "modules/tools/facade/tests/test_laptop.py",
+        "modules/tools/facade/tests/test_discovery_smoke.py"
+      ],
+      "note": "Revalidated within 245 passing facade, runner, and interpreter/browser integration tests on the prepared merge.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make advertised search and stateful calls usable through ordinary MCP clients"
+      },
+      "started_at": "2026-10-17T18:16:41.853Z",
+      "finished_at": "2026-10-17T18:16:41.853Z",
+      "run_id": "orch:a2c3c63f-89ea-5107-8e35-2927d9aa922c",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated within 245 passing facade, runner, and interpreter/browser integration tests on the prepared merge."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reject injected authority, foreign references and malformed calls before dispatch",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-mcp.py"
+      ],
+      "note": "Existing validation and ownership checks preserved; rejection regressions pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject unsafe calls without mistaking known failures for uncertain dispatch"
+      },
+      "commits": [
+        "195214b"
+      ],
+      "started_at": "2026-10-17T18:16:41.853Z",
+      "finished_at": "2026-10-17T18:18:43.088Z",
+      "run_id": "orch:a2c3c63f-89ea-5107-8e35-2927d9aa922c",
+      "attempt": 1,
+      "checkpoint_note": "Existing validation and ownership checks preserved; rejection regressions pass."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Propagate definite facade rejection without retrying the provider",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-mcp.py"
+      ],
+      "note": "Known HTTP 422 rejection handling preserved; no-redispatch regression passes.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject unsafe calls without mistaking known failures for uncertain dispatch"
+      },
+      "started_at": "2026-10-17T18:18:43.088Z",
+      "finished_at": "2026-10-17T18:18:43.088Z",
+      "run_id": "orch:a2c3c63f-89ea-5107-8e35-2927d9aa922c",
+      "attempt": 1,
+      "checkpoint_note": "Known HTTP 422 rejection handling preserved; no-redispatch regression passes."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run stdio unit tests for rejected calls and zero provider dispatches",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/tools/facade/tests/test_cli_recovery.py",
+        "modules/tools/facade/tests/test_laptop.py"
+      ],
+      "note": "Revalidated in the passing facade suite on Python 3.12.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject unsafe calls without mistaking known failures for uncertain dispatch"
+      },
+      "started_at": "2026-10-17T18:18:43.088Z",
+      "finished_at": "2026-10-17T18:18:43.088Z",
+      "run_id": "orch:a2c3c63f-89ea-5107-8e35-2927d9aa922c",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the passing facade suite on Python 3.12."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Test injected authority identifiers are rejected without provider calls",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/tools/facade/tests/test_cli_recovery.py"
+      ],
+      "note": "Existing injection regressions pass on the prepared merge.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject unsafe calls without mistaking known failures for uncertain dispatch"
+      },
+      "started_at": "2026-10-17T18:18:43.088Z",
+      "finished_at": "2026-10-17T18:18:43.088Z",
+      "run_id": "orch:a2c3c63f-89ea-5107-8e35-2927d9aa922c",
+      "attempt": 1,
+      "checkpoint_note": "Existing injection regressions pass on the prepared merge."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Test foreign handles are rejected without provider calls",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/tools/facade/tests/test_cli_recovery.py"
+      ],
+      "note": "Foreign-session, tool-family, and login regressions pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject unsafe calls without mistaking known failures for uncertain dispatch"
+      },
+      "started_at": "2026-10-17T18:18:43.088Z",
+      "finished_at": "2026-10-17T18:18:43.088Z",
+      "run_id": "orch:a2c3c63f-89ea-5107-8e35-2927d9aa922c",
+      "attempt": 1,
+      "checkpoint_note": "Foreign-session, tool-family, and login regressions pass."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Test malformed calls are rejected without provider calls",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/tools/facade/tests/test_cli_recovery.py"
+      ],
+      "note": "Existing malformed-argument regressions pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject unsafe calls without mistaking known failures for uncertain dispatch"
+      },
+      "started_at": "2026-10-17T18:18:43.088Z",
+      "finished_at": "2026-10-17T18:18:43.088Z",
+      "run_id": "orch:a2c3c63f-89ea-5107-8e35-2927d9aa922c",
+      "attempt": 1,
+      "checkpoint_note": "Existing malformed-argument regressions pass."
+    },
+    {
+      "id": "AC-02-t5",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Test a known 422 is reported as rejection rather than uncertain dispatch",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/tools/facade/tests/test_cli_recovery.py",
+        "modules/tools/facade/tests/test_laptop.py"
+      ],
+      "note": "Rejection classification and no-redispatch tests pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject unsafe calls without mistaking known failures for uncertain dispatch"
+      },
+      "started_at": "2026-10-17T18:18:43.088Z",
+      "finished_at": "2026-10-17T18:18:43.088Z",
+      "run_id": "orch:a2c3c63f-89ea-5107-8e35-2927d9aa922c",
+      "attempt": 1,
+      "checkpoint_note": "Rejection classification and no-redispatch tests pass."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Retain operation identity and payload for explicit reconnect recovery",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-mcp.py"
+      ],
+      "note": "Durable identity, original-login binding, and explicit recovery behavior preserved and inspected.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover lost replies without repeating an action"
+      },
+      "commits": [
+        "16bb693"
+      ],
+      "started_at": "2026-10-17T18:18:43.088Z",
+      "finished_at": "2026-10-17T18:20:38.578Z",
+      "run_id": "orch:a2c3c63f-89ea-5107-8e35-2927d9aa922c",
+      "attempt": 1,
+      "checkpoint_note": "Durable identity, original-login binding, and explicit recovery behavior preserved and inspected."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run fault-injected reconnect tests asserting one provider action",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/tools/facade/tests/test_cli_recovery.py"
+      ],
+      "note": "Local fault-injected recovery tests pass; no live provider result is claimed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover lost replies without repeating an action"
+      },
+      "started_at": "2026-10-17T18:20:38.578Z",
+      "finished_at": "2026-10-17T18:20:38.578Z",
+      "run_id": "orch:a2c3c63f-89ea-5107-8e35-2927d9aa922c",
+      "attempt": 1,
+      "checkpoint_note": "Local fault-injected recovery tests pass; no live provider result is claimed."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Test retrying a saved operation with changed payload conflicts",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/tools/facade/tests/test_cli_recovery.py"
+      ],
+      "note": "Changed-tool and changed-payload conflict regressions pass.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover lost replies without repeating an action"
+      },
+      "started_at": "2026-10-17T18:20:38.578Z",
+      "finished_at": "2026-10-17T18:20:38.578Z",
+      "run_id": "orch:a2c3c63f-89ea-5107-8e35-2927d9aa922c",
+      "attempt": 1,
+      "checkpoint_note": "Changed-tool and changed-payload conflict regressions pass."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire the isolated valid-call scenario into the tools runner",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/runner.py"
+      ],
+      "note": "Existing scenario preserved unchanged; local runner tests pass.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the repaired contracts with reproducible scenarios"
+      },
+      "commits": [
+        "32ea275"
+      ],
+      "started_at": "2026-10-17T18:20:38.578Z",
+      "finished_at": "2026-10-17T18:22:12.582Z",
+      "run_id": "orch:a2c3c63f-89ea-5107-8e35-2927d9aa922c",
+      "attempt": 1,
+      "checkpoint_note": "Existing scenario preserved unchanged; local runner tests pass."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run local runner tests for contract_ac01 with independent assertions",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/test_runner.py"
+      ],
+      "note": "Local runner tests pass; live cleanup evidence is not claimed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the repaired contracts with reproducible scenarios"
+      },
+      "started_at": "2026-10-17T18:22:12.582Z",
+      "finished_at": "2026-10-17T18:22:12.582Z",
+      "run_id": "orch:a2c3c63f-89ea-5107-8e35-2927d9aa922c",
+      "attempt": 1,
+      "checkpoint_note": "Local runner tests pass; live cleanup evidence is not claimed."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Wire the hostile-input scenario into the tools runner",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/runner.py"
+      ],
+      "note": "Existing hostile-input scenario preserved unchanged; local tests pass.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the repaired contracts with reproducible scenarios"
+      },
+      "commits": [
+        "5daa8c1"
+      ],
+      "started_at": "2026-10-17T18:22:12.582Z",
+      "finished_at": "2026-10-17T18:23:29.309Z",
+      "run_id": "orch:a2c3c63f-89ea-5107-8e35-2927d9aa922c",
+      "attempt": 1,
+      "checkpoint_note": "Existing hostile-input scenario preserved unchanged; local tests pass."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run local runner tests for contract_ac02 and zero dispatch",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/test_runner.py"
+      ],
+      "note": "Local runner tests pass; independent live provider counts are not claimed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the repaired contracts with reproducible scenarios"
+      },
+      "started_at": "2026-10-17T18:23:29.309Z",
+      "finished_at": "2026-10-17T18:23:29.309Z",
+      "run_id": "orch:a2c3c63f-89ea-5107-8e35-2927d9aa922c",
+      "attempt": 1,
+      "checkpoint_note": "Local runner tests pass; independent live provider counts are not claimed."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Wire the lost-reply scenario into the tools runner",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/runner.py"
+      ],
+      "note": "Existing recovery scenario preserved unchanged; local tests pass.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the repaired contracts with reproducible scenarios"
+      },
+      "commits": [
+        "ea9a019"
+      ],
+      "started_at": "2026-10-17T18:23:29.309Z",
+      "finished_at": "2026-10-17T18:25:01.487Z",
+      "run_id": "orch:a2c3c63f-89ea-5107-8e35-2927d9aa922c",
+      "attempt": 1,
+      "checkpoint_note": "Existing recovery scenario preserved unchanged; local tests pass."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run fault-injected runner tests for contract_ac03",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/test_runner.py"
+      ],
+      "note": "Simulated lost-reply and repeated-action detection tests pass; not live readback.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the repaired contracts with reproducible scenarios"
+      },
+      "started_at": "2026-10-17T18:25:01.487Z",
+      "finished_at": "2026-10-17T18:25:01.487Z",
+      "run_id": "orch:a2c3c63f-89ea-5107-8e35-2927d9aa922c",
+      "attempt": 1,
+      "checkpoint_note": "Simulated lost-reply and repeated-action detection tests pass; not live readback."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Keep served CLI discovery and stateful calls compatible with ordinary clients",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-mcp.py",
+        "docs/tools/README.md"
+      ],
+      "note": "Existing implementation preserved; local compatibility tests pass. Deployed acceptance remains separate.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prepare served-client verification while leaving live acceptance to its owner"
+      },
+      "commits": [
+        "2e07296"
+      ],
+      "started_at": "2026-10-17T18:25:01.487Z",
+      "finished_at": "2026-10-17T18:27:04.002Z",
+      "run_id": "orch:a2c3c63f-89ea-5107-8e35-2927d9aa922c",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; local compatibility tests pass. Deployed acceptance remains separate."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Verify served CLI, pinned Claude Code and Codex against deployed fixtures",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/runner.py"
+      ],
+      "note": "Not run. Coordinator owns authorized rollout and actual client acceptance, including private fixtures and cleanup evidence. This does not block the code-review decision.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prepare served-client verification while leaving live acceptance to its owner"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Not run. Coordinator owns authorized rollout and actual client acceptance, including private fixtures and cleanup evidence. This does not block the code-review decision."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Prepare the bounded served-client scenario and cleanup reporting",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/runner.py",
+        "docs/tools/README.md"
+      ],
+      "note": "Existing bounded client-cell preparation preserved; local selector tests pass.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prepare served-client verification while leaving live acceptance to its owner"
+      },
+      "commits": [
+        "7bcabb2"
+      ],
+      "started_at": "2026-10-17T18:27:04.002Z",
+      "finished_at": "2026-10-17T18:32:17.269Z",
+      "run_id": "orch:a2c3c63f-89ea-5107-8e35-2927d9aa922c",
+      "attempt": 1,
+      "checkpoint_note": "Existing bounded client-cell preparation preserved; local selector tests pass."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run contract_ac04 with client receipts and independent cleanup evidence",
+      "status": "blocked",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/runner.py"
+      ],
+      "note": "Not run. Coordinator owns protected deployed-client adapters, private fixture bindings, provider receipts, and cleanup verification.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prepare served-client verification while leaving live acceptance to its owner"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Not run. Coordinator owns protected deployed-client adapters, private fixture bindings, provider receipts, and cleanup verification."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run local MCP schema and operation-reference compatibility tests",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/tools/facade/tests/test_cli_recovery.py",
+        "tests/e2e/tools/test_runner.py"
+      ],
+      "note": "Local compatibility tests pass on the prepared merge; pinned-client acceptance is not established.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prepare served-client verification while leaving live acceptance to its owner"
+      },
+      "started_at": "2026-10-17T18:27:04.002Z",
+      "finished_at": "2026-10-17T18:27:04.002Z",
+      "run_id": "orch:a2c3c63f-89ea-5107-8e35-2927d9aa922c",
+      "attempt": 1,
+      "checkpoint_note": "Local compatibility tests pass on the prepared merge; pinned-client acceptance is not established."
+    },
+    {
+      "id": "SCN-04-t2",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run isolated bounded three-client selector and negative-gate tests",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/test_runner.py"
+      ],
+      "note": "Synthetic selector and negative-gate tests pass; no live cell was run.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prepare served-client verification while leaving live acceptance to its owner"
+      },
+      "started_at": "2026-10-17T18:32:17.269Z",
+      "finished_at": "2026-10-17T18:32:17.269Z",
+      "run_id": "orch:a2c3c63f-89ea-5107-8e35-2927d9aa922c",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic selector and negative-gate tests pass; no live cell was run."
+    }
+  ]
+}

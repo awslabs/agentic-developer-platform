@@ -52,6 +52,45 @@ BROWSER_FIELDS = {
     "close": {"session_id"},
 }
 
+CLIENT_SCHEMA_VERSION = "1.0"
+# Provider recovery is exposed through owner-bound lifecycle routes and adp___ helpers.
+PROVIDER_RECOVERY_TOOLS = frozenset(
+    f"{family}___{operation}"
+    for family in ("websearch", "code_interpreter", "browser")
+    for operation in ("operation_get", "artifact_read", "execution_close")
+)
+CLIENT_TOOL_FIELDS = {
+    "websearch___search": ({"query": {"type": "string"}}, ["query"]),
+    "code_interpreter___start": ({}, []),
+    "code_interpreter___execute": ({"session_id": {"type": "string"}, "code": {"type": "string"},
+                                    "language": {"type": "string"}}, ["session_id", "code", "language"]),
+    "code_interpreter___result": ({"session_id": {"type": "string"}, "provider_id": {"type": "string"}},
+                                  ["session_id", "provider_id"]),
+    "code_interpreter___file": ({"session_id": {"type": "string"}, "path": {"type": "string"}},
+                                ["session_id", "path"]),
+    "code_interpreter___close": ({"session_id": {"type": "string"}}, ["session_id"]),
+    "browser___start": ({"url": {"type": "string"}}, ["url"]),
+    "browser___step": ({"session_id": {"type": "string"}, "view_id": {"type": "string"},
+                        "action": {"type": "string"}, "candidate_id": {"type": "string"},
+                        "url": {"type": "string"}, "seconds": {"type": "integer"}},
+                       ["session_id", "view_id", "action"]),
+    "browser___inspect": ({"session_id": {"type": "string"}, "view_id": {"type": "string"}},
+                          ["session_id", "view_id"]),
+    "browser___close": ({"session_id": {"type": "string"}}, ["session_id"]),
+}
+
+
+def client_tool_description(tool):
+    description = tool.model_dump(by_alias=True)
+    if tool.name in CLIENT_TOOL_FIELDS:
+        properties, required = CLIENT_TOOL_FIELDS[tool.name]
+        if tool.name.startswith(("code_interpreter___", "browser___")) and not tool.name.endswith("___start"):
+            properties = {**properties, "execution_ref": {"type": "string", "format": "uuid"}}
+            required = [*required, "execution_ref"]
+        description["inputSchema"] = {"type": "object", "properties": properties, "required": required,
+                                      "additionalProperties": False, "x-adp-schema-version": CLIENT_SCHEMA_VERSION}
+    return description
+
 
 class ToolCall(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -321,7 +360,8 @@ def create_app(*, gateway=None, agentcore=None):
             except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError, RuntimeError,
                     BotoCoreError, ClientError) as exc:
                 raise HTTPException(503, "live tool discovery unavailable") from exc
-        return {"tools": [tool.model_dump(by_alias=True) for tool in listing.tools], "receipt_id": listing.receipt_id,
+        return {"tools": [client_tool_description(tool) for tool in listing.tools
+                          if tool.name not in PROVIDER_RECOVERY_TOOLS], "receipt_id": listing.receipt_id,
                 "root_human_id": listing.principal.root_human_id, **discovery}
 
     def interpreter_receipt_matches(execution_id, request_id, tool, decision, receipt, current):

@@ -103,7 +103,7 @@ def test_live_discovery_hashes_raw_pages_without_exposing_unauthorized_tools(liv
     response = client.get("/api/agent/tools?live=true", headers=HEADERS)
     assert response.status_code == 200
     result = response.json()
-    assert result["tools"] == [SEARCH]
+    assert result["tools"] == [server.client_tool_description(server.ToolDescription.model_validate(SEARCH))]
     assert result["discovery"] == {
         "gateway_url_sha256": hashlib.sha256(ENDPOINT.encode()).hexdigest(),
         "tools_list_sha256": hashlib.sha256(json.dumps(

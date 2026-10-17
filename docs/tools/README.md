@@ -159,17 +159,37 @@ active; if you need to revoke it at the vendor, use that vendor's authorized acc
 No released provider consent flow or revocation has been verified by this local implementation.
 Never paste stored keys into tool arguments.
 
-A call has a stable `request_id` and, when accepted, an `execution_id` and
-authorization receipt. A `confirmed` result reports an observed outcome;
+The bundled `adp mcp` bridge advertises version 1.0 client-facing schemas, not
+provider Lambda schemas. Search takes a `query` without a caller-supplied request
+or execution ID. Interpreter and browser starts return an `operation_ref` and a
+session handle; subsequent calls accept the start's `operation_ref` as
+`execution_ref` alongside that session handle. The bridge resolves the owned
+execution under the original login before calling the façade. Do not supply
+signed assertions or nonstandard top-level MCP identity fields.
+
+A call has a durable `operation_ref` (its server-owned request ID) and, when
+accepted, an `execution_id` and authorization receipt. A `confirmed` result reports an observed outcome;
 `unknown` means the outcome is uncertain and may already have incurred a
 charge. After an interrupted call, run `adp mcp operations` to find locally
 saved references. Ask the client for `adp___operation_status` with the saved
-request ID, then `adp___artifact_read` if a confirmed result is available. If
+`operation_ref`, then `adp___artifact_read` if a confirmed result is available. If
 no execution ID was saved, an **explicit** `adp___operation_retry` reuses the
-saved request ID and arguments; do not automatically submit a fresh paid call.
+saved `operation_ref` and original arguments; do not automatically submit a fresh paid call.
 A `closing` or `unknown` status does not establish provider termination. These
-recovery steps have local fake-gateway tests, not deployed acceptance evidence.
+The bridge still accepts the older local recovery argument name `request_id` for
+compatibility, but does not advertise it to new clients. These recovery steps
+have local fake-gateway tests, not deployed pinned-client acceptance evidence.
 See [execution lifecycle](architecture.md#5-execution-lifecycle-and-recovery-target).
+
+The opt-in `SCN-04` runner selector reserves a separate MCP client and at most one
+stateful session for each CLI, Claude Code and Codex cell. It refuses a cell
+without confirmed authority, pinned client version and private pricing, and
+caps the entire run at $20, each session at 300 seconds, and cleanup readback
+at 600 seconds. Running the selector alone does not exercise pinned clients:
+the coordinator must bind private per-client fixtures, ordinary-MCP client
+adapters and an independent provider observer in the protected workflow after
+release. Missing bindings remain `not-run`; synthetic receipts and unconfirmed
+provider cleanup cannot establish live acceptance.
 
 ADP activity records approved calls with an authorization receipt and
 **estimated** cost, not a final provider bill or proof that work finished. The

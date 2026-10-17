@@ -1,4 +1,7 @@
 import json
+import os
+import sys
+from pathlib import Path
 from xml.etree import ElementTree
 
 import pytest
@@ -243,3 +246,354 @@ def test_each_cli_tool_cell_gets_a_separate_bounded_0050_execution(tmp_path, mon
         else:
             assert row["status"] == "not-run"
     assert len({row["request_ids"][0] for row in rows if row["client"] == "cli"}) == 3
+
+
+class ContractClient:
+    version = "test-client"
+
+    def __init__(self, command):
+        self.calls = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        pass
+
+    def request(self, method, params=None):
+        if method == "tools/list":
+            fields = {"websearch___search": ["query"], "code_interpreter___start": [],
+                      "code_interpreter___execute": ["session_id", "code", "language", "execution_ref"],
+                      "code_interpreter___close": ["session_id", "execution_ref"]}
+            return {"tools": [{"name": name, "inputSchema": {"x-adp-schema-version": "1.0",
+                "properties": dict.fromkeys(required, {"type": "string"}), "required": required}}
+                for name, required in fields.items()]}
+        assert method == "tools/call" and set(params) == {"name", "arguments"}
+        self.calls.append(params)
+        index = len(self.calls)
+        if index > 2:
+            assert params["arguments"].get("execution_ref") == "00000000-0000-4000-8000-000000000002"
+        receipt = {"status": "confirmed", "operation_ref": f"00000000-0000-4000-8000-{index:012d}",
+                   "execution_id": "00000000-0000-4000-8000-000000000011", "receipt_id": f"receipt-{index}"}
+        if index == 2:
+            receipt["result"] = {"result": {"result": {"session_id": "session-owned"}}}
+        return {"content": [{"type": "text", "text": json.dumps(receipt)}], "isError": False}
+
+
+def test_contract_ac01_valid_calls_are_schema_supported_but_not_live_evidence(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "verify_gateway", lambda url: None)
+    created = []
+
+    def client_factory(command):
+        client = ContractClient(command)
+        created.append(client)
+        return client
+
+    fixture = {"query": "isolated search", "code": "print(1)", "language": "python"}
+    success = runner.evaluate("SCN-01", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE, IMAGE,
+                              command=["adp", "mcp"], client_factory=client_factory, contract_fixture=fixture)
+    assert not success
+    row = json.loads((tmp_path / "evidence.json").read_text())["scenarios"][0]
+    assert row["tags"] == ["@scenario SCN-01", "@acceptance AC-01"]
+    assert row["status"] == "blocked" and row["observations"]["cleanup"]["status"] == "not-verified"
+    assert row["observations"]["close_receipt_status"] == "confirmed"
+    assert len(row["observations"]["request_ids"]) == len(created[0].calls) == 4
+    assert [call["name"] for call in created[0].calls] == ["websearch___search", "code_interpreter___start",
+                                                             "code_interpreter___execute", "code_interpreter___close"]
+    assert created[0].calls[2]["arguments"] == {"execution_ref": "00000000-0000-4000-8000-000000000002",
+                                                  "session_id": "session-owned", "code": "print(1)", "language": "python"}
+
+
+def test_contract_ac01_requires_fixture_and_does_not_claim_execution(tmp_path, monkeypatch):
+    success, report = evaluate(tmp_path, monkeypatch, pattern="SCN-01")
+    assert not success
+    assert report["scenarios"][0]["status"] == "not-run"
+    assert report["scenarios"][0]["reason"] == "isolated search and interpreter fixture unavailable"
+
+
+class RejectingClient:
+    version = "test-client"
+
+    def __init__(self, command):
+        self.calls = []
+        self.provider_calls = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        pass
+
+    def request_raw(self, method, params):
+        assert method == "tools/call"
+        self.calls.append(params)
+        messages = ["Tool name and object arguments required", "Server-owned authority arguments are not accepted",
+                    "Unknown operation reference", "Arguments do not match the advertised client schema"]
+        return {"jsonrpc": "2.0", "id": len(self.calls), "error": {"code": -32603,
+                "message": messages[len(self.calls) - 1]}}
+
+
+def test_contract_ac02_rejects_injected_and_malformed_calls_without_claiming_dispatch(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "verify_gateway", lambda url: None)
+    created = []
+
+    def client_factory(command):
+        client = RejectingClient(command)
+        created.append(client)
+        return client
+
+    fixture = {"foreign_ref": "00000000-0000-4000-8000-000000000098", "foreign_session": "other-owner"}
+    success = runner.evaluate("SCN-02", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE, IMAGE,
+                              command=["adp", "mcp"], client_factory=client_factory, contract_fixture=fixture)
+    assert not success
+    row = json.loads((tmp_path / "evidence.json").read_text())["scenarios"][0]
+    assert row["tags"] == ["@scenario SCN-02", "@acceptance AC-02"]
+    assert row["status"] == "blocked" and row["observations"] == {"rejected_calls": 4,
+                                                               "provider_dispatch": "not-verified"}
+    assert len(created[0].calls) == 4 and created[0].provider_calls == 0
+    assert set(created[0].calls[0]) == {"name", "arguments", "request_id"}
+    assert created[0].calls[2]["arguments"]["execution_ref"] == fixture["foreign_ref"]
+
+
+def test_contract_ac02_does_not_accept_unknown_as_rejection(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "verify_gateway", lambda url: None)
+
+    class UncertainClient(RejectingClient):
+        def request_raw(self, method, params):
+            packet = super().request_raw(method, params)
+            packet["result"] = {"status": "unknown"}
+            return packet
+
+    fixture = {"foreign_ref": "00000000-0000-4000-8000-000000000098", "foreign_session": "other-owner"}
+    success = runner.evaluate("SCN-02", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE, IMAGE,
+                              command=["adp", "mcp"], client_factory=UncertainClient, contract_fixture=fixture)
+    assert not success
+    row = json.loads((tmp_path / "evidence.json").read_text())["scenarios"][0]
+    assert row["status"] == "fail" and row["reason"] == "ValueError"
+
+
+def test_contract_ac02_real_stdio_rejects_before_gateway_request(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "verify_gateway", lambda url: None)
+    bridge = Path(__file__).resolve().parents[3] / "modules/gateway/cli/adp-mcp.py"
+
+    def client_factory(command):
+        return runner.MCPClient([sys.executable, str(bridge)],
+                                environ={**os.environ, "BG_CONFIG_DIR": str(tmp_path)})
+
+    fixture = {"foreign_ref": "00000000-0000-4000-8000-000000000098", "foreign_session": "other-owner"}
+    success = runner.evaluate("SCN-02", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE, IMAGE,
+                              command=["adp", "mcp"], client_factory=client_factory, contract_fixture=fixture)
+    assert not success
+    row = json.loads((tmp_path / "evidence.json").read_text())["scenarios"][0]
+    assert row["status"] == "blocked" and row["observations"]["rejected_calls"] == 4
+    assert row["observations"]["provider_dispatch"] == "not-verified"
+
+
+class LostReplyDriver:
+    def __init__(self):
+        self.armed = False
+        self.count = 0
+        self.repeated = False
+
+    def arm_drop(self):
+        self.armed = True
+
+    def provider_calls(self):
+        return self.count
+
+
+class RecoveryClient:
+    version = "test-client"
+    reference = "00000000-0000-4000-8000-000000000071"
+
+    def __init__(self, command, driver):
+        self.driver = driver
+        self.calls = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        pass
+
+    def request(self, method, params):
+        assert method == "tools/call" and set(params) == {"name", "arguments"}
+        self.calls.append(params)
+        if params["name"] == "websearch___search":
+            assert self.driver.armed and params["arguments"] == {"query": "original"}
+            self.driver.count += 1
+            raise TimeoutError("reply dropped after dispatch")
+        if params["name"] == "adp___operations_list":
+            receipt = {"operations": [{"operation_ref": self.reference, "tool": "websearch___search",
+                                       "status": "unknown"}]}
+        elif params["name"] == "adp___operation_retry":
+            assert params["arguments"]["operation_ref"] == self.reference
+            query = params["arguments"]["arguments"]["query"]
+            assert query in {"original", "changed"}
+            if self.driver.repeated and query == "original":
+                self.driver.count += 1
+            receipt = {"status": "confirmed" if query == "original" else "rejected",
+                       "operation_ref": self.reference}
+        else:
+            raise AssertionError("unexpected MCP call")
+        return {"content": [{"type": "text", "text": json.dumps(receipt)}]}
+
+
+@pytest.mark.parametrize("repeat", [False, True])
+def test_contract_ac03_reconnect_preserves_payload_and_detects_repeat(tmp_path, monkeypatch, repeat):
+    monkeypatch.setattr(runner, "verify_gateway", lambda url: None)
+    driver = LostReplyDriver()
+    driver.repeated = repeat
+    clients = []
+
+    def client_factory(command):
+        client = RecoveryClient(command, driver)
+        clients.append(client)
+        return client
+
+    def driver_factory(case, client_name, tool):
+        assert (case.identifier, client_name, tool) == ("SCN-03", "cli", "contract")
+        return driver
+
+    fixture = {"query": "original", "changed_query": "changed"}
+    success = runner.evaluate("SCN-03", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE, IMAGE,
+                              command=["adp", "mcp"], client_factory=client_factory,
+                              fault_driver_factory=driver_factory, contract_fixture=fixture)
+    assert not success
+    row = json.loads((tmp_path / "evidence.json").read_text())["scenarios"][0]
+    assert row["tags"] == ["@scenario SCN-03", "@acceptance AC-03"]
+    assert len(clients) == 2 and len(clients[0].calls) == 1 and len(clients[1].calls) == 3
+    assert clients[1].calls[1]["arguments"]["arguments"] == {"query": "changed"}
+    assert clients[1].calls[2]["arguments"]["arguments"] == {"query": "original"}
+    if repeat:
+        assert row["status"] == "fail" and row["reason"] == "ValueError" and driver.count == 2
+    else:
+        assert row["status"] == "blocked" and driver.count == 1
+        assert row["observations"]["request_id"] == RecoveryClient.reference
+        assert row["observations"]["changed_payload"] == "rejected"
+        assert row["observations"]["provider_dispatch"] == "not-independently-verified"
+
+
+def test_contract_ac03_missing_fault_driver_cannot_dispatch(tmp_path, monkeypatch):
+    success, report = evaluate(tmp_path, monkeypatch, pattern="SCN-03")
+    assert not success and report["scenarios"][0]["status"] == "not-run"
+    assert report["scenarios"][0]["reason"] == "isolated lost-reply fixture or fault driver unavailable"
+    monkeypatch.setattr(runner, "verify_gateway", lambda url: None)
+    success = runner.evaluate("SCN-03", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE, IMAGE,
+                              command=["adp", "mcp"], client_factory=FixtureClient,
+                              fault_driver_factory=lambda *args: None,
+                              contract_fixture={"query": "original", "changed_query": "changed"})
+    assert not success
+    row = json.loads((tmp_path / "evidence.json").read_text())["scenarios"][0]
+    assert row["status"] == "not-run" and row["reason"] == "isolated lost-reply fault driver unavailable"
+
+
+def priced_client_fixtures():
+    return {name: {"query": "isolated search", "code": "print(1)", "language": "python",
+                   "client_version": "test-client", "max_seconds": 300, "session_ttl_seconds": 300,
+                   "cleanup_seconds": 600, "max_cost_usd": 5, "unit_cost_usd": 0.1,
+                   "pricing_source": "private-authorized-price", "authority_confirmed": True}
+            for name in ("cli", "claude-code", "codex")}
+
+
+@pytest.mark.parametrize("field,value", [("authority_confirmed", False), ("pricing_source", ""),
+                                          ("unit_cost_usd", None), ("session_ttl_seconds", 301),
+                                          ("cleanup_seconds", 601), ("max_cost_usd", 21)])
+def test_contract_ac04_missing_authority_pricing_or_bounds_blocks_fixture(field, value):
+    fixture = priced_client_fixtures()["cli"]
+    fixture[field] = value
+    with pytest.raises(runner.FixtureUnavailable):
+        runner.validate_contract_ac04_fixture(fixture)
+
+
+def test_contract_ac04_requires_pinned_adapters_without_claiming_live_success(tmp_path, monkeypatch):
+    success, report = evaluate(tmp_path, monkeypatch, pattern="SCN-04")
+    assert not success
+    assert [(row["client"], row["status"], row["client_version"]) for row in report["scenarios"]] == [
+        (name, "not-run", None) for name in ("cli", "claude-code", "codex")]
+    assert all(row["reason"] == "priced authorized per-client fixture unavailable" for row in report["scenarios"])
+
+
+def test_contract_ac04_isolated_cells_remain_blocked_without_provider_readback(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "verify_gateway", lambda url: None)
+    created = []
+
+    def pinned_factory(client_name, fixture):
+        client = ContractClient([client_name])
+        created.append((client_name, client))
+        return client
+
+    success = runner.evaluate("SCN-04", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE, IMAGE,
+                              command=["adp", "mcp"], client_factory=FixtureClient,
+                              contract_fixture=priced_client_fixtures(), pinned_client_factory=pinned_factory)
+    assert not success
+    rows = json.loads((tmp_path / "evidence.json").read_text())["scenarios"]
+    assert [(row["client"], row["cell_id"], row["client_version"]) for row in rows] == [
+        (name, name + ":contract", "test-client") for name in ("cli", "claude-code", "codex")]
+    assert all(row["status"] == "blocked" and row["tags"] == ["@scenario SCN-04", "@acceptance AC-04"]
+               for row in rows)
+    assert all(row["observations"]["cleanup"]["status"] == "not-verified" and
+               row["observations"]["receipt_ids"] == [f"receipt-{index}" for index in range(1, 5)]
+               for row in rows)
+    assert [len(client.calls) for _, client in created] == [4, 4, 4]
+    assert all(row["fixture_bounds"] == {"max_seconds": 300, "session_ttl_seconds": 300,
+                                         "cleanup_seconds": 600, "max_cost_usd": 5} for row in rows)
+
+
+def test_contract_ac04_missing_authority_and_run_wide_cost_prevent_calls(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "verify_gateway", lambda url: None)
+    created = []
+
+    def pinned_factory(client_name, fixture):
+        created.append(client_name)
+        return ContractClient([client_name])
+
+    fixtures = priced_client_fixtures()
+    fixtures["cli"]["authority_confirmed"] = False
+    fixtures["claude-code"]["max_cost_usd"] = 20
+    fixtures["codex"]["max_cost_usd"] = 5
+    success = runner.evaluate("SCN-04", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE, IMAGE,
+                              command=["adp", "mcp"], client_factory=FixtureClient,
+                              contract_fixture=fixtures, pinned_client_factory=pinned_factory)
+    assert not success and created == ["claude-code"]
+    rows = json.loads((tmp_path / "evidence.json").read_text())["scenarios"]
+    assert [row["status"] for row in rows] == ["not-run", "blocked", "not-run"]
+    assert rows[0]["reason"] == "priced authorized per-client fixture unavailable"
+    assert rows[2]["reason"] == "run-wide $20 cost bound exceeded"
+
+
+def test_contract_ac04_synthetic_oracle_requires_bounded_cost_and_independent_cleanup():
+    fixture = priced_client_fixtures()["cli"]
+    fixture["client_version"] = "uninstalled-version"
+    client = ContractClient(["test"])
+    with pytest.raises(ValueError, match="pinned client version"):
+        runner.contract_ac04(client, fixture, None, live=False)
+    assert client.calls == []
+    fixture["client_version"] = "test-client"
+
+    class Observer:
+        def __init__(self, cost=1, cleanup="confirmed", ttl=300, cleanup_elapsed=30):
+            self.cost = cost
+            self.cleanup = cleanup
+            self.ttl = ttl
+            self.cleanup_elapsed = cleanup_elapsed
+            self.timeout = None
+
+        def observe(self, *, execution_id, request_ids, timeout):
+            self.timeout = timeout
+            return {"source": "provider-control-plane", "execution_id": execution_id,
+                    "request_ids": list(request_ids), "receipt_ids": [f"receipt-{index}" for index in range(1, 5)],
+                    "provider_request_count": 4, "cost_usd": self.cost,
+                    "session_count": 1, "session_ttl_seconds": self.ttl,
+                    "cleanup_elapsed_seconds": self.cleanup_elapsed,
+                    "cleanup_status": self.cleanup, "termination": "stopped",
+                    "termination_observed_at": "synthetic-observation"}
+
+    observer = Observer()
+    status, _, evidence = runner.contract_ac04(ContractClient(["test"]), fixture, observer, live=True)
+    assert status == "pass" and evidence["cleanup"]["status"] == "confirmed"
+    assert observer.timeout == 600
+    assert runner.contract_ac04(ContractClient(["test"]), fixture, Observer(cost=6), live=True)[0] == "fail"
+    assert runner.contract_ac04(ContractClient(["test"]), fixture, Observer(cleanup="pending"), live=True)[0] == "blocked"
+    assert runner.contract_ac04(ContractClient(["test"]), fixture, Observer(ttl=301), live=True)[0] == "fail"
+    assert runner.contract_ac04(ContractClient(["test"]), fixture, Observer(cleanup_elapsed=601), live=True)[0] == "fail"
