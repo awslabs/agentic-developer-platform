@@ -281,6 +281,15 @@ function buildUseAdp(features: FeatureFlags, perms: JourneyPermissions): Journey
       currentUi: true,
     });
   }
+  if (features.crew_dashboard) {
+    setup.push({
+      id: 'dev-box',
+      to: '/settings/dev-box',
+      label: 'Dev Box',
+      description: 'Provision your EC2 Crew box, open its dashboard or connect over SSH.',
+      currentUi: true,
+    });
+  }
   if (features.connections) {
     setup.push({
       id: 'connections',

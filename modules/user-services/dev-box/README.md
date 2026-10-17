@@ -285,6 +285,32 @@ current registry row and fail. A registry error leaves the transition unadmitted
 its result uncertain until a verified retry; it is not a successful stop or
 release. Cloud proof and cleanup remain #7217's operator-owned work.
 
+## Owner experience (Settings → Dev Box, #8094)
+
+The gateway frontend exposes the owner API at `/settings/dev-box` (lazy route in
+`App.tsx`, `FeatureGate` on `crew_dashboard`, nav entry "Dev Box" next to "Runtime").
+The page and the chat's "Open my EC2 Crew" action share one hook,
+`frontend/src/hooks/useDevBox.ts`, so the ensure/poll/open-dashboard path cannot
+drift between them. The page never calls `POST /cloud-desktops/{id}/ssh-access`;
+that route mints 15-minute credentials for the CLI's `ProxyCommand` only.
+
+| State | What the owner sees | Source |
+|---|---|---|
+| Policy denied | One sentence (the `reason`), nothing clickable | `GET /cloud-desktops/policy` → `admission_allowed=false` |
+| No box, admitted | **Provision my Dev Box** | `GET /cloud-desktops` empty + policy allowed |
+| Provisioning | Timeline requested → launching → running → installing Crew (`user-data bootstrap` when `crew_bootstrap=user-data`) → Crew ready, each with the time it was first observed; live phase line | `GET /cloud-desktops/crew-template`, `POST /cloud-desktops/ensure` (fresh `Idempotency-Key`), `GET …/operations/{op}`, `GET /cloud-desktops/{id}`, `GET /crew/target` (health `ready` for exactly this `desktop_id` + `machine_generation`) |
+| Failure | Named from the operation receipt: `desktop_operation_failed — <error_class> at step “<progress>”`; server `detail` for 403/409 refusals; the blocked-migration sentence for `crew_migration_blocked`. No raw JSON | `error_class` / `progress` on `OperationResponse` |
+| Running | **Open dashboard** (same ensure-then-handoff path as chat), **Connect via SSH** (alias `adp-devbox-<name>`, prerequisites, copyable `adp update` / `adp devbox ssh-config <name>` / `adp devbox ssh <name>`, VS Code Remote - SSH hint), **Stop**, **Release**; status/observed/desired, generation, template + revision, lease countdown, resources (kind, size, retention/deletion state) | desktop read, `GET …/resources` |
+| Stopped | **Start**, **Replace**, **Release** | `POST …/{start|stop|replace|release}` each with a fresh `Idempotency-Key` |
+| Release | Modal that refuses to submit until **retain** or **delete** is chosen | `ReleaseRequest {workspace_retention}` |
+| Admin (org/platform admin only) | Read-only "Release values": bootstrap mode, template + revision, admission. Image revision, profile revision and model pin are SSM-only and are not exposed by the owner API (no new route in #8094) | desktop/policy reads |
+
+Component tests: `frontend/src/__tests__/pages/DevBox.test.tsx`,
+`frontend/src/__tests__/hooks/useDevBox.test.tsx`,
+`frontend/src/__tests__/components/OpenMyCrewBox.test.tsx`. SSH setup from the
+laptop is described in [connect-from-laptop.md](../../../docs/kiro-crew/connect-from-laptop.md)
+and the CLI prerequisites in [adp-cli/getting-started.md](../../../docs/adp-cli/getting-started.md#dev-box-ssh-prerequisites).
+
 ## Explicit release and retention
 
 Release accepts only an authenticated owner's explicit

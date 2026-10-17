@@ -1,0 +1,207 @@
+/**
+ * Settings → Dev Box page — Issue #8094 (AC-01).
+ *
+ * Every state the page renders, driven through the shared `useDevBox` hook against a
+ * mocked `apiClient`. Nothing here ever answers `/ssh-access`: the SSH block must work
+ * without it, and the assertions prove no credential-shaped text reaches the DOM.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import DevBoxPage from '@/pages/settings/DevBox';
+import { apiClient } from '@/services/api';
+import { resolveCrewDashboardDestination } from '@/services/crewDashboard';
+
+vi.mock('@/services/api', () => ({ apiClient: { get: vi.fn(), request: vi.fn() } }));
+vi.mock('@/services/crewDashboard', () => ({ resolveCrewDashboardDestination: vi.fn() }));
+vi.mock('@/hooks/useFeatures', () => ({ useFeatures: () => ({ crew_dashboard: true, crew_dashboard_origin: 'https://crew.example.test' }) }));
+const hasRole = vi.fn(() => false);
+vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ hasRole }) }));
+
+const cost = { estimated_cost_usd: '1.25', reconciled_cost_usd: null, total_cost_usd: null, coverage: 'partial_unknown',
+  retained_resources: [{ kind: 'workspace_disk', size_gb: 30 }] };
+const running = { desktop_id: 'owned', name: 'assistant', template: 'approved', template_revision: 3, profile: 'crew', status: 'running',
+  observed_state: 'running', desired_state: 'running', machine_generation: 2, crew_bootstrap: 'user-data',
+  lease_expires_at: new Date(Date.now() + 2 * 3_600_000).toISOString(), infrastructure_cost: cost };
+const stopped = { ...running, status: 'stopped', observed_state: 'stopped', desired_state: 'stopped' };
+const ready = { health: 'ready', lease: { target_kind: 'ec2-instance', target_ref: 'owned', generation: 2 } };
+const resources = { contract_version: 1, items: [{ resource_id: 'r1', resource_kind: 'workspace_disk', provider_resource_id: 'vol-1',
+  machine_generation: 2, retention_state: 'retained', deletion_state: null, encrypted: true, size_gb: 30 }] };
+
+type Api = { items: unknown[]; operation: unknown; policy: unknown };
+const api: Api = { items: [], operation: null, policy: { contract_version: 1, admission_allowed: true, reason: null } };
+
+function keys(): string[] {
+  return vi.mocked(apiClient.request).mock.calls.map(([, options]) => (options?.headers as Record<string, string>)['Idempotency-Key']);
+}
+
+beforeEach(() => {
+  vi.restoreAllMocks();
+  hasRole.mockReturnValue(false);
+  api.items = [];
+  api.operation = { desktop_id: 'owned', operation_id: 'op', status: 'succeeded', progress: 'running' };
+  api.policy = { contract_version: 1, admission_allowed: true, reason: null };
+  vi.mocked(apiClient.get).mockReset().mockImplementation(async endpoint => {
+    if (endpoint === '/cloud-desktops') return { contract_version: 1, items: api.items };
+    if (endpoint === '/cloud-desktops/policy') return api.policy;
+    if (endpoint === '/cloud-desktops/crew-template') return { contract_version: 1, template: 'approved' };
+    if (endpoint === '/cloud-desktops/owned') return api.items[0] ?? running;
+    if (endpoint === '/cloud-desktops/owned/resources') return resources;
+    if (endpoint === '/cloud-desktops/owned/operations/op') return api.operation;
+    if (endpoint === '/crew/target') return ready;
+    throw new Error(`Unexpected endpoint: ${endpoint}`);
+  });
+  vi.mocked(apiClient.request).mockReset().mockImplementation(async (endpoint, options) => {
+    if (endpoint === '/cloud-desktops/ensure') {
+      api.items = [running];
+      return { contract_version: 1, desktop_id: 'owned', operation_id: 'op', status: 'pending', progress: 'requested' };
+    }
+    const action = endpoint.split('/').pop();
+    if (action === 'stop') api.items = [stopped];
+    if (action === 'start' || action === 'replace') api.items = [running];
+    if (action === 'release') api.items = [];
+    return { contract_version: 1, desktop_id: 'owned', operation_id: 'op', status: 'pending', progress: `${action}:${JSON.stringify(options?.body ?? null)}` };
+  });
+  vi.mocked(resolveCrewDashboardDestination).mockReset().mockResolvedValue('https://crew.example.test/?token=test');
+});
+
+describe('provisioning', () => {
+  it('provisions a Crew-ready box and shows the lifecycle with timestamps', async () => {
+    const view = render(<DevBoxPage />);
+    const provision = await screen.findByRole('button', { name: 'Provision my Dev Box' });
+    fireEvent.click(provision);
+    const timeline = await screen.findByRole('list', { name: 'Provisioning timeline' });
+    await waitFor(() => expect(within(timeline).getAllByRole('listitem')[4].textContent).toMatch(/^✓ Crew ready — /));
+    expect(apiClient.request).toHaveBeenCalledWith('/cloud-desktops/ensure', expect.objectContaining({
+      method: 'POST', body: { template: 'approved', profile: 'crew' }, headers: { 'Idempotency-Key': expect.any(String) },
+    }));
+    const steps = within(timeline).getAllByRole('listitem').map(item => item.textContent);
+    expect(steps[0]).toMatch(/^✓ Requested — /);
+    expect(steps[1]).toMatch(/^✓ Launching — /);
+    expect(steps[2]).toMatch(/^✓ Running — /);
+    expect(steps[3]).toMatch(/^✓ Installing Crew \(user-data bootstrap\) — .*\(user-data bootstrap\)/);
+    expect(steps[4]).toMatch(/^✓ Crew ready — /);
+    expect(view.container.querySelectorAll('time[datetime]').length).toBeGreaterThanOrEqual(5);
+    for (const time of Array.from(timeline.querySelectorAll('time[datetime]'))) {
+      expect(Number.isNaN(Date.parse(time.getAttribute('datetime') ?? ''))).toBe(false);
+    }
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Open dashboard' })).toBeInTheDocument());
+    expect(screen.getByText(/Lease ends in 1 h 5\d min/)).toBeInTheDocument();
+    expect(screen.getByText(/workspace_disk 30 GB — retained.*encrypted; generation 2/)).toBeInTheDocument();
+    expect(screen.getByText(/Estimated usage: \$1.25/)).toBeInTheDocument();
+    expect(screen.queryByText('Provision my Dev Box')).not.toBeInTheDocument();
+  });
+
+  it('names a bootstrap failure from the operation error_class and progress without raw JSON', async () => {
+    api.operation = { desktop_id: 'owned', operation_id: 'op', status: 'failed', progress: 'installing_assistant', error_class: 'crew_bootstrap_failed' };
+    render(<DevBoxPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Provision my Dev Box' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('desktop_operation_failed — crew_bootstrap_failed at step “installing_assistant”');
+    expect(alert.textContent).not.toMatch(/[{}"]/);
+    expect(apiClient.get).not.toHaveBeenCalledWith('/crew/target', expect.anything());
+    expect(screen.queryByRole('button', { name: 'Open dashboard' })).not.toBeInTheDocument();
+  });
+
+  it('shows the server refusal when EC2 Crew is not permitted', async () => {
+    vi.mocked(apiClient.get).mockImplementation(async endpoint => {
+      if (endpoint === '/cloud-desktops') return { contract_version: 1, items: [] };
+      if (endpoint === '/cloud-desktops/policy') return api.policy;
+      if (endpoint === '/cloud-desktops/crew-template') throw { status: 403, detail: 'EC2 Crew is not permitted' };
+      throw new Error(`Unexpected endpoint: ${endpoint}`);
+    });
+    render(<DevBoxPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Provision my Dev Box' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('EC2 Crew is not permitted');
+    expect(apiClient.request).not.toHaveBeenCalled();
+  });
+});
+
+describe('policy denied', () => {
+  it('renders the policy reason and nothing clickable', async () => {
+    api.policy = { contract_version: 1, admission_allowed: false, reason: 'Dev Box policy is disabled or incomplete' };
+    render(<DevBoxPage />);
+    expect(await screen.findByTestId('policy-denied')).toHaveTextContent('Dev Box policy is disabled or incomplete');
+    expect(screen.queryAllByRole('button')).toHaveLength(0);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(apiClient.request).not.toHaveBeenCalled();
+  });
+});
+
+describe('ready state', () => {
+  beforeEach(() => { api.items = [running]; });
+
+  it('opens the dashboard through the shared ensure flow', async () => {
+    const tab = { opener: window, location: { href: '' }, close: vi.fn() };
+    vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window);
+    render(<DevBoxPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Open dashboard' }));
+    await waitFor(() => expect(tab.location.href).toBe('https://crew.example.test/?token=test'));
+    expect(resolveCrewDashboardDestination).toHaveBeenCalledWith('https://crew.example.test/crew/handoff');
+    expect(apiClient.get).toHaveBeenCalledWith('/crew/target', expect.any(AbortSignal));
+    expect(tab.close).not.toHaveBeenCalled();
+  });
+
+  it('shows the SSH alias and CLI steps and never fetches or renders a credential', async () => {
+    const view = render(<DevBoxPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect via SSH' }));
+    expect(screen.getByTestId('ssh-alias')).toHaveTextContent('adp-devbox-assistant');
+    expect(screen.getByTestId('ssh-setup')).toHaveTextContent('adp update adp devbox ssh-config assistant adp devbox ssh assistant');
+    expect(screen.getByText(/AWS CLI v2 and the Session Manager plugin/)).toBeInTheDocument();
+    expect(screen.getByText(/Remote - SSH/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Copy SSH setup commands' })).toBeInTheDocument();
+    const calls = [...vi.mocked(apiClient.get).mock.calls, ...vi.mocked(apiClient.request).mock.calls].map(([endpoint]) => endpoint);
+    expect(calls.some(endpoint => endpoint.includes('ssh-access'))).toBe(false);
+    expect(view.container.textContent).not.toMatch(/AKIA|ASIA[A-Z0-9]{12}|SessionToken|SecretAccessKey|aws_secret_access_key|AWS_SESSION_TOKEN|--profile/);
+    expect(view.container.textContent).toContain('do not run aws configure');
+  });
+
+  it('stops with an idempotency key, then offers start and replace with fresh keys', async () => {
+    render(<DevBoxPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop' }));
+    await waitFor(() => expect(apiClient.request).toHaveBeenCalledWith('/cloud-desktops/owned/stop', expect.objectContaining({
+      method: 'POST', body: undefined, headers: { 'Idempotency-Key': expect.any(String) },
+    })));
+    expect(apiClient.get).toHaveBeenCalledWith('/cloud-desktops/owned/operations/op', expect.any(AbortSignal));
+    const start = await screen.findByRole('button', { name: 'Start' });
+    expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
+    fireEvent.click(start);
+    await waitFor(() => expect(apiClient.request).toHaveBeenCalledWith('/cloud-desktops/owned/start', expect.objectContaining({ method: 'POST' })));
+    await screen.findByRole('button', { name: 'Stop' });
+    api.items = [stopped];
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace' }));
+    await waitFor(() => expect(apiClient.request).toHaveBeenCalledWith('/cloud-desktops/owned/replace', expect.objectContaining({ method: 'POST' })));
+    const used = keys();
+    expect(used).toHaveLength(4);
+    expect(new Set(used).size).toBe(4);
+    for (const key of used) expect(key).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it('requires an explicit retain or delete choice before releasing', async () => {
+    render(<DevBoxPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Release' }));
+    const dialog = screen.getByRole('dialog');
+    const confirm = within(dialog).getByRole('button', { name: 'Release' });
+    expect(confirm).toBeDisabled();
+    fireEvent.click(within(dialog).getByRole('radio', { name: /Delete the workspace/ }));
+    expect(confirm).toBeEnabled();
+    fireEvent.click(confirm);
+    await waitFor(() => expect(apiClient.request).toHaveBeenCalledWith('/cloud-desktops/owned/release', expect.objectContaining({
+      method: 'POST', body: { workspace_retention: 'delete' }, headers: { 'Idempotency-Key': expect.any(String) },
+    })));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await screen.findByRole('button', { name: 'Provision my Dev Box' });
+  });
+
+  it('shows the read-only release values only to admins', async () => {
+    const member = render(<DevBoxPage />);
+    await screen.findByRole('button', { name: 'Open dashboard' });
+    expect(screen.queryByRole('region', { name: 'Release values' })).not.toBeInTheDocument();
+    member.unmount();
+    hasRole.mockReturnValue(true);
+    render(<DevBoxPage />);
+    const panel = await screen.findByRole('region', { name: 'Release values' });
+    expect(panel).toHaveTextContent(/Crew bootstrap mode\s*user-data/);
+    expect(panel).toHaveTextContent(/Template\s*approved \(revision 3\)/);
+  });
+});

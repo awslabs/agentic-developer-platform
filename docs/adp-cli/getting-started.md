@@ -202,6 +202,28 @@ for its bundled Node.js runtime. Model requests through the ADP proxy's
 ADP identity. Setup selects `sonnet45`; use `--model` or `model.default` in the
 Hermes configuration to choose another model exposed by your ADP deployment.
 
+## Dev Box SSH prerequisites
+
+The Settings → Dev Box page shows your box's SSH alias and these commands; it
+never shows credentials. Each connection fetches a fresh 15-minute grant through
+the CLI's `ProxyCommand`.
+
+- OpenSSH with `ssh-keygen`.
+- AWS CLI v2 and the Session Manager plugin, used only as transport for the
+  grant the CLI receives from ADP. Do **not** run `aws configure` or supply
+  personal AWS keys.
+- A signed-in CLI (`adp login`, `adp status`) and a running box.
+
+```bash
+adp update
+adp devbox ssh-config <box-name>   # writes ~/.ssh/config Host adp-devbox-<box-name>
+adp devbox ssh <box-name>          # terminal session; verify the host-key fingerprint
+```
+
+VS Code Remote - SSH, Kiro IDE and Kiro Crew remote-host mode take the printed
+alias. Details, host-key verification and named-deployment prefixes:
+[Connect from your laptop to an ADP Dev Box](../kiro-crew/connect-from-laptop.md).
+
 ## Refresh, log out and update
 
 ```bash

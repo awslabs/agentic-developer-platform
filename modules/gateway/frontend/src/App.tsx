@@ -38,6 +38,7 @@ const ModelAccess = lazy(() => import('./pages/ModelAccess'));
 const RateLimitManagement = lazy(() => import('./pages/RateLimitManagement')); // Issue #185
 const MyChats = lazy(() => import('./pages/MyChats')); // Issue #179
 const SettingsRuntime = lazy(() => import('./pages/SettingsRuntime'));
+const DevBox = lazy(() => import('./pages/settings/DevBox')); // Issue #8094
 const AgentChat = lazy(() => import('./pages/AgentChat')); // Issue #97
 const Connections = lazy(() => import('./pages/settings/Connections')); // Issue #465
 const SettingsCredentials = lazy(() => import('./pages/settings/SettingsCredentials')); // Issue #562
@@ -127,6 +128,7 @@ function App() {
               <Route path="/assistant/activity/:invocationId" element={<AssistantActivityChat />} />
               <Route path="/assistant/installation/:installationId" element={<AssistantInstallationChat />} />
               <Route path="/settings/runtime" element={<FeatureGate feature="crew_dashboard"><SettingsRuntime /></FeatureGate>} />
+              <Route path="/settings/dev-box" element={<FeatureGate feature="crew_dashboard"><DevBox /></FeatureGate>} /> {/* Issue #8094 */}
               <Route path="/settings/connections" element={<FeatureGate feature="connections"><Connections /></FeatureGate>} /> {/* Issue #465 */}
               <Route path="/settings/credentials" element={<FeatureGate feature="credentials"><SettingsCredentials /></FeatureGate>} /> {/* Issue #562 */}
               <Route path="/settings/credentials/aws/connect" element={<FeatureGate feature="credentials"><ConnectAws /></FeatureGate>} /> {/* Issue #562 */}

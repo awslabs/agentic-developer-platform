@@ -176,6 +176,12 @@ export function Navigation() {
     navItems.push({ to: '/settings/runtime', label: 'Runtime', icon: '⚙️' });
   }
 
+  // Dev Box — the owner's EC2 Crew box (Issue #8094). Same flag as the route's FeatureGate;
+  // the page itself shows the policy-denied state when the tenant has no Dev Box policy.
+  if (features.crew_dashboard) {
+    navItems.push({ to: '/settings/dev-box', label: 'Dev Box', icon: '🖥️' });
+  }
+
   // Connections page — link external services (Issue #465)
   if (features.connections) {
     navItems.push({ to: '/settings/connections', label: 'Connections', icon: '🔗' });

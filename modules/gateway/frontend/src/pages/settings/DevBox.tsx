@@ -1,0 +1,102 @@
+/**
+ * Settings → Dev Box — Issue #8094.
+ *
+ * Owner view of the one canonical EC2 Crew box: provision it, watch the lifecycle,
+ * open the Crew dashboard, connect over SSH, stop/start/replace/release. All data
+ * flows through `useDevBox`, the same hook the chat's "Open my EC2 Crew" action uses.
+ *
+ * States, top to bottom in the render:
+ *   loading          → spinner
+ *   policy denied    → one sentence from GET /cloud-desktops/policy, nothing clickable
+ *   no box, admitted → Provision (primary)
+ *   provisioning     → Lifecycle timeline + live phase
+ *   box present      → actions by state (running: Open dashboard / Connect via SSH / Stop / Release;
+ *                      stopped: Start / Replace / Release), lifecycle card, resources
+ *   failure          → named from the operation's error_class / progress, never raw JSON
+ */
+import { useState } from 'react';
+import { Alert } from '@/components/ui/Alert';
+import { Button } from '@/components/ui/Button';
+import { Spinner } from '@/components/ui/Spinner';
+import ConnectSsh from '@/components/devbox/ConnectSsh';
+import Lifecycle from '@/components/devbox/Lifecycle';
+import ReleaseDialog from '@/components/devbox/ReleaseDialog';
+import { useAuth } from '@/hooks/useAuth';
+import { useFeatures } from '@/hooks/useFeatures';
+import { costSummary, describeFailure, useDevBox, type WorkspaceRetention } from '@/hooks/useDevBox';
+import { AdminRole } from '@/types';
+
+export default function DevBoxPage() {
+  const features = useFeatures();
+  const { hasRole } = useAuth();
+  const devBox = useDevBox({ autoLoad: true });
+  const { box, cost, policy, resources, phase, failure, timeline, loading, busy } = devBox;
+  const [showSsh, setShowSsh] = useState(false);
+  const [releasing, setReleasing] = useState(false);
+
+  const handoffUrl = features.crew_dashboard_origin ? `${features.crew_dashboard_origin}/crew/handoff` : null;
+  const running = box?.status === 'running' && box.observed_state === 'running';
+  const stopped = box?.status === 'stopped' && box.observed_state === 'stopped';
+  const isAdmin = hasRole(AdminRole.PLATFORM_ADMIN) || hasRole(AdminRole.ORG_ADMIN);
+  const failureText = describeFailure(failure);
+
+  const confirmRelease = (retention: WorkspaceRetention) => {
+    setReleasing(false);
+    void devBox.act('release', retention);
+  };
+
+  return <main className="max-w-3xl p-6">
+    <h1 className="text-2xl font-semibold">Dev Box</h1>
+    <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
+      Your EC2 box for Kiro Crew: one box per owner, running on your organisation's approved Crew template.
+    </p>
+
+    {loading && <p role="status" className="mt-6 flex items-center gap-2"><Spinner size="sm" /> Checking your Dev Box…</p>}
+
+    {failureText && <div className="mt-6"><Alert variant="error" title="Dev Box request failed">
+      <span data-testid="devbox-failure">{failureText}</span>
+      {' '}
+      {!busy && !box && policy?.admission_allowed && <Button type="button" size="sm" variant="outline" onClick={() => void devBox.provision()}>Retry</Button>}
+    </Alert></div>}
+
+    {!loading && !box && policy && !policy.admission_allowed && <section aria-label="Dev Box availability"
+      className="mt-6 rounded-lg border border-yellow-200 bg-yellow-50 p-4 text-sm text-yellow-800 dark:border-yellow-800 dark:bg-yellow-900/20 dark:text-yellow-300">
+      <h2 className="font-medium">Dev Box is not available</h2>
+      <p data-testid="policy-denied" className="mt-1">{policy.reason ?? 'Your organisation has not enabled Dev Box.'}</p>
+    </section>}
+
+    {!loading && !box && policy?.admission_allowed && !busy && <section className="mt-6" aria-label="Provision">
+      <p>No Dev Box yet. Provisioning launches a Crew-ready EC2 box and takes a few minutes.</p>
+      <Button type="button" className="mt-3" onClick={() => void devBox.provision()}>Provision my Dev Box</Button>
+    </section>}
+
+    {!loading && (box || busy || timeline.length > 0) && <>
+      {box && <section aria-label="Dev Box actions" className="mt-6 flex flex-wrap gap-2">
+        {running && <Button type="button" disabled={busy || !handoffUrl} title={handoffUrl ? undefined : 'Crew dashboard origin is not configured'}
+          onClick={() => { if (handoffUrl) void devBox.openDashboard(handoffUrl); }}>Open dashboard</Button>}
+        {running && <Button type="button" variant="secondary" aria-expanded={showSsh} onClick={() => setShowSsh(value => !value)}>Connect via SSH</Button>}
+        {running && <Button type="button" variant="outline" disabled={busy} onClick={() => void devBox.act('stop')}>Stop</Button>}
+        {stopped && <Button type="button" disabled={busy} onClick={() => void devBox.act('start')}>Start</Button>}
+        {stopped && <Button type="button" variant="outline" disabled={busy} onClick={() => void devBox.act('replace')}>Replace</Button>}
+        {!running && !stopped && <Button type="button" variant="secondary" disabled={busy} onClick={() => void devBox.refresh()}>Refresh</Button>}
+        <Button type="button" variant="danger" disabled={busy} onClick={() => setReleasing(true)}>Release</Button>
+      </section>}
+      <Lifecycle box={box} timeline={timeline} resources={resources} phase={phase} />
+      <p className="mt-2 text-sm">{costSummary(cost)}</p>
+      {box && showSsh && <ConnectSsh box={box} />}
+    </>}
+
+    {isAdmin && (box || policy) && <section aria-label="Release values" className="mt-8 border-t pt-4 text-sm">
+      <h2 className="font-semibold">Release values (read-only)</h2>
+      <dl className="mt-2 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1">
+        <dt>Crew bootstrap mode</dt><dd>{box?.crew_bootstrap ?? 'unknown until a box exists'}</dd>
+        <dt>Template</dt><dd>{box?.template ?? '—'}{box?.template_revision != null ? ` (revision ${box.template_revision})` : ''}</dd>
+        <dt>Admission</dt><dd>{box ? 'box reserved' : policy?.admission_allowed ? 'allowed' : policy?.reason ?? '—'}</dd>
+      </dl>
+      <p className="mt-2 text-gray-600 dark:text-gray-300">Image revision, Crew profile revision and model pin are published to SSM by the release
+        pipeline and are not exposed by the owner API; read them with the Dev Box runbook.</p>
+    </section>}
+
+    <ReleaseDialog isOpen={releasing} busy={busy} onClose={() => setReleasing(false)} onConfirm={confirmRelease} />
+  </main>;
+}
