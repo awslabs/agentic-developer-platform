@@ -52,7 +52,11 @@ export function GraphView() {
     data: executionView,
     isError: executionFailed,
     error: executionError,
-  } = useFlowExecution(flowId);
+  } = useFlowExecution(flowId, {
+    // Initial ledger work must not compete with the core plan read. A previous
+    // flow's graph is not sufficient when navigating to another flow.
+    enabled: !isPending && !isError && data?.flow_id === flowId,
+  });
 
   if (isPending) {
     return (

@@ -126,6 +126,41 @@ beforeEach(() => {
   (getFlowExecution as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('no ledger in this suite'));
 });
 
+it('loads execution details only after matching core content is available', async () => {
+  let releaseCore!: (value: FlowGraph) => void;
+  mockGetFlowGraph.mockImplementation(() => new Promise((resolve) => { releaseCore = resolve; }));
+  renderGraph();
+  await waitFor(() => expect(mockGetFlowGraph).toHaveBeenCalledTimes(1));
+  expect(screen.getByTestId('graph-loading')).toBeVisible();
+  expect(getFlowExecution).not.toHaveBeenCalled();
+  await act(async () => { releaseCore(makeGraph()); });
+  expect(await screen.findByText('Story A')).toBeVisible();
+  await waitFor(() => expect(getFlowExecution).toHaveBeenCalledTimes(1));
+  expect(await screen.findByTestId('execution-unavailable')).toBeVisible();
+});
+
+it.each(['failed', 'foreign'])('does not load execution details for %s core content', async (mode) => {
+  if (mode === 'failed') mockGetFlowGraph.mockRejectedValue(new Error('denied'));
+  else mockGetFlowGraph.mockResolvedValue(makeGraph({ flow_id: 'another-flow' }));
+  renderGraph();
+  expect(await screen.findByTestId('graph-error')).toBeVisible();
+  expect(getFlowExecution).not.toHaveBeenCalled();
+});
+
+it('waits for the new core graph when navigating between flows', async () => {
+  let releaseNext!: (value: FlowGraph) => void;
+  mockGetFlowGraph.mockResolvedValueOnce(makeGraph());
+  mockGetFlowGraph.mockImplementationOnce(() => new Promise((resolve) => { releaseNext = resolve; }));
+  renderGraph(true);
+  await waitFor(() => expect(getFlowExecution).toHaveBeenCalledTimes(1));
+  fireEvent.click(screen.getByRole('link', { name: 'Switch flow' }));
+  await waitFor(() => expect(mockGetFlowGraph).toHaveBeenCalledTimes(2));
+  expect(getFlowExecution).toHaveBeenCalledTimes(1);
+  await act(async () => { releaseNext(makeGraph({ flow_id: 'flow-2' })); });
+  await waitFor(() => expect(getFlowExecution).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(getFlowExecution).mock.calls[1][0]).toBe('flow-2');
+});
+
 it.each([undefined, true])('AC-03 uses the returned enriched graph when activity_included is %s', async (marker) => {
   mockGetFlowGraph.mockResolvedValue(makeGraph({ activity_included: marker,
     nodes: [makeNode({ state: 'running', attempts: 1, run_id: 'existing-run',
