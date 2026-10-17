@@ -145,6 +145,7 @@ describe('fixed-template sandbox executable', () => {
       'src/complex-task-chat/sandbox-gateway-binding.ts',
       'src/complex-task-chat/sandbox-gateway-network.ts',
       'src/complex-task-chat/sandbox-model-decision.ts',
+      'src/complex-task-chat/sandbox-model-refusal.ts',
       'src/complex-task-chat/sandbox-qualification.ts',
       'src/complex-task-chat/sandbox-session-heartbeat.ts',
       'src/complex-task-chat/sandbox-turn.ts',

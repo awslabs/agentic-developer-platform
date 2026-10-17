@@ -125,9 +125,26 @@ const modelReceiptSchema = z.object({
   content: z.array(modelOutputBlock).min(1).max(64).optional(),
   stop_reason: z.enum(['end_turn', 'max_tokens', 'stop_sequence', 'tool_use']).optional(),
   error_code: z.string().max(128).optional(),
+  // Class and bounded operator-facing message of the exception that ended a rejected or
+  // unknown operation (#8048). Gateways before that change omit both; the bound is wider
+  // than the gateway's 300 code points so an astral character never fails the receipt.
+  error_class: z.string().max(128).optional(),
+  error_detail: z.string().max(1024).optional(),
 }).strict();
 
 export type TextModelRequest = z.infer<typeof textModelRequestSchema>;
+
+/**
+ * Why a model invocation ended without a confirmed receipt: the gateway refused it before
+ * the provider call (`rejected`) or lost track of it after (`unknown`). Carried on the
+ * `denied` / `incomplete` ChatDataError so the turn can name the reason to the owner (#8048).
+ */
+export interface ModelInvokeRefusal {
+  status: 'rejected' | 'unknown';
+  error_code?: string;
+  error_class?: string;
+  error_detail?: string;
+}
 
 /** Owner-visible text for a failed turn (same trust level as a recorded reply); bounded like the gateway's `TurnResult.error_message`. */
 export const TURN_ERROR_MESSAGE_MAX_LENGTH = 1024;
@@ -288,6 +305,8 @@ export class ChatDataError extends Error {
     readonly policy?: ModelPolicyRefusal,
     /** The gateway's own error code from any other named 503 body (`chat_memory_unconfigured`, ...). */
     readonly detail?: string,
+    /** Set only on a `denied` / `incomplete` from a rejected or unknown model-invoke receipt (#8048). */
+    readonly refusal?: ModelInvokeRefusal,
   ) {
     super(`Chat data ${code}${status === undefined ? '' : ` (HTTP ${status})`}`);
     this.name = 'ChatDataError';
@@ -804,7 +823,13 @@ export class ChatDataClient {
         receipt.lease_generation !== binding.lease_generation || receipt.operation_id !== operationId || receipt.request_digest !== digest) {
         throw new ChatDataError('scope_mismatch');
       }
-      if (receipt.status === 'rejected') throw new ChatDataError('denied');
+      if (receipt.status === 'rejected' || receipt.status === 'unknown') {
+        const refusal: ModelInvokeRefusal = { status: receipt.status,
+          ...(receipt.error_code === undefined ? {} : { error_code: receipt.error_code }),
+          ...(receipt.error_class === undefined ? {} : { error_class: receipt.error_class }),
+          ...(receipt.error_detail === undefined ? {} : { error_detail: receipt.error_detail }) };
+        throw new ChatDataError(receipt.status === 'rejected' ? 'denied' : 'incomplete', undefined, undefined, undefined, undefined, undefined, refusal);
+      }
       if (receipt.status !== 'confirmed' || receipt.handoff !== 'confirmed' || receipt.reservation_status !== 'settled') {
         throw new ChatDataError('incomplete');
       }

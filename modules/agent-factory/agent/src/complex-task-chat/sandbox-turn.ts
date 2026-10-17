@@ -3,6 +3,7 @@ import { canonicalJson } from '../invocability-probe/canonical-json';
 import { ChatDataClient, ChatDataError } from './gateway/chat-data-client';
 import { ChatModelRequest, modelRequestSchema } from './gateway/chat-model-contract';
 import { SandboxDataRuntime } from './sandbox-data';
+import { publishFailedTurn } from './sandbox-model-refusal';
 
 type PreparedTurn = {
   client: ChatDataClient;
@@ -23,7 +24,8 @@ export async function executeSandboxTurn(
     return await executeTurn(prepared, signal, retained);
   } catch (error) {
     if (!signal?.aborted) {
-      await prepared.client.submitTurnResult({ outcome: 'failed' }).catch(() => undefined);
+      // A rejected or unknown model receipt names its reason to the owner (#8048).
+      await publishFailedTurn(prepared.client, error).catch(() => undefined);
     }
     throw error;
   }

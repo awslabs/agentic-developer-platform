@@ -381,6 +381,27 @@ def test_terminal_delivery_refusal_names_only_the_differing_owner_fields(changes
         prepare_terminal_delivery(registered_delivery(), launch, TERMINAL, {"content": "Reply"})
 
 
+NAMED_REASON = "The assistant cannot run this turn: the model request was refused before it reached the provider (model_admission_refused)."
+
+
+@pytest.mark.parametrize(
+    ("reply", "content"),
+    [
+        (None, "The assistant could not complete this turn."),
+        ({"content": NAMED_REASON}, None),
+        ({"content": 7}, "The assistant could not complete this turn."),
+    ],
+)
+def test_failed_terminal_delivers_the_named_reason_or_the_generic_sentence(reply, content):
+    """#8048: finalization hands ``result_candidate.error_message`` to the delivery as the reply;
+    the delivered text is that sentence when present and the generic one otherwise."""
+    terminal = {**TERMINAL, "outcome": "failed", "accounting_status": "not_used"}
+    item = prepare_terminal_delivery(registered_delivery(), SimpleNamespace(**OWNER_LAUNCH), terminal, reply)
+    document = json.loads(item["document"]["S"])
+    assert document["content"] == (content or reply["content"])
+    assert document["terminal"] == terminal and "error_message" not in document
+
+
 def test_terminal_delivery_binds_the_registered_canonical_team_not_the_intake_team():
     """The delivery registered with the canonical tenant team (``""`` here, as on
     dev) is accepted by a launch admitted with that same team even though the

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import time
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
@@ -30,6 +31,12 @@ from src.proxy.model_resolver import production_model_resolver
 from src.shared.config import get_settings
 from src.usage.service import UsageService
 
+logger = logging.getLogger(__name__)
+
+# Bounded, operator-facing text of the exception that ended a rejected or unknown
+# operation; never the request, a token or an identity (#8048).
+ERROR_DETAIL_MAX_LENGTH = 300
+
 _RECEIPT_FIELDS = frozenset(
     {
         "run_id",
@@ -46,6 +53,8 @@ _RECEIPT_FIELDS = frozenset(
         "content",
         "stop_reason",
         "error_code",
+        "error_class",
+        "error_detail",
     }
 )
 
@@ -366,13 +375,32 @@ class ChatModelExecution:
                         reservation_status = "released"
                     except Exception:
                         pass
+                error_code = "model_outcome_unknown" if sent else "model_admission_refused"
+                error_class, error_detail = type(error).__name__, str(error)[:ERROR_DETAIL_MAX_LENGTH]
+                # The receipt below is a normal 200 for the sandbox, so this is the only place the
+                # refusal can be named for operators: class and bounded message, never the request,
+                # a token or an identity. Logged before the journal write so a lost write cannot
+                # hide the cause (#8048).
+                logger.warning(
+                    "Chat model outcome unknown" if sent else "Chat model admission refused",
+                    extra={
+                        "run_id": launch.run_id,
+                        "operation_id": operation_id,
+                        "model_id": model_id,
+                        "error_code": error_code,
+                        "error_class": error_class,
+                        "error_detail": error_detail,
+                    },
+                )
                 operation = await self._save(
                     launch,
                     operation,
                     status="unknown" if sent else "rejected",
                     handoff="unknown" if sent else "not_started",
                     reservation_status=reservation_status,
-                    error_code="model_outcome_unknown" if sent else "model_admission_refused",
+                    error_code=error_code,
+                    error_class=error_class,
+                    error_detail=error_detail,
                 )
             if not isinstance(error, Exception):
                 raise

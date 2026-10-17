@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { ChatDataClient, ChatDataError } from './gateway/chat-data-client';
 import { SandboxDataRuntime } from './sandbox-data';
 import { startCrewModelAdapter } from './crew-model-adapter';
+import { publishFailedTurn } from './sandbox-model-refusal';
 import { crewToolsServer } from './crew-tools';
 
 const WORKSPACE = '/tmp/workspace';
@@ -113,7 +114,8 @@ export async function executeCrewTurn(prepared: PreparedTurn, signal?: AbortSign
     if (!completed || !reply.trim()) throw new ChatDataError('incomplete');
     await data.record(reply);
   } catch (error) {
-    if (!signal?.aborted) await client.submitTurnResult({ outcome: 'failed' }).catch(() => undefined);
+    // The SDK surfaces its own error; the gateway's refusal (if any) names the reason (#8048).
+    if (!signal?.aborted) await publishFailedTurn(client, adapter.gatewayError ?? error).catch(() => undefined);
     throw (!signal?.aborted && adapter.gatewayError) || error;
   } finally {
     cancellation.abort();

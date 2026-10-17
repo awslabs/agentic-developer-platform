@@ -205,6 +205,26 @@ describe('scoped text-model invocation transport', () => {
     },
   );
 
+  it.each([
+    ['rejected', 'not_started', 'not_reserved', 'model_admission_refused', 'denied'],
+    ['unknown', 'unknown', 'unknown', 'model_outcome_unknown', 'incomplete'],
+  ])('carries the %s receipt\'s error code, class and bounded detail on the failure (#8048)', async (status, handoff, reservation, code, failure) => {
+    fetchMock.mockResolvedValueOnce(json({ ...receipt, status, handoff, reservation_status: reservation, usage: null,
+      content: undefined, stop_reason: undefined, error_code: code,
+      error_class: 'ChatAuthorizationRefusedError', error_detail: 'chat model budget refused' }));
+    await expect(client.invokeTextModel('summary-1', request)).rejects.toMatchObject({ code: failure, refusal: {
+      status, error_code: code, error_class: 'ChatAuthorizationRefusedError', error_detail: 'chat model budget refused' } });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('still fails a rejected receipt from a gateway that predates error_class and error_detail', async () => {
+    fetchMock.mockResolvedValueOnce(json({ ...receipt, status: 'rejected', handoff: 'not_started', reservation_status: 'not_reserved',
+      usage: null, content: undefined, stop_reason: undefined, error_code: 'model_admission_refused' }));
+    const failure = client.invokeTextModel('summary-1', request);
+    await expect(failure).rejects.toMatchObject({ code: 'denied', refusal: { status: 'rejected', error_code: 'model_admission_refused' } });
+    await expect(failure).rejects.not.toHaveProperty('refusal.error_class');
+  });
+
   it('propagates refusal without a direct-provider fallback', async () => {
     fetchMock.mockResolvedValueOnce(json({ detail: { error: 'chat_scope_refused' } }, 404));
     await expect(client.invokeTextModel('summary-1', request)).rejects.toMatchObject({ code: 'denied' });

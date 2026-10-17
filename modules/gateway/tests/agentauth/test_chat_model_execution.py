@@ -355,8 +355,12 @@ async def test_concurrent_retry_cannot_authorize_a_second_handoff(model):
     model.provider.assert_awaited_once()
 
 
+def warnings_named(caplog, message):
+    return [record for record in caplog.records if record.levelname == "WARNING" and record.getMessage() == message]
+
+
 @pytest.mark.parametrize("failure", ["budget", "quote", "lease", "reservation"])
-async def test_pre_provider_denial_never_sends(model, monkeypatch, failure):
+async def test_pre_provider_denial_never_sends(model, monkeypatch, failure, caplog):
     if failure == "budget":
         model.enforcement.check_budget_hierarchy.side_effect = None
         model.enforcement.check_budget_hierarchy.return_value = SimpleNamespace(allowed=False)
@@ -371,13 +375,45 @@ async def test_pre_provider_denial_never_sends(model, monkeypatch, failure):
             header["chatLease"]["generation"] += 1
             model.runtime[2].put_item(Item=header)
 
-    result = await execute(model, authorize=authorize)
+    with caplog.at_level("WARNING"):
+        result = await execute(model, authorize=authorize)
     assert result["status"] == "rejected" and result["handoff"] == "not_started"
+    model.provider.assert_not_awaited()
+    # #8048: the refusal is named for operators and carried to the sandbox, never swallowed.
+    expected_class = "ChatAuthorizationUnavailableError" if failure in ("quote", "reservation") else "ChatAuthorizationRefusedError"
+    assert result["error_code"] == "model_admission_refused" and result["error_class"] == expected_class
+    assert result["error_detail"].startswith("chat model ") and len(result["error_detail"]) <= 300
+    (record,) = warnings_named(caplog, "Chat model admission refused")
+    assert (record.run_id, record.operation_id, record.model_id, record.error_code) == ("run-user", "call-1", MODEL, "model_admission_refused")
+    assert (record.error_class, record.error_detail) == (result["error_class"], result["error_detail"])
+    logged = json.dumps({**vars(record), "exc_info": None, "args": None}, default=str)
+    assert "Hello" not in logged and "sandbox-token" not in logged and "Bearer" not in logged and "human" not in logged
+    assert model.service.journal._read("run-user", "call-1")["error_class"] == expected_class
+    if failure != "lease":  # a replaced lease refuses the retry before the journal is read
+        assert await execute(model, authorize=authorize) == result
+
+
+async def test_admission_refusal_detail_is_bounded_and_private_fields_stay_out_of_the_receipt(model, caplog):
+    model.service.readiness = AsyncMock(side_effect=RuntimeError("destination unavailable " + "x" * 400 + " end"))
+    with caplog.at_level("WARNING"):
+        result = await execute(model)
+    assert result["status"] == "rejected" and result["error_class"] == "RuntimeError"
+    assert len(result["error_detail"]) == 300 and result["error_detail"].startswith("destination unavailable xxx")
+    assert set(result) <= chat_model_execution._RECEIPT_FIELDS and "accounting_id" not in result
+    (record,) = warnings_named(caplog, "Chat model admission refused")
+    assert record.error_detail == result["error_detail"]
     model.provider.assert_not_awaited()
 
 
+def test_receipt_tolerates_journal_rows_written_before_error_class_and_detail():
+    legacy = {"run_id": "run-user", "operation_id": "call-0", "status": "rejected", "error_code": "model_admission_refused"}
+    receipt = chat_model_execution.ChatModelExecution.receipt({**legacy, "accounting_id": "chat-x"})
+    assert receipt == legacy
+    assert "error_class" not in receipt and "error_detail" not in receipt
+
+
 @pytest.mark.parametrize("failure", ["timeout", "usage", "price", "receipt"])
-async def test_uncertain_provider_retains_hold_and_never_replays(model, failure):
+async def test_uncertain_provider_retains_hold_and_never_replays(model, failure, caplog):
     if failure == "timeout":
         model.provider.side_effect = TimeoutError("private provider details")
     elif failure == "usage":
@@ -386,9 +422,18 @@ async def test_uncertain_provider_retains_hold_and_never_replays(model, failure)
         model.provider.return_value["price"] = Price("2")
     else:
         model.provider.return_value["provider_request_id"] = None
-    receipt = await execute(model)
+    with caplog.at_level("WARNING"):
+        receipt = await execute(model)
     assert receipt["status"] == "unknown" and receipt["usage"] is None
     assert receipt["reservation_status"] == "unknown"
+    # #8048: a lost outcome after the provider call is named too, with the same bounded fields.
+    assert receipt["error_code"] == "model_outcome_unknown"
+    assert receipt["error_class"] == ("TimeoutError" if failure == "timeout" else "ChatAuthorizationUnavailableError")
+    if failure == "timeout":
+        assert receipt["error_detail"] == "private provider details"
+    (record,) = warnings_named(caplog, "Chat model outcome unknown")
+    assert (record.operation_id, record.error_code, record.error_class) == ("call-1", "model_outcome_unknown", receipt["error_class"])
+    assert not warnings_named(caplog, "Chat model admission refused")
     assert await execute(model) == receipt
     model.provider.assert_awaited_once()
     model.service.usage_writer.assert_not_awaited()

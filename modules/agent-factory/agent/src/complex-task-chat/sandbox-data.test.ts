@@ -99,7 +99,8 @@ describe('sandbox data wiring through real scoped clients and workspace files', 
         return json({ message_id: 'assistant-result', ordinal: history.length, version: body.expected_version + 1 });
       }
       if (route.endsWith('/turn/result')) return json({ ...scope, attempt: 1, lease_generation: 1,
-        sandbox_uid: 'sandbox-a', outcome: body.outcome, message_id: body.message_id ?? null, terminal: false });
+        sandbox_uid: 'sandbox-a', outcome: body.outcome, message_id: body.message_id ?? null, terminal: false,
+        ...(body.error_message === undefined ? {} : { error_message: body.error_message }) });
       if (route.endsWith('/history/compact')) return json({ summary_id: 'summary-new', version: body.expected_version + 1 });
       if (route.endsWith('/model/invoke')) return json({ ...scope, operation_id: body.operation_id, lease_generation: 1,
         request_digest: createHash('sha256').update(canonicalJson(body.request)).digest('hex'), model_id: 'approved-model',
@@ -155,6 +156,24 @@ describe('sandbox data wiring through real scoped clients and workspace files', 
     });
     expect(fetchMock.mock.calls.findIndex(([url]) => String(url).endsWith('/history/append')))
       .toBeLessThan(fetchMock.mock.calls.findIndex(([url]) => String(url).endsWith('/turn/result')));
+  });
+
+  it.each([
+    ['rejected', 'not_started', 'not_reserved', 'model_admission_refused', 'denied',
+      'The assistant cannot run this turn: the model request was refused before it reached the provider ' +
+      '(model_admission_refused: chat model budget refused). Ask the platform operator to check the budget and model readiness for this persona.'],
+    ['unknown', 'unknown', 'unknown', 'model_outcome_unknown', 'incomplete',
+      'The assistant could not complete this turn: the model request was sent but its outcome is unknown ' +
+      '(model_outcome_unknown: chat model budget refused). Please retry in a moment.'],
+  ])('ends the turn with the reason a %s model receipt names, through the result channel (#8048)', async (status, handoff, reservation, code, failure, message) => {
+    modelResponses.push({ status, handoff, reservation_status: reservation, usage: null, content: undefined, stop_reason: undefined,
+      error_code: code, error_class: 'ChatAuthorizationRefusedError', error_detail: 'chat model budget refused' });
+    await expect(executeSandboxTurn({ client, data, turn: accepted, context: await data.prepare() }, cancellation.signal))
+      .rejects.toMatchObject({ code: failure, refusal: { status, error_code: code } });
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/history/append'))).toHaveLength(0);
+    const resultCalls = fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/turn/result'));
+    expect(resultCalls).toHaveLength(1);
+    expect(JSON.parse(resultCalls[0][1]!.body as string)).toEqual({ ...scope, outcome: 'failed', error_message: message });
   });
 
   describe('optional stores the gateway reports unconfigured (#8028)', () => {

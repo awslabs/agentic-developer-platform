@@ -165,7 +165,7 @@ async def test_bounded_recall_keeps_tool_stream_binding_and_accounting(model, ca
         await stream.body_iterator.aclose()
 
 
-async def test_buffered_text_is_not_delivered_after_authority_revocation():
+async def test_buffered_text_is_not_delivered_after_authority_revocation(caplog):
     stopped = asyncio.Event()
 
     async def execute(**kwargs):
@@ -180,11 +180,29 @@ async def test_buffered_text_is_not_delivered_after_authority_revocation():
     stream = response(execute, authorize)
     assert json.loads(await anext(stream.body_iterator))["text"] == TEXT["text"]
     authorize.side_effect = ChatAuthorizationRefusedError("private refusal")
-    terminal = json.loads(await anext(stream.body_iterator))
+    with caplog.at_level("WARNING"):
+        terminal = json.loads(await anext(stream.body_iterator))
     assert terminal["type"] == "error" and terminal["code"] == "denied"
     assert stopped.is_set()
     assert "private" not in json.dumps(terminal) and "withheld" not in json.dumps(terminal)
     assert [frame async for frame in stream.body_iterator] == []
+    # #8048: the per-frame authority refusal is named in the operator log like a producer error (#8046).
+    (record,) = [record for record in caplog.records if record.getMessage() == "Chat model stream ended with an error"]
+    assert record.levelname == "WARNING" and (record.run_id, record.operation_id, record.code) == ("run-a", "call-a", "denied")
+    assert (record.error_class, record.error_detail) == ("ChatAuthorizationRefusedError", "private refusal")
+    assert "withheld" not in json.dumps(vars(record), default=str) and "Hello" not in json.dumps(vars(record), default=str)
+
+
+async def test_producer_refusal_before_the_provider_is_named_once_in_the_log(caplog):
+    async def execute(**kwargs):
+        raise ChatAuthorizationRefusedError("chat model crew identity refused")
+
+    with caplog.at_level("WARNING"):
+        frames = [json.loads(frame) async for frame in response(execute).body_iterator]
+    assert [frame["type"] for frame in frames] == ["error"] and frames[0]["code"] == "denied"
+    records = [record for record in caplog.records if record.getMessage() == "Chat model stream ended with an error"]
+    assert len(records) == 1 and records[0].error_class == "ChatAuthorizationRefusedError"
+    assert records[0].error_detail == "chat model crew identity refused" and records[0].code == "denied"
 
 
 async def test_slow_consumer_has_bounded_queue_and_closes_producer():
