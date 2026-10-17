@@ -108,6 +108,21 @@ async def shared(cycle, monkeypatch):  # noqa: F811
     return ctx
 
 
+async def test_shared_transport_refuses_protected_developer_recovery_receipt(shared):
+    from src.orchestration.execution_runner import RunnerContext
+    from src.orchestration.execution_store import load_execution
+    from src.orchestration.review_cycle import CycleBlockedError
+
+    async with shared.factory() as db:
+        loaded = await load_execution(db, identity=shared.identity)
+        context = RunnerContext(shared.identity, loaded.record, datetime.now(UTC))
+        facts = await shared.service.facts(db, context, shared.node, shared.binding, [])
+        facts["developer_recovery_decision_id"] = "protected-owner-receipt"
+        with pytest.raises(CycleBlockedError, match="protected_recovery_requires_protected_transport"):
+            await shared.service.recheck(db, context, shared.node, shared.binding, facts)
+    assert not shared.calls
+
+
 @pytest.mark.parametrize(
     "case",
     [

@@ -227,9 +227,26 @@ class ReviewCycleServices:
     async def protected(self, org_id, run_id):
         return await asyncio.to_thread(self.writer.store._read, f"TENANT#{org_id}", f"EXEC#{run_id}")
 
-    async def authority_context(self, session, context, node, binding, run_id, action, *, delivery=False):
+    async def authority_context(self, session, context, node, binding, run_id, action, *, delivery=False, recovery_decision_id=None):
         if os.environ.get("AGENT_AUTHORITY_ENABLED", "false").lower() != "true":
             raise CycleBlockedError("protected_authority_required", BlockCode.AUTHORITY_UNVERIFIABLE)
+        if recovery_decision_id:
+            from .protected_developer_recovery import reservation_id, verified_decision
+
+            if delivery or action not in {Action.REVIEW, Action.REPAIR}:
+                raise CycleBlockedError("recovery_action_not_authorized", BlockCode.AUTHORITY_UNVERIFIABLE)
+            if run_id != reservation_id(recovery_decision_id):
+                raise CycleBlockedError("recovery_claim_changed", BlockCode.OWNERSHIP_LOST)
+            _, values = await verified_decision(
+                session,
+                decision_id=recovery_decision_id,
+                context=context,
+                node=node,
+                binding=binding,
+                services=self,
+                head_sha=await self.head(binding),
+            )
+            return await self.policy_context(session, context, node, binding, run_id, action, values[0], values[1])
         claim = await session.scalar(
             select(OrchestrationWorkClaim).where(OrchestrationWorkClaim.org_id == node.org_id, OrchestrationWorkClaim.id == context.identity.claim_id)
         )
@@ -265,6 +282,10 @@ class ReviewCycleServices:
             )
         except BootstrapRefusedError:
             raise CycleBlockedError("grant_revoked_or_unverifiable", BlockCode.AUTHORITY_UNVERIFIABLE) from None
+        return await self.policy_context(session, context, node, binding, run_id, action, raw, grant)
+
+    async def policy_context(self, session, context, node, binding, run_id, action, raw, grant):
+        """Resolve current policy independently of the caller's ownership proof."""
         inputs = await load_in_force_policy(session, org_id=node.org_id, flow_id=node.flow_id)
         from .plan_lineage import execution_plan_matches
 
@@ -309,8 +330,9 @@ class ReviewCycleServices:
             raise CycleBlockedError("wall_clock_limit_exceeded", BlockCode.ATTEMPTS_EXHAUSTED)
         return raw, grant, inputs, principal, meter, auth
 
-    async def authorize(self, session, context, node, binding, run_id, action, *, reserve=False):
-        raw, grant, inputs, principal, meter, auth = await self.authority_context(session, context, node, binding, run_id, action)
+    async def authorize(self, session, context, node, binding, run_id, action, *, reserve=False, recovery_decision_id=None):
+        recovery = {"recovery_decision_id": recovery_decision_id} if recovery_decision_id else {}
+        raw, grant, inputs, principal, meter, auth = await self.authority_context(session, context, node, binding, run_id, action, **recovery)
         flow = await session.get(OrchestrationFlow, node.flow_id)
         decision = authorize_action(
             auth,
@@ -375,6 +397,12 @@ class ReviewCycleServices:
         return status == "completed"
 
     async def recovery_snapshot(self, session, context, node, binding, dispatches):
+        if not dispatches:
+            from .protected_developer_recovery import recovery_snapshot as developer_recovery
+
+            recovered = await developer_recovery(session, context, node, binding, self, dispatches)
+            if recovered is not None:
+                return recovered
         from .protected_review_recovery import recovery_snapshot
 
         return await recovery_snapshot(session, context, node, binding, self, dispatches)
@@ -449,7 +477,20 @@ class ReviewCycleServices:
         }
 
     async def recheck(self, session, context, node, binding, facts):
-        await self.authorize(session, context, node, binding, facts["active_run_id"], Action.REVIEW)
+        # Shared transport inherits this controller hook and has its own
+        # authorization interface. A protected recovery keyword belongs only to
+        # observations carrying that protocol's explicit receipt.
+        recovery_id = facts.get("developer_recovery_decision_id")
+        recovery = {"recovery_decision_id": recovery_id} if recovery_id else {}
+        await self.authorize(
+            session,
+            context,
+            node,
+            binding,
+            facts["active_run_id"],
+            Action.REVIEW,
+            **recovery,
+        )
         if await self.head(binding) != facts["head_sha"]:
             raise CycleBlockedError("head_changed_during_observation")
 
@@ -476,6 +517,22 @@ class ReviewCycleServices:
                 or binding.revision != action.detail["binding_revision"]
             ):
                 raise CycleBlockedError("bound_pr_or_scope_changed", BlockCode.HUMAN_INPUT_REQUIRED)
+            recovery_id = action.detail.get("developer_recovery_decision_id")
+            if recovery_id and raw is None:
+                from .protected_developer_recovery import verified_decision
+
+                committed = await session.get(OrchestrationDecision, receipt_id(action.operation_key))
+                await verified_decision(
+                    session,
+                    decision_id=recovery_id,
+                    context=context,
+                    node=node,
+                    binding=binding,
+                    services=self,
+                    head_sha=await self.head(binding),
+                    successor_action=action if committed is not None else None,
+                )
+                return CycleObservation(ObservationKind.READY, operation_key=action.operation_key, snapshot={"replay": dict(action.detail)})
             source_run = continuation_run_id(action.operation_key) if raw else action.detail["active_run_id"]
             source = raw or await self.protected(node.org_id, source_run)
             if not source:
@@ -534,6 +591,26 @@ class ReviewCycleServices:
                 )
                 await validate_engine_authority(session=session, execution=raw, grant=live, store=self.writer.store)
                 binding = await active_binding_for_node(session, org_id=node.org_id, node_id=node.id, attempt=node.attempts)
+                if recovery_id := effect.intent.detail.get("developer_recovery_decision_id"):
+                    from .protected_developer_recovery import verified_decision
+
+                    action = await session.scalar(
+                        select(OrchestrationAction).where(
+                            OrchestrationAction.org_id == node.org_id,
+                            OrchestrationAction.execution_id == context.execution.id,
+                            OrchestrationAction.operation_key == effect.intent.operation_key,
+                        )
+                    )
+                    await verified_decision(
+                        session,
+                        decision_id=recovery_id,
+                        context=context,
+                        node=node,
+                        binding=binding,
+                        services=self,
+                        head_sha=await self.head(binding),
+                        successor_action=action,
+                    )
                 await self.authorize(session, context, node, binding, envelope["message_id"], effect.action, reserve=True)
                 if await self.head(binding) != effect.intent.detail["head_sha"]:
                     raise CycleBlockedError("head_changed_before_dispatch")
@@ -607,22 +684,38 @@ class ReviewCycleServices:
             ):
                 raise CycleBlockedError("bound_pr_or_scope_changed", BlockCode.HUMAN_INPUT_REQUIRED)
             old = await session.get(OrchestrationDecision, receipt_id(action.operation_key))
+            recovery_id = detail.get("developer_recovery_decision_id")
             if old is not None:
                 saved = json.loads(old.reason)
                 # Only this trusted producer may replay this action's receipt.
                 if old.org_id != node.org_id or old.actor_id != ACTOR or saved.get("run_id") != run_id:
                     raise CycleBlockedError("dispatch_receipt_conflict", BlockCode.AUTHORITY_UNVERIFIABLE)
-                parent = await self.protected(node.org_id, detail["active_run_id"])
-                parent_grant = await asyncio.to_thread(
-                    self.writer.store.live_grant,
-                    invocation_id=detail["active_run_id"],
-                    tenant_id=node.org_id,
-                    attempt=int(parent["current_attempt"]["N"]),
-                    now=datetime.now(UTC),
-                )
+                if recovery_id:
+                    from .protected_developer_recovery import verified_decision
+
+                    _, values = await verified_decision(
+                        session,
+                        decision_id=recovery_id,
+                        context=context,
+                        node=node,
+                        binding=binding,
+                        services=self,
+                        head_sha=await self.head(binding),
+                        successor_action=action,
+                    )
+                    parent_grant = values[1]
+                else:
+                    parent = await self.protected(node.org_id, detail["active_run_id"])
+                    parent_grant = await asyncio.to_thread(
+                        self.writer.store.live_grant,
+                        invocation_id=detail["active_run_id"],
+                        tenant_id=node.org_id,
+                        attempt=int(parent["current_attempt"]["N"]),
+                        now=datetime.now(UTC),
+                    )
                 return saved["envelope"], self.child_grant(parent_grant, run_id, binding.repo), saved["execution_metadata"]
             raw, parent, inputs, principal, _ = await self.authorize(
-                session, context, node, binding, detail["active_run_id"], effect.action, reserve=True
+                session, context, node, binding, detail["active_run_id"], effect.action, reserve=True, recovery_decision_id=recovery_id
             )
             allow_story_repairs = effect.action is Action.REPAIR
             allow_review_evidence = effect.action is Action.REVIEW
@@ -631,7 +724,7 @@ class ReviewCycleServices:
                 allow_review_evidence = True
             if effect.action is Action.REVIEW:
                 try:
-                    await self.authorize(session, context, node, binding, detail["active_run_id"], Action.REPAIR)
+                    await self.authorize(session, context, node, binding, detail["active_run_id"], Action.REPAIR, recovery_decision_id=recovery_id)
                     allow_story_repairs = True
                 except CycleBlockedError:
                     # Explicit review-only policies retain read-only contents
@@ -750,6 +843,7 @@ class ReviewCycleServices:
                 "authority_reference_id": parent.authority.reference_id,
                 "envelope": envelope,
                 "execution_metadata": metadata,
+                **({"developer_recovery_decision_id": recovery_id} if recovery_id else {}),
             }
             if len(json.dumps(saved).encode()) > 65536:
                 raise CycleBlockedError("continuation_input_too_large")
@@ -805,6 +899,7 @@ class ReviewCycleServices:
                 run_id=run_id,
                 operation_key=action.operation_key,
                 completed_execution=raw,
+                developer_recovery_decision_id=recovery_id,
             )
             await session.commit()
             return envelope, self.child_grant(parent, run_id, binding.repo), metadata

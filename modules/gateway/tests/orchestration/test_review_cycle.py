@@ -68,6 +68,7 @@ async def cycle(pg_url, store, monkeypatch, request):  # noqa: F811
     factory = async_sessionmaker(engine, expire_on_commit=False)
     now = datetime.now(UTC)
     delivery = getattr(request, "param", {}).get("delivery", False)
+    plan_version = getattr(request, "param", {}).get("plan_version", 1)
     policy = ExecutionPolicy(
         schema_version=2 if delivery else 1,
         user_credentials={
@@ -110,7 +111,7 @@ async def cycle(pg_url, store, monkeypatch, request):  # noqa: F811
         await db.flush()
         root = attempt_run_id(node.id, 1)
         plan = OrchestrationAcceptedPlan(
-            org_id=ORG, flow_id=flow.id, version=1, plan_hash="b" * 64, plan_document={"execution_policy": policy.model_dump(mode="json")}
+            org_id=ORG, flow_id=flow.id, version=plan_version, plan_hash="b" * 64, plan_document={"execution_policy": policy.model_dump(mode="json")}
         )
         claim = OrchestrationWorkClaim(
             id="cycle-claim",
@@ -145,9 +146,10 @@ async def cycle(pg_url, store, monkeypatch, request):  # noqa: F811
         )
         db.add_all([plan, claim, binding])
         await db.flush()
-        identity = ExecutionIdentity(ORG, node.id, 1, 1, claim.id, 5)
+        identity = ExecutionIdentity(ORG, node.id, 1, plan_version, claim.id, 5)
         created = await create_execution(db, identity=identity, flow_id=flow.id, next_check_at=now)
-        await commit_handoff(db, identity=identity, now=now, next_check_at=now)
+        if not getattr(request, "param", {}).get("missing_handoff", False):
+            await commit_handoff(db, identity=identity, now=now, next_check_at=now)
         genesis = await resolve_engine_genesis(db, org_id=ORG, decision_id=approval.id)
         await db.commit()
     writer = EngineAuthorityWriter(store=store, events_table="cycle-events")
@@ -206,8 +208,8 @@ async def cycle(pg_url, store, monkeypatch, request):  # noqa: F811
     async def authorization(db, **kwargs):
         return AuthorizationContext(
             policy=kwargs["policy"],
-            accepted_plan_version=1,
-            in_force_plan_version=1,
+            accepted_plan_version=plan_version,
+            in_force_plan_version=plan_version,
             principal_id="human",
             member_org_id=ORG,
             principal_can_authorize=True,

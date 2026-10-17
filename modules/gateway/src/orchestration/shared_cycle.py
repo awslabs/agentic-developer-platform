@@ -267,6 +267,11 @@ class SharedCycleServices(ReviewCycleServices):
 
         return await recovery_snapshot(session, context, node, binding, self, dispatches)
 
+    async def recheck(self, session, context, node, binding, facts):
+        if facts.get("developer_recovery_decision_id"):
+            raise CycleBlockedError("protected_recovery_requires_protected_transport", BlockCode.AUTHORITY_UNVERIFIABLE)
+        await super().recheck(session, context, node, binding, facts)
+
     async def protected(self, org_id, run_id):
         # The historical method name is the controller interface. This projection
         # always names its actual provenance; it is not a Dynamo authority grant.

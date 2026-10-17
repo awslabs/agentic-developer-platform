@@ -94,7 +94,22 @@ async def current(session, *, org_id, node_id, request, services, actor_id=None,
 
 
 async def request_recovery(session, *, org_id, node_id, actor_id, actor_role, request, accept=False, services=None):
+    from .dispatch_pass import attempt_run_id
     from .review_cycle_dispatch import ReviewCycleServices
+
+    if request.expected_run_id == attempt_run_id(node_id, request.expected_attempt):
+        from .protected_developer_recovery import request_recovery as recover_developer
+
+        return await recover_developer(
+            session,
+            org_id=org_id,
+            node_id=node_id,
+            actor_id=actor_id,
+            actor_role=actor_role,
+            request=request,
+            accept=accept,
+            services=services,
+        )
 
     require(actor_id and actor_role in {"owner", "org_admin", "platform_admin"}, "human_plan_approver_required")
     services = services or ReviewCycleServices(None)
