@@ -147,7 +147,13 @@ build {
       "sudo install -d -m 0700 -o root -g root /var/tmp/adp-crew-inputs",
       "sudo aws s3 cp --region ${var.region} --only-show-errors ${var.crew_bundle_s3_uri} /var/tmp/adp-crew-inputs/crew.tar.gz",
       "echo '${var.crew_bundle_sha256}  /var/tmp/adp-crew-inputs/crew.tar.gz' | sudo sha256sum -c --quiet -",
-      "sudo python3 /tmp/adp-install-crew.py --manifest /tmp/adp-crew-profile.json --bundle /var/tmp/adp-crew-inputs/crew.tar.gz --expected-source-revision ${var.source_revision} --expected-profile-revision ${var.profile_revision}",
+      # Same interpreter choice as infra/crew-bootstrap.sh.tftpl: the bundle's relocatable
+      # CPython 3.12 when it carries one, else AL2023's system python3 (3.9).
+      "sudo install -d -m 0700 -o root -g root /var/tmp/adp-crew-inputs/python-stage",
+      "if sudo tar -tzf /var/tmp/adp-crew-inputs/crew.tar.gz | grep -Eqx 'python/bin/python3(\\.[0-9]+)?'; then sudo tar -xzf /var/tmp/adp-crew-inputs/crew.tar.gz -C /var/tmp/adp-crew-inputs/python-stage --no-same-owner python; fi",
+      "GUEST_PYTHON=python3; if sudo test -x /var/tmp/adp-crew-inputs/python-stage/python/bin/python3; then GUEST_PYTHON=/var/tmp/adp-crew-inputs/python-stage/python/bin/python3; fi",
+      "echo \"crew image: helpers run on $GUEST_PYTHON\"",
+      "sudo \"$GUEST_PYTHON\" /tmp/adp-install-crew.py --manifest /tmp/adp-crew-profile.json --bundle /var/tmp/adp-crew-inputs/crew.tar.gz --expected-source-revision ${var.source_revision} --expected-profile-revision ${var.profile_revision}",
       "openssl version >/dev/null",
       "sudo install -m 0700 -o root -g root /tmp/adp-write-enrollment.py /opt/adp/crew/write_enrollment.py",
       "sudo install -m 0700 -o root -g root /tmp/adp-write-host-certificate.py /opt/adp/crew/write_host_certificate.py",
@@ -155,6 +161,10 @@ build {
       "sudo install -m 0700 -o root -g root /tmp/adp-restore-crew-host.py /opt/adp/crew/restore_crew_host.py",
       "sudo install -m 0700 -o root -g root /tmp/adp-renew-crew-host.py /opt/adp/crew/renew_crew_host.py",
       "sudo install -m 0600 -o root -g root /tmp/adp-crew-checkpoint.py /opt/adp/crew/crew_checkpoint.py",
+      # The units and the controller's SSM commands run the installed helpers with the
+      # system python3; prove they import there before the image is published.
+      "sudo python3 -I /opt/adp/crew/verify_crew_ready.py --help >/dev/null",
+      "sudo python3 -I -c 'import sys; sys.path.insert(0, \"/opt/adp/crew\"); import renew_crew_host, restore_crew_host, write_enrollment, write_host_certificate'",
       "sudo unlink /tmp/adp-install-crew.py",
       "sudo unlink /tmp/adp-write-enrollment.py",
       "sudo unlink /tmp/adp-write-host-certificate.py",

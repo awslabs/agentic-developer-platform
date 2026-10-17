@@ -1,5 +1,10 @@
 """Restore a selected Crew checkpoint before publishing a scoped host receipt."""
 
+# The guest runs these helpers on AL2023's system Python (3.9) from systemd units and the
+# controller's SSM commands; keep `X | None` annotations lazy so they never evaluate there.
+from __future__ import annotations
+
+
 import hashlib
 import json
 import os

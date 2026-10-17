@@ -506,6 +506,15 @@ readiness preflight (the controller's layout check, a syntax pass over the helpe
 inputs. Nothing starts Crew; enrollment, restore and `crew_ready` remain the
 controller's job exactly as in image mode. Log: `/var/log/adp-crew-bootstrap.log`.
 
+Interpreter: both the bootstrap and `crew.pkr.hcl` run `install_crew.py` and the
+preflight on the bundle's relocatable CPython 3.12 (`python/bin/python3`, staged out of
+the digest-verified tarball) when the bundle carries one, else on AL2023's system
+`python3` (3.9); the receipt records which (`interpreter`). The installed helpers are
+executed by the systemd units and the controller's SSM commands with `/usr/bin/python3`,
+so every file under `image/*.py` and `crew_checkpoint.py` must stay importable on 3.9
+(`tests/test_guest_python_compat.py` compiles them against the 3.9 grammar and imports
+them under a 3.9 interpreter when one is available).
+
 `GET /cloud-desktops/{id}` reports the deployment's mode as `crew_bootstrap`
 (`BG_DEV_BOX_CREW_BOOTSTRAP`, rendered by both gateway renderers from SSM
 `/adp/<env>/dev-box/crew-bootstrap`; absent reads as `image`).

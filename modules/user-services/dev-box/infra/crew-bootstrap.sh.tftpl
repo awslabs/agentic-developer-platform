@@ -24,6 +24,8 @@ STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 export START_EPOCH
 START_EPOCH=$(date +%s)
 export STEP=start
+export GUEST_PYTHON_VERSION=""
+GUEST_PYTHON=python3
 WORK=""
 
 write_marker() { # write_marker <status> <detail>
@@ -36,6 +38,7 @@ record = {
     "profile_revision": os.environ["PROFILE_REVISION"], "source_revision": os.environ["SOURCE_REVISION"],
     "bundle_sha256": os.environ["BUNDLE_SHA256"], "bundle_s3_uri": os.environ["BUNDLE_URI"],
     "started_at": os.environ["STARTED_AT"], "duration_seconds": int(time.time()) - int(os.environ["START_EPOCH"]),
+    "interpreter": os.environ.get("GUEST_PYTHON_VERSION", ""),
 }
 # /var/lib keeps the receipt across stop/start; tmpfiles.d copies it back into /run/adp at boot.
 for path in ("/var/lib/adp/crew-bootstrap.json", "/run/adp/crew-bootstrap.json"):
@@ -93,6 +96,26 @@ assert manifest.get("revision") == sys.argv[3], "profile.json revision differs f
 assert manifest.get("source_revision") == sys.argv[4], "profile.json source_revision differs from the pinned source revision"
 PY
 
+# Interpreter: the bundle carries a relocatable CPython 3.12 (python/bin/python3, #8054).
+# The helpers run on it when present; AL2023's system python3 (3.9) is the fallback.
+# The systemd units and the controller's SSM commands run the installed helpers with
+# /usr/bin/python3 regardless, so every helper stays importable on 3.9 (tests/
+# test_guest_python_compat.py); the preflight below exercises that on this host.
+STEP=select-python
+install -d -m 0700 "$WORK/python-stage"
+if tar -tzf "$WORK/crew.tar.gz" | grep -Eqx 'python/bin/python3(\.[0-9]+)?'; then
+  tar -xzf "$WORK/crew.tar.gz" -C "$WORK/python-stage" --no-same-owner python
+  for candidate in "$WORK/python-stage/python/bin/python3" "$WORK/python-stage/python/bin/python3."*; do
+    if [ -x "$candidate" ] && "$candidate" -I -c 'import sys; sys.exit(sys.version_info < (3, 12))'; then
+      GUEST_PYTHON="$candidate"
+      break
+    fi
+  done
+fi
+[ "$GUEST_PYTHON" != python3 ] || echo "adp-crew-bootstrap: the bundle carries no python/bin/python3; using the system python3"
+GUEST_PYTHON_VERSION=$("$GUEST_PYTHON" -I -c 'import platform, sys; print(sys.executable, platform.python_version())')
+echo "adp-crew-bootstrap: helpers run on $GUEST_PYTHON_VERSION"
+
 STEP=fetch-helpers
 for pin in $HELPER_PINS; do
   name=$${pin%%=*}
@@ -103,7 +126,7 @@ done
 
 # Same installer, same arguments as image/crew.pkr.hcl.
 STEP=install-crew
-python3 "$WORK/adp/install_crew.py" --manifest "$WORK/profile.json" --bundle "$WORK/crew.tar.gz" \
+"$GUEST_PYTHON" "$WORK/adp/install_crew.py" --manifest "$WORK/profile.json" --bundle "$WORK/crew.tar.gz" \
   --expected-source-revision "$SOURCE_REVISION" --expected-profile-revision "$PROFILE_REVISION"
 
 # Same root-only helpers, same modes as image/crew.pkr.hcl.
@@ -117,11 +140,12 @@ install -m 0700 -o root -g root "$WORK/adp/renew_crew_host.py" /opt/adp/crew/ren
 install -m 0600 -o root -g root "$WORK/adp/crew_checkpoint.py" /opt/adp/crew/crew_checkpoint.py
 
 # Readiness preflight: the layout the controller's crew_profile_command reads back,
-# a syntax pass over every installed helper, the verifier's entry point and the
-# units the installer wrote. Enrollment, restore and crew-ready remain the
-# controller's job; nothing here starts Crew.
+# a syntax pass over every installed helper, the verifier's entry point under the
+# SYSTEM python3 (what the controller and the units use) and the units the installer
+# wrote. Enrollment, restore and crew-ready remain the controller's job; nothing
+# here starts Crew.
 STEP=preflight
-python3 - "$PROFILE_REVISION" "$SOURCE_REVISION" <<'PY'
+"$GUEST_PYTHON" - "$PROFILE_REVISION" "$SOURCE_REVISION" <<'PY'
 import ast, json, sys
 from pathlib import Path
 current = Path("/opt/adp/crew/current")
@@ -139,6 +163,7 @@ for helper in ("write_enrollment.py", "write_host_certificate.py", "verify_crew_
     ast.parse(Path("/opt/adp/crew", helper).read_text(), helper)
 PY
 python3 -I /opt/adp/crew/verify_crew_ready.py --help >/dev/null
+python3 -I -c 'import sys; sys.path.insert(0, "/opt/adp/crew"); import renew_crew_host, restore_crew_host, write_enrollment, write_host_certificate'
 systemctl cat adp-crew.service adp-crew-host.service >/dev/null
 
 STEP=receipt

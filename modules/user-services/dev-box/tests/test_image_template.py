@@ -153,5 +153,7 @@ def test_crew_image_uses_only_pinned_local_profile_artifacts():
     assert source.count('provisioner "file"') == 8
     assert "crew.tar.gz" not in "".join(re.findall(r'provisioner "file" \{[^}]*\}', source))
     assert source.index("sha256sum -c --quiet -") < source.index("/tmp/adp-install-crew.py --manifest")
+    # #8055: the installer runs on the bundle's CPython when present (AL2023's python3 is 3.9).
+    assert '"$GUEST_PYTHON" /tmp/adp-install-crew.py --manifest' in source.replace("\\", "")
     assert source.index("adp-install-crew.py --manifest") < source.index('"sudo rm -rf /var/tmp/adp-crew-inputs"')
     assert 'post-processor "manifest"' in source

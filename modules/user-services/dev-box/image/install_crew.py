@@ -1,5 +1,10 @@
 """Install an approved, locally supplied Crew bundle without touching owner data."""
 
+# The guest runs these helpers on AL2023's system Python (3.9) from systemd units and the
+# controller's SSM commands; keep `X | None` annotations lazy so they never evaluate there.
+from __future__ import annotations
+
+
 import argparse
 import fcntl
 import hashlib

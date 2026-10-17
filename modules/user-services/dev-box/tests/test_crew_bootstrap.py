@@ -69,7 +69,7 @@ def test_bootstrap_verifies_every_download_before_use(script):
 
 
 def test_bootstrap_uses_the_single_installer_with_both_expected_revisions(script):
-    assert ('python3 "$WORK/adp/install_crew.py" --manifest "$WORK/profile.json" --bundle "$WORK/crew.tar.gz" \\\n'
+    assert ('"$GUEST_PYTHON" "$WORK/adp/install_crew.py" --manifest "$WORK/profile.json" --bundle "$WORK/crew.tar.gz" \\\n'
             '  --expected-source-revision "$SOURCE_REVISION" --expected-profile-revision "$PROFILE_REVISION"') in script
     assert script.count("install_crew.py") == 1 + VALUES["helper_pins"].count("install_crew.py")
     assert "PROFILE_REVISION='crew-r1'" in script and f"SOURCE_REVISION='{'b' * 40}'" in script
@@ -105,6 +105,7 @@ def test_terraform_pins_exactly_the_helpers_the_crew_image_ships():
 def test_bootstrap_runs_the_readiness_preflight_and_records_a_receipt(script):
     assert "STEP=preflight" in script
     assert "python3 -I /opt/adp/crew/verify_crew_ready.py --help >/dev/null" in script
+    assert "python3 -I -c 'import sys; sys.path.insert(0, \"/opt/adp/crew\"); import renew_crew_host, restore_crew_host, write_enrollment, write_host_certificate'" in script
     assert "systemctl cat adp-crew.service adp-crew-host.service >/dev/null" in script
     for required in ("/etc/systemd/system/adp-crew.service", "/opt/adp/crew/current/venv/bin/kirocrew",
                      "/opt/adp/crew/current/host/crew-host-bootstrap.js"):
@@ -130,3 +131,41 @@ def test_bootstrap_does_not_leave_unescaped_terraform_interpolation():
     assert "%{" not in source
     shell_expansions = re.findall(r"(?<!\$)\$\{([^}]*)\}", source)
     assert set(shell_expansions) <= set(VALUES), f"bash parameter expansions must be written as $${{...}}: {set(shell_expansions) - set(VALUES)}"
+
+
+def test_bootstrap_prefers_the_bundled_interpreter_and_falls_back_to_system_python(script):
+    """#8055 live failure: the AL2023 system python3 is 3.9. The helpers run on the bundle's
+    relocatable CPython 3.12 when the digest-verified tarball carries python/bin/python3,
+    staged out before install_crew.py (which is what extracts the rest), else on python3."""
+    select = script[script.index("STEP=select-python"):script.index("STEP=fetch-helpers")]
+    assert script.index("sha256sum -c --quiet -") < script.index("STEP=select-python") < script.index('install_crew.py" --manifest')
+    assert "GUEST_PYTHON=python3" in script[:script.index("STEP=select-python")], "the fallback is the system interpreter"
+    assert "tar -tzf \"$WORK/crew.tar.gz\" | grep -Eqx 'python/bin/python3(\\.[0-9]+)?'" in select
+    assert 'tar -xzf "$WORK/crew.tar.gz" -C "$WORK/python-stage" --no-same-owner python' in select
+    assert "sys.exit(sys.version_info < (3, 12))" in select, "a staged interpreter older than 3.12 is not trusted"
+    assert 'GUEST_PYTHON="$candidate"' in select
+    assert "GUEST_PYTHON_VERSION=$(\"$GUEST_PYTHON\" -I -c" in select
+    assert '"interpreter": os.environ.get("GUEST_PYTHON_VERSION", "")' in script, "the receipt records the interpreter"
+    assert 'export GUEST_PYTHON_VERSION=""' in script[:script.index("write_marker()")], "running/failed receipts carry the field too"
+    assert '"$GUEST_PYTHON" - "$PROFILE_REVISION" "$SOURCE_REVISION"' in script
+    # The system interpreter is what the units and the controller use; the preflight proves the helpers load there.
+    assert "python3 -I /opt/adp/crew/verify_crew_ready.py --help" in script
+    assert "python/bin/python3" not in script[script.index("STEP=install-helpers"):script.index("STEP=preflight")]
+    # The staged interpreter lives under $WORK and goes with it.
+    assert script.rindex('rm -rf "$WORK"') > script.index("STEP=preflight")
+
+
+def test_packer_crew_image_makes_the_same_interpreter_choice():
+    source = PACKER.read_text()
+    for required in (
+        '"sudo install -d -m 0700 -o root -g root /var/tmp/adp-crew-inputs/python-stage"',
+        "if sudo tar -tzf /var/tmp/adp-crew-inputs/crew.tar.gz | grep -Eqx 'python/bin/python3(\\\\.[0-9]+)?'; then sudo tar -xzf /var/tmp/adp-crew-inputs/crew.tar.gz -C /var/tmp/adp-crew-inputs/python-stage --no-same-owner python; fi",
+        "GUEST_PYTHON=python3; if sudo test -x /var/tmp/adp-crew-inputs/python-stage/python/bin/python3; then GUEST_PYTHON=/var/tmp/adp-crew-inputs/python-stage/python/bin/python3; fi",
+        'sudo \\"$GUEST_PYTHON\\" /tmp/adp-install-crew.py --manifest /tmp/adp-crew-profile.json --bundle /var/tmp/adp-crew-inputs/crew.tar.gz --expected-source-revision ${var.source_revision} --expected-profile-revision ${var.profile_revision}',
+        '"sudo python3 -I /opt/adp/crew/verify_crew_ready.py --help >/dev/null"',
+        "import renew_crew_host, restore_crew_host, write_enrollment, write_host_certificate",
+    ):
+        assert required in source, required
+    assert "sudo python3 /tmp/adp-install-crew.py" not in source
+    assert source.index("sha256sum -c --quiet -") < source.index("python-stage") < source.index("/tmp/adp-install-crew.py --manifest")
+    assert source.index("verify_crew_ready.py --help") < source.index('"sudo rm -rf /var/tmp/adp-crew-inputs"')

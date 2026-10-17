@@ -1,5 +1,10 @@
 """Extend only the current, root-owned host authority after registry renewal."""
 
+# The guest runs these helpers on AL2023's system Python (3.9) from systemd units and the
+# controller's SSM commands; keep `X | None` annotations lazy so they never evaluate there.
+from __future__ import annotations
+
+
 import argparse
 import hashlib
 import json
