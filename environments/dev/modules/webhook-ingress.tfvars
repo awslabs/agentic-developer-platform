@@ -32,7 +32,7 @@ persona_model_mapping_enabled = true
 persona_model_probe_enabled = true
 
 # Shared progress runtime plus structured Codex planning workflows (PR #6765).
-agent_image = "879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-agent-runtime@sha256:ebdd88ce54480422b1211f28daefef67176593055b8dacb65de24f78054f0b59"
+agent_image = "879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-agent-runtime@sha256:0ba66650f46e6072539fa30740c8b1594e3fc87607ce4be6496a05831b006a9c"
 
 # Task API T4 was OOMKilled at 8Gi during worker regression tests (2026-09-24), so
 # the ceiling was raised to 16Gi. With request 8Gi / limit 16Gi on 16 GiB c6a.2xlarge
