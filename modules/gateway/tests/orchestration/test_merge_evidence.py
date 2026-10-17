@@ -192,6 +192,39 @@ async def test_read_only_rest_projection_uses_explicit_graphql_merge_settings():
     assert len(calls) == 11
 
 
+async def test_repository_source_preserves_raw_provenance_with_stable_settings_digest():
+    data = provider_data()
+    data["repository"].update(temp_clone_token="synthetic-one", pushed_at="2026-10-01T00:00:00Z")
+    before, _ = await observe(data)
+    data["repository"].update(temp_clone_token="synthetic-two", pushed_at="2026-10-02T00:00:00Z")
+    after, _ = await observe(data)
+    old = next(source for source in before.sources if source.kind == "repository_settings")
+    new = next(source for source in after.sources if source.kind == "repository_settings")
+    assert old.payload_sha256 != new.payload_sha256
+    assert old.semantic_sha256 and old.semantic_sha256 == new.semantic_sha256
+    assert before.requirements == after.requirements
+    assert all(source.semantic_sha256 is None for source in after.sources if source.kind != "repository_settings")
+
+
+@pytest.mark.parametrize(
+    "rest,graphql",
+    [("allow_merge_commit", "mergeCommitAllowed"), ("allow_squash_merge", "squashMergeAllowed"), ("allow_rebase_merge", "rebaseMergeAllowed")],
+)
+@pytest.mark.parametrize("change", ["value", "presence"])
+async def test_repository_semantic_digest_binds_every_consumed_merge_setting_and_presence(rest, graphql, change):
+    data = provider_data()
+    before, _ = await observe(data)
+    if change == "value":
+        data["repository"][rest] = False
+        data["graphql"]["data"]["repository"][graphql] = False
+    else:
+        data["repository"].pop(rest)
+    after, _ = await observe(data)
+    old = next(source for source in before.sources if source.kind == "repository_settings")
+    new = next(source for source in after.sources if source.kind == "repository_settings")
+    assert old.semantic_sha256 and new.semantic_sha256 and old.semantic_sha256 != new.semantic_sha256
+
+
 @pytest.mark.parametrize("defect", ["missing", "null", "string", "contradiction", "rest_null"])
 async def test_unverified_merge_settings_refuse_even_with_passing_review_and_checks(defect):
     data = provider_data()

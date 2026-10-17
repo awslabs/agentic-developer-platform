@@ -350,7 +350,14 @@ class MergeServices:
             "checks_state": "SATISFIED" if checks else "NOT_REQUIRED",
             "check_requirements": asdict(observation.requirements),
             "checks": [asdict(check) for check in checks],
-            "check_sources": [{"kind": source.kind, "digest": source.payload_sha256} for source in observation.sources],
+            "check_sources": [
+                {
+                    "kind": source.kind,
+                    "digest": source.payload_sha256,
+                    **({"semantic_digest": source.semantic_sha256} if source.kind == "repository_settings" and source.semantic_sha256 else {}),
+                }
+                for source in observation.sources
+            ],
             "review_state": evidence.review_state,
             "review_ref": review.artifact_ref,
         }

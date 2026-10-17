@@ -3,6 +3,7 @@
 # ruff: noqa: F811
 
 import asyncio
+import hashlib
 import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -144,6 +145,56 @@ async def test_concurrent_accept_has_one_terminal_receipt(merge):
     assert sorted(r["created"] for r in results) == [False, True]
     assert (await state(merge))[0].revision == before[0].revision + 1
     assert len([r for r in (await history(merge))[0] if r["kind"] == MERGE_KIND]) == 1
+
+
+async def test_repository_metadata_changes_preserve_preview_and_current_raw_audit(merge):
+    req, _ = await stranded(merge)
+    merge.remote["repository"].update(temp_clone_token="synthetic-first", pushed_at="2026-10-01T00:00:00Z", stargazers_count=1)
+    before = await call(merge, req)
+    req.expected_snapshot = before["snapshot"]
+    merge.remote["repository"].update(temp_clone_token="synthetic-second", pushed_at="2026-10-02T00:00:00Z", stargazers_count=2)
+    after = await call(merge, req)
+    assert after["snapshot"] == before["snapshot"]
+
+    def repository(preview):
+        return next(s for s in preview["provider_verification"]["check_sources"] if s["kind"] == "repository_settings")
+
+    assert repository(before)["digest"] != repository(after)["digest"]
+    assert repository(before)["semantic_digest"] == repository(after)["semantic_digest"]
+    accepted = await call(merge, req, accept=True)
+    assert accepted["created"] and repository(accepted) == repository(after)
+    action = next(row for row in (await history(merge))[0] if row["kind"] == MERGE_KIND)
+    verification = action["detail"]["post_merge_verification"]
+    assert next(s for s in verification["check_sources"] if s["kind"] == "repository_settings") == repository(after)
+    assert (
+        action["detail"]["merge_receipt"]["eligibility_digest"]
+        == hashlib.sha256(json.dumps(verification, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    )
+    async with merge.factory() as db:
+        decision = await db.get(OrchestrationDecision, accepted["decision_id"])
+        assert repository(json.loads(decision.reason)) == repository(after)
+    assert not merge.mutations
+
+
+@pytest.mark.parametrize("change", ["merge_method", "merge_setting_presence", "required_approvals"])
+async def test_repository_semantics_still_invalidate_settlement_preview(merge, change):
+    req, _ = await stranded(merge)
+    before = await call(merge, req)
+    req.expected_snapshot = before["snapshot"]
+    if change == "merge_method":
+        merge.remote["repository"]["allow_merge_commit"] = False
+        merge.remote["graphql"]["data"]["repository"]["mergeCommitAllowed"] = False
+    elif change == "merge_setting_presence":
+        merge.remote["repository"].pop("allow_merge_commit")
+    else:
+        merge.remote["rules"][1]["parameters"]["required_approving_review_count"] = 0
+    after = await call(merge, req)
+    assert after["snapshot"] != before["snapshot"]
+    old_history = await history(merge)
+    with pytest.raises(CycleBlockedError, match="recovery_preview_changed"):
+        await call(merge, req, accept=True)
+    assert await history(merge) == old_history and not merge.mutations
+    assert (await state(merge))[0].phase == "merge_ready"
 
 
 @pytest.mark.parametrize(

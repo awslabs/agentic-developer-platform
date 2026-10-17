@@ -46,6 +46,21 @@ KIND = "merged_delivery_settled"
 CONTRACT = "protected-merged-delivery-settlement/v1"
 
 
+def snapshot_verification(verification):
+    """Compare verified repository settings, preserving every raw source for audit."""
+    sources = []
+    repository_sources = 0
+    for source in verification["check_sources"]:
+        if source["kind"] == "repository_settings":
+            repository_sources += 1
+            semantic = source.get("semantic_digest")
+            require(isinstance(semantic, str) and re.fullmatch(r"[0-9a-f]{64}", semantic), "merge_evidence_unavailable")
+            source = {**source, "digest": semantic}
+        sources.append(source)
+    require(repository_sources == 1, "merge_evidence_unavailable")
+    return {**verification, "check_sources": sources}
+
+
 async def current(session, *, org_id, node_id, request, actor_id, lock=False):
     identity = await identity_for_attempt(session, org_id=org_id, node_id=node_id, attempt=request.expected_attempt)
     require(identity is not None, "current_execution_changed")
@@ -308,7 +323,7 @@ async def request_recovery(session, *, org_id, node_id, actor_id, actor_role, re
                 return old
         raise
     stable_verification = {key: value for key, value in verification.items() if key != "observed_at"}
-    snapshot = digest(dict(**data, **terminal_data, provider_verification=stable_verification))
+    snapshot = digest(dict(**data, **terminal_data, provider_verification=snapshot_verification(stable_verification)))
     preview = dict(
         snapshot=snapshot,
         **data,

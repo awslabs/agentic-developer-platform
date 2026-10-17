@@ -436,6 +436,8 @@ class SourceEvidence:
     url: str
     observed_at: datetime
     payload_sha256: str
+    # A typed comparison projection may accompany, never replace, the raw audit digest.
+    semantic_sha256: str | None = None
 
 
 @dataclass(frozen=True)
@@ -868,6 +870,20 @@ class GitHubMergeObserver:
         repository_settings = _object(await self.get(root, kind="repository_settings"))
         if repository_settings.get("id") != repository_id or _text(repository_settings.get("full_name")).lower() != repo.lower():
             _refuse(EligibilityReason.SCOPE_CHANGED)
+        # The full repository response contains unrelated mutable metadata and
+        # ephemeral credential fields. Bind the settings consumed below while
+        # retaining the original response digest as independent audit provenance.
+        # Presence matters: a read-only token may omit the optional REST flags.
+        repository_contract = {
+            key: repository_settings[key]
+            for key in ("id", "full_name", "allow_merge_commit", "allow_squash_merge", "allow_rebase_merge")
+            if key in repository_settings
+        }
+        repository_contract["full_name"] = repo.lower()
+        self.sources[-1] = replace(
+            self.sources[-1],
+            semantic_sha256=hashlib.sha256(json.dumps(repository_contract, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
+        )
         check_runs = await self.pages(f"{root}/commits/{head}/check-runs", kind="check_runs", key="check_runs", params={"filter": "latest"})
         statuses = await self.pages(f"{root}/commits/{head}/statuses", kind="statuses")
         reviews = await self.pages(f"{path}/reviews", kind="reviews")
