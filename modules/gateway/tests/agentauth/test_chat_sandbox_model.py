@@ -344,9 +344,10 @@ async def test_sandbox_decision_requires_model_operation(sandbox_model):
         (("posture_verified",), False, "posture_unverified"),
         (("status",), "unavailable", "policy_unavailable"),
         (("decision", "runtime_posture"), "report_only", "posture_not_enforcing"),
-        (("decision", "principal_kind"), "service_account", "decision_unbound"),
-        (("decision", "principal_id"), "other-human", "decision_unbound"),
+        (("decision", "principal_kind"), "service_account", "principal_mismatch"),
+        (("decision", "principal_id"), "other-human", "principal_mismatch"),
         (("decision", "tenant_id"), "other-tenant", "decision_unbound"),
+        (("decision", "invocation_id"), "other-run", "decision_unbound"),
         (("decision", "resolved_model_id"), "", "model_unresolved"),
         (("assertion",), "", "assertion_missing"),
     ],
@@ -365,6 +366,30 @@ async def test_sandbox_decision_never_falls_back_to_legacy_policy(sandbox_model,
     assert detail["error"] == "chat_model_policy_unavailable" and detail["reason"] == reason and detail["retryable"] is False
     assert detail["persona"] == "developer"
     policy.assert_awaited_once()
+
+
+@pytest.mark.parametrize("posture", ["enforced", "advisory"])
+async def test_a_decision_bound_to_another_human_is_refused_as_principal_mismatch_with_both_ids(sandbox_model, monkeypatch, posture, caplog):
+    """#8010: the model-policy snapshot bound the principal to a different users row
+    (on dev, the tenant-local duplicate of the admitted human). Only the principal
+    differs, so the 503 must say so rather than hide behind ``decision_unbound``, and
+    the gateway warning must name both ids so the drift is diagnosable from logs."""
+    client, _, token, policy, _ = sandbox_model
+    monkeypatch.setenv("BG_CHAT_MODEL_POLICY_POSTURE", posture)
+    response = deepcopy(policy.return_value) if posture == "enforced" else advisory_policy("advisory", rejection_reason="probing_disabled")
+    response["result"]["model_policy"]["decision"]["principal_id"] = "1fb07e6f-duplicate-row"
+    policy.return_value = response
+    with caplog.at_level("WARNING", logger="src.agentauth.chat_model"):
+        refused = await decision(client, token)
+    assert refused.status_code == 503, refused.text
+    detail = refused.json()["detail"]
+    assert detail["reason"] == "principal_mismatch" and detail["retryable"] is False
+    assert detail["model_id"] == "global.anthropic.claude-sonnet-5"
+    warnings = [record for record in caplog.records if record.getMessage() == "Chat model policy decision unavailable"]
+    assert len(warnings) == 1
+    assert warnings[0].reason == "principal_mismatch"
+    assert warnings[0].decision_principal_id == "1fb07e6f-duplicate-row" and warnings[0].launch_user_id == "human"
+    assert "sandbox-token" not in caplog.text and token not in caplog.text
 
 
 async def test_sandbox_only_discovers_public_model_verification_keys(sandbox_model, monkeypatch):
@@ -533,7 +558,7 @@ async def test_a_decision_produced_under_another_posture_is_not_used(sandbox_mod
 @pytest.mark.parametrize(
     "path,value,reason",
     [
-        (("decision", "principal_id"), "other-human", "decision_unbound"),
+        (("decision", "principal_id"), "other-human", "principal_mismatch"),
         (("decision", "tenant_id"), "other-tenant", "decision_unbound"),
         (("decision", "resolved_model_id"), "", "model_unresolved"),
         (("assertion",), "", "assertion_missing"),

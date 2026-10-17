@@ -38,6 +38,7 @@ from src.admin.persona_models.catalogue import (
 )
 from src.admin.persona_models.catalogue_schemas import SelectionRejection
 from src.admin.persona_models.catalogue_service import validate_selection
+from src.agentauth.chat_authority import current_tenant_member, tenant_member_user
 from src.agentauth.envelope import MODEL_POLICY_AUDIENCE, EnvelopeError, sign_envelope
 from src.agentauth.grants import (
     AUTHORITY_GATE_DECISION,
@@ -57,6 +58,7 @@ from src.agentauth.runtime_posture import (
 from src.agentauth.store import AuthorityStoreError
 from src.shared.config import get_settings
 from src.shared.identity.resolver import resolve_root_user_entity_id
+from src.shared.models.organization import User
 from src.shared.models.persona_models import (
     ALIAS_SOURCES,
     PersonaModelPolicySetting,
@@ -811,6 +813,34 @@ async def validate_live_decision(
     )
 
 
+async def _resolve_human_principal(session: AsyncSession, *, tenant_id: str, supplied_id: str) -> str:
+    """The canonical ``users.id`` a human root authority names.
+
+    Issue #8010. Chat admission (``external_roots.canonical_human``) binds the root
+    to a human ``users.id`` that is a *current member* of the tenant, and the chat
+    decision route accepts a decision only when its ``principal_id`` equals that
+    launch ``user_id``. ``resolve_root_user_entity_id`` applies a different rule
+    (``users.org_id == tenant`` first, then the login's workspace mapping), so for
+    a GitHub-login human whose ``users.org_id`` is their personal org it re-routes
+    the principal to the tenant-local duplicate row and every chat turn is refused
+    as ``decision_unbound``. When the supplied id already satisfies admission's
+    rule it is canonical and is kept unchanged; only an id that is not such a
+    ``users.id`` (a legacy root carrying a Cognito sub or username) goes through
+    the resolver, and a resolution that lands on a different row is logged so
+    duplicate-row drift (#8011) stays visible.
+    """
+    canonical = await session.scalar(select(User.id).where(User.id == supplied_id, User.user_kind == "human", current_tenant_member(tenant_id)))
+    if canonical is not None:
+        return canonical
+    resolved = await resolve_root_user_entity_id(session, tenant_id, supplied_id)
+    if resolved != supplied_id:
+        logger.warning(
+            "Model policy principal re-resolved",
+            extra={"tenant_id": tenant_id, "supplied_id": supplied_id, "resolved_id": resolved},
+        )
+    return resolved
+
+
 async def _resolve_principal(
     session: AsyncSession,
     *,
@@ -819,7 +849,7 @@ async def _resolve_principal(
     authority: dict,
 ) -> tuple[Literal["human", "service_account"], str]:
     if grant.authority.kind in _HUMAN_ROOT_AUTHORITY_KINDS:
-        return "human", await resolve_root_user_entity_id(session, tenant_id, grant.authority.human_id)
+        return "human", await _resolve_human_principal(session, tenant_id=tenant_id, supplied_id=grant.authority.human_id)
     if grant.authority.kind != AUTHORITY_SERVICE_POLICY:
         raise ModelPolicyError("authority_kind_unsupported")
     service_identity = authority.get("service_identity", {}).get("S", "")
@@ -858,11 +888,17 @@ async def _resolve_active_allowlist_policy(
     """Resolve the exact live policy intersection used by every PMM-06 seam."""
     principal_status: str | None = None
     if principal_kind == "human":
-        from src.shared.identity.workspaces import primary_team_for_workspace, workspace_user
+        from src.shared.identity.workspaces import primary_team_for_workspace
 
         try:
-            user = await workspace_user(session, principal_id, tenant_id)
-            if user is None or user.id != principal_id:
+            # ``principal_id`` is already the canonical human ``users.id`` (see
+            # ``_resolve_human_principal``), so the only question left is whether
+            # that human currently belongs to the tenant -- answered with the same
+            # membership rule chat admission used (#8010). The login-to-workspace
+            # mapping is not used here: for a GitHub-login human with a tenant-local
+            # duplicate row it names the duplicate, not the admitted principal.
+            user = await tenant_member_user(session, tenant_id, principal_id)
+            if user is None:
                 raise ModelPolicyError("principal_unavailable")
             team = await primary_team_for_workspace(session, user, tenant_id)
         except ValueError:

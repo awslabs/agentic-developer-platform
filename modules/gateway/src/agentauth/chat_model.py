@@ -203,8 +203,15 @@ def _policy_reason(value: object, fallback: str) -> str:
 _CHAT_POSTURE_BODY: dict[ChatModelPolicyPosture, str] = {"enforced": "enforcing", "advisory": "advisory", "off": "off"}
 
 
-def _policy_refusal_reason(result: object, policy: object, decision: object, posture: ChatModelPolicyPosture = "enforced") -> str:
-    """Name the first check the live decision failed, in the order the route refuses them."""
+def _policy_refusal_reason(
+    result: object, policy: object, decision: object, posture: ChatModelPolicyPosture = "enforced", *, launch_user_id: object = None
+) -> str:
+    """Name the first check the live decision failed, in the order the route refuses them.
+
+    ``principal_mismatch`` (#8010) names a decision that is otherwise sound but was
+    issued for a different human than the launch's owner; ``decision_unbound`` is
+    kept for every remaining binding failure (run, tenant, lease).
+    """
     enforced = posture == "enforced"
     if not isinstance(policy, dict):
         return "policy_missing"
@@ -222,6 +229,8 @@ def _policy_refusal_reason(result: object, policy: object, decision: object, pos
         return "model_unresolved"
     if not policy.get("assertion") or not (isinstance(result, dict) and result.get("assertion")):
         return "assertion_missing"
+    if decision.get("principal_kind") != "human" or decision.get("principal_id") != launch_user_id:
+        return "principal_mismatch"
     return "decision_unbound"
 
 
@@ -236,11 +245,14 @@ def _execution_persona(store, launch) -> str | None:
 
 
 async def _model_policy_unavailable(
-    authority, launch, *, reason: str, model_id: object = None, persona: object = None
+    authority, launch, *, reason: str, model_id: object = None, persona: object = None, principal_id: object = None
 ) -> ChatModelPolicyUnavailableError:
     if not (isinstance(persona, str) and persona):
         persona = await run_in_threadpool(_execution_persona, authority.store, launch)
     resolved = model_id if isinstance(model_id, str) and 0 < len(model_id) <= 256 else None
+    # Ids only (#8010): both sides of a principal_mismatch are needed to see which
+    # users row the policy bound; no token or assertion ever reaches the log.
+    decision_principal_id = principal_id if isinstance(principal_id, str) and 0 < len(principal_id) <= 255 else None
     error = ChatModelPolicyUnavailableError(reason, persona=persona, model_id=resolved, retryable=reason in _RETRYABLE_POLICY_REASONS)
     logger.warning(
         "Chat model policy decision unavailable",
@@ -252,6 +264,8 @@ async def _model_policy_unavailable(
             "model_id": resolved,
             "reason": reason,
             "retryable": error.retryable,
+            "decision_principal_id": decision_principal_id,
+            "launch_user_id": launch.user_id,
         },
     )
     return error
@@ -336,9 +350,10 @@ async def sandbox_model_decision(
         raise await _model_policy_unavailable(
             authority,
             launch,
-            reason=_policy_refusal_reason(result, policy, decision, posture),
+            reason=_policy_refusal_reason(result, policy, decision, posture, launch_user_id=launch.user_id),
             model_id=decision.get("resolved_model_id") if isinstance(decision, dict) else None,
             persona=decision.get("persona") if isinstance(decision, dict) else None,
+            principal_id=decision.get("principal_id") if isinstance(decision, dict) else None,
         )
     if policy.get("posture_verified") is not True:
         # The audit trail (signed response + journal) already records the decision;
