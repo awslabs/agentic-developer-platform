@@ -8,6 +8,9 @@ mock_provider "aws" {
   mock_resource "aws_kms_key" {
     defaults = { arn = "arn:aws:kms:us-east-1:000000000000:key/00000000-0000-0000-0000-000000000000" }
   }
+  mock_data "aws_prefix_list" {
+    defaults = { id = "pl-0123456789abcdef0" }
+  }
 }
 
 variables {
@@ -42,7 +45,15 @@ run "endpoints_key_and_builder" {
   }
   assert {
     condition     = aws_vpc_security_group_egress_rule.image_builder_ssm[0].referenced_security_group_id == aws_security_group.endpoints[0].id
-    error_message = "The build instance reaches the SSM endpoints and nothing else."
+    error_message = "The build instance reaches the SSM endpoints."
+  }
+  assert {
+    condition     = aws_vpc_security_group_egress_rule.image_builder_s3[0].prefix_list_id == "pl-0123456789abcdef0" && aws_vpc_security_group_egress_rule.image_builder_s3[0].from_port == 443 && aws_vpc_security_group_egress_rule.image_builder_s3[0].to_port == 443 && aws_vpc_security_group_egress_rule.image_builder_s3[0].ip_protocol == "tcp"
+    error_message = "The build instance's only other egress is HTTPS to the S3 gateway endpoint prefix list (Crew bundle fetch)."
+  }
+  assert {
+    condition     = length([for statement in jsondecode(aws_iam_role_policy.image_builder_instance_inputs[0].policy).Statement : statement if statement.Sid == "ReadCrewBundleInputs" && statement.Action[0] == "s3:GetObject" && statement.Resource == "arn:aws:s3:::adp-terraform-state-000000000000/dev-box/image-inputs/*"]) == 1 && length(jsondecode(aws_iam_role_policy.image_builder_instance_inputs[0].policy).Statement) == 1
+    error_message = "The build instance may read only the digest-addressed Crew bundle inputs."
   }
   assert {
     condition     = length([for statement in jsondecode(aws_iam_role_policy.image_builder[0].policy).Statement : statement if statement.Sid == "PublishImageIdentity" && length(statement.Resource) == 7]) == 1
@@ -71,7 +82,7 @@ run "existing_endpoints_without_builder" {
     error_message = "An existing endpoint group is handed through unchanged."
   }
   assert {
-    condition     = length(aws_codebuild_project.image) == 0 && aws_ssm_parameter.image_builder_project.value == " "
-    error_message = "The image builder is optional."
+    condition     = length(aws_codebuild_project.image) == 0 && aws_ssm_parameter.image_builder_project.value == " " && length(aws_vpc_security_group_egress_rule.image_builder_s3) == 0 && length(aws_iam_role_policy.image_builder_instance_inputs) == 0
+    error_message = "The image builder is optional, including its S3 egress and bundle read grant."
   }
 }

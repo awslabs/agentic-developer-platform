@@ -39,7 +39,22 @@ variable "profile_revision" {
   }
 }
 
-variable "crew_bundle_path" { type = string }
+variable "crew_bundle_s3_uri" {
+  description = "The approved bundle under the state bucket's digest prefix. The build instance fetches it itself (S3 gateway endpoint, instance profile) instead of Packer streaming ~1 GB through the Session Manager tunnel into tmpfs."
+  type        = string
+  validation {
+    condition     = can(regex("^s3://[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]/dev-box/image-inputs/[0-9a-f]{64}/crew\\.tar\\.gz$", var.crew_bundle_s3_uri))
+    error_message = "crew_bundle_s3_uri must be s3://<bucket>/dev-box/image-inputs/<sha256>/crew.tar.gz."
+  }
+}
+variable "crew_bundle_sha256" {
+  description = "Expected SHA-256 of the bundle (profile.json bundle_sha256); verified on the instance before install."
+  type        = string
+  validation {
+    condition     = can(regex("^[0-9a-f]{64}$", var.crew_bundle_sha256))
+    error_message = "Pin the bundle digest."
+  }
+}
 variable "crew_manifest_path" { type = string }
 variable "region" { type = string }
 variable "subnet_id" { type = string }
@@ -124,14 +139,15 @@ build {
     destination = "/tmp/adp-crew-profile.json"
   }
 
-  provisioner "file" {
-    source      = var.crew_bundle_path
-    destination = "/tmp/adp-crew.tar.gz"
-  }
-
+  # The bundle is fetched by the instance into disk-backed /var/tmp (AL2023's
+  # /tmp is RAM-sized tmpfs) and checked against the pinned digest before the
+  # installer runs; the installer re-checks it against the manifest.
   provisioner "shell" {
     inline = [
-      "sudo python3 /tmp/adp-install-crew.py --manifest /tmp/adp-crew-profile.json --bundle /tmp/adp-crew.tar.gz --expected-source-revision ${var.source_revision} --expected-profile-revision ${var.profile_revision}",
+      "sudo install -d -m 0700 -o root -g root /var/tmp/adp-crew-inputs",
+      "sudo aws s3 cp --region ${var.region} --only-show-errors ${var.crew_bundle_s3_uri} /var/tmp/adp-crew-inputs/crew.tar.gz",
+      "echo '${var.crew_bundle_sha256}  /var/tmp/adp-crew-inputs/crew.tar.gz' | sudo sha256sum -c --quiet -",
+      "sudo python3 /tmp/adp-install-crew.py --manifest /tmp/adp-crew-profile.json --bundle /var/tmp/adp-crew-inputs/crew.tar.gz --expected-source-revision ${var.source_revision} --expected-profile-revision ${var.profile_revision}",
       "openssl version >/dev/null",
       "sudo install -m 0700 -o root -g root /tmp/adp-write-enrollment.py /opt/adp/crew/write_enrollment.py",
       "sudo install -m 0700 -o root -g root /tmp/adp-write-host-certificate.py /opt/adp/crew/write_host_certificate.py",
@@ -147,7 +163,7 @@ build {
       "sudo unlink /tmp/adp-renew-crew-host.py",
       "sudo unlink /tmp/adp-crew-checkpoint.py",
       "sudo unlink /tmp/adp-crew-profile.json",
-      "sudo unlink /tmp/adp-crew.tar.gz"
+      "sudo rm -rf /var/tmp/adp-crew-inputs"
     ]
   }
 

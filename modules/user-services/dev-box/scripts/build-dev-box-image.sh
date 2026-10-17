@@ -40,6 +40,7 @@ CREW_BUNDLE=""
 CREW_MANIFEST=""
 PROFILE_REVISION=""
 REMOTE_INPUTS=false
+BUNDLE_BYTES=""
 DRY_RUN=false
 
 usage_error() { echo "build-dev-box-image.sh: $*" >&2; exit 2; }
@@ -115,12 +116,13 @@ assert re.fullmatch(r"[0-9a-f]{64}", digest), "manifest bundle_sha256 is not a d
 prefix = f"s3://{sys.argv[5]}/dev-box/image-inputs/{digest}/"
 assert sys.argv[3] == prefix + "crew.tar.gz" and sys.argv[4] == prefix + "profile.json", "the input URIs are not under the digest prefix of this account's state bucket"
 PY
-  aws s3api head-object --region "$AWS_REGION" --bucket "$STATE_BUCKET" --key "${BUNDLE_URI#s3://${STATE_BUCKET}/}" >/dev/null 2>&1 \
+  BUNDLE_BYTES=$(aws s3api head-object --region "$AWS_REGION" --bucket "$STATE_BUCKET" --key "${BUNDLE_URI#s3://${STATE_BUCKET}/}" --query ContentLength --output text 2>/dev/null) \
     || usage_error "Crew bundle not found: $BUNDLE_URI"
   OVERRIDES+=("name=CREW_BUNDLE_S3_URI,value=${BUNDLE_URI},type=PLAINTEXT" "name=CREW_MANIFEST_S3_URI,value=${MANIFEST_URI},type=PLAINTEXT"
               "name=PROFILE_REVISION,value=${PROFILE_REVISION},type=PLAINTEXT")
 elif [ -n "$PROFILE_REVISION" ]; then
   INPUT_PREFIX="dev-box/image-inputs/$(sha256sum "$CREW_BUNDLE" | cut -d' ' -f1)"
+  BUNDLE_BYTES=$(stat -c %s "$CREW_BUNDLE")
   BUNDLE_URI="s3://${STATE_BUCKET}/${INPUT_PREFIX}/crew.tar.gz"
   MANIFEST_URI="s3://${STATE_BUCKET}/${INPUT_PREFIX}/profile.json"
   if [ "$DRY_RUN" = false ]; then
@@ -132,6 +134,7 @@ elif [ -n "$PROFILE_REVISION" ]; then
 fi
 
 echo "build-dev-box-image.sh: project=${PROJECT} source=${SOURCE_SHA} revision=${IMAGE_REVISION:-<default>} crew_profile=${PROFILE_REVISION:-none}"
+[ -z "$PROFILE_REVISION" ] || echo "  crew bundle: ${BUNDLE_URI} ($(( ${BUNDLE_BYTES:-0} / 1048576 )) MiB; the Packer build instance fetches it from S3)"
 if [ "$DRY_RUN" = true ]; then
   printf '  override %s\n' "${OVERRIDES[@]}"
   echo "dry-run: not starting the build"

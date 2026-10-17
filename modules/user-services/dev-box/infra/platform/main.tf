@@ -181,7 +181,10 @@ resource "aws_vpc_endpoint" "ssm" {
 # Image builder: CodeBuild runs image/base.pkr.hcl (and image/crew.pkr.hcl when
 # the operator supplies an approved Crew bundle + profile) with
 # ssh_interface = session_manager, so the temporary build instance needs only
-# the SSM endpoints above and an SSM-managed instance profile.
+# the SSM endpoints above and an SSM-managed instance profile — plus, for the
+# Crew image, read access to the digest-addressed bundle through the VPC's S3
+# gateway endpoint (crew.pkr.hcl fetches ~1 GB itself; the Packer file
+# provisioner would stream it through the session tunnel into tmpfs).
 # ---------------------------------------------------------------------------
 resource "aws_iam_role" "image_builder_instance" {
   count       = var.image_builder_enabled ? 1 : 0
@@ -199,6 +202,21 @@ resource "aws_iam_role_policy_attachment" "image_builder_instance_ssm" {
   policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
 }
 
+resource "aws_iam_role_policy" "image_builder_instance_inputs" {
+  count = var.image_builder_enabled ? 1 : 0
+  name  = "crew-bundle-inputs"
+  role  = aws_iam_role.image_builder_instance[0].id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid      = "ReadCrewBundleInputs"
+      Effect   = "Allow"
+      Action   = ["s3:GetObject"]
+      Resource = "arn:aws:s3:::${var.state_bucket}/dev-box/image-inputs/*"
+    }]
+  })
+}
+
 resource "aws_iam_instance_profile" "image_builder_instance" {
   count       = var.image_builder_enabled ? 1 : 0
   name_prefix = "${local.name_prefix}-image-build-"
@@ -209,7 +227,7 @@ resource "aws_iam_instance_profile" "image_builder_instance" {
 resource "aws_security_group" "image_builder" {
   count                  = var.image_builder_enabled ? 1 : 0
   name_prefix            = "${local.name_prefix}-image-build-"
-  description            = "Dev Box image build instance: SSM endpoints only"
+  description            = "Dev Box image build instance: SSM endpoints and the S3 gateway endpoint only"
   vpc_id                 = var.vpc_id
   revoke_rules_on_delete = true
   tags                   = local.tags
@@ -222,6 +240,20 @@ resource "aws_vpc_security_group_egress_rule" "image_builder_ssm" {
   ip_protocol                  = "tcp"
   from_port                    = 443
   to_port                      = 443
+}
+
+data "aws_prefix_list" "s3" {
+  count = var.image_builder_enabled ? 1 : 0
+  name  = "com.amazonaws.${var.region}.s3"
+}
+
+resource "aws_vpc_security_group_egress_rule" "image_builder_s3" {
+  count             = var.image_builder_enabled ? 1 : 0
+  security_group_id = aws_security_group.image_builder[0].id
+  prefix_list_id    = data.aws_prefix_list.s3[0].id
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
 }
 
 resource "aws_cloudwatch_log_group" "image_builder" {

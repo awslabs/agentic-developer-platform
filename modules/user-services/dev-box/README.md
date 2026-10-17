@@ -611,7 +611,9 @@ One command releases a Crew image on the self-managed platform account:
 modules/user-services/dev-box/scripts/release-crew-image.sh --env dev --crew-model-id <approved id> --apply
 #   [1/4] build-crew-bundle.sh --codebuild        → s3://…/dev-box/image-inputs/<sha>/{crew.tar.gz,profile.json}
 #   [2/4] build-dev-box-image.sh --crew-bundle s3://… --crew-manifest s3://… --profile-revision crew-<date>-<sha12>
-#         (image/buildspec.yml re-verifies bundle_sha256, builds base + Crew AMIs, publishes
+#         (image/buildspec.yml re-verifies bundle_sha256 and prints the size; the Packer build instance
+#          fetches the bundle from S3 itself into /var/tmp and digest-checks it — the ~1 GB never
+#          streams through the session tunnel into tmpfs; builds base + Crew AMIs, publishes
 #          /adp/dev/dev-box/{image-id,image-revision,image-source-revision,base-image-id,profile-revision})
 #   [3/4] read-back: the published AMI must carry adp:profile-revision / adp:image-revision /
 #         adp:source-revision equal to the pin; any difference refuses the release

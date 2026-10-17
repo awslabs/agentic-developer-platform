@@ -139,7 +139,15 @@ def test_image_build_accepts_the_published_inputs_and_reverifies_the_digest():
     assert "aws s3api head-object" in image_script
     assert 'INPUT_PREFIX="dev-box/image-inputs/$(sha256sum "$CREW_BUNDLE" | cut -d\' \' -f1)"' in image_script, "local inputs still upload by digest"
     buildspec = (IMAGE / "buildspec.yml").read_text()
-    assert 'assert m.get("bundle_sha256")==hashlib.sha256(open(sys.argv[3],"rb").read()).hexdigest()' in buildspec
+    assert "BUNDLE_SHA=$(sha256sum /tmp/crew-inputs/crew.tar.gz | cut -d' ' -f1)" in buildspec
+    assert 'assert m.get("bundle_sha256")==sys.argv[3]' in buildspec
+    assert '"s3://adp-terraform-state-${ACCOUNT_ID}/dev-box/image-inputs/${BUNDLE_SHA}/crew.tar.gz"' in buildspec, "the URI handed to the instance is the verified digest prefix"
+    assert '-var "crew_bundle_s3_uri=$CREW_BUNDLE_S3_URI" -var "crew_bundle_sha256=$BUNDLE_SHA"' in buildspec
+    assert "crew_bundle_path" not in buildspec
+    assert "MiB, sha256 $BUNDLE_SHA" in buildspec, "the bundle size is printed before the Packer build"
+    assert "crew bundle: ${BUNDLE_URI} ($(( ${BUNDLE_BYTES:-0} / 1048576 )) MiB" in image_script
+    platform_tf = (MODULE_ROOT / "infra/platform/main.tf").read_text()
+    assert 'Sid      = "ReadCrewBundleInputs"' in platform_tf and 'name  = "com.amazonaws.${var.region}.s3"' in platform_tf
     crew_template = (IMAGE / "crew.pkr.hcl").read_text()
     assert '"adp:profile-revision" = var.profile_revision' in crew_template, "the tag release-crew-image.sh reads back"
     release = (SCRIPTS / "release-crew-image.sh").read_text()

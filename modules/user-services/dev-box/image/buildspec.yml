@@ -11,6 +11,9 @@ version: 0.2
 #   image-source-revision the commit the images were built from (ADP_SOURCE_SHA)
 #   base-image-id         the clean base AMI
 #   profile-revision      the Crew profile revision baked in, or " " (SSM's empty) for base-only
+# The Crew bundle (~1 GB) is downloaded here only to verify its digest; the
+# Packer build instance fetches it from S3 itself (crew.pkr.hcl) because the
+# file provisioner streams through the Session Manager tunnel into tmpfs.
 # Nothing secret enters the image: the bundle and profile are removed by the
 # Packer provisioner and no token or run id exists at build time.
 env:
@@ -60,9 +63,14 @@ phases:
           mkdir -p /tmp/crew-inputs
           aws s3 cp --region "$REGION" "$CREW_BUNDLE_S3_URI" /tmp/crew-inputs/crew.tar.gz
           aws s3 cp --region "$REGION" "$CREW_MANIFEST_S3_URI" /tmp/crew-inputs/profile.json
-          python3 -c 'import hashlib,json,sys; m=json.load(open(sys.argv[1])); assert m.get("revision")==sys.argv[2], "profile manifest revision differs from PROFILE_REVISION"; assert m.get("bundle_sha256")==hashlib.sha256(open(sys.argv[3],"rb").read()).hexdigest(), "bundle_sha256 does not match the downloaded bundle"' /tmp/crew-inputs/profile.json "$PROFILE_REVISION" /tmp/crew-inputs/crew.tar.gz
+          BUNDLE_SHA=$(sha256sum /tmp/crew-inputs/crew.tar.gz | cut -d' ' -f1)
+          python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); assert m.get("revision")==sys.argv[2], "profile manifest revision differs from PROFILE_REVISION"; assert m.get("bundle_sha256")==sys.argv[3], "bundle_sha256 does not match the downloaded bundle"' /tmp/crew-inputs/profile.json "$PROFILE_REVISION" "$BUNDLE_SHA"
+          [ "$CREW_BUNDLE_S3_URI" = "s3://adp-terraform-state-${ACCOUNT_ID}/dev-box/image-inputs/${BUNDLE_SHA}/crew.tar.gz" ] \
+            || { echo "CREW_BUNDLE_S3_URI is not the digest-addressed input the build instance may read" >&2; exit 2; }
+          echo "crew bundle: $CREW_BUNDLE_S3_URI ($(( $(stat -c %s /tmp/crew-inputs/crew.tar.gz) / 1048576 )) MiB, sha256 $BUNDLE_SHA); the build instance fetches it from S3"
+          rm -f /tmp/crew-inputs/crew.tar.gz
         fi
-        printf '%s\n' "IMAGE_REVISION=$IMAGE_REVISION" "SOURCE_AMI=$SOURCE_AMI" > /tmp/build.env
+        printf '%s\n' "IMAGE_REVISION=$IMAGE_REVISION" "SOURCE_AMI=$SOURCE_AMI" "BUNDLE_SHA=${BUNDLE_SHA:-}" > /tmp/build.env
         cd "$CODEBUILD_SRC_DIR/modules/user-services/dev-box/image"
   build:
     commands:
@@ -81,7 +89,7 @@ phases:
           CREW_REVISION="${IMAGE_REVISION}-crew-${PROFILE_REVISION}"
           packer build -color=false \
             -var "source_ami=$BASE_AMI" -var "source_revision=$ADP_SOURCE_SHA" -var "image_revision=$CREW_REVISION" \
-            -var "profile_revision=$PROFILE_REVISION" -var "crew_bundle_path=/tmp/crew-inputs/crew.tar.gz" \
+            -var "profile_revision=$PROFILE_REVISION" -var "crew_bundle_s3_uri=$CREW_BUNDLE_S3_URI" -var "crew_bundle_sha256=$BUNDLE_SHA" \
             -var "crew_manifest_path=/tmp/crew-inputs/profile.json" \
             -var "region=$REGION" -var "subnet_id=$SUBNET_ID" -var "build_instance_profile=$BUILD_INSTANCE_PROFILE" \
             -var "kms_key_id=$KMS_KEY_ID" -var "security_group_id=$SECURITY_GROUP_ID" crew.pkr.hcl

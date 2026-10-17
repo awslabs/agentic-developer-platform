@@ -123,7 +123,14 @@ def test_guest_security_group_rejects_accidental_inbound_ssh():
 def test_crew_image_uses_only_pinned_local_profile_artifacts():
     source = (IMAGE_DIR / "crew.pkr.hcl").read_text()
     for required in ("source_ami", "source_revision", "image_revision", "profile_revision",
-                     "crew_bundle_path", "crew_manifest_path", '"${path.root}/install_crew.py"',
+                     "crew_bundle_s3_uri", "crew_bundle_sha256", "crew_manifest_path", '"${path.root}/install_crew.py"',
+                     # The ~1 GB bundle is fetched by the instance into disk-backed /var/tmp and
+                     # digest-checked before install, not streamed through the session tunnel.
+                     '"sudo aws s3 cp --region ${var.region} --only-show-errors ${var.crew_bundle_s3_uri} /var/tmp/adp-crew-inputs/crew.tar.gz"',
+                     '"echo \'${var.crew_bundle_sha256}  /var/tmp/adp-crew-inputs/crew.tar.gz\' | sudo sha256sum -c --quiet -"',
+                     "--bundle /var/tmp/adp-crew-inputs/crew.tar.gz --expected-source-revision",
+                     '"sudo rm -rf /var/tmp/adp-crew-inputs"',
+                     'regex("^s3://[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]/dev-box/image-inputs/[0-9a-f]{64}/crew\\\\.tar\\\\.gz$", var.crew_bundle_s3_uri)',
                          '"${path.root}/write_enrollment.py"',
                          '"${path.root}/verify_crew_ready.py"',
                          "install -m 0700 -o root -g root /tmp/adp-write-enrollment.py",
@@ -140,7 +147,11 @@ def test_crew_image_uses_only_pinned_local_profile_artifacts():
                      'ssh_interface               = "session_manager"'):
         assert required in source
     for forbidden in ("user_data", "api_key", "secret_access_key", "curl ", "wget ",
-                      "0.0.0.0/0", "bedrock:"):
+                      "0.0.0.0/0", "bedrock:", "crew_bundle_path", "/tmp/adp-crew.tar.gz"):
         assert forbidden not in source.lower()
-    assert source.count('provisioner "file"') == 9
+    # Seven root-only helpers plus profile.json travel through the tunnel; the bundle does not.
+    assert source.count('provisioner "file"') == 8
+    assert "crew.tar.gz" not in "".join(re.findall(r'provisioner "file" \{[^}]*\}', source))
+    assert source.index("sha256sum -c --quiet -") < source.index("/tmp/adp-install-crew.py --manifest")
+    assert source.index("adp-install-crew.py --manifest") < source.index('"sudo rm -rf /var/tmp/adp-crew-inputs"')
     assert 'post-processor "manifest"' in source
