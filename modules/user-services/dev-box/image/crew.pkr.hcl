@@ -44,7 +44,7 @@ variable "crew_bundle_s3_uri" {
   type        = string
   validation {
     condition     = can(regex("^s3://[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]/dev-box/image-inputs/[0-9a-f]{64}/crew\\.tar\\.gz$", var.crew_bundle_s3_uri))
-    error_message = "crew_bundle_s3_uri must be s3://<bucket>/dev-box/image-inputs/<sha256>/crew.tar.gz."
+    error_message = "Pin crew_bundle_s3_uri to s3://<bucket>/dev-box/image-inputs/<sha256>/crew.tar.gz."
   }
 }
 variable "crew_bundle_sha256" {
