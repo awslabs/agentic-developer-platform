@@ -2,6 +2,7 @@ import { test, expect, type Browser, type Page } from '@playwright/test';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
+import { waitForVisibleFlowNodes } from './flow-read-observer';
 
 type Config = {
   frontend_url: string;
@@ -66,11 +67,7 @@ async function meaningful(page: Page, operation: Attempt['operation']): Promise<
   }
   await page.getByRole('heading', { name: config.graph_title, exact: true }).waitFor({ state: 'visible', timeout: 3_000 });
   await page.getByRole('button', { name: 'Expand all waves' }).click({ timeout: 3_000 });
-  const expectedCounts = new Map<string, number>();
-  for (const nodeRef of config.graph_node_refs) expectedCounts.set(nodeRef, (expectedCounts.get(nodeRef) ?? 0) + 1);
-  for (const [nodeRef, count] of expectedCounts) {
-    await expect(page.getByTestId(`node-${nodeRef}`).filter({ visible: true })).toHaveCount(count, { timeout: 3_000 });
-  }
+  await waitForVisibleFlowNodes(page, config.graph_node_refs);
 }
 
 async function navigate(browser: Browser, operation: Attempt['operation'], reader: number, sample: number): Promise<Attempt> {
