@@ -10,6 +10,24 @@ from src.shared.models.dev_box import DevBoxInstance, DevBoxOperation, DevBoxRes
 
 from controller.fencing import current, maintained_lease, require_access_fenced
 
+# Progress markers of the attach step, in order. `attachment_requested` is persisted immediately before the
+# AttachVolume call (#8100) so a controller that restarts mid-operation knows an attach may already have
+# reached EC2 and judges the observed attachment instead of treating its own new instance as foreign.
+ATTACH_PROGRESS = ("volume_intent", "attachment_intent", "attachment_requested")
+# Progress values at which the replace's detach-from-previous step has already completed: the disk was
+# observed free before the launch, so the step must not reset progress (that would drop the #8037 same-token
+# launch retry) and must expect the disk to be on the operation's own instance from now on.
+PAST_DETACH_PROGRESS = ("launch_intent", "instance_observed", *ATTACH_PROGRESS)
+
+
+class ObservationError(str):
+    """An operation error class that also carries a StateReason-style detail for the controller log (#8100)."""
+
+    def __new__(cls, code, detail=None):
+        value = super().__new__(cls, code)
+        value.detail = detail
+        return value
+
 
 def disk_token(box_id):
     return hashlib.sha256(f"dev-box-workspace:{box_id}".encode()).hexdigest()
@@ -46,6 +64,38 @@ def observed_volume(ec2, box, resource, zone, kms_key):
     return volume
 
 
+def attachment(volume, target_id, previous_id):
+    """Locate the disk: ("none", volume state), or ("target" | "previous" | "foreign", attachment state).
+
+    #8100: the operation's own instance (`target_id`, the generation it launched) and the instance it replaces
+    (`previous_id`) are both expected holders during a replace; only a third instance is "foreign".
+    """
+    attachments = volume.get("Attachments", [])
+    if not attachments:
+        return "none", volume.get("State")
+    if len(attachments) != 1:
+        return "foreign", None
+    instance_id, state = attachments[0].get("InstanceId"), attachments[0].get("State")
+    if target_id and instance_id == target_id:
+        return "target", state
+    if previous_id and instance_id == previous_id:
+        return "previous", state
+    return "foreign", state
+
+
+def attached_elsewhere(volume, target_id, previous_id):
+    holders = ", ".join(f"{item.get('InstanceId')} ({item.get('State')})" for item in volume.get("Attachments", []))
+    return ObservationError(
+        "workspace_attached_elsewhere",
+        f"workspace volume {volume.get('VolumeId')} is attached to {holders}, which is neither the previous instance "
+        f"{previous_id or 'none'} nor this operation's instance {target_id or 'not yet launched'}",
+    )
+
+
+def not_yet(code, volume, where, state):
+    return ObservationError(code, f"workspace volume {volume.get('VolumeId')} is {state} on the {where} instance")
+
+
 async def workspace(session_factory, ec2, operation_id, worker_id, lease_generation, instance, launch_template, *, allow_create=True):
     if launch_template.disk_gb is None:
         return None if allow_create else "workspace_policy_missing"
@@ -77,12 +127,15 @@ async def workspace(session_factory, ec2, operation_id, worker_id, lease_generat
         if resource.size_gb != launch_template.disk_gb or resource.encrypted is not True or resource.retention_state != "retained":
             await db.rollback()
             return "workspace_policy_mismatch"
-        first_attachment = operation.progress != "attachment_intent"
-        if operation.progress not in ("attachment_intent", "volume_intent"):
+        previous_id = await db.scalar(select(DevBoxInstance.provider_instance_id).where(
+            DevBoxInstance.box_id == box.id, DevBoxInstance.machine_generation == operation.machine_generation - 1,
+        ))
+        if operation.progress not in ATTACH_PROGRESS:
             operation.progress = "volume_intent"
         await db.commit()
 
     zone = instance["Placement"]["AvailabilityZone"]
+    target_id = instance["InstanceId"]
     try:
         volume = await asyncio.to_thread(observed_volume, ec2, box, resource, zone, launch_template.kms_key_arn)
         if volume is None and allow_create:
@@ -104,35 +157,53 @@ async def workspace(session_factory, ec2, operation_id, worker_id, lease_generat
             recorded = await db.get(DevBoxResource, resource.id)
             recorded.provider_resource_id = volume["VolumeId"]
             recorded.deletion_state = "present"
+            operation = await db.get(DevBoxOperation, operation_id)
+            if operation.progress not in ("attachment_intent", "attachment_requested"):
+                operation.progress = "attachment_intent"
             await db.commit()
-        attachments = volume.get("Attachments", [])
-        if len(attachments) == 1 and attachments[0].get("InstanceId") == instance["InstanceId"] and attachments[0].get("State") == "attached":
-            return None
-        if attachments or volume.get("State") != "available":
-            return "workspace_attached_elsewhere"
-        if not first_attachment:
-            return "attachment_not_observed"
+        where, state = attachment(volume, target_id, previous_id)
+        if where == "target":
+            return None if state == "attached" else not_yet("attachment_not_observed", volume, "target", state)
+        if where == "previous":
+            return not_yet("detach_not_observed", volume, "previous", state)
+        if where == "foreign":
+            return attached_elsewhere(volume, target_id, previous_id)
+        if state != "available":
+            return ObservationError("workspace_not_observed", f"workspace volume {volume['VolumeId']} is {state}, not available")
+        # A disk that reads `available` has no attach in flight (EC2 moves it to `attaching` synchronously), so
+        # re-sending AttachVolume after a lost response or a restart cannot create a second attachment; the
+        # marker below is what tells the recovering controller that the request may already have reached EC2.
         async with session_factory() as db:
             _, _, error = await current(db, operation_id, worker_id, lease_generation)
             if error:
                 await db.rollback()
                 return error
             operation = await db.get(DevBoxOperation, operation_id)
-            operation.progress = "attachment_intent"
+            operation.progress = "attachment_requested"
             await db.commit()
         async with maintained_lease(session_factory, operation_id, worker_id, lease_generation):
-            await asyncio.to_thread(ec2.attach_volume, VolumeId=volume["VolumeId"], InstanceId=instance["InstanceId"], Device="/dev/xvdf")
+            await asyncio.to_thread(ec2.attach_volume, VolumeId=volume["VolumeId"], InstanceId=target_id, Device="/dev/xvdf")
         volume = await asyncio.to_thread(observed_volume, ec2, box, resource, zone, launch_template.kms_key_arn)
-        if volume and len(volume.get("Attachments", [])) == 1 and volume["Attachments"][0].get("InstanceId") == instance["InstanceId"] and volume["Attachments"][0].get("State") == "attached":
+        if volume is None:
+            return "attachment_not_observed"
+        where, state = attachment(volume, target_id, previous_id)
+        if where == "target" and state == "attached":
             return None
-        return "attachment_not_observed"
+        return not_yet("attachment_not_observed", volume, where, state)
     except ValueError:
         return "workspace_ownership_mismatch"
     except (OSError, BotoCoreError, ClientError):
         return "workspace_provider_unknown"
 
 
-async def prepare_replacement(session_factory, ec2, operation_id, worker_id, lease_generation, launch_template, *, fence=None):
+async def prepare_replacement(session_factory, ec2, operation_id, worker_id, lease_generation, launch_template, *, fence=None,
+                              target_instance_id=None):
+    """Observe the workspace disk free of the previous machine before a replace launches, detaching it once if needed.
+
+    `target_instance_id` is the instance this operation launched (recorded generation row or inventory by the
+    launch token), so a recovering controller recognises the disk already attached there as the attach step's
+    result rather than a foreign attachment (#8100).
+    """
     async with session_factory() as db:
         operation, box, error = await current(db, operation_id, worker_id, lease_generation)
         if error:
@@ -141,6 +212,9 @@ async def prepare_replacement(session_factory, ec2, operation_id, worker_id, lea
 
         previous = await db.scalar(select(DevBoxInstance).where(
             DevBoxInstance.box_id == box.id, DevBoxInstance.machine_generation == box.machine_generation - 1,
+        ))
+        target_id = target_instance_id or await db.scalar(select(DevBoxInstance.provider_instance_id).where(
+            DevBoxInstance.box_id == box.id, DevBoxInstance.machine_generation == box.machine_generation,
         ))
         disks = list(await db.scalars(select(DevBoxResource).where(
             DevBoxResource.box_id == box.id, DevBoxResource.resource_kind == "workspace_disk",
@@ -175,20 +249,26 @@ async def prepare_replacement(session_factory, ec2, operation_id, worker_id, lea
         volume = await asyncio.to_thread(observed_volume, ec2, box, disk, previous.availability_zone, launch_template.kms_key_arn)
         if volume is None:
             return "workspace_not_observed"
-        attachments = volume.get("Attachments", [])
-        if not attachments and volume.get("State") == "available":
-            async with session_factory() as db:
-                operation, _, error = await current(db, operation_id, worker_id, lease_generation)
-                if error:
-                    await db.rollback()
-                    return error
-                operation.progress = "admitted"
-                await db.commit()
+        where, state = attachment(volume, target_id, previous.provider_instance_id)
+        if where == "none" and state == "available":
+            if not first_detach:
+                async with session_factory() as db:
+                    operation, _, error = await current(db, operation_id, worker_id, lease_generation)
+                    if error:
+                        await db.rollback()
+                        return error
+                    operation.progress = "admitted"
+                    await db.commit()
             return None
-        if len(attachments) != 1 or attachments[0].get("InstanceId") != previous.provider_instance_id:
-            return "workspace_attached_elsewhere"
-        if not first_detach:
-            return "detach_not_observed"
+        if where == "target":
+            # Recovery after the launch and attach already happened: the attach step owns this observation.
+            return None if state == "attached" else not_yet("attachment_not_observed", volume, "target", state)
+        if where == "foreign":
+            return attached_elsewhere(volume, target_id, previous.provider_instance_id)
+        if where == "none":
+            return ObservationError("workspace_not_observed", f"workspace volume {volume['VolumeId']} is {state}, not available")
+        if not first_detach or state != "attached":
+            return not_yet("detach_not_observed", volume, "previous", state)
         async with session_factory() as db:
             operation, _, error = await current(db, operation_id, worker_id, lease_generation)
             if error:
@@ -198,7 +278,8 @@ async def prepare_replacement(session_factory, ec2, operation_id, worker_id, lea
             await db.commit()
         async with maintained_lease(session_factory, operation_id, worker_id, lease_generation):
             await asyncio.to_thread(ec2.detach_volume, VolumeId=volume["VolumeId"], InstanceId=previous.provider_instance_id)
-        return await prepare_replacement(session_factory, ec2, operation_id, worker_id, lease_generation, launch_template, fence=fence)
+        return await prepare_replacement(session_factory, ec2, operation_id, worker_id, lease_generation, launch_template, fence=fence,
+                                         target_instance_id=target_id)
     except ValueError:
         return "workspace_ownership_mismatch"
     except (OSError, BotoCoreError, ClientError):

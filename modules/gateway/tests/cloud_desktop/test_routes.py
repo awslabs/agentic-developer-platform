@@ -2725,3 +2725,88 @@ async def test_ssh_access_refuses_foreign_instance_and_wrong_account_without_sts
     async with database() as db:
         operations = await db.scalars(select(DevBoxOperation).where(DevBoxOperation.box_id == "foreign-box", DevBoxOperation.action == "ssh_access"))
         assert len(list(operations)) == 1
+
+
+@pytest.mark.asyncio
+async def test_unresolved_setup_or_replace_tells_the_owner_when_release_may_supersede_it(database):
+    """#8100: a setup/replace parked on an unresolved observation reports the countdown to the retry bound, and once
+    the bound has passed (without a live lease) release or replace supersede it."""
+    from src.cloud_desktop.routes import DEV_BOX_LAUNCH_RETRY_BOUND, DEV_BOX_RECONCILE_INTERVAL_SECONDS
+
+    http = client(database, context("alice-sub"))
+    setup = create(http).json()
+    identifier = setup["desktop_id"]
+    release = {"Idempotency-Key": "release-unresolved"}
+
+    async def park(**values):
+        async with database() as db:
+            operation = await db.get(DevBoxOperation, setup["operation_id"])
+            for field, value in values.items():
+                setattr(operation, field, value)
+            await db.commit()
+
+    await park(
+        status="unknown",
+        error_class="workspace_attached_elsewhere",
+        progress="attachment_intent",
+        retries=DEV_BOX_LAUNCH_RETRY_BOUND - 2,
+        lease_owner=None,
+        lease_expires_at=None,
+    )
+    refused = http.post(f"/cloud-desktops/{identifier}/release", headers=release, json={"workspace_retention": "retain"})
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == (
+        f"A desktop operation is already active (setup unknown: workspace_attached_elsewhere, reconcile {DEV_BOX_LAUNCH_RETRY_BOUND - 2} "
+        f"of {DEV_BOX_LAUNCH_RETRY_BOUND}); if it stays unresolved the controller fails it and release or replace may supersede it "
+        f"in about {3 * DEV_BOX_RECONCILE_INTERVAL_SECONDS} s"
+    )
+    # Other lifecycle actions keep the plain refusal: they never supersede an operation.
+    stopped = http.post(f"/cloud-desktops/{identifier}/stop", headers={"Idempotency-Key": "stop-unresolved"})
+    assert stopped.status_code == 409 and stopped.json()["detail"] == "A desktop operation is already active"
+    # At the bound itself the operation is still the controller's; one claim past it the owner may supersede it.
+    await park(retries=DEV_BOX_LAUNCH_RETRY_BOUND)
+    refused = http.post(f"/cloud-desktops/{identifier}/release", headers=release, json={"workspace_retention": "retain"})
+    assert refused.status_code == 409 and f"in about {DEV_BOX_RECONCILE_INTERVAL_SECONDS} s" in refused.json()["detail"]
+    await park(retries=DEV_BOX_LAUNCH_RETRY_BOUND + 1)
+    accepted = http.post(f"/cloud-desktops/{identifier}/release", headers=release, json={"workspace_retention": "retain"})
+    assert accepted.status_code == 202, accepted.text
+    superseded = http.get(f"/cloud-desktops/{identifier}/operations/{setup['operation_id']}").json()
+    assert superseded["status"] == "failed" and superseded["error_class"] == "workspace_attached_elsewhere"
+    async with database() as db:
+        events = list(await db.scalars(select(DevBoxEvent.event_type).where(DevBoxEvent.box_id == identifier).order_by(DevBoxEvent.created_at)))
+        assert events == ["setup_admitted", "launch_abandoned", "release_admitted"]
+
+
+@pytest.mark.parametrize("target_recorded", [True, False], ids=["generation-row-has-provider-id", "provider-id-only-in-inventory"])
+@pytest.mark.asyncio
+async def test_replace_recovers_after_a_restart_with_the_disk_already_on_the_new_instance(database, monkeypatch, target_recorded):
+    """#8100 live shape: the replace launched the new generation and attached the workspace disk to it, then the
+    controller restarted; the detach-from-previous re-check must not report the disk as attached elsewhere."""
+    http, setup, ec2, launch_template, scan_once = await boot_workspace(database, monkeypatch)
+    ec2.volume["Files"] = {"work.txt": "retained"}
+    identifier = setup["desktop_id"]
+    assert http.post(f"/cloud-desktops/{identifier}/stop", headers={"Idempotency-Key": "stop-for-recovery"}).status_code == 202
+    await scan_once(database, ec2, FakeSSM(), "test-deployment", launch_template, "worker-one")
+    replaced = http.post(f"/cloud-desktops/{identifier}/replace", headers={"Idempotency-Key": "replace-recovery"}).json()
+    operation_url = f"/cloud-desktops/{identifier}/operations/{replaced['operation_id']}"
+    ec2.lose_response = False
+    ec2.lose_attachment = True  # the attach reached EC2; the controller died before it saw the answer
+    await scan_once(database, ec2, FakeSSM(), "test-deployment", launch_template, "worker-two")
+    parked = http.get(operation_url).json()
+    assert parked["status"] == "unknown" and parked["error_class"] == "workspace_provider_unknown" and parked["progress"] == "attachment_requested"
+    assert ec2.volume["Attachments"] == [{"InstanceId": "i-example-replacement", "State": "attached"}]
+    if not target_recorded:
+        async with database() as db:
+            replacement = await db.scalar(select(DevBoxInstance).where(DevBoxInstance.box_id == identifier, DevBoxInstance.machine_generation == 2))
+            replacement.provider_instance_id = None
+            await db.commit()
+    ec2.lose_attachment = False
+    await scan_once(database, ec2, FakeSSM(), "test-deployment", launch_template, "restarted-worker")
+    recovered = http.get(operation_url).json()
+    assert recovered["status"] == "succeeded" and recovered["error_class"] is None, recovered
+    box = http.get(f"/cloud-desktops/{identifier}").json()
+    assert box["status"] == "running" and box["observed_state"] == "running" and box["machine_generation"] == 2
+    assert len(ec2.launches) == 2 and ec2.actions.count(("attach", "i-example-replacement")) == 1
+    assert ec2.actions.count(("detach", "i-example-owned")) == 1
+    assert ec2.volume["Files"] == {"work.txt": "retained"}
+    assert await scan_once(database, ec2, FakeSSM(), "test-deployment", launch_template, "restarted-worker") == 0

@@ -208,6 +208,48 @@ changes an operation writes
 one structured line (`operation_id`, action, status, progress, error class,
 provider code) to the controller pod log.
 
+### Recovery after a controller restart
+
+The controller is stateless between ticks: every claim re-derives the next step
+from the operation's `progress` marker and a fresh provider read, so a restart
+(deploy, node drain, crash) during a setup, start or replace resumes rather than
+replays. The attach step persists `volume_intent` before CreateVolume,
+`attachment_intent` once the disk is observed and recorded, and
+`attachment_requested` immediately before AttachVolume (#8100); the replace's
+detach step persists `detach_intent` before DetachVolume and `admitted` once the
+disk is observed free. Both disk observations judge the single attachment against
+the two instances the operation may legitimately involve: the **target** (the
+generation this operation launched — the recorded instance row, or inventory by
+the launch `ClientToken` when the row has no provider id yet) and the
+**previous** generation being replaced. A disk `attached` to the target is the
+attach step's completed result and the operation proceeds to `running`; a disk
+`attaching` to the target or still `detaching` from the previous instance is
+`attachment_not_observed` / `detach_not_observed` and is re-read next tick; a
+disk that reads `available` after `attachment_requested` is attached again
+(EC2 moves a disk to `attaching` synchronously, so an `available` disk has no
+attach in flight and a second AttachVolume cannot double-attach). Only an
+attachment to an instance that is neither previous nor target is
+`workspace_attached_elsewhere`, and it is never detached by the controller.
+
+These observations are bounded. `workspace_provider_unknown`,
+`workspace_not_observed`, `attachment_not_observed`, `detach_not_observed`,
+`workspace_attached_elsewhere` and `replacement_old_instance_unverified` park
+the operation as `unknown` while the retry window is open (`provider_unknown`
+on the launch inventory itself is not bounded: an unconfirmed launch stays
+`unknown`, as above, rather than being settled blind); once the same
+observation is reported on consecutive claims past `DEV_BOX_LAUNCH_RETRY_BOUND`
+(default 12, roughly two minutes at the default 10 s interval) or the 23 h token
+window, the operation becomes `failed` with that `error_class`, records a
+`recovery_exhausted` event and logs a StateReason-style detail (which disk, which
+holder, which instances were expected). A clean tick clears `error_class`, so one
+late transient does not fail a slow but healthy launch. A `failed` operation no
+longer blocks the owner: `release` and `replace` are admitted directly. While the
+operation is still `unknown`, a `release`/`replace` request receives 409 with the
+unresolved class, the claim count against the bound and roughly how long until
+the controller fails it (`DEV_BOX_RECONCILE_INTERVAL_SECONDS`, default 10, is the
+gateway's estimate of the controller interval); `launch_abandoned()` remains the
+owner-side fence past the bound should that final tick never commit.
+
 ## Assistant-host identity
 
 Host-run admission is off unless the approved release includes both a run-registry

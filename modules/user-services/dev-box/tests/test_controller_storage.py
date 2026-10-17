@@ -1,0 +1,266 @@
+"""Workspace-disk recovery after a controller restart (#8100): the disk on the operation's own new instance."""
+
+import logging
+import sys
+from pathlib import Path
+
+import pytest
+from sqlalchemy import select
+from src.shared.models.dev_box import (
+    DevBox,
+    DevBoxEvent,
+    DevBoxInstance,
+    DevBoxOperation,
+    DevBoxResource,
+)
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import test_controller_launch as seeds  # noqa: E402
+
+from controller import launch as LAUNCH  # noqa: E402
+from controller import storage as STORAGE  # noqa: E402
+
+controller_database = seeds.controller_database  # fixture: owner, policy, template, generation-1 box and its setup operation
+
+REPLACE_TOKEN = "b" * 64
+LAUNCH_TEMPLATE = LAUNCH.LaunchTemplate("lt-example", "4", "us-east-1", account_id="000000000000", disk_gb=40, kms_key_arn="kms-example")
+OWNERSHIP = {"adp:component": "dev-box", "adp:deployment-id": "example-deployment", "adp:owner-id": "example-owner", "adp:box-id": "box"}
+
+
+def tags(generation, **extra):
+    return [{"Key": key, "Value": value} for key, value in {**OWNERSHIP, "adp:generation": str(generation), **extra}.items()]
+
+
+class WorkspaceEC2:
+    """Live shape of #8100: previous machine stopped, the replacement this operation launched, one workspace volume."""
+
+    def __init__(self, *, attached_to=None, attach_state="attached", replacement_visible=True):
+        self.calls = []
+        self.lose_attachment = False
+        self.lose_launch = False
+        self.instances = {"i-previous": {
+            "InstanceId": "i-previous", "State": {"Name": "stopped"}, "Tags": tags(1), "Placement": {"AvailabilityZone": "us-east-1a"},
+        }}
+        if replacement_visible:
+            self.instances["i-replacement"] = self.replacement()
+        self.volume = {
+            "VolumeId": "vol-owned", "Size": 40, "Encrypted": True, "KmsKeyId": "kms-example", "AvailabilityZone": "us-east-1a",
+            "Tags": tags(1, **{"adp:workspace": "persistent"}),
+            "State": "in-use" if attached_to else "available",
+            "Attachments": [{"InstanceId": attached_to, "State": attach_state, "Device": "/dev/xvdf"}] if attached_to else [],
+        }
+
+    @staticmethod
+    def replacement():
+        return {"InstanceId": "i-replacement", "ClientToken": REPLACE_TOKEN, "State": {"Name": "running"}, "Tags": tags(2),
+                "PrivateIpAddress": "10.4.0.9", "Placement": {"AvailabilityZone": "us-east-1a"}}
+
+    def run_instances(self, **kwargs):
+        self.calls.append(("run_instances", kwargs["ClientToken"]))
+        self.instances["i-replacement"] = self.replacement()
+        if self.lose_launch:
+            raise ConnectionError("the launch response was lost")
+        return {"Instances": [self.instances["i-replacement"]]}
+
+    def describe_instances(self, **kwargs):
+        if "InstanceIds" in kwargs:
+            found = [self.instances[item] for item in kwargs["InstanceIds"] if item in self.instances]
+        else:
+            token = next(item["Values"][0] for item in kwargs["Filters"] if item["Name"] == "client-token")
+            found = [item for item in self.instances.values() if item.get("ClientToken") == token]
+        return {"Reservations": [{"Instances": found}]} if found else {"Reservations": []}
+
+    def describe_volumes(self, **kwargs):
+        assert kwargs.get("VolumeIds") == ["vol-owned"], kwargs
+        return {"Volumes": [self.volume]}
+
+    def attach_volume(self, **kwargs):
+        self.calls.append(("attach", kwargs["InstanceId"]))
+        self.volume["State"] = "in-use"
+        self.volume["Attachments"] = [{"InstanceId": kwargs["InstanceId"], "State": "attached", "Device": kwargs["Device"]}]
+        if self.lose_attachment:
+            raise ConnectionError("the attach response was lost")
+
+    def detach_volume(self, **kwargs):
+        self.calls.append(("detach", kwargs["InstanceId"]))
+        self.volume["State"] = "available"
+        self.volume["Attachments"] = []
+
+
+async def admit_replace(factory, *, progress, retries=0, error_class=None, target_recorded=True):
+    """Generation 2 replace admitted; `target_recorded` None omits the new generation row, False leaves its provider id unset."""
+    async with factory() as db:
+        setup = await db.get(DevBoxOperation, "operation")
+        setup.status, setup.progress = "succeeded", "instance_observed"
+        box = await db.get(DevBox, "box")
+        box.machine_generation, box.status, box.observed_state = 2, "requested", "unknown"
+        scope = dict(box_id="box", user_id="example-owner", org_id="example-org", deployment_id="example-deployment")
+        db.add(DevBoxInstance(id="previous", **scope, machine_generation=1, template_revision="r1", image_ref="ami-example",
+                              instance_size="t3.small", region="us-east-1", availability_zone="us-east-1a",
+                              provider_instance_id="i-previous", observed_state="stopped"))
+        if target_recorded is not None:
+            db.add(DevBoxInstance(id="replacement", **scope, machine_generation=2, template_revision="r1", image_ref="ami-example",
+                                  instance_size="t3.small", region="us-east-1", availability_zone="us-east-1a",
+                                  provider_instance_id="i-replacement" if target_recorded else None, observed_state="unknown"))
+        db.add(DevBoxResource(id="disk", **scope, machine_generation=1, resource_kind="workspace_disk", provider_resource_id="vol-owned",
+                              size_gb=40, encrypted=True, retention_state="retained", deletion_state="present"))
+        db.add(DevBoxOperation(id="replace", **scope, machine_generation=2, action="replace", status="unknown", idempotency_key="replace-key",
+                               request_digest="digest-2", actor_user_id="example-owner", provider_token=REPLACE_TOKEN,
+                               progress=progress, retries=retries, error_class=error_class))
+        await db.commit()
+
+
+async def read(factory):
+    async with factory() as db:
+        operation = await db.get(DevBoxOperation, "replace")
+        box = await db.get(DevBox, "box")
+        replacement = await db.scalar(select(DevBoxInstance).where(DevBoxInstance.machine_generation == 2))
+        events = list(await db.scalars(select(DevBoxEvent.event_type).where(DevBoxEvent.operation_id == "replace").order_by(DevBoxEvent.created_at)))
+        return operation, box, replacement, events
+
+
+async def reconcile(factory, ec2, worker):
+    return await LAUNCH.reconcile_setup(factory, ec2, "replace", worker, LAUNCH_TEMPLATE)
+
+
+@pytest.mark.parametrize("target_recorded", [True, False], ids=["row-has-provider-id", "provider-id-only-in-inventory"])
+@pytest.mark.parametrize("progress", ["attachment_intent", "attachment_requested"])
+@pytest.mark.asyncio
+async def test_recovery_with_the_disk_already_on_the_new_instance_completes_the_replace(controller_database, progress, target_recorded):
+    """AC-01: live 2026-10-17 shape — new generation launched, disk attached to it, controller restarted mid-operation."""
+    ec2 = WorkspaceEC2(attached_to="i-replacement")
+    await admit_replace(controller_database, progress=progress, retries=3, error_class="workspace_attached_elsewhere",
+                        target_recorded=target_recorded)
+    assert await reconcile(controller_database, ec2, "restarted-worker")
+    operation, box, replacement, events = await read(controller_database)
+    assert operation.status == "succeeded" and operation.progress == "instance_observed" and operation.error_class is None
+    assert operation.lease_owner is None and operation.provider_request_ref == "i-replacement"
+    assert box.status == "running" and box.observed_state == "running"
+    assert replacement.provider_instance_id == "i-replacement" and replacement.observed_state == "running"
+    assert ec2.calls == [], "the detach step and the attach step both recognise the disk on the operation's own instance"
+    assert ec2.volume["Attachments"][0]["InstanceId"] == "i-replacement"
+    assert events == []
+    assert not await reconcile(controller_database, ec2, "later-worker")
+
+
+@pytest.mark.asyncio
+async def test_recovery_waits_while_the_disk_is_still_attaching_to_the_new_instance(controller_database):
+    ec2 = WorkspaceEC2(attached_to="i-replacement", attach_state="attaching")
+    await admit_replace(controller_database, progress="attachment_requested")
+    assert await reconcile(controller_database, ec2, "restarted-worker")
+    operation, box, _, events = await read(controller_database)
+    assert operation.status == "unknown" and operation.error_class == "attachment_not_observed"
+    assert box.status == "requested" and ec2.calls == [] and events == []
+    ec2.volume["Attachments"][0]["State"] = "attached"
+    assert await reconcile(controller_database, ec2, "restarted-worker")
+    operation, _, _, _ = await read(controller_database)
+    assert operation.status == "succeeded" and ec2.calls == []
+
+
+@pytest.mark.asyncio
+async def test_disk_on_a_foreign_instance_fails_the_replace_after_the_bound(controller_database, monkeypatch, caplog):
+    """AC-02: only an attachment to neither the previous nor the target instance is `workspace_attached_elsewhere`,
+    and it is bounded instead of looping every tick for ever."""
+    monkeypatch.setattr(LAUNCH, "DEV_BOX_LAUNCH_RETRY_BOUND", 2)
+    ec2 = WorkspaceEC2(attached_to="i-stranger")
+    await admit_replace(controller_database, progress="attachment_intent")
+    for worker in ("tick-one", "tick-two"):
+        assert await reconcile(controller_database, ec2, worker)
+        operation, _, _, events = await read(controller_database)
+        assert operation.status == "unknown" and operation.error_class == "workspace_attached_elsewhere"
+        assert operation.lease_owner is None and operation.lease_expires_at is None, "the lease is released between ticks"
+        assert events == []
+    with caplog.at_level(logging.INFO, logger=LAUNCH.__name__):
+        assert await reconcile(controller_database, ec2, "tick-three")
+    operation, box, _, events = await read(controller_database)
+    assert operation.status == "failed" and operation.error_class == "workspace_attached_elsewhere" and operation.retries == 3
+    assert operation.lease_owner is None and events == ["recovery_exhausted"]
+    assert box.status == "requested" and box.desired_state == "running", "the box is left for the owner to release or replace"
+    assert ec2.calls == [], "a foreign attachment is never detached or overwritten"
+    line = next(record for record in caplog.records if "operation_id=replace" in record.getMessage() and "status=failed" in record.getMessage())
+    assert line.levelno == logging.WARNING
+    assert "vol-owned is attached to i-stranger (attached), which is neither the previous instance i-previous nor this operation's instance i-replacement" in line.getMessage()
+    assert "unresolved after 3 reconciles" in line.getMessage()
+    assert not await reconcile(controller_database, ec2, "tick-four"), "a failed operation is not claimed again"
+
+
+@pytest.mark.asyncio
+async def test_one_late_transient_observation_does_not_fail_a_slow_but_healthy_operation(controller_database, monkeypatch):
+    monkeypatch.setattr(LAUNCH, "DEV_BOX_LAUNCH_RETRY_BOUND", 1)
+    ec2 = WorkspaceEC2(attached_to="i-stranger")
+    # The previous tick was clean (no error class) even though the claim count is already past the bound.
+    await admit_replace(controller_database, progress="attachment_intent", retries=4, error_class=None)
+    assert await reconcile(controller_database, ec2, "tick-five")
+    operation, _, _, events = await read(controller_database)
+    assert operation.status == "unknown" and operation.error_class == "workspace_attached_elsewhere" and events == []
+    assert await reconcile(controller_database, ec2, "tick-six")
+    operation, _, _, events = await read(controller_database)
+    assert operation.status == "failed" and events == ["recovery_exhausted"]
+
+
+@pytest.mark.asyncio
+async def test_attachment_requested_is_persisted_before_the_attach_call_and_a_lost_response_recovers(controller_database):
+    ec2 = WorkspaceEC2()
+    ec2.lose_attachment = True
+    await admit_replace(controller_database, progress="launch_intent", target_recorded=False)
+    assert await reconcile(controller_database, ec2, "worker-one")
+    operation, _, replacement, _ = await read(controller_database)
+    assert operation.status == "unknown" and operation.error_class == "workspace_provider_unknown"
+    assert operation.progress == "attachment_requested", "the marker is durable even though the attach response was lost"
+    assert replacement.provider_instance_id == "i-replacement"
+    assert ec2.calls == [("attach", "i-replacement")]
+    ec2.lose_attachment = False
+    assert await reconcile(controller_database, ec2, "restarted-worker")
+    operation, box, _, _ = await read(controller_database)
+    assert operation.status == "succeeded" and box.status == "running"
+    assert ec2.calls == [("attach", "i-replacement")], "the disk already on the target instance is not attached twice"
+
+
+@pytest.mark.asyncio
+async def test_an_attach_that_never_took_effect_is_re_sent_when_the_disk_still_reads_available(controller_database):
+    ec2 = WorkspaceEC2()
+    await admit_replace(controller_database, progress="attachment_requested")
+    assert await reconcile(controller_database, ec2, "restarted-worker")
+    operation, _, _, _ = await read(controller_database)
+    assert operation.status == "succeeded"
+    assert ec2.calls == [("attach", "i-replacement")]
+
+
+@pytest.mark.asyncio
+async def test_detach_step_does_not_reset_progress_and_the_launch_retry_keeps_its_token(controller_database):
+    """A replace whose launch response was lost re-sends RunInstances with the same ClientToken (#8037); the
+    detach-from-previous re-check must not rewind progress to `admitted` on the way."""
+    ec2 = WorkspaceEC2(replacement_visible=False)
+    ec2.lose_launch = True
+    await admit_replace(controller_database, progress="launch_intent", retries=1, error_class="provider_unknown", target_recorded=False)
+    assert await reconcile(controller_database, ec2, "worker-two")
+    operation, _, _, _ = await read(controller_database)
+    assert operation.status == "unknown" and operation.progress == "launch_intent" and operation.error_class == "provider_unknown"
+    assert ec2.calls == [("run_instances", REPLACE_TOKEN)]
+    ec2.lose_launch = False
+    assert await reconcile(controller_database, ec2, "worker-three")
+    operation, box, _, _ = await read(controller_database)
+    assert operation.status == "succeeded" and box.status == "running"
+    assert ec2.calls == [("run_instances", REPLACE_TOKEN), ("attach", "i-replacement")]
+
+
+@pytest.mark.asyncio
+async def test_disk_still_detaching_from_the_previous_instance_is_not_foreign(controller_database):
+    ec2 = WorkspaceEC2(attached_to="i-previous", attach_state="detaching")
+    await admit_replace(controller_database, progress="detach_intent", target_recorded=None)
+    assert await reconcile(controller_database, ec2, "worker-two")
+    operation, _, _, _ = await read(controller_database)
+    assert operation.status == "unknown" and operation.error_class == "detach_not_observed"
+    assert ec2.calls == [], "a detach that is in flight is observed, not re-sent"
+
+
+def test_attachment_classifies_the_holder_against_target_and_previous():
+    volume = {"State": "in-use", "Attachments": [{"InstanceId": "i-new", "State": "attached"}]}
+    assert STORAGE.attachment(volume, "i-new", "i-old") == ("target", "attached")
+    assert STORAGE.attachment(volume, None, "i-old") == ("foreign", "attached"), "an unknown target never makes a holder its own"
+    volume["Attachments"][0]["InstanceId"] = "i-old"
+    assert STORAGE.attachment(volume, "i-new", "i-old") == ("previous", "attached")
+    assert STORAGE.attachment({"State": "available", "Attachments": []}, "i-new", "i-old") == ("none", "available")
+    error = STORAGE.attached_elsewhere({"VolumeId": "vol-1", "Attachments": [{"InstanceId": "i-x", "State": "attached"}]}, "i-new", "i-old")
+    assert error == "workspace_attached_elsewhere" and isinstance(error, str) and type(str(error)) is str
+    assert "i-x (attached)" in error.detail and "i-old" in error.detail and "i-new" in error.detail

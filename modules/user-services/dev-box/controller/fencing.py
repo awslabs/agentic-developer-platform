@@ -82,7 +82,7 @@ async def current(db, operation_id, worker_id, lease_generation):
 def finish(operation, error=None):
     if error:
         operation.status = "unknown"
-        operation.error_class = error
+        operation.error_class = str(error)
     operation.lease_owner = None
     operation.lease_expires_at = None
 

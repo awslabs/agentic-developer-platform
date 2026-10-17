@@ -125,10 +125,19 @@ def scope(box: DevBox) -> dict:
 # controller code ships as a ConfigMap on the gateway image and cannot be imported from here.
 DEV_BOX_LAUNCH_RETRY_BOUND = int(os.environ.get("DEV_BOX_LAUNCH_RETRY_BOUND", "12"))
 DEV_BOX_LAUNCH_TOKEN_WINDOW = timedelta(hours=23)
+# #8100: the controller's reconcile interval (controller/worker.py `serve(interval=...)`), used only to tell the
+# owner roughly how long an unresolved setup/replace keeps blocking release and replace.
+DEV_BOX_RECONCILE_INTERVAL_SECONDS = int(os.environ.get("DEV_BOX_RECONCILE_INTERVAL_SECONDS", "10"))
+ACTIVE_OPERATION = "A desktop operation is already active"
 
 
 def launch_abandoned(operation: DevBoxOperation, now: datetime) -> bool:
-    """True for an `unknown` setup/replace launch past the retry bound or token window with no live lease."""
+    """True for an `unknown` setup/replace past the retry bound or token window with no live lease.
+
+    This covers a launch the controller stopped re-sending (#8037) and a setup/replace parked on an unresolved
+    provider observation such as `workspace_attached_elsewhere` (#8100): the controller fails those itself once
+    the same observation outlives the bound, and this is the owner-side fence should that tick never commit.
+    """
     if operation.status != "unknown" or operation.action not in ("setup", "replace"):
         return False
     lease = operation.lease_expires_at
@@ -136,6 +145,18 @@ def launch_abandoned(operation: DevBoxOperation, now: datetime) -> bool:
         return False
     created = operation.created_at.replace(tzinfo=operation.created_at.tzinfo or UTC)
     return operation.retries > DEV_BOX_LAUNCH_RETRY_BOUND or now - created >= DEV_BOX_LAUNCH_TOKEN_WINDOW
+
+
+def active_operation_detail(operation: DevBoxOperation, now: datetime) -> str:
+    """409 detail for a release/replace refused by a live setup/replace: what is unresolved and when it may be superseded (#8100)."""
+    if operation.action not in ("setup", "replace") or operation.status != "unknown":
+        return ACTIVE_OPERATION
+    remaining = max(DEV_BOX_LAUNCH_RETRY_BOUND + 1 - operation.retries, 1)
+    return (
+        f"{ACTIVE_OPERATION} ({operation.action} {operation.status}: {operation.error_class or operation.progress}, "
+        f"reconcile {operation.retries} of {DEV_BOX_LAUNCH_RETRY_BOUND}); if it stays unresolved the controller fails it and "
+        f"release or replace may supersede it in about {remaining * DEV_BOX_RECONCILE_INTERVAL_SECONDS} s"
+    )
 
 
 def receipt(operation: DevBoxOperation) -> OperationResponse:
@@ -826,8 +847,10 @@ async def change_state(
         raise HTTPException(409, "Desktop was released")
     active = await db.scalar(select(DevBoxOperation).where(DevBoxOperation.box_id == box.id, DevBoxOperation.status.in_(["pending", "unknown"])))
     if active is not None:
-        if action not in ("release", "replace") or not launch_abandoned(active, datetime.now(UTC)):
-            raise HTTPException(409, "A desktop operation is already active")
+        if action not in ("release", "replace"):
+            raise HTTPException(409, ACTIVE_OPERATION)
+        if not launch_abandoned(active, datetime.now(UTC)):
+            raise HTTPException(409, active_operation_detail(active, datetime.now(UTC)))
         # The controller fences on status, so marking the abandoned launch failed also stops any late commit.
         active.status = "failed"
         active.error_class = active.error_class or "launch_abandoned"

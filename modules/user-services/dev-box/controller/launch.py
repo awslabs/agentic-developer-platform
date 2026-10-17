@@ -19,7 +19,7 @@ from src.shared.models.dev_box import (
 
 from controller.fencing import current as current_operation
 from controller.fencing import finish, maintained_lease
-from controller.storage import prepare_replacement, workspace
+from controller.storage import PAST_DETACH_PROGRESS, prepare_replacement, workspace
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +30,18 @@ logger = logging.getLogger(__name__)
 # on the gateway image, so neither side imports the other's constant.
 DEV_BOX_LAUNCH_RETRY_BOUND = int(os.environ.get("DEV_BOX_LAUNCH_RETRY_BOUND", "12"))
 DEV_BOX_LAUNCH_TOKEN_WINDOW = timedelta(hours=23)
+
+# #8100: provider observations that may still change on a later tick. They park the operation as `unknown`
+# while the retry window is open; once the SAME observation is reported again past the bound the operation
+# fails with that error class (event `recovery_exhausted`, StateReason-style detail in the log), so the owner
+# can release or replace instead of waiting on a disk or machine the controller will never see move. A clean
+# tick clears `error_class`, so one late transient does not fail a slow but healthy launch. `provider_unknown`
+# (the launch inventory itself could not be read) is deliberately NOT bounded: #8037 keeps a launch whose
+# existence is unconfirmed `unknown` rather than letting a release settle it blind.
+UNRESOLVED_OBSERVATIONS = frozenset({
+    "workspace_provider_unknown", "workspace_not_observed", "attachment_not_observed",
+    "detach_not_observed", "workspace_attached_elsewhere", "replacement_old_instance_unverified",
+})
 
 # Synchronous RunInstances error codes that mean EC2 rejected the request and launched nothing.
 # Everything else (throttling, RequestLimitExceeded, timeouts, lost responses) may have reached EC2.
@@ -128,10 +140,48 @@ def launch_termination(observed):
     return None
 
 
-def launch_window_open(operation, retries, now):
-    """True while re-sending RunInstances with operation.provider_token is both allowed and still idempotent."""
+def retry_window_open(operation, retries, now):
+    """True while the operation may still be retried: within the claim bound and EC2's ClientToken idempotency window.
+
+    For a launch this is exactly when re-sending RunInstances with operation.provider_token is still idempotent; the
+    same window bounds how long an unresolved provider observation (#8100) is re-read before the operation fails.
+    """
     created = operation.created_at.replace(tzinfo=UTC) if operation.created_at.tzinfo is None else operation.created_at
     return retries <= DEV_BOX_LAUNCH_RETRY_BOUND and now - created < DEV_BOX_LAUNCH_TOKEN_WINDOW
+
+
+def settle_unresolved(db, operation, error, claimed, now):
+    """Park an unresolved tick as `unknown`, or fail it once the same observation has outlived the retry window (#8100).
+
+    Returns the StateReason-style detail for the log line, if the error carried one.
+    """
+    code = str(error)
+    detail = getattr(error, "detail", None)
+    exhausted = code in UNRESOLVED_OBSERVATIONS and operation.error_class == code and not retry_window_open(operation, claimed, now)
+    operation.status = "failed" if exhausted else "unknown"
+    operation.error_class = code
+    if exhausted:
+        record_event(db, operation, "recovery_exhausted")
+        return f"{detail or 'the provider observation did not change'}; unresolved after {claimed} reconciles, the owner may release or replace"
+    return detail
+
+
+async def replacement_target(db, ec2, box, operation):
+    """The instance this replace launched, if any: the recorded generation row, else inventory by the launch token (#8100).
+
+    The row's provider id is written in the same tick that first observes the machine running, after the attach
+    step; a controller that dies in between knows the disk is on its own instance only through the ClientToken.
+    """
+    recorded = await db.scalar(select(DevBoxInstance.provider_instance_id).where(
+        DevBoxInstance.box_id == box.id, DevBoxInstance.machine_generation == operation.machine_generation,
+    ))
+    if recorded or operation.progress not in PAST_DETACH_PROGRESS:
+        return recorded
+    try:
+        observed = await asyncio.to_thread(inventory, ec2, operation, ownership_tags(box, operation))
+    except (ValueError, OSError, BotoCoreError, ClientError):
+        return None
+    return observed["InstanceId"] if observed else None
 
 
 def record_event(db, operation, event_type):
@@ -192,15 +242,19 @@ async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_
             return True
         if operation.action == "replace":
             await db.commit()
-            replacement_error = await prepare_replacement(session_factory, ec2, operation_id, worker_id, claimed, launch_template)
+            target_id = await replacement_target(db, ec2, box, operation)
+            replacement_error = await prepare_replacement(
+                session_factory, ec2, operation_id, worker_id, claimed, launch_template, target_instance_id=target_id,
+            )
             db.expire_all()
             operation, box, eligibility = await current_operation(db, operation_id, worker_id, claimed)
             if operation is None:
                 await db.rollback()
                 return False
             if replacement_error or eligibility:
-                finish(operation, replacement_error or eligibility)
-                log_outcome(operation)
+                detail = settle_unresolved(db, operation, replacement_error or eligibility, claimed, now)
+                finish(operation)
+                log_outcome(operation, provider_message=detail)
                 await db.commit()
                 return True
         instance = await db.scalar(
@@ -212,7 +266,7 @@ async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_
         # reach the provider yields the same instance instead of a second one; that token reuse is what keeps
         # the "never relaunch after an uncertain send" guarantee. Once the retry bound or the token window
         # has passed the launch is no longer re-sent and, if inventory is still empty, the operation fails.
-        retry_launch = operation.progress == "launch_intent" and launch_window_open(operation, claimed, now)
+        retry_launch = operation.progress == "launch_intent" and retry_window_open(operation, claimed, now)
         launch_exhausted = operation.progress == "launch_intent" and not retry_launch
         if instance is None:
             instance = DevBoxInstance(
@@ -269,6 +323,7 @@ async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_
         error = "provider_unknown"
 
     terminated = launch_termination(observed) if observed and not error else None
+    detail = None
     if observed and observed["State"]["Name"] == "running" and not error:
         error = await workspace(session_factory, ec2, operation_id, worker_id, claimed, observed, launch_template)
 
@@ -305,6 +360,7 @@ async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_
             current.provider_request_ref = observed["InstanceId"]
             if not error:
                 current.progress = "instance_observed"
+                current.error_class = None
             current_box.observed_state = current_instance.observed_state
             if current_instance.observed_state == "running":
                 if not error:
@@ -332,14 +388,13 @@ async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_
             current_box.observed_state = "unknown"
             record_event(db, current, "launch_unconfirmed")
         elif error or not observed:
-            current.status = "unknown"
-            current.error_class = error or "launch_not_observed"
+            detail = settle_unresolved(db, current, error or "launch_not_observed", claimed, now)
         current.lease_owner = None
         current.lease_expires_at = None
         log_outcome(
             current, launched=launched,
             provider_code=refused or (terminated and not eligibility and terminated[0]) or None,
-            provider_message=terminated[1] if terminated and not eligibility else None,
+            provider_message=terminated[1] if terminated and not eligibility else detail,
         )
         await db.commit()
     return True
