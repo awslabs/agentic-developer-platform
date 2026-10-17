@@ -70,14 +70,16 @@ CMD=(aws codebuild start-build
     "name=ADP_SOURCE_SHA,value=${SOURCE_SHA},type=PLAINTEXT"
 )
 
-if [ -n "${CODEBUILD_BUILDSPEC_OVERRIDE:-}" ]; then
-  CMD+=(--buildspec-override "$CODEBUILD_BUILDSPEC_OVERRIDE")
-fi
-
-# Append caller-provided env var overrides
+# Append caller-provided env var overrides. They must directly follow the
+# --environment-variables-override list above: any other option in between ends
+# the list and the CLI rejects the rest as "Unknown options".
 for override in "$@"; do
   CMD+=("$override")
 done
+
+if [ -n "${CODEBUILD_BUILDSPEC_OVERRIDE:-}" ]; then
+  CMD+=(--buildspec-override "$CODEBUILD_BUILDSPEC_OVERRIDE")
+fi
 
 CMD+=(--query 'build.id' --output text)
 

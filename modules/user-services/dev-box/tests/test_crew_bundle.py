@@ -268,3 +268,61 @@ def test_codebuild_mode_needs_credentials_before_anything_else(tmp_path):
     result = subprocess.run(["bash", str(BUILD_SCRIPT), "--codebuild", "--output-dir", str(tmp_path / "out"),
                              "--revision", "crew-r1", "--source-revision", SOURCE], capture_output=True, text=True, check=False, env=env)
     assert result.returncode == 2 and "AWS credentials" in result.stderr
+
+
+CODEBUILD_AWS_SHIM = r'''#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+with open(os.environ["AWS_SHIM_LOG"], "a") as log:
+    log.write(json.dumps(args) + "\n")
+def option(name):
+    return args[args.index(name) + 1]
+revision, digest, source = os.environ["SHIM_REVISION"], os.environ["SHIM_DIGEST"], os.environ["SHIM_SOURCE"]
+if args[0] == "sts":
+    print("000000000000"); sys.exit(0)
+if args[:2] == ["ssm", "get-parameter"]:
+    values = {"/adp/dev/dev-box/image-builder-project": "adp-dev-dev-box-image",
+              "/adp/dev/dev-box/crew-bundle-revision": revision, "/adp/dev/dev-box/crew-bundle-sha256": digest}
+    print(values[option("--name")]); sys.exit(0)
+if args[:2] == ["codebuild", "start-build"]:
+    for value in args[args.index("--environment-variables-override") + 1:]:
+        if value.startswith("--"):
+            break
+        assert value.count("name=") == 1 and ", " not in value, "override list element is not a single name=,value=,type= entry: " + value
+    print("adp-dev-dev-box-image:build-1"); sys.exit(0)
+if args[:2] == ["codebuild", "batch-get-builds"]:
+    print(json.dumps({"s": "SUCCEEDED", "p": "COMPLETED"})); sys.exit(0)
+if args[:2] == ["s3", "cp"] and any(a.startswith("s3://") and a.endswith("/profile.json") for a in args):
+    manifest = {"schema_version": 1, "revision": revision, "source_revision": source, "crew_version": "0.8.0", "bundle_sha256": digest}
+    open(args[-1], "w").write(json.dumps(manifest, sort_keys=True) + "\n"); sys.exit(0)
+sys.exit(0)
+'''
+
+
+def test_codebuild_mode_passes_each_override_as_its_own_argument(tmp_path):
+    """The first live run (#8057) failed here: the CLI saw one comma-joined string."""
+    shim = tmp_path / "bin"
+    shim.mkdir()
+    (shim / "aws").write_text(CODEBUILD_AWS_SHIM)
+    (shim / "aws").chmod(0o755)
+    (shim / "zip").write_text('#!/bin/sh\nfor a in "$@"; do case "$a" in *.zip) : > "$a";; esac; done\n')
+    (shim / "zip").chmod(0o755)
+    log = tmp_path / "calls.jsonl"
+    env = {**os.environ, "PATH": f"{shim}:{os.environ['PATH']}", "AWS_SHIM_LOG": str(log), "SHIM_REVISION": "crew-r1",
+           "SHIM_DIGEST": "c" * 64, "SHIM_SOURCE": SOURCE, "POLL_INTERVAL": "0"}
+    result = subprocess.run(["bash", str(BUILD_SCRIPT), "--codebuild", "--env", "dev", "--output-dir", str(tmp_path / "out"),
+                             "--revision", "crew-r1", "--source-revision", SOURCE, "--source-date-epoch", "1792258146"],
+                            capture_output=True, text=True, check=False, env=env)
+    assert result.returncode == 0, result.stderr + result.stdout
+    calls = [json.loads(line) for line in log.read_text().splitlines()]
+    start = next(call for call in calls if call[:2] == ["codebuild", "start-build"])
+    index = start.index("--environment-variables-override")
+    assert start[index + 1:index + 4] == [f"name=ADP_SOURCE_SHA,value={SOURCE},type=PLAINTEXT",
+                                          "name=BUNDLE_REVISION,value=crew-r1,type=PLAINTEXT",
+                                          "name=SOURCE_DATE_EPOCH,value=1792258146,type=PLAINTEXT"]
+    assert start[index + 4:index + 6] == ["--buildspec-override", "modules/user-services/dev-box/image/bundle-buildspec.yml"]
+    assert "--project-name" in start and start[start.index("--project-name") + 1] == "adp-dev-dev-box-image"
+    env_file = dict(line.split("=", 1) for line in (tmp_path / "out/bundle.env").read_text().splitlines())
+    assert env_file["CREW_BUNDLE"] == f"s3://adp-terraform-state-000000000000/dev-box/image-inputs/{'c' * 64}/crew.tar.gz"
+    assert env_file["CREW_PROFILE_REVISION"] == "crew-r1" and env_file["CREW_BUNDLE_SHA256"] == "c" * 64
+    assert any(call[:2] == ["s3api", "head-object"] for call in calls)
