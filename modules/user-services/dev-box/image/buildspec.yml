@@ -60,7 +60,7 @@ phases:
           mkdir -p /tmp/crew-inputs
           aws s3 cp --region "$REGION" "$CREW_BUNDLE_S3_URI" /tmp/crew-inputs/crew.tar.gz
           aws s3 cp --region "$REGION" "$CREW_MANIFEST_S3_URI" /tmp/crew-inputs/profile.json
-          python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); assert m.get("revision")==sys.argv[2], "profile manifest revision differs from PROFILE_REVISION"' /tmp/crew-inputs/profile.json "$PROFILE_REVISION"
+          python3 -c 'import hashlib,json,sys; m=json.load(open(sys.argv[1])); assert m.get("revision")==sys.argv[2], "profile manifest revision differs from PROFILE_REVISION"; assert m.get("bundle_sha256")==hashlib.sha256(open(sys.argv[3],"rb").read()).hexdigest(), "bundle_sha256 does not match the downloaded bundle"' /tmp/crew-inputs/profile.json "$PROFILE_REVISION" /tmp/crew-inputs/crew.tar.gz
         fi
         printf '%s\n' "IMAGE_REVISION=$IMAGE_REVISION" "SOURCE_AMI=$SOURCE_AMI" > /tmp/build.env
         cd "$CODEBUILD_SRC_DIR/modules/user-services/dev-box/image"

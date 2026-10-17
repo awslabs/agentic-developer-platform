@@ -212,6 +212,34 @@ plus a default-off flag, so an operator running these checks on a default deploy
 expect `False`, a registered phase and **no** Terraform state. Terraform, the domain
 workload rollout and pinned images arrive with later units.
 
+## Dev Box Module (optional)
+
+Module: `modules/user-services/dev-box/`
+Deploy: `platform/scripts/deploy-all.sh --dev-box on` (Step 12) or `modules/user-services/dev-box/scripts/deploy-dev-box.sh --env <env>`; Crew image release: `modules/user-services/dev-box/scripts/release-crew-image.sh --env <env> --crew-model-id <id> --apply`
+State keys: `<env>/modules/dev-box-platform/terraform.tfstate`, `<env>/modules/dev-box/terraform.tfstate`
+
+An environment without `environments/<env>/modules/dev-box.tfvars` has none of this. The Crew image
+pipeline (#8054) adds the bundle build and the release pin to the module's AMI build.
+
+| Resource | AWS Service | Validation Command | Expected |
+|----------|------------|-------------------|----------|
+| Image CodeBuild project | CodeBuild | `aws ssm get-parameter --name /adp/<env>/dev-box/image-builder-project --query Parameter.Value --output text` | `adp-<env>-dev-box-image` |
+| Crew bundle inputs | S3 | `aws s3 ls s3://adp-terraform-state-<account>/dev-box/image-inputs/$(aws ssm get-parameter --name /adp/<env>/dev-box/crew-bundle-sha256 --query Parameter.Value --output text)/` | `crew.tar.gz` and `profile.json` |
+| Crew bundle revision | SSM | `aws ssm get-parameter --name /adp/<env>/dev-box/crew-bundle-revision --query Parameter.Value --output text` | `crew-<yyyymmdd>-<sha12>` (the profile revision of the last bundle build) |
+| Published AMI | SSM | `aws ssm get-parameters --names /adp/<env>/dev-box/image-id /adp/<env>/dev-box/image-revision /adp/<env>/dev-box/profile-revision /adp/<env>/dev-box/image-source-revision --query 'Parameters[].[Name,Value]' --output table` | `image-id` an `ami-…`; `image-revision` ends with `-crew-<profile-revision>`; `image-source-revision` = the released commit |
+| Crew model pin | SSM | `aws ssm get-parameter --name /adp/<env>/dev-box/crew-model-id --query Parameter.Value --output text` | the approved model id (never `" "` once a Crew image is released); equals `crew_model_id` in `dev-box.tfvars` |
+| AMI tags match the pin | EC2 | `aws ec2 describe-images --image-ids $(aws ssm get-parameter --name /adp/<env>/dev-box/image-id --query Parameter.Value --output text) --query 'Images[0].Tags[?starts_with(Key, \`adp:\`)]' --output table` | `adp:profile-revision` = SSM `profile-revision`, `adp:image-revision` = SSM `image-revision`, `adp:source-revision` = SSM `image-source-revision`, `adp:component` = `dev-box` |
+| Release pin journal | Local | `tail -1 .adp-dev-box/<env>/release/crew-image-journal.jsonl` | JSON line with `action: crew-image-release-pin` and the four SSM values |
+| Foundation on the Crew image | EC2 | `aws ec2 describe-launch-template-versions --launch-template-id $(aws ssm get-parameter --name /adp/<env>/dev-box/launch-template-id --query Parameter.Value --output text) --versions '$Latest' --query 'LaunchTemplateVersions[0].LaunchTemplateData.ImageId'` | = SSM `image-id` (after `deploy-dev-box.sh --skip-image`) |
+| Controller | EKS | `kubectl -n adp-gateway get deploy dev-box-controller` | Ready 1/1 |
+| Crew ready on a box | Gateway API | `python3 modules/user-services/dev-box/scripts/verify-dev-box.py --env <env> --require-crew` | exit 0 (`crew_ready: true`) |
+
+The SSM keys `/adp/<env>/dev-box/{image-id,image-revision,profile-revision,crew-model-id}` are the
+release pin `release-crew-image.sh` writes and `deploy-dev-box.sh` reads; the ADP-managed workflow
+(`.github/workflows/dev-box-crew-image.yml`) writes the same keys and reports them as
+`ADP_DEV_BOX_IMAGE_ID`, `ADP_DEV_BOX_IMAGE_REVISION`, `ADP_DEV_BOX_CREW_PROFILE_REVISION`,
+`ADP_DEV_BOX_CREW_MODEL_ID` for `dev-box-deploy.yml`.
+
 ## Deployment State File
 
 Location: `s3://<state-bucket>/deploy/<environment>/state.json`

@@ -45,8 +45,12 @@ run "endpoints_key_and_builder" {
     error_message = "The build instance reaches the SSM endpoints and nothing else."
   }
   assert {
-    condition     = length([for statement in jsondecode(aws_iam_role_policy.image_builder[0].policy).Statement : statement if statement.Sid == "PublishImageIdentity" && length(statement.Resource) == 5]) == 1
-    error_message = "CodeBuild may publish only the five image identity parameters."
+    condition     = length([for statement in jsondecode(aws_iam_role_policy.image_builder[0].policy).Statement : statement if statement.Sid == "PublishImageIdentity" && length(statement.Resource) == 7]) == 1
+    error_message = "CodeBuild may publish only the five image identity parameters and the two Crew bundle parameters."
+  }
+  assert {
+    condition     = length([for statement in jsondecode(aws_iam_role_policy.image_builder[0].policy).Statement : statement if statement.Sid == "PublishCrewBundleInputs" && statement.Action[0] == "s3:PutObject" && statement.Resource == "arn:aws:s3:::adp-terraform-state-000000000000/dev-box/image-inputs/*"]) == 1
+    error_message = "The bundle build may write only under the digest-addressed image-inputs prefix."
   }
   assert {
     condition     = aws_ssm_parameter.ssm_endpoint_security_group_id.value == aws_security_group.endpoints[0].id && aws_ssm_parameter.kms_key_arn.name == "/adp/example/dev-box/kms-key-arn"

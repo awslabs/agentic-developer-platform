@@ -459,7 +459,10 @@ and one call into `scripts/deploy-dev-box.sh`.
 | Path | Purpose |
 |---|---|
 | `scripts/deploy-dev-box.sh` | The stage entrypoint (`deploy-all.sh --dev-box on` Step 12, `--dev-box-only`, or standalone). Seven steps: platform prerequisites → image → foundation → release manifest + `runtime.py` read-back → gateway ConfigMap + controller → seed → live verification. Refuses with the missing input named (exit 2). |
-| `scripts/build-dev-box-image.sh` | Runs `image/buildspec.yml` in CodeBuild `adp-<env>-dev-box-image` (Packer, Session Manager transport, private build instance); publishes `/adp/<env>/dev-box/image-id` and its revisions. Add `--crew-bundle --crew-manifest --profile-revision` for the Crew image. |
+| `scripts/build-dev-box-image.sh` | Runs `image/buildspec.yml` in CodeBuild `adp-<env>-dev-box-image` (Packer, Session Manager transport, private build instance); publishes `/adp/<env>/dev-box/image-id` and its revisions. Add `--crew-bundle --crew-manifest --profile-revision` (local files or the `s3://…/dev-box/image-inputs/<sha>/` URIs the bundle build publishes) for the Crew image. |
+| `scripts/build-crew-bundle.sh` + `scripts/crew_bundle.py` | Produce `crew.tar.gz` + `profile.json` from the pins in `image/crew-bundle.pins` (CodeBuild by default through `image/bundle-buildspec.yml`; `--local` on Linux x86_64). See "Crew image pipeline". |
+| `scripts/release-crew-image.sh` + `scripts/crew_release_pin.py` | Bundle → Crew AMI → tag read-back → release pin (SSM `image-id`, `image-revision`, `profile-revision`, `crew-model-id`; tfvars `crew_model_id`) → stage. Plan by default, `--pin` writes, `--apply` also runs the stage. |
+| `.github/workflows/dev-box-crew-image.yml` | ADP-managed run of the same two scripts (`--pin`) under the `dev-box-deploy.yml` connection identity; uploads the pin plan. |
 | `scripts/self_managed_release.py` | Builds the same release manifest as the ADP-managed workflow from the foundation's `release_context` output. |
 | `scripts/verify-dev-box.py` | Live acceptance: creates the operator's box through the API, waits for `running`, checks SSM `Online`, reports Crew readiness, releases. Exit codes in the header. |
 | `infra/platform/` | Workspace KMS key, SSM interface endpoints + group, image CodeBuild project (platform VPC has none of these). |
@@ -476,9 +479,8 @@ Operator sequence on an environment whose gateway is deployed:
 # 3. acceptance as the owner (also what the stage runs when `adp token` works)
 python3 modules/user-services/dev-box/scripts/verify-dev-box.py --env <env>
 # later: a Crew image with a pinned profile arms the guest's model route and the dashboard
-modules/user-services/dev-box/scripts/build-dev-box-image.sh --env <env> \
-  --crew-bundle crew.tar.gz --crew-manifest profile.json --profile-revision <rev>
-# then set crew_model_id in dev-box.tfvars and re-run the stage
+modules/user-services/dev-box/scripts/release-crew-image.sh --env <env> --crew-model-id <approved id> --apply
+# (bundle → Crew AMI → read-back → SSM + tfvars pin → stage; see "Crew image pipeline")
 ```
 
 The seed never writes SQL from the operator box: `python -m src.cloud_desktop.seed`
@@ -507,3 +509,71 @@ and the SSM value, patches the ConfigMap, restarts the gateway), then
 `aws ssm get-parameter --name /adp/<env>/dev-box/ssh-grant-role-arn` and
 `kubectl -n adp-gateway get configmap bedrockgateway-config -o jsonpath='{.data.BG_DEV_BOX_SSH_GRANT_ROLE_ARN}'`
 (both the grant role ARN).
+
+## Crew image pipeline
+
+Nothing in the repository is downloaded without a pin, and nothing in the image
+is produced by hand. `image/crew-bundle.pins` holds every input of the bundle;
+the parity test keeps the kirocrew wheel, `awscli` and embedding-model pins
+identical to `modules/agent-factory/agent/Dockerfile.sandbox`, and adds two the
+guest needs but the container does not:
+
+| Bundle member | Pinned input |
+|---|---|
+| `venv/` (kirocrew 0.8.0 + awscli 1.46.1), `default-agent.json` | wheel URL + sha256 from the Dockerfile; relocated to `/opt/adp/crew/current/venv` |
+| `python/` | CPython 3.12 `install_only_stripped` x86_64 tarball + sha256 from astral-sh/python-build-standalone `SHA256SUMS` — kirocrew requires >= 3.12, the AL2023 guest has 3.9 and the private build instance has no package egress |
+| `clients/node_modules` | `npm ci` from `modules/agent-factory/agent/kirocrew-clients/package-lock.json` |
+| `host/node` | `bin/node` of the Node 22 LTS linux-x64 tarball + sha256 from `nodejs.org/dist/v<ver>/SHASUMS256.txt` (also the npm used to build) |
+| `host/crew-host-{model,dashboard,bootstrap}.js` | `npm run build:host-model` / `build:host-dashboard` / `build:host-bootstrap` in `modules/agent-factory/agent` at the bound commit |
+| `models/qwen3-embedding-0.6b-q8_0.gguf` | model URL + sha256 from the Dockerfile |
+
+`scripts/crew_bundle.py pack` writes the archive deterministically (sorted
+members, root ownership, commit-time mtimes, gzip without a timestamp, no
+`__pycache__` or pip `direct_url.json`) and `profile.json` with exactly
+`{schema_version: 1, revision, source_revision, crew_version: "0.8.0",
+bundle_sha256}`, then validates both with `image/install_crew.py`'s own checks.
+The default revision is `crew-<yyyymmdd>-<sha12>`; `source_revision` is the full
+HEAD commit. Transitive Python dependencies of `awscli` are resolved by pip at
+build time; two builds of the same commit on the same day are byte-identical only
+when that resolution is unchanged.
+
+Where it runs: `scripts/build-crew-bundle.sh --codebuild` (default) starts the
+module's image CodeBuild project with `image/bundle-buildspec.yml`
+(`codebuild-run.sh` → `CODEBUILD_BUILDSPEC_OVERRIDE`), which runs the same script
+with `--local`, uploads `crew.tar.gz` + `profile.json` to
+`s3://adp-terraform-state-<acct>/dev-box/image-inputs/<bundle-sha256>/` and
+publishes `/adp/<env>/dev-box/crew-bundle-sha256` and `crew-bundle-revision`. The
+operator box only receives `profile.json` and `bundle.env` (URIs, revision,
+digest) under `.adp-dev-box/<env>/crew-bundle/`. `--local` assembles on a Linux
+x86_64 box with `curl`, `tar`, `xz`, `python3`; `--offline-stage` is the test-only
+path that packs a prepared tree without network access.
+
+One command releases a Crew image on the self-managed platform account:
+
+```bash
+modules/user-services/dev-box/scripts/release-crew-image.sh --env dev --crew-model-id <approved id> --apply
+#   [1/4] build-crew-bundle.sh --codebuild        → s3://…/dev-box/image-inputs/<sha>/{crew.tar.gz,profile.json}
+#   [2/4] build-dev-box-image.sh --crew-bundle s3://… --crew-manifest s3://… --profile-revision crew-<date>-<sha12>
+#         (image/buildspec.yml re-verifies bundle_sha256, builds base + Crew AMIs, publishes
+#          /adp/dev/dev-box/{image-id,image-revision,image-source-revision,base-image-id,profile-revision})
+#   [3/4] read-back: the published AMI must carry adp:profile-revision / adp:image-revision /
+#         adp:source-revision equal to the pin; any difference refuses the release
+#   [4/4] crew_release_pin.py: SSM image-id, image-revision, profile-revision, crew-model-id (+ the
+#         environments/dev/modules/dev-box.tfvars crew_model_id line, diff printed) and a JSON journal
+#         line in .adp-dev-box/dev/release/crew-image-journal.jsonl; then
+#         deploy-dev-box.sh --env dev --skip-image --skip-verify
+```
+
+Without `--apply` the command builds and prints the pin plan but writes nothing;
+`--pin` writes the pin without running the stage; `--skip-image` re-pins the AMI
+already in SSM (for example to change the model id); `--dry-run` touches no
+CodeBuild run and plans from whatever SSM holds. The ADP-managed path
+(`.github/workflows/dev-box-crew-image.yml`, inputs `environment`,
+`crew_model_id`, optional `profile_revision`) runs the same script with `--pin`
+under the `dev-box-deploy.yml` connection and uploads the plan, whose
+`github_variables` block names the `ADP_DEV_BOX_IMAGE_ID`,
+`ADP_DEV_BOX_IMAGE_REVISION`, `ADP_DEV_BOX_CREW_PROFILE_REVISION` and
+`ADP_DEV_BOX_CREW_MODEL_ID` values `dev-box-deploy.yml` then applies. Acceptance is
+live, not the merged PR: a box launched through `POST /cloud-desktops/ensure`
+(profile `crew`) must reach `crew_ready=true` and open the dashboard
+(`scripts/verify-dev-box.py --env <env> --require-crew`).

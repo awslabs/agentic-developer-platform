@@ -969,7 +969,13 @@ platform account, and it refuses with a named input when any is missing. What it
 2. **Image**: reuses `/adp/<env>/dev-box/image-id` or runs
    `scripts/build-dev-box-image.sh` (Packer in CodeBuild, Session Manager transport,
    private build instance) to publish it. Base image only by default; a Crew image
-   needs the approved bundle + profile (`--crew-bundle --crew-manifest --profile-revision`).
+   needs the approved bundle + profile (`--crew-bundle --crew-manifest --profile-revision`),
+   which `scripts/release-crew-image.sh --env <env> --crew-model-id <id> --apply` produces
+   from the pins in `image/crew-bundle.pins` (`scripts/build-crew-bundle.sh`, CodeBuild
+   `image/bundle-buildspec.yml`), builds, reads back against the AMI tags, pins in SSM
+   `image-id` / `image-revision` / `profile-revision` / `crew-model-id` + `dev-box.tfvars`
+   `crew_model_id`, and rolls out with `deploy-dev-box.sh --skip-image --skip-verify`
+   (README "Crew image pipeline"; validation lines in `deployment-manifest.md`).
 3. **Foundation** (`infra`, key `<env>/modules/dev-box/terraform.tfstate`): guest and
    fenced controller roles, launch template, the controller runtime IRSA role, and
    SSM `/adp/<env>/dev-box/*` (deployment id, deployment-wide bounds, role ARNs).
@@ -1005,7 +1011,9 @@ and the chat "Open my EC2 Crew" action.
 SSM endpoints (module contract). Model-route calls from the box to API Gateway need
 a pinned Crew image (`crew_profile_revision` + `crew_model_id`), which also arms the
 guest's `execute-api` grant and the dashboard ingress; until then `verify-dev-box.py`
-reports `crew_ready: false` (exit 0; `--require-crew` turns it into exit 3).
+reports `crew_ready: false` (exit 0; `--require-crew` turns it into exit 3). The
+first Crew image release on dev (`release-crew-image.sh --apply`, #8054) is an operator
+step; its CodeBuild bundle build has not run yet at the time of writing.
 
 ## Operator-set configuration a new environment must not miss
 

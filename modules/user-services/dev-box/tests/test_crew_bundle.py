@@ -1,0 +1,270 @@
+"""Crew bundle producer (#8054): layout, manifest, determinism and pins, all offline.
+
+No network access and no real downloads: the staging tree is synthetic and the
+shell script runs in its TEST ONLY --offline-stage mode. The bundle it produces
+is accepted by image/install_crew.py's own validators and installer (AC-01).
+"""
+
+import importlib.util
+import json
+import os
+import platform
+import shutil
+import subprocess
+import tarfile
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+MODULE_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = MODULE_ROOT.parents[2]
+SCRIPTS = MODULE_ROOT / "scripts"
+BUILD_SCRIPT = SCRIPTS / "build-crew-bundle.sh"
+DOCKERFILE = REPO_ROOT / "modules/agent-factory/agent/Dockerfile.sandbox"
+
+SPEC = importlib.util.spec_from_file_location("dev_box_crew_bundle", SCRIPTS / "crew_bundle.py")
+BUNDLE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(BUNDLE)
+INSTALLER = BUNDLE.load_installer()
+
+SOURCE = "a" * 40
+INSTALL_PREFIX = "/opt/adp/crew/current"
+
+
+def make_stage(root: Path) -> Path:
+    """A staging tree shaped like build-crew-bundle.sh --local leaves it, with placeholder bytes."""
+    stage = root / "stage"
+    for member in BUNDLE.required_members():
+        target = stage / member
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if member.startswith("clients/node_modules/.bin/"):
+            continue  # created as relative symlinks below, like npm does
+        target.write_bytes(b"#!/bin/sh\necho approved\n" if "/bin/" in member else b"approved-crew-artifact")
+        if "/bin/" in member:
+            target.chmod(0o755)
+    cli = stage / "clients/node_modules/@anthropic-ai/claude-code/cli.js"
+    cli.parent.mkdir(parents=True)
+    cli.write_bytes(b"#!/usr/bin/env node\n")
+    cli.chmod(0o755)
+    acp = stage / "clients/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js"
+    acp.parent.mkdir(parents=True)
+    acp.write_bytes(b"#!/usr/bin/env node\n")
+    acp.chmod(0o755)
+    (stage / "clients/node_modules/.bin").mkdir(parents=True, exist_ok=True)
+    (stage / "clients/node_modules/.bin/claude").symlink_to("../@anthropic-ai/claude-code/cli.js")
+    (stage / "clients/node_modules/.bin/claude-agent-acp").symlink_to("../@agentclientprotocol/claude-agent-acp/dist/index.js")
+    # Relocatable interpreter and a venv created against it (absolute links, as venv makes them).
+    interpreter = stage / "python/bin/python3.12"
+    interpreter.parent.mkdir(parents=True)
+    interpreter.write_bytes(b"ELF-placeholder")
+    interpreter.chmod(0o755)
+    (stage / "python/bin/python3").symlink_to("python3.12")
+    venv_bin = stage / "venv/bin"
+    (venv_bin / "python").symlink_to(interpreter)
+    (venv_bin / "python3").symlink_to("python")
+    (venv_bin / "python3.12").symlink_to("python")
+    (venv_bin / "kirocrew").write_text(f"#!{venv_bin}/python3\nimport kiro_crew.cli\n")
+    (venv_bin / "kirocrew").chmod(0o755)
+    (venv_bin / "aws").write_text(f"#!{venv_bin}/python\nimport awscli\n")
+    (venv_bin / "aws").chmod(0o755)
+    (stage / "venv/pyvenv.cfg").write_text(f"home = {stage}/python/bin\ninclude-system-site-packages = false\n"
+                                            f"version = 3.12.15\nexecutable = {stage}/python/bin/python3.12\n"
+                                            f"command = {stage}/python/bin/python3.12 -m venv {stage}/venv\n")
+    dist_info = stage / "venv/lib/python3.12/site-packages/kirocrew-0.8.0.dist-info"
+    dist_info.mkdir(parents=True)
+    (dist_info / "direct_url.json").write_text(json.dumps({"url": f"file://{root}/downloads/kirocrew.whl"}))
+    (dist_info / "RECORD").write_text("kirocrew-0.8.0.dist-info/direct_url.json,sha256=abc,42\n"
+                                      "kirocrew-0.8.0.dist-info/METADATA,sha256=def,100\n")
+    cache = stage / "venv/lib/python3.12/site-packages/kiro_crew/__pycache__"
+    cache.mkdir(parents=True)
+    (cache / "cli.cpython-312.pyc").write_bytes(b"pyc")
+    return stage
+
+
+def runner(calls):
+    def run(command, **kwargs):
+        calls.append(command)
+        return SimpleNamespace(returncode=1 if command[:2] == ["id", "-u"] else 0)
+    return run
+
+
+@pytest.fixture
+def stage(tmp_path):
+    return make_stage(tmp_path)
+
+
+def test_required_members_are_read_from_the_installer():
+    constant = next(c for c in INSTALLER._unpack.__code__.co_consts if isinstance(c, tuple) and "host/node" in c)
+    assert BUNDLE.required_members() == constant, "crew_bundle.py must track install_crew._unpack's required tuple"
+    assert {"venv/bin/kirocrew", "clients/node_modules/.bin/claude", "host/node", "host/crew-host-model.js",
+            "models/qwen3-embedding-0.6b-q8_0.gguf"} <= set(BUNDLE.required_members())
+
+
+def test_pack_writes_an_installable_bundle_and_exact_manifest(stage, tmp_path):
+    BUNDLE.normalize_venv(stage / "venv", stage, INSTALL_PREFIX)
+    summary = BUNDLE.pack(stage, tmp_path / "out", revision="crew-r1", source_revision=SOURCE, crew_version="0.8.0",
+                          source_date_epoch=1700000000)
+    bundle, manifest_path = tmp_path / "out/crew.tar.gz", tmp_path / "out/profile.json"
+    manifest = json.loads(manifest_path.read_text())
+    assert set(manifest) == {"schema_version", "revision", "source_revision", "crew_version", "bundle_sha256"}
+    assert manifest["schema_version"] == 1 and manifest["crew_version"] == "0.8.0"
+    assert manifest["revision"] == "crew-r1" and manifest["source_revision"] == SOURCE
+    assert manifest["bundle_sha256"] == BUNDLE._digest(bundle) == summary["bundle_sha256"]
+    assert manifest_path.read_text() == json.dumps(manifest, sort_keys=True) + "\n"
+    with tarfile.open(bundle, "r:gz") as archive:
+        members = {member.name: member for member in archive.getmembers()}
+    assert set(BUNDLE.required_members()) <= set(members)
+    assert members["clients/node_modules/.bin/claude"].issym()
+    assert members["clients/node_modules/.bin/claude"].linkname == "../@anthropic-ai/claude-code/cli.js"
+    assert members["venv/bin/python"].linkname == "../../python/bin/python3.12"
+    assert all(member.uid == 0 and member.gid == 0 and member.mtime == 1700000000 for member in members.values())
+    assert members["venv/bin/kirocrew"].mode == 0o755 and members["host/crew-host-model.js"].mode == 0o644
+    assert "venv/lib/python3.12/site-packages/kirocrew-0.8.0.dist-info/direct_url.json" not in members
+    assert not any("__pycache__" in name for name in members)
+    # The installer itself accepts the artifact (AC-01).
+    calls = []
+    result = INSTALLER.install(manifest, bundle, prefix=tmp_path / "opt", unit_dir=tmp_path / "units", run=runner(calls),
+                               expected_source_revision=SOURCE, expected_profile_revision="crew-r1")
+    assert result["profile_revision"] == "crew-r1" and result["bundle_sha256"] == manifest["bundle_sha256"]
+    installed = tmp_path / "opt/crew-r1"
+    assert (installed / "venv/bin/kirocrew").read_text().startswith(f"#!{INSTALL_PREFIX}/venv/bin/python3\n")
+    assert (installed / "venv/bin/python").readlink() == Path("../../python/bin/python3.12")
+    assert f"home = {INSTALL_PREFIX}/python/bin" in (installed / "venv/pyvenv.cfg").read_text()
+    assert str(stage) not in (installed / "venv/pyvenv.cfg").read_text()
+
+
+def test_pack_is_byte_deterministic(stage, tmp_path):
+    BUNDLE.normalize_venv(stage / "venv", stage, INSTALL_PREFIX)
+    BUNDLE.pack(stage, tmp_path / "one", revision="crew-r1", source_revision=SOURCE, crew_version="0.8.0", source_date_epoch=5)
+    copied = tmp_path / "copy/stage"
+    shutil.copytree(stage, copied, symlinks=True)
+    os.utime(copied / "host/node", (1, 1))  # a different build time must not leak into the archive
+    BUNDLE.pack(copied, tmp_path / "two", revision="crew-r1", source_revision=SOURCE, crew_version="0.8.0", source_date_epoch=5)
+    assert (tmp_path / "one/crew.tar.gz").read_bytes() == (tmp_path / "two/crew.tar.gz").read_bytes()
+    assert (tmp_path / "one/profile.json").read_text() == (tmp_path / "two/profile.json").read_text()
+
+
+@pytest.mark.parametrize("missing", ["host/node", "models/qwen3-embedding-0.6b-q8_0.gguf", "venv/bin/kirocrew", "default-agent.json"])
+def test_pack_rejects_an_incomplete_stage(stage, tmp_path, missing):
+    (stage / missing).unlink()
+    with pytest.raises(ValueError, match=f"incomplete: missing {missing}"):
+        BUNDLE.pack(stage, tmp_path / "out", revision="crew-r1", source_revision=SOURCE, crew_version="0.8.0")
+    assert not (tmp_path / "out/crew.tar.gz").exists()
+
+
+def test_pack_rejects_links_the_installer_would_refuse(stage, tmp_path):
+    with pytest.raises(ValueError, match="venv/bin/python has an absolute target"):
+        BUNDLE.pack(stage, tmp_path / "out", revision="crew-r1", source_revision=SOURCE, crew_version="0.8.0")
+    BUNDLE.normalize_venv(stage / "venv", stage, INSTALL_PREFIX)
+    (stage / "host/escape").symlink_to("../../outside")
+    with pytest.raises(ValueError, match="escapes the bundle"):
+        BUNDLE.pack(stage, tmp_path / "out", revision="crew-r1", source_revision=SOURCE, crew_version="0.8.0")
+    (stage / "host/escape").unlink()
+    (stage / "host/absolute").symlink_to("/usr/bin/node")
+    with pytest.raises(ValueError, match="absolute target"):
+        BUNDLE.pack(stage, tmp_path / "out", revision="crew-r1", source_revision=SOURCE, crew_version="0.8.0")
+
+
+@pytest.mark.parametrize("revision,source,message", [
+    ("bad revision!", SOURCE, "invalid Crew profile revision"),
+    ("crew-r1", "main", "full revision"),
+])
+def test_pack_rejects_unpinned_identity(stage, tmp_path, revision, source, message):
+    with pytest.raises(ValueError, match=message):
+        BUNDLE.pack(stage, tmp_path / "out", revision=revision, source_revision=source, crew_version="0.8.0")
+
+
+def test_validate_rejects_tampering(stage, tmp_path):
+    BUNDLE.normalize_venv(stage / "venv", stage, INSTALL_PREFIX)
+    BUNDLE.pack(stage, tmp_path / "out", revision="crew-r1", source_revision=SOURCE, crew_version="0.8.0")
+    bundle, manifest = tmp_path / "out/crew.tar.gz", tmp_path / "out/profile.json"
+    assert BUNDLE.validate(bundle, manifest, expected_revision="crew-r1")["revision"] == "crew-r1"
+    with pytest.raises(ValueError, match="requested profile revision"):
+        BUNDLE.validate(bundle, manifest, expected_revision="crew-r2")
+    bundle.write_bytes(bundle.read_bytes() + b"x")
+    with pytest.raises(ValueError, match="checksum mismatch"):
+        BUNDLE.validate(bundle, manifest)
+    data = json.loads(manifest.read_text())
+    data["crew_version"] = "0.9.0"
+    manifest.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="unsupported Crew profile"):
+        BUNDLE.validate(bundle, manifest)
+
+
+def test_pins_are_shared_with_the_sandbox_image_and_the_installer():
+    pins = BUNDLE.read_pins()
+    assert BUNDLE.diff_pins(DOCKERFILE, pins) == [], "Dockerfile.sandbox and crew-bundle.pins must pin the same artifacts"
+    assert pins["CREW_VERSION"] == "0.8.0" and f'manifest["crew_version"] != "{pins["CREW_VERSION"]}"' in (MODULE_ROOT / "image/install_crew.py").read_text()
+    for key in ("KIROCREW_WHEEL_SHA256", "EMBEDDING_MODEL_SHA256", "NODE_TARBALL_SHA256", "PYTHON_TARBALL_SHA256"):
+        assert len(pins[key]) == 64 and int(pins[key], 16) >= 0, key
+    assert pins["NODE_TARBALL_URL"] == f"https://nodejs.org/dist/v{pins['NODE_VERSION']}/node-v{pins['NODE_VERSION']}-linux-x64.tar.xz"
+    assert pins["NODE_VERSION"].startswith("22."), "host/node tracks the Node 22 LTS line the sandbox image uses"
+    assert pins["PYTHON_VERSION"].startswith("3.12."), "kirocrew 0.8.0 requires Python >= 3.12"
+    assert "x86_64-unknown-linux-gnu-install_only_stripped" in pins["PYTHON_TARBALL_URL"]
+    assert pins["EMBEDDING_MODEL_FILE"] == "qwen3-embedding-0.6b-q8_0.gguf"
+    assert (REPO_ROOT / pins["CLIENTS_DIR"] / "package-lock.json").is_file()
+    assert (REPO_ROOT / pins["AGENT_DIR"] / "package.json").is_file()
+    assert pins["INSTALL_PREFIX"] == INSTALL_PREFIX
+    scripts = json.loads((REPO_ROOT / pins["AGENT_DIR"] / "package.json").read_text())["scripts"]
+    assert {"build:host-model", "build:host-dashboard", "build:host-bootstrap"} <= set(scripts)
+    script = BUILD_SCRIPT.read_text()
+    for pin in ("KIROCREW_WHEEL_URL", "KIROCREW_WHEEL_SHA256", "AWSCLI_VERSION", "EMBEDDING_MODEL_URL", "NODE_TARBALL_URL",
+                "PYTHON_TARBALL_URL", "CLIENTS_DIR", "AGENT_DIR"):
+        assert f"${pin}" in script or f"${{{pin}}}" in script, f"build-crew-bundle.sh must consume {pin}"
+    assert "curl --proto '=https' --tlsv1.2 --fail" in script and "sha256sum -c" in script
+    assert "latest" not in [part for part in pins.values()], "no floating download"
+
+
+def test_the_shell_script_packs_an_offline_stage_identically(stage, tmp_path):
+    BUNDLE.normalize_venv(stage / "venv", stage, INSTALL_PREFIX)  # --local does this before packing
+    out = tmp_path / "out"
+    result = subprocess.run(["bash", str(BUILD_SCRIPT), "--offline-stage", str(stage), "--output-dir", str(out),
+                             "--revision", "crew-r1", "--source-revision", SOURCE, "--source-date-epoch", "7", "--env", "dev"],
+                            capture_output=True, text=True, check=False, cwd=tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert "test only" in result.stdout and "without network access" in result.stdout
+    summary = json.loads((out / "bundle-summary.json").read_text())
+    manifest = json.loads((out / "profile.json").read_text())
+    assert summary["revision"] == manifest["revision"] == "crew-r1" and summary["bundle_sha256"] == manifest["bundle_sha256"]
+    env = dict(line.split("=", 1) for line in (out / "bundle.env").read_text().splitlines())
+    assert env == {"CREW_BUNDLE": str(out / "crew.tar.gz"), "CREW_MANIFEST": str(out / "profile.json"),
+                   "CREW_PROFILE_REVISION": "crew-r1", "CREW_BUNDLE_SHA256": manifest["bundle_sha256"],
+                   "CREW_SOURCE_REVISION": SOURCE, "CREW_VERSION": "0.8.0"}
+    BUNDLE.pack(stage, tmp_path / "again", revision="crew-r1", source_revision=SOURCE, crew_version="0.8.0", source_date_epoch=7)
+    assert (tmp_path / "again/crew.tar.gz").read_bytes() == (out / "crew.tar.gz").read_bytes()
+
+
+@pytest.mark.parametrize("arguments,message", [
+    (["--offline-stage", "/nonexistent", "--revision", "crew-r1", "--source-revision", SOURCE], "offline stage not found"),
+    (["--revision", "not valid", "--source-revision", SOURCE, "--dry-run"], "not a valid profile revision"),
+    (["--revision", "crew-r1", "--source-revision", "main", "--dry-run"], "full commit"),
+    (["--bundle-mode"], "unknown argument"),
+])
+def test_the_shell_script_refuses_bad_inputs(tmp_path, arguments, message):
+    result = subprocess.run(["bash", str(BUILD_SCRIPT), "--output-dir", str(tmp_path / "out"), *arguments],
+                            capture_output=True, text=True, check=False)
+    assert result.returncode == 2 and message in result.stderr, result.stderr
+
+
+def test_local_mode_dry_run_downloads_nothing(tmp_path):
+    if platform.system() != "Linux" or platform.machine() != "x86_64":
+        pytest.skip("--local is Linux x86_64 only (the guest's platform)")
+    if any(shutil.which(tool) is None for tool in ("curl", "tar", "xz", "sha256sum")):
+        pytest.skip("--local prerequisites are not installed here")
+    result = subprocess.run(["bash", str(BUILD_SCRIPT), "--local", "--dry-run", "--output-dir", str(tmp_path / "out"),
+                             "--revision", "crew-r1", "--source-revision", SOURCE], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+    assert "dry-run: would assemble" in result.stdout
+    assert not (tmp_path / "out/.work").exists()
+
+
+def test_codebuild_mode_needs_credentials_before_anything_else(tmp_path):
+    shim = tmp_path / "bin"
+    shim.mkdir()
+    (shim / "aws").write_text("#!/bin/sh\nexit 255\n")
+    (shim / "aws").chmod(0o755)
+    env = {**os.environ, "PATH": f"{shim}:{os.environ['PATH']}"}
+    result = subprocess.run(["bash", str(BUILD_SCRIPT), "--codebuild", "--output-dir", str(tmp_path / "out"),
+                             "--revision", "crew-r1", "--source-revision", SOURCE], capture_output=True, text=True, check=False, env=env)
+    assert result.returncode == 2 and "AWS credentials" in result.stderr

@@ -117,6 +117,9 @@ locals {
     "${local.ssm_prefix}/image-source-revision",
     "${local.ssm_prefix}/base-image-id",
     "${local.ssm_prefix}/profile-revision",
+    # Crew bundle publication (image/bundle-buildspec.yml, #8054)
+    "${local.ssm_prefix}/crew-bundle-sha256",
+    "${local.ssm_prefix}/crew-bundle-revision",
   ]
 }
 
@@ -260,6 +263,14 @@ resource "aws_iam_role_policy" "image_builder" {
           "arn:aws:s3:::${var.state_bucket}/codebuild/src/${local.image_project_name}/*",
           "arn:aws:s3:::${var.state_bucket}/dev-box/image-inputs/*",
         ]
+      },
+      {
+        # image/bundle-buildspec.yml publishes the Crew bundle it built under the
+        # digest-addressed inputs prefix the Crew image build reads from.
+        Sid      = "PublishCrewBundleInputs"
+        Effect   = "Allow"
+        Action   = ["s3:PutObject"]
+        Resource = "arn:aws:s3:::${var.state_bucket}/dev-box/image-inputs/*"
       },
       {
         Sid      = "SourceBucket"

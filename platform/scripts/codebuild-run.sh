@@ -15,6 +15,8 @@
 # Environment variables (optional):
 #   SOURCE_SHA    — Git SHA to use in the S3 key (default: HEAD)
 #   POLL_INTERVAL — Seconds between status polls (default: 15)
+#   CODEBUILD_BUILDSPEC_OVERRIDE — buildspec path inside the source zip to run
+#                   instead of the project's default (--buildspec-override)
 #
 # Each env-var-override is a CodeBuild format string:
 #   "name=KEY,value=VAL"
@@ -67,6 +69,10 @@ CMD=(aws codebuild start-build
   --environment-variables-override
     "name=ADP_SOURCE_SHA,value=${SOURCE_SHA},type=PLAINTEXT"
 )
+
+if [ -n "${CODEBUILD_BUILDSPEC_OVERRIDE:-}" ]; then
+  CMD+=(--buildspec-override "$CODEBUILD_BUILDSPEC_OVERRIDE")
+fi
 
 # Append caller-provided env var overrides
 for override in "$@"; do
