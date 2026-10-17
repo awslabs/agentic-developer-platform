@@ -147,6 +147,7 @@ async def request_recovery(session, *, org_id, node_id, actor_id, actor_role, re
 
 
 async def verified_decision(session, *, decision_id, context, node, binding, services, prior_run_id, head_sha):
+    from .plan_lineage import execution_plan_matches
     from .policy_admission import load_in_force_policy
 
     row = await session.get(OrchestrationDecision, decision_id, populate_existing=True)
@@ -167,7 +168,6 @@ async def verified_decision(session, *, decision_id, context, node, binding, ser
         flow_id=node.flow_id,
         node_id=node.id,
         attempt=node.attempts,
-        plan_version=context.identity.accepted_plan_version,
         execution_id=context.execution.id,
         claim_id=context.identity.claim_id,
         claim_generation=context.identity.claim_generation,
@@ -179,12 +179,23 @@ async def verified_decision(session, *, decision_id, context, node, binding, ser
     )
     require(all(data.get(k) == v for k, v in expected.items()), "recovery_authority_changed")
     inputs = await load_in_force_policy(session, org_id=node.org_id, flow_id=node.flow_id)
+    # Recovery records the current policy; a preserving amendment retains the
+    # execution's older assignment identity. Require both authorities, without
+    # rewriting the claim or accepting an unrelated plan-version mismatch.
     require(
         inputs.policy is not None
         and inputs.refusal is None
         and inputs.plan_version == data["plan_version"]
         and inputs.policy.policy_id == data["policy_id"]
         and inputs.policy.policy_hash == data["policy_hash"]
+        and await execution_plan_matches(
+            session,
+            org_id=node.org_id,
+            flow_id=node.flow_id,
+            node_id=node.id,
+            version=context.identity.accepted_plan_version,
+            current_version=inputs.plan_version,
+        )
         and await policy_owner_matches(session, row.actor_id, inputs.policy),
         "recovery_authority_changed",
     )

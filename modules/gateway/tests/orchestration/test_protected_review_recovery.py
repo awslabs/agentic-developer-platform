@@ -2,11 +2,15 @@
 
 # ruff: noqa: F811
 
+import json
+from dataclasses import replace
+from datetime import UTC, datetime
+
 import pytest
 from sqlalchemy import select
 
-from src.orchestration.models import OrchestrationDecision
-from src.orchestration.protected_review_recovery import KIND, request_recovery
+from src.orchestration.models import OrchestrationAcceptedPlan, OrchestrationDecision
+from src.orchestration.protected_review_recovery import KIND, request_recovery, verified_decision
 from src.orchestration.review_cycle import CycleBlockedError
 from src.orchestration.review_recovery import ReviewRecoveryRequest
 from tests.orchestration.test_review_cycle import ORG, cycle, pg_server, pg_url, review, state, store, tick  # noqa: F401
@@ -39,6 +43,116 @@ async def call(ctx, req, *, accept=False, actor_id="human"):
         if accept:
             await db.commit()
         return value
+
+
+async def preserving_amendment(ctx, monkeypatch):
+    """Persist an ordinary human amendment while retaining the admitted story."""
+    from src.orchestration import review_cycle_dispatch
+    from src.orchestration.continuation import digest
+
+    async with ctx.factory() as db:
+        base = await db.get(OrchestrationAcceptedPlan, ctx.plan.id)
+        # The cycle fixture stores only policy; include the graph used by the
+        # production lineage resolver instead of mocking preservation as true.
+        document = {
+            **base.plan_document,
+            "nodes": [{"address": "cycle/E1/W1/N1", "kind": "story", "issue_ref": "43", "title": "Bound story"}],
+            "edges": [],
+        }
+        base.plan_document = document
+        base.accepted_by_decision_id = ctx.approval.id
+        base.superseded_at = datetime.now(UTC)
+        amendment = OrchestrationDecision(
+            org_id=ORG, flow_id=ctx.flow.id, kind="plan_amended", actor_kind="human", actor_id="human", actor_role="owner"
+        )
+        db.add(amendment)
+        await db.flush()
+        updated = {**document, "nodes": [*document["nodes"], {"address": "cycle/E1/W2/G1", "kind": "gate"}]}
+        plan = OrchestrationAcceptedPlan(
+            org_id=ORG,
+            flow_id=ctx.flow.id,
+            version=2,
+            plan_document=updated,
+            plan_hash=digest(updated),
+            accepted_by_decision_id=amendment.id,
+        )
+        db.add(plan)
+        await db.commit()
+    original = review_cycle_dispatch.resolve_authorization_context
+
+    async def authorization(db, **kwargs):
+        result = await original(db, **kwargs)
+        return replace(result, accepted_plan_version=kwargs["plan_version"], in_force_plan_version=kwargs["plan_version"])
+
+    monkeypatch.setattr(review_cycle_dispatch, "resolve_authorization_context", authorization)
+    return plan
+
+
+async def test_owner_recovery_after_preserving_amendment_keeps_assignment_and_attempts(cycle, monkeypatch):
+    req, raw = await failed(cycle)
+    before, claim_before, node_before, actions_before = await state(cycle)
+    await preserving_amendment(cycle, monkeypatch)
+    req.expected_plan_version = 2
+    preview = await call(cycle, req)
+    assert preview["plan_version"] == 2 and cycle.identity.accepted_plan_version == 1
+    req.expected_snapshot = preview["snapshot"]
+    accepted = await call(cycle, req, accept=True)
+    after_accept = await state(cycle)
+    assert after_accept[0].attempts == before.attempts
+    assert after_accept[1].generation == claim_before.generation
+    assert len(after_accept[3]) == len(actions_before)
+    assert (await tick(cycle)).effects_succeeded == 1, (await state(cycle))[0].block_detail
+    execution, claim, node, actions = await state(cycle)
+    assert execution.id == before.id and execution.accepted_plan_version == 1
+    assert node.attempts == node_before.attempts == 1
+    assert execution.attempts == before.attempts + 1
+    assert len(actions) == len(actions_before) + 1
+    assert claim.id == claim_before.id and claim.active_run_id != req.expected_run_id
+    assert actions[-1].detail["protected_recovery_decision_id"] == accepted["decision_id"]
+    assert cycle.calls[-1]["review_cycle_input"]["remaining_attempts"] == 7
+    assert cycle.store._read(f"TENANT#{ORG}", f"EXEC#{req.expected_run_id}") == raw
+    assert (await tick(cycle)).effects_attempted == 0
+    assert len(cycle.calls) == 2
+
+
+@pytest.mark.parametrize("change", ["definition", "prerequisite", "amendment_actor"])
+async def test_recovery_verification_requires_node_preserving_lineage(cycle, monkeypatch, change):
+    from src.orchestration.execution_runner import RunnerContext
+
+    req, _ = await failed(cycle)
+    plan = await preserving_amendment(cycle, monkeypatch)
+    req.expected_plan_version = 2
+    req.expected_snapshot = (await call(cycle, req))["snapshot"]
+    accepted = await call(cycle, req, accept=True)
+    execution, _, _, _ = await state(cycle)
+    async with cycle.factory() as db:
+        current = await db.get(OrchestrationAcceptedPlan, plan.id)
+        document = json.loads(json.dumps(current.plan_document))
+        if change == "definition":
+            document["nodes"][0]["criteria"] = ["changed execution requirement"]
+        elif change == "prerequisite":
+            document["edges"] = [{"from_address": "cycle/E1/W2/G1", "to_address": "cycle/E1/W1/N1"}]
+        else:
+            amendment = OrchestrationDecision(
+                org_id=ORG, flow_id=cycle.flow.id, kind="plan_amended", actor_kind="service", actor_id="service", actor_role="owner"
+            )
+            db.add(amendment)
+            await db.flush()
+            current.accepted_by_decision_id = amendment.id
+        current.plan_document = document
+        await db.flush()
+        with pytest.raises(CycleBlockedError, match="recovery_authority_changed"):
+            await verified_decision(
+                db,
+                decision_id=accepted["decision_id"],
+                context=RunnerContext(cycle.identity, execution, datetime.now(UTC)),
+                node=cycle.node,
+                binding=cycle.binding,
+                services=cycle.service,
+                prior_run_id=req.expected_run_id,
+                head_sha=cycle.head,
+            )
+    assert len(cycle.calls) == 1
 
 
 async def test_owner_recovery_restarts_review_without_accepting_code_or_resetting_attempts(cycle):
