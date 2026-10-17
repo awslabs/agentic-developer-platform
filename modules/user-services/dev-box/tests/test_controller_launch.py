@@ -105,7 +105,7 @@ async def controller_database(monkeypatch):
 @pytest.mark.asyncio
 async def test_lost_launch_response_recovers_after_restart_without_another_launch(controller_database):
     ec2 = FakeEC2()
-    launch = MODULE.LaunchTemplate("lt-example", "4", "us-east-1")
+    launch = MODULE.LaunchTemplate("lt-example", "4", "us-east-1", account_id="000000000000")
     assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "first-worker", launch)
     async with controller_database() as session:
         operation = await session.get(DevBoxOperation, "operation")
@@ -113,6 +113,7 @@ async def test_lost_launch_response_recovers_after_restart_without_another_launc
         assert operation.status == "unknown"
         assert operation.provider_request_ref == "launch:" + "a" * 64
         assert instance.provider_instance_id is None
+        assert instance.provider_account_ref == "000000000000"
         assert instance.image_ref == "ami-example"
     assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "restarted-worker", launch)
     assert len(ec2.calls) == 1
@@ -126,6 +127,7 @@ async def test_lost_launch_response_recovers_after_restart_without_another_launc
         assert operation.status == "succeeded"
         assert operation.provider_request_ref == "i-owned-example"
         assert instance.provider_instance_id == "i-owned-example"
+        assert instance.provider_account_ref == "000000000000"
         assert instance.private_address == "10.4.0.3"
         assert instance.readiness_class == "machine_running"
         assert box.observed_state == "running"
@@ -257,6 +259,7 @@ def test_controller_carries_only_approved_image_profile_revision():
     from controller.worker import validate_release
 
     manifest = {"component": "dev-box", "deployment_id": "example-deployment",
+                "account_id": "000000000000",
                 "image_id": "ami-example", "source_revision": "a" * 40,
                 "template_revision": "r1", "dashboard_enabled": True,
                 "crew_profile_revision": "crew-r1", "region": "us-east-1",
@@ -274,6 +277,7 @@ def test_controller_carries_only_approved_image_profile_revision():
 
     seal()
     assert validate_release(manifest, outputs, "example-deployment").profile_revision == "crew-r1"
+    assert validate_release(manifest, outputs, "example-deployment").account_id == "000000000000"
     manifest["gateway_execute_arn"] = "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev"
     seal()
     with pytest.raises(ValueError, match="gateway bootstrap is not pinned"):

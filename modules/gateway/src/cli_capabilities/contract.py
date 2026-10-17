@@ -211,7 +211,12 @@ def _model_route_ready() -> bool | None:
     return None
 
 
+def _devbox_ssh_ready() -> bool | None:
+    return None if os.getenv("BG_DEV_BOX_SSH_GRANT_ROLE_ARN") else False
+
+
 _READINESS = {
+    "devbox_ssh": _devbox_ssh_ready,
     "ingestion_queue": _queue_ready,
     "agent_worker": _agent_worker_ready,
     "model_route": _model_route_ready,
@@ -228,6 +233,7 @@ _READINESS = {
 # is renamed only with a schema version bump.
 OPERATIONS = (
     Operation("access.self.read", summary="Read membership access separately from login"),
+    Operation("devbox.ssh.access", summary="Request temporary SSH access to an owned running Dev Box", readiness="devbox_ssh", mutates=True),
     Operation("access.self.request", summary="Submit a pending request to join an existing tenant", mutates=True),
     Operation("access.managed.read", summary="Review exact visible tenant requests", permission=Permission.USER_MANAGE),
     Operation("access.managed.decide", summary="Decide an exact reviewed access request", mutates=True, permission=Permission.USER_MANAGE),
@@ -503,6 +509,8 @@ async def _permitted(operation: Operation, caller: TokenContext, access: AccessC
     server never gave.
     """
     if operation.id.startswith("machine.") and (caller.account_type != "human" or caller.auth_source != "jwt"):
+        return False
+    if operation.id.startswith("devbox.") and (caller.account_type != "human" or not caller.org_id):
         return False
     if operation.permission is None:
         if operation.platform_admin:

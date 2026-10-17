@@ -1,0 +1,468 @@
+{
+  "version": 2,
+  "issue": 8000,
+  "updated_at": "2026-10-17T08:59:25.972Z",
+  "node_address": null,
+  "flow_id": null,
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Give only the box owner temporary access to that box",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "P2",
+      "title": "Connect laptop SSH without permanent keys or AWS login",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c2",
+        "AC-01-t2"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P4",
+      "title": "Prove laptop connections and preserve operator acceptance",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-t3",
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-c2",
+        "AC-04-t3"
+      ],
+      "completed": 4,
+      "total": 6
+    },
+    {
+      "id": "P3",
+      "title": "Keep guest SSH reachable only through Session Manager",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Issue short-lived, instance-scoped SSH credentials through the owner-checked gateway",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Pushed 6f53c86; the gateway tests verify a 900-second, single-instance STS policy.",
+      "planStep": {
+        "id": "P1",
+        "title": "Give only the box owner temporary access to that box"
+      },
+      "commits": [
+        "6f53c86"
+      ],
+      "started_at": "2026-10-17T08:11:23.194Z",
+      "finished_at": "2026-10-17T08:15:29.754Z",
+      "run_id": "0915ac29-644f-5262-8871-0a35201e1a1d",
+      "attempt": 1,
+      "checkpoint_note": "Pushed 6f53c86; the gateway tests verify a 900-second, single-instance STS policy."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire the SSH credential exchange into the existing Dev Box API and audit path",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Controller records the launch account; gateway records credential-free issuance operation and event.",
+      "planStep": {
+        "id": "P1",
+        "title": "Give only the box owner temporary access to that box"
+      },
+      "started_at": "2026-10-17T08:15:29.754Z",
+      "finished_at": "2026-10-17T08:15:29.754Z",
+      "run_id": "0915ac29-644f-5262-8871-0a35201e1a1d",
+      "attempt": 1,
+      "checkpoint_note": "Controller records the launch account; gateway records credential-free issuance operation and event."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway cloud-desktop unit tests for scoped credentials and audit records",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Included in the full relevant gateway/CLI/capability run: 2,333 passed, 1 skipped at b3ee983.",
+      "planStep": {
+        "id": "P1",
+        "title": "Give only the box owner temporary access to that box"
+      },
+      "started_at": "2026-10-17T08:15:29.754Z",
+      "finished_at": "2026-10-17T08:15:29.754Z",
+      "run_id": "0915ac29-644f-5262-8871-0a35201e1a1d",
+      "attempt": 1,
+      "checkpoint_note": "Included in the full relevant gateway/CLI/capability run: 2,333 passed, 1 skipped at b3ee983."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Exchange the CLI token for credentials and deliver one ephemeral public key",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-devbox.py"
+      ],
+      "note": "Pushed 8d71f89; each proxy connection delivers a key through Instance Connect.",
+      "planStep": {
+        "id": "P2",
+        "title": "Connect laptop SSH without permanent keys or AWS login"
+      },
+      "commits": [
+        "8d71f89"
+      ],
+      "started_at": "2026-10-17T08:15:29.754Z",
+      "finished_at": "2026-10-17T08:18:43.268Z",
+      "run_id": "0915ac29-644f-5262-8871-0a35201e1a1d",
+      "attempt": 1,
+      "checkpoint_note": "Pushed 8d71f89; each proxy connection delivers a key through Instance Connect."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run CLI unit tests for credential exchange and public-key delivery",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_adp_devbox.py"
+      ],
+      "note": "Passed in the full relevant CLI suite; ssh-keygen was simulated because it is absent in the pod.",
+      "planStep": {
+        "id": "P2",
+        "title": "Connect laptop SSH without permanent keys or AWS login"
+      },
+      "started_at": "2026-10-17T08:18:43.268Z",
+      "finished_at": "2026-10-17T08:18:43.268Z",
+      "run_id": "0915ac29-644f-5262-8871-0a35201e1a1d",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the full relevant CLI suite; ssh-keygen was simulated because it is absent in the pod."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run live owner shell and CloudTrail/Session Manager acceptance script",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/user-services/dev-box/tests/live_ssh_acceptance.sh"
+      ],
+      "note": "deployed-target: operator after merge and dev deployment; the runnable helper is committed, but no live shell or audit result exists.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove laptop connections and preserve operator acceptance"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "deployed-target: operator after merge and dev deployment; the runnable helper is committed, but no live shell or audit result exists."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Fence gateway issuance to the authenticated owner and recorded instance",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Pushed 83091ed; checks membership, current host, policy, generation, and account before STS.",
+      "planStep": {
+        "id": "P1",
+        "title": "Give only the box owner temporary access to that box"
+      },
+      "commits": [
+        "83091ed"
+      ],
+      "started_at": "2026-10-17T08:18:43.268Z",
+      "finished_at": "2026-10-17T08:22:21.920Z",
+      "run_id": "0915ac29-644f-5262-8871-0a35201e1a1d",
+      "attempt": 1,
+      "checkpoint_note": "Pushed 83091ed; checks membership, current host, policy, generation, and account before STS."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway tests for owner success and non-owner refusal without credentials",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Owner succeeds; non-owner and cross-org requests return 404 without an STS call.",
+      "planStep": {
+        "id": "P1",
+        "title": "Give only the box owner temporary access to that box"
+      },
+      "started_at": "2026-10-17T08:22:21.920Z",
+      "finished_at": "2026-10-17T08:22:21.920Z",
+      "run_id": "0915ac29-644f-5262-8871-0a35201e1a1d",
+      "attempt": 1,
+      "checkpoint_note": "Owner succeeds; non-owner and cross-org requests return 404 without an STS call."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway negative test for foreign instance and overbroad policy refusal",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Foreign box or instance, wrong account, and disabled policy refuse grants; issued policy names only the owned instance.",
+      "planStep": {
+        "id": "P1",
+        "title": "Give only the box owner temporary access to that box"
+      },
+      "started_at": "2026-10-17T08:22:21.920Z",
+      "finished_at": "2026-10-17T08:22:21.920Z",
+      "run_id": "0915ac29-644f-5262-8871-0a35201e1a1d",
+      "attempt": 1,
+      "checkpoint_note": "Foreign box or instance, wrong account, and disabled policy refuse grants; issued policy names only the owned instance."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Enable loopback-reachable guest SSH and Instance Connect with session limits",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Pushed 46b2032; image checks prerequisites and loopback SSH. An approved SSM preference is still needed to limit an active tunnel.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep guest SSH reachable only through Session Manager"
+      },
+      "commits": [
+        "46b2032"
+      ],
+      "started_at": "2026-10-17T08:22:21.920Z",
+      "finished_at": "2026-10-17T08:26:13.572Z",
+      "run_id": "0915ac29-644f-5262-8871-0a35201e1a1d",
+      "attempt": 1,
+      "checkpoint_note": "Pushed 46b2032; image checks prerequisites and loopback SSH. An approved SSM preference is still needed to limit an active tunnel."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Grant scoped key delivery and session access without adding inbound SSH rules",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Pushed 46b2032; additive grant role and tagged-instance policy. Deployment wiring remains unverified.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep guest SSH reachable only through Session Manager"
+      },
+      "started_at": "2026-10-17T08:26:13.572Z",
+      "finished_at": "2026-10-17T08:26:13.572Z",
+      "run_id": "0915ac29-644f-5262-8871-0a35201e1a1d",
+      "attempt": 1,
+      "checkpoint_note": "Pushed 46b2032; additive grant role and tagged-instance policy. Deployment wiring remains unverified."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run Terraform tests for guest prerequisites and no inbound security-group rules",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Latest rerun: 10 mocked Terraform tests, terraform validate, and 176 Dev Box package tests passed; no infrastructure was provisioned.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep guest SSH reachable only through Session Manager"
+      },
+      "started_at": "2026-10-17T08:26:13.572Z",
+      "finished_at": "2026-10-17T08:26:13.572Z",
+      "run_id": "0915ac29-644f-5262-8871-0a35201e1a1d",
+      "attempt": 1,
+      "checkpoint_note": "Latest rerun: 10 mocked Terraform tests, terraform validate, and 176 Dev Box package tests passed; no infrastructure was provisioned."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run negative policy test rejecting an inbound SSH rule",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Negative test rejects injected port-22 ingress and alteration of the dashboard-only rule.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep guest SSH reachable only through Session Manager"
+      },
+      "started_at": "2026-10-17T08:26:13.572Z",
+      "finished_at": "2026-10-17T08:26:13.572Z",
+      "run_id": "0915ac29-644f-5262-8871-0a35201e1a1d",
+      "attempt": 1,
+      "checkpoint_note": "Negative test rejects injected port-22 ingress and alteration of the dashboard-only rule."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Write a reusable SSH host alias and describe IDE and Kiro Crew connection",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-devbox.py",
+        "docs/kiro-crew/connect-from-laptop.md",
+        "docs/kiro-crew/ssh-audit.md"
+      ],
+      "note": "Pushed 1ce2f59; SSH commands, pinned alias, guides, and acceptance helper are in the ready PR.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove laptop connections and preserve operator acceptance"
+      },
+      "commits": [
+        "1ce2f59"
+      ],
+      "started_at": "2026-10-17T08:26:13.572Z",
+      "finished_at": "2026-10-17T08:35:41.895Z",
+      "run_id": "0915ac29-644f-5262-8871-0a35201e1a1d",
+      "attempt": 1,
+      "checkpoint_note": "Pushed 1ce2f59; SSH commands, pinned alias, guides, and acceptance helper are in the ready PR."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run CLI unit tests for SSH config, ProxyCommand, and stable host alias",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_adp_devbox.py",
+        "modules/gateway/tests/cli/test_command_manifest.py"
+      ],
+      "note": "Alias preservation, pinning, collision refusal, and manifest contracts pass; full relevant gateway/CLI/capability run: 2,333 passed, 1 skipped.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove laptop connections and preserve operator acceptance"
+      },
+      "started_at": "2026-10-17T08:35:41.895Z",
+      "finished_at": "2026-10-17T08:35:41.895Z",
+      "run_id": "0915ac29-644f-5262-8871-0a35201e1a1d",
+      "attempt": 1,
+      "checkpoint_note": "Alias preservation, pinning, collision refusal, and manifest contracts pass; full relevant gateway/CLI/capability run: 2,333 passed, 1 skipped."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run live VS Code Remote SSH and Kiro Crew remote-mode acceptance",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "docs/kiro-crew/ssh-audit.md"
+      ],
+      "note": "deployed-target: operator after merge and dev deployment; IDE and Kiro Crew remote execution cannot be verified locally.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove laptop connections and preserve operator acceptance"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "deployed-target: operator after merge and dev deployment; IDE and Kiro Crew remote execution cannot be verified locally."
+    },
+    {
+      "id": "AC-04-c2",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Keep CLI self-update able to install the Dev Box SSH helper",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-devbox.py"
+      ],
+      "note": "Added after the full CLI sweep found that the installer rejects the new helper without a script header. Fixed and pushed b3ee983.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove laptop connections and preserve operator acceptance"
+      },
+      "commits": [
+        "b3ee983"
+      ],
+      "started_at": "2026-10-17T08:59:25.972Z",
+      "finished_at": "2026-10-17T08:59:25.972Z",
+      "run_id": "0915ac29-644f-5262-8871-0a35201e1a1d",
+      "attempt": 1,
+      "checkpoint_note": "Added after the full CLI sweep found that the installer rejects the new helper without a script header. Fixed and pushed b3ee983."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run CLI update, rollback, and launcher regression tests with the installable helper",
+      "status": "done",
+      "covers": [
+        "AC-04-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_adp_update.py",
+        "modules/gateway/tests/cli/test_adp_launch.py"
+      ],
+      "note": "Added for the discovered installation failure; 109 focused tests and the 2,333-test full relevant rerun passed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove laptop connections and preserve operator acceptance"
+      },
+      "started_at": "2026-10-17T08:59:25.972Z",
+      "finished_at": "2026-10-17T08:59:25.972Z",
+      "run_id": "0915ac29-644f-5262-8871-0a35201e1a1d",
+      "attempt": 1,
+      "checkpoint_note": "Added for the discovered installation failure; 109 focused tests and the 2,333-test full relevant rerun passed."
+    }
+  ]
+}

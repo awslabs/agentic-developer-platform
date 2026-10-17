@@ -389,6 +389,7 @@ async def test_owner_scope_revocation_and_quota(database, monkeypatch):
     assert create(other).status_code == 202
     assert alice.get(f"/cloud-desktops/{identifier}").json()["observed_state"] == "unknown"
     assert len(alice.get("/cloud-desktops").json()["items"]) == 1
+    assert alice.get("/cloud-desktops").json()["items"][0]["name"] == "assistant"
     async with database() as db:
         member = await db.scalar(select(TenantMembership).where(TenantMembership.user_id == "alice"))
         member.revoked_at = datetime.now(UTC)
@@ -2457,3 +2458,166 @@ async def test_crew_template_does_not_offer_a_stale_permitted_revision(database)
         ).status_code
         == 403
     )
+
+
+@pytest.mark.asyncio
+async def test_ssh_access_is_fenced_audited_and_scoped_to_the_running_owner_instance(database, monkeypatch):
+    import json
+    from unittest.mock import Mock
+
+    from src.cloud_desktop import ssh_access
+
+    monkeypatch.setenv("BG_DEV_BOX_SSH_GRANT_ROLE_ARN", "arn:aws:iam::000000000000:role/dev-box-ssh")
+    sts = Mock()
+    sts.assume_role.return_value = {
+        "Credentials": {
+            "AccessKeyId": "test-access",
+            "SecretAccessKey": "test-secret",
+            "SessionToken": "test-token",
+            "Expiration": datetime.now(UTC) + timedelta(minutes=14),
+        }
+    }
+    monkeypatch.setattr(ssh_access.boto3, "client", lambda *args, **kwargs: sts)
+    alice = client(database, context("alice-sub"))
+    admitted = create(alice).json()
+    async with database() as db:
+        box = await db.get(DevBox, admitted["desktop_id"])
+        box.status = box.observed_state = "running"
+        db.add(
+            DevBoxInstance(
+                id="ssh-instance",
+                box_id=box.id,
+                user_id=box.user_id,
+                org_id=box.org_id,
+                deployment_id=box.deployment_id,
+                machine_generation=box.machine_generation,
+                template_revision=box.template_revision,
+                provider_instance_id="i-0123456789abcdef0",
+                provider_account_ref="000000000000",
+                region="us-east-1",
+                observed_state="running",
+            )
+        )
+        await db.commit()
+
+    uri = f"/cloud-desktops/{admitted['desktop_id']}/ssh-access"
+    assert client(database, context("bob-sub")).post(uri).status_code == 404
+    assert client(database, context("other-sub", "two")).post(uri).status_code == 404
+    sts.assume_role.assert_not_called()
+
+    granted = alice.post(uri)
+    assert granted.status_code == 200, granted.text
+    assert granted.headers["cache-control"] == "no-store"
+    body = granted.json()
+    assert body["instance_id"] == "i-0123456789abcdef0"
+    assert body["credentials"]["session_token"] == "test-token"
+    params = sts.assume_role.call_args.kwargs
+    assert params["DurationSeconds"] == 900
+    assert json.loads(params["Policy"])["Statement"] == [
+        {
+            "Effect": "Allow",
+            "Action": "ssm:StartSession",
+            "Resource": [
+                "arn:aws:ec2:us-east-1:000000000000:instance/i-0123456789abcdef0",
+                "arn:aws:ssm:us-east-1::document/AWS-StartSSHSession",
+            ],
+        },
+        {
+            "Effect": "Allow",
+            "Action": "ec2-instance-connect:SendSSHPublicKey",
+            "Resource": "arn:aws:ec2:us-east-1:000000000000:instance/i-0123456789abcdef0",
+            "Condition": {"StringEquals": {"ec2:osuser": "ec2-user"}},
+        },
+    ]
+    async with database() as db:
+        operation = await db.get(DevBoxOperation, body["operation_id"])
+        assert operation.action == "ssh_access" and operation.status == "succeeded"
+        assert operation.actor_user_id == "alice"
+        assert "test-token" not in str(operation.__dict__)
+        events = await db.scalars(select(DevBoxEvent).where(DevBoxEvent.operation_id == operation.id))
+        assert [event.event_type for event in events] == ["ssh_access_issued"]
+
+
+@pytest.mark.asyncio
+async def test_ssh_access_refuses_foreign_instance_and_wrong_account_without_sts(database, monkeypatch):
+    import json
+    from unittest.mock import Mock
+
+    from src.cloud_desktop import ssh_access
+
+    monkeypatch.setenv("BG_DEV_BOX_SSH_GRANT_ROLE_ARN", "arn:aws:iam::000000000000:role/dev-box-ssh")
+    sts = Mock()
+    sts.assume_role.return_value = {
+        "Credentials": {
+            "AccessKeyId": "test-access",
+            "SecretAccessKey": "test-secret",
+            "SessionToken": "test-token",
+            "Expiration": datetime.now(UTC) + timedelta(minutes=14),
+        }
+    }
+    monkeypatch.setattr(ssh_access.boto3, "client", lambda *args, **kwargs: sts)
+    async with database() as db:
+        db.add(
+            DevBox(
+                id="foreign-box",
+                user_id="bob",
+                org_id="one",
+                deployment_id="test-deployment",
+                template_id="t1",
+                template_revision="r1",
+                profile="crew",
+                machine_generation=1,
+                status="running",
+                desired_state="running",
+                observed_state="running",
+            )
+        )
+        await db.flush()
+        db.add(
+            DevBoxInstance(
+                id="foreign-instance",
+                box_id="foreign-box",
+                user_id="bob",
+                org_id="one",
+                deployment_id="test-deployment",
+                machine_generation=1,
+                template_revision="r1",
+                provider_instance_id="i-11111111111111111",
+                provider_account_ref="000000000000",
+                region="us-east-1",
+                observed_state="running",
+            )
+        )
+        await db.commit()
+
+    alice = client(database, context("alice-sub"))
+    bob = client(database, context("bob-sub"))
+    foreign_url = "/cloud-desktops/foreign-box/ssh-access"
+    assert alice.post(foreign_url).status_code == 404
+    assert alice.post("/cloud-desktops/i-11111111111111111/ssh-access").status_code == 404
+    sts.assume_role.assert_not_called()
+    authorized = bob.post(foreign_url)
+    assert authorized.status_code == 200, authorized.text
+    assert authorized.json()["instance_id"] == "i-11111111111111111"
+    policy = json.loads(sts.assume_role.call_args.kwargs["Policy"])
+    assert "i-11111111111111111" in policy["Statement"][0]["Resource"][0]
+    assert "i-0123456789abcdef0" not in json.dumps(policy)
+
+    async with database() as db:
+        instance = await db.get(DevBoxInstance, "foreign-instance")
+        instance.provider_account_ref = "111111111111"
+        await db.commit()
+    assert bob.post(foreign_url).status_code == 503
+    assert sts.assume_role.call_count == 1
+
+    async with database() as db:
+        instance = await db.get(DevBoxInstance, "foreign-instance")
+        instance.provider_account_ref = "000000000000"
+        policy_row = await db.get(DevBoxPolicy, "p1")
+        policy_row.enabled = False
+        await db.commit()
+    assert bob.post(foreign_url).status_code == 409
+    assert sts.assume_role.call_count == 1
+    async with database() as db:
+        operations = await db.scalars(select(DevBoxOperation).where(DevBoxOperation.box_id == "foreign-box", DevBoxOperation.action == "ssh_access"))
+        assert len(list(operations)) == 1

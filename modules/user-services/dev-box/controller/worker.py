@@ -179,6 +179,7 @@ def validate_release(manifest, outputs, deployment_id):
         template_id=outputs["launch_template_id"]["value"],
         version=str(outputs["launch_template_version"]["value"]),
         region=manifest["region"],
+        account_id=manifest["account_id"],
         image_id=manifest["image_id"],
         revision=manifest["template_revision"],
         instance_size=manifest["instance_size"],

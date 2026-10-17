@@ -114,6 +114,10 @@ class TestCliScriptDownload:
             # point of the story, so publishing it exposes nothing.
             "adp-superplane.py",
             "adp-models.py",
+            # Issue #8000: `adp devbox ssh` / `ssh-config`. Carries no secret — it
+            # exchanges the existing `adp login` session for a short-lived,
+            # single-instance grant at call time.
+            "adp-devbox.py",
             "adp-model-policy.py",
             # Issue #5331: `adp flow`. Same property — it reads the session
             # `adp login` already wrote and adds no credential store of its own,

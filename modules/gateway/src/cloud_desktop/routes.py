@@ -17,6 +17,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.middleware import get_current_user_context
 from src.cloud_desktop.capacity import check_capacity
+from src.cloud_desktop.host_identity import current_host
+from src.cloud_desktop.ssh_access import issue_ssh_credentials
 from src.cloud_desktop.status import infrastructure_status
 from src.crew.generation import advance_owner_generation, lock_owner_generation
 from src.shared.database import get_db
@@ -326,6 +328,7 @@ async def box_response(db: AsyncSession, box: DevBox) -> dict:
     return {
         "contract_version": 1,
         "desktop_id": box.id,
+        "name": box.name,
         "status": box.status,
         "desired_state": box.desired_state,
         "observed_state": box.observed_state,
@@ -661,6 +664,69 @@ async def get_operation(
     if not operation:
         raise HTTPException(404, "Operation not found")
     return receipt(operation)
+
+
+@router.post("/{desktop_id}/ssh-access")
+async def ssh_access(
+    desktop_id: str,
+    response: Response,
+    context: TokenContext = Depends(get_current_user_context),
+    db: AsyncSession = Depends(get_db),
+):
+    user_id = await owner(db, context)
+    box = await owned_box(db, desktop_id, user_id, context.org_id, deployment_id(), lock=True)
+    if (
+        box.status != "running"
+        or box.observed_state != "running"
+        or (box.lease_expires_at and box.lease_expires_at.replace(tzinfo=UTC) <= datetime.now(UTC))
+    ):
+        raise HTTPException(409, "Desktop is not running")
+    instance = await db.scalar(
+        select(DevBoxInstance).where(
+            DevBoxInstance.box_id == box.id,
+            DevBoxInstance.user_id == box.user_id,
+            DevBoxInstance.org_id == box.org_id,
+            DevBoxInstance.deployment_id == box.deployment_id,
+            DevBoxInstance.machine_generation == box.machine_generation,
+            DevBoxInstance.observed_state == "running",
+        )
+    )
+    if instance is None:
+        raise HTTPException(409, "Current Dev Box instance is unavailable for SSH")
+    if (
+        await current_host(
+            db,
+            box_id=box.id,
+            generation=box.machine_generation,
+            provider_instance_id=instance.provider_instance_id,
+            user_id=user_id,
+            org_id=box.org_id,
+            deployment_id=box.deployment_id,
+            owner=context,
+        )
+        is None
+    ):
+        raise HTTPException(409, "Current Dev Box host is not authorized for SSH")
+    grant = await issue_ssh_credentials(instance, box.id, box.machine_generation)
+    operation_id = new_uuid()
+    db.add(
+        DevBoxOperation(
+            id=operation_id,
+            **scope(box),
+            action="ssh_access",
+            idempotency_key=operation_id,
+            request_digest=digest("ssh_access", {"instance_id": instance.provider_instance_id}),
+            actor_user_id=user_id,
+            provider_token=digest("provider", {"operation_id": operation_id}),
+            status="succeeded",
+            progress="credentials_issued",
+        )
+    )
+    await db.flush()
+    db.add(DevBoxEvent(id=new_uuid(), **scope(box), operation_id=operation_id, event_type="ssh_access_issued"))
+    await db.commit()
+    response.headers["Cache-Control"] = "no-store"
+    return {"contract_version": 1, "desktop_id": box.id, "operation_id": operation_id, **grant}
 
 
 async def accept_box_activity(db: AsyncSession, box: DevBox, request: ActivityRequest, now: datetime) -> None:

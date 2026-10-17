@@ -33,6 +33,7 @@ class LaunchTemplate:
     source_revision: str | None = None
     gateway_execute_arn: str | None = None
     crew_model_id: str | None = None
+    account_id: str | None = None
 
 
 def ownership_tags(box, operation):
@@ -129,6 +130,7 @@ async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_
                 id=new_uuid(), box_id=box.id, user_id=box.user_id, org_id=box.org_id, deployment_id=box.deployment_id,
                 machine_generation=operation.machine_generation, template_revision=box.template_revision,
                 image_ref=template.image_ref, instance_size=template.instance_size, region=launch_template.region,
+                provider_account_ref=launch_template.account_id,
                 observed_state="unknown",
             )
             db.add(instance)
@@ -193,6 +195,7 @@ async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_
         )
         if observed and not eligibility:
             current_instance.provider_instance_id = observed["InstanceId"]
+            current_instance.provider_account_ref = launch_template.account_id
             current_instance.availability_zone = observed.get("Placement", {}).get("AvailabilityZone")
             current_instance.private_address = private_host_address(observed)
             current_instance.observed_state = observed["State"]["Name"]

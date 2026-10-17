@@ -10607,6 +10607,42 @@
       "response": {"stream": "single-json", "schema": "Stored operation references without tool inputs"},
       "tests": ["tests/cli/test_adp_mcp.py"],
       "required_capabilities": []
+    },
+    {
+      "command": "adp devbox ssh",
+      "helper": "adp-devbox.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "devbox.ssh.access",
+      "flags": [],
+      "arguments": ["box"],
+      "request": {
+        "kind": "http",
+        "methods": ["GET", "POST"],
+        "paths": ["/cloud-desktops", "/cloud-desktops/{desktop_id}/ssh-access"],
+        "schema": "Owner-scoped box selection and temporary grant"
+      },
+      "response": {"stream": "human-text", "schema": "Interactive SSH session via alias"},
+      "tests": ["tests/cli/test_adp_devbox.py", "tests/cloud_desktop/test_routes.py"],
+      "required_capabilities": ["devbox.ssh.access"]
+    },
+    {
+      "command": "adp devbox ssh-config",
+      "helper": "adp-devbox.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "devbox.ssh.access",
+      "flags": [],
+      "arguments": ["box"],
+      "request": {
+        "kind": "http",
+        "methods": ["GET"],
+        "paths": ["/cloud-desktops"],
+        "schema": "Owner-scoped box selection, then local SSH configuration"
+      },
+      "response": {"stream": "human-text", "schema": "SSH host alias"},
+      "tests": ["tests/cli/test_adp_devbox.py"],
+      "required_capabilities": ["devbox.ssh.access"]
     }
   ]
 }

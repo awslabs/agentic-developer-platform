@@ -1,6 +1,7 @@
 """Offline checks for an explicitly admitted, immutable Dev Box image."""
 
 import importlib.util
+import re
 from pathlib import Path
 
 import pytest
@@ -39,14 +40,37 @@ def test_rejects_unapproved_or_unbounded_template(inputs, changes):
         MODULE.render_template(template, policy, image)
 
 
-def test_base_image_is_pinned_private_encrypted_and_has_no_provisioner():
+def test_base_image_is_pinned_private_encrypted_and_prepares_loopback_ssh():
     source = (IMAGE_DIR / "base.pkr.hcl").read_text()
     for required in ("source_ami", '"session_manager"',
                      "associate_public_ip_address = false", "encrypt_boot", "kms_key_id",
                      "source_revision", 'post-processor "manifest"'):
         assert required in source
-    assert 'provisioner "shell"' not in source
+    assert 'source      = "${path.root}/prepare_ssh.sh"' in source
+    assert 'sudo bash /tmp/adp-prepare-ssh.sh' in source
     assert "user_data" not in source
+
+
+def test_image_refuses_missing_instance_connect_and_closes_guest_ssh():
+    import subprocess
+
+    script = IMAGE_DIR / "prepare_ssh.sh"
+    assert subprocess.run(["bash", "-n", str(script)], check=False).returncode == 0
+    source = script.read_text()
+    for requirement in (
+        "rpm -q openssh-server ec2-instance-connect amazon-ssm-agent",
+        "test -x /opt/aws/bin/eic_run_authorized_keys",
+        "ListenAddress 127.0.0.1",
+        "PasswordAuthentication no",
+        "PermitRootLogin no",
+        "AllowUsers ec2-user",
+        "ClientAliveInterval 300",
+        "ClientAliveCountMax 2",
+        "TMOUT=900",
+        "grep -Eq '^authorizedkeyscommand /opt/aws/bin/eic_run_authorized_keys",
+        "grep -Eq '^listenaddress 127\\.0\\.0\\.1",
+    ):
+        assert requirement in source
 
 
 @pytest.mark.parametrize("injected", [
@@ -69,6 +93,27 @@ def test_guest_does_not_receive_broad_cloud_or_network_grants():
         assert forbidden not in base_image
     assert 'role       = aws_iam_role.guest.name' in infrastructure
     assert 'policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"' in infrastructure
+
+
+def assert_guest_has_no_ssh_ingress(source):
+    assert re.findall(r'resource "aws_vpc_security_group_ingress_rule" "([^"]+)"', source) == ["dashboard"]
+    assert 'resource "aws_security_group_rule"' not in source
+    guest = source.split('resource "aws_security_group" "guest" {', 1)[1].split('resource "', 1)[0]
+    assert not re.search(r'\bingress\s*\{', guest)
+    dashboard = source.split('resource "aws_vpc_security_group_ingress_rule" "dashboard" {', 1)[1].split('resource "', 1)[0]
+    assert re.search(r'\bfrom_port\s*=\s*8443\b', dashboard)
+    assert re.search(r'\bto_port\s*=\s*8443\b', dashboard)
+    assert 'referenced_security_group_id = var.gateway_security_group_id' in dashboard
+    assert 'count                        = local.dashboard_enabled ? 1 : 0' in dashboard
+
+
+def test_guest_security_group_rejects_accidental_inbound_ssh():
+    source = (IMAGE_DIR.parent / "infra" / "main.tf").read_text()
+    assert_guest_has_no_ssh_ingress(source)
+    with pytest.raises(AssertionError):
+        assert_guest_has_no_ssh_ingress(source + '\nresource "aws_vpc_security_group_ingress_rule" "ssh" {\n  from_port = 22\n}\n')
+    with pytest.raises(AssertionError):
+        assert_guest_has_no_ssh_ingress(source.replace('from_port                    = 8443', 'from_port                    = 22'))
 
 
 def test_crew_image_uses_only_pinned_local_profile_artifacts():

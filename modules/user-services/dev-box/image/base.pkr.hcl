@@ -57,6 +57,16 @@ source "amazon-ebs" "dev_box" {
 
 build {
   sources = ["source.amazon-ebs.dev_box"]
+  provisioner "file" {
+    source      = "${path.root}/prepare_ssh.sh"
+    destination = "/tmp/adp-prepare-ssh.sh"
+  }
+  provisioner "shell" {
+    inline = [
+      "sudo bash /tmp/adp-prepare-ssh.sh",
+      "rm -f /tmp/adp-prepare-ssh.sh",
+    ]
+  }
   post-processor "manifest" {
     output = "image-manifest.json"
   }
