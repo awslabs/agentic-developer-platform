@@ -21,15 +21,24 @@ env:
     CREW_MANIFEST_S3_URI: ""
     PROFILE_REVISION: ""
     PACKER_VERSION: "1.12.0"
+    # Installed from releases.hashicorp.com (checksummed), never via `packer init`:
+    # the GitHub API behind init is rate-limited per egress IP and CodeBuild shares one.
+    AMAZON_PLUGIN_VERSION: "1.3.10"
 phases:
   install:
     commands:
       - |
         set -euo pipefail
-        curl -fsSL "https://releases.hashicorp.com/packer/${PACKER_VERSION}/packer_${PACKER_VERSION}_linux_amd64.zip" -o /tmp/packer.zip
+        curl -fsSL "https://releases.hashicorp.com/packer/${PACKER_VERSION}/packer_${PACKER_VERSION}_linux_amd64.zip" -o "/tmp/packer_${PACKER_VERSION}_linux_amd64.zip"
         curl -fsSL "https://releases.hashicorp.com/packer/${PACKER_VERSION}/packer_${PACKER_VERSION}_SHA256SUMS" -o /tmp/packer.sums
         (cd /tmp && grep " packer_${PACKER_VERSION}_linux_amd64.zip$" packer.sums | sha256sum -c -)
-        unzip -o -q /tmp/packer.zip -d /usr/local/bin && packer version
+        unzip -o -q "/tmp/packer_${PACKER_VERSION}_linux_amd64.zip" -d /usr/local/bin && packer version
+        curl -fsSL "https://releases.hashicorp.com/packer-plugin-amazon/${AMAZON_PLUGIN_VERSION}/packer-plugin-amazon_${AMAZON_PLUGIN_VERSION}_linux_amd64.zip" -o "/tmp/packer-plugin-amazon_${AMAZON_PLUGIN_VERSION}_linux_amd64.zip"
+        curl -fsSL "https://releases.hashicorp.com/packer-plugin-amazon/${AMAZON_PLUGIN_VERSION}/packer-plugin-amazon_${AMAZON_PLUGIN_VERSION}_SHA256SUMS" -o /tmp/plugin.sums
+        (cd /tmp && grep " packer-plugin-amazon_${AMAZON_PLUGIN_VERSION}_linux_amd64.zip$" plugin.sums | sha256sum -c -)
+        mkdir -p /tmp/plugin && unzip -o -q "/tmp/packer-plugin-amazon_${AMAZON_PLUGIN_VERSION}_linux_amd64.zip" -d /tmp/plugin
+        packer plugins install --path "$(find /tmp/plugin -maxdepth 1 -type f -name 'packer-plugin-amazon_v*' | head -1)" github.com/hashicorp/amazon
+        packer plugins installed
         curl -fsSL "https://s3.amazonaws.com/session-manager-downloads/plugin/latest/linux_64bit/session-manager-plugin.rpm" -o /tmp/session-manager-plugin.rpm
         yum install -y -q /tmp/session-manager-plugin.rpm && session-manager-plugin --version
   pre_build:
@@ -54,20 +63,20 @@ phases:
           python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); assert m.get("revision")==sys.argv[2], "profile manifest revision differs from PROFILE_REVISION"' /tmp/crew-inputs/profile.json "$PROFILE_REVISION"
         fi
         printf '%s\n' "IMAGE_REVISION=$IMAGE_REVISION" "SOURCE_AMI=$SOURCE_AMI" > /tmp/build.env
-        cd modules/user-services/dev-box/image && packer init base.pkr.hcl && packer init crew.pkr.hcl
+        cd "$CODEBUILD_SRC_DIR/modules/user-services/dev-box/image"
   build:
     commands:
       - |
         set -euo pipefail
         source /tmp/build.env
-        cd modules/user-services/dev-box/image
+        cd "$CODEBUILD_SRC_DIR/modules/user-services/dev-box/image"
         packer build -color=false \
           -var "source_ami=$SOURCE_AMI" -var "source_revision=$ADP_SOURCE_SHA" -var "image_revision=$IMAGE_REVISION" \
           -var "region=$REGION" -var "subnet_id=$SUBNET_ID" -var "build_instance_profile=$BUILD_INSTANCE_PROFILE" \
           -var "kms_key_id=$KMS_KEY_ID" -var "security_group_id=$SECURITY_GROUP_ID" base.pkr.hcl
         BASE_AMI=$(python3 -c 'import json; print(json.load(open("image-manifest.json"))["builds"][-1]["artifact_id"].split(":")[1])')
         [[ "$BASE_AMI" =~ ^ami-[0-9a-f]{8,17}$ ]] || { echo "Packer did not report a base AMI" >&2; exit 1; }
-        SELECTED_AMI="$BASE_AMI"; SELECTED_REVISION="$IMAGE_REVISION"; SELECTED_PROFILE=" "
+        SELECTED_AMI="$BASE_AMI"; SELECTED_REVISION="$IMAGE_REVISION"; SELECTED_PROFILE=""
         if [ -n "$PROFILE_REVISION" ]; then
           CREW_REVISION="${IMAGE_REVISION}-crew-${PROFILE_REVISION}"
           packer build -color=false \
@@ -90,6 +99,12 @@ phases:
         put base-image-id "$BASE_AMI"
         put image-revision "$SELECTED_REVISION"
         put image-source-revision "$ADP_SOURCE_SHA"
-        put profile-revision "$SELECTED_PROFILE"
+        # SSM refuses an empty value; a base image has no Crew profile, so the
+        # parameter is removed and consumers treat "absent" as "no profile".
+        if [ -n "${SELECTED_PROFILE// /}" ]; then
+          put profile-revision "$SELECTED_PROFILE"
+        else
+          aws ssm delete-parameter --region "$REGION" --name "${SSM_PREFIX}/profile-revision" >/dev/null 2>&1 || true
+        fi
         put image-id "$SELECTED_AMI"
         echo "dev-box image published: ${SSM_PREFIX}/image-id=$SELECTED_AMI revision=$SELECTED_REVISION profile=$SELECTED_PROFILE base=$BASE_AMI source=$ADP_SOURCE_SHA"

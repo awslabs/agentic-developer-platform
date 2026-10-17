@@ -23,17 +23,28 @@ def _output(outputs: dict, name: str) -> str:
 
 
 def _permissions(permissions: list, expected: set[tuple[int, str]]) -> bool:
-    actual = set()
+    """True when the group's rules are exactly ``expected`` (port, source group) pairs.
+
+    EC2 reports rules that share protocol and port range as ONE ``IpPermission``
+    carrying several ``UserIdGroupPairs`` (the two 443 egress rules of the guest
+    group come back merged), so pairs are flattened before comparing. Any CIDR,
+    IPv6 or prefix-list source, non-TCP protocol, port range, duplicate pair or
+    unexpected pair field fails the check.
+    """
+    actual: list[tuple[int, str]] = []
     for permission in permissions:
         if permission.get("IpProtocol") != "tcp" or permission.get("FromPort") != permission.get("ToPort"):
             return False
         if permission.get("IpRanges") or permission.get("Ipv6Ranges") or permission.get("PrefixListIds"):
             return False
         sources = permission.get("UserIdGroupPairs", [])
-        if len(sources) != 1 or set(sources[0]) - {"GroupId", "UserId", "VpcId", "Description", "VpcPeeringConnectionId", "PeeringStatus", "GroupName"}:
+        if not sources:
             return False
-        actual.add((permission["FromPort"], sources[0].get("GroupId")))
-    return actual == expected and len(permissions) == len(expected)
+        for source in sources:
+            if set(source) - {"GroupId", "UserId", "VpcId", "Description", "VpcPeeringConnectionId", "PeeringStatus", "GroupName"}:
+                return False
+            actual.append((permission["FromPort"], source.get("GroupId")))
+    return len(actual) == len(set(actual)) == len(expected) and set(actual) == expected
 
 
 def _role(iam, role_arn: str, principal: dict, manifest: dict) -> str:
@@ -44,9 +55,10 @@ def _role(iam, role_arn: str, principal: dict, manifest: dict) -> str:
     require(role.get("Arn") == role_arn, "role identity mismatch")
     tags = {item["Key"]: item["Value"] for item in role.get("Tags", [])}
     require(tags.get("adp:component") == "dev-box" and tags.get("adp:deployment-id") == manifest["deployment_id"], "role ownership mismatch")
-    require(role.get("AssumeRolePolicyDocument", {}).get("Statement") == [
-        {"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": principal}
-    ], "role trust mismatch")
+    require(
+        role.get("AssumeRolePolicyDocument", {}).get("Statement") == [{"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": principal}],
+        "role trust mismatch",
+    )
     return name
 
 
@@ -74,51 +86,73 @@ def _iam(manifest: dict, outputs: dict, iam) -> None:
     guest = _role(iam, guest_arn, {"Service": "ec2.amazonaws.com"}, manifest)
     controller = _role(iam, controller_arn, {"AWS": manifest["controller_principal_arn"]}, manifest)
     guest_policies = iam.list_attached_role_policies(RoleName=guest)
-    require(not guest_policies.get("IsTruncated") and guest_policies.get("AttachedPolicies") == [
-        {"PolicyName": "AmazonSSMManagedInstanceCore", "PolicyArn": "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"}
-    ], "guest role grants mismatch")
+    require(
+        not guest_policies.get("IsTruncated")
+        and guest_policies.get("AttachedPolicies")
+        == [{"PolicyName": "AmazonSSMManagedInstanceCore", "PolicyArn": "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"}],
+        "guest role grants mismatch",
+    )
     guest_inline = iam.list_role_policies(RoleName=guest)
     gateway_arn = manifest.get("gateway_execute_arn")
     run_table_arn = manifest.get("run_table_arn")
     require(not gateway_arn or bool(run_table_arn), "guest gateway requires run registry")
     expected_guest_policies = ["approved-model-route-only"] if gateway_arn else []
-    require(not guest_inline.get("IsTruncated") and guest_inline.get("PolicyNames") == expected_guest_policies,
-            "guest inline grants mismatch")
+    require(not guest_inline.get("IsTruncated") and guest_inline.get("PolicyNames") == expected_guest_policies, "guest inline grants mismatch")
     if gateway_arn:
         policy = iam.get_role_policy(RoleName=guest, PolicyName="approved-model-route-only")["PolicyDocument"]
-        require(policy.get("Statement") == [{
-            "Effect": "Allow", "Action": ["execute-api:Invoke"],
-            "Resource": [f"{gateway_arn}/POST/agent/model/*/invoke", f"{gateway_arn}/POST/agent/crew/model-token/refresh", f"{gateway_arn}/POST/agent/crew/host-restore/context", f"{gateway_arn}/POST/agent/crew/host-restore/grant", f"{gateway_arn}/POST/agent/crew/host-restore/release"],
-        }], "guest gateway route scope mismatch")
+        require(
+            policy.get("Statement")
+            == [
+                {
+                    "Effect": "Allow",
+                    "Action": ["execute-api:Invoke"],
+                    "Resource": [
+                        f"{gateway_arn}/POST/agent/model/*/invoke",
+                        f"{gateway_arn}/POST/agent/crew/model-token/refresh",
+                        f"{gateway_arn}/POST/agent/crew/host-restore/context",
+                        f"{gateway_arn}/POST/agent/crew/host-restore/grant",
+                        f"{gateway_arn}/POST/agent/crew/host-restore/release",
+                    ],
+                }
+            ],
+            "guest gateway route scope mismatch",
+        )
     controller_attached = iam.list_attached_role_policies(RoleName=controller)
-    require(not controller_attached.get("IsTruncated") and not controller_attached.get("AttachedPolicies"),
-            "controller managed grants mismatch")
+    require(not controller_attached.get("IsTruncated") and not controller_attached.get("AttachedPolicies"), "controller managed grants mismatch")
     policies = iam.list_role_policies(RoleName=controller)
     expected_controller_policies = {"owned-host-lifecycle", "selected-ebs-key-only"}
     if run_table_arn:
         expected_controller_policies.add("owner-bound-host-runs")
-    require(not policies.get("IsTruncated") and set(policies.get("PolicyNames", [])) == expected_controller_policies,
-            "controller policies mismatch")
+    require(not policies.get("IsTruncated") and set(policies.get("PolicyNames", [])) == expected_controller_policies, "controller policies mismatch")
     if run_table_arn:
         require(_output(outputs, "run_table_arn") == run_table_arn, "run registry output mismatch")
         run_policy = iam.get_role_policy(RoleName=controller, PolicyName="owner-bound-host-runs")["PolicyDocument"]
-        require(run_policy.get("Statement") == [{
-            "Effect": "Allow",
-            "Action": ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:GetItem", "dynamodb:Query", "dynamodb:DeleteItem"],
-            "Resource": run_table_arn,
-        }], "controller run registry scope mismatch")
+        require(
+            run_policy.get("Statement")
+            == [
+                {
+                    "Effect": "Allow",
+                    "Action": ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:GetItem", "dynamodb:Query", "dynamodb:DeleteItem"],
+                    "Resource": run_table_arn,
+                }
+            ],
+            "controller run registry scope mismatch",
+        )
     lifecycle = iam.get_role_policy(RoleName=controller, PolicyName="owned-host-lifecycle")["PolicyDocument"]
     statements = lifecycle.get("Statement", [])
     require(isinstance(statements, list) and len(statements) == len(LIFECYCLE_ACTIONS), "controller policy count mismatch")
     statement_by_sid = {statement.get("Sid"): statement for statement in statements}
-    require(len(statement_by_sid) == len(statements) and set(statement_by_sid) == set(LIFECYCLE_ACTIONS),
-            "controller policy scope mismatch")
+    require(len(statement_by_sid) == len(statements) and set(statement_by_sid) == set(LIFECYCLE_ACTIONS), "controller policy scope mismatch")
     for sid, actions in LIFECYCLE_ACTIONS.items():
         statement = statement_by_sid[sid]
         observed_actions = statement.get("Action")
-        require(statement.get("Effect") == "Allow" and isinstance(observed_actions, list)
-                and len(observed_actions) == len(actions) and set(observed_actions) == actions,
-                f"controller {sid} action scope mismatch")
+        require(
+            statement.get("Effect") == "Allow"
+            and isinstance(observed_actions, list)
+            and len(observed_actions) == len(actions)
+            and set(observed_actions) == actions,
+            f"controller {sid} action scope mismatch",
+        )
     prefix = f"arn:aws:ec2:{manifest['region']}:{manifest['account_id']}"
     approved_resources = {
         f"arn:aws:ec2:{manifest['region']}::image/{manifest['image_id']}",
@@ -144,54 +178,74 @@ def _iam(manifest: dict, outputs: dict, iam) -> None:
     for sid, expected in resources_by_sid.items():
         resources = statement_by_sid[sid].get("Resource")
         if isinstance(expected, set):
-            require(isinstance(resources, list) and len(resources) == len(expected) and set(resources) == expected,
-                    f"controller {sid} resource scope mismatch")
+            require(
+                isinstance(resources, list) and len(resources) == len(expected) and set(resources) == expected,
+                f"controller {sid} resource scope mismatch",
+            )
         else:
             require(resources == expected, f"controller {sid} resource scope mismatch")
-    require(statement_by_sid["Inventory"].get("Condition", {}).get("StringEquals", {}).get("aws:RequestedRegion") == manifest["region"],
-            "controller inventory region scope mismatch")
-    require(statement_by_sid["ReadCommandResult"].get("Condition") == {"StringEquals": {"aws:RequestedRegion": manifest["region"]}},
-            "controller command result region scope mismatch")
+    require(
+        statement_by_sid["Inventory"].get("Condition", {}).get("StringEquals", {}).get("aws:RequestedRegion") == manifest["region"],
+        "controller inventory region scope mismatch",
+    )
+    require(
+        statement_by_sid["ReadCommandResult"].get("Condition") == {"StringEquals": {"aws:RequestedRegion": manifest["region"]}},
+        "controller command result region scope mismatch",
+    )
     for sid in ("OperateOwnedInstances", "OperateOwnedDisks", "OperateOwnedAttachments", "SendOwnedInstanceCommand"):
         condition = statement_by_sid[sid].get("Condition", {})
         scope = condition.get("StringEquals", {})
-        require(scope.get("aws:ResourceTag/adp:deployment-id") == manifest["deployment_id"]
-                and scope.get("aws:ResourceTag/adp:component") == "dev-box", f"controller {sid} deployment scope mismatch")
+        require(
+            scope.get("aws:ResourceTag/adp:deployment-id") == manifest["deployment_id"] and scope.get("aws:ResourceTag/adp:component") == "dev-box",
+            f"controller {sid} deployment scope mismatch",
+        )
         require(condition.get("Null", {}).get("aws:ResourceTag/adp:owner-id") == "false", f"controller {sid} owner scope missing")
     for sid in ("LaunchOwnedInstance", "LaunchOwnedInterface", "LaunchOwnedVolume", "CreateOwnedDisk", "TagOnCreation"):
         condition = statement_by_sid[sid].get("Condition", {})
         scope = condition.get("StringEquals", {})
-        require(scope.get("aws:RequestTag/adp:deployment-id") == manifest["deployment_id"]
-                and scope.get("aws:RequestTag/adp:component") == "dev-box"
-                and condition.get("Null", {}).get("aws:RequestTag/adp:owner-id") == "false",
-                f"controller {sid} request scope mismatch")
-    require(statement_by_sid["LaunchOwnedInstance"]["Condition"]["StringEquals"].get("ec2:InstanceType") == manifest["instance_size"]
-            and statement_by_sid["LaunchOwnedInstance"]["Condition"]["StringEquals"].get("ec2:MetadataHttpTokens") == "required"
-            and statement_by_sid["LaunchOwnedInterface"]["Condition"].get("Bool", {}).get("ec2:AssociatePublicIpAddress") == "false",
-            "controller launch security mismatch")
-    require(statement_by_sid["CreateOwnedDisk"]["Condition"].get("Bool", {}).get("ec2:Encrypted") == "true"
-            and statement_by_sid["CreateOwnedDisk"]["Condition"].get("NumericLessThanEquals", {}).get("ec2:VolumeSize") == manifest["workspace_disk_gb"],
-            "controller disk security mismatch")
+        require(
+            scope.get("aws:RequestTag/adp:deployment-id") == manifest["deployment_id"]
+            and scope.get("aws:RequestTag/adp:component") == "dev-box"
+            and condition.get("Null", {}).get("aws:RequestTag/adp:owner-id") == "false",
+            f"controller {sid} request scope mismatch",
+        )
+    require(
+        statement_by_sid["LaunchOwnedInstance"]["Condition"]["StringEquals"].get("ec2:InstanceType") == manifest["instance_size"]
+        and statement_by_sid["LaunchOwnedInstance"]["Condition"]["StringEquals"].get("ec2:MetadataHttpTokens") == "required"
+        and statement_by_sid["LaunchOwnedInterface"]["Condition"].get("Bool", {}).get("ec2:AssociatePublicIpAddress") == "false",
+        "controller launch security mismatch",
+    )
+    require(
+        statement_by_sid["CreateOwnedDisk"]["Condition"].get("Bool", {}).get("ec2:Encrypted") == "true"
+        and statement_by_sid["CreateOwnedDisk"]["Condition"].get("NumericLessThanEquals", {}).get("ec2:VolumeSize") == manifest["workspace_disk_gb"],
+        "controller disk security mismatch",
+    )
     key_policy = iam.get_role_policy(RoleName=controller, PolicyName="selected-ebs-key-only")["PolicyDocument"]
     key_statements = key_policy.get("Statement", [])
     expected_key_actions = [
         {"kms:DescribeKey", "kms:Decrypt", "kms:GenerateDataKeyWithoutPlaintext"},
         {"kms:CreateGrant"},
     ]
-    require(len(key_statements) == 2 and all(
-        statement.get("Effect") == "Allow" and statement.get("Resource") == manifest["kms_key_arn"]
-        and isinstance(statement.get("Action"), list) and set(statement["Action"]) == actions
-        and statement.get("Condition", {}).get("StringEquals", {}).get("kms:ViaService") == f"ec2.{manifest['region']}.amazonaws.com"
-        and statement.get("Condition", {}).get("StringEquals", {}).get("kms:CallerAccount") == manifest["account_id"]
-        for statement, actions in zip(key_statements, expected_key_actions, strict=True)
-    ), "controller KMS key scope mismatch")
-    require(key_statements[1]["Condition"].get("Bool", {}).get("kms:GrantIsForAWSResource") == "true",
-            "controller KMS grant scope mismatch")
+    require(
+        len(key_statements) == 2
+        and all(
+            statement.get("Effect") == "Allow"
+            and statement.get("Resource") == manifest["kms_key_arn"]
+            and isinstance(statement.get("Action"), list)
+            and set(statement["Action"]) == actions
+            and statement.get("Condition", {}).get("StringEquals", {}).get("kms:ViaService") == f"ec2.{manifest['region']}.amazonaws.com"
+            and statement.get("Condition", {}).get("StringEquals", {}).get("kms:CallerAccount") == manifest["account_id"]
+            for statement, actions in zip(key_statements, expected_key_actions, strict=True)
+        ),
+        "controller KMS key scope mismatch",
+    )
+    require(key_statements[1]["Condition"].get("Bool", {}).get("kms:GrantIsForAWSResource") == "true", "controller KMS grant scope mismatch")
     profile_arn = _output(outputs, "guest_instance_profile_arn")
     profile = iam.get_instance_profile(InstanceProfileName=profile_arn.rsplit("/", 1)[1])["InstanceProfile"]
-    require(profile.get("Arn") == profile_arn and [role["Arn"] for role in profile.get("Roles", [])] == [guest_arn],
-            "instance profile must contain only the guest role")
-
+    require(
+        profile.get("Arn") == profile_arn and [role["Arn"] for role in profile.get("Roles", [])] == [guest_arn],
+        "instance profile must contain only the guest role",
+    )
 
 
 def verify_release(manifest: dict, outputs: dict, ec2, iam, controller=None) -> dict:
@@ -206,14 +260,23 @@ def verify_release(manifest: dict, outputs: dict, ec2, iam, controller=None) -> 
     image = images[0]
     tags = {item["Key"]: item["Value"] for item in image.get("Tags", [])}
     require(image.get("OwnerId") == manifest["account_id"], "AMI owner mismatch")
-    require(tags.get("adp:component") == "dev-box" and tags.get("adp:source-revision") == manifest["source_revision"]
-            and tags.get("adp:image-revision") == manifest["image_revision"], "AMI source revision mismatch")
+    require(
+        tags.get("adp:component") == "dev-box"
+        and tags.get("adp:source-revision") == manifest["source_revision"]
+        and tags.get("adp:image-revision") == manifest["image_revision"],
+        "AMI source revision mismatch",
+    )
     profile_revision = manifest.get("crew_profile_revision")
     if manifest["dashboard_enabled"] or profile_revision is not None:
-        require(isinstance(profile_revision, str) and bool(profile_revision)
-                and tags.get("adp:profile-revision") == profile_revision, "Crew profile AMI mismatch")
-    require(all(mapping.get("Ebs", {}).get("Encrypted") is True for mapping in image.get("BlockDeviceMappings", []))
-            and bool(image.get("BlockDeviceMappings")), "AMI disk encryption mismatch")
+        require(
+            isinstance(profile_revision, str) and bool(profile_revision) and tags.get("adp:profile-revision") == profile_revision,
+            "Crew profile AMI mismatch",
+        )
+    require(
+        all(mapping.get("Ebs", {}).get("Encrypted") is True for mapping in image.get("BlockDeviceMappings", []))
+        and bool(image.get("BlockDeviceMappings")),
+        "AMI disk encryption mismatch",
+    )
     template_id = _output(outputs, "launch_template_id")
     version = outputs.get("launch_template_version", {}).get("value")
     require(type(version) is int and version > 0, "missing immutable launch template version")
@@ -225,14 +288,19 @@ def verify_release(manifest: dict, outputs: dict, ec2, iam, controller=None) -> 
     require(definition.get("MetadataOptions", {}).get("HttpTokens") == "required", "IMDSv2 mismatch")
     interfaces = definition.get("NetworkInterfaces", [])
     guest_group = _output(outputs, "guest_security_group_id")
-    require(len(interfaces) == 1 and interfaces[0].get("AssociatePublicIpAddress") is False
-            and interfaces[0].get("SubnetId") == manifest["private_subnet_id"]
-            and interfaces[0].get("Groups") == [guest_group], "private network mismatch")
-    require(definition.get("IamInstanceProfile", {}).get("Arn") == _output(outputs, "guest_instance_profile_arn"),
-            "guest profile mismatch")
+    require(
+        len(interfaces) == 1
+        and interfaces[0].get("AssociatePublicIpAddress") is False
+        and interfaces[0].get("SubnetId") == manifest["private_subnet_id"]
+        and interfaces[0].get("Groups") == [guest_group],
+        "private network mismatch",
+    )
+    require(definition.get("IamInstanceProfile", {}).get("Arn") == _output(outputs, "guest_instance_profile_arn"), "guest profile mismatch")
     mappings = definition.get("BlockDeviceMappings", [])
-    require(len(mappings) == 1 and mappings[0].get("Ebs", {}).get("Encrypted") is True
-            and mappings[0]["Ebs"].get("DeleteOnTermination") is True, "replaceable encrypted root mismatch")
+    require(
+        len(mappings) == 1 and mappings[0].get("Ebs", {}).get("Encrypted") is True and mappings[0]["Ebs"].get("DeleteOnTermination") is True,
+        "replaceable encrypted root mismatch",
+    )
     require(not definition.get("UserData"), "user data must not contain secrets")
     groups = ec2.describe_security_groups(GroupIds=[guest_group]).get("SecurityGroups", [])
     require(len(groups) == 1 and groups[0].get("GroupId") == guest_group, "guest security group mismatch")
@@ -244,10 +312,13 @@ def verify_release(manifest: dict, outputs: dict, ec2, iam, controller=None) -> 
     status = manifest["controller_status"]
     if status == "present":
         expected_digest = manifest.get("controller_digest")
-        require(isinstance(expected_digest, str) and len(expected_digest) == 71
-                and expected_digest.startswith("sha256:")
-                and all(character in "0123456789abcdef" for character in expected_digest[7:]),
-                "controller digest missing or invalid")
+        require(
+            isinstance(expected_digest, str)
+            and len(expected_digest) == 71
+            and expected_digest.startswith("sha256:")
+            and all(character in "0123456789abcdef" for character in expected_digest[7:]),
+            "controller digest missing or invalid",
+        )
     require(status in ("absent", "present"), "unknown controller status")
     ready = False
     if status == "present":
@@ -294,8 +365,9 @@ def main() -> None:
     arguments = parser.parse_args()
     import boto3
 
-    receipt = verify_release(json.loads(arguments.manifest.read_text()),
-                             json.loads(arguments.outputs.read_text()), boto3.client("ec2"), boto3.client("iam"))
+    receipt = verify_release(
+        json.loads(arguments.manifest.read_text()), json.loads(arguments.outputs.read_text()), boto3.client("ec2"), boto3.client("iam")
+    )
     arguments.receipt.write_text(json.dumps(receipt, sort_keys=True, indent=2) + "\n")
 
 

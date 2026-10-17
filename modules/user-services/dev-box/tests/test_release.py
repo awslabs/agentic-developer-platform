@@ -51,17 +51,20 @@ def test_release_manifest_is_deterministic_and_excludes_connection_label(dispatc
     assert len(manifest["manifest_sha256"]) == 64
 
 
-@pytest.mark.parametrize("field,value", [
-    ("adp_source_revision", "f" * 40),
-    ("adp_definition_revision", "f" * 40),
-    ("adp_correlation", "missing"),
-    ("customer_aws_label", ""),
-    ("customer_account_id", ""),
-    ("workspace_disk_gb", 20000),
-    ("allowed_sizes", ["t3.medium"]),
-    ("max_disk_gb", 20),
-    ("image_id", "latest"),
-])
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("adp_source_revision", "f" * 40),
+        ("adp_definition_revision", "f" * 40),
+        ("adp_correlation", "missing"),
+        ("customer_aws_label", ""),
+        ("customer_account_id", ""),
+        ("workspace_disk_gb", 20000),
+        ("allowed_sizes", ["t3.medium"]),
+        ("max_disk_gb", 20),
+        ("image_id", "latest"),
+    ],
+)
 def test_invalid_dispatch_rejected_before_release(dispatch, field, value):
     dispatch[field] = value
     with pytest.raises(ValueError):
@@ -75,11 +78,15 @@ def test_cli_uses_selected_connection_without_publishing_its_label(dispatch, tmp
 
     output = tmp_path / "release.json"
     environment = dict(os.environ)
-    environment.update({"DEV_BOX_" + key.upper(): json.dumps(value) if isinstance(value, (list, bool)) else str(value) for key, value in dispatch.items()})
+    environment.update(
+        {"DEV_BOX_" + key.upper(): json.dumps(value) if isinstance(value, (list, bool)) else str(value) for key, value in dispatch.items()}
+    )
     result = subprocess.run(
-        [sys.executable, str(MODULE_PATH), "--from-env", "--actual-source", "a" * 40,
-         "--actual-definition", "b" * 40, "--output", str(output)],
-        check=False, env=environment, capture_output=True, text=True,
+        [sys.executable, str(MODULE_PATH), "--from-env", "--actual-source", "a" * 40, "--actual-definition", "b" * 40, "--output", str(output)],
+        check=False,
+        env=environment,
+        capture_output=True,
+        text=True,
     )
     assert result.returncode == 0, result.stderr
     manifest = json.loads(output.read_text())
@@ -96,9 +103,21 @@ def test_missing_connection_rejected_without_creating_release(dispatch, tmp_path
     fixture.write_text(json.dumps(dispatch))
     output = tmp_path / "release.json"
     result = subprocess.run(
-        [sys.executable, str(MODULE_PATH), "--dispatch", str(fixture),
-         "--actual-source", "a" * 40, "--actual-definition", "b" * 40,
-         "--output", str(output)], check=False, capture_output=True, text=True,
+        [
+            sys.executable,
+            str(MODULE_PATH),
+            "--dispatch",
+            str(fixture),
+            "--actual-source",
+            "a" * 40,
+            "--actual-definition",
+            "b" * 40,
+            "--output",
+            str(output),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
     )
     assert result.returncode != 0
     assert "invalid selected connection" in result.stderr
@@ -107,14 +126,10 @@ def test_missing_connection_rejected_without_creating_release(dispatch, tmp_path
 
 def test_host_run_table_is_opt_in_and_pinned_to_approved_account(dispatch):
     assert "run_table_arn" not in MODULE.create_manifest(dispatch, "a" * 40, "b" * 40)
-    dispatch["run_table_arn"] = (
-        "arn:aws:dynamodb:us-east-1:000000000000:table/example-host-runs"
-    )
+    dispatch["run_table_arn"] = "arn:aws:dynamodb:us-east-1:000000000000:table/example-host-runs"
     manifest = MODULE.create_manifest(dispatch, "a" * 40, "b" * 40)
     assert manifest["run_table_arn"] == dispatch["run_table_arn"]
-    dispatch["run_table_arn"] = (
-        "arn:aws:dynamodb:us-east-1:999999999999:table/other-runs"
-    )
+    dispatch["run_table_arn"] = "arn:aws:dynamodb:us-east-1:999999999999:table/other-runs"
     with pytest.raises(ValueError, match="host run table"):
         MODULE.create_manifest(dispatch, "a" * 40, "b" * 40)
 
@@ -159,3 +174,40 @@ def test_dashboard_release_requires_pinned_crew_profile(dispatch):
     manifest = MODULE.create_manifest(dispatch, "a" * 40, "b" * 40)
     assert manifest["crew_profile_revision"] == "crew-r1"
     assert manifest["dashboard_enabled"] is True
+
+
+def test_permissions_accept_rules_merged_by_ec2_into_one_entry():
+    """EC2 merges same-port rules into one IpPermission with several group pairs."""
+    import importlib.util as _util
+
+    runtime_spec = _util.spec_from_file_location("dev_box_runtime", MODULE_PATH.parent / "runtime.py")
+    runtime = _util.module_from_spec(runtime_spec)
+    runtime_spec.loader.exec_module(runtime)
+    _permissions = runtime._permissions
+
+    expected = {(443, "sg-gateway"), (443, "sg-ssm")}
+    merged = [
+        {
+            "IpProtocol": "tcp",
+            "FromPort": 443,
+            "ToPort": 443,
+            "IpRanges": [],
+            "Ipv6Ranges": [],
+            "PrefixListIds": [],
+            "UserIdGroupPairs": [{"GroupId": "sg-gateway", "UserId": "1"}, {"GroupId": "sg-ssm", "UserId": "1"}],
+        }
+    ]
+    split = [
+        {"IpProtocol": "tcp", "FromPort": 443, "ToPort": 443, "UserIdGroupPairs": [{"GroupId": "sg-gateway", "UserId": "1"}]},
+        {"IpProtocol": "tcp", "FromPort": 443, "ToPort": 443, "UserIdGroupPairs": [{"GroupId": "sg-ssm", "UserId": "1"}]},
+    ]
+    assert _permissions(merged, expected)
+    assert _permissions(split, expected)
+    extra_cidr = [dict(merged[0], IpRanges=[{"CidrIp": "0.0.0.0/0"}])]
+    assert not _permissions(extra_cidr, expected)
+    extra_pair = [dict(merged[0], UserIdGroupPairs=merged[0]["UserIdGroupPairs"] + [{"GroupId": "sg-other", "UserId": "1"}])]
+    assert not _permissions(extra_pair, expected)
+    duplicate = [dict(merged[0], UserIdGroupPairs=merged[0]["UserIdGroupPairs"] + [{"GroupId": "sg-ssm", "UserId": "1"}])]
+    assert not _permissions(duplicate, expected)
+    assert not _permissions([dict(merged[0], ToPort=444)], expected)
+    assert not _permissions([], expected)

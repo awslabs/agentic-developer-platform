@@ -40,6 +40,14 @@ source "amazon-ebs" "dev_box" {
   region                      = var.region
   subnet_id                   = var.subnet_id
   associate_public_ip_address = false
+  # The platform account enforces IMDSv2 (httpTokensEnforced); the build instance and
+  # the resulting AMI both require session tokens, which the guest controller expects.
+  imds_support = "v2.0"
+  metadata_options {
+    http_endpoint               = "enabled"
+    http_tokens                 = "required"
+    http_put_response_hop_limit = 1
+  }
   ssh_interface               = "session_manager"
   ssh_username                = "ec2-user"
   iam_instance_profile        = var.build_instance_profile
