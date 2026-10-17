@@ -947,14 +947,16 @@ passing protected SCN-8068-04 live-evaluation evidence. Neither replaces indepen
 These receipts and private rollout bindings are supplied at the coordinator-owned deployment
 boundary; until then the stages fail closed. Administrator-only `--bootstrap-ci` remains separate.
 For `SCN-8068-04`, the protected dev evaluation needs an approved private component manifest
-(`ADP_TOOLS_RELEASE_MANIFEST_JSON`) and a private independent readback module named by
-`ADP_TOOLS_RELEASE_OBSERVER_MODULE`. It matches every selected component's workflow, source,
-run/attempt and deployed digest, checks the gateway and façade against the runner's pinned images,
-and reads the complete runtime set before and after the handoff. Missing bindings or changed images
-block the case; an isolated fixture cannot claim live acceptance. The coordinator provides the
-private observer under the selected protected identity and reviews compatibility; no live target
-addresses, receipts or credential material are committed. The test window remains unqualified
-until post-deploy independent reads and bounded evaluation pass.
+(`ADP_TOOLS_RELEASE_MANIFEST_JSON`) and resource selectors (`ADP_TOOLS_RELEASE_SELECTORS_JSON`).
+The [repository-owned observer](release-observer.md) loads from the clean checkout and independently
+reads the selected workloads, pods, Lambda and AgentCore targets before and after the handoff.
+It never receives expected digests. The verifier matches each component's workflow, source,
+run/attempt and deployed digest, including the runner's pinned gateway and façade images.
+Missing bindings, unsupported components, failed reads or changed runtime images fail the case;
+an isolated fixture cannot claim live acceptance. The workflow persists its owned kubeconfig across
+steps and always removes its private configuration. No live target addresses, receipts or credentials
+are committed. The test window remains unqualified until post-deploy independent reads and bounded
+evaluation pass.
 
 The protected shared apply retains the nineteen pre-retirement REST/Lambda/worker-policy addresses
 in the **same existing shared state** only when the private existing-installation retention switch

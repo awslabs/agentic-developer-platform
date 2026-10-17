@@ -75,6 +75,19 @@ run "release_uses_dedicated_subject_state_and_browser_group" {
     ])
     error_message = "Table writes may not reach any other existing resource."
   }
+
+  assert {
+    condition = alltrue(flatten([for action in ["codebuild:BatchGetBuilds", "codebuild:StopBuild"] : [
+      for resource in [
+        "arn:aws:codebuild:us-east-1:123456789012:project/adp-test-shared-tools-build",
+        "arn:aws:codebuild:us-east-1:123456789012:project/other-project",
+        "arn:aws:codebuild:us-east-1:123456789012:build/adp-test-shared-tools-build:example"
+        ] : anytrue([for s in jsondecode(aws_iam_role_policy.shared_tools_deployment[0].policy).Statement :
+          contains(flatten([s.Action]), action) && contains(flatten([s.Resource]), resource)
+      ]) == (resource == "arn:aws:codebuild:us-east-1:123456789012:project/adp-test-shared-tools-build")
+    ]]))
+    error_message = "CodeBuild polling and stop require the exact project ARN, never another project or a build ARN."
+  }
 }
 
 run "wrong_or_missing_state_blocks_release_role" {

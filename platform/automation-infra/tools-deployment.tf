@@ -41,14 +41,15 @@ variable "tools_inputs_secret_arn" {
 }
 
 locals {
-  tools_account      = data.aws_caller_identity.current.account_id
-  tools_cluster      = "arn:aws:eks:${var.aws_region}:${local.tools_account}:cluster/${var.cluster_name}"
-  tools_repository   = "arn:aws:ecr:${var.aws_region}:${local.tools_account}:repository/adp-tools-facade"
-  tools_state_bucket = "arn:aws:s3:::adp-terraform-state-${local.tools_account}"
-  tools_state_key    = "tools/platform/${var.environment}.tfstate"
-  tools_state_object = "${local.tools_state_bucket}/${local.tools_state_key}"
-  tools_state_lock   = "${local.tools_state_object}.tflock"
-  tools_function     = "arn:aws:lambda:${var.aws_region}:${local.tools_account}:function:adp-tools-${var.environment}-interceptor"
+  tools_account            = data.aws_caller_identity.current.account_id
+  tools_cluster            = "arn:aws:eks:${var.aws_region}:${local.tools_account}:cluster/${var.cluster_name}"
+  tools_repository         = "arn:aws:ecr:${var.aws_region}:${local.tools_account}:repository/adp-tools-facade"
+  tools_gateway_repository = "arn:aws:ecr:${var.aws_region}:${local.tools_account}:repository/adp-gateway"
+  tools_state_bucket       = "arn:aws:s3:::adp-terraform-state-${local.tools_account}"
+  tools_state_key          = "tools/platform/${var.environment}.tfstate"
+  tools_state_object       = "${local.tools_state_bucket}/${local.tools_state_key}"
+  tools_state_lock         = "${local.tools_state_object}.tflock"
+  tools_function           = "arn:aws:lambda:${var.aws_region}:${local.tools_account}:function:adp-tools-${var.environment}-interceptor"
   # Deployment context and release receipts (#7624); bucket and prefix match modules/gateway/infra/deployment-evidence.
   tools_evidence_objects = "arn:aws:s3:::adp-${var.environment}-deployment-evidence-${local.tools_account}/deployment-evidence/v1/*"
   # Shared AgentCore tools Lambda (web search, code interpreter, browser): the release root only reads it to verify it trusts this gateway.
@@ -65,10 +66,11 @@ locals {
     "gateway-id", "gateway-arn", "gateway-url", "kms-key-arn", "caller-role-arn",
     "target-role-arn", "targets", "assertion-signing-key-arn", "execution-table-name", "release",
   ] : "arn:aws:ssm:${var.aws_region}:${local.tools_account}:parameter/adp/${var.environment}/tools/${key}"]
-  tools_ssm_read = concat(local.tools_ssm_release, [
+  tools_ssm_read_only = [
     "arn:aws:ssm:${var.aws_region}:${local.tools_account}:parameter/adp/${var.environment}/gateway/internal-plane-alb-dns",
     "arn:aws:ssm:${var.aws_region}:${local.tools_account}:parameter/adp/${var.environment}/gateway/apigw-invoke-url",
-  ])
+  ]
+  tools_ssm_read          = concat(local.tools_ssm_release, local.tools_ssm_read_only)
   tools_gateway_resources = concat([var.tools_gateway_arn], var.tools_gateway_target_arns)
   tools_resource_grants = concat([
     { Sid = "CallerIdentity", Effect = "Allow", Action = ["sts:GetCallerIdentity", "ecr:GetAuthorizationToken"], Resource = "*" },
@@ -78,15 +80,17 @@ locals {
       "ecr:BatchCheckLayerAvailability", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart",
       "ecr:CompleteLayerUpload", "ecr:PutImage",
     ], Resource = local.tools_repository },
+    { Sid = "GatewayImageRead", Effect = "Allow", Action = ["ecr:DescribeImages"], Resource = local.tools_gateway_repository },
     { Sid = "BuildProject", Effect = "Allow", Action = ["codebuild:StartBuild", "codebuild:BatchGetProjects"], Resource = local.tools_build_project },
-    { Sid = "BuildEvidence", Effect = "Allow", Action = ["codebuild:BatchGetBuilds"], Resource = local.tools_build },
+    { Sid = "BuildEvidence", Effect = "Allow", Action = ["codebuild:BatchGetBuilds"], Resource = local.tools_build_project },
     { Sid = "StateBucket", Effect = "Allow", Action = ["s3:ListBucket"], Resource = local.tools_state_bucket,
     Condition = { StringLike = { "s3:prefix" = [local.tools_state_key, "${local.tools_state_key}.tflock"] } } },
     { Sid = "ReleaseState", Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject"], Resource = local.tools_state_object },
     { Sid = "ReleaseStateLock", Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], Resource = local.tools_state_lock },
     { Sid = "BuildSource", Effect = "Allow", Action = ["s3:PutObject"], Resource = local.tools_build_source },
-    { Sid = "ReadReleaseInputs", Effect = "Allow", Action = ["ssm:GetParameter"], Resource = local.tools_ssm_read },
-    { Sid = "PublishReleaseContext", Effect = "Allow", Action = ["ssm:PutParameter"], Resource = local.tools_ssm_release },
+    # Share exact ARN sets without repeating ten release keys across both grants.
+    { Sid = "ReadReleaseInputs", Effect = "Allow", Action = ["ssm:GetParameter"], Resource = local.tools_ssm_read_only },
+    { Sid = "PublishReleaseContext", Effect = "Allow", Action = ["ssm:GetParameter", "ssm:PutParameter"], Resource = local.tools_ssm_release },
     { Sid = "InterceptorCode", Effect = "Allow", Action = [
       "lambda:GetFunction", "lambda:GetFunctionConfiguration", "lambda:UpdateFunctionCode", "lambda:PublishVersion",
       "lambda:GetAlias", "lambda:CreateAlias", "lambda:UpdateAlias", "lambda:ListVersionsByFunction",
@@ -123,10 +127,16 @@ resource "aws_iam_role" "tools_deployment" {
 }
 
 resource "aws_iam_role_policy" "tools_deployment" {
-  count  = var.enable_tools_deployment ? 1 : 0
-  name   = "tools-platform-release"
-  role   = aws_iam_role.tools_deployment[0].id
-  policy = jsonencode({ Version = "2012-10-17", Statement = local.tools_resource_grants })
+  count = var.enable_tools_deployment ? 1 : 0
+  name  = "tools-platform-release"
+  role  = aws_iam_role.tools_deployment[0].id
+  # Legacy installations keep their action denial in this same document. Retain
+  # it atomically when replacing the broad legacy grants, before the standalone
+  # ceiling exists. The duplicate denial also preserves already-owned identities.
+  policy = jsonencode({ Version = "2012-10-17", Statement = concat(local.tools_resource_grants, [
+    { Sid = "DenyOtherAPIs", Effect = "Deny", NotAction = local.tools_actions, Resource = "*" }
+  ]) })
+  depends_on = [aws_iam_role_policy_attachment.tools_deployment_resource_ceiling]
   lifecycle {
     precondition {
       condition     = var.tools_gateway_arn != "" && startswith(var.tools_gateway_arn, "arn:aws:bedrock-agentcore:${var.aws_region}:${local.tools_account}:gateway/")
@@ -139,20 +149,21 @@ resource "aws_iam_role_policy" "tools_deployment" {
   }
 }
 
-resource "aws_iam_role_policy" "tools_deployment_ceiling" {
-  count = var.enable_tools_deployment ? 1 : 0
-  name  = "tools-platform-denials"
-  role  = aws_iam_role.tools_deployment[0].id
-  policy = jsonencode({ Version = "2012-10-17", Statement = concat([
-    { Sid = "DenyOtherAPIs", Effect = "Deny", NotAction = local.tools_actions, Resource = "*" },
+# Keep the action ceiling inline and attach resource ceilings separately. IAM's
+# inline quota is aggregate across the role, not per inline policy. These deny
+# statements keep the same exact resources/actions; attach them before reducing
+# the existing inline ceiling, so the migration never drops its resource bounds.
+locals {
+  tools_resource_denials = concat([
     { Sid = "DenyIdentityMutation", Effect = "Deny", Action = ["iam:*", "sts:AssumeRole", "sts:AssumeRoleWithWebIdentity"], Resource = "*" },
     { Sid = "DenyKeyMutation", Effect = "Deny", Action = ["kms:PutKeyPolicy", "kms:CreateKey", "kms:ScheduleKeyDeletion", "kms:DisableKey"], Resource = "*" },
     { Sid = "DenyOtherClusters", Effect = "Deny", Action = "eks:DescribeCluster", NotResource = local.tools_cluster },
     { Sid = "DenyOtherRepositories", Effect = "Deny", Action = [
-      "ecr:DescribeRepositories", "ecr:DescribeImages", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer",
+      "ecr:DescribeRepositories", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer",
       "ecr:BatchCheckLayerAvailability", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart",
       "ecr:CompleteLayerUpload", "ecr:PutImage",
     ], NotResource = local.tools_repository },
+    { Sid = "DenyOtherImageReads", Effect = "Deny", Action = "ecr:DescribeImages", NotResource = [local.tools_repository, local.tools_gateway_repository] },
     { Sid = "DenyOtherFunctions", Effect = "Deny", Action = "lambda:*", NotResource = [local.tools_function, "${local.tools_function}:*", local.tools_shared_function, "${local.tools_shared_function}:*"] },
     { Sid = "DenySharedToolsWrites", Effect = "Deny", Action = local.tools_shared_function_writes, Resource = [local.tools_shared_function, "${local.tools_shared_function}:*"] },
     { Sid = "DenyOtherGatewayResources", Effect = "Deny", Action = "bedrock-agentcore:*", NotResource = local.tools_gateway_resources },
@@ -163,12 +174,45 @@ resource "aws_iam_role_policy" "tools_deployment_ceiling" {
     { Sid = "DenyOtherBuckets", Effect = "Deny", Action = "s3:ListBucket", NotResource = local.tools_state_bucket },
     { Sid = "DenyOtherStatePrefixes", Effect = "Deny", Action = "s3:ListBucket", Resource = local.tools_state_bucket,
     Condition = { StringNotLike = { "s3:prefix" = [local.tools_state_key, "${local.tools_state_key}.tflock"] } } },
-    { Sid = "DenyOtherParameterReads", Effect = "Deny", Action = "ssm:GetParameter", NotResource = local.tools_ssm_read },
-    { Sid = "DenyOtherParameterWrites", Effect = "Deny", Action = "ssm:PutParameter", NotResource = local.tools_ssm_release },
+    # Equivalent ceiling: both actions denied outside the full read set, and
+    # writes additionally denied on its two read-only keys. This avoids another
+    # copy of the ten release ARNs within the role's aggregate inline quota.
+    { Sid = "DenyOtherParameterReads", Effect = "Deny", Action = ["ssm:GetParameter", "ssm:PutParameter"], NotResource = local.tools_ssm_read },
+    { Sid = "DenyOtherParameterWrites", Effect = "Deny", Action = "ssm:PutParameter", Resource = local.tools_ssm_read_only },
     { Sid = "DenyOtherBuilds", Effect = "Deny", Action = ["codebuild:StartBuild", "codebuild:BatchGetProjects", "codebuild:BatchGetBuilds"], NotResource = [local.tools_build_project, local.tools_build] },
     ], var.tools_inputs_secret_arn == "" ? [] : [
     { Sid = "DenyOtherSecrets", Effect = "Deny", Action = "secretsmanager:GetSecretValue", NotResource = var.tools_inputs_secret_arn },
-  ]) })
+  ])
+}
+
+resource "aws_iam_policy" "tools_deployment_resource_ceiling" {
+  count  = var.enable_tools_deployment ? 1 : 0
+  name   = "${var.name_prefix}-tools-release-resource-ceiling"
+  policy = jsonencode({ Version = "2012-10-17", Statement = local.tools_resource_denials })
+  lifecycle {
+    precondition {
+      condition     = length(jsonencode({ Version = "2012-10-17", Statement = local.tools_resource_denials })) <= 6144
+      error_message = "Exact tools resource ceilings exceed the managed-policy quota; split them without broadening authority."
+    }
+  }
+}
+
+resource "aws_iam_role_policy_attachment" "tools_deployment_resource_ceiling" {
+  count      = var.enable_tools_deployment ? 1 : 0
+  role       = aws_iam_role.tools_deployment[0].name
+  policy_arn = aws_iam_policy.tools_deployment_resource_ceiling[0].arn
+}
+
+resource "aws_iam_role_policy" "tools_deployment_ceiling" {
+  count = var.enable_tools_deployment ? 1 : 0
+  name  = "tools-platform-denials"
+  role  = aws_iam_role.tools_deployment[0].id
+  policy = jsonencode({ Version = "2012-10-17", Statement = [
+    { Sid = "DenyOtherAPIs", Effect = "Deny", NotAction = local.tools_actions, Resource = "*" }
+  ] })
+  # Shrink the existing combined legacy inline policy first. Creating this
+  # additional inline document while the old one remains can exceed 10,240 bytes.
+  depends_on = [aws_iam_role_policy.tools_deployment]
 }
 
 resource "aws_eks_access_entry" "tools_deployment" {

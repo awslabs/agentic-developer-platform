@@ -87,8 +87,12 @@ jobs:
           role=$(aws sts get-caller-identity --query Arn --output text)
           [[ "$account" == "$EXPECTED_ACCOUNT" && "$EXPECTED_ROLE" =~ ^arn:aws:iam::${account}:role/adp-[a-z0-9-]+-trusted-deployment$ ]]
           [[ "$role" == "arn:aws:sts::${account}:assumed-role/${EXPECTED_ROLE##*/}/deploy-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" ]]
+          umask 077
+          # Persist only this job's owned file; later steps use the same protected identity.
+          rm -f -- "$RUNNER_TEMP/tools-eval-kubeconfig"
           aws eks update-kubeconfig --name "$EKS_CLUSTER" --region "$AWS_REGION" --kubeconfig "$RUNNER_TEMP/tools-eval-kubeconfig" >/dev/null
           export KUBECONFIG="$RUNNER_TEMP/tools-eval-kubeconfig"
+          printf 'KUBECONFIG=%s\n' "$KUBECONFIG" >> "$GITHUB_ENV"
           gateway_image=$(kubectl get deployment bedrockgateway -n adp-gateway -o json | jq -r '[.spec.template.spec.containers[] | select(.name == "bedrockgateway") | .image] | if length == 1 then .[0] else empty end')
           facade_image=$(kubectl get deployment tools-facade -n "$TOOLS_NAMESPACE" -o json | jq -r '[.spec.template.spec.containers[] | select(.name == "tools-facade") | .image] | if length == 1 then .[0] else empty end')
           for component in gateway facade; do
@@ -107,17 +111,19 @@ jobs:
         if: inputs.scenario_filter == 'SCN-8068-04'
         env:
           PRIVATE_RELEASE_MANIFEST: ${{ secrets.ADP_TOOLS_RELEASE_MANIFEST_JSON }}
-          PRIVATE_RELEASE_OBSERVER: ${{ vars.ADP_TOOLS_RELEASE_OBSERVER_MODULE }}
+          PRIVATE_RELEASE_SELECTORS: ${{ secrets.ADP_TOOLS_RELEASE_SELECTORS_JSON }}
         run: |
           set -euo pipefail
-          [[ -n "$PRIVATE_RELEASE_MANIFEST" && "$PRIVATE_RELEASE_OBSERVER" =~ ^tests\.e2e\.tools\.private_release_[a-z0-9_]+$ ]] || {
-            echo 'Coordinator: supply the approved private component manifest and independent readback module' >&2
+          [[ -n "$PRIVATE_RELEASE_MANIFEST" && -n "$PRIVATE_RELEASE_SELECTORS" ]] || {
+            echo 'Coordinator: supply the approved private component manifest and runtime resource selectors' >&2
             exit 2
           }
           umask 077
           receipt="$RUNNER_TEMP/tools-release-window.json"
+          selectors="$RUNNER_TEMP/tools-release-selectors.json"
           printf '%s' "$PRIVATE_RELEASE_MANIFEST" > "$receipt"
-          printf 'ADP_TOOLS_RELEASE_MANIFEST_FILE=%s\nADP_TOOLS_RELEASE_OBSERVER_MODULE=%s\n' "$receipt" "$PRIVATE_RELEASE_OBSERVER" >> "$GITHUB_ENV"
+          printf '%s' "$PRIVATE_RELEASE_SELECTORS" > "$selectors"
+          printf 'ADP_TOOLS_RELEASE_MANIFEST_FILE=%s\nADP_TOOLS_RELEASE_SELECTORS_FILE=%s\n' "$receipt" "$selectors" >> "$GITHUB_ENV"
       - name: Import the protected test user's refresh session
         if: inputs.scenario_filter != 'SCN-8068-04'
         env:
@@ -141,10 +147,10 @@ jobs:
           path: ${{ runner.temp }}/tools-eval-evidence/
           if-no-files-found: error
           retention-days: 14
-      - name: Remove owned test-user session
+      - name: Remove owned evaluation configuration and test-user session
         if: always()
         run: |
-          rm -f "$RUNNER_TEMP/tools-release-window.json"
+          rm -f -- "$RUNNER_TEMP/tools-release-window.json" "$RUNNER_TEMP/tools-release-selectors.json" "$RUNNER_TEMP/tools-eval-kubeconfig"
           if [ -d "$RUNNER_TEMP/tools-eval-home" ]; then
             rm -rf -- "$RUNNER_TEMP/tools-eval-home"
           fi

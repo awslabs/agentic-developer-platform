@@ -30,7 +30,7 @@ run "release_group_only_edits_precreated_tools_objects" {
   }
   assert {
     condition = (
-      length(kubernetes_role_v1.tools_release[0].rule) == 4 &&
+      length(kubernetes_role_v1.tools_release[0].rule) == 8 &&
       anytrue([for rule in kubernetes_role_v1.tools_release[0].rule :
         contains(rule.resources, "deployments") && toset(rule.resource_names) == toset(["tools-facade"]) && contains(rule.verbs, "patch") && contains(rule.verbs, "watch")
       ]) &&
@@ -45,14 +45,24 @@ run "release_group_only_edits_precreated_tools_objects" {
   }
   assert {
     condition = alltrue([for rule in kubernetes_role_v1.tools_release[0].rule :
-      !contains(rule.verbs, "create") && !contains(rule.verbs, "delete") && !contains(rule.verbs, "list") &&
-      !contains(rule.verbs, "*") && !contains(rule.resource_names, "other-deployment") &&
+      !contains(rule.verbs, "create") && !contains(rule.verbs, "delete") &&
+      !contains(rule.verbs, "*") && !contains(coalesce(rule.resource_names, []), "other-deployment") &&
       !contains(rule.resources, "secrets") && !contains(rule.resources, "roles") &&
       !contains(rule.resources, "rolebindings") && !contains(rule.resources, "pods/exec") &&
       !contains(rule.resources, "serviceaccounts/token") && !contains(rule.resources, "*") &&
-      length(rule.resource_names) > 0
+      (length(coalesce(rule.resource_names, [])) > 0 ||
+        (toset(rule.resources) == toset(["pods"]) && toset(rule.verbs) == toset(["list"])) ||
+        (toset(rule.resources) == toset(["jobs"]) && toset(rule.verbs) == toset(["list"])) ||
+      (toset(rule.resources) == toset(["replicasets"]) && toset(rule.verbs) == toset(["get"])))
     ])
     error_message = "Other workloads, secret/exec/token/RBAC access and resource creation must be denied."
+  }
+  assert {
+    condition = alltrue([for rule in kubernetes_role_v1.tools_release[0].rule :
+      !contains(coalesce(rule.resource_names, []), "bedrockgateway") ||
+      (toset(rule.resources) == toset(["deployments"]) && toset(rule.verbs) == toset(["get"]))
+    ])
+    error_message = "Gateway evaluation may only read the named Deployment, never patch or update it."
   }
 }
 
@@ -87,17 +97,34 @@ run "shared_provider_may_update_only_precreated_browser_objects" {
       toset(["deployments", "serviceaccounts", "networkpolicies", "pods"]) &&
       alltrue([for rule in kubernetes_role_v1.shared_tools_release[0].rule :
         contains(rule.resources, "pods") ? (
-          try(length(rule.resource_names), 0) == 0 && toset(rule.verbs) == toset(["get", "list"])
-        ) : (
+          try(length(coalesce(rule.resource_names, [])), 0) == 0 && toset(rule.verbs) == toset(["get", "list"])
+          ) : (
           toset(rule.resource_names) == toset(["fictional-shared-tools-browser"]) &&
           contains(rule.verbs, "get") && contains(rule.verbs, "update") && contains(rule.verbs, "patch") &&
           !contains(rule.verbs, "create") && !contains(rule.verbs, "delete") &&
-          !contains(rule.resource_names, "agent-warm-pool") &&
-          !contains(rule.resource_names, "agent-authority-worker-sa") &&
-          !contains(rule.resource_names, "default-deny-egress")
+          !contains(coalesce(rule.resource_names, []), "agent-warm-pool") &&
+          !contains(coalesce(rule.resource_names, []), "agent-authority-worker-sa") &&
+          !contains(coalesce(rule.resource_names, []), "default-deny-egress")
         )
       ])
     )
     error_message = "Only the approved Browser resources may be read or updated, never created or deleted."
+  }
+  assert {
+    condition = (
+      kubernetes_role_v1.tools_browser_observer[0].metadata[0].namespace == "fictional-agents" &&
+      kubernetes_role_binding_v1.tools_browser_observer[0].subject[0].name == "adp:tools-release-dev" &&
+      kubernetes_role_binding_v1.tools_browser_observer[0].role_ref[0].name == kubernetes_role_v1.tools_browser_observer[0].metadata[0].name &&
+      length(kubernetes_role_v1.tools_browser_observer[0].rule) == 3 &&
+      alltrue([for rule in kubernetes_role_v1.tools_browser_observer[0].rule :
+        toset(rule.resources) == toset(["deployments"]) ? (
+          toset(rule.resource_names) == toset(["fictional-shared-tools-browser"]) && toset(rule.verbs) == toset(["get"])
+          ) : (
+          (toset(rule.resources) == toset(["replicasets"]) && toset(rule.verbs) == toset(["get"])) ||
+          (toset(rule.resources) == toset(["pods"]) && toset(rule.verbs) == toset(["list"]))
+        )
+      ])
+    )
+    error_message = "The tools group must observe Browser through a separate read-only Role, never the shared release writer Role."
   }
 }

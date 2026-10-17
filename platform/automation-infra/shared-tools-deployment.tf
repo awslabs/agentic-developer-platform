@@ -105,7 +105,8 @@ resource "aws_iam_role_policy" "shared_tools_deployment" {
     { Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject"], Resource = [local.shared_state, "${local.shared_bucket}/codebuild/src/${local.shared_build}/*", "${local.shared_bucket}/codebuild/artifacts/shared-agentcore-tools/*"] },
     { Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], Resource = "${local.shared_state}.tflock" },
     { Effect = "Allow", Action = ["codebuild:StartBuild", "codebuild:BatchGetProjects"], Resource = "arn:aws:codebuild:${var.aws_region}:${local.shared_account}:project/${local.shared_build}" },
-    { Effect = "Allow", Action = ["codebuild:BatchGetBuilds", "codebuild:StopBuild"], Resource = "arn:aws:codebuild:${var.aws_region}:${local.shared_account}:build/${local.shared_build}:*" },
+    # CodeBuild authorizes polling/stopping a build against its project, not its build ARN.
+    { Effect = "Allow", Action = ["codebuild:BatchGetBuilds", "codebuild:StopBuild"], Resource = "arn:aws:codebuild:${var.aws_region}:${local.shared_account}:project/${local.shared_build}" },
     { Effect = "Allow", Action = ["ecr:DescribeImages", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"], Resource = local.shared_repositories },
     { Effect = "Allow", Action = "eks:DescribeCluster", Resource = "arn:aws:eks:${var.aws_region}:${local.shared_account}:cluster/${var.cluster_name}" },
     { Effect = "Allow", Action = ["lambda:CreateFunction", "lambda:UpdateFunctionCode", "lambda:UpdateFunctionConfiguration", "lambda:DeleteFunction", "lambda:GetFunction", "lambda:GetFunctionConfiguration", "lambda:GetPolicy", "lambda:PutFunctionConcurrency", "lambda:ListVersionsByFunction", "lambda:GetAlias", "lambda:ListAliases", "lambda:AddPermission", "lambda:RemovePermission", "lambda:ListTags", "lambda:TagResource"], Resource = [local.shared_function, "${local.shared_function}:*"] },

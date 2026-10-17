@@ -64,18 +64,25 @@ def verify(opener, base_url, token, gateway_url):
 
 
 def target_revision(path):
-    targets = [json.loads(line) for line in path.read_text().splitlines()]
+    return target_revision_values([json.loads(line) for line in path.read_text().splitlines()])
+
+
+def target_revision_values(targets):
+    """Canonical revision for independently read target metadata, shared by release/evaluation."""
     values = []
     for target in targets:
         # MCP-server and OpenAPI targets carry a synchronization timestamp;
         # Lambda targets are never synchronized, so their last update is the
         # revision of the tool schema the gateway serves.
-        if target.get("lastSynchronizedAt"):
-            timestamp = datetime.fromisoformat(target["lastSynchronizedAt"])
-        elif target.get("targetConfiguration", {}).get("mcp", {}).get("lambda"):
-            timestamp = datetime.fromisoformat(target["updatedAt"])
-        else:
-            raise ValueError("Target %s has no synchronization timestamp" % target.get("targetId"))
+        try:
+            if target.get("lastSynchronizedAt"):
+                timestamp = datetime.fromisoformat(target["lastSynchronizedAt"])
+            elif target.get("targetConfiguration", {}).get("mcp", {}).get("lambda"):
+                timestamp = datetime.fromisoformat(target["updatedAt"])
+            else:
+                raise ValueError
+        except (KeyError, TypeError, ValueError):
+            raise ValueError("Target synchronization timestamp is unavailable or invalid") from None
         if timestamp.tzinfo is None:
             raise ValueError("Synchronization timestamp has no timezone")
         values.append((target["targetId"], timestamp.isoformat()))

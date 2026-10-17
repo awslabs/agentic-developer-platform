@@ -60,6 +60,29 @@ resource "kubernetes_role_v1" "tools_release" {
     verbs          = ["get", "patch", "update"]
   }
 
+  # Evaluation reads gateway runtime without receiving its deployment authority.
+  rule {
+    api_groups     = ["apps"]
+    resources      = ["deployments"]
+    resource_names = ["bedrockgateway"]
+    verbs          = ["get"]
+  }
+  rule {
+    api_groups = [""]
+    resources  = ["pods"]
+    verbs      = ["list"]
+  }
+  rule {
+    api_groups = ["apps"]
+    resources  = ["replicasets"]
+    verbs      = ["get"]
+  }
+  rule {
+    api_groups = ["batch"]
+    resources  = ["jobs"]
+    verbs      = ["list"]
+  }
+
   depends_on = [module.eks, null_resource.tools_release_namespace]
 }
 

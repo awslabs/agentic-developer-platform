@@ -26,6 +26,7 @@ from modules.tools.scripts.release_scope import operator_sequence
 from modules.tools.scripts.release_window import verify_window
 from tests.e2e.tools.access_integration import access_ac01, access_ac02, access_ac03
 from tests.e2e.tools.access_scenarios import ACCESS_LIVE_FIXTURE, access_verdict, run_access_fixture
+from tests.e2e.tools.release_observer import from_environment as release_observer_from_environment, private_json
 from tests.e2e.tools.scenarios import (
     BASE_STORIES,
     CLIENTS,
@@ -98,14 +99,11 @@ def private_access_bindings():
 
 
 def private_release_bindings():
-    module_name = os.environ.get("ADP_TOOLS_RELEASE_OBSERVER_MODULE", "")
-    path = Path(os.environ.get("ADP_TOOLS_RELEASE_MANIFEST_FILE", "/nonexistent-private-release-manifest"))
-    if not (re.fullmatch(r"tests\.e2e\.tools\.private_release_[a-z0-9_]+", module_name)
-            and path.is_file() and path.stat().st_mode & 0o077 == 0):
-        return None, None
     try:
-        return json.loads(path.read_text()), importlib.import_module(module_name).readback
-    except (ImportError, AttributeError, ValueError):
+        manifest = private_json(os.environ["ADP_TOOLS_RELEASE_MANIFEST_FILE"])
+        observer = release_observer_from_environment()
+        return manifest, observer.readback
+    except (OSError, KeyError, TypeError, ValueError):
         return None, None
 
 

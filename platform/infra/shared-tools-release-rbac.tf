@@ -67,3 +67,48 @@ resource "kubernetes_role_binding_v1" "shared_tools_release" {
     api_group = "rbac.authorization.k8s.io"
   }
 }
+
+# The tools evaluation identity may observe Browser without inheriting the
+# shared release group's patch/update or service-account authority.
+resource "kubernetes_role_v1" "tools_browser_observer" {
+  count = var.environment == "dev" && var.shared_tools_browser_namespace != "" && var.shared_tools_browser_resource_name != "" ? 1 : 0
+  metadata {
+    name      = "adp-tools-browser-observer"
+    namespace = var.shared_tools_browser_namespace
+  }
+  rule {
+    api_groups     = ["apps"]
+    resources      = ["deployments"]
+    resource_names = ["${var.shared_tools_browser_resource_name}-browser"]
+    verbs          = ["get"]
+  }
+  rule {
+    api_groups = ["apps"]
+    resources  = ["replicasets"]
+    verbs      = ["get"]
+  }
+  rule {
+    api_groups = [""]
+    resources  = ["pods"]
+    verbs      = ["list"]
+  }
+  depends_on = [module.eks]
+}
+
+resource "kubernetes_role_binding_v1" "tools_browser_observer" {
+  count = var.environment == "dev" && var.shared_tools_browser_namespace != "" && var.shared_tools_browser_resource_name != "" ? 1 : 0
+  metadata {
+    name      = "adp-tools-browser-observer"
+    namespace = var.shared_tools_browser_namespace
+  }
+  role_ref {
+    api_group = "rbac.authorization.k8s.io"
+    kind      = "Role"
+    name      = kubernetes_role_v1.tools_browser_observer[0].metadata[0].name
+  }
+  subject {
+    kind      = "Group"
+    name      = "adp:tools-release-${var.environment}"
+    api_group = "rbac.authorization.k8s.io"
+  }
+}
