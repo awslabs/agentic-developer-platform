@@ -438,3 +438,10 @@ test('a sha256 digest is refused as a label value before the API server sees it'
   expect(() => validateKubernetesLabels({ k: 'has space' })).toThrow('not a valid Kubernetes label value');
   expect(() => validateKubernetesLabels({ 'adp.io/owner-key': 'a'.repeat(63), empty: '', 'app.kubernetes.io/name': 'chat-turn-sandbox', v: 'A-b_c.9' })).not.toThrow();
 });
+
+test('an ephemeral sandbox terminates within ten seconds and has no preStop hook to wait on (#8047)', () => {
+  const ephemeral = buildSandboxPod(assignment, gatewayBinding);
+  expect(ephemeral.spec.terminationGracePeriodSeconds).toBe(10);
+  expect(ephemeral.spec.containers[0]).not.toHaveProperty('lifecycle');
+  expect(ephemeral.spec.restartPolicy).toBe('Never');
+});

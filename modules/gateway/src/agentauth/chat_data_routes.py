@@ -77,7 +77,7 @@ from src.agentauth.chat_qualification import (
 from src.agentauth.chat_session_acl import AclWrite, ChatSessionAclConflictError, ChatSessionAclWriter
 from src.agentauth.chat_session_mailbox import ChatSessionMailbox
 from src.agentauth.chat_supervisor_resume import resume_supervisor_turn
-from src.agentauth.chat_teardown import ChatTeardown
+from src.agentauth.chat_teardown import ChatSandboxRemovalUnconfirmedError, ChatTeardown
 from src.agentauth.chat_terminal_publication import publish_terminal_delivery
 from src.agentauth.chat_turn_completion import complete_delivered_turn
 from src.agentauth.chat_turn_finalization import ChatTurnFinalizer
@@ -148,6 +148,10 @@ def contract_errors(function):
             return await function(*args, **kwargs)
         except QualificationUnavailableError as error:
             raise HTTPException(503, detail={"error": str(error)}, headers={"Cache-Control": "no-store"}) from None
+        # Before the generic history conflict (its subclass): the supervisor waits for the pod's
+        # removal on this code and treats every other 409 as a plain retry (#8047).
+        except ChatSandboxRemovalUnconfirmedError:
+            raise HTTPException(409, detail={"error": "chat_sandbox_removal_unconfirmed"}, headers={"Cache-Control": "no-store"}) from None
         except ChatHistoryConflictError:
             raise HTTPException(409, detail={"error": "chat_history_conflict"}, headers={"Cache-Control": "no-store"}) from None
         except ChatMemoryConflictError:
@@ -2226,7 +2230,7 @@ async def sandbox_teardown(body: AdmissionRequest, request: Request, services=De
 @contract_errors
 async def finalize_chat(body: AdmissionRequest, request: Request, services=Depends(runtime)):
     if not await observe_teardown(body, request, services, removed=True):
-        raise ChatHistoryConflictError("chat sandbox removal not confirmed")
+        raise ChatSandboxRemovalUnconfirmedError("chat sandbox removal not confirmed")
     authority, capabilities = services
     writer = ChatTurnFinalizer(authority, ChatHistoryStore(authority.context_table, capabilities))
     terminal = await run_in_threadpool(writer.finalize, body, now=clock())
@@ -2308,7 +2312,7 @@ async def reserve_chat(body: CreationRequest, request: Request, services=Depends
 @contract_errors
 async def complete_chat(body: AdmissionRequest, request: Request, services=Depends(runtime)):
     if not await observe_teardown(body, request, services, removed=True):
-        raise ChatHistoryConflictError("chat sandbox removal not confirmed")
+        raise ChatSandboxRemovalUnconfirmedError("chat sandbox removal not confirmed")
     authority, capabilities = services
     receipt = await run_in_threadpool(complete_delivered_turn, authority, capabilities, body, now=clock())
     return JSONResponse(receipt, headers={"Cache-Control": "no-store"})

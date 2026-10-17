@@ -1,6 +1,6 @@
 import {
   withSandboxPod, InClusterSandboxPodApi, isUnsetSelector, sandboxStartDeadlineMs, sandboxStartState, waitForSandboxStart,
-  SANDBOX_START_POLL_MS, type ObservedPod, type SandboxPodApi,
+  SANDBOX_START_POLL_MS, type ObservedPod, type SandboxPodApi, sandboxPodEnded,
 } from './sandbox-launcher';
 import { buildSandboxPod, sandboxCreationName } from './sandbox-pod';
 import { gatewayBinding, runningSandboxPod } from './sandbox-gateway.fixture';
@@ -246,4 +246,41 @@ test.each([
   { matchExpressions: [{ key: 'adp.io/chat-sandbox', operator: 'DoesNotExist' }] }, [], 'all', 0,
 ])('treats a selector with keys or of another shape %p as narrowing', selector => {
   expect(isUnsetSelector(selector)).toBe(false);
+});
+
+describe('forced deletion of an exited sandbox (#8047)', () => {
+  class RecordingApi extends InClusterSandboxPodApi {
+    calls: Array<[string, string, object | undefined]> = [];
+    protected async call(method: 'GET' | 'POST' | 'DELETE', path: string, body?: object): Promise<unknown> {
+      this.calls.push([method, path, body]);
+      return {};
+    }
+  }
+
+  test('a plain delete keeps the pod grace period; gracePeriodSeconds 0 adds the immediate background delete', async () => {
+    const pods = new RecordingApi();
+    await pods.remove(identity.name, identity.uid);
+    await pods.remove(identity.name, identity.uid, { gracePeriodSeconds: 0 });
+    expect(pods.calls).toEqual([
+      ['DELETE', `/api/v1/namespaces/adp-gateway-agents/pods/${identity.name}`, { apiVersion: 'v1', kind: 'DeleteOptions', preconditions: { uid: identity.uid } }],
+      ['DELETE', `/api/v1/namespaces/adp-gateway-agents/pods/${identity.name}`, { apiVersion: 'v1', kind: 'DeleteOptions', preconditions: { uid: identity.uid },
+        gracePeriodSeconds: 0, propagationPolicy: 'Background' }],
+    ]);
+  });
+
+  test('refuses any other grace period', async () => {
+    const pods = new RecordingApi();
+    await expect(pods.remove(identity.name, identity.uid, { gracePeriodSeconds: 5 as unknown as 0 })).rejects.toThrow('grace period');
+    expect(pods.calls).toEqual([]);
+  });
+
+  test.each([
+    [{ metadata: { name: 'p', uid: 'u' }, status: { phase: 'Succeeded' } }, true],
+    [{ metadata: { name: 'p', uid: 'u' }, status: { phase: 'Failed' } }, true],
+    [{ metadata: { name: 'p', uid: 'u', deletionTimestamp: 'now' }, status: { phase: 'Running', containerStatuses: [{ name: 'chat-agent', state: { terminated: {} } }] } }, true],
+    [{ metadata: { name: 'p', uid: 'u', deletionTimestamp: 'now' }, status: { phase: 'Running', containerStatuses: [{ name: 'chat-agent', state: { running: {} } }] } }, false],
+    [null, true],
+  ])('sandboxPodEnded(%j) is %s', (pod, ended) => {
+    expect(sandboxPodEnded(pod as never)).toBe(ended);
+  });
 });

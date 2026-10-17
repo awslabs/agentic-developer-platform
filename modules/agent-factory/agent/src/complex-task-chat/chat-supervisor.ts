@@ -2,7 +2,7 @@ import { SQSClient, ReceiveMessageCommand, DeleteMessageCommand, type Message } 
 import { fromTokenFile } from '@aws-sdk/credential-provider-web-identity';
 import { InClusterSandboxPodApi, type SandboxPodApi } from './sandbox-launcher';
 import { supervisorGatewayTarget } from './sandbox-pod';
-import { registeredSandboxAssignment, type SupervisorTiming } from './sandbox-supervisor-admission';
+import { registeredSandboxAssignment, supervisorLog, type SupervisorTiming } from './sandbox-supervisor-admission';
 import { reconcileSupervisorDelivery } from './sandbox-supervisor-completion';
 
 type Settings = {
@@ -16,6 +16,11 @@ type Settings = {
 };
 
 type Queue = { receive(): Promise<Message[]>; acknowledge(receipt: string): Promise<void> };
+
+/** Matches the FIFO queue's visibility timeout and the ScaledJob's activeDeadlineSeconds. */
+export const VISIBILITY_TIMEOUT_SECONDS = 900;
+/** Completion retries stop this long before the delivery becomes visible again. */
+export const VISIBILITY_MARGIN_MS = 60_000;
 
 function validateSettings(settings: Settings): void {
   const role = /^arn:(aws|aws-us-gov|aws-cn):iam::([0-9]{12}):role\/[A-Za-z0-9/+=,.@_-]+$/.exec(settings.roleArn);
@@ -45,7 +50,7 @@ export function createSupervisorQueue(settings: Settings, load: typeof fromToken
   const client = new SQSClient({ region: settings.region, credentials: load({ roleArn: settings.roleArn,
     webIdentityTokenFile: settings.tokenFile, clientConfig: { region: settings.region } }) });
   return { receive: async () => (await client.send(new ReceiveMessageCommand({
-    QueueUrl: settings.queueUrl, MaxNumberOfMessages: 1, WaitTimeSeconds: 20, VisibilityTimeout: 900,
+    QueueUrl: settings.queueUrl, MaxNumberOfMessages: 1, WaitTimeSeconds: 20, VisibilityTimeout: VISIBILITY_TIMEOUT_SECONDS,
   }))).Messages ?? [], acknowledge: async receipt => {
     if (typeof receipt !== 'string' || !receipt) throw new Error('Chat supervisor queue receipt invalid');
     await client.send(new DeleteMessageCommand({ QueueUrl: settings.queueUrl, ReceiptHandle: receipt }));
@@ -61,16 +66,33 @@ export async function runOneSupervisorDispatch(
   timing: SupervisorTiming = {},
 ): Promise<'idle' | 'completed'> {
   validateSettings(settings);
+  const now = timing.now ?? (() => performance.now());
   const messages = await queue.receive();
+  const received = now();
   if (!Array.isArray(messages) || messages.length > 1) throw new Error('Chat supervisor queue delivery invalid');
-  if (!messages.length) return 'idle';
+  if (!messages.length) {
+    supervisorLog('', 'dispatch', 'idle');
+    return 'idle';
+  }
   const message = messages[0];
   if (typeof message.Body !== 'string' || typeof message.ReceiptHandle !== 'string' || !message.ReceiptHandle) {
     throw new Error('Chat supervisor queue delivery invalid');
   }
   const assignment = registeredSandboxAssignment(message.Body, settings.image, settings.gatewayUrl);
-  await reconcileSupervisorDelivery(assignment, api, settings, send, load, timing);
+  supervisorLog(assignment.runId, 'dispatch', 'received', { session_mode: assignment.sessionMode ?? '' });
+  // The delivery stays in flight for the queue's visibility timeout from receipt; completion
+  // retries must end before then rather than race the redelivery (#8047).
+  const dispatchTiming: SupervisorTiming = { ...timing,
+    visibilityDeadline: timing.visibilityDeadline ?? received + VISIBILITY_TIMEOUT_SECONDS * 1000 - VISIBILITY_MARGIN_MS };
+  try {
+    await reconcileSupervisorDelivery(assignment, api, settings, send, load, dispatchTiming);
+  } catch (error) {
+    supervisorLog(assignment.runId, 'dispatch', 'failed', { elapsed_ms: Math.round(now() - received),
+      error: error instanceof Error ? error.message : 'unknown' });
+    throw error;
+  }
   await queue.acknowledge(message.ReceiptHandle);
+  supervisorLog(assignment.runId, 'dispatch', 'completed', { elapsed_ms: Math.round(now() - received) });
   return 'completed';
 }
 

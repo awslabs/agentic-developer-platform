@@ -4,7 +4,8 @@ import { canonicalJson } from '../invocability-probe/canonical-json';
 import { type SandboxPodApi, type SandboxPodIdentity } from './sandbox-launcher';
 import { sandboxCreationName } from './sandbox-pod';
 import {
-  COMPLETE_PATH, RESUME_PATH, RESERVE_PATH, SESSION_COMMIT_PATH, SupervisorResponseError, reconcileAdmittedSandbox, supervisorRequest, waitForSandboxRemoval,
+  COMPLETE_PATH, RESUME_PATH, RESERVE_PATH, SESSION_COMMIT_PATH, SupervisorResponseError, isRemovalUnconfirmed, reconcileAdmittedSandbox,
+  supervisorLog, supervisorRequest, waitForSandboxRemoval,
   admitSandboxPod, sandboxPodExited, validateSandboxTerminal, waitForCrewReadiness, withAdmittedSandboxPod,
   type Admission, type Assignment, type RegisteredAssignment, type SandboxTerminalReceipt, type SupervisorIdentity, type SupervisorTiming,
 } from './sandbox-supervisor-admission';
@@ -33,6 +34,66 @@ async function retrySupervisorRequest(
       }
     }
     await sleep(Math.max(0, Math.min(1000, deadline - now())));
+  }
+}
+
+/** Longest a single supervisor keeps retrying completion (also capped by the queue visibility deadline). */
+export const COMPLETION_WINDOW_MS = 300_000;
+/** Completion retries back off exponentially from one second up to this cap. */
+export const COMPLETION_BACKOFF_CAP_MS = 30_000;
+
+function completionBackoffMs(attempt: number): number {
+  return Math.min(1_000 * 2 ** Math.max(0, attempt - 1), COMPLETION_BACKOFF_CAP_MS);
+}
+
+function isTransient(error: unknown): boolean {
+  return error instanceof TypeError || (error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name)) ||
+    (error instanceof SupervisorResponseError && [429, 502, 503, 504].includes(error.status));
+}
+
+/**
+ * Requests completion with a bounded, backing-off retry loop. Transient failures and 409 conflicts
+ * are retried until COMPLETION_WINDOW_MS or the queue visibility deadline, whichever comes first;
+ * the gateway's "sandbox removal not confirmed" 409 additionally re-awaits the pod's removal
+ * (force-deleting it once exited) before the next attempt. Every other status is terminal. A
+ * supervisor used to retry every second for a minute and then exit non-zero, leaving the delivery
+ * in flight and ~44 requests in the gateway log per redelivery (#8047); now one line names the
+ * gateway's last error body when the window closes.
+ */
+async function requestTurnCompletion(
+  assignment: RegisteredAssignment,
+  pod: SandboxPodIdentity,
+  identity: SupervisorIdentity,
+  send: typeof fetch,
+  load: typeof fromTokenFile,
+  timing: SupervisorTiming,
+  api?: Pick<SandboxPodApi, 'inspect' | 'remove'>,
+): Promise<unknown> {
+  const now = timing.now ?? (() => performance.now());
+  const sleep = timing.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
+  const started = now();
+  const deadline = Math.min(started + COMPLETION_WINDOW_MS, timing.visibilityDeadline ?? Number.POSITIVE_INFINITY);
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      const value = await supervisorRequest(assignment, pod, identity, COMPLETE_PATH, send, load);
+      supervisorLog(assignment.runId, 'complete', 'completed', { attempt, elapsed_ms: Math.round(now() - started) });
+      return value;
+    } catch (error) {
+      const removal = isRemovalUnconfirmed(error);
+      const conflict = !removal && error instanceof SupervisorResponseError && error.status === 409;
+      if (!removal && !conflict && !isTransient(error)) throw error;
+      const status = removal ? 'removal_unconfirmed' : conflict ? 'conflict' : 'transient';
+      const gateway: Record<string, string | number> = error instanceof SupervisorResponseError ?
+        { http_status: error.status, gateway_error: error.detail.slice(0, 200) } : {};
+      supervisorLog(assignment.runId, 'complete', status, { attempt, elapsed_ms: Math.round(now() - started), ...gateway });
+      if (now() >= deadline) {
+        supervisorLog(assignment.runId, 'complete', 'deadline_exceeded', { attempt, elapsed_ms: Math.round(now() - started), ...gateway });
+        throw new Error(`Chat supervisor completion deadline exceeded after ${attempt} attempts; last gateway response: ` +
+          (error instanceof SupervisorResponseError ? `HTTP ${error.status} ${error.detail.slice(0, 200)}` : (error as Error).message));
+      }
+      if (removal) await waitForSandboxRemoval(assignment, pod, identity, send, load, timing, api);
+      await sleep(Math.max(0, Math.min(completionBackoffMs(attempt), deadline - now())));
+    }
   }
 }
 
@@ -136,8 +197,9 @@ export async function waitForTurnCompletion(
   send: typeof fetch,
   load: typeof fromTokenFile,
   timing: SupervisorTiming,
+  api?: Pick<SandboxPodApi, 'inspect' | 'remove'>,
 ): Promise<void> {
-  const value = await retrySupervisorRequest(() => supervisorRequest(assignment, pod, identity, COMPLETE_PATH, send, load), true, timing);
+  const value = await requestTurnCompletion(assignment, pod, identity, send, load, timing, api);
   const receipt = value as Record<string, unknown> | null;
   verifyTurnCompletion(assignment, pod, terminal, receipt);
 }
@@ -174,8 +236,8 @@ export async function reconcileSupervisorDelivery(
   if (resume?.state === 'queued_completed') return;
   if (resume?.state === 'pre_admission_cleanup') {
     try { await api.remove(resume.pod.name, resume.pod.uid); } catch {}
-    await waitForSandboxRemoval(assignment, resume.pod, identity, send, load, timing);
-    await waitForCleanedTurnCompletion(assignment, resume.pod, resume.attempt, identity, send, load, timing);
+    await waitForSandboxRemoval(assignment, resume.pod, identity, send, load, timing, api);
+    await waitForCleanedTurnCompletion(assignment, resume.pod, resume.attempt, identity, send, load, timing, api);
     return;
   }
   let launchAssignment = resume?.state === 'admitted' && resume.sessionRunId ?
@@ -206,7 +268,7 @@ export async function reconcileSupervisorDelivery(
     try { await api.remove(resume.pod.name, resume.pod.uid); } catch {}
     await reconcileAdmittedSandbox(launchAssignment, api, identity, send, load, timing, {
       resume, onTerminal: async (pod, terminal) => {
-        await waitForTurnCompletion(launchAssignment, pod, terminal, identity, send, load, timing);
+        await waitForTurnCompletion(launchAssignment, pod, terminal, identity, send, load, timing, api);
       },
     });
     return;
@@ -231,7 +293,7 @@ export async function reconcileSupervisorDelivery(
         if (await sandboxPodExited(currentAssignment, pod, identity, send, load)) {
           await reconcileAdmittedSandbox(currentAssignment, api, identity, send, load, timing, {
             resume: { pod, admission }, onTerminal: async (ended, terminal) => {
-              await waitForTurnCompletion(currentAssignment, ended, terminal, identity, send, load, timing);
+              await waitForTurnCompletion(currentAssignment, ended, terminal, identity, send, load, timing, api);
             },
           });
           return;
@@ -253,7 +315,7 @@ export async function reconcileSupervisorDelivery(
     resume,
     onTerminal: async (pod, terminal) => {
       if (resume && terminal.attempt !== resume.attempt) throw new Error('Chat supervisor terminal attempt changed');
-      await waitForTurnCompletion(assignment, pod, terminal, identity, send, load, timing);
+      await waitForTurnCompletion(assignment, pod, terminal, identity, send, load, timing, api);
     },
   });
 }
@@ -288,8 +350,9 @@ async function waitForCleanedTurnCompletion(
   send: typeof fetch,
   load: typeof fromTokenFile,
   timing: SupervisorTiming,
+  api?: Pick<SandboxPodApi, 'inspect' | 'remove'>,
 ): Promise<void> {
-  const value = await retrySupervisorRequest(() => supervisorRequest(assignment, pod, identity, COMPLETE_PATH, send, load), true, timing);
+  const value = await requestTurnCompletion(assignment, pod, identity, send, load, timing, api);
   const receipt = value as Record<string, unknown> | null;
   const terminal = receipt?.terminal as Record<string, unknown> | null;
   if (!receipt || !terminal || typeof terminal !== 'object' || Array.isArray(terminal) || Object.keys(terminal).length !== 14 ||

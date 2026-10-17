@@ -78,6 +78,9 @@ async def mailbox(client, runtime, monkeypatch, request):
         def is_absent(self, **kwargs):
             return state["removed"]
 
+        def is_terminating(self, **kwargs):
+            return False
+
         def approved_sandbox_image(self, image):
             return image == sandbox.image_digest
 

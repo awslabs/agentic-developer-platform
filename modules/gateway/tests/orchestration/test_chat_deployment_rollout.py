@@ -392,6 +392,10 @@ fi
         "roleArn": f"arn:aws:iam::{ACCOUNT}:role/adp-dev-chat-worker-role",
     }
     assert scaledjob["spec"]["triggers"][0]["metadata"]["queueURL"] == f"https://sqs.{REGION}.amazonaws.com/{ACCOUNT}/queue.fifo"
+    # One supervisor per visible message: a delivery held in flight by the running supervisor must
+    # not start idle supervisors (#8047).
+    assert scaledjob["spec"]["triggers"][0]["metadata"]["queueLength"] == "1"
+    assert scaledjob["spec"]["triggers"][0]["metadata"]["scaleOnInFlight"] == "false"
     template = scaledjob["spec"]["jobTargetRef"]["template"]["spec"]
     assert template["serviceAccountName"] == "adp-chat-supervisor"
     assert template["containers"][0]["image"] == SUPERVISOR

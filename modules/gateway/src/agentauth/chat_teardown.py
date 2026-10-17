@@ -4,6 +4,20 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from src.agentauth.chat_admission import _encoded
 from src.agentauth.chat_capability import ChatAuthorizationRefusedError, ChatAuthorizationUnavailableError, ChatLaunchStore
+from src.agentauth.chat_history_write import ChatHistoryConflictError
+
+
+class ChatSandboxRemovalUnconfirmedError(ChatHistoryConflictError):
+    """Finalize/complete asked for removal evidence the API server does not yet give.
+
+    Distinct from the generic history conflict so the supervisor can re-await the pod's removal
+    and retry instead of giving up (#8047); the route maps it to 409 ``chat_sandbox_removal_unconfirmed``.
+    """
+
+
+def sandbox_removed(workloads, *, name, uid):
+    """Absent from the API server, or still returned only while the kubelet reclaims an exited pod."""
+    return workloads.is_absent(name=name) or workloads.is_terminating(name=name, uid=uid)
 
 
 class ChatTeardown:
@@ -76,7 +90,7 @@ class ChatTeardown:
                 self._revoke_crew(launch)
             return True
         observed = (
-            workloads.is_absent(name=body.pod_name)
+            sandbox_removed(workloads, name=body.pod_name, uid=body.pod_uid)
             if removed
             else workloads.has_exited(name=body.pod_name, uid=body.pod_uid, image_digest=launch.image_digest)
         )

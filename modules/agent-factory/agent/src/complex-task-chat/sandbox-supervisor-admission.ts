@@ -3,7 +3,7 @@ import { fromTokenFile } from '@aws-sdk/credential-provider-web-identity';
 import { Hash } from '@smithy/hash-node';
 import { SignatureV4 } from '@smithy/signature-v4';
 import { canonicalJson } from '../invocability-probe/canonical-json';
-import { withSandboxPod, type SandboxPodApi, type SandboxPodIdentity } from './sandbox-launcher';
+import { sandboxPodEnded, withSandboxPod, type SandboxPodApi, type SandboxPodIdentity } from './sandbox-launcher';
 import { sandboxCreationName, supervisorGatewayTarget, validateSandboxAssignment, type SandboxPodInput } from './sandbox-pod';
 
 type Credentials = { accessKeyId: string; secretAccessKey: string; sessionToken?: string };
@@ -11,7 +11,16 @@ export type Admission = { run_id: string; session_id: string; lease_generation: 
 export type Assignment = SandboxPodInput & { sessionId: string; envelopeDigest: string; sessionRunId?: string; verifiedCrewOwner?: SandboxPodIdentity };
 export type SupervisorIdentity = { roleArn: string; tokenFile: string; region: string; workerRoleArn?: string };
 export type RegisteredAssignment = Assignment & { taskId: string; sessionGeneration: number };
-export type SupervisorTiming = { now?: () => number; sleep?: (ms: number) => Promise<void> };
+export type SupervisorTiming = {
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  /**
+   * The instant (in `now()` units) after which the queue delivery becomes visible again. Completion
+   * retries stop before it: a supervisor that keeps retrying past this point would race its own
+   * redelivery, while one that gives up earlier leaves the message in flight for nothing (#8047).
+   */
+  visibilityDeadline?: number;
+};
 export type SandboxTerminalReceipt = {
   run_id: string;
   session_id: string;
@@ -74,8 +83,53 @@ export function registeredSandboxAssignment(rawEnvelope: string, image: string, 
   return assignment;
 }
 
+/** The gateway's 409 body when finalize/complete cannot yet confirm the sandbox pod is gone. */
+export const REMOVAL_UNCONFIRMED_CODE = 'chat_sandbox_removal_unconfirmed';
+const REMOVAL_UNCONFIRMED_MESSAGE = 'chat sandbox removal not confirmed';
+const ERROR_DETAIL_LIMIT = 1024;
+
 export class SupervisorResponseError extends Error {
-  constructor(readonly status: number) { super('Chat sandbox admission refused'); }
+  /** The first kilobyte of the gateway's error body, if it could be read. */
+  readonly detail: string;
+  constructor(readonly status: number, detail = '') { super('Chat sandbox admission refused'); this.detail = detail.slice(0, ERROR_DETAIL_LIMIT); }
+}
+
+/**
+ * True for the one 409 the supervisor can do something about: the gateway's own API-server read
+ * still returns the sandbox pod, so completion must wait for its removal rather than give up.
+ */
+export function isRemovalUnconfirmed(error: unknown): error is SupervisorResponseError {
+  if (!(error instanceof SupervisorResponseError) || error.status !== 409) return false;
+  if (error.detail.includes(REMOVAL_UNCONFIRMED_MESSAGE)) return true;
+  try {
+    const body = JSON.parse(error.detail) as { error?: unknown; detail?: { error?: unknown } | string };
+    return body?.error === REMOVAL_UNCONFIRMED_CODE ||
+      (typeof body?.detail === 'object' && body.detail !== null && body.detail.error === REMOVAL_UNCONFIRMED_CODE);
+  } catch { return false; }
+}
+
+/**
+ * One structured line per supervisor step (#7990): `[supervisor] {"run_id":…,"step":…,"status":…}`.
+ * Values are limited to identifiers, step names and numbers; no envelope or receipt content.
+ */
+export function supervisorLog(runId: string, step: string, status: string, fields: Record<string, string | number | boolean> = {}): void {
+  console.log(`[supervisor] ${JSON.stringify({ run_id: runId, step, status, ...fields })}`);
+}
+
+async function readErrorDetail(response: Response): Promise<string> {
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (size < ERROR_DETAIL_LIMIT) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      chunks.push(value);
+    }
+  } catch { return ''; } finally { await reader.cancel().catch(() => undefined); }
+  return Buffer.concat(chunks).toString('utf8').slice(0, ERROR_DETAIL_LIMIT);
 }
 
 export async function supervisorRequest(
@@ -156,8 +210,9 @@ export async function supervisorRequest(
     body: payload,
   });
   if (!response.ok) {
-    await response.body?.cancel();
-    throw new SupervisorResponseError(response.status);
+    // The body is read only far enough to recognise the gateway's error code; it is never
+    // parsed as a receipt.
+    throw new SupervisorResponseError(response.status, await readErrorDetail(response));
   }
   if (!response.body) throw new Error('Chat sandbox admission refused');
   const reader = response.body.getReader();
@@ -337,6 +392,27 @@ export async function waitForSandboxExit(
   }
 }
 
+/** How long removal is awaited while the API server has not acknowledged the delete at all. */
+export const REMOVAL_DEADLINE_MS = 60_000;
+/** How long removal is awaited once the pod carries a deletionTimestamp (kubelet teardown pending). */
+export const REMOVAL_TERMINATING_DEADLINE_MS = 300_000;
+
+/** Teardown is polled every second at first, then more slowly: the wait can last minutes. */
+export function removalPollDelayMs(elapsedMs: number): number {
+  if (elapsedMs < 10_000) return 1_000;
+  if (elapsedMs < 60_000) return 2_000;
+  return 5_000;
+}
+
+/**
+ * Waits until the gateway confirms the sandbox pod is gone. The gateway reads the pod itself and
+ * answers `removed: false` for as long as the API server returns the object, which for an exited
+ * pod can be minutes after the delete was accepted (#8047). When the supervisor's pod API is given
+ * it therefore also inspects the pod: once the container has exited it deletes the pod again with
+ * gracePeriodSeconds 0 (the API server then drops the object without waiting for the kubelet), and
+ * while the pod carries a deletionTimestamp the wait is extended to REMOVAL_TERMINATING_DEADLINE_MS.
+ * Without the API the original 60 s teardown-only poll is preserved.
+ */
 export async function waitForSandboxRemoval(
   assignment: Assignment,
   pod: SandboxPodIdentity,
@@ -344,19 +420,51 @@ export async function waitForSandboxRemoval(
   send: typeof fetch = fetch,
   load: typeof fromTokenFile = fromTokenFile,
   timing: SupervisorTiming = {},
+  api?: Pick<SandboxPodApi, 'inspect' | 'remove'>,
 ): Promise<void> {
   const now = timing.now ?? (() => performance.now());
   const sleep = timing.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
-  const deadline = now() + 60_000;
+  const started = now();
+  let deadline = started + REMOVAL_DEADLINE_MS;
+  let forced = false;
+  let terminating = false;
+  let polls = 0;
   for (;;) {
-    if (now() >= deadline) throw new Error('Chat sandbox removal unverified before supervisor deadline');
+    if (now() >= deadline) {
+      supervisorLog(assignment.runId, 'sandbox_removal', 'unverified', { polls, terminating, forced, elapsed_ms: Math.round(now() - started) });
+      throw new Error('Chat sandbox removal unverified before supervisor deadline');
+    }
     const receipt = await supervisorRequest(assignment, pod, identity, TEARDOWN_PATH, send, load) as
       Partial<{ run_id: string; pod_uid: string; removed: boolean }>;
+    polls += 1;
     if (!receipt || receipt.run_id !== assignment.runId || receipt.pod_uid !== pod.uid || typeof receipt.removed !== 'boolean') {
       throw new Error('Chat sandbox removal response invalid');
     }
-    if (receipt.removed) return;
-    await sleep(Math.max(0, Math.min(1000, deadline - now())));
+    if (receipt.removed) {
+      supervisorLog(assignment.runId, 'sandbox_removal', 'removed', { polls, terminating, forced, elapsed_ms: Math.round(now() - started) });
+      return;
+    }
+    if (api) {
+      let observed: Awaited<ReturnType<SandboxPodApi['inspect']>> | undefined;
+      try { observed = await api.inspect(pod.name, pod.uid); } catch { observed = undefined; }
+      if (observed) {
+        if (observed.metadata?.deletionTimestamp && !terminating) {
+          terminating = true;
+          deadline = started + REMOVAL_TERMINATING_DEADLINE_MS;
+          supervisorLog(assignment.runId, 'sandbox_removal', 'terminating', { polls, phase: observed.status?.phase ?? '' });
+        }
+        if (!forced && sandboxPodEnded(observed)) {
+          forced = true;
+          try {
+            await api.remove(pod.name, pod.uid, { gracePeriodSeconds: 0 });
+            supervisorLog(assignment.runId, 'sandbox_removal', 'forced_delete', { polls, phase: observed.status?.phase ?? '' });
+          } catch {
+            supervisorLog(assignment.runId, 'sandbox_removal', 'forced_delete_failed', { polls });
+          }
+        }
+      }
+    }
+    await sleep(Math.max(0, Math.min(removalPollDelayMs(now() - started), deadline - now())));
   }
 }
 
@@ -421,7 +529,7 @@ export async function reconcileAdmittedSandbox(
     if (!exited) throw error;
   }
   if (!exited) throw new Error('Chat sandbox exit evidence unavailable');
-  await waitForSandboxRemoval(assignment, exited.pod, identity, send, load, timing);
+  await waitForSandboxRemoval(assignment, exited.pod, identity, send, load, timing, api);
   const terminal = await finalizeSandboxTurn(assignment, exited.pod, exited.admission, identity, send, load);
   await reconciliation.onTerminal?.(exited.pod, terminal);
   return terminal;

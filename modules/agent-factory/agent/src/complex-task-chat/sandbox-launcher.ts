@@ -49,9 +49,13 @@ type CreatedPod = {
   spec?: Record<string, unknown>;
 };
 
-/** The subset of a Pod read back from the API server that decides whether it has started. */
+/**
+ * The subset of a Pod read back from the API server that decides whether it has started, and,
+ * after its turn, whether the API server is still holding the object while the kubelet tears it
+ * down (`metadata.deletionTimestamp` set, phase Succeeded/Failed).
+ */
 export type ObservedPod = {
-  metadata?: { name?: string; uid?: string };
+  metadata?: { name?: string; uid?: string; deletionTimestamp?: string };
   status?: {
     phase?: string;
     podIP?: string;
@@ -66,7 +70,22 @@ export interface SandboxPodApi {
   create(template: PodTemplate): Promise<CreatedPod>;
   /** Reads the created pod back; `null` once it is gone or its UID no longer matches. */
   inspect(name: string, uid: string): Promise<ObservedPod | null>;
-  remove(name: string, uid: string): Promise<void>;
+  /**
+   * Deletes the pod. Without options the pod's own terminationGracePeriodSeconds applies; with
+   * `gracePeriodSeconds: 0` the API server drops the object at once (the kubelet still reclaims
+   * the exited container in the background), which is only appropriate once the container exited.
+   */
+  remove(name: string, uid: string, options?: SandboxRemovalOptions): Promise<void>;
+}
+
+export type SandboxRemovalOptions = { gracePeriodSeconds?: 0 };
+
+/** The sandbox container has stopped: terminal pod phase or a terminated container state. */
+export function sandboxPodEnded(pod: ObservedPod | null): boolean {
+  if (pod === null) return true;
+  const phase = pod.status?.phase;
+  if (phase === 'Failed' || phase === 'Succeeded') return true;
+  return (pod.status?.containerStatuses ?? []).some(status => status.state !== undefined && status.state !== null && 'terminated' in status.state);
 }
 
 export interface SandboxPodIdentity {
@@ -101,11 +120,9 @@ export function sandboxStartDeadlineMs(env: NodeJS.ProcessEnv = process.env): nu
  * terminated cannot come back under restartPolicy Never, so it is reported as ended.
  */
 export function sandboxStartState(pod: ObservedPod | null, containers: readonly string[]): 'running' | 'pending' | 'ended' {
-  if (pod === null) return 'ended';
+  if (pod === null || sandboxPodEnded(pod)) return 'ended';
   const phase = pod.status?.phase;
-  if (phase === 'Failed' || phase === 'Succeeded') return 'ended';
   const statuses = pod.status?.containerStatuses ?? [];
-  if (statuses.some(status => status.state !== undefined && status.state !== null && 'terminated' in status.state)) return 'ended';
   const running = containers.length > 0 && containers.every(name => {
     const matching = statuses.filter(status => status.name === name);
     return matching.length === 1 && matching[0].state !== undefined && matching[0].state !== null && 'running' in matching[0].state;
@@ -414,12 +431,18 @@ export class InClusterSandboxPodApi implements SandboxPodApi {
     return pod;
   }
 
-  async remove(name: string, uid: string): Promise<void> {
+  async remove(name: string, uid: string, options: SandboxRemovalOptions = {}): Promise<void> {
     if (!/^chat-turn-[0-9a-f]{12}-[a-z0-9]{1,20}$/.test(name) || !/^[a-z0-9-]{8,128}$/.test(uid)) {
       throw new Error('Chat sandbox deletion requires the created name and UID');
     }
+    if (options.gracePeriodSeconds !== undefined && options.gracePeriodSeconds !== 0) {
+      throw new Error('Chat sandbox deletion grace period must be the pod default or zero');
+    }
     await this.call('DELETE', `${PODS_PATH}/${name}`, {
       apiVersion: 'v1', kind: 'DeleteOptions', preconditions: { uid },
+      // A second DELETE with gracePeriodSeconds 0 on a pod that is already Terminating is how the
+      // API server is told to stop waiting for the kubelet's confirmation (#8047).
+      ...(options.gracePeriodSeconds === 0 ? { gracePeriodSeconds: 0, propagationPolicy: 'Background' } : {}),
     });
   }
 

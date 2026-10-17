@@ -254,5 +254,9 @@ if (require.main === module) {
   }).finally(() => {
     process.removeListener('SIGTERM', cancel);
     process.removeListener('SIGINT', cancel);
+    // Exit as soon as the turn result is recorded: an open keep-alive socket or stray timer
+    // would otherwise keep the container, and with it the pod, alive until the supervisor's
+    // delete and its grace period catch up (#8047).
+    process.exit(process.exitCode ?? 0);
   });
 }

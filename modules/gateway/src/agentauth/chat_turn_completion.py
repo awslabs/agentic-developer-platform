@@ -70,6 +70,16 @@ def complete_delivered_turn(authority, capabilities, body, *, now, persistent=Fa
 
 
 def complete_owner_delivery(authority, terminal, item, binding, first_completion_checks, *, now, capture=None):
+    """Release the thread's processing lock once the owner can read the terminal reply.
+
+    The delivery boundary is the owner's sessions row: the response Lambda appends the reply to
+    ``messages`` and ``last_response`` and records ``threads.<thread>.terminal_delivery`` with
+    status ``persisted`` in one conditional write, which is what REST polling, the ``adp`` CLI and
+    a reconnecting browser read. The WebSocket push that may follow (status ``sent``) is a
+    best-effort notification: a session without a live connection never reaches ``sent``, so
+    completion accepts either status (#8047). A receipt that is missing, carries another task or
+    digest, or has any other status still refuses completion.
+    """
     store = authority.store
     queue_receipt = (item or {}).get("queue_message_id", {}).get("S")
     if item is None or item.get("status") != {"S": "queued"} or not isinstance(queue_receipt, str) or not 1 <= len(queue_receipt) <= 128:
@@ -130,6 +140,7 @@ def complete_owner_delivery(authority, terminal, item, binding, first_completion
         "digest": hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
         "status": "sent",
     }
+    persisted = {**sent, "status": "persisted"}
     _, _, sessions = chat_delivery.response_transport()
     if sessions is None:
         raise ChatAuthorizationUnavailableError("chat owner storage unavailable")
@@ -151,7 +162,7 @@ def complete_owner_delivery(authority, terminal, item, binding, first_completion
             or thread.get("processing_task_id") != delivery.task_id
         ):
             raise ChatAuthorizationRefusedError("chat completion owner or task changed")
-        if thread.get("terminal_delivery") != sent:
+        if thread.get("terminal_delivery") not in (sent, persisted):
             raise ChatHistoryConflictError("chat owner delivery receipt required")
         evidence = ChatTeardown(authority, None)
         promotion = prepare_pending_handoff(authority, evidence, delivery, thread, now=now)
@@ -176,6 +187,7 @@ def complete_owner_delivery(authority, terminal, item, binding, first_completion
             ":now": checked_at,
             ":task": delivery.task_id,
             ":sent": sent,
+            ":persisted": persisted,
             ":next_task": "" if promotion is None else promotion["task_id"],
             ":archive": {**archived, document["delivery_id"]: {**sent, "status": "completed", "thread_id": delivery.thread_id}},
         }
@@ -214,7 +226,8 @@ def complete_owner_delivery(authority, terminal, item, binding, first_completion
                         "UpdateExpression": session_update,
                         "ConditionExpression": (
                             "owner_principal = :owner AND created_at = :generation AND #channel = :channel AND expires_at > :now "
-                            "AND threads.#thread.processing_task_id = :task AND threads.#thread.terminal_delivery = :sent AND "
+                            "AND threads.#thread.processing_task_id = :task AND "
+                            "(threads.#thread.terminal_delivery = :sent OR threads.#thread.terminal_delivery = :persisted) AND "
                             + archive_condition
                             + " AND "
                             + message_condition

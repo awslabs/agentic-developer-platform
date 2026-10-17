@@ -3,7 +3,7 @@ import type { fromTokenFile } from '@aws-sdk/credential-provider-web-identity';
 import { Hash } from '@smithy/hash-node';
 import { SignatureV4 } from '@smithy/signature-v4';
 import { canonicalJson } from '../invocability-probe/canonical-json';
-import { activateCrewRun, admitSandboxPod, mintCrewRun, provisionCrewLease, waitForCrewReadiness, registeredSandboxAssignment, sandboxPodExited, waitForSandboxExit, withAdmittedSandboxPod, supervisorRequest, SESSION_COMMIT_PATH } from './sandbox-supervisor-admission';
+import { SupervisorResponseError, activateCrewRun, admitSandboxPod, isRemovalUnconfirmed, mintCrewRun, provisionCrewLease, waitForCrewReadiness, registeredSandboxAssignment, sandboxPodExited, waitForSandboxExit, withAdmittedSandboxPod, supervisorRequest, SESSION_COMMIT_PATH } from './sandbox-supervisor-admission';
 import { buildSandboxPod, sandboxCreationName } from './sandbox-pod';
 import { gatewayBinding, runningSandboxPod } from './sandbox-gateway.fixture';
 import type { SandboxPodApi } from './sandbox-launcher';
@@ -786,4 +786,32 @@ test('Crew readiness retries only native-startup refusal and checks the exact re
     if (previous === undefined) delete process.env.ADP_EXECUTOR_SCOPE;
     else process.env.ADP_EXECUTOR_SCOPE = previous;
   }
+});
+
+describe('gateway error bodies (#8047)', () => {
+  test('a refused response carries a bounded copy of the gateway error body', async () => {
+    const refused = jest.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
+      new Response(JSON.stringify({ detail: { error: 'chat_sandbox_removal_unconfirmed' } }), { status: 409 })) as jest.MockedFunction<typeof fetch>;
+    await expect(admitSandboxPod(assignment, pod, identity, refused, load)).rejects.toMatchObject({
+      status: 409, detail: '{"detail":{"error":"chat_sandbox_removal_unconfirmed"}}', message: 'Chat sandbox admission refused' });
+    const oversized = jest.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response('x'.repeat(10_000), { status: 503 })) as jest.MockedFunction<typeof fetch>;
+    const error = await admitSandboxPod(assignment, pod, identity, oversized, load).catch(e => e) as SupervisorResponseError;
+    expect(error).toBeInstanceOf(SupervisorResponseError);
+    expect(error.detail.length).toBeLessThanOrEqual(1024);
+    const empty = jest.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response(null, { status: 404 })) as jest.MockedFunction<typeof fetch>;
+    await expect(admitSandboxPod(assignment, pod, identity, empty, load)).rejects.toMatchObject({ status: 404, detail: '' });
+  });
+
+  test.each([
+    [new SupervisorResponseError(409, '{"detail":{"error":"chat_sandbox_removal_unconfirmed"}}'), true],
+    [new SupervisorResponseError(409, '{"error":"chat_sandbox_removal_unconfirmed"}'), true],
+    [new SupervisorResponseError(409, 'chat sandbox removal not confirmed'), true],
+    [new SupervisorResponseError(409, '{"detail":{"error":"chat_history_conflict"}}'), false],
+    [new SupervisorResponseError(409, ''), false],
+    [new SupervisorResponseError(409, 'not json {'), false],
+    [new SupervisorResponseError(503, '{"detail":{"error":"chat_sandbox_removal_unconfirmed"}}'), false],
+    [new Error('chat sandbox removal not confirmed'), false],
+  ])('isRemovalUnconfirmed(%p) is %s', (error, expected) => {
+    expect(isRemovalUnconfirmed(error)).toBe(expected);
+  });
 });

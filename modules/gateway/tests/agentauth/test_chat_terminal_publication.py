@@ -178,6 +178,21 @@ async def test_websocket_failure_retries_without_duplicate_history_or_unlock(cli
     assert len(session(transport)["messages"]) == 1
 
 
+async def test_no_live_connection_leaves_the_persisted_receipt_without_retry(client, runtime, ready, transport, consumer):
+    """A session polled over REST has no connection_id; the reply is durable, so the record succeeds (#8047)."""
+    assert (await fixtures.finalization.request(client, runtime)).status_code == 200
+    transport.sessions.put_item(Item={**session(transport), "connection_id": ""})
+    event = {"Records": [{"messageId": "notification-a", "body": json.dumps(payload(transport))}]}
+    assert consumer.lambda_handler(event, None) == {"statusCode": 200}
+    consumer.ws_router._client.post_to_connection.assert_not_called()
+    row = session(transport)
+    assert row["threads"]["thread-a"]["terminal_delivery"]["status"] == "persisted"
+    assert row["threads"]["thread-a"]["processing_task_id"] == "task-a"
+    assert len(row["messages"]) == 1 and row["last_response"] == row["messages"][0]["content"]
+    assert consumer.lambda_handler(event, None) == {"statusCode": 200}
+    assert session(transport) == row
+
+
 async def test_fifo_batch_stops_after_failed_terminal_delivery(client, runtime, ready, transport, consumer, monkeypatch):
     assert (await fixtures.finalization.request(client, runtime)).status_code == 200
     route = Mock(return_value=False)

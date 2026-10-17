@@ -405,3 +405,77 @@ test('a failed terminal whose completion receipt does not match is not acknowled
   await expect(state.run()).rejects.toThrow('completion receipt invalid');
   expect(state.queue.acknowledge).not.toHaveBeenCalled();
 });
+
+describe('completion retries (#8047)', () => {
+  const removalUnconfirmed = () => new Response(JSON.stringify({ detail: { error: 'chat_sandbox_removal_unconfirmed' } }), { status: 409 });
+
+  test('re-awaits removal and retries when complete answers 409 removal-unconfirmed, then acknowledges once', async () => {
+    const state = fixture();
+    const original = state.send.getMockImplementation()!;
+    let completes = 0;
+    state.send.mockImplementation(async (url, request) => {
+      if (!String(url).endsWith('/complete') || ++completes !== 1) return original(url, request);
+      state.events.push('complete-refused');
+      return removalUnconfirmed();
+    });
+    await expect(state.run()).resolves.toBe('completed');
+    expect(completes).toBe(2);
+    expect(state.events.slice(state.events.indexOf('finalize'))).toEqual(['finalize', 'complete-refused', 'teardown', 'complete', 'acknowledge']);
+    expect(state.queue.acknowledge).toHaveBeenCalledTimes(1);
+    expect(state.timing.sleep).toHaveBeenCalledWith(1000);
+  });
+
+  test('also recognises the gateway message in a plain body', async () => {
+    const state = fixture();
+    const original = state.send.getMockImplementation()!;
+    let completes = 0;
+    state.send.mockImplementation(async (url, request) => String(url).endsWith('/complete') && ++completes === 1 ?
+      new Response('chat sandbox removal not confirmed', { status: 409 }) : original(url, request));
+    await expect(state.run()).resolves.toBe('completed');
+    expect(state.events.filter(event => event === 'teardown')).toHaveLength(2);
+  });
+
+  test('stops within the completion window, exits non-zero naming the gateway body, and withholds acknowledgement', async () => {
+    const state = fixture();
+    const original = state.send.getMockImplementation()!;
+    let completes = 0;
+    state.send.mockImplementation(async (url, request) => String(url).endsWith('/complete') ? (completes++, removalUnconfirmed()) : original(url, request));
+    await expect(state.run()).rejects.toThrow(/completion deadline exceeded.*HTTP 409.*chat_sandbox_removal_unconfirmed/);
+    expect(state.queue.acknowledge).not.toHaveBeenCalled();
+    expect(completes).toBeLessThanOrEqual(20);
+    expect(completes).toBeGreaterThan(3);
+    expect(state.timing.now()).toBeLessThan(900_000 - 60_000);
+    // Redelivery after the visibility window resumes the admitted turn without another sandbox.
+    state.send.mockImplementation(original);
+    await expect(state.redeliver()).resolves.toBe('completed');
+    expect(state.api.create).toHaveBeenCalledTimes(1);
+  });
+
+  test('a persistent generic 409 is retried with growing backoff, not every second, and ends non-zero', async () => {
+    const state = fixture();
+    const original = state.send.getMockImplementation()!;
+    let completes = 0;
+    state.send.mockImplementation(async (url, request) => String(url).endsWith('/complete') ?
+      (completes++, new Response(JSON.stringify({ detail: { error: 'chat_history_conflict' } }), { status: 409 })) : original(url, request));
+    await expect(state.run()).rejects.toThrow(/completion deadline exceeded.*chat_history_conflict/);
+    expect(completes).toBeLessThanOrEqual(20);
+    const delays = state.timing.sleep.mock.calls.map(call => call[0]).filter(ms => ms > 0);
+    expect(delays.slice(0, 5)).toEqual([1000, 2000, 4000, 8000, 16_000]);
+    expect(Math.max(...delays)).toBe(30_000);
+    expect(state.events.filter(event => event === 'teardown')).toHaveLength(1);
+    expect(state.queue.acknowledge).not.toHaveBeenCalled();
+  });
+
+  test('completion retries end before the queue visibility deadline when it is closer than the window', async () => {
+    const state = fixture();
+    const original = state.send.getMockImplementation()!;
+    state.send.mockImplementation(async (url, request) => String(url).endsWith('/complete') ? removalUnconfirmed() : original(url, request));
+    const envelopeBody = JSON.stringify(envelope);
+    const queue = { receive: async () => [{ Body: envelopeBody, ReceiptHandle: 'receipt' }], acknowledge: jest.fn() };
+    const timing = { ...state.timing, visibilityDeadline: 120_000 };
+    await expect(runOneSupervisorDispatch(settings, queue, state.api, state.send, state.load, timing)).rejects.toThrow('completion deadline exceeded');
+    expect(state.timing.now()).toBeGreaterThanOrEqual(120_000);
+    expect(state.timing.now()).toBeLessThan(130_000);
+    expect(queue.acknowledge).not.toHaveBeenCalled();
+  });
+});

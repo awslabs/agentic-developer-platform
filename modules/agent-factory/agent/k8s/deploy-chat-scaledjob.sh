@@ -102,8 +102,10 @@ items = [
      "spec": {"jobTargetRef": {"parallelism": 1, "completions": 1, "backoffLimit": 0, "activeDeadlineSeconds": 900,
                                 "template": job["spec"]["template"]},
               "pollingInterval": 1, "minReplicaCount": 0, "maxReplicaCount": 10,
+              # scaleOnInFlight false: an in-flight delivery (held by the running supervisor) must not
+              # spawn idle supervisors; only visible messages count (#8047).
               "triggers": [{"type": "aws-sqs-queue", "authenticationRef": {"name": "chat-supervisor-aws-auth"},
-                            "metadata": {"queueURL": queue, "queueLength": "1", "awsRegion": region}}]}},
+                            "metadata": {"queueURL": queue, "queueLength": "1", "awsRegion": region, "scaleOnInFlight": "false"}}]}},
 ]
 print(json.dumps({"apiVersion": "v1", "kind": "List", "items": items}))
 PYCODE

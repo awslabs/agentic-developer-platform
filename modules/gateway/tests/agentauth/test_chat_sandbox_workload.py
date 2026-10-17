@@ -569,3 +569,74 @@ def test_crew_verifier_accepts_only_explicit_user_scope(crew_verifier):
     worker["env"][-1]["value"] = "session"
     with pytest.raises(workload.WorkloadRefusedError):
         crew.verify("crew-token")
+
+
+def _terminating_document(**changes):
+    document = {
+        "metadata": {"uid": "pod-uid", "name": NAME, "namespace": "adp-gateway-agents", "deletionTimestamp": "2026-10-17T15:22:00Z"},
+        "spec": {"serviceAccountName": "adp-chat-sandbox"},
+        "status": {"phase": "Succeeded", "containerStatuses": [{"name": "chat-agent", "state": {"terminated": {"exitCode": 0}}}]},
+    }
+    for path, value in changes.items():
+        section, field = path.split(".")
+        if value is None:
+            document[section].pop(field, None)
+        else:
+            document[section][field] = value
+    return document
+
+
+@pytest.mark.parametrize("phase", ["Succeeded", "Failed"])
+def test_terminating_pod_after_exit_is_removal_evidence(verifier, monkeypatch, phase):
+    runtime, _ = verifier
+    calls = []
+
+    def get(path, **kwargs):
+        calls.append(path)
+        return httpx.Response(200, json=_terminating_document(**{"status.phase": phase}))
+
+    monkeypatch.setattr(runtime._client, "get", get)
+    assert runtime.is_terminating(name=NAME, uid="pod-uid") is True
+    assert calls == [f"/api/v1/namespaces/adp-gateway-agents/pods/{NAME}"]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"metadata.deletionTimestamp": None},
+        {"metadata.deletionTimestamp": ""},
+        {"status.phase": "Running"},
+        {"status.phase": "Pending"},
+        {"status.phase": None},
+        {"metadata.uid": "replacement-uid"},
+        {"metadata.name": "other"},
+        {"metadata.namespace": "default"},
+    ],
+)
+def test_terminating_requires_deletion_timestamp_terminal_phase_and_bound_identity(verifier, monkeypatch, changes):
+    runtime, _ = verifier
+    monkeypatch.setattr(runtime._client, "get", lambda *args, **kwargs: httpx.Response(200, json=_terminating_document(**changes)))
+    assert runtime.is_terminating(name=NAME, uid="pod-uid") is False
+
+
+@pytest.mark.parametrize("code", [202, 401, 403, 404, 500])
+def test_terminating_requires_a_successful_pod_read(verifier, monkeypatch, code):
+    runtime, _ = verifier
+    monkeypatch.setattr(runtime._client, "get", lambda *args, **kwargs: httpx.Response(code, json=_terminating_document()))
+    assert runtime.is_terminating(name=NAME, uid="pod-uid") is False
+
+
+def test_terminating_timeout_invalid_name_and_missing_uid_are_not_evidence(verifier, monkeypatch):
+    runtime, _ = verifier
+    calls = []
+
+    def unavailable(*args, **kwargs):
+        calls.append(args)
+        raise httpx.ReadTimeout("unavailable")
+
+    monkeypatch.setattr(runtime._client, "get", unavailable)
+    assert not runtime.is_terminating(name="../foreign", uid="pod-uid")
+    assert not runtime.is_terminating(name=NAME, uid="")
+    assert not calls
+    assert not runtime.is_terminating(name=NAME, uid="pod-uid")
+    assert len(calls) == 1

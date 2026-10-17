@@ -579,6 +579,33 @@ class KubernetesWorkloadVerifier:
         except (OSError, httpx.HTTPError, ValueError, TypeError, AttributeError):
             return False
 
+    def is_terminating(self, *, name: str, uid: str) -> bool:
+        """The API server still returns the pod, but only because the kubelet has not yet confirmed
+        the delete: ``metadata.deletionTimestamp`` is set and the phase is terminal (Succeeded or
+        Failed), so the container cannot run again under restartPolicy Never. For completion this is
+        as good as absence (#8047); a terminating pod whose container is still running is not.
+        """
+        if not _NAME.fullmatch(name) or not uid:
+            return False
+        try:
+            response = self._client.get(
+                f"/api/v1/namespaces/{self._namespace}/pods/{name}",
+                headers={"Authorization": f"Bearer {self._gateway_token_path.read_text().strip()}"},
+            )
+            if response.status_code != 200:
+                return False
+            pod = response.json()
+            metadata, status = pod.get("metadata", {}), pod.get("status", {})
+            return (
+                metadata.get("name") == name
+                and metadata.get("namespace") == self._namespace
+                and metadata.get("uid") == uid
+                and bool(metadata.get("deletionTimestamp"))
+                and status.get("phase") in {"Succeeded", "Failed"}
+            )
+        except (OSError, httpx.HTTPError, ValueError, TypeError, AttributeError):
+            return False
+
     def has_exited(self, *, name: str, uid: str, image_digest: str | None = None) -> bool:
         """Positive container-exit evidence for a previously verified workload.
 
