@@ -177,6 +177,15 @@ spec:
                 name: adp-worker-authority-config
                 optional: true
           env:
+            # Long-lived HTTP workers reuse IAM-authenticated connections. Keep
+            # this out of the shared ConfigMap: the tick Lambda uses NullPool.
+            # Four workers x (2 retained + 1 overflow) = 12 connections per pod.
+            - name: BG_RDS_POOL_ENABLED
+              value: "true"
+            - name: BG_RDS_POOL_SIZE
+              value: "2"
+            - name: BG_RDS_POOL_MAX_OVERFLOW
+              value: "1"
             # Shared service keys stay in the gateway; protected workers receive
             # only authenticated own-run service results (#5195/#5210).
             - name: ADP_MARKER_SIGNING_KEY
