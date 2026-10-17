@@ -115,7 +115,7 @@ Deploy: `modules/agent-factory/scripts/deploy-gateway.sh`
 
 Deploy: `modules/agent-factory/agent/k8s/deploy-chat-scaledjob.sh`, run by `deploy-all.sh --chat delegated`
 (self-managed) and by `.github/workflows/chat-agent-deploy.yml` (ADP-managed). On both paths the script
-resolves the Crew values from SSM when the caller leaves them unset (#8058) and pins both release digests
+resolves the Crew values from SSM when the caller leaves them unset (#8058; only `ParameterNotFound` means empty — any other read failure such as `AccessDeniedException` stops the rollout, and the ADP-managed identity `<prefix>-chat-trusted-deployment` holds the read grant in `platform/automation-infra/chat-deployment.tf`) and pins both release digests
 into the `chat-agent-image-prepull` DaemonSet, waiting for every node, before it applies the ScaledJob
 (#8059). One-shot check of every row below (what the workflow's drift step runs):
 `ENVIRONMENT=<env> SUPERVISOR_IMAGE=<registry>/adp-chat-agent@sha256:<supervisor> SANDBOX_IMAGE=<registry>/adp-chat-agent@sha256:<sandbox> bash modules/agent-factory/agent/k8s/verify-chat-rollout.sh`.

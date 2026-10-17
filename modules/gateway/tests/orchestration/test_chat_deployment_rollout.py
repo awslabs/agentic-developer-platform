@@ -379,7 +379,7 @@ fi
 if [[ "$1 $2" == "ssm get-parameter" ]]; then
   case "$*" in
     *crew-dashboard-origin*) echo "$MOCK_CREW_ORIGIN" ;;
-    *) echo "ParameterNotFound" >&2; exit 254 ;;
+    *) echo "An error occurred (ParameterNotFound) when calling the GetParameter operation: $4" >&2; exit 254 ;;
   esac
   exit 0
 fi

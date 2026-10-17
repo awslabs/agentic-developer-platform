@@ -265,7 +265,7 @@ aws() {{
   echo "aws $*" >> "$CALLS"
   [[ "$1 $2 $3" == "ssm get-parameter --name" ]] || {{ echo "unexpected aws $*" >&2; exit 9; }}
   case "$4" in
-{cases}    *) echo "ParameterNotFound" >&2; return 254 ;;
+{cases}    *) echo "An error occurred (${{MOCK_SSM_ERROR:-ParameterNotFound}}) when calling the GetParameter operation: $4" >&2; return 254 ;;
   esac
 }}
 {self.helpers()}
@@ -312,9 +312,41 @@ aws() {{
             with self.subTest(label=label):
                 result, calls = self.resolve(self.ORIGIN, ssm=ssm, env=env)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn("[deploy-chat] ADP_CREW_DASHBOARD_ORIGIN from ssm /adp/dev/gateway/crew-dashboard-origin: <empty>", result.stdout)
+                suffix = " (ParameterNotFound)" if not ssm else ""
+                self.assertIn(f"[deploy-chat] ADP_CREW_DASHBOARD_ORIGIN from ssm /adp/dev/gateway/crew-dashboard-origin{suffix}: <empty>", result.stdout)
                 self.assertIn("child=\n", result.stdout)
                 self.assertIn("crew-dashboard-origin", calls)
+
+    def test_a_failed_ssm_read_stops_the_rollout_instead_of_meaning_empty(self):
+        """dev 2026-10-17: the ADP-managed identity lacked ssm:GetParameter, the read was treated
+        as empty and the ScaledJob was applied with a blank Crew dashboard origin (#8058)."""
+        for code in ("AccessDeniedException", "ThrottlingException", "UnrecognizedClientException"):
+            for body in (self.ORIGIN, self.S3_IP):
+                with self.subTest(code=code, body=body.split()[1]):
+                    result, calls = self.resolve(body, env={"MOCK_SSM_ERROR": code})
+                    self.assertEqual(result.returncode, 1, result.stdout)
+                    self.assertIn(f"failed ({code}); refusing to treat the value as empty", result.stderr)
+                    self.assertIn("An error occurred", result.stderr)
+                    self.assertNotIn("[deploy-chat]", result.stdout)
+                    self.assertNotIn("child=", result.stdout)
+                    self.assertIn("crew-", calls)
+        # A failure without an AWS error code (network, missing CLI) is reported too.
+        script = "aws() { echo 'Could not connect to the endpoint URL' >&2; return 255; }\n" + self.ORIGIN
+        result, _ = self.resolve(script)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("failed (no AWS error code); refusing to treat the value as empty: Could not connect", result.stderr)
+        # The env value still wins without any read.
+        result, calls = self.resolve(self.ORIGIN, env={"MOCK_SSM_ERROR": "AccessDeniedException", "ADP_CREW_DASHBOARD_ORIGIN": "https://crew.example.test"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls, "")
+
+    def test_the_adp_managed_chat_deploy_identity_may_read_the_crew_parameters(self):
+        policy = (ROOT / "platform/automation-infra/chat-deployment.tf").read_text()
+        statement = policy[policy.index('Action = ["ssm:GetParameter"]'):]
+        statement = statement[:statement.index("] },")]
+        for parameter in ("apigw-invoke-url", "crew-dashboard-origin", "crew-s3-interface-ip"):
+            self.assertIn(f'"{parameter}"', statement)
+        self.assertIn("parameter/adp/${var.environment}/gateway/${parameter}", statement)
 
     def test_invalid_dashboard_origin_fails_with_a_named_message_from_either_source(self):
         for value in ("http://crew.example.test", "https://crew.example.test/", "https://crew.example.test:8443",
@@ -469,7 +501,7 @@ class VerifyChatRolloutTests(unittest.TestCase):
                 "#!/bin/bash\n"
                 'echo "aws $*" >> "$CALLS"\n'
                 '[[ "$1 $2 $3 $4" == "ssm get-parameter --name /adp/dev/gateway/crew-dashboard-origin" ]] || exit 9\n'
-                '[[ -n "$MOCK_SSM_ORIGIN" ]] || { echo ParameterNotFound >&2; exit 254; }\n'
+                '[[ -n "$MOCK_SSM_ORIGIN" ]] || { echo "An error occurred (${MOCK_SSM_ERROR:-ParameterNotFound}) when calling the GetParameter operation: $4" >&2; exit 254; }\n'
                 'echo "$MOCK_SSM_ORIGIN"\n')
             for binary in binaries.iterdir():
                 binary.chmod(0o755)
@@ -495,16 +527,17 @@ class VerifyChatRolloutTests(unittest.TestCase):
         self.assertIn("ok DaemonSet container prepull-sandbox image (== ScaledJob ADP_CHAT_SANDBOX_IMAGE)", result.stdout)
         self.assertIn("kubectl get scaledjob chat-agent-worker -n adp-gateway-agents -o json", calls)
         self.assertIn("kubectl get daemonset chat-agent-image-prepull -n adp-gateway-agents -o json", calls)
-        # Both empty is the Crew-edge-off steady state, not drift.
+        # Both empty is the Crew-edge-off steady state, not drift; only ParameterNotFound counts as empty.
         result, _ = self.run_verify(*self.live(crew_origin=""), ssm_origin="")
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("from ssm /adp/dev/gateway/crew-dashboard-origin (ParameterNotFound): <empty>", result.stdout)
         result, _ = self.run_verify(*self.live(crew_origin=""), ssm_origin="None")
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_drift_fails_with_a_named_line_per_mismatch(self):
         for label, live, ssm, expected in (
             ("dashboard origin blanked (dev 2026-10-17)", self.live(crew_origin=""), "https://crew.example.test",
-             "DRIFT ScaledJob env ADP_CREW_DASHBOARD_ORIGIN: live='' expected='https://crew.example.test'"),
+             "DRIFT ScaledJob env ADP_CREW_DASHBOARD_ORIGIN is empty while SSM holds 'https://crew.example.test'"),
             ("DaemonSet still on the previous sandbox digest", self.live(prepull_sandbox=SANDBOX.replace("b" * 64, "c" * 64)),
              "https://crew.example.test", "DRIFT DaemonSet container prepull-sandbox image"),
             ("DaemonSet supervisor digest", self.live(prepull=SANDBOX), "https://crew.example.test",
@@ -521,6 +554,17 @@ class VerifyChatRolloutTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stdout)
                 self.assertIn(expected, result.stderr)
                 self.assertIn("live chat rollout drifts from SSM or the release", result.stderr)
+
+    def test_a_failed_ssm_read_refuses_to_compare(self):
+        """The expectation must never come from a failed read: on dev the AccessDenied read was
+        treated as empty and `live='' expected=''` passed vacuously (#8058)."""
+        for code in ("AccessDeniedException", "ThrottlingException"):
+            with self.subTest(code=code):
+                result, calls = self.run_verify(*self.live(crew_origin=""), ssm_origin="", env={"MOCK_SSM_ERROR": code})
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(f"SSM read of /adp/dev/gateway/crew-dashboard-origin failed ({code}); refusing to compare against a failed read", result.stderr)
+                self.assertNotIn("ok ", result.stdout)
+                self.assertNotIn("kubectl", calls, "nothing is read from the cluster after a failed SSM read")
 
     def test_explicit_expectations_override_ssm_and_the_default_deadline(self):
         result, calls = self.run_verify(*self.live(crew_origin="https://override.example.test", deadline="90000"),

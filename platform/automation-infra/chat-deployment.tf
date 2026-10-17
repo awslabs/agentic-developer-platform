@@ -34,7 +34,11 @@ resource "aws_iam_role_policy" "chat_deployment" {
     { Effect = "Allow", Action = ["s3:GetObject"], Resource = "arn:aws:s3:::adp-terraform-state-${data.aws_caller_identity.current.account_id}/${var.environment}/modules/agent-factory/terraform.tfstate" },
     { Effect = "Allow", Action = ["s3:ListBucket"], Resource = "arn:aws:s3:::adp-terraform-state-${data.aws_caller_identity.current.account_id}" },
     { Effect = "Allow", Action = ["eks:DescribeCluster"], Resource = "arn:aws:eks:${var.aws_region}:${data.aws_caller_identity.current.account_id}:cluster/${var.cluster_name}" },
-    { Effect = "Allow", Action = ["ssm:GetParameter"], Resource = "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/adp/${var.environment}/gateway/apigw-invoke-url" },
+    # deploy-chat-scaledjob.sh / verify-chat-rollout.sh read the Crew values from SSM on
+    # this path (#8058); without the grant the read is AccessDeniedException and the
+    # rollout now fails closed instead of blanking the Crew dashboard origin.
+    { Effect = "Allow", Action = ["ssm:GetParameter"], Resource = [for parameter in ["apigw-invoke-url", "crew-dashboard-origin", "crew-s3-interface-ip"] :
+    "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/adp/${var.environment}/gateway/${parameter}"] },
     { Effect = "Allow", Action = ["ecr:DescribeImages", "ecr:BatchGetImage"], Resource = "arn:aws:ecr:${var.aws_region}:${data.aws_caller_identity.current.account_id}:repository/adp-chat-agent" },
     { Effect = "Allow", Action = ["bedrock:GetFoundationModelAvailability"], Resource = "*" },
     { Effect = "Allow", Action = ["bedrock:GetInferenceProfile", "bedrock:InvokeModel"], Resource = [for model in var.runtime_check_model_ids : "arn:aws:bedrock:${var.aws_region}:${data.aws_caller_identity.current.account_id}:inference-profile/${model}"] },

@@ -19,18 +19,37 @@ _chat_normalise() {
   [[ "$value" == None ]] && value=""
   printf '%s' "$value"
 }
-_chat_ssm_value() {
-  aws ssm get-parameter --name "$1" --query Parameter.Value --output text --region "$AWS_REGION" 2>/dev/null || echo ""
+# _aws_error_code STDERR_FILE: the code the AWS CLI reports ("An error occurred (<Code>) ...").
+_aws_error_code() {
+  sed -nE 's/.*An error occurred \(([A-Za-z0-9.]+)\).*/\1/p' "$1" | head -1
 }
 # resolve_chat_value VARIABLE PARAMETER_SUFFIX: env wins when set; otherwise SSM. Always logs the source.
+# Only ParameterNotFound means "empty": the parameter is seeded by gateway Terraform and absent
+# only while the Crew feature is off. Any other failure (AccessDeniedException, throttling,
+# network) stops the rollout — a value silently treated as empty blanked the Crew dashboard
+# origin on the ADP-managed path even though SSM held it (dev 2026-10-17, #8058).
 resolve_chat_value() {
-  local name="$1" parameter="/adp/${ENVIRONMENT}/gateway/$2" value source
+  local name="$1" parameter="/adp/${ENVIRONMENT}/gateway/$2" value source raw errors code
   value="$(_chat_normalise "${!name:-}")"
   if [[ -n "$value" ]]; then
     source="env"
   else
-    value="$(_chat_normalise "$(_chat_ssm_value "$parameter")")"
-    source="ssm ${parameter}"
+    errors="$(mktemp)"
+    if raw="$(aws ssm get-parameter --name "$parameter" --query Parameter.Value --output text --region "$AWS_REGION" 2>"$errors")"; then
+      value="$(_chat_normalise "$raw")"
+      source="ssm ${parameter}"
+    else
+      code="$(_aws_error_code "$errors")"
+      if [[ "$code" == ParameterNotFound ]]; then
+        value=""
+        source="ssm ${parameter} (ParameterNotFound)"
+      else
+        echo "SSM read of ${parameter} for ${name} failed (${code:-no AWS error code}); refusing to treat the value as empty: $(tr '\n' ' ' < "$errors")" >&2
+        rm -f "$errors"
+        exit 1
+      fi
+    fi
+    rm -f "$errors"
   fi
   printf -v "$name" '%s' "$value"
   export "${name?}"

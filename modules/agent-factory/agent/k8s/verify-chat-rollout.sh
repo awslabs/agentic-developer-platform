@@ -26,18 +26,29 @@ _normalise() {
   [[ "$value" == None ]] && value=""
   printf '%s' "$value"
 }
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
 EXPECTED_CREW_ORIGIN="$(_normalise "${ADP_CREW_DASHBOARD_ORIGIN:-}")"
+CREW_PARAMETER="/adp/${ENVIRONMENT}/gateway/crew-dashboard-origin"
 if [[ -n "$EXPECTED_CREW_ORIGIN" ]]; then
   CREW_ORIGIN_SOURCE="env"
+elif RAW="$(aws ssm get-parameter --name "$CREW_PARAMETER" --query Parameter.Value --output text --region "$AWS_REGION" 2>"$WORK/ssm.err")"; then
+  EXPECTED_CREW_ORIGIN="$(_normalise "$RAW")"
+  CREW_ORIGIN_SOURCE="ssm ${CREW_PARAMETER}"
 else
-  EXPECTED_CREW_ORIGIN="$(_normalise "$(aws ssm get-parameter --name "/adp/${ENVIRONMENT}/gateway/crew-dashboard-origin" \
-    --query Parameter.Value --output text --region "$AWS_REGION" 2>/dev/null || echo "")")"
-  CREW_ORIGIN_SOURCE="ssm /adp/${ENVIRONMENT}/gateway/crew-dashboard-origin"
+  # Only ParameterNotFound is a legitimate "empty" (Crew edge off). A failed read is not an
+  # expectation: comparing against it would pass vacuously (dev 2026-10-17, #8058).
+  CODE="$(sed -nE 's/.*An error occurred \(([A-Za-z0-9.]+)\).*/\1/p' "$WORK/ssm.err" | head -1)"
+  if [[ "$CODE" == ParameterNotFound ]]; then
+    EXPECTED_CREW_ORIGIN=""
+    CREW_ORIGIN_SOURCE="ssm ${CREW_PARAMETER} (ParameterNotFound)"
+  else
+    echo "verify-chat-rollout: SSM read of ${CREW_PARAMETER} failed (${CODE:-no AWS error code}); refusing to compare against a failed read: $(tr '\n' ' ' < "$WORK/ssm.err")" >&2
+    exit 1
+  fi
 fi
 echo "[verify-chat] expected ADP_CREW_DASHBOARD_ORIGIN from ${CREW_ORIGIN_SOURCE}: ${EXPECTED_CREW_ORIGIN:-<empty>}"
 
-WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
 kubectl get scaledjob chat-agent-worker -n "$NAMESPACE" -o json > "$WORK/scaledjob.json"
 kubectl get daemonset chat-agent-image-prepull -n "$NAMESPACE" -o json > "$WORK/daemonset.json"
 EXPECTED_CREW_ORIGIN="$EXPECTED_CREW_ORIGIN" EXPECTED_DEADLINE_MS="${ADP_CHAT_SANDBOX_START_DEADLINE_MS:-}" \
@@ -59,7 +70,12 @@ env = {item.get("name"): item.get("value", "") for item in container.get("env", 
 check("ScaledJob supervisor image", container.get("image"), supervisor)
 check("ScaledJob serviceAccountName", template.get("serviceAccountName"), "adp-chat-supervisor")
 check("ScaledJob env ADP_CHAT_SANDBOX_IMAGE", env.get("ADP_CHAT_SANDBOX_IMAGE"), sandbox)
-check("ScaledJob env ADP_CREW_DASHBOARD_ORIGIN", env.get("ADP_CREW_DASHBOARD_ORIGIN", ""), os.environ["EXPECTED_CREW_ORIGIN"])
+expected_origin = os.environ["EXPECTED_CREW_ORIGIN"]
+live_origin = env.get("ADP_CREW_DASHBOARD_ORIGIN", "")
+if expected_origin and not live_origin:
+    drift.append(f"ScaledJob env ADP_CREW_DASHBOARD_ORIGIN is empty while SSM holds {expected_origin!r} (the rollout blanked the Crew dashboard origin)")
+else:
+    check("ScaledJob env ADP_CREW_DASHBOARD_ORIGIN", live_origin, expected_origin)
 deadline = env.get("ADP_CHAT_SANDBOX_START_DEADLINE_MS", "")
 expected_deadline = os.environ["EXPECTED_DEADLINE_MS"]
 if expected_deadline:
