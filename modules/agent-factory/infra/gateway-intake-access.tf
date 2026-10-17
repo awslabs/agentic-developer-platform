@@ -88,12 +88,19 @@ locals {
         # mailbox keeps persistent-session headers and turns (PK session#<id>,
         # src/agentauth/chat_session_mailbox.py) in the chat-context table. Both are
         # conditional writes keyed by the gateway; no other partition is writable.
+        # The turn-result and finalization transactions also carry ConditionCheck
+        # items on the session header and turn receipt (chat_history_write._unchanged)
+        # and read the partition with Query (chat_turn_finalization, chat_history_write);
+        # DynamoDB authorizes every transaction item separately, so without
+        # ConditionCheckItem the whole TransactWriteItems is AccessDenied (#7983).
         Sid    = "ChatDataPlaneWrite"
         Effect = "Allow"
         Action = [
           "dynamodb:PutItem",
           "dynamodb:UpdateItem",
           "dynamodb:DeleteItem",
+          "dynamodb:ConditionCheckItem",
+          "dynamodb:Query",
         ]
         Resource = [aws_dynamodb_table.chat_context.arn]
         Condition = {

@@ -85,7 +85,8 @@ class PlanPolicyTests(unittest.TestCase):
         # Delegated chat (#7899) adds exactly one bounded chat-context write grant;
         # the retirement stays routine with it, and refuses a widened variant.
         chat_grant = {"Sid": "ChatDataPlaneWrite", "Effect": "Allow",
-                      "Action": ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"],
+                      "Action": ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem",
+                                 "dynamodb:ConditionCheckItem", "dynamodb:Query"],
                       "Resource": ["arn:aws:dynamodb:us-east-1:123456789012:table/adp-dev-chat-context"],
                       "Condition": {"ForAllValues:StringLike": {"dynamodb:LeadingKeys": ["chat-input#*", "session#*"]}}}
         with_chat = copy.deepcopy(replacement) + [chat_grant]
@@ -97,8 +98,17 @@ class PlanPolicyTests(unittest.TestCase):
         for side in ("before", "after"):
             managed_entry(delegated)["change"][side]["policy"] = doc(with_chat)
         self.assertEqual(policy.evaluate(delegated, "agent-factory", "123456789012")["routine"], [retired["address"]])
+        # The pre-#7983 three-action shape is still accepted so an existing environment
+        # can cut over; the grant may grow only to the exact transaction shape.
+        narrow = copy.deepcopy(delegated)
+        narrowed = json.loads(managed_entry(narrow)["change"]["before"]["policy"])
+        narrowed["Statement"][-1]["Action"] = ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"]
+        managed_entry(narrow)["change"]["before"]["policy"] = json.dumps(narrowed)
+        self.assertEqual(policy.evaluate(narrow, "agent-factory", "123456789012")["routine"], [retired["address"]])
         for widen in ({"Condition": {"ForAllValues:StringLike": {"dynamodb:LeadingKeys": ["*"]}}},
                       {"Action": ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:Scan"]},
+                      {"Action": ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem",
+                                  "dynamodb:ConditionCheckItem", "dynamodb:Query", "dynamodb:BatchWriteItem"]},
                       {"Resource": ["*"]}):
             wide = copy.deepcopy(delegated)
             widened = json.loads(managed_entry(wide)["change"]["before"]["policy"])

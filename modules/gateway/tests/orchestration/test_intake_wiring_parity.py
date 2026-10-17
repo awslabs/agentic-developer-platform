@@ -248,7 +248,15 @@ class TestTheGrantIsReadOnlyAndNarrow:
         assert len(grants) == 1
         grant = grants[0]
         actions = re.search(r"Action\s*=\s*\[(.*?)\]", grant, re.S).group(1)
-        assert set(re.findall(r'"([^"\n]+)"', actions)) == {"dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"}
+        # #7983: the turn-result and finalization transactions carry ConditionCheck items and
+        # Query reads under the same partitions; DynamoDB authorizes each transaction item.
+        assert set(re.findall(r'"([^"\n]+)"', actions)) == {
+            "dynamodb:PutItem",
+            "dynamodb:UpdateItem",
+            "dynamodb:DeleteItem",
+            "dynamodb:ConditionCheckItem",
+            "dynamodb:Query",
+        }
         assert re.search(r"Resource\s*=\s*\[aws_dynamodb_table.chat_context.arn\]", grant)
         assert re.search(
             r'"ForAllValues:StringLike"\s*=\s*\{\s*"dynamodb:LeadingKeys"\s*=\s*\["chat-input#\*", "session#\*"\]\s*\}',
