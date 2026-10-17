@@ -59,6 +59,10 @@ locals {
     "arn:aws:ssm:${var.aws_region}:${local.gateway_backend_account}:parameter/adp/${var.environment}/agent-context/ingestion-queue-url",
     "arn:aws:ssm:${var.aws_region}:${local.gateway_backend_account}:parameter/adp/${var.environment}/agent-gateway/*",
     "arn:aws:ssm:${var.aws_region}:${local.gateway_backend_account}:parameter/adp/${var.environment}/webhook-ingress/*",
+    # Dev Box (#7998, optional module): the ConfigMap render reads the module's
+    # published values; without this grant every ADP-managed gateway deploy
+    # rendered BG_DEV_BOX_* empty and disabled admission on dev (2026-10-17).
+    "arn:aws:ssm:${var.aws_region}:${local.gateway_backend_account}:parameter/adp/${var.environment}/dev-box/*",
     "arn:aws:ssm:${var.aws_region}:${local.gateway_backend_account}:parameter/adp/${var.environment}/gitlab/oidc-client-id",
     # The tools release publishes the façade/gateway roles and assertion key here;
     # the gateway configmap renders them into ADP_TOOLS_* so the gateway can
