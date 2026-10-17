@@ -124,6 +124,11 @@ jobs:
           printf '%s' "$PRIVATE_RELEASE_MANIFEST" > "$receipt"
           printf '%s' "$PRIVATE_RELEASE_SELECTORS" > "$selectors"
           printf 'ADP_TOOLS_RELEASE_MANIFEST_FILE=%s\nADP_TOOLS_RELEASE_SELECTORS_FILE=%s\n' "$receipt" "$selectors" >> "$GITHUB_ENV"
+      - name: Prove the protected tools identity and authorization scope
+        if: inputs.scenario_filter == 'SCN-8068-04'
+        env:
+          EXPECTED_KUBERNETES_GROUP: adp:tools-release-dev
+        run: python3 -m tests.e2e.tools.release_authorization
       - name: Import the protected test user's refresh session
         if: inputs.scenario_filter != 'SCN-8068-04'
         env:

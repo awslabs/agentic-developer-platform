@@ -116,6 +116,30 @@ authorization, then retire any superseded edit-policy association through its ex
 state owner. Protected acceptance must verify the actual identity after retirement; successful
 reads while a broader legacy policy remains do not prove the intended privilege boundary.
 
+Before `SCN-8068-04` observes runtime, the protected workflow must pass
+`tests.e2e.tools.release_authorization`. It uses the existing GitHub OIDC identity and
+workflow-owned kubeconfig. Both STS and Kubernetes must identify the selected account's
+canonical tools deployment role in the current `deploy-<run-id>-<attempt>` session.
+Kubernetes groups must contain exactly the selected tools release group and
+`system:authenticated`; another trusted deployment role or additional group fails the proof.
+The approved selector file supplies workload coordinates, never expected permission decisions
+or identity expectations. The facade Deployment, Service and ServiceAccount share a resource
+name, as do the reconciler CronJob and ServiceAccount.
+
+The full four-component selection runs 43 read-only authorization questions: 23 expected allows
+and 20 expected denials. These cover named facade updates, gateway and Browser observation,
+and refusal of foreign workloads, gateway/Browser writes, secret/log/exec/token access,
+RBAC edits and cluster-wide listing. The helper only asks `kubectl auth can-i`; it does not
+attempt those mutations. A retained namespace edit policy causes the negative checks to fail,
+even when every required read succeeds. Incomplete reviews and provider diagnostics also fail
+closed. Cluster-scoped questions explicitly clear kubectl's default namespace.
+
+`authorization.json` records the definition revision, workflow run, a hash binding the protected
+identity and selectors, identity-match booleans, and named check outcomes. It omits raw provider
+responses, identity ARNs, selector values and error text, is written with mode `0600`, and is
+retained with the private evaluation evidence. Failure stops the workflow before the runtime
+observer. This step uses no personal refresh session, role chaining or copied credentials.
+
 The workflow writes manifest, selectors and kubeconfig privately under `RUNNER_TEMP`, persists the
 owned kubeconfig path through `GITHUB_ENV`, and removes all three files in its `always()` cleanup.
 The scenario skips refresh-session import. Successful observations are written separately to
