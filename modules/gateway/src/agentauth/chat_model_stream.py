@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+import logging
 
 import anyio
 import rfc8785
@@ -10,6 +11,8 @@ from starlette.responses import StreamingResponse
 
 from src.agentauth.chat_capability import ChatAuthorizationRefusedError, ChatAuthorizationUnavailableError
 from src.agentauth.chat_model_json import canonical_model_json
+
+logger = logging.getLogger(__name__)
 
 MEDIA_TYPE = "application/x-ndjson"
 MAX_FRAME_BYTES = 65_536
@@ -80,6 +83,19 @@ def model_stream_response(service, *, launch, operation_id, model_id, request, a
                 )
                 await queue.put({"type": "receipt", "receipt": receipt})
             except Exception as error:
+                # The response is already 200 and streaming, so the refusal cannot become a
+                # status code; name it in the operator log (class + bounded message, never
+                # the request or a token) and send the sandbox a terminal error frame (#7990).
+                logger.warning(
+                    "Chat model stream ended with an error",
+                    extra={
+                        "run_id": launch.run_id,
+                        "operation_id": operation_id,
+                        "error_class": type(error).__name__,
+                        "error_detail": str(error)[:300],
+                        "code": "denied" if isinstance(error, ChatAuthorizationRefusedError) else "incomplete",
+                    },
+                )
                 await queue.put({"type": "error", "code": "denied" if isinstance(error, ChatAuthorizationRefusedError) else "incomplete"})
 
         def encode(event):
