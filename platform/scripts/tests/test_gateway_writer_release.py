@@ -734,3 +734,175 @@ def test_cli_refuses_dirty_or_fabricated_source_before_kubernetes_access(cli, di
         script.main()
     assert all(c[0] == "git" or c[:2] in (["aws", "sts"], ["kubectl", "config"]) for c in calls)
     assert not (path / "report.json").exists()
+
+
+class VerificationClock:
+    def __init__(self, monkeypatch, advance=None):
+        self.elapsed, self.sleeps, self.advance = 0, [], advance
+        monkeypatch.setattr(script.time, "monotonic", lambda: self.elapsed)
+        monkeypatch.setattr(script.time, "sleep", self.sleep)
+
+    def sleep(self, seconds):
+        assert 0 < seconds <= 5
+        self.elapsed += seconds
+        self.sleeps.append(seconds)
+        if self.advance:
+            self.advance()
+
+
+def ready_read_only_cluster():
+    cluster = Cluster()
+    cluster.run()
+    cluster.patches.clear()
+    cluster.calls.clear()
+    cluster.timeout = 10
+    return cluster
+
+
+def hpa_startup(cluster, *, init=False):
+    primary = cluster.get(PRIMARY)
+    primary["spec"]["replicas"] = 2
+    primary["metadata"]["generation"] = 2
+    primary["status"].update(observedGeneration=2, updatedReplicas=2, readyReplicas=1, availableReplicas=1)
+    pod = copy.deepcopy(cluster.data["pods"][0])
+    pod["metadata"].update(name="hpa-added-pod", uid="hpa-added-uid")
+    pod["status"]["phase"] = "Pending"
+    pod["status"]["containerStatuses"][0].update(ready=False, imageID="", containerID="", state={"waiting": {"reason": "PodInitializing"}})
+    if init:
+        inject_init(pod)
+    cluster.data["pods"].append(pod)
+    return pod
+
+
+def finish_hpa_startup(cluster, pod):
+    if pod["status"].get("initContainerStatuses"):
+        pod["status"]["initContainerStatuses"][0]["state"] = {"terminated": {"exitCode": 0}}
+    pod["status"]["phase"] = "Running"
+    pod["status"]["containerStatuses"][0].update(ready=True, imageID=NEW, containerID="containerd://hpa-added", state={"running": {}})
+    cluster.get(PRIMARY)["status"].update(readyReplicas=2, availableReplicas=2)
+
+
+def assert_verification_was_read_only(cluster):
+    assert not cluster.patches
+    assert all(call[0] in {"auth", "get", "exec"} for call in cluster.calls)
+    assert not any(call[:3] == ("auth", "can-i", "patch") for call in cluster.calls)
+
+
+@pytest.mark.parametrize("initial_init", [False, True])
+def test_verify_only_waits_for_hpa_startup_without_patching(monkeypatch, initial_init):
+    cluster = ready_read_only_cluster()
+    pod = hpa_startup(cluster, init=initial_init)
+    clock = VerificationClock(monkeypatch, lambda: finish_hpa_startup(cluster, pod))
+    result = cluster.run(verify_only=True)
+    assert result["status"] == "verified" and len(result["pods"]) == 4
+    assert clock.sleeps == [5]
+    assert_verification_was_read_only(cluster)
+
+
+def test_verify_only_reobserves_all_sources_after_late_hpa_init(monkeypatch):
+    cluster = ready_read_only_cluster()
+    pending = []
+    cluster.after_exec = lambda c: pending.append(hpa_startup(c, init=True))
+    clock = VerificationClock(monkeypatch, lambda: finish_hpa_startup(cluster, pending[0]))
+    result = cluster.run(verify_only=True)
+    assert result["status"] == "verified" and len(result["pods"]) == 4
+    assert clock.sleeps == [5]
+    assert sum(call[0] == "exec" for call in cluster.calls) == 7  # Three old observations discarded; four complete fresh reads.
+    assert_verification_was_read_only(cluster)
+
+
+def test_verify_only_reobserves_after_proven_process_turnover(monkeypatch):
+    cluster = ready_read_only_cluster()
+    cluster.after_exec = lambda c: c.data["pods"][0]["status"]["containerStatuses"][0].update(containerID="containerd://replacement")
+    clock = VerificationClock(monkeypatch)
+    assert cluster.run(verify_only=True)["status"] == "verified"
+    assert clock.sleeps == [5]
+    assert sum(call[0] == "exec" for call in cluster.calls) == 6
+    assert_verification_was_read_only(cluster)
+
+
+def test_verify_only_uses_one_deadline_across_initial_init_and_later_unready_state(monkeypatch):
+    cluster = ready_read_only_cluster()
+    pod = hpa_startup(cluster, init=True)
+
+    def finish_init_only():
+        pod["status"]["initContainerStatuses"][0]["state"] = {"terminated": {"exitCode": 0}}
+
+    clock = VerificationClock(monkeypatch, finish_init_only)
+    with pytest.raises(ValueError, match="release is incomplete"):
+        cluster.run(verify_only=True)
+    assert clock.elapsed == 10 and clock.sleeps == [5, 5]
+    assert not any(call[0] == "exec" for call in cluster.calls)
+    assert_verification_was_read_only(cluster)
+
+
+def test_verify_only_initial_init_deadline_cannot_attest_unfinished_processes(monkeypatch):
+    cluster = ready_read_only_cluster()
+    hpa_startup(cluster, init=True)
+    clock = VerificationClock(monkeypatch)
+    with pytest.raises(script.WriterStartupPendingError):
+        cluster.run(verify_only=True)
+    assert clock.elapsed == 10
+    assert not any(call[0] == "exec" for call in cluster.calls)
+    assert_verification_was_read_only(cluster)
+
+
+def test_verify_only_pins_primary_uid_before_waiting_for_initial_init(monkeypatch):
+    cluster = ready_read_only_cluster()
+    pod = hpa_startup(cluster, init=True)
+
+    def replace_primary():
+        finish_hpa_startup(cluster, pod)
+        cluster.get(PRIMARY)["metadata"]["uid"] = "replacement-primary"
+        cluster.data["replicasets"][0]["metadata"]["ownerReferences"][0]["uid"] = "replacement-primary"
+
+    clock = VerificationClock(monkeypatch, replace_primary)
+    with pytest.raises(ValueError, match="inventory changed"):
+        cluster.run(verify_only=True)
+    assert clock.elapsed == 5
+    assert_verification_was_read_only(cluster)
+
+
+@pytest.mark.parametrize("problem", ["unknown", "source", "permission", "exec"])
+def test_verify_only_does_not_retry_hard_failures(monkeypatch, problem):
+    cluster = ready_read_only_cluster()
+    if problem == "unknown":
+        hpa_startup(cluster, init=True)
+        cluster.data["pods"][-1]["spec"]["containers"].append({"name": "unknown-active-writer", "image": NEW})
+    elif problem == "source":
+        cluster.hashes["src/orchestration/work_claims.py"] = "f" * 64
+    elif problem == "permission":
+        cluster.denied = ("create", "pods/exec")
+    else:
+
+        def denied(_):
+            raise RuntimeError("stable exec failure")
+
+        cluster.after_exec = denied
+    clock = VerificationClock(monkeypatch)
+    with pytest.raises((ValueError, RuntimeError)):
+        cluster.run(verify_only=True)
+    assert clock.elapsed == 0 and not clock.sleeps
+    assert_verification_was_read_only(cluster)
+
+
+def test_verify_only_never_accepts_wrong_image_at_deadline(monkeypatch):
+    cluster = ready_read_only_cluster()
+    cluster.get(CHAT)["spec"]["template"]["spec"]["containers"][0]["image"] = OLD
+    clock = VerificationClock(monkeypatch)
+    with pytest.raises(ValueError, match="release is incomplete"):
+        cluster.run(verify_only=True)
+    assert clock.elapsed == 10
+    assert not any(call[0] == "exec" for call in cluster.calls)
+    assert_verification_was_read_only(cluster)
+
+
+def test_verify_only_zero_timeout_keeps_one_immediate_attempt(monkeypatch):
+    cluster = ready_read_only_cluster()
+    cluster.timeout = 0
+    hpa_startup(cluster)
+    clock = VerificationClock(monkeypatch)
+    with pytest.raises(ValueError, match="release is incomplete"):
+        cluster.run(verify_only=True)
+    assert clock.elapsed == 0 and not clock.sleeps
+    assert_verification_was_read_only(cluster)

@@ -10,6 +10,8 @@ chat-tls. Bindings are exact, durable identities, not image/name selectors.
 and complete spec tests. No Secrets, TLS resources, authority flags or schedules
 are read or changed. Unknown application processes fail closed, even if their
 current flags are disabled: a later configuration rollout can enable cleanup.
+--verify-only never patches and honors --timeout across initialization, HPA
+readiness and proven process turnover before attesting a stable full inventory.
 """
 
 import argparse
@@ -422,7 +424,26 @@ class Writers:
 
     def run(self, *, preview=False, verify_only=False):
         self.permissions()
-        managed, pods = self.inspect(self.snapshot())  # Entire inventory before the first patch.
+        deadline = time.monotonic() + self.timeout
+        snapshot = self.snapshot()
+
+        def enrolled_uids(observed):
+            return {d["metadata"]["name"]: d["metadata"]["uid"] for d in observed["deployments"] if d["metadata"]["name"] in self.inventory}
+
+        original_uids = enrolled_uids(snapshot)
+        while True:
+            if enrolled_uids(snapshot) != original_uids:
+                raise ValueError("Writer inventory changed during initial verification")
+            try:
+                # The complete scan still refuses unknown processes before a
+                # managed ordinary init is allowed to consume the wait budget.
+                managed, pods = self.inspect(snapshot, allow_starting_init=verify_only)
+                break
+            except WriterStartupPendingError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(min(5, max(0, deadline - time.monotonic())))
+                snapshot = self.snapshot()
         plans = self.plans(managed)
         report = {
             "namespace": self.namespace,
@@ -451,13 +472,13 @@ class Writers:
             for name, deployment in managed.items():
                 if name != PRIMARY:
                     expected_specs[name] = self.patch(deployment)
-        deadline = time.monotonic() + self.timeout
-        original_uids = {n: d["metadata"]["uid"] for n, d in managed.items()}
+        if not verify_only:
+            deadline = time.monotonic() + self.timeout
         while True:
             try:
-                managed, pods = self.inspect(self.snapshot(), allow_starting_init=not verify_only)
+                managed, pods = self.inspect(self.snapshot(), allow_starting_init=True)
             except WriterStartupPendingError:
-                if verify_only or time.monotonic() >= deadline:
+                if time.monotonic() >= deadline:
                     raise
                 time.sleep(min(5, max(0, deadline - time.monotonic())))
                 continue
@@ -467,7 +488,7 @@ class Writers:
                 try:
                     observations = self.observe_stable(managed, pods)
                 except (InventoryTurnoverError, WriterStartupPendingError):
-                    if verify_only or time.monotonic() >= deadline:
+                    if time.monotonic() >= deadline:
                         raise
                     time.sleep(min(5, max(0, deadline - time.monotonic())))
                     continue
@@ -477,7 +498,7 @@ class Writers:
                 for plan in report["deployments"]:
                     plan["image_after"] = self.image
                 return report
-            if verify_only or time.monotonic() >= deadline:
+            if time.monotonic() >= deadline:
                 raise ValueError("Writer release is incomplete, including old terminating processes")
             time.sleep(min(5, max(0, deadline - time.monotonic())))
 
