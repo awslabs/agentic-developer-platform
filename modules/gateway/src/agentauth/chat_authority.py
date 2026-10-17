@@ -55,6 +55,17 @@ def current_tenant_member(tenant_id: str):
     )
 
 
+async def tenant_member_user(db, tenant_id: str, user_id: str) -> User | None:
+    """The canonical human ``user_id`` if they currently belong to ``tenant_id``.
+
+    Every chat, crew and sandbox surface that must answer "does this human belong
+    to this tenant" resolves the user here, by canonical ``users.id`` only, with
+    ``current_tenant_member``. ``users.org_id`` is the home org (a personal org for
+    a GitHub-login human) and never scopes a tenant lookup on these paths.
+    """
+    return await db.scalar(select(User).where(User.id == user_id, User.user_kind == "human", current_tenant_member(tenant_id)))
+
+
 async def current_chat_member(db, tenant_id: str, user_id: str, team_id: str) -> bool:
     """Resolve canonical identities only, with current revocation taking priority.
 
@@ -63,8 +74,7 @@ async def current_chat_member(db, tenant_id: str, user_id: str, team_id: str) ->
     live membership row. Team access always requires an actual membership row,
     never the cached primary-team pointer on the user.
     """
-    user = await db.scalar(select(User.id).where(User.id == user_id, User.user_kind == "human", current_tenant_member(tenant_id)))
-    if user is None:
+    if await tenant_member_user(db, tenant_id, user_id) is None:
         return False
     if team_id == "":
         return True

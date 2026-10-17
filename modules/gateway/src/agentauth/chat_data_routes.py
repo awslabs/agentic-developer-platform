@@ -47,7 +47,7 @@ from src.agentauth.chat_artifact import (
     ChatArtifactMissingError,
     ChatArtifactStore,
 )
-from src.agentauth.chat_authority import ChatRuntimeAuthority, chat_capabilities, current_chat_member
+from src.agentauth.chat_authority import ChatRuntimeAuthority, chat_capabilities, current_chat_member, tenant_member_user
 from src.agentauth.chat_capability import (
     ChatAuthorizationRefusedError,
     ChatAuthorizationUnavailableError,
@@ -92,11 +92,9 @@ from src.auth.dependencies import get_current_user
 from src.crew.targets import CrewLease
 from src.orchestration import chat_history
 from src.orchestration.intake_wiring import _get_context_table
-from src.proxy.bedrock_principal import routing_user
 from src.shared.database import get_db, get_session_factory
 from src.shared.identity.workspaces import primary_team_for_workspace
 from src.shared.models.crew_executor import CrewExecutor
-from src.shared.models.organization import User
 from src.shared.schemas.auth import TokenContext
 
 router = APIRouter(tags=["chat-data"])
@@ -1165,8 +1163,8 @@ async def mint_crew_run(
     tenant_id, user_id = header["tenantId"], header["ownerUserId"]
     if role not in {binding.chat_supervisor_role for binding in bindings if binding.tenant_id == tenant_id}:
         raise HTTPException(403, "forbidden")
-    user = await routing_user(db, user_id)
-    if user is None or user.user_kind != "human" or user.org_id != tenant_id:
+    user = await tenant_member_user(db, tenant_id, user_id)
+    if user is None:
         raise HTTPException(404, detail={"error": "chat_member_unavailable"})
     previous = header.get("chatLease")
     previous_generation = previous.get("generation") if isinstance(previous, dict) else 0
@@ -1445,13 +1443,8 @@ async def provision_crew_lease(
         or header.get("ttl", 0) <= now
     ):
         raise HTTPException(409, detail={"error": "chat_lease_unavailable"})
-    user = await routing_user(db, user_id)
-    if (
-        user is None
-        or user.user_kind != "human"
-        or user.org_id != tenant_id
-        or not await current_chat_member(db, tenant_id, user_id, header.get("teamId", ""))
-    ):
+    user = await tenant_member_user(db, tenant_id, user_id)
+    if user is None or not await current_chat_member(db, tenant_id, user_id, header.get("teamId", "")):
         raise ChatAuthorizationRefusedError("chat member unavailable")
     inventory = await db.scalar(
         select(CrewExecutor)
@@ -1637,8 +1630,8 @@ async def activate_crew_run(
         or header.get("ttl", 0) <= now
     ):
         raise HTTPException(409, detail={"error": "chat_lease_unavailable"})
-    user = await routing_user(db, user_id)
-    if user is None or user.user_kind != "human" or user.org_id != tenant_id:
+    user = await tenant_member_user(db, tenant_id, user_id)
+    if user is None:
         raise HTTPException(404, detail={"error": "chat_member_unavailable"})
     inventory = await db.scalar(
         select(CrewExecutor)
@@ -1854,13 +1847,8 @@ async def ready_crew_run(
         or header.get("ttl", 0) <= now
     ):
         raise HTTPException(409, detail={"error": "chat_lease_unavailable"})
-    user = await routing_user(db, user_id)
-    if (
-        user is None
-        or user.user_kind != "human"
-        or user.org_id != tenant_id
-        or not await current_chat_member(db, tenant_id, user_id, header.get("teamId", ""))
-    ):
+    user = await tenant_member_user(db, tenant_id, user_id)
+    if user is None or not await current_chat_member(db, tenant_id, user_id, header.get("teamId", "")):
         raise ChatAuthorizationRefusedError("chat member unavailable")
     inventory = await db.scalar(
         select(CrewExecutor)
@@ -2122,7 +2110,9 @@ async def admit_chat(body: AdmissionRequest, request: Request, services=Depends(
         for binding in bindings
     ):
         raise ChatAuthorizationRefusedError("chat producer scope refused")
-    user = await db.scalar(select(User).where(User.id == grant.authority.human_id, User.org_id == execution.tenant_id, User.user_kind == "human"))
+    # The root's human holds the chat tenant through tenant membership; their own
+    # users.org_id is a personal org for GitHub-login users and never scopes this.
+    user = await tenant_member_user(db, execution.tenant_id, grant.authority.human_id)
     if user is None:
         raise ChatAuthorizationRefusedError("chat member unavailable")
     team = await primary_team_for_workspace(db, user, execution.tenant_id)

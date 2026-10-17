@@ -11,7 +11,7 @@ import pytest
 from botocore.exceptions import EndpointConnectionError
 from fastapi import FastAPI
 from httpx import AsyncClient
-from sqlalchemy import update
+from sqlalchemy import delete, update
 
 from src.agentauth import chat_data_routes, chat_model
 from src.agentauth.bootstrap import envelope_digest
@@ -19,6 +19,7 @@ from src.agentauth.chat_session_mailbox import ChatSessionMailbox
 from src.agentauth.workload import VerifiedPod
 from src.shared.database import get_db
 from src.shared.models.onboarding import TenantMembership
+from src.shared.models.organization import Organization, Team, TeamMembership, User
 from tests.agentauth.test_chat_authority import runtime as runtime_fixture
 from tests.agentauth.test_chat_authority import store as store_fixture
 from tests.agentauth.test_work_producer import ROLE, proof
@@ -384,3 +385,52 @@ async def test_crew_writer_requires_supervisor_and_persistent_human_session(clie
     assert (await client.delete(f"{path}/{run_id}", headers=delete_headers)).status_code == 204
     assert chat_data_routes.CrewRunStore(table).read_run(run_id) is None
     assert (await client.post(path, json=body, headers=headers)).status_code == 201
+
+
+async def relocate_home_org(db_session_factory):
+    """Dev shape: a GitHub-login human's users.org_id is their personal org; the chat
+    tenant is held only through tenant_memberships (is_active False, revoked_at null)."""
+    async with db_session_factory() as db:
+        db.add(Organization(id="personal", name="Personal"))
+        db.add(Team(id="personal-team", org_id="personal", department_id="department", name="Own"))
+        await db.execute(update(User).where(User.id == "human").values(org_id="personal", team_id="personal-team"))
+        await db.commit()
+
+
+async def test_admission_resolves_a_tenant_member_whose_own_org_differs(client, runtime, db_session_factory):
+    await relocate_home_org(db_session_factory)
+    admitted = await admit(client, runtime)
+    assert admitted.status_code == 200, admitted.text
+    header = runtime[2].get_item(Key={"PK": "session#session-a", "SK": "header"})["Item"]
+    assert (header["ownerUserId"], header["tenantId"], header["teamId"]) == ("human", "tenant", "team")
+    assert (await exchange(client)).status_code == 200
+
+
+async def test_admission_resolves_the_team_from_tenant_rows_not_the_home_org_pointer(client, runtime, db_session_factory):
+    await relocate_home_org(db_session_factory)
+    async with db_session_factory() as db:
+        await db.execute(delete(TeamMembership).where(TeamMembership.user_id == "human"))
+        await db.commit()
+    admitted = await admit(client, runtime)
+    assert admitted.status_code == 200, admitted.text
+    header = runtime[2].get_item(Key={"PK": "session#session-a", "SK": "header"})["Item"]
+    assert (header["tenantId"], header["teamId"]) == ("tenant", "")
+    assert (await exchange(client)).status_code == 200
+
+
+@pytest.mark.parametrize("membership", ["none", "revoked", "other_tenant_only"])
+async def test_admission_refuses_a_foreign_org_human_without_live_membership(client, runtime, db_session_factory, membership):
+    await relocate_home_org(db_session_factory)
+    async with db_session_factory() as db:
+        if membership == "revoked":
+            await db.execute(update(TenantMembership).where(TenantMembership.user_id == "human").values(revoked_at=datetime.now(UTC)))
+        else:
+            await db.execute(delete(TenantMembership).where(TenantMembership.user_id == "human"))
+            if membership == "other_tenant_only":
+                db.add(TenantMembership(user_id="human", tenant_id="personal", role="org_admin", is_active=True))
+        await db.commit()
+    refused = await admit(client, runtime)
+    assert refused.status_code == 404, refused.text
+    assert refused.json()["detail"] == {"error": "chat_scope_refused"}
+    assert runtime[1].store._read("CHAT-LAUNCH#run-a", "LAUNCH") is None
+    assert (await exchange(client)).status_code == 404

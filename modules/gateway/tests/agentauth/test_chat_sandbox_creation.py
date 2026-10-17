@@ -11,6 +11,7 @@ import boto3
 import pytest
 from botocore.exceptions import EndpointConnectionError
 from fastapi import HTTPException
+from sqlalchemy import update
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,6 +24,7 @@ from src.agentauth.chat_crew_run import CrewRunStore
 from src.agentauth.chat_session_mailbox import AcceptedTurn, ChatSessionMailbox
 from src.agentauth.workload import VerifiedPod
 from src.shared.models.crew_executor import CrewExecutor
+from src.shared.models.organization import Organization, User
 from tests.agentauth import test_chat_pre_admission_cleanup as cleanup
 from tests.agentauth import test_chat_sandbox_workload as workload_checks
 from tests.agentauth import test_chat_terminal_publication as publication
@@ -234,6 +236,34 @@ async def test_provisioning_crew_run_prepares_pod_without_granting_model_authori
     assert crew_store.read_run(run_id)["status"] == "provisioning"
     async with db_session_factory() as db:
         assert (await db.get(CrewExecutor, executor.id)).state == "provisioning"
+
+
+async def test_crew_run_mints_for_a_tenant_member_whose_own_org_differs(client, runtime, unbound, crew_store, db_session_factory, monkeypatch):
+    """Crew supervision resolves the session owner through tenant membership, not users.org_id."""
+    workloads = SimpleNamespace(find_reserved_sandbox=lambda **_: None, find_exited_sandbox=lambda **_: None)
+    monkeypatch.setattr(chat_data_routes, "crew_workloads", lambda: workloads)
+    async with db_session_factory() as db:
+        db.add_all(
+            [
+                Organization(id="personal", name="Personal"),
+                CrewExecutor(tenant_id="tenant", user_id="human", owner_key="a" * 52, target_kind="eks-pod", generation=1, state="provisioning"),
+            ]
+        )
+        await db.execute(update(User).where(User.id == "human").values(org_id="personal"))
+        await db.commit()
+    body = {
+        "session_id": "session-a",
+        "target_kind": "eks-pod",
+        "target_ref": unbound[0].name,
+        "executor_scope": "user",
+        "run_id": "run-write",
+        "envelope_digest": envelope_digest(unbound[2]),
+    }
+    assert (await reserve(client, unbound)).status_code == 200
+    headers = {"X-Adp-Producer-Proof": proof(envelope_digest(body))}
+    response = await client.post("/internal/v1/agent/chat/crew-run", json=body, headers=headers)
+    assert response.status_code == 201, response.text
+    assert response.json()["state"] == "provisioning"
 
 
 @pytest.mark.parametrize("ready_before_activation", [False, True])
