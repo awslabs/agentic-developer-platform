@@ -158,6 +158,8 @@ def _iam(manifest: dict, outputs: dict, iam) -> None:
         f"arn:aws:ec2:{manifest['region']}::image/{manifest['image_id']}",
         f"{prefix}:subnet/{manifest['private_subnet_id']}",
         f"{prefix}:security-group/{_output(outputs, 'guest_security_group_id')}",
+        # RunInstances through a launch template is authorized against the template too.
+        f"{prefix}:launch-template/{_output(outputs, 'launch_template_id')}",
     }
     resources_by_sid = {
         "Inventory": "*",
