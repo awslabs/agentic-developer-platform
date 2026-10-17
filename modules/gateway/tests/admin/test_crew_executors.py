@@ -111,4 +111,6 @@ async def test_revoked_member_cannot_resolve_crew_target(inventory_client):
         await session.execute(update(TenantMembership).where(TenantMembership.tenant_id == "tenant-b").values(revoked_at=datetime.now(UTC)))
     response = await client.get("/crew/target")
     assert response.status_code == 404
-    assert response.json() == {"detail": {"error": "crew_scope_refused"}}
+    assert response.json() == {
+        "detail": {"error": "crew_scope_refused", "reason": "chat_principal_not_tenant_member", "detail": "no member row in tenant tenant-b"}
+    }

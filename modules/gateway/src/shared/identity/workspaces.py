@@ -80,7 +80,7 @@ async def linked_user_ids(db: AsyncSession, user: User, *, username: str = "") -
     return {user.id, *rows.all()}
 
 
-async def person_user_ids(db: AsyncSession, user: User) -> set[str]:
+async def person_user_ids(db: AsyncSession, user: User, *, username: str = "") -> set[str]:
     """Every ``users.id`` provably held by the same person as ``user`` (#8011).
 
     One person can own several ``users`` rows (GitHub onboarding, Cognito first
@@ -88,7 +88,11 @@ async def person_user_ids(db: AsyncSession, user: User) -> set[str]:
     evidence ``budget.person_ledger.resolve_person_identity`` uses, never on email:
 
     * the platform's own ``org_placement`` link to the row's Cognito login
-      (``linked_user_ids``; ``users.cognito_sub`` itself is unique per row);
+      (``linked_user_ids``; ``users.cognito_sub`` itself is unique per row), and,
+      when the caller holds a token, the SIGNED Cognito ``username``
+      (``GitHub_<id>``) -- the same proof ``workspace_user`` accepts, so an owner
+      check with a token and chat admission with only the subject fuse the same
+      rows whenever the GitHub id is also linked on the login row;
     * a *proven* external identity in a person-anchor namespace
       (``PERSON_ANCHOR_PROVIDER_PRECEDENCE``: GitHub, directory) that another row
       holds too -- the GitHub numeric id is the cross-org join key.
@@ -96,7 +100,7 @@ async def person_user_ids(db: AsyncSession, user: User) -> set[str]:
     The result always contains ``user.id``. Which of the rows is *the* principal in
     a given tenant is the caller's decision (``chat_authority.tenant_member_principal``).
     """
-    ids = await linked_user_ids(db, user)
+    ids = await linked_user_ids(db, user, username=username)
     anchors = (
         await db.execute(
             select(UserIdentity.provider, UserIdentity.provider_user_id)

@@ -13,7 +13,8 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.agentauth.chat_authority import current_chat_member
+from src.agentauth.chat_authority import principal_refusal_detail, tenant_member_principal
+from src.agentauth.chat_capability import ChatAuthorizationRefusedError
 from src.auth.dependencies import get_current_user
 from src.cloud_desktop.host_identity import current_host
 from src.cloud_desktop.routes import ActivityRequest, accept_box_activity
@@ -147,13 +148,34 @@ def get_target_resolver() -> CrewTargetResolver:
     )
 
 
+async def resolve_crew_owner(db: AsyncSession, context: TokenContext) -> CrewOwner:
+    """The Crew owner is the caller's *tenant member row*, resolved like every other owner (#8108).
+
+    ``context.user_id`` is the Cognito sub (or, for a redeemed handoff ticket, the
+    ``users.id`` the ticket was minted for); it is never used as ``CrewOwner.user_id``
+    directly. A GitHub-attested member row carries no ``cognito_sub``, so matching the
+    sub against ``users.id`` refused the owner while ``/cloud-desktops/*`` (which fused
+    through the signed username) let the same person in. Both now call
+    ``tenant_member_principal`` so the Crew owner, the Dev Box owner and the chat
+    principal are the same id -- the one ``CrewExecutor``/``DevBox`` rows are keyed on.
+    """
+    try:
+        member = await tenant_member_principal(db, context.org_id, context.user_id, username=context.cognito_username)
+    except ChatAuthorizationRefusedError as refusal:
+        reason = str(refusal)
+        raise HTTPException(
+            404,
+            detail={"error": "crew_scope_refused", "reason": reason, "detail": principal_refusal_detail(reason, context.org_id)},
+            headers={"Cache-Control": "no-store"},
+        ) from None
+    return CrewOwner(context.org_id, member.id)
+
+
 async def current_crew_owner(
     current_user: Annotated[TokenContext, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> CrewOwner:
-    if not await current_chat_member(db, current_user.org_id, current_user.user_id, ""):
-        raise HTTPException(404, detail={"error": "crew_scope_refused"}, headers={"Cache-Control": "no-store"})
-    return CrewOwner(current_user.org_id, current_user.user_id)
+    return await resolve_crew_owner(db, current_user)
 
 
 async def active_crew_target(

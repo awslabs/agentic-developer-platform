@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
@@ -10,6 +11,7 @@ from pydantic import ValidationError
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from src.agentauth.chat_capability import ChatAuthorizationRefusedError
 from src.auth.dependencies import get_current_user
 from src.crew import proxy as crew_proxy
 from src.crew.inventory import CrewExecutorInventory
@@ -176,10 +178,12 @@ async def test_proxy_target_requires_adp_identity_membership_and_own_active_leas
     app.dependency_overrides[get_db] = lambda: object()
     allowed = True
 
-    async def check_member(db, tenant_id, user_id, team_id):
-        return allowed and tenant_id == "tenant-a" and user_id == "user-a"
+    async def check_member(db, tenant_id, subject, *, username=""):
+        if allowed and tenant_id == "tenant-a" and subject == "user-a":
+            return SimpleNamespace(id=subject)
+        raise ChatAuthorizationRefusedError("chat_principal_not_tenant_member")
 
-    monkeypatch.setattr(crew_proxy, "current_chat_member", check_member)
+    monkeypatch.setattr(crew_proxy, "tenant_member_principal", check_member)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         unauthenticated = await client.get("/crew/target", headers={"Cookie": "mc_token_5476=someone-elses-session"})
         assert unauthenticated.status_code == 401
@@ -228,10 +232,10 @@ async def test_proxy_target_rejects_resolver_result_for_different_owner(target, 
         async def resolve(self, owner, *, now):
             return ResolvedCrewTarget(found.endpoint, found.lease.model_copy(update={"user_id": "user-b"}), "ready")
 
-    async def check_member(db, tenant_id, user_id, team_id):
-        return True
+    async def check_member(db, tenant_id, subject, *, username=""):
+        return SimpleNamespace(id=subject)
 
-    monkeypatch.setattr(crew_proxy, "current_chat_member", check_member)
+    monkeypatch.setattr(crew_proxy, "tenant_member_principal", check_member)
     app = FastAPI()
     app.include_router(router)
     app.dependency_overrides[get_target_resolver] = lambda: OtherOwnerResolver()

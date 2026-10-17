@@ -14,6 +14,7 @@ from src.shared.models.crew_executor import CrewExecutor
 from src.shared.models.dev_box import DevBox, DevBoxAccessSession, DevBoxDevice, DevBoxInstance, DevBoxPolicy, DevBoxTemplate
 from src.shared.models.onboarding import TenantMembership
 from src.shared.models.organization import Organization, User
+from src.shared.models.vault import UserIdentity
 
 NOW = int(datetime.now(UTC).timestamp())
 
@@ -52,6 +53,8 @@ async def target(tmp_path, monkeypatch):
             Organization,
             User,
             TenantMembership,
+            # The owner resolver fuses identity links (#8108), so the table must exist.
+            UserIdentity,
             DevBoxPolicy,
             DevBoxTemplate,
             CrewExecutor,

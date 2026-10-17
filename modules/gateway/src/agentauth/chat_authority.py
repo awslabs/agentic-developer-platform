@@ -72,8 +72,27 @@ CHAT_PRINCIPAL_AMBIGUOUS = "chat_principal_ambiguous"
 CHAT_PRINCIPAL_NOT_TENANT_MEMBER = "chat_principal_not_tenant_member"
 
 
-async def tenant_member_principal(db, tenant_id: str, subject: str) -> User:
-    """The ``users`` row a delegated chat launch binds for ``subject`` in ``tenant_id``.
+def principal_refusal_detail(reason: str, tenant_id: str) -> str:
+    """Operator-facing phrase for a ``tenant_member_principal`` refusal (ids only)."""
+    if reason == CHAT_PRINCIPAL_NOT_TENANT_MEMBER:
+        return f"no member row in tenant {tenant_id}"
+    if reason == CHAT_PRINCIPAL_AMBIGUOUS:
+        return f"several member rows in tenant {tenant_id}; merge the duplicate users rows (#8011)"
+    if reason == CHAT_PRINCIPAL_UNKNOWN:
+        return "no human users row matches this login"
+    return reason
+
+
+async def tenant_member_principal(db, tenant_id: str, subject: str, *, username: str = "") -> User:
+    """The tenant member ``users`` row for ``subject`` in ``tenant_id`` (#8011, #8108).
+
+    This is THE owner resolver: chat admission (``external_roots.canonical_human``),
+    the Crew owner (``crew.proxy.current_crew_owner``), the Dev Box owner
+    (``cloud_desktop.routes.owner``) and host enrollment
+    (``cloud_desktop.host_identity.current_host``) all derive their principal here so
+    they agree on one ``users.id`` per person per tenant. ``username`` is the SIGNED
+    Cognito username from the caller's token when there is one (``GitHub_<id>``);
+    chat admission has only the subject and passes none.
 
     ``subject`` is the authenticated login the intake resolved (a Cognito sub or a
     canonical ``users.id``). One person can own several ``users`` rows (#8011): the
@@ -105,7 +124,7 @@ async def tenant_member_principal(db, tenant_id: str, subject: str) -> User:
     logins = (await db.scalars(select(User).where(User.user_kind == "human", or_(User.id == subject, User.cognito_sub == subject)))).all()
     if not logins:
         raise ChatAuthorizationRefusedError(CHAT_PRINCIPAL_UNKNOWN)
-    person = await person_user_ids(db, logins[0])
+    person = await person_user_ids(db, logins[0], username=username)
     if any(login.id not in person for login in logins):
         # A users.id equal to another human's cognito_sub names two people.
         raise ChatAuthorizationRefusedError(CHAT_PRINCIPAL_AMBIGUOUS)

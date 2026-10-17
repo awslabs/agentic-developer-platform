@@ -6,7 +6,6 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.shared.identity.workspaces import workspace_user
 from src.shared.models.dev_box import DevBox, DevBoxAccessSession, DevBoxDevice, DevBoxInstance, DevBoxPolicy, DevBoxTemplate
 from src.shared.models.onboarding import TenantMembership
 from src.shared.models.organization import Organization, User
@@ -43,8 +42,17 @@ async def current_host(
     if owner is not None:
         if owner.account_type != "human" or owner.org_id != org_id:
             return None
-        resolved = await workspace_user(db, owner.user_id, org_id, username=owner.cognito_username)
-        if resolved is None or resolved.id != user_id or resolved.is_shadow:
+        # Same owner resolver as the Crew and Dev Box routes (#8108): the recorded box
+        # owner must be the caller's tenant member row, not whichever row their sub names.
+        # Imported here: chat_authority reaches this module through the crew proxy.
+        from src.agentauth.chat_authority import tenant_member_principal
+        from src.agentauth.chat_capability import ChatAuthorizationRefusedError
+
+        try:
+            resolved = await tenant_member_principal(db, org_id, owner.user_id, username=owner.cognito_username)
+        except ChatAuthorizationRefusedError:
+            return None
+        if resolved.id != user_id or resolved.is_shadow:
             return None
     human = await db.scalar(select(User.id).where(User.id == user_id, User.org_id == org_id, User.user_kind == "human", User.is_shadow.is_(False)))
     if human is None:

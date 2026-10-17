@@ -22,7 +22,6 @@ from src.cloud_desktop.ssh_access import issue_ssh_credentials
 from src.cloud_desktop.status import infrastructure_status
 from src.crew.generation import advance_owner_generation, lock_owner_generation
 from src.shared.database import get_db
-from src.shared.identity.workspaces import workspace_user
 from src.shared.models.base import new_uuid
 from src.shared.models.dev_box import (
     DevBox,
@@ -108,10 +107,20 @@ def crew_bootstrap_mode() -> str:
 
 
 async def owner(db: AsyncSession, context: TokenContext) -> str:
+    """The Dev Box owner is the caller's tenant member row -- the same resolver as the
+    Crew owner and the chat principal (``tenant_member_principal``, #8108), so a box,
+    its Crew lease and the owner's chat turns are all keyed on one ``users.id``."""
+    # Imported here: chat_authority reaches this module through the crew proxy.
+    from src.agentauth.chat_authority import tenant_member_principal
+    from src.agentauth.chat_capability import ChatAuthorizationRefusedError
+
     if context.account_type != "human" or not context.org_id:
         raise HTTPException(403, "An active owner membership is required")
-    user = await workspace_user(db, context.user_id, context.org_id, username=context.cognito_username)
-    if not user or user.is_shadow:
+    try:
+        user = await tenant_member_principal(db, context.org_id, context.user_id, username=context.cognito_username)
+    except ChatAuthorizationRefusedError:
+        raise HTTPException(403, "An active owner membership is required") from None
+    if user.is_shadow:
         raise HTTPException(403, "An active owner membership is required")
     return user.id
 

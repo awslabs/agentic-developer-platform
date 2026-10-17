@@ -20,6 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.testclient import WebSocketDenialResponse
 from starlette.websockets import WebSocketDisconnect
 
+from src.agentauth.chat_capability import ChatAuthorizationRefusedError
 from src.crew import connections as connections_module
 from src.crew import dashboard as dashboard_module
 from src.crew import handoff as handoff_module
@@ -96,8 +97,10 @@ def build_dashboard(monkeypatch, origin="https://crew.example.test"):
                 "ready",
             )
 
-    async def member(db, tenant_id, user_id, team_id):
-        return tenant_id == "tenant-a" and user_id in ("user-a", "user-b")
+    async def member(db, tenant_id, subject, *, username=""):
+        if tenant_id == "tenant-a" and subject in ("user-a", "user-b"):
+            return SimpleNamespace(id=subject)
+        raise ChatAuthorizationRefusedError("chat_principal_not_tenant_member")
 
     class AuditDB:
         def __init__(self):
@@ -119,7 +122,7 @@ def build_dashboard(monkeypatch, origin="https://crew.example.test"):
             self.rollbacks += 1
             self.pending.clear()
 
-    monkeypatch.setattr(proxy, "current_chat_member", member)
+    monkeypatch.setattr(proxy, "tenant_member_principal", member)
     audit_db = AuditDB()
     host_app.dependency_overrides[get_db] = lambda: audit_db
     host_app.dependency_overrides[get_target_resolver] = lambda: Resolver()
@@ -253,7 +256,7 @@ async def test_fake_pods_receive_only_the_authenticated_owner_request(dashboard,
         return httpx.Response(200, json={"pod": request.url.host})
 
     host_app.dependency_overrides[get_target_resolver] = lambda: OwnerResolver()
-    monkeypatch.setattr(proxy, "current_chat_member", lambda db, tenant, user, team: async_member(user))
+    monkeypatch.setattr(proxy, "tenant_member_principal", lambda db, tenant, user, **_: async_member(user))
     monkeypatch.setattr(
         dashboard_module,
         "crew_http_client",
@@ -291,7 +294,9 @@ async def test_fake_pods_receive_only_the_authenticated_owner_request(dashboard,
 
 
 async def async_member(user_id):
-    return user_id in {"user-a", "user-b", "user-c"}
+    if user_id in {"user-a", "user-b", "user-c"}:
+        return SimpleNamespace(id=user_id)
+    raise ChatAuthorizationRefusedError("chat_principal_not_tenant_member")
 
 
 async def test_foreign_crew_cookie_never_reaches_its_owners_pod(dashboard, monkeypatch):
@@ -1626,10 +1631,10 @@ def test_browser_handoff_requires_bearer_and_issues_owner_bound_dashboard_cookie
         assert invalid_bearer.status_code == 401
         assert forwarded == ["mc_token_5476=owner-a"]
 
-        async def revoked(*_):
-            return False
+        async def revoked(*_, **__):
+            raise ChatAuthorizationRefusedError("chat_principal_not_tenant_member")
 
-        monkeypatch.setattr(proxy, "current_chat_member", revoked)
+        monkeypatch.setattr(proxy, "tenant_member_principal", revoked)
         revoked_response = client.get("/api/chat/slots", headers={"Cookie": cookie})
         assert revoked_response.status_code == 404
         assert forwarded == ["mc_token_5476=owner-a"]
