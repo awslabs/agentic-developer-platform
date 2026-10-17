@@ -272,6 +272,20 @@ def _classify(total: Decimal | None, call_count: int, *, absent_reason: UnknownR
     return CostStatus.KNOWN, amount, None
 
 
+def _address_prefix_predicate(db: AsyncSession, prefix: str):
+    address = UsageLog.graph_address
+    if db.get_bind().dialect.name == "postgresql":
+        # varchar_pattern_ops compares bytes independently of database collation.
+        # '/' is followed by '0' in UTF-8: [prefix+'/', prefix+'0') contains
+        # precisely the descendants, even for literal %, _, backslash or Unicode.
+        # Explicit bounds remain index conditions in prepared generic plans;
+        # LIKE with a bound pattern cannot derive those index conditions.
+        descendants = address.bool_op("~>=~")(prefix + "/") & address.bool_op("~<~")(prefix + "0")
+    else:
+        descendants = address.like(f"{escape_like(prefix)}/%", escape="\\")
+    return (address == prefix) | descendants
+
+
 async def get_cost_by_address(
     db: AsyncSession,
     *,
@@ -296,12 +310,6 @@ async def get_cost_by_address(
     Note: `org_id` is filtered in SQL, not in Python. An address from another
     tenant returns no rows rather than that tenant's costs.
     """
-    # Escape LIKE metacharacters: an address containing `%` would otherwise widen
-    # the match past its own subtree and pull in unrelated nodes' costs. The
-    # expression moved to `escape_like` verbatim when #4869 needed the same rule
-    # for a list of prefixes — same behaviour, one copy instead of two.
-    escaped = escape_like(address_prefix)
-
     query = (
         select(
             UsageLog.graph_address,
@@ -314,7 +322,7 @@ async def get_cost_by_address(
             UsageLog.graph_address.is_not(None),
             # Exact match OR descendant. The trailing `/` is what stops
             # `flow/epic-1` from matching `flow/epic-10`.
-            (UsageLog.graph_address == address_prefix) | (UsageLog.graph_address.like(f"{escaped}/%", escape="\\")),
+            _address_prefix_predicate(db, address_prefix),
         )
         .group_by(UsageLog.graph_address)
     )
@@ -373,14 +381,7 @@ async def get_cost_by_address_prefixes(
     if not address_prefixes:
         return []
 
-    clauses = [
-        # Identical escaping and boundary to `get_cost_by_address` — `_` is a legal
-        # slug character *and* a single-char LIKE wildcard, so without the escape
-        # `loop_4645` matches `loop-4645` and two flows' costs merge into one
-        # figure. The equality disjunct is kept because that one does use the index.
-        (UsageLog.graph_address == prefix) | (UsageLog.graph_address.like(f"{escape_like(prefix)}/%", escape="\\"))
-        for prefix in address_prefixes
-    ]
+    clauses = [_address_prefix_predicate(db, prefix) for prefix in address_prefixes]
 
     query = (
         select(
