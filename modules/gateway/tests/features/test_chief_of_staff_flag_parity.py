@@ -279,7 +279,12 @@ def test_model_probe_controls_are_retained_across_release_upgrades():
 
 
 def test_dev_tfvars_arm_probing_with_the_approved_spend_bound():
-    """Dev probing retains #7974's reviewed catalogue ceiling and per-attempt bound."""
+    """Delegated chat on dev enforces model policy; probing is required and bounded.
+
+    The 12 claude-agent-sdk catalogue models at 0.50 USD reserved per attempt need more
+    than the 5 USD bound #7591 approved for the three GPT-6 models; #7974 raised the dev
+    ceiling to 12 USD (reservation cap, not expected spend).
+    """
     source = DEV_TFVARS.read_text()
     active = [" ".join(line.split()) for line in source.splitlines() if not line.lstrip().startswith("#")]
     for expected in (
