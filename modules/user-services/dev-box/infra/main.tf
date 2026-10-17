@@ -209,7 +209,9 @@ resource "aws_iam_role_policy" "controller" {
     Version = "2012-10-17"
     Statement = [
       { Sid = "Inventory", Effect = "Allow", Action = ["ec2:DescribeInstances", "ec2:DescribeVolumes", "ec2:DescribeImages", "ssm:DescribeInstanceInformation"], Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = var.region } } },
-      { Sid = "LaunchApprovedInputs", Effect = "Allow", Action = ["ec2:RunInstances"], Resource = [local.image_arn, "${local.resource_prefix}:subnet/${var.private_subnet_id}", aws_security_group.guest.arn] },
+      # RunInstances through a launch template authorizes the template itself as a
+      # resource (first live launch on dev was refused on launch-template/lt-…).
+      { Sid = "LaunchApprovedInputs", Effect = "Allow", Action = ["ec2:RunInstances"], Resource = [local.image_arn, "${local.resource_prefix}:subnet/${var.private_subnet_id}", aws_security_group.guest.arn, aws_launch_template.guest.arn] },
       { Sid = "LaunchOwnedInstance", Effect = "Allow", Action = ["ec2:RunInstances"], Resource = "${local.resource_prefix}:instance/*", Condition = merge(local.requested, { StringEquals = merge(local.requested.StringEquals, { "ec2:InstanceType" = var.instance_size, "ec2:InstanceProfile" = aws_iam_instance_profile.guest.arn, "ec2:MetadataHttpTokens" = "required" }) }) },
       { Sid = "LaunchOwnedInterface", Effect = "Allow", Action = ["ec2:RunInstances"], Resource = "${local.resource_prefix}:network-interface/*", Condition = merge(local.requested, { Bool = { "ec2:AssociatePublicIpAddress" = "false" } }) },
       { Sid = "LaunchOwnedVolume", Effect = "Allow", Action = ["ec2:RunInstances"], Resource = "${local.resource_prefix}:volume/*", Condition = local.requested },
