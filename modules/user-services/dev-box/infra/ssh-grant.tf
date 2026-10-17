@@ -62,6 +62,27 @@ resource "aws_iam_role_policy" "ssh_grant" {
   })
 }
 
+# The gateway side of the grant, kept inside this optional module so enabling SSH
+# never needs a gateway-infra apply (#8049): the selected gateway role (the last
+# path segment of gateway_principal_arn) may assume the grant role and nothing
+# else. src/cloud_desktop/ssh_access.py reads the grant ARN from
+# BG_DEV_BOX_SSH_GRANT_ROLE_ARN, which both renderers render from SSM
+# /adp/<env>/dev-box/ssh-grant-role-arn (self_managed.tf).
+resource "aws_iam_role_policy" "gateway_ssh_grant" {
+  count = var.gateway_principal_arn == "" ? 0 : 1
+  role  = element(split("/", var.gateway_principal_arn), length(split("/", var.gateway_principal_arn)) - 1)
+  name  = "adp-dev-box-assume-ssh-grant"
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid      = "AssumeDevBoxSshGrant"
+      Effect   = "Allow"
+      Action   = ["sts:AssumeRole"]
+      Resource = aws_iam_role.ssh_grant[0].arn
+    }]
+  })
+}
+
 output "ssh_grant_role_arn" {
   value = var.gateway_principal_arn == "" ? "" : aws_iam_role.ssh_grant[0].arn
 }

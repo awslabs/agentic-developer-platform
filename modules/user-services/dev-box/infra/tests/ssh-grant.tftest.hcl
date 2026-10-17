@@ -28,6 +28,10 @@ run "absent_without_exact_gateway" {
     condition     = length(aws_iam_role.ssh_grant) == 0 && length(aws_iam_role_policy.ssh_grant) == 0 && output.ssh_grant_role_arn == ""
     error_message = "No SSH grant role may exist until the exact gateway role is configured."
   }
+  assert {
+    condition     = length(aws_iam_role_policy.gateway_ssh_grant) == 0 && aws_ssm_parameter.stage["ssh-grant-role-arn"].value == " "
+    error_message = "Without the gateway role nothing is attached to it and the renderers read the empty sentinel (gateway renders BG_DEV_BOX_SSH_GRANT_ROLE_ARN=\"\" and the route stays 503)."
+  }
 }
 
 run "gateway_only_issues_scoped_session" {
@@ -75,6 +79,10 @@ run "gateway_only_issues_scoped_session" {
   assert {
     condition     = length(aws_vpc_security_group_ingress_rule.dashboard) == 0
     error_message = "SSH grant cannot enable a guest ingress rule."
+  }
+  assert {
+    condition     = length(aws_iam_role_policy.gateway_ssh_grant) == 1 && aws_iam_role_policy.gateway_ssh_grant[0].role == "example-gateway" && aws_iam_role_policy.gateway_ssh_grant[0].name == "adp-dev-box-assume-ssh-grant"
+    error_message = "The gateway role named in gateway_principal_arn receives the inline sts:AssumeRole grant; no other principal does."
   }
 }
 

@@ -4,7 +4,10 @@ The Dev Box module is optional: its SSM parameters (/adp/<env>/dev-box/*) exist 
 where modules/user-services/dev-box/scripts/deploy-dev-box.sh ran. Both renderers
 must read the same parameters into the same ConfigMap keys, apply the same
 fail-closed defaults when they are absent ("" deployment id => admission disabled,
-"0" bounds => capacity refused), and never carry a committed literal.
+"0" bounds => capacity refused, "" SSH grant role => ssh-access 503), and never
+carry a committed literal. #8049 adds the SSH grant role ARN to the same contract:
+the foundation publishes it, the stage passes the gateway's IRSA role so the grant
+exists, and the gateway role gets its sts:AssumeRole inside the module.
 """
 
 from pathlib import Path
@@ -17,6 +20,10 @@ DEPLOY_ALL = REPO_ROOT / "platform/scripts/deploy-all.sh"
 CONFIGMAP = REPO_ROOT / "modules/gateway/k8s/configmap.yaml"
 INFRA = REPO_ROOT / "modules/user-services/dev-box/infra/self_managed.tf"
 STAGE = REPO_ROOT / "modules/user-services/dev-box/scripts/deploy-dev-box.sh"
+SSH_GRANT = REPO_ROOT / "modules/user-services/dev-box/infra/ssh-grant.tf"
+MANAGED_WORKFLOW = REPO_ROOT / ".github/workflows/dev-box-deploy.yml"
+SSH_ACCESS = REPO_ROOT / "modules/gateway/src/cloud_desktop/ssh_access.py"
+ROLE_ARN_PATTERN = "^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$"
 ROUTES = REPO_ROOT / "modules/gateway/src/cloud_desktop/routes.py"
 CAPACITY = REPO_ROOT / "modules/gateway/src/cloud_desktop/capacity.py"
 
@@ -28,6 +35,7 @@ DEV_BOX_VALUES = {
     "BG_DEV_BOX_MAX_DEPLOYMENT_STORAGE_GB": ("max-deployment-storage-gb", "0"),
     "BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_HOURS": ("max-deployment-running-hours", "0"),
     "BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD": ("max-deployment-budget-usd", "0"),
+    "BG_DEV_BOX_SSH_GRANT_ROLE_ARN": ("ssh-grant-role-arn", ""),
 }
 
 
@@ -66,6 +74,11 @@ def test_both_renderers_validate_identically_and_treat_absence_as_disabled(rende
     ):
         assert f'[[ "${key}" =~ ^[0-9]+$ ]] || {key}="0"' in source, key
     assert '[[ "$BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD" =~ ^[0-9]+(\\.[0-9]{1,6})?$ ]] || BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD="0"' in source
+    # SSH grant role (#8049): " "/None sentinel => "", anything but an IAM role ARN => "".
+    assert (
+        '[ "$BG_DEV_BOX_SSH_GRANT_ROLE_ARN" != "None" ] && [ "$BG_DEV_BOX_SSH_GRANT_ROLE_ARN" != " " ] || BG_DEV_BOX_SSH_GRANT_ROLE_ARN=""' in source
+    )
+    assert f'[[ "$BG_DEV_BOX_SSH_GRANT_ROLE_ARN" =~ {ROLE_ARN_PATTERN} ]] || BG_DEV_BOX_SSH_GRANT_ROLE_ARN=""' in source
 
 
 @pytest.mark.parametrize("key", sorted(DEV_BOX_VALUES))
@@ -84,6 +97,32 @@ def test_the_stage_patches_the_live_configmap_with_the_same_keys():
     assert "kubectl rollout restart deploy/bedrockgateway" in stage
 
 
+def test_the_stage_treats_the_terraform_sentinel_as_the_default():
+    """SSM holds " " where Terraform has no value; the patch must not write that literal."""
+    assert 'desired[key] = default if value in ("", " ", "None") else value' in STAGE.read_text()
+
+
+def test_the_stage_passes_the_live_gateway_role_so_the_grant_exists():
+    stage = STAGE.read_text()
+    assert "kubectl -n \"$GATEWAY_NAMESPACE\" get sa gateway-service -o jsonpath='{.metadata.annotations.eks\\.amazonaws\\.com/role-arn}'" in stage
+    assert f'[[ "$GATEWAY_ROLE_ARN" =~ {ROLE_ARN_PATTERN} ]]' in stage
+    assert 'inputs_missing "cannot resolve the gateway IRSA role' in stage
+    assert 'FOUNDATION_ARGS+=(-var "gateway_principal_arn=$GATEWAY_ROLE_ARN")' in stage
+    assert "TF_VAR_gateway_principal_arn: ${{ vars.ADP_DEV_BOX_GATEWAY_PRINCIPAL_ARN }}" in MANAGED_WORKFLOW.read_text()
+
+
+def test_the_module_publishes_the_grant_and_lets_only_the_gateway_assume_it():
+    infra = INFRA.read_text()
+    assert '"ssh-grant-role-arn"           = var.gateway_principal_arn == "" ? " " : aws_iam_role.ssh_grant[0].arn' in infra
+    grant = SSH_GRANT.read_text()
+    assert 'resource "aws_iam_role_policy" "gateway_ssh_grant"' in grant
+    assert 'count = var.gateway_principal_arn == "" ? 0 : 1' in grant
+    assert 'role  = element(split("/", var.gateway_principal_arn), length(split("/", var.gateway_principal_arn)) - 1)' in grant
+    assert 'Action   = ["sts:AssumeRole"]' in grant
+    assert "Resource = aws_iam_role.ssh_grant[0].arn" in grant
+    assert 'role = os.getenv("BG_DEV_BOX_SSH_GRANT_ROLE_ARN", "")' in SSH_ACCESS.read_text()
+
+
 def test_gateway_fails_closed_without_the_module():
     """Routes deny admission with an empty deployment id; capacity refuses "0" bounds."""
     routes = ROUTES.read_text()
@@ -92,3 +131,4 @@ def test_gateway_fails_closed_without_the_module():
     capacity = CAPACITY.read_text()
     assert "if not value.isdecimal() or int(value) <= 0:" in capacity
     assert 'raise HTTPException(403, "Dev Box deployment capacity is not configured")' in capacity
+    assert 'raise HTTPException(503, "Dev Box SSH access is not configured")' in SSH_ACCESS.read_text()

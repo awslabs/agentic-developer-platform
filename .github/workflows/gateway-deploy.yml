@@ -587,6 +587,12 @@ jobs:
           [[ "$BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_HOURS" =~ ^[0-9]+$ ]] || BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_HOURS="0"
           BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD=$(get_ssm "/adp/${ENVIRONMENT}/dev-box/max-deployment-budget-usd" "0")
           [[ "$BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD" =~ ^[0-9]+(\.[0-9]{1,6})?$ ]] || BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD="0"
+          # SSH grant role (#8049): published by the Dev Box foundation when gateway_principal_arn
+          # is set. Absent, " " sentinel or malformed => "" and POST /cloud-desktops/{id}/ssh-access
+          # keeps failing closed with 503 "Dev Box SSH access is not configured".
+          BG_DEV_BOX_SSH_GRANT_ROLE_ARN=$(get_ssm "/adp/${ENVIRONMENT}/dev-box/ssh-grant-role-arn" "")
+          [ "$BG_DEV_BOX_SSH_GRANT_ROLE_ARN" != "None" ] && [ "$BG_DEV_BOX_SSH_GRANT_ROLE_ARN" != " " ] || BG_DEV_BOX_SSH_GRANT_ROLE_ARN=""
+          [[ "$BG_DEV_BOX_SSH_GRANT_ROLE_ARN" =~ ^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$ ]] || BG_DEV_BOX_SSH_GRANT_ROLE_ARN=""
           # Model policy posture for chat (#7997): off | advisory | enforced, from gateway infra
           # chief-of-staff-flags.tf (chat_model_policy_posture in the environment's gateway
           # tfvars). Absent or unrecognised renders the default, advisory; same in deploy-all.sh.
@@ -772,6 +778,7 @@ jobs:
               -e "s|__BG_DEV_BOX_MAX_DEPLOYMENT_STORAGE_GB__|${BG_DEV_BOX_MAX_DEPLOYMENT_STORAGE_GB}|g" \
               -e "s|__BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_HOURS__|${BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_HOURS}|g" \
               -e "s|__BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD__|${BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD}|g" \
+              -e "s|__BG_DEV_BOX_SSH_GRANT_ROLE_ARN__|${BG_DEV_BOX_SSH_GRANT_ROLE_ARN}|g" \
               -e "s|__CHAT_MODEL_POLICY_POSTURE__|${CHAT_MODEL_POLICY_POSTURE}|g" \
               -e "s|__AGENT_CONTROL_CLUSTER_POD_CIDRS__|${AGENT_CONTROL_CLUSTER_POD_CIDRS}|g" \
               -e "s|__AGENT_AUTHORITY_ENABLED__|${AGENT_AUTHORITY_ENABLED}|g" \

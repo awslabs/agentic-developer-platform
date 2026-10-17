@@ -352,6 +352,11 @@ data:
   BG_DEV_BOX_MAX_DEPLOYMENT_STORAGE_GB: "__BG_DEV_BOX_MAX_DEPLOYMENT_STORAGE_GB__"
   BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_HOURS: "__BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_HOURS__"
   BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD: "__BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD__"
+  # SSH grant role (#8049) from SSM /adp/<env>/dev-box/ssh-grant-role-arn, created by
+  # the module's foundation when gateway_principal_arn names this gateway's IRSA role.
+  # src/cloud_desktop/ssh_access.py assumes it for 15-minute, one-instance SSM/EC2
+  # Instance Connect credentials behind `adp devbox ssh`; "" => 503 fail-closed.
+  BG_DEV_BOX_SSH_GRANT_ROLE_ARN: "__BG_DEV_BOX_SSH_GRANT_ROLE_ARN__"
   # Model policy posture for chat (#7997): off | advisory | enforced, rendered from
   # SSM /adp/{env}/gateway/chat-model-policy-posture (gateway infra
   # chief-of-staff-flags.tf, value from gateway.tfvars; default advisory).

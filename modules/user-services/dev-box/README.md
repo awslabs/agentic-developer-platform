@@ -219,6 +219,12 @@ narrow model-route invocation grant. The platform operator supplies the private
 registry before enabling this option; absence does not grant a fallback role.
 Set `ADP_DEV_BOX_GATEWAY_EXECUTE_ARN` to the approved gateway API **and stage**
 execution ARN in that same account and region to permit signed guest calls.
+Set `ADP_DEV_BOX_GATEWAY_PRINCIPAL_ARN` to the exact gateway IRSA role ARN
+(`TF_VAR_gateway_principal_arn` in `dev-box-deploy.yml`, #8049) to create the SSH
+grant role that `adp devbox ssh` depends on; the self-managed stage resolves the
+same value from the live `gateway-service` ServiceAccount instead. Leave it empty
+and no grant role exists, the gateway renders `BG_DEV_BOX_SSH_GRANT_ROLE_ARN=""`
+and `POST /cloud-desktops/{id}/ssh-access` answers 503.
 Without both values the guest gets no model-route IAM grant. The only additional
 guest grant is `execute-api:Invoke` on the native
 `POST /agent/model/*/invoke` route; no Bedrock, STS assume-role, other gateway
@@ -481,3 +487,23 @@ runs inside a gateway pod with Terraform's `policy_spec` output and reports
 `ec2-instance` to the organization's `crew.allowed_targets` and the gateway carries
 `BG_DEV_BOX_DEPLOYMENT_ID`; both renderers (gateway-deploy.yml and deploy-all.sh)
 read that value from `/adp/<env>/dev-box/deployment-id` on every deploy.
+
+### SSH access wiring (`adp devbox ssh`, #8001 / #8049)
+
+`POST /cloud-desktops/{id}/ssh-access` (`src/cloud_desktop/ssh_access.py`) assumes
+the module's SSH grant role (`infra/ssh-grant.tf`) for 15-minute credentials scoped
+to one instance. Three pieces carry it, all inside this module:
+
+| Piece | Where | Set by |
+|---|---|---|
+| Grant role `adp-dev-box-ssh-grant-*`, trusting only `gateway_principal_arn` | `infra/ssh-grant.tf` | foundation apply; `deploy-dev-box.sh` passes `-var gateway_principal_arn=<gateway IRSA role>` read from `serviceaccount/gateway-service` in `adp-gateway` (refuses with exit 2 when the annotation is absent); `dev-box-deploy.yml` passes `ADP_DEV_BOX_GATEWAY_PRINCIPAL_ARN` |
+| Inline policy `adp-dev-box-assume-ssh-grant` on the gateway role (`sts:AssumeRole` on the grant role only) | `infra/ssh-grant.tf` (`aws_iam_role_policy.gateway_ssh_grant`) | same apply — no gateway-infra change is needed to enable SSH |
+| SSM `/adp/<env>/dev-box/ssh-grant-role-arn` → ConfigMap `BG_DEV_BOX_SSH_GRANT_ROLE_ARN` | `infra/self_managed.tf` → `modules/gateway/k8s/configmap.yaml` | stage step 5 patches the live ConfigMap; `gateway-deploy.yml` and `deploy-all.sh` render the same key on every deploy (absent, `" "` or not a role ARN ⇒ `""`, route 503) |
+
+Rollout on an existing environment: `scripts/deploy-dev-box.sh --env <env>
+--skip-image --skip-verify` (creates the grant role, the gateway inline policy
+and the SSM value, patches the ConfigMap, restarts the gateway), then
+`adp devbox ssh <box>` from a laptop with `adp login`. Verify with
+`aws ssm get-parameter --name /adp/<env>/dev-box/ssh-grant-role-arn` and
+`kubectl -n adp-gateway get configmap bedrockgateway-config -o jsonpath='{.data.BG_DEV_BOX_SSH_GRANT_ROLE_ARN}'`
+(both the grant role ARN).

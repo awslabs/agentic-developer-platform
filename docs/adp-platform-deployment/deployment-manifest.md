@@ -110,6 +110,23 @@ Deploy: `modules/agent-factory/scripts/deploy-gateway.sh`
 | SQS consumer | ScaledJob | `kubectl get scaledjobs -n adp-gateway-agents` | ScaledJob listed |
 | Consumer image | ECR | `aws ecr describe-images --repository-name adp-agent-gateway --query 'imageDetails[0].imageTags'` | Image tagged |
 
+## Dev Box Module (optional)
+
+Module: `modules/user-services/dev-box/`. Deployed by `deploy-all.sh --dev-box on` /
+`--dev-box-only` → `modules/user-services/dev-box/scripts/deploy-dev-box.sh` (self-managed)
+or `.github/workflows/dev-box-deploy.yml` (ADP-managed). An environment without the
+module has none of the SSM parameters below; both gateway renderers then render `""` /
+`"0"` and the gateway fails closed (admission 403, SSH access 503).
+
+| Resource | AWS Service | Validation Command | Expected |
+|----------|------------|-------------------|----------|
+| Deployment identity | SSM | `aws ssm get-parameter --name /adp/<env>/dev-box/deployment-id --query Parameter.Value --output text` | the `deployment_id` from `dev-box.tfvars` |
+| Gateway admission keys | ConfigMap | `kubectl -n adp-gateway get configmap bedrockgateway-config -o jsonpath='{.data.BG_DEV_BOX_DEPLOYMENT_ID}'` | same deployment id |
+| Controller | Deployment | `kubectl -n adp-gateway get deploy dev-box-controller` | Ready 1/1 |
+| SSH grant role (#8049) | IAM / SSM | `aws ssm get-parameter --name /adp/<env>/dev-box/ssh-grant-role-arn --query Parameter.Value --output text` | `arn:aws:iam::<ACCOUNT>:role/adp-dev-box-ssh-grant-*` (a `" "` value means the foundation ran without `gateway_principal_arn`) |
+| SSH grant in the gateway (#8049) | ConfigMap | `kubectl -n adp-gateway get configmap bedrockgateway-config -o jsonpath='{.data.BG_DEV_BOX_SSH_GRANT_ROLE_ARN}'` | same ARN as the SSM value; `adp devbox ssh <box>` then opens a shell on the guest as `ec2-user` (503 "Dev Box SSH access is not configured" when empty) |
+| Gateway may assume the grant (#8049) | IAM | `aws iam get-role-policy --role-name <gateway IRSA role name> --policy-name adp-dev-box-assume-ssh-grant --query 'PolicyDocument.Statement[0].Resource'` | the grant role ARN |
+
 ## Tools Module (separate deploy and teardown)
 
 The independent tools gateway uses the isolated Terraform key `tools/platform/<environment>.tfstate`

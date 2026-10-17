@@ -14,7 +14,8 @@
 #   [2/7] image                   reuse /adp/<env>/dev-box/image-id or build it
 #                                 (scripts/build-dev-box-image.sh) when absent or --build-image
 #   [3/7] foundation              terraform infra (guest/controller IAM, launch template,
-#                                 controller runtime IRSA role, SSM /adp/<env>/dev-box/*)
+#                                 controller runtime IRSA role, SSH grant role trusted by
+#                                 the live gateway IRSA role (#8049), SSM /adp/<env>/dev-box/*)
 #   [4/7] release                 manifest (scripts/self_managed_release.py) + runtime.py
 #                                 read-back of image, network and IAM; receipt kept locally
 #   [5/7] gateway + controller    BG_DEV_BOX_* in the live bedrockgateway-config (same
@@ -220,6 +221,13 @@ if [ -z "$(tfvar "$FOUNDATION_TFVARS" controller_principal_arn)" ] && [ -z "$(tf
   [ -n "$OIDC_ISSUER" ] && [ "$OIDC_ISSUER" != "None" ] || inputs_missing "cannot resolve the EKS OIDC issuer for adp-${ENVIRONMENT}-eks-cluster; set eks_oidc_provider_arn in $FOUNDATION_TFVARS"
   FOUNDATION_ARGS+=(-var "eks_oidc_provider_arn=arn:aws:iam::${ACCOUNT_ID}:oidc-provider/${OIDC_ISSUER#https://}")
 fi
+# SSH grant (#8049): the grant role trusts exactly the gateway's IRSA role, read
+# from the live ServiceAccount so the stage never guesses a role name. The gateway
+# learns the grant ARN through SSM ssh-grant-role-arn (step 5 and both renderers).
+GATEWAY_ROLE_ARN=$(kubectl -n "$GATEWAY_NAMESPACE" get sa gateway-service -o jsonpath='{.metadata.annotations.eks\.amazonaws\.com/role-arn}' 2>/dev/null || true)
+[[ "$GATEWAY_ROLE_ARN" =~ ^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$ ]] \
+  || inputs_missing "cannot resolve the gateway IRSA role: serviceaccount/gateway-service in $GATEWAY_NAMESPACE has no eks.amazonaws.com/role-arn annotation (got '${GATEWAY_ROLE_ARN:-<empty>}'); deploy the gateway first (deploy-all.sh renders modules/gateway/k8s/serviceaccount.yaml), then re-run with --dev-box-only"
+FOUNDATION_ARGS+=(-var "gateway_principal_arn=$GATEWAY_ROLE_ARN")
 if [ -z "$(tfvar "$FOUNDATION_TFVARS" rds_resource_id)" ]; then
   RDS_RESOURCE_ID=$(aws rds describe-db-instances --db-instance-identifier "bedrockgw-${ENVIRONMENT}-postgres" --query 'DBInstances[0].DbiResourceId' --output text 2>/dev/null || true)
   if [ -n "$RDS_RESOURCE_ID" ] && [ "$RDS_RESOURCE_ID" != "None" ]; then
@@ -279,13 +287,15 @@ keys = {
     "BG_DEV_BOX_MAX_DEPLOYMENT_STORAGE_GB": ("max-deployment-storage-gb", "0"),
     "BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_HOURS": ("max-deployment-running-hours", "0"),
     "BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD": ("max-deployment-budget-usd", "0"),
+    "BG_DEV_BOX_SSH_GRANT_ROLE_ARN": ("ssh-grant-role-arn", ""),
 }
 desired = {}
 for key, (name, default) in keys.items():
     result = subprocess.run(["aws", "ssm", "get-parameter", "--region", region, "--name", f"/adp/{environment}/dev-box/{name}",
                              "--query", "Parameter.Value", "--output", "text"], capture_output=True, text=True)
     value = result.stdout.strip() if result.returncode == 0 else default
-    desired[key] = default if value in ("", "None") else value
+    # " " is Terraform's "unset" sentinel (self_managed.tf); "None" is the CLI's absent value.
+    desired[key] = default if value in ("", " ", "None") else value
 print(json.dumps(desired))
 PY
 )
@@ -301,7 +311,7 @@ else
   kubectl rollout restart deploy/bedrockgateway -n "$GATEWAY_NAMESPACE" >/dev/null
   kubectl rollout status deploy/bedrockgateway -n "$GATEWAY_NAMESPACE" --timeout=600s \
     || fail "Gateway rollout did not complete after the Dev Box ConfigMap patch (kubectl -n $GATEWAY_NAMESPACE rollout status deploy/bedrockgateway)"
-  ok "bedrockgateway-config updated (BG_DEV_BOX_DEPLOYMENT_ID=$DEPLOYMENT_ID) and the gateway restarted"
+  ok "bedrockgateway-config updated (BG_DEV_BOX_DEPLOYMENT_ID=$DEPLOYMENT_ID, BG_DEV_BOX_SSH_GRANT_ROLE_ARN from SSM ssh-grant-role-arn) and the gateway restarted"
 fi
 
 if [ "$SKIP_CONTROLLER" = true ]; then

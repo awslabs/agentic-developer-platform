@@ -308,6 +308,7 @@ resource "aws_ssm_parameter" "stage" {
     "template-revision"            = var.template_revision
     "source-revision"              = var.source_revision
     "crew-model-id"                = var.crew_model_id != "" ? var.crew_model_id : " "
+    "ssh-grant-role-arn"           = var.gateway_principal_arn == "" ? " " : aws_iam_role.ssh_grant[0].arn
   }
   name  = "${local.ssm_prefix}/${each.key}"
   type  = "String"
