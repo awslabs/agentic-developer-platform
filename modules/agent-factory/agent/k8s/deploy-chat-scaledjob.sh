@@ -120,6 +120,10 @@ kubectl apply -f "${SCRIPT_DIR}/chat-sandbox-gateway-egress.yaml"
 kubectl apply -f "${SCRIPT_DIR}/chat-crew-pod-dashboard-ingress.yaml"
 if [[ "${ADP_CHAT_VERIFY_EXISTING_CONTROLS:-false}" != true ]]; then
   kubectl apply -f "${SCRIPT_DIR}/chat-supervisor-rbac.yaml"
+  # The gateway verifies sandbox and Crew pods by reading them (and their Jobs)
+  # from the API server before it admits a workload (src/agentauth/workload.py);
+  # without this Role every admit answers 404 "not admitted" (dev 2026-10-17).
+  kubectl apply -f "${SCRIPT_DIR}/chat-model-rbac.yaml"
 fi
 if kubectl get job adp-chat-supervisor-once -n "$NAMESPACE" -o json > "$WORK/existing.json" 2>/dev/null; then
   python3 - "$WORK/existing.json" <<'PYCODE'
