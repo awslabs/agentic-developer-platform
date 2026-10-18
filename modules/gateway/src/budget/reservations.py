@@ -489,19 +489,38 @@ class ReservationStore:
             logger.warning("Budget observation unavailable while enforcement is off")
             return False
 
-    async def snapshot(self, target: ReservationTarget) -> ReservationSnapshot | None:
-        """Read an initialized policy accumulator; absence is never zero spend."""
+    async def snapshot(self, target: ReservationTarget, *, existing_scope: bool = False) -> ReservationSnapshot | None:
+        """Read an accumulator without changing it; absence is never zero spend.
+
+        Legacy run/chain scopes predate initialization anchors. An explicit
+        existing-scope read may inspect a nonempty lifetime hash, but cannot
+        treat a missing hash as zero or relax a policy/flow accumulator.
+        """
+        if existing_scope and (target.entity_type not in {"run", "chain"} or target.period_type != "run" or target.period_start != "lifetime"):
+            return None
         try:
             entries = await (await self._get_client()).hgetall(target.key())
             now = self._clock()
+            if existing_scope:
+                markers = ("pending:", "bounded:", "unbounded:")
+                charges = {field for field in entries if field != "__initialized__" and not field.startswith(markers)}
+                if not charges or any(field.startswith("unbounded:") for field in entries):
+                    return None
+                for field, value in entries.items():
+                    amount, deadline = map(Decimal, value.split(":"))
+                    if not amount.is_finite() or amount < 0 or not deadline.is_finite() or deadline < 0:
+                        return None
+                    if field.startswith(markers) and (amount != 0 or field.split(":", 1)[1] not in charges):
+                        return None
             anchor = entries.get("__initialized__")
-            if anchor is None:
+            if anchor is None and not (existing_scope and entries):
                 return None
-            amount, _deadline = anchor.split(":")
-            if Decimal(amount) != 0:
-                # The anchor's deadline is bookkeeping, not an expiry: the hash TTL
-                # governs the meter's lifetime (mirrors the Lua gate).
-                return None
+            if anchor is not None:
+                amount, _deadline = anchor.split(":")
+                if Decimal(amount) != 0:
+                    # The anchor's deadline is bookkeeping, not an expiry: the hash TTL
+                    # governs the meter's lifetime (mirrors the Lua gate).
+                    return None
             unsettled = {field.split(":", 1)[1] for field in entries if field.startswith("pending:")}
             total = Decimal(0)
             pending = False

@@ -93,3 +93,32 @@ async def test_model_override_refuses_unsupported_recovery_modes_before_any_io(m
         await request_review_recovery(
             None, org_id="org", node_id="node", actor_id="human", actor_role="owner", request=request, autonomous=autonomous
         )
+
+
+@pytest.mark.parametrize(
+    "mode,source,renew,autonomous,reason",
+    [
+        ("review_existing_work", "original", None, True, "human_plan_approver_required"),
+        ("review_existing_work", None, None, False, "retained_review_request_invalid"),
+        ("review", "original", None, False, "retained_review_request_invalid"),
+        ("review", None, "receipt", False, "retained_review_request_invalid"),
+    ],
+)
+async def test_retained_recovery_is_explicit_human_only_mode_before_any_io(mode, source, renew, autonomous, reason):
+    from src.orchestration.review_cycle import CycleBlockedError
+    from src.orchestration.review_recovery import request_review_recovery
+
+    request = ReviewRecoveryRequest(
+        mode=mode,
+        source_run_id=source,
+        renew_decision_id=renew,
+        expected_attempt=3,
+        expected_plan_version=1,
+        expected_run_id="current",
+        expected_head_sha="a" * 40,
+        reason="Review the explicitly associated retained original work",
+    )
+    with pytest.raises(CycleBlockedError, match=reason):
+        await request_review_recovery(
+            None, org_id="org", node_id="node", actor_id="human", actor_role="owner", request=request, autonomous=autonomous
+        )

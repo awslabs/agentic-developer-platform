@@ -903,6 +903,7 @@ async def continue_run(
     completed_execution,
     recovery_decision_id=None,
     developer_recovery_decision_id=None,
+    recovery_services=None,
 ):
     """Move a held engine lane to its committed successor without a new generation.
 
@@ -971,7 +972,7 @@ async def continue_run(
         action.detail.get("review_retry_of") == expected_run_id and action.detail.get("action") in {"review", "repair"} and failed_review(prior)
     )
     if developer_recovery_decision_id:
-        from .protected_developer_recovery import verify_transfer
+        from .developer_review_protocol import verify_transfer
 
         await verify_transfer(
             session,
@@ -982,6 +983,7 @@ async def continue_run(
             dispatch_decision=decision,
             expected_run_id=expected_run_id,
             completed_execution=prior,
+            services=recovery_services,
         )
     elif recovery_decision_id:
         from .execution_runner import RunnerContext

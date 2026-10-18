@@ -231,13 +231,13 @@ class ReviewCycleServices:
         if os.environ.get("AGENT_AUTHORITY_ENABLED", "false").lower() != "true":
             raise CycleBlockedError("protected_authority_required", BlockCode.AUTHORITY_UNVERIFIABLE)
         if recovery_decision_id:
-            from .protected_developer_recovery import reservation_id, verified_decision
+            from .developer_review_protocol import reservation_id, verified_decision
 
             if delivery or action not in {Action.REVIEW, Action.REPAIR}:
                 raise CycleBlockedError("recovery_action_not_authorized", BlockCode.AUTHORITY_UNVERIFIABLE)
             if run_id != reservation_id(recovery_decision_id):
                 raise CycleBlockedError("recovery_claim_changed", BlockCode.OWNERSHIP_LOST)
-            _, values = await verified_decision(
+            recovered, values = await verified_decision(
                 session,
                 decision_id=recovery_decision_id,
                 context=context,
@@ -246,6 +246,10 @@ class ReviewCycleServices:
                 services=self,
                 head_sha=await self.head(binding),
             )
+            from .retained_work_recovery import CONTRACT as RETAINED_WORK_CONTRACT
+
+            if recovered.get("contract") == RETAINED_WORK_CONTRACT and action is not Action.REVIEW:
+                raise CycleBlockedError("recovery_action_not_authorized", BlockCode.AUTHORITY_UNVERIFIABLE)
             return await self.policy_context(session, context, node, binding, run_id, action, values[0], values[1])
         claim = await session.scalar(
             select(OrchestrationWorkClaim).where(OrchestrationWorkClaim.org_id == node.org_id, OrchestrationWorkClaim.id == context.identity.claim_id)
@@ -398,7 +402,7 @@ class ReviewCycleServices:
 
     async def recovery_snapshot(self, session, context, node, binding, dispatches):
         if not dispatches:
-            from .protected_developer_recovery import recovery_snapshot as developer_recovery
+            from .developer_review_protocol import recovery_snapshot as developer_recovery
 
             recovered = await developer_recovery(session, context, node, binding, self, dispatches)
             if recovered is not None:
@@ -519,7 +523,7 @@ class ReviewCycleServices:
                 raise CycleBlockedError("bound_pr_or_scope_changed", BlockCode.HUMAN_INPUT_REQUIRED)
             recovery_id = action.detail.get("developer_recovery_decision_id")
             if recovery_id and raw is None:
-                from .protected_developer_recovery import verified_decision
+                from .developer_review_protocol import verified_decision
 
                 committed = await session.get(OrchestrationDecision, receipt_id(action.operation_key))
                 await verified_decision(
@@ -575,6 +579,7 @@ class ReviewCycleServices:
 
     async def dispatch(self, context, effect):
         try:
+            retained_receipt = None
             envelope, grant, metadata = await self.prepare(context, effect)
             await asyncio.to_thread(self.provision, envelope, grant, metadata)
             # Recheck SQL assignment and current grant after provisioning, before
@@ -592,7 +597,7 @@ class ReviewCycleServices:
                 await validate_engine_authority(session=session, execution=raw, grant=live, store=self.writer.store)
                 binding = await active_binding_for_node(session, org_id=node.org_id, node_id=node.id, attempt=node.attempts)
                 if recovery_id := effect.intent.detail.get("developer_recovery_decision_id"):
-                    from .protected_developer_recovery import verified_decision
+                    from .developer_review_protocol import verified_decision
 
                     action = await session.scalar(
                         select(OrchestrationAction).where(
@@ -601,7 +606,7 @@ class ReviewCycleServices:
                             OrchestrationAction.operation_key == effect.intent.operation_key,
                         )
                     )
-                    await verified_decision(
+                    recovered, _ = await verified_decision(
                         session,
                         decision_id=recovery_id,
                         context=context,
@@ -611,6 +616,10 @@ class ReviewCycleServices:
                         head_sha=await self.head(binding),
                         successor_action=action,
                     )
+                    from .retained_work_recovery import CONTRACT as RETAINED_WORK_CONTRACT
+
+                    if recovered.get("contract") == RETAINED_WORK_CONTRACT:
+                        retained_receipt = recovered
                 _, _, _, principal, _ = await self.authorize(session, context, node, binding, envelope["message_id"], effect.action, reserve=True)
                 if await self.head(binding) != effect.intent.detail["head_sha"]:
                     raise CycleBlockedError("head_changed_before_dispatch")
@@ -640,13 +649,20 @@ class ReviewCycleServices:
                 await ensure_snapshot_report_only(session, store=self.writer.store, invocation_id=envelope["message_id"])
             cfg = self.config or DispatchPassConfig.from_env()
             queue = self.queue or _get_sqs_client(cfg.aws_region)
-            await asyncio.to_thread(
-                queue.send_message,
-                QueueUrl=cfg.queue_url,
-                MessageBody=json.dumps(envelope),
-                MessageGroupId=f"review-cycle-{context.execution.claim_id}",
-                MessageDeduplicationId=envelope["message_id"],
-            )
+
+            def publish():
+                if retained_receipt is not None:
+                    from .retained_work_recovery import require_unexpired
+
+                    require_unexpired(retained_receipt, reconciliation_required=True)
+                return queue.send_message(
+                    QueueUrl=cfg.queue_url,
+                    MessageBody=json.dumps(envelope),
+                    MessageGroupId=f"review-cycle-{context.execution.claim_id}",
+                    MessageDeduplicationId=envelope["message_id"],
+                )
+
+            await asyncio.to_thread(publish)
             return EffectResult(EffectOutcome.SUCCEEDED, receipt_ref=f"dispatch:{envelope['message_id']}")
         except CycleBlockedError as error:
             # A replay can refuse on every tick without observe seeing the refusal.
@@ -707,7 +723,7 @@ class ReviewCycleServices:
                 if old.org_id != node.org_id or old.actor_id != ACTOR or saved.get("run_id") != run_id:
                     raise CycleBlockedError("dispatch_receipt_conflict", BlockCode.AUTHORITY_UNVERIFIABLE)
                 if recovery_id:
-                    from .protected_developer_recovery import verified_decision
+                    from .developer_review_protocol import verified_decision
 
                     _, values = await verified_decision(
                         session,
@@ -783,9 +799,16 @@ class ReviewCycleServices:
                 recovered_configuration = await verify_reviewer_configuration(session, recovered, org_id=node.org_id, user_id=principal)
             bootstrap_retry = detail.get("bootstrap_retry_of") == detail["active_run_id"] and is_retryable_bootstrap_failure(raw)
             review_retry = detail.get("review_retry_of") == detail["active_run_id"] and failed_review(raw)
+            retained_recovery = False
+            if recovery_id:
+                from .developer_review_protocol import protocol
+                from .retained_work_recovery import KIND as RETAINED_WORK_KIND
+
+                retained_recovery = (await protocol(session, recovery_id)).KIND == RETAINED_WORK_KIND
             if (
                 not bootstrap_retry
                 and not review_retry
+                and not retained_recovery
                 and (raw.get("status") != {"S": "completed"} or raw.get("terminal_outcome") != {"S": "complete"})
             ):
                 raise CycleBlockedError("previous_worker_not_completed")
@@ -828,7 +851,9 @@ class ReviewCycleServices:
             envelope["source_ref"]["provider_repository_id"] = binding.provider_repository_id
             envelope["intent"]["trigger"] = "engine_review_cycle"
             envelope["correlation"].update(
-                correlation_id=attempt_run_id(node.id, node.attempts), chain_depth=depth, parent_principal=delegation_parent.principal
+                correlation_id=raw["flow_id"]["S"] if retained_recovery else attempt_run_id(node.id, node.attempts),
+                chain_depth=depth,
+                parent_principal=delegation_parent.principal,
             )
             envelope["review_cycle_input"] = {
                 key: detail[key] for key in ("action", "repo", "pr_number", "head_sha", "accepted_scope", "remaining_attempts", "remaining_spend_usd")
@@ -942,6 +967,7 @@ class ReviewCycleServices:
                 operation_key=action.operation_key,
                 completed_execution=raw,
                 developer_recovery_decision_id=recovery_id,
+                recovery_services=self,
             )
             await session.commit()
             return envelope, self.child_grant(parent, run_id, binding.repo), metadata

@@ -139,6 +139,13 @@ async def request_recovery(session, *, org_id, node_id, actor_id, actor_role, re
     from .dispatch_pass import attempt_run_id
     from .review_cycle_dispatch import ReviewCycleServices
 
+    if request.mode == "review_existing_work":
+        from .retained_work_recovery import request_recovery as retained_recovery
+
+        return await retained_recovery(
+            session, org_id=org_id, node_id=node_id, actor_id=actor_id, actor_role=actor_role, request=request, accept=accept, services=services
+        )
+    require(request.source_run_id is None and request.renew_decision_id is None, "retained_review_request_invalid")
     require(request.mode == "review" or request.reviewer_model is None, "reviewer_model_override_unsupported")
     if request.expected_run_id == attempt_run_id(node_id, request.expected_attempt):
         require(request.reviewer_model is None, "reviewer_model_override_unsupported")

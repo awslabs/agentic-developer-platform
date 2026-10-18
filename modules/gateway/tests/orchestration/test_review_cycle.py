@@ -70,6 +70,7 @@ async def cycle(pg_url, store, monkeypatch, request):  # noqa: F811
     delivery = getattr(request, "param", {}).get("delivery", False)
     plan_version = getattr(request, "param", {}).get("plan_version", 1)
     claim_generation = getattr(request, "param", {}).get("claim_generation", 5)
+    node_attempt = getattr(request, "param", {}).get("node_attempt", 1)
     policy = ExecutionPolicy(
         schema_version=2 if delivery else 1,
         user_credentials={
@@ -111,11 +112,11 @@ async def cycle(pg_url, store, monkeypatch, request):  # noqa: F811
             state="running",
             title="Bound story",
             issue_ref="43",
-            attempts=1,
+            attempts=node_attempt,
         )
         db.add_all([approval, node])
         await db.flush()
-        root = attempt_run_id(node.id, 1)
+        root = attempt_run_id(node.id, node_attempt)
         plan = OrchestrationAcceptedPlan(
             org_id=ORG, flow_id=flow.id, version=plan_version, plan_hash="b" * 64, plan_document={"execution_policy": policy.model_dump(mode="json")}
         )
@@ -135,7 +136,7 @@ async def cycle(pg_url, store, monkeypatch, request):  # noqa: F811
             org_id=ORG,
             flow_id=flow.id,
             node_id=node.id,
-            attempt=1,
+            attempt=node_attempt,
             run_id=root,
             provider_repository_id=123,
             provider_pr_node_id="PR_cycle",
@@ -152,7 +153,7 @@ async def cycle(pg_url, store, monkeypatch, request):  # noqa: F811
         )
         db.add_all([plan, claim, binding])
         await db.flush()
-        identity = ExecutionIdentity(ORG, node.id, 1, plan_version, claim.id, claim_generation)
+        identity = ExecutionIdentity(ORG, node.id, node_attempt, plan_version, claim.id, claim_generation)
         created = await create_execution(db, identity=identity, flow_id=flow.id, next_check_at=now)
         if not getattr(request, "param", {}).get("missing_handoff", False):
             await commit_handoff(db, identity=identity, now=now, next_check_at=now)
@@ -172,7 +173,9 @@ async def cycle(pg_url, store, monkeypatch, request):  # noqa: F811
     envelope["source_ref"]["provider_repository_id"] = 123
     envelope["handoff_required"] = True
     writer.provision(
-        PendingPublish(node_id=node.id, org_id=ORG, envelope=envelope, group_id="cycle", deduplication_id=root, genesis=genesis, node_attempt=1)
+        PendingPublish(
+            node_id=node.id, org_id=ORG, envelope=envelope, group_id="cycle", deduplication_id=root, genesis=genesis, node_attempt=node_attempt
+        )
     )
     calls = []
     queue = SimpleNamespace(send_message=lambda **kwargs: calls.append(json.loads(kwargs["MessageBody"])) or {"MessageId": "sent"})

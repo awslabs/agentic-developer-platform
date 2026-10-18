@@ -28,6 +28,13 @@ _DESCRIPTIONS = {
         "The accepted flow spend limit cannot admit another worker.",
         "Review the recorded spend and use the supported policy amendment process if a larger allowance is intended.",
     ),
+    "retained_budget_exhausted": (
+        "budget-admin",
+        "Retained-work review is blocked: the existing chain or flow lacks headroom for the current run cap.",
+        "Review chain and flow spend and outstanding reservations. Obtain financial approval before increasing a limit. "
+        "If an accepted recovery's head or limits changed, a separately audited recovery is required; renewal cannot adopt those changes. "
+        "Retain recorded spend and attempts.",
+    ),
     "concurrency_limit_exceeded": (
         "engine",
         "The accepted flow concurrency limit is occupied.",
