@@ -6,7 +6,7 @@ from pathlib import Path
 
 import boto3
 import pytest
-from tools_interceptor.handler import _encoded, handler
+from tools_interceptor.handler import MAX_AUDIT_UTF8_BYTES, _audit, _encoded, handler
 
 FIXTURES = Path(__file__).parent / "fixtures"
 KEY = b"unit-test-signing-key"
@@ -57,6 +57,45 @@ def signed_event(fixture, *, claims_update=None, body_update=None, tenant="tenan
     envelope = {"claims": claims, "signature": _b64(hmac.digest(KEY, _encoded(claims), "sha256"))}
     request["headers"] = {"x-adp-assertion": _b64(_encoded(envelope)), "x-adp-tenant": tenant}
     return event
+
+
+def test_audit_retains_original_receipt_and_method_as_json(kms, monkeypatch, caplog):
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    handler(signed_event("response.json"), None)
+    records = [json.loads(record.getMessage()) for record in caplog.records]
+    assert records == [{"event": "response_allowed", "receipt_id": "receipt-1", "method": "tools/call"}]
+
+
+@pytest.mark.parametrize("text", ["🧪" * 1000, "\x00\n\\\"" * 1000, "\ud800" * 1000])
+def test_audit_caps_encoded_json_without_splitting_unicode_or_losing_correlation(text, caplog):
+    _audit("response_allowed", receipt_id=text, method=text, reason=text, status=10**5000,
+           error_type=text, body_type=text, streaming=True, body_key_count=9000, response_key_count=4)
+    message = caplog.records[-1].getMessage()
+    assert len(message.encode("utf-8")) <= MAX_AUDIT_UTF8_BYTES
+    document = json.loads(message)
+    assert document["event"] == "response_allowed"
+    assert document["receipt_sha256"] == hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()
+    assert document["truncated"] is True
+    assert document["streaming"] is True
+    assert document["body_key_count"] == 9000
+    assert {"receipt_id", "method", "reason", "error_type", "body_type"} <= document.keys()
+
+
+def test_malformed_response_emits_two_bounded_records_without_dynamic_keys(kms, monkeypatch, caplog):
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    event = signed_event("response.json")
+    private_key = "private-response-key-" + "🧪" * 10000
+    event["mcp"]["gatewayResponse"]["body"] = {private_key: "never-log-this-payload"}
+    event["mcp"]["gatewayResponse"]["statusCode"] = 10**5000
+    result = handler(event, None)
+    assert result["mcp"]["transformedGatewayResponse"]["statusCode"] == 403
+    messages = [record.getMessage() for record in caplog.records]
+    assert len(messages) == 2
+    documents = [json.loads(message) for message in messages]
+    assert [row["event"] for row in documents] == ["refused_response", "denied"]
+    assert documents[0]["body_key_count"] == 1
+    assert all(len(message.encode("utf-8")) <= MAX_AUDIT_UTF8_BYTES for message in messages)
+    assert all("private-response-key" not in message and "never-log-this-payload" not in message for message in messages)
 
 
 @pytest.mark.parametrize("fixture", ["request.json", "response.json"])

@@ -56,15 +56,16 @@ resource "aws_iam_role_policy" "interceptor" {
 }
 
 resource "aws_lambda_function" "interceptor" {
-  count            = var.enable_interceptor ? 1 : 0
-  function_name    = "adp-tools-${var.environment}-interceptor"
-  role             = aws_iam_role.interceptor[0].arn
-  runtime          = "python3.12"
-  handler          = "tools_interceptor.handler.handler"
-  filename         = data.archive_file.interceptor_placeholder[0].output_path
-  source_code_hash = data.archive_file.interceptor_placeholder[0].output_base64sha256
-  publish          = false
-  timeout          = 10
+  count                          = var.enable_interceptor ? 1 : 0
+  function_name                  = "adp-tools-${var.environment}-interceptor"
+  role                           = aws_iam_role.interceptor[0].arn
+  runtime                        = "python3.12"
+  handler                        = "tools_interceptor.handler.handler"
+  filename                       = data.archive_file.interceptor_placeholder[0].output_path
+  source_code_hash               = data.archive_file.interceptor_placeholder[0].output_base64sha256
+  publish                        = false
+  timeout                        = 10
+  reserved_concurrent_executions = var.interceptor_reserved_concurrent_executions
   environment {
     variables = {
       ADP_TOOLS_FACADE_ROLE_ARN   = var.tools_facade_role_arn

@@ -14,6 +14,11 @@ LOGGER = logging.getLogger(__name__)
 # operational trace of the interceptor and never include payloads or assertions.
 LOGGER.setLevel(logging.INFO)
 MAX_ASSERTION_SECONDS = 60
+MAX_AUDIT_UTF8_BYTES = 512
+AUDIT_FIELDS = frozenset({
+    "receipt_id", "method", "reason", "error_type", "status", "streaming",
+    "body_type", "body_key_count", "response_key_count",
+})
 VENDOR_TOOL_SCOPES = {
     "github___get_user": "read:user",
     "jira___get_issue": "read:jira-work",
@@ -24,6 +29,43 @@ VENDOR_TOOL_SCOPES = {
 
 def _encoded(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def _audit(event, **fields):
+    """Emit one bounded JSON message; never log request/response key names.
+
+    A handler path emits at most two messages. The cap covers application
+    message bytes, separately from Lambda's runtime prefix and platform logs.
+    """
+    record = {"event": event}
+    for key, value in fields.items():
+        if key not in AUDIT_FIELDS:
+            continue
+        if type(value) is bool or value is None or type(value) is int and -10**12 <= value <= 10**12:
+            record[key] = value
+        else:
+            text = value if isinstance(value, str) else type(value).__name__
+            raw = text.encode("utf-8", errors="replace")
+            # Preserve a correlatable digest if an unusual receipt needs a cap.
+            if key == "receipt_id" and len(raw) > 128:
+                record["receipt_sha256"] = hashlib.sha256(raw).hexdigest()
+            limit = 128 if key == "receipt_id" else 64
+            record[key] = raw[:limit].decode("utf-8", errors="ignore")
+            if len(raw) > limit:
+                record["truncated"] = True
+    # JSON escaping can expand even a byte-limited string. Shorten values, not
+    # serialized JSON, so Unicode and the audit field names remain valid.
+    encoded = _encoded(record)
+    while len(encoded) > MAX_AUDIT_UTF8_BYTES:
+        candidates = [key for key in AUDIT_FIELDS if isinstance(record.get(key), str) and record[key]]
+        if not candidates:
+            raise ValueError("Audit schema exceeds its byte budget")
+        key = max(candidates, key=lambda name: len(_encoded(record[name])))
+        raw = record[key].encode("utf-8")
+        record[key] = raw[:len(raw) // 2].decode("utf-8", errors="ignore")
+        record["truncated"] = True
+        encoded = _encoded(record)
+    LOGGER.info("%s", encoded.decode("utf-8"))
 
 
 def _decode(value):
@@ -108,7 +150,7 @@ def _check_binding(claims, request, headers):
 def _deny(request, reason):
     body = request.get("body") if isinstance(request, dict) else None
     request_id = body.get("id") if isinstance(body, dict) else None
-    LOGGER.info("Tool interceptor denied: %s", reason)
+    _audit("denied", reason=reason)
     return {"interceptorOutputVersion": "1.0", "mcp": {
         "transformedGatewayResponse": {"statusCode": 403, "body": {
             "jsonrpc": "2.0", "id": request_id,
@@ -149,7 +191,7 @@ def handler(event, context):
                 # envelope (statusCode, headers); every JSON-RPC frame follows in
                 # later invocations, each bound and stamped below. Pass the
                 # envelope through unchanged — there is no payload to inspect.
-                LOGGER.info("Tool interceptor response envelope allowed: receipt=%s method=%s", claims["receipt_id"], claims.get("method"))
+                _audit("response_envelope_allowed", receipt_id=claims["receipt_id"], method=claims.get("method"))
                 transformed = {field: gateway_response[field] for field in ("statusCode", "headers") if field in gateway_response}
                 return {"interceptorOutputVersion": "1.0", "mcp": {"transformedGatewayResponse": transformed}}
             body = gateway_response["body"]
@@ -177,11 +219,6 @@ def handler(event, context):
                     **params.get("_meta", {}), "adp_receipt_id": claims["receipt_id"]
                 }}}
             else:
-                LOGGER.info(
-                    "Tool interceptor response shape unrecognized: status=%s streaming=%s keys=%s",
-                    gateway_response.get("statusCode"), gateway_response.get("isStreamingResponse"),
-                    sorted(body.keys()) if isinstance(body, dict) else type(body).__name__,
-                )
                 raise ValueError("Unrecognized MCP response")
             # The gateway accepts only the documented output fields; echoing the
             # input's own fields (isStreamingResponse, ...) is rejected as an
@@ -190,9 +227,9 @@ def handler(event, context):
             for field in ("statusCode", "headers"):
                 if field in gateway_response:
                     transformed[field] = gateway_response[field]
-            LOGGER.info("Tool interceptor response allowed: receipt=%s method=%s", claims["receipt_id"], claims.get("method"))
+            _audit("response_allowed", receipt_id=claims["receipt_id"], method=claims.get("method"))
             return {"interceptorOutputVersion": "1.0", "mcp": {"transformedGatewayResponse": transformed}}
-        LOGGER.info("Tool interceptor allowed: receipt=%s", claims["receipt_id"])
+        _audit("request_allowed", receipt_id=claims["receipt_id"])
         body = request["body"]
         if body.get("method") == "tools/call" and body["params"]["name"].split("___", 1)[0] in {"websearch", "code-interpreter", "browser", "knowledge"}:
             arguments = body["params"]["arguments"]
@@ -208,11 +245,9 @@ def handler(event, context):
             # Shape only — never the payload: lets an operator see which response
             # contract the gateway used when a refusal is unexpected.
             body = gateway_response.get("body")
-            LOGGER.info(
-                "Tool interceptor refused response phase: %s status=%s streaming=%s response_keys=%s body=%s",
-                type(exc).__name__, gateway_response.get("statusCode"), gateway_response.get("isStreamingResponse"),
-                sorted(gateway_response.keys()), sorted(body.keys()) if isinstance(body, dict) else type(body).__name__,
-            )
+            _audit("refused_response", error_type=type(exc).__name__, status=gateway_response.get("statusCode"),
+                   streaming=gateway_response.get("isStreamingResponse"), response_key_count=len(gateway_response),
+                   body_type=type(body).__name__, body_key_count=len(body) if isinstance(body, dict) else None)
         else:
-            LOGGER.info("Tool interceptor refused request phase: %s", type(exc).__name__)
+            _audit("refused_request", error_type=type(exc).__name__)
         return _deny(request, "untrusted_assertion")
