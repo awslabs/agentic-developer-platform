@@ -613,11 +613,20 @@ async def test_lost_reservation_response_retains_unknown_accounting_not_zero(mod
 
 
 async def test_accounting_gap_survives_reservation_expiry(db_session):
-    from src.budget.enforcement_settings import read_enforcement
+    from sqlalchemy import select
+
+    from src.budget.enforcement_settings import BudgetAccountingGap, read_enforcement
 
     await chat_model_execution.record_chat_accounting_gap(db_session, "chat-uncertain", "global")
     await chat_model_execution.record_chat_accounting_gap(db_session, "chat-uncertain", "global")
-    assert (await read_enforcement(db_session)).accounting_incomplete is True
+    # Recorded once, idempotently, and retained as the audit record of unknown usage.
+    gaps = list(await db_session.scalars(select(BudgetAccountingGap).where(BudgetAccountingGap.request_id == "chat-uncertain")))
+    assert len(gaps) == 1 and gaps[0].scope_key == "global"
+    # A gap with no flow behind it must not fail every other request on the
+    # deployment closed (that outage is why this assertion changed): only a gap
+    # against a specific flow's accumulator marks that flow incomplete.
+    assert (await read_enforcement(db_session)).accounting_incomplete is False
+    assert (await read_enforcement(db_session, org_id="tenant-one", flow_id="flow-one")).accounting_incomplete is False
 
 
 async def test_lease_replacement_racing_handoff_transaction_prevents_spending(model, monkeypatch):
