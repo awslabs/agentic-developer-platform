@@ -238,12 +238,21 @@ async def cognito_config() -> dict:
             detail={"error": "auth_not_configured", "message": "Cognito authentication is not configured"},
         )
 
+    from .native_credential_authority import NativeConfig
+
+    try:
+        NativeConfig.configured()
+        native_approval_enabled = True
+    except HTTPException:
+        native_approval_enabled = False
+
     return {
         "user_pool_id": settings.cognito_user_pool_id,
         "client_id": settings.cognito_client_id,
         "cli_client_id": settings.cognito_cli_client_id,
         "identity_pool_id": "",
         "region": settings.aws_region,
+        "native_credential_approval_enabled": native_approval_enabled,
     }
 
 

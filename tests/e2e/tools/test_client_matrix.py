@@ -118,8 +118,8 @@ def test_native_process_is_a_client_executable_not_the_mcp_shim(monkeypatch, cli
     assert evidence["operation_ref"] == REFERENCE
 
 
-def matrix_fixture():
-    return {"arguments": {"query": "test"}, "setup": [],
+def matrix_fixture(client_name=None):
+    fixture = {"arguments": {"query": "test"}, "setup": [],
             "all_in_quote": {"version": 1, "source_revision": "a" * 40,
                              "effective_at": datetime.now(UTC).isoformat(),
                              "max_model_requests": 1, "max_input_tokens": 10, "max_output_tokens": 10,
@@ -130,6 +130,10 @@ def matrix_fixture():
             "session_ttl_seconds": 30, "max_cost_usd": 1, "unit_cost_usd": 0.5,
             "pricing_source": "protected price sheet", "authority_confirmed": True,
             "expected_provider_calls": 1}
+    if client_name == "cli":
+        fixture["all_in_quote"].update(max_model_requests=0, max_input_tokens=0,
+                                       max_output_tokens=0, input_token_usd="0", output_token_usd="0")
+    return fixture
 
 
 def provider_evidence():
@@ -287,6 +291,59 @@ def test_all_in_quote_reserves_model_provider_and_cleanup_before_dispatch():
     assert quote["reserved_usd"] == Decimal("0.55")
     assert quote["limits"]["max_retries"] == 0
     assert client_matrix.validate_fixture(fixture)["reserved_usd"] == quote["reserved_usd"]
+
+
+def test_stdio_quote_counts_provider_and_overhead_without_model_cost():
+    fixture = matrix_fixture("cli")
+    quote = client_matrix.validate_fixture(fixture, client_name="cli")
+    assert quote["reserved_usd"] == Decimal("0.53")
+    assert quote["limits"]["max_model_requests"] == 0
+    for client in ("claude-code", "codex", None):
+        with pytest.raises(ValueError, match="native model"):
+            client_matrix.validate_fixture(fixture, client_name=client)
+
+
+@pytest.mark.parametrize("field", ("max_model_requests", "max_input_tokens", "max_output_tokens",
+                                  "input_token_usd", "output_token_usd"))
+@pytest.mark.parametrize("value", (1, -1))
+def test_stdio_quote_refuses_model_quantities_and_tariffs(field, value):
+    fixture = matrix_fixture("cli")
+    fixture["all_in_quote"][field] = value
+    with pytest.raises(ValueError):
+        client_matrix.validate_fixture(fixture, client_name="cli")
+
+
+@pytest.mark.parametrize("client", ("cli", "claude-code", "codex"))
+@pytest.mark.parametrize("change", (
+    {"max_request_bytes": 0}, {"max_response_bytes": 0}, {"max_retries": 1},
+    {"effective_at": (datetime.now(UTC) - timedelta(days=2)).isoformat()},
+    {"cleanup_usd": "NaN"}, {"network_storage_usd": "-1"}, {"startup_usd": "21"},
+))
+def test_every_driver_keeps_bounded_provider_and_overhead_quote(client, change):
+    fixture = matrix_fixture(client)
+    fixture["all_in_quote"].update(change)
+    with pytest.raises(ValueError):
+        client_matrix.validate_fixture(fixture, client_name=client)
+
+
+@pytest.mark.parametrize("client", ("cli", "claude-code", "codex"))
+@pytest.mark.parametrize("field,value", (("authority_confirmed", False), ("unit_cost_usd", 0),
+                                        ("expected_provider_calls", 0), ("max_cost_usd", 21)))
+def test_every_driver_keeps_fixture_authority_and_provider_requirements(client, field, value):
+    fixture = {**matrix_fixture(client), field: value}
+    with pytest.raises(ValueError, match="priced, authorized"):
+        client_matrix.validate_fixture(fixture, client_name=client)
+
+
+def test_fixture_cannot_choose_its_driver_mode():
+    fixture = matrix_fixture("cli")
+    fixture["execution_kind"] = "stdio"
+    with pytest.raises(ValueError, match="priced, authorized"):
+        client_matrix.validate_fixture(fixture)
+    with pytest.raises(ValueError, match="unknown installed client"):
+        client_matrix.validate_fixture(matrix_fixture("cli"), client_name="unknown")
+    with pytest.raises(ValueError, match="unknown client execution kind"):
+        reserve_all_in(matrix_fixture(), execution_kind="unknown")
 
 
 @pytest.mark.parametrize("change", (

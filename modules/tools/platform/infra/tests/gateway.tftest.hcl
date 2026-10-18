@@ -90,9 +90,38 @@ run "reject_foreign_gateway_key" {
 run "reject_unprotected_broker_target" {
   command = plan
   variables {
-    credential_target_url = "https://api.example.invalid/dev"
+    credential_target_url     = "https://fixtureapi.execute-api.us-east-1.amazonaws.com/dev"
+    credential_target_api_arn = "arn:aws:execute-api:us-east-1:123456789012:fixtureapi/dev"
   }
   expect_failures = [aws_bedrockagentcore_gateway_target.credentials]
+}
+
+run "reject_broker_stage_drift" {
+  command = plan
+  variables {
+    credential_target_url     = "https://fixtureapi.execute-api.us-east-1.amazonaws.com/other"
+    credential_target_api_arn = "arn:aws:execute-api:us-east-1:123456789012:fixtureapi/dev"
+  }
+  expect_failures = [var.credential_target_url]
+}
+
+run "protected_broker_target" {
+  command = plan
+  variables {
+    interceptor_lambda_arn         = "arn:aws:lambda:us-east-1:123456789012:function:adp-tools-dev-interceptor:live"
+    interceptor_execution_role_arn = "arn:aws:iam::123456789012:role/adp-tools-dev-interceptor"
+    assertion_signing_key_arn      = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000001"
+    credential_target_url          = "https://fixtureapi.execute-api.us-east-1.amazonaws.com/dev"
+    credential_target_api_arn      = "arn:aws:execute-api:us-east-1:123456789012:fixtureapi/dev"
+  }
+  assert {
+    condition = (
+      aws_bedrockagentcore_gateway_target.credentials[0].credential_provider_configuration[0].gateway_iam_role[0].service == "execute-api" &&
+      toset(aws_bedrockagentcore_gateway_target.credentials[0].metadata_configuration[0].allowed_request_headers) == toset(["x-adp-assertion"]) &&
+      strcontains(aws_bedrockagentcore_gateway_target.credentials[0].target_configuration[0].mcp[0].open_api_schema[0].inline_payload[0].payload, var.credential_target_url)
+    )
+    error_message = "Broker target must use the authorized API stage, IAM SigV4 and a forwarded signed assertion."
+  }
 }
 
 run "protected_shared_targets" {

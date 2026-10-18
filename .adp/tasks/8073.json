@@ -1,0 +1,854 @@
+{
+  "version": 2,
+  "issue": 8073,
+  "updated_at": "2026-10-18T15:33:31.096Z",
+  "node_address": "adp-tools-access-repair-8063/epic-8063/knowledge-credentials/broker",
+  "flow_id": "5b378bef-98e2-4130-8ace-30a44612e249",
+  "plan": [
+    {
+      "id": "p1",
+      "title": "Let laptop clients use consented metadata and safe proxy calls without impersonation",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "AC-01-t4",
+        "AC-01-c2",
+        "AC-01-t5"
+      ],
+      "completed": 6,
+      "total": 8
+    },
+    {
+      "id": "p2",
+      "title": "Deliver short-lived role and file credentials privately",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4",
+        "AC-02-t5"
+      ],
+      "completed": 6,
+      "total": 7
+    },
+    {
+      "id": "p3",
+      "title": "Deny impersonation, missing consent and forbidden destinations before delivery",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4",
+        "AC-03-t5"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "p4",
+      "title": "Make protected client verification possible without claiming deployment",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c-wire",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3",
+        "AC-04-t4"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "p5",
+      "title": "Reconcile the merge and verify concrete repairs",
+      "status": "in_progress",
+      "taskIds": [
+        "repair-merge-conflict",
+        "repair-pid-readiness",
+        "repair-installed-mcp-fixtures",
+        "repair-lifecycle-native-config",
+        "repair-interceptor-merge-conflict",
+        "repair-gateway-shard-six",
+        "repair-native-python-runtime"
+      ],
+      "completed": 6,
+      "total": 7
+    },
+    {
+      "id": "p6",
+      "title": "Integrate and independently verify the prepared corrections",
+      "status": "done",
+      "taskIds": [
+        "repair-prepared-composition",
+        "repair-native-upgrade-preservation"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Remove caller-supplied identity from credential tool arguments and bind list/proxy to verified principal",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; unchanged and not reverified by this fixture repair.",
+      "planStep": {
+        "id": "p1",
+        "title": "Let laptop clients use consented metadata and safe proxy calls without impersonation"
+      },
+      "started_at": "2026-10-18T15:33:31.096Z",
+      "finished_at": "2026-10-18T15:33:31.096Z",
+      "run_id": "6f4208ac-cbf9-597e-b72e-24739fdb4c50",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged and not reverified by this fixture repair."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect optional credential target to authenticated list and proxy delivery",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior offline completion retained; live transport remains unverified.",
+      "planStep": {
+        "id": "p1",
+        "title": "Let laptop clients use consented metadata and safe proxy calls without impersonation"
+      },
+      "started_at": "2026-10-18T15:33:31.096Z",
+      "finished_at": "2026-10-18T15:33:31.096Z",
+      "run_id": "6f4208ac-cbf9-597e-b72e-24739fdb4c50",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline completion retained; live transport remains unverified."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run SCN-8073-01 isolated list/proxy fixture checks",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Coordinator-owned broker fixtures and independent provider observer remain outstanding; outside this repair.",
+      "planStep": {
+        "id": "p1",
+        "title": "Let laptop clients use consented metadata and safe proxy calls without impersonation"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Coordinator-owned broker fixtures and independent provider observer remain outstanding; outside this repair."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Assert fixture secrets never enter MCP output or generic evidence",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Coordinator-owned fixtures and independent receipt, log and artifact readback remain outstanding.",
+      "planStep": {
+        "id": "p1",
+        "title": "Let laptop clients use consented metadata and safe proxy calls without impersonation"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Coordinator-owned fixtures and independent receipt, log and artifact readback remain outstanding."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify schema, signed human authority, metadata-only listing and proxy redaction with local synthetic fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained; no new full-criterion verification claimed.",
+      "planStep": {
+        "id": "p1",
+        "title": "Let laptop clients use consented metadata and safe proxy calls without impersonation"
+      },
+      "started_at": "2026-10-18T15:33:31.096Z",
+      "finished_at": "2026-10-18T15:33:31.096Z",
+      "run_id": "6f4208ac-cbf9-597e-b72e-24739fdb4c50",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no new full-criterion verification claimed."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify pinned IAM stage, signed façade call and interceptor forwarding with offline fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completion retained; not rerun during this repair.",
+      "planStep": {
+        "id": "p1",
+        "title": "Let laptop clients use consented metadata and safe proxy calls without impersonation"
+      },
+      "started_at": "2026-10-18T15:33:31.096Z",
+      "finished_at": "2026-10-18T15:33:31.096Z",
+      "run_id": "6f4208ac-cbf9-597e-b72e-24739fdb4c50",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; not rerun during this repair."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Bound credential proxy responses before buffering or decoding",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; unchanged.",
+      "planStep": {
+        "id": "p1",
+        "title": "Let laptop clients use consented metadata and safe proxy calls without impersonation"
+      },
+      "started_at": "2026-10-18T15:33:31.096Z",
+      "finished_at": "2026-10-18T15:33:31.096Z",
+      "run_id": "6f4208ac-cbf9-597e-b72e-24739fdb4c50",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged."
+    },
+    {
+      "id": "AC-01-t5",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify streaming wire and decoded limits, assertion deadline and no retry with offline transport",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Prior completion retained; not rerun.",
+      "planStep": {
+        "id": "p1",
+        "title": "Let laptop clients use consented metadata and safe proxy calls without impersonation"
+      },
+      "started_at": "2026-10-18T15:33:31.096Z",
+      "finished_at": "2026-10-18T15:33:31.096Z",
+      "run_id": "6f4208ac-cbf9-597e-b72e-24739fdb4c50",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; not rerun."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Constrain role sessions and owned file materializations to expiring private delivery",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; production behavior unchanged.",
+      "planStep": {
+        "id": "p2",
+        "title": "Deliver short-lived role and file credentials privately"
+      },
+      "started_at": "2026-10-18T15:33:31.096Z",
+      "finished_at": "2026-10-18T15:33:31.096Z",
+      "run_id": "6f4208ac-cbf9-597e-b72e-24739fdb4c50",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; production behavior unchanged."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Connect role and file operations to the reviewed private recipient path",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; no live delivery performed.",
+      "planStep": {
+        "id": "p2",
+        "title": "Deliver short-lived role and file credentials privately"
+      },
+      "started_at": "2026-10-18T15:33:31.096Z",
+      "finished_at": "2026-10-18T15:33:31.096Z",
+      "run_id": "6f4208ac-cbf9-597e-b72e-24739fdb4c50",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no live delivery performed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run SCN-8073-02 isolated role and file fixture checks",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Coordinator-owned role/file fixtures and independent provider observer remain outstanding.",
+      "planStep": {
+        "id": "p2",
+        "title": "Deliver short-lived role and file credentials privately"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Coordinator-owned role/file fixtures and independent provider observer remain outstanding."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Assert expired material and private results cannot be recovered through receipts",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completion retained; no new full-criterion verification claimed.",
+      "planStep": {
+        "id": "p2",
+        "title": "Deliver short-lived role and file credentials privately"
+      },
+      "started_at": "2026-10-18T15:33:31.096Z",
+      "finished_at": "2026-10-18T15:33:31.096Z",
+      "run_id": "6f4208ac-cbf9-597e-b72e-24739fdb4c50",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no new full-criterion verification claimed."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify generic private-result fences and legacy materialization refusal with synthetic fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained; not rerun.",
+      "planStep": {
+        "id": "p2",
+        "title": "Deliver short-lived role and file credentials privately"
+      },
+      "started_at": "2026-10-18T15:33:31.096Z",
+      "finished_at": "2026-10-18T15:33:31.096Z",
+      "run_id": "6f4208ac-cbf9-597e-b72e-24739fdb4c50",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; not rerun."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify signed private issuer and volatile host with synthetic role/file records",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completion retained, not newly established. Final sealed-recipient checks require distro /usr/bin/python3.12, absent locally; controller CI must execute them.",
+      "planStep": {
+        "id": "p2",
+        "title": "Deliver short-lived role and file credentials privately"
+      },
+      "started_at": "2026-10-18T15:33:31.096Z",
+      "finished_at": "2026-10-18T15:33:31.096Z",
+      "run_id": "6f4208ac-cbf9-597e-b72e-24739fdb4c50",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained, not newly established. Final sealed-recipient checks require distro /usr/bin/python3.12, absent locally; controller CI must execute them."
+    },
+    {
+      "id": "AC-02-t5",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify isolated role/file scenario oracle and missing-fixture behavior with synthetic drivers",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior synthetic completion retained; not protected fixture evidence.",
+      "planStep": {
+        "id": "p2",
+        "title": "Deliver short-lived role and file credentials privately"
+      },
+      "started_at": "2026-10-18T15:33:31.096Z",
+      "finished_at": "2026-10-18T15:33:31.096Z",
+      "run_id": "6f4208ac-cbf9-597e-b72e-24739fdb4c50",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic completion retained; not protected fixture evidence."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reject forged identity and unauthorized credential use before provider calls",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; unchanged.",
+      "planStep": {
+        "id": "p3",
+        "title": "Deny impersonation, missing consent and forbidden destinations before delivery"
+      },
+      "started_at": "2026-10-18T15:33:31.096Z",
+      "finished_at": "2026-10-18T15:33:31.096Z",
+      "run_id": "6f4208ac-cbf9-597e-b72e-24739fdb4c50",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run SCN-8073-03 forged-identity and foreign-credential denial checks",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Coordinator-owned isolated fixtures and independent provider observer remain outstanding.",
+      "planStep": {
+        "id": "p3",
+        "title": "Deny impersonation, missing consent and forbidden destinations before delivery"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Coordinator-owned isolated fixtures and independent provider observer remain outstanding."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Assert absent or revoked consent denies each broker operation",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained; no live revocation exercised.",
+      "planStep": {
+        "id": "p3",
+        "title": "Deny impersonation, missing consent and forbidden destinations before delivery"
+      },
+      "started_at": "2026-10-18T15:33:31.096Z",
+      "finished_at": "2026-10-18T15:33:31.096Z",
+      "run_id": "6f4208ac-cbf9-597e-b72e-24739fdb4c50",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no live revocation exercised."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Assert forbidden proxy destination is rejected without provider action",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained; not rerun.",
+      "planStep": {
+        "id": "p3",
+        "title": "Deny impersonation, missing consent and forbidden destinations before delivery"
+      },
+      "started_at": "2026-10-18T15:33:31.096Z",
+      "finished_at": "2026-10-18T15:33:31.096Z",
+      "run_id": "6f4208ac-cbf9-597e-b72e-24739fdb4c50",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; not rerun."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify signed-selector, foreign-owner and pre-fetch revocation denials with synthetic gateway fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained; not rerun.",
+      "planStep": {
+        "id": "p3",
+        "title": "Deny impersonation, missing consent and forbidden destinations before delivery"
+      },
+      "started_at": "2026-10-18T15:33:31.096Z",
+      "finished_at": "2026-10-18T15:33:31.096Z",
+      "run_id": "6f4208ac-cbf9-597e-b72e-24739fdb4c50",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; not rerun."
+    },
+    {
+      "id": "AC-03-t5",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify denial scenario oracle, provider counters and missing-fixture behavior with synthetic drivers",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior synthetic completion retained; not protected fixture evidence.",
+      "planStep": {
+        "id": "p3",
+        "title": "Deny impersonation, missing consent and forbidden destinations before delivery"
+      },
+      "started_at": "2026-10-18T15:33:31.096Z",
+      "finished_at": "2026-10-18T15:33:31.096Z",
+      "run_id": "6f4208ac-cbf9-597e-b72e-24739fdb4c50",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic completion retained; not protected fixture evidence."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Expose the reviewed credential flow to supported laptop clients",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; production code unchanged.",
+      "planStep": {
+        "id": "p4",
+        "title": "Make protected client verification possible without claiming deployment"
+      },
+      "started_at": "2026-10-18T15:33:31.096Z",
+      "finished_at": "2026-10-18T15:33:31.096Z",
+      "run_id": "6f4208ac-cbf9-597e-b72e-24739fdb4c50",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; production code unchanged."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Wire client approval, revocation and private delivery through the authenticated issuer",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; protected delivery remains unverified.",
+      "planStep": {
+        "id": "p4",
+        "title": "Make protected client verification possible without claiming deployment"
+      },
+      "started_at": "2026-10-18T15:33:31.096Z",
+      "finished_at": "2026-10-18T15:33:31.096Z",
+      "run_id": "6f4208ac-cbf9-597e-b72e-24739fdb4c50",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; protected delivery remains unverified."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run SCN-8073-04 protected client and post-revocation live checks",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Coordinator/developer require protected deployment, private fixtures, consent, write-test channel and independent readback. No live execution performed.",
+      "planStep": {
+        "id": "p4",
+        "title": "Make protected client verification possible without claiming deployment"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Coordinator/developer require protected deployment, private fixtures, consent, write-test channel and independent readback. No live execution performed."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Verify installed native CLI, pinned runtime integrity and private-host behavior with offline fixtures",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained. Final native CLI wrapper passed; full criterion was not reverified, and distro-pinned private-host checks await CI.",
+      "planStep": {
+        "id": "p4",
+        "title": "Make protected client verification possible without claiming deployment"
+      },
+      "started_at": "2026-10-18T15:33:31.096Z",
+      "finished_at": "2026-10-18T15:33:31.096Z",
+      "run_id": "6f4208ac-cbf9-597e-b72e-24739fdb4c50",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Final native CLI wrapper passed; full criterion was not reverified, and distro-pinned private-host checks await CI."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Verify MCP approval and private-delivery coordination with offline process fixtures",
+      "status": "done",
+      "covers": [
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completion retained. The final native handoff wrapper passed its 54 nested cases; no browser or live acceptance claim.",
+      "planStep": {
+        "id": "p4",
+        "title": "Make protected client verification possible without claiming deployment"
+      },
+      "started_at": "2026-10-18T15:33:31.096Z",
+      "finished_at": "2026-10-18T15:33:31.096Z",
+      "run_id": "6f4208ac-cbf9-597e-b72e-24739fdb4c50",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. The final native handoff wrapper passed its 54 nested cases; no browser or live acceptance claim."
+    },
+    {
+      "id": "AC-04-t4",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Implement and exercise the SCN-8073-04 protected-client selector with synthetic drivers",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Prior synthetic completion retained; not live acceptance.",
+      "planStep": {
+        "id": "p4",
+        "title": "Make protected client verification possible without claiming deployment"
+      },
+      "started_at": "2026-10-18T15:33:31.096Z",
+      "finished_at": "2026-10-18T15:33:31.096Z",
+      "run_id": "6f4208ac-cbf9-597e-b72e-24739fdb4c50",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic completion retained; not live acceptance."
+    },
+    {
+      "id": "repair-merge-conflict",
+      "kind": "test",
+      "criterion": "Merge compatibility",
+      "title": "Retain native credential and worker-exit authorization checks in the merged manifest test",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior repair retained. Current prepared merge has no unmerged paths; staged base content remains unchanged.",
+      "planStep": {
+        "id": "p5",
+        "title": "Reconcile the merge and verify concrete repairs"
+      },
+      "started_at": "2026-10-18T15:33:31.096Z",
+      "finished_at": "2026-10-18T15:33:31.096Z",
+      "run_id": "6f4208ac-cbf9-597e-b72e-24739fdb4c50",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained. Current prepared merge has no unmerged paths; staged base content remains unchanged."
+    },
+    {
+      "id": "repair-pid-readiness",
+      "kind": "test",
+      "criterion": "Private-host cleanup",
+      "title": "Wait for PID contents before asserting private-host descendant cleanup",
+      "status": "done",
+      "covers": [
+        "AC-02-t4",
+        "AC-04-t2"
+      ],
+      "files": [],
+      "note": "Prior repair retained; unchanged. No final full private-host-suite pass claimed.",
+      "planStep": {
+        "id": "p5",
+        "title": "Reconcile the merge and verify concrete repairs"
+      },
+      "started_at": "2026-10-18T15:33:31.096Z",
+      "finished_at": "2026-10-18T15:33:31.096Z",
+      "run_id": "6f4208ac-cbf9-597e-b72e-24739fdb4c50",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained; unchanged. No final full private-host-suite pass claimed."
+    },
+    {
+      "id": "repair-installed-mcp-fixtures",
+      "kind": "test",
+      "criterion": "Installed MCP compatibility",
+      "title": "Separate strict tool qualification from installed-MCP metadata recovery",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Prior repair retained; installed MCP handoff and recovery cases passed in the final wrapper run.",
+      "planStep": {
+        "id": "p5",
+        "title": "Reconcile the merge and verify concrete repairs"
+      },
+      "started_at": "2026-10-18T15:33:31.096Z",
+      "finished_at": "2026-10-18T15:33:31.096Z",
+      "run_id": "6f4208ac-cbf9-597e-b72e-24739fdb4c50",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained; installed MCP handoff and recovery cases passed in the final wrapper run."
+    },
+    {
+      "id": "repair-lifecycle-native-config",
+      "kind": "test",
+      "criterion": "Deployment harness compatibility",
+      "title": "Include the real credential configuration reader in the offline deployment harness",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire",
+        "repair-prepared-composition"
+      ],
+      "files": [],
+      "note": "Prior repair retained; lifecycle suite not rerun.",
+      "planStep": {
+        "id": "p5",
+        "title": "Reconcile the merge and verify concrete repairs"
+      },
+      "started_at": "2026-10-18T15:33:31.096Z",
+      "finished_at": "2026-10-18T15:33:31.096Z",
+      "run_id": "6f4208ac-cbf9-597e-b72e-24739fdb4c50",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained; lifecycle suite not rerun."
+    },
+    {
+      "id": "repair-interceptor-merge-conflict",
+      "kind": "test",
+      "criterion": "Merge compatibility",
+      "title": "Retain both broker identity and bounded-audit tests in the merged interceptor contract",
+      "status": "done",
+      "covers": [
+        "AC-01-t4"
+      ],
+      "files": [],
+      "note": "Prior verified resolution retained; no unresolved conflicts in the prepared merge.",
+      "planStep": {
+        "id": "p5",
+        "title": "Reconcile the merge and verify concrete repairs"
+      },
+      "started_at": "2026-10-18T15:33:31.096Z",
+      "finished_at": "2026-10-18T15:33:31.096Z",
+      "run_id": "6f4208ac-cbf9-597e-b72e-24739fdb4c50",
+      "attempt": 1,
+      "checkpoint_note": "Prior verified resolution retained; no unresolved conflicts in the prepared merge."
+    },
+    {
+      "id": "repair-gateway-shard-six",
+      "kind": "test",
+      "criterion": "Required current-head CI",
+      "title": "Diagnose and clear the required gateway shard-six failure",
+      "status": "in_progress",
+      "covers": [
+        "repair-native-python-runtime"
+      ],
+      "files": [],
+      "note": "Assigned runtime defect repaired locally. Required current-head shard and aggregate results remain controller-owned. The final sealed-recipient suite needs distro /usr/bin/python3.12, unavailable in this container.",
+      "planStep": {
+        "id": "p5",
+        "title": "Reconcile the merge and verify concrete repairs"
+      },
+      "started_at": "2026-10-18T15:33:31.096Z",
+      "finished_at": null,
+      "run_id": "6f4208ac-cbf9-597e-b72e-24739fdb4c50",
+      "attempt": 1,
+      "checkpoint_note": "Assigned runtime defect repaired locally. Required current-head shard and aggregate results remain controller-owned. The final sealed-recipient suite needs distro /usr/bin/python3.12, unavailable in this container."
+    },
+    {
+      "id": "repair-native-python-runtime",
+      "kind": "test",
+      "criterion": "F1",
+      "title": "Preserve ordinary Python runtime configuration and pin the sealed-recipient test interpreter",
+      "status": "done",
+      "covers": [
+        "AC-02-t4",
+        "AC-04-t2",
+        "AC-04-t3"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/native_credential_handoff_cases.py",
+        "modules/gateway/tests/cli/native_private_credentials_cases.py"
+      ],
+      "note": "Mechanical fixture repair completed. Both help regressions failed before the environment fix and passed afterward. Final verification: from modules/gateway, python -m pytest tests/cli/test_adp_native_credentials.py tests/cli/test_native_credential_handoff.py -q -n 4 --dist loadfile --timeout=60 passed six outer tests and 98 nested cases. Ruff and diff checks passed. Two selected sealed-recipient t",
+      "planStep": {
+        "id": "p5",
+        "title": "Reconcile the merge and verify concrete repairs"
+      },
+      "started_at": "2026-10-18T15:33:31.096Z",
+      "finished_at": "2026-10-18T15:33:31.096Z",
+      "run_id": "6f4208ac-cbf9-597e-b72e-24739fdb4c50",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical fixture repair completed. Both help regressions failed before the environment fix and passed afterward. Final verification: from modules/gateway, python -m pytest tests/cli/test_adp_native_credentials.py tests/cli/test_native_credential_handoff.py -q -n 4 --dist loadfile --timeout=60 passed six outer tests and 98 nested cases. Ruff and diff checks passed. Two selected sealed-recipient t"
+    },
+    {
+      "id": "repair-prepared-composition",
+      "kind": "code",
+      "criterion": "Prepared integration",
+      "title": "Adopt verified browser, provisioning, pricing and MCP corrections on the original PR",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completion retained; unchanged by this repair.",
+      "planStep": {
+        "id": "p6",
+        "title": "Integrate and independently verify the prepared corrections"
+      },
+      "started_at": "2026-10-18T15:33:31.096Z",
+      "finished_at": "2026-10-18T15:33:31.096Z",
+      "run_id": "6f4208ac-cbf9-597e-b72e-24739fdb4c50",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged by this repair."
+    },
+    {
+      "id": "repair-native-upgrade-preservation",
+      "kind": "infra",
+      "criterion": "Upgrade configuration preservation",
+      "title": "Retain native credential enablement through both upgrade paths and owner workflows",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completion retained; upgrade suites not rerun and no infrastructure applied.",
+      "planStep": {
+        "id": "p6",
+        "title": "Integrate and independently verify the prepared corrections"
+      },
+      "started_at": "2026-10-18T15:33:31.096Z",
+      "finished_at": "2026-10-18T15:33:31.096Z",
+      "run_id": "6f4208ac-cbf9-597e-b72e-24739fdb4c50",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; upgrade suites not rerun and no infrastructure applied."
+    }
+  ]
+}

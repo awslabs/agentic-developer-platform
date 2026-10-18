@@ -52,7 +52,7 @@ TOKEN_FILE="${CONFIG_DIR}/tokens.json"
 CORE_SCRIPT_NAME="bg-cognito-auth.sh"
 PROXY_SCRIPT_NAME="bg-gateway-proxy.py"
 DEPLOYMENTS_SCRIPT_NAME="adp_deployments.py"
-CLI_FILES="adp bg-cognito-auth.sh bg-gateway-proxy.py adp_common.py adp_deployments.py adp-admin.py adp-bedrock.py adp-aws.py adp-github.py adp-github-admin.py adp-superplane.py adp-superplane-onboarding.py adp-models.py adp-flow.py adp-doctor.py command-manifest.json adp-tenant.py adp-vault.py adp-access.py adp-usage.py adp-agent.py adp-task.py adp_task_client.py adp-hierarchy.py adp-budget.py adp-ratelimit.py adp-model-policy.py adp-machine.py adp-knowledge.py adp-gitlab.py adp-superplane-research.py adp-platform.py adp-superplane-lifecycle.py adp-chat.py adp-mcp.py adp-devbox.py"
+CLI_FILES="adp bg-cognito-auth.sh bg-gateway-proxy.py adp_common.py adp_deployments.py adp-admin.py adp-bedrock.py adp-aws.py adp-github.py adp-github-admin.py adp-superplane.py adp-superplane-onboarding.py adp-models.py adp-flow.py adp-doctor.py command-manifest.json adp-tenant.py adp-vault.py adp-access.py adp-usage.py adp-agent.py adp-task.py adp_task_client.py adp-hierarchy.py adp-budget.py adp-ratelimit.py adp-model-policy.py adp-machine.py adp-knowledge.py adp-gitlab.py adp-superplane-research.py adp-platform.py adp-superplane-lifecycle.py adp-chat.py adp-mcp.py adp-devbox.py adp-native-credentials.py adp_private_credentials.py native-host-requirements.txt adp-native-credential-host.py adp_native_credential_handoff.py"
 
 CODEX_CONFIG_FILE="${HOME}/.codex/config.toml"
 CLAUDE_SETTINGS_FILE="${HOME}/.claude/settings.json"
@@ -2128,6 +2128,11 @@ Check what works here, and why something failed:
     logs list             List redacted inference request metadata
     logs show             Lookup --request-id in an explicit window
     logs export           Bounded JSON/NDJSON/CSV with continuation metadata
+    credential host-register Select a fixed command profile for human MCP delivery
+    credential host-serve Run the local private delivery coordinator
+    credential host-setup Install the pinned private credential host runtime
+    credential use        Approve one selected command for private credential delivery
+    credential delivery-status Read original delivery metadata; never recover secrets
     credential list       List visible credential metadata (never secret values)
     credential show       Inspect credential ID and update revision
     credential add        Register using a stable --operation-id and protected secret input
@@ -2357,6 +2362,15 @@ main() {
     # global workspace. Repair/local commands remain usable without a tenant.
     local local_tool_setup=false
     case "${command}:${1:-}" in
+        credential:use|credential:delivery-status|credential:host-setup|credential:host-register|credential:host-serve)
+            # Private delivery authenticates its native session directly. A
+            # generic tenant/proxy namespace cannot replace canonical authority.
+            if [ -n "${requested_tenant}${ADP_TENANT:-}${ADP_TENANT_ID:-}" ]; then
+                print_error "Native credential delivery uses the signed login's current tenant; tenant selectors are unsupported."
+                return 1
+            fi
+            local_tool_setup=true
+            ;;
         codex:setup|claude:setup|claude-desktop:setup|hermes:setup|tools:logout|tools:status|mcp:configure|mcp:operations)
             # Offline configuration needs no membership lookup. An explicit
             # selector still requests the selected tenant's proxy namespace.
@@ -2464,7 +2478,14 @@ main() {
         access) exec_python_helper "adp-access.py" access "$@" ;;
         ratelimit) exec_python_helper "adp-ratelimit.py" ratelimit "$@" ;;
         budget)  exec_python_helper "adp-budget.py" budget "$@" ;;
-        credential) exec_python_helper "adp-vault.py" credential "$@" ;;
+        credential)
+            case "${1:-}" in
+                host-register|host-serve)
+                    exec python3 -I "$(adp_dir)/adp-native-credential-host.py" "$@" ;;
+                use|delivery-status|host-setup)
+                    exec python3 -I "$(adp_dir)/adp-native-credentials.py" "$@" ;;
+                *) exec_python_helper "adp-vault.py" credential "$@" ;;
+            esac ;;
         identity) exec_python_helper "adp-vault.py" identity "$@" ;;
         usage)   exec_python_helper "adp-usage.py" usage "$@" ;;
         logs)    exec_python_helper "adp-usage.py" logs "$@" ;;

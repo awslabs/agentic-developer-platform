@@ -592,7 +592,9 @@ config_file, aws_role) with one owner scope (user/team/org/domain_app), secret v
 resolution user→team→org, audit on every access. Legacy credential values remain in Secrets Manager;
 Identity-managed OAuth rows are pointers, as described in §8. Broker routes for runs: `proxy-request` (gateway injects the
 secret and performs the call — the agent never sees it), `credential-assume-role` (STS, ExternalId, session tags),
-`credential-materialize` (300 s URL), gated `raw-read`.
+and gated `raw-read`. Legacy `credential-materialize` now refuses after authorization and file-type checks:
+a 300-second presigned URL never deleted the underlying secret object. A private recipient and durable
+cleanup are required before file materialization can resume.
 
 **Implemented target (not deployed/verified here) [TLS-S07].** The optional OpenAPI schema
 `modules/tools/platform/schemas/credentials.yaml` advertises exactly `credentials___list`,
@@ -607,17 +609,26 @@ write audit rows. The existing engine-worker run binding stays separate. A signe
 gateway-role request for `credential-raw-read` returns 404; raw-read is neither a target operation
 nor in the target's IAM permissions.
 
-Gateway `assume_role` returns temporary STS credentials with a maximum 900-second duration,
+Gateway `assume_role` issues temporary STS credentials with a maximum 900-second duration,
 tagged with the verified user and agent. Workspace and task STS issuance are also capped at 900 seconds,
 including when a stored role asks for longer. This limits newly issued sessions, not sessions already issued.
-`proxy_request` injects the stored key only server-side and returns the upstream response. `materialize` returns
-a short-lived URL for an approved file credential, not the stored value inline. A positive live
+Generic façade calls to `assume_role` and `materialize` are refused pending private recipient delivery;
+existing generic receipts and result downloads also fence these results. Legacy `materialize` refuses
+before fetching or uploading secrets because a short-lived URL cannot clean up its S3 object.
+A separate native-human issuer is mounted but default-off: when configured, it checks current human
+membership, explicit credential consent and policy, signs an encrypted one-shot role or file delivery
+for a proved ephemeral recipient, and records metadata without credential bytes. The reviewed native
+host consumes into a bounded private child process and cleans its own volatile file sink. The flat CLI
+and MCP command do not yet install or invoke that host; local synthetic issuer/host checks do not imply
+client availability or a protected deployment.
+`proxy_request` injects the stored key only server-side and returns a bounded upstream response: at most
+1 MiB of wire and decoded text, within 30 seconds and the signed assertion lifetime. Encoded responses
+are refused before reading; neither overflow nor timeout retries a paid provider call. A positive live
 consent decision awaits the persisted per-credential consent model and UI [TLS-S08], private
 deployment configuration, and L2 evaluation; tests use synthetic consent rows, not live AWS evidence.
 
 ```
-agent ─► credentials___assume_role(service, label?) ─► broker: signed principal? current consent?
-      ◄─ STS creds ≤ 900 s, tagged adp:user_id and adp:agent_id (stored role configuration stays in vault)
+agent ─► credentials___assume_role(service, label?) ─► generic façade refuses pending private recipient delivery
 agent ─► credentials___proxy_request(service, label?, request) ─► broker performs the HTTP call with the stored key
       ◄─ upstream response, not the stored key
 ```

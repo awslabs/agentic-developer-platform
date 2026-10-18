@@ -34,6 +34,7 @@ UNIT_MODULES = [
     "src.auth.session_admin",
     "src.auth.cli_login",  # Web CLI login: device-authorization flow (no copy-paste)
     "src.auth.cli_native_login",  # Native Cognito bootstrap and MFA for CLI administrators
+    "src.auth.native_credentials",  # Private native recipient delivery; default-off until configured.
     "src.auth.vault_routes",  # Issue #135: vault credential + identity CRUD
     "src.auth.connections_routes",  # OAuth consent and Identity-owned vault pointers
     "src.auth.vault_authority_routes",  # Workspace delegation and independent validation

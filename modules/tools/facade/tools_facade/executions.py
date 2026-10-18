@@ -11,6 +11,7 @@ import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import HTTPException
 
+from tools_facade.credential_results import PRIVATE_DELIVERY_REQUIRED, private_result, require_generic_tool
 from tools_facade.encoding import canonical
 
 ADMISSION_KEY = "CONTROL#admission-off"
@@ -54,6 +55,7 @@ class ExecutionStore:
             return False
 
     def admit(self, execution_id: UUID | None, tool: str, decision) -> str:
+        require_generic_tool(tool)
         now = int(self.clock())
         owner = decision.principal
         binding = (f"run:{decision.run_id}:{decision.workload_id}" if decision.run_id else "human")
@@ -116,6 +118,7 @@ class ExecutionStore:
 
     def claim(self, execution_id: UUID | None, request_id: UUID, tool: str, arguments: dict, decision,
               frozen_grants=None, ttl_seconds=None):
+        require_generic_tool(tool)
         now = int(self.clock())
         owner = decision.principal
         operation_key = f"OP#{owner.tenant_id}#{owner.user_id}#{tool}#{request_id}"
@@ -216,6 +219,7 @@ class ExecutionStore:
             client = self._client()
             operation = client.get_item(TableName=self._table(), Key={"execution_id": {"S": operation_key}},
                                         ConsistentRead=True).get("Item", {})
+            require_generic_tool(operation.get("tool", {}).get("S"))
             identifier = operation["operation_execution_id"]["S"]
             client.transact_write_items(TransactItems=[
                 self._admission_guard(),
@@ -674,13 +678,14 @@ class ExecutionStore:
                 item.get("unresolved_operations", {}).get("N") == "0")
 
     def confirmed(self, operation_key: str, result):
-        tool_result = result.get("result")
-        failed = "error" in result or (isinstance(tool_result, dict) and tool_result.get("isError") is True)
-        outcome = "error" if failed else "success"
         try:
             client = self._client()
             operation = client.get_item(TableName=self._table(),
                 Key={"execution_id": {"S": operation_key}}, ConsistentRead=True).get("Item", {})
+            require_generic_tool(operation.get("tool", {}).get("S"))
+            tool_result = result.get("result")
+            failed = "error" in result or (isinstance(tool_result, dict) and tool_result.get("isError") is True)
+            outcome = "error" if failed else "success"
             identifier = operation["operation_execution_id"]["S"]
             execution = client.get_item(TableName=self._table(),
                 Key={"execution_id": {"S": identifier}}, ConsistentRead=True).get("Item", {})
@@ -760,6 +765,8 @@ class ExecutionStore:
 
     @staticmethod
     def result_chunk(operation, offset: int, length: int):
+        if private_result(operation):
+            raise HTTPException(409, PRIVATE_DELIVERY_REQUIRED)
         if operation.get("status", {}).get("S") != "confirmed" or "result_json" not in operation:
             raise HTTPException(404, "not found")
         data = operation["result_json"]["S"].encode("utf-8")
@@ -794,6 +801,8 @@ class ExecutionStore:
             "status": operation["status"]["S"],
         }
         if response["status"] == "confirmed":
+            if private_result(operation):
+                return {**response, "result_status": "restricted", "result_unavailable": PRIVATE_DELIVERY_REQUIRED}
             response["result_status"] = operation["result_status"]["S"]
             response["result"] = json.loads(operation["result_json"]["S"])
         return response

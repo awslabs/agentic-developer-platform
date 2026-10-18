@@ -162,6 +162,7 @@ def test_python_manifest_is_one_row_per_real_parser_leaf(shipped) -> None:
         ("adp-tenant.py", ["adp", "tenant"]),
         ("adp-hierarchy.py", ["adp", "admin"]),
         ("adp-vault.py", ["adp"]),
+        ("adp-native-credentials.py", ["adp", "credential"]),
         ("adp-machine.py", ["adp", "admin"]),
         ("adp-gitlab.py", ["adp"]),
         ("adp-usage.py", ["adp"]),
@@ -245,7 +246,7 @@ def test_every_entry_declares_request_and_output_contract(commands) -> None:
             assert all(path.startswith("/") for path in row["request"]["paths"])
         if row["command"] == "adp mcp":
             assert row["response"]["stream"] == "json-rpc-stdio"
-        elif row["command"] in {"adp tools status", "adp tools logout", "adp devbox ssh", "adp devbox ssh-config"}:
+        elif row["command"] in {"adp tools status", "adp tools logout", "adp devbox ssh", "adp devbox ssh-config", "adp credential host-serve"}:
             assert row["response"]["stream"] == "human-text"
         else:
             assert row["response"]["stream"] in {"single-json", "ndjson"}
@@ -463,6 +464,10 @@ def test_http_mutations_have_capabilities_and_setup_declares_provider_variants(c
                 assert row["command"] in {"adp agent " + action for action in ("pause", "resume", "steer", "abort")}
                 assert row["helper"] == "adp-agent.py"
                 assert not row["required_capabilities"]  # actual runtime capability, not invented global IDs
+            elif row.get("authentication") == "native-cli-human-with-separate-browser-selection":
+                assert row["command"] in {"adp credential use", "adp credential host-register", "adp credential host-serve"}
+                assert row["capability_source"] == "/auth/native-credentials/config"
+                assert not row["required_capabilities"]  # exact native human/recipient authority, no generic worker grant
             elif row.get("capability_source") == "/activity/invocations/{invocation_id}/reconcile-exit/preview":
                 assert row["command"] == "adp agent recover-exit"
                 assert row["helper"] == "adp-agent.py"

@@ -478,7 +478,7 @@ class TestAssumeRoleHappyPath:
 
 class TestGatewayPrincipalBinding:
     @pytest.mark.asyncio
-    async def test_gateway_principal_allows_only_its_own_credential(self, db):
+    async def test_gateway_principal_cannot_deliver_own_role_to_generic_result(self, db):
         from src.internal.auth_deps import verify_internal_or_irsa
         from src.internal.credential_binding import GatewayCredentialAuthority
 
@@ -509,14 +509,8 @@ class TestGatewayPrincipalBinding:
         ):
             mock_boto3.client.return_value.assume_role.return_value = _mock_sts_response()
             response = client.post("/internal/v1/credential-assume-role", json=payload)
-            call = mock_boto3.client.return_value.assume_role.call_args.kwargs
-            assert call["DurationSeconds"] == 900
-            tags = {tag["Key"]: tag["Value"] for tag in call["Tags"]}
-            assert tags["adp:user_id"] == "user-alice"
-            assert tags["adp:agent_id"] == "tools-facade"
-
-            assert response.status_code == 200, response.text
-            assert mock_boto3.client.return_value.assume_role.call_count == 1
+            assert response.status_code == 403, response.text
+            assert response.json()["detail"]["error"] == "credential_binding_failed"
 
             for changed in (
                 {"user_id": "other-user"},
@@ -526,25 +520,19 @@ class TestGatewayPrincipalBinding:
                 denied = client.post("/internal/v1/credential-assume-role", json={**payload, **changed})
                 assert denied.status_code == 403, denied.text
                 assert denied.json()["detail"]["error"] == "credential_binding_failed"
-            assert mock_boto3.client.return_value.assume_role.call_count == 1
+            assert mock_boto3.client.return_value.assume_role.call_count == 0
 
             consented = frozenset()
             denied = client.post("/internal/v1/credential-assume-role", json=payload)
             assert denied.status_code == 403, denied.text
-            assert denied.json()["detail"]["error"] == "not_consented"
-            assert mock_boto3.client.return_value.assume_role.call_count == 1
+            assert denied.json()["detail"]["error"] == "credential_binding_failed"
+            assert mock_boto3.client.return_value.assume_role.call_count == 0
             audits = (await db.execute(select(AuditLog).where(AuditLog.event_type == "vault_aws_role_assumed"))).scalars().all()
-            assert len(audits) == 2
-            denial = next(audit for audit in audits if audit.details["success"] is False)
-            assert denial.org_id == "org-test"
-            assert denial.actor_id == "tools-facade"
-            assert denial.details["credential_id"] == credential.id
-            assert denial.details["authorized_user_id"] == "user-alice"
-            assert denial.details["error_code"] == "not_consented"
-            assert "secret_access_key" not in json.dumps(denial.details)
+            assert audits == []
+            mock_sm.get_secret_at_version.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_gateway_workspace_role_uses_same_cap_and_verified_tags(self, db):
+    async def test_gateway_workspace_role_cannot_bypass_private_delivery(self, db):
         from src.auth.aws_connection_authority import connection_binding
         from src.internal.auth_deps import verify_internal_or_irsa
         from src.internal.credential_binding import GatewayCredentialAuthority
@@ -589,16 +577,15 @@ class TestGatewayPrincipalBinding:
                     "label": "prod",
                 },
             )
-            assert response.status_code == 200, response.text
-            call = client_factory.return_value.assume_role.call_args.kwargs
-            assert call["DurationSeconds"] == 900
-            tags = {tag["Key"]: tag["Value"] for tag in call["Tags"]}
-            assert tags["adp:user_id"] == "user-alice"
-            assert tags["adp:agent_id"] == "tools-facade"
+            assert response.status_code == 403, response.text
+            assert response.json()["detail"]["error"] == "credential_binding_failed"
+            client_factory.return_value.assume_role.assert_not_called()
+            mock_sm.get_secret_at_version.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_signed_gateway_call_reaches_real_broker_and_revocation_denies(self, db, monkeypatch):
         from src.internal.auth_deps import verify_internal_or_irsa
+        from src.internal.credential_routes import router as credential_router
         from tests.internal.test_tools_credential_auth import FACADE, ROLE, Session, assertion
 
         credential = await _seed_aws_role_credential(db)
@@ -606,6 +593,7 @@ class TestGatewayPrincipalBinding:
         mock_sm.get_secret_at_version.return_value = (_ROLE_SECRET_JSON, "version-1")
         mock_sm.current_version_id.return_value = "version-1"
         client = _make_app(db, mock_sm)
+        client.app.include_router(credential_router)
         del client.app.dependency_overrides[verify_internal_or_irsa]
         monkeypatch.setenv("ADP_TOOLS_GATEWAY_ROLE_ARN", ROLE)
         monkeypatch.setenv("ADP_TOOLS_FACADE_ROLE_ARN", FACADE)
@@ -614,11 +602,11 @@ class TestGatewayPrincipalBinding:
         rows = [SimpleNamespace(id=credential.id, agent_consent=True)]
         policy = {
             "status": "active",
-            "allowed_tools": ["credentials.assume_role"],
-            "consented_tools": ["credentials.assume_role"],
+            "allowed_tools": ["credentials.list"],
+            "consented_tools": ["credentials.list"],
         }
-        body = {"user_id": "user-alice", "agent_id": "tools-facade", "task_id": "tool-call", "label": "prod"}
-        headers = {"X-Caller-Identity": verified_arn, "x-adp-assertion": assertion(body=body)}
+        arguments = {"service": "aws"}
+        headers = {"X-Caller-Identity": verified_arn, "x-adp-assertion": assertion(body=arguments, tool="credentials___list")}
         with (
             patch("src.internal.auth_deps.has_caller_identity_assertion", return_value=True),
             patch("src.internal.auth_deps.verified_caller_identity", return_value=verified_arn),
@@ -628,30 +616,24 @@ class TestGatewayPrincipalBinding:
             patch("src.internal.tools_credential_auth.ToolsPolicyStore.get", return_value=policy),
             patch("src.internal.tools_credential_auth.get_session_factory", return_value=lambda: Session(rows)),
             patch("src.internal.tools_credential_auth.effective_entitlement", new_callable=AsyncMock, return_value=(True, None)),
-            patch("src.internal.assume_role_routes.get_settings", return_value=_settings_mock()),
             patch("src.internal.sts_assume_service.boto3") as sts,
         ):
             kms.return_value.verify.return_value = {"SignatureValid": True}
-            sts.client.return_value.assume_role.return_value = _mock_sts_response()
-            response = client.post("/internal/v1/credential-assume-role", json=body, headers=headers)
+            response = client.get("/internal/v1/user-credentials", params=arguments, headers=headers)
             assert response.status_code == 200, response.text
-            call = sts.client.return_value.assume_role.call_args.kwargs
-            assert call["DurationSeconds"] == 900
-            tags = {tag["Key"]: tag["Value"] for tag in call["Tags"]}
-            assert tags["adp:user_id"] == "user-alice"
-            assert tags["adp:agent_id"] == "tools-facade"
+            assert [item["id"] for item in response.json()] == [credential.id]
+            assert "secret_arn" not in response.text
 
             rows[0].agent_consent = False
-            denied = client.post("/internal/v1/credential-assume-role", json=body, headers=headers)
-            assert denied.status_code == 403, denied.text
-            assert denied.json()["detail"]["error"] == "not_consented"
-            assert sts.client.return_value.assume_role.call_count == 1
+            revoked_credential = client.get("/internal/v1/user-credentials", params=arguments, headers=headers)
+            assert revoked_credential.status_code == 200 and revoked_credential.json() == []
+            policy["consented_tools"].clear()
+            denied = client.get("/internal/v1/user-credentials", params=arguments, headers=headers)
+            assert denied.status_code == 403 and denied.json()["detail"]["error"] == "not_consented"
+            sts.client.return_value.assume_role.assert_not_called()
+            mock_sm.get_secret_at_version.assert_not_called()
             audits = (await db.execute(select(AuditLog).where(AuditLog.event_type == "vault_aws_role_assumed"))).scalars().all()
-            assert len(audits) == 2
-            denial = next(audit for audit in audits if audit.details["success"] is False)
-            assert denial.details["credential_id"] == credential.id
-            assert denial.details["authorized_user_id"] == "user-alice"
-            assert denial.details["error_code"] == "not_consented"
+            assert audits == []
 
 
 class TestAssumeRoleErrors:

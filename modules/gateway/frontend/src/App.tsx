@@ -33,6 +33,7 @@ const DepartmentDashboard = lazy(() => import('./pages/DepartmentDashboard'));
 const LogViewer = lazy(() => import('./pages/LogViewer'));
 const ClaudeSetup = lazy(() => import('./pages/ClaudeSetup'));
 const CliAuth = lazy(() => import('./pages/CliAuth')); // Web CLI login approval (login --web)
+const NativeCredentialApproval = lazy(() => import('./pages/NativeCredentialApproval'));
 const AgentManagement = lazy(() => import('./pages/AgentManagement')); // Issue #119
 const ModelAccess = lazy(() => import('./pages/ModelAccess'));
 const RateLimitManagement = lazy(() => import('./pages/RateLimitManagement')); // Issue #185
@@ -119,6 +120,7 @@ function App() {
               <Route path="/logs" element={<FeatureGate feature="logs"><LogViewer /></FeatureGate>} /> {/* Issue #3747 */}
               <Route path="/setup" element={<ClaudeSetup />} />
               <Route path="/cli-auth" element={<CliAuth />} /> {/* Web CLI login approval */}
+              <Route path="/credentials/native/:receiptId" element={<NativeCredentialApproval />} />
               <Route path="/agents" element={<AgentManagement />} /> {/* Issue #119 */}
               <Route path="/budgets" element={<Navigate to="/budget?view=manage" replace />} />
               <Route path="/model-access" element={<ModelAccess />} /> {/* Issue #185 */}

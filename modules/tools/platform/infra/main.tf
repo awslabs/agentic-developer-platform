@@ -49,8 +49,8 @@ resource "aws_bedrockagentcore_gateway_target" "credentials" {
   }
   lifecycle {
     precondition {
-      condition     = var.interceptor_lambda_arn != ""
-      error_message = "A verified tools interceptor must be enabled before exposing broker tools."
+      condition     = var.interceptor_lambda_arn != "" && var.assertion_signing_key_arn != "" && var.tools_facade_role_arn != ""
+      error_message = "Credential tools require the verified assertion interceptor, signer, and façade role."
     }
   }
   depends_on = [aws_bedrockagentcore_resource_policy.gateway]

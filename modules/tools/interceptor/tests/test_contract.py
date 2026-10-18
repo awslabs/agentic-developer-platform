@@ -59,6 +59,27 @@ def signed_event(fixture, *, claims_update=None, body_update=None, tenant="tenan
     return event
 
 
+@pytest.mark.parametrize("operation,arguments", [
+    ("list", {"service": "fixture"}),
+    ("proxy_request", {"service": "fixture", "method": "GET", "url": "https://fixture.example.invalid/status"}),
+])
+def test_broker_openapi_request_preserves_signed_header_without_identity_selectors(kms, monkeypatch, operation, arguments):
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    event = signed_event("request.json", claims_update={"root_human_id": "user-1"})
+    request = event["mcp"]["gatewayRequest"]
+    request["body"]["method"] = "tools/call"
+    request["body"]["params"] = {"name": f"credentials___{operation}", "arguments": arguments}
+    claims = json.loads(base64.urlsafe_b64decode(request["headers"]["x-adp-assertion"] + "=="))["claims"]
+    claims["tool"] = f"credentials___{operation}"
+    claims["method"] = "tools/call"
+    claims["arguments_sha256"] = hashlib.sha256(_encoded(arguments)).hexdigest()
+    request["headers"]["x-adp-assertion"] = _b64(_encoded({"claims": claims, "signature": _b64(hmac.digest(KEY, _encoded(claims), "sha256"))}))
+    result = handler(event, None)
+    assert result["mcp"]["transformedGatewayRequest"]["body"]["params"]["arguments"] == arguments
+    assert request["headers"]["x-adp-assertion"]
+    assert not {"user_id", "agent_id", "task_id"} & set(arguments)
+
+
 def test_audit_retains_original_receipt_and_method_as_json(kms, monkeypatch, caplog):
     monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
     handler(signed_event("response.json"), None)

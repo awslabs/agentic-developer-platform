@@ -22,7 +22,10 @@ def amount(value):
     return result
 
 
-def reserve_all_in(fixture, *, now=None):
+def reserve_all_in(fixture, *, execution_kind="model", now=None):
+    # The selected driver owns this mode; fixture contents cannot select it.
+    if execution_kind not in {"model", "stdio"}:
+        raise ValueError("unknown client execution kind")
     quote = fixture.get("all_in_quote") if isinstance(fixture, dict) else None
     if (not isinstance(quote, dict) or set(quote) != {"version", "source_revision", "effective_at",
                                                      *COSTS, *LIMITS} or quote["version"] != 1 or
@@ -39,13 +42,18 @@ def reserve_all_in(fixture, *, now=None):
         raise ValueError("pricing provenance is stale or future dated")
     if any(type(quote[key]) is not int or not 0 <= quote[key] <= 1000000 for key in LIMITS):
         raise ValueError("model request, token, byte and retry bounds required")
-    if (quote["max_model_requests"] < 1 or quote["max_input_tokens"] < 1 or
-            quote["max_output_tokens"] < 1 or quote["max_request_bytes"] < 1 or
+    if (quote["max_request_bytes"] < 1 or
             quote["max_response_bytes"] < 1 or quote["max_retries"] != 0):
-        raise ValueError("unbounded or replaying native model work is not admitted")
+        raise ValueError("unbounded or replaying client work is not admitted")
     costs = {key: amount(quote[key]) for key in COSTS}
-    if costs["input_token_usd"] == 0 or costs["output_token_usd"] == 0:
-        raise ValueError("unpriced native model work is not admitted")
+    model_limits = ("max_model_requests", "max_input_tokens", "max_output_tokens")
+    if execution_kind == "stdio":
+        if (any(quote[key] != 0 for key in model_limits) or
+                costs["input_token_usd"] != 0 or costs["output_token_usd"] != 0):
+            raise ValueError("stdio driver requires zero model quantities and tariffs")
+    elif (any(quote[key] < 1 for key in model_limits) or
+          costs["input_token_usd"] == 0 or costs["output_token_usd"] == 0):
+        raise ValueError("bounded and priced native model work is required")
     provider = amount(fixture["unit_cost_usd"]) * fixture["expected_provider_calls"]
     model = quote["max_model_requests"] * (
         quote["max_input_tokens"] * costs["input_token_usd"] +

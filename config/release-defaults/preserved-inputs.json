@@ -39,6 +39,7 @@
     "model_probe_max_budget_usd_per_attempt",
     "model_probe_max_slots_per_cycle",
     "model_probe_model_allowlist",
+    "native_credentials_enabled",
     "orchestration_agent_authority_enabled",
     "orchestration_dispatch_repo",
     "orchestration_engine_enabled",

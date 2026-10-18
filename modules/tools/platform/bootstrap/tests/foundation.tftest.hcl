@@ -31,6 +31,34 @@ run "reject_wrong_gateway_reference" {
   variables { gateway_arn = "arn:aws:bedrock-agentcore:us-east-1:999999999999:gateway/adp-tools-example" }
   expect_failures = [var.gateway_arn]
 }
+
+run "reject_mismatched_broker_stage" {
+  command = plan
+  variables {
+    credential_target_url      = "https://fixtureapi.execute-api.us-east-1.amazonaws.com/other"
+    credential_target_api_arn  = "arn:aws:execute-api:us-east-1:123456789012:fixtureapi/dev"
+    credential_broker_role_arn = "arn:aws:iam::123456789012:role/fixture-gateway-service"
+  }
+  expect_failures = [var.credential_target_url]
+}
+
+run "broker_invocation_is_scoped_to_four_routes" {
+  command = plan
+  variables {
+    credential_target_url      = "https://fixtureapi.execute-api.us-east-1.amazonaws.com/dev"
+    credential_target_api_arn  = "arn:aws:execute-api:us-east-1:123456789012:fixtureapi/dev"
+    credential_broker_role_arn = "arn:aws:iam::123456789012:role/fixture-gateway-service"
+  }
+  assert {
+    condition = toset(jsondecode(aws_iam_role_policy.credential_target[0].policy).Statement[0].Resource) == toset([
+      "${var.credential_target_api_arn}/GET/internal/v1/user-credentials",
+      "${var.credential_target_api_arn}/POST/internal/v1/proxy-request",
+      "${var.credential_target_api_arn}/POST/internal/v1/credential-assume-role",
+      "${var.credential_target_api_arn}/POST/internal/v1/credential-materialize",
+    ])
+    error_message = "Gateway IAM role must invoke only the four broker routes at the selected stage."
+  }
+}
 run "facade_build_has_exact_repository" {
   command = apply
   variables {

@@ -1000,3 +1000,52 @@ def test_removed_knowledge_target_revokes_stale_discovery_and_call_without_engin
     assert engine.status_code == 200
     budget.assert_awaited_once()
     assert policy["allowed_tools"] == policy["consented_tools"] == ["websearch.search", "knowledge.search"]
+
+
+def test_credential_schema_replaces_stale_catalogue_only_when_granted_and_consented(decision_api, monkeypatch):
+    client, _, _, policy, _, _ = decision_api
+    bearer_identity(monkeypatch)
+    name = "credentials.list"
+    stale = {
+        "name": "credentials___list",
+        "description": "Old selector",
+        "inputSchema": {"type": "object", "properties": {"user_id": {"type": "string"}}},
+    }
+    fresh = {
+        "name": name,
+        "connector": "credentials",
+        "description": "List metadata",
+        "inputSchema": {"type": "object", "properties": {"service": {"type": "string"}}},
+    }
+    policy["catalog"] = [stale]
+    policy["allowed_tools"].append(name)
+    policy["consented_tools"].append(name)
+    policy["tool_max_cost_usd"][name] = "0.01"
+    present = [True]
+    monkeypatch.setattr(routes, "gateway_catalogue", lambda: {"tools": [fresh] if present[0] else [], "connectors": []})
+    headers = {"x-adp-user-authorization": "Bearer signed-login"}
+    listed = client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "action": "list"}, headers=headers)
+    assert listed.status_code == 200
+    assert listed.json()["tools"] == [{"name": "credentials___list", "description": "List metadata", "inputSchema": fresh["inputSchema"]}]
+    present[0] = False
+    removed = client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "action": "list"}, headers=headers)
+    assert removed.status_code == 200 and removed.json()["tools"] == []
+
+
+@pytest.mark.parametrize("operation", ["assume_role", "materialize"])
+def test_credential_private_operations_not_discovered_until_private_channel_exists(decision_api, monkeypatch, operation):
+    client, _, _, policy, budget, _ = decision_api
+    bearer_identity(monkeypatch)
+    permission = f"credentials.{operation}"
+    policy["allowed_tools"].append(permission)
+    policy["consented_tools"].append(permission)
+    policy["tool_max_cost_usd"][permission] = "0.01"
+    fresh = {"name": permission, "connector": "credentials", "description": "Private delivery", "inputSchema": {"type": "object"}}
+    monkeypatch.setattr(routes, "gateway_catalogue", lambda: {"tools": [fresh], "connectors": []})
+    headers = {"x-adp-user-authorization": "Bearer signed-login"}
+    listed = client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "action": "list"}, headers=headers)
+    assert listed.status_code == 200 and listed.json()["tools"] == []
+    budget.reset_mock()
+    denied = client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "tool": f"credentials___{operation}"}, headers=headers)
+    assert denied.status_code == 403 and denied.json()["detail"] == "private_delivery_unavailable"
+    budget.assert_not_awaited()

@@ -18,7 +18,7 @@ from src.shared.database import get_db
 
 ROLE = "arn:aws:iam::123456789012:role/adp-tools-dev-gateway"
 FACADE = "arn:aws:iam::123456789012:role/adp-dev-role-tools-facade"
-BODY = {"user_id": "user-alice", "agent_id": "tools-facade", "task_id": "task-1"}
+BODY = {"service": "aws", "method": "GET", "url": "https://fixture.example.invalid/status"}
 
 
 def encoded(value):
@@ -31,7 +31,7 @@ def assertion(body=BODY, **changes):
         "caller_role_arn": FACADE,
         "principal": {"user_id": "user-alice", "tenant_id": "org-test", "team_id": "team-eng"},
         "root_human_id": "user-alice",
-        "tool": "credentials___assume_role",
+        "tool": "credentials___proxy_request",
         "method": "tools/call",
         "arguments_sha256": hashlib.sha256(tools_credential_auth._canonical(body)).hexdigest(),
         "receipt_id": "receipt-1",
@@ -55,6 +55,9 @@ class Session:
     async def scalars(self, statement):
         return self.rows
 
+    async def scalar(self, statement):
+        return "user-alice"
+
 
 @pytest.fixture
 def client(monkeypatch):
@@ -71,7 +74,7 @@ def client(monkeypatch):
     kms = SimpleNamespace(verify=lambda **kwargs: {"SignatureValid": True})
     monkeypatch.setattr(tools_credential_auth.boto3, "client", lambda service: kms)
     monkeypatch.setattr("src.agentauth.routes.get_agent_runtime", lambda: SimpleNamespace(store=SimpleNamespace(table="test", client=None)))
-    policy = {"status": "active", "allowed_tools": ["credentials.assume_role"], "consented_tools": ["credentials.assume_role"]}
+    policy = {"status": "active", "allowed_tools": ["credentials.proxy_request"], "consented_tools": ["credentials.proxy_request"]}
     monkeypatch.setattr(tools_credential_auth.ToolsPolicyStore, "get", lambda self, **kwargs: policy)
     monkeypatch.setattr(tools_credential_auth, "effective_entitlement", AsyncMock(return_value=(True, None)))
     rows = [SimpleNamespace(id="cred-1", agent_consent=True)]
@@ -79,7 +82,7 @@ def client(monkeypatch):
 
     app = FastAPI()
 
-    @app.post("/internal/v1/credential-assume-role")
+    @app.post("/internal/v1/proxy-request")
     async def broker(request: Request, _: None = Depends(auth_deps.verify_internal_or_irsa)):
         return {"consented": sorted(request.state.agent_tools_credential_authority.credential_ids)}
 
@@ -88,7 +91,7 @@ def client(monkeypatch):
 
 def send(client, body=BODY, signed=None):
     return client.post(
-        "/internal/v1/credential-assume-role",
+        "/internal/v1/proxy-request",
         json=body,
         headers={
             "X-Caller-Identity": "arn:aws:sts::123456789012:assumed-role/adp-tools-dev-gateway/session",
@@ -100,7 +103,8 @@ def send(client, body=BODY, signed=None):
 def test_verified_gateway_is_bound_to_request_and_current_consent(client):
     transport, policy, rows, _ = client
     assert send(transport).json() == {"consented": ["cred-1"]}
-    assert send(transport, {**BODY, "agent_id": "another-agent"}).status_code == 403
+    forged = {**BODY, "agent_id": "another-agent"}
+    assert send(transport, forged, signed=assertion(body=forged)).status_code == 403
     assert send(transport, signed=assertion(tool="credentials___raw_read")).status_code == 403
     rows[0].agent_consent = False
     assert send(transport).json() == {"consented": []}
@@ -108,6 +112,39 @@ def test_verified_gateway_is_bound_to_request_and_current_consent(client):
     denied = send(transport)
     assert denied.status_code == 403
     assert denied.json()["detail"]["error"] == "not_consented"
+
+
+@pytest.mark.parametrize("operation", ["list", "proxy_request"])
+@pytest.mark.parametrize("state", ["absent", "revoked"])
+def test_list_and_proxy_reject_missing_tool_consent_before_handler(client, operation, state):
+    _, policy, _, _ = client
+    permission = "credentials." + operation
+    policy["allowed_tools"] = [permission]
+    policy["consented_tools"] = [permission] if state == "revoked" else []
+    if state == "revoked":
+        policy["consented_tools"].clear()
+    provider_calls = []
+    app = FastAPI()
+
+    @app.get("/internal/v1/user-credentials")
+    @app.post("/internal/v1/proxy-request")
+    async def provider_action(request: Request, _: None = Depends(auth_deps.verify_internal_or_irsa)):
+        provider_calls.append(request.url.path)
+        return {"status": "unexpected"}
+
+    arguments = {"service": "aws"} if operation == "list" else BODY
+    headers = {
+        "X-Caller-Identity": "arn:aws:sts::123456789012:assumed-role/adp-tools-dev-gateway/session",
+        "x-adp-assertion": assertion(body=arguments, tool="credentials___" + operation),
+    }
+    transport = TestClient(app)
+    if operation == "list":
+        denied = transport.get("/internal/v1/user-credentials", params=arguments, headers=headers)
+    else:
+        denied = transport.post("/internal/v1/proxy-request", json=arguments, headers=headers)
+    assert denied.status_code == 403
+    assert denied.json()["detail"] == {"error": "not_consented"}
+    assert provider_calls == []
 
 
 def test_signature_and_edge_identity_must_both_be_verified(client, monkeypatch):
@@ -155,7 +192,52 @@ def test_broker_second_fence_rechecks_current_team_entitlement(client, monkeypat
     denied = send(transport)
     assert denied.status_code == 403
     assert denied.json()["detail"]["error"] == "not_entitled"
-    grant.assert_awaited_with(grant.call_args.args[0], tenant_id="org-test", team_id="team-eng", tool_name="credentials.assume_role")
-    assert policy["consented_tools"] == ["credentials.assume_role"]
+    grant.assert_awaited_with(grant.call_args.args[0], tenant_id="org-test", team_id="team-eng", tool_name="credentials.proxy_request")
+    assert policy["consented_tools"] == ["credentials.proxy_request"]
     grant.side_effect = SQLAlchemyError("database unavailable")
     assert send(transport).status_code == 503
+
+
+@pytest.mark.parametrize("selector", ["user_id", "agent_id", "task_id", "tenant_id", "team_id", "run_id", "invocation_id"])
+def test_even_signed_caller_identity_selectors_are_denied(client, selector, monkeypatch):
+    transport, _, _, kms = client
+    monkeypatch.setattr(kms, "verify", lambda **kwargs: pytest.fail("identity selector reached signature or provider"))
+    body = {**BODY, selector: "forged"}
+    assert send(transport, body, signed=assertion(body=body)).status_code == 403
+
+
+def test_signed_run_claims_cannot_create_task_authority(client):
+    transport, _, _, _ = client
+    assert send(transport, signed=assertion(run_id="forged-run")).status_code == 403
+
+
+@pytest.mark.parametrize(
+    "operation,path",
+    [
+        ("assume_role", "/internal/v1/credential-assume-role"),
+        ("materialize", "/internal/v1/credential-materialize"),
+    ],
+)
+def test_private_operations_refused_before_generic_receipt_or_provider_delivery(client, operation, path):
+    app = FastAPI()
+
+    @app.post(path)
+    async def forbidden(request: Request, _: None = Depends(auth_deps.verify_internal_or_irsa)):
+        pytest.fail("private operation reached provider")
+
+    body = {"service": "aws"}
+    response = TestClient(app).post(
+        path,
+        json=body,
+        headers={
+            "X-Caller-Identity": "arn:aws:sts::123456789012:assumed-role/adp-tools-dev-gateway/session",
+            "x-adp-assertion": assertion(body=body, tool=f"credentials___{operation}"),
+        },
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"] == "private credential delivery unavailable"
+
+
+def test_absent_current_human_membership_fails_closed(client, monkeypatch):
+    monkeypatch.setattr(Session, "scalar", AsyncMock(return_value=None))
+    assert send(client[0]).status_code == 403

@@ -12,10 +12,11 @@ Coverage:
 from __future__ import annotations
 
 import asyncio
-from unittest.mock import MagicMock, patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -23,6 +24,7 @@ from sqlalchemy.pool import StaticPool
 
 from src.internal.auth_deps import verify_internal_or_irsa
 from src.internal.credential_binding import GatewayCredentialAuthority
+from src.internal.credential_injector import sanitize_proxy_response
 from src.internal.credential_routes import get_secrets_manager, router
 from src.shared.database import get_db
 from src.shared.models.audit import AuditLog
@@ -32,6 +34,30 @@ from src.shared.models.vault import UserCredential
 
 TEST_DB_URL = "sqlite+aiosqlite:///:memory:"
 _VALID_KEY = "test-internal-api-key"
+
+
+@pytest.mark.parametrize(
+    "credential_type,secret,injected",
+    [
+        ("bearer", "synthetic-token", "Bearer synthetic-token"),
+        ("api_key", "synthetic-token", "ApiKey synthetic-token"),
+        ("basic_auth", "user:synthetic-token", "Basic dXNlcjpzeW50aGV0aWMtdG9rZW4="),
+    ],
+)
+def test_proxy_echo_sanitizer_keeps_only_safe_fields(credential_type, secret, injected):
+    from urllib.parse import quote
+
+    headers, body = sanitize_proxy_response(
+        credential_type,
+        secret,
+        {"Content-Type": "text/plain", "X-Secret": secret, "ETag": quote(secret, safe=""), "Content-Length": "123"},
+        f"echo={secret}; authorization={injected}; encoded={quote(secret, safe='')}",
+    )
+    assert set(headers) == {"Content-Type", "ETag"}
+    assert secret not in str((headers, body))
+    assert injected not in str((headers, body))
+    assert quote(secret, safe="") not in str((headers, body))
+    assert "[redacted]" in body
 
 
 def _make_engine():
@@ -152,6 +178,7 @@ async def test_gateway_proxy_denial_audits_without_reading_secret(db):
             tenant_id="org-canonical",
             agent_id="tools-facade",
             credential_ids=frozenset(),
+            assertion_expires_at=9999999999,
         )
 
     client.app.dependency_overrides[verify_internal_or_irsa] = verified_gateway
@@ -162,9 +189,6 @@ async def test_gateway_proxy_denial_audits_without_reading_secret(db):
         response = client.post(
             "/internal/v1/proxy-request",
             json={
-                "user_id": "user-canonical",
-                "agent_id": "tools-facade",
-                "task_id": "tool-call",
                 "service": "aws",
                 "label": "prod",
                 "method": "GET",
@@ -179,6 +203,167 @@ async def test_gateway_proxy_denial_audits_without_reading_secret(db):
     assert audits[0].org_id == "org-canonical"
     assert audits[0].details["reason"] == "not_consented"
     assert audits[0].details["authorized_user_id"] == "user-canonical"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "denial,url,error,message",
+    [
+        (
+            "global",
+            "https://blocked.example.test/status",
+            "proxy_host_denied",
+            "Host 'blocked.example.test' is not in the proxy allowlist",
+        ),
+        (
+            "credential",
+            "https://api.stripe.com/status",
+            "credential_host_binding_denied",
+            "A 'github' credential may not be sent to host 'api.stripe.com'",
+        ),
+    ],
+)
+async def test_gateway_proxy_denies_forbidden_destination_without_provider(db, denial, url, error, message):
+    credential = await db.get(UserCredential, "cred-aws-1")
+    credential.service = "github"
+    await db.commit()
+    mock_sm = MagicMock()
+    client = _make_app(db, mock_sm)
+
+    async def verified_gateway(request: Request):
+        request.state.agent_tools_credential_authority = GatewayCredentialAuthority(
+            user_id="user-canonical",
+            tenant_id="org-canonical",
+            agent_id="tools-facade",
+            credential_ids=frozenset({"cred-aws-1"}),
+            assertion_expires_at=9999999999,
+        )
+
+    client.app.dependency_overrides[verify_internal_or_irsa] = verified_gateway
+    settings = _settings_mock()
+    settings.vault_proxy_require_https = True
+    settings.vault_proxy_host_allowlist = "api.github.com,api.stripe.com"
+    settings.vault_enforce_credential_host_binding = True
+    with (
+        patch("src.internal.credential_routes.get_settings", return_value=settings),
+        patch("src.internal.credential_routes.socket.getaddrinfo", return_value=[(None, None, None, None, ("93.184.216.34", 0))]) as dns,
+        patch("src.internal.credential_routes._fetch_secret", new_callable=AsyncMock) as secret_fetch,
+        patch("httpx.AsyncClient") as upstream,
+    ):
+        response = client.post(
+            "/internal/v1/proxy-request",
+            json={"service": "github", "label": "prod", "method": "GET", "url": url},
+        )
+    assert response.status_code == 403, response.text
+    assert response.json()["detail"] == {"error": error, "message": message}
+    assert dns.call_count == (0 if denial == "global" else 1)
+    secret_fetch.assert_not_awaited()
+    mock_sm.get_secret.assert_not_called()
+    upstream.assert_not_called()
+    audits = (await db.execute(select(AuditLog).where(AuditLog.event_type == "vault_proxy_request_denied"))).scalars().all()
+    assert len(audits) == 1
+    assert audits[0].details["reason"] == error
+    assert audits[0].details["authorized_user_id"] == "user-canonical"
+
+
+@pytest.mark.asyncio
+async def test_gateway_proxy_denies_foreign_selection_before_provider(db):
+    client = _make_app(db, MagicMock())
+
+    async def verified_gateway(request: Request):
+        request.state.agent_tools_credential_authority = GatewayCredentialAuthority(
+            user_id="user-canonical",
+            tenant_id="org-canonical",
+            agent_id="tools-facade",
+            credential_ids=frozenset({"cred-aws-1"}),
+            assertion_expires_at=9999999999,
+        )
+
+    client.app.dependency_overrides[verify_internal_or_irsa] = verified_gateway
+    foreign = SimpleNamespace(
+        id="cred-aws-1",
+        org_id="org-canonical",
+        user_id="user-empty",
+        service="aws",
+        label="prod",
+        provider="vault",
+        secret_arn="synthetic-secret-ref",
+    )
+    with (
+        patch("src.internal.credential_routes.get_settings", return_value=_settings_mock()),
+        patch("src.internal.credential_routes._validate_proxy_url", return_value="https://api.example.test"),
+        patch("src.internal.credential_routes._resolve_credential", new_callable=AsyncMock, return_value=foreign),
+        patch("src.internal.credential_routes._fetch_secret", new_callable=AsyncMock) as secret_fetch,
+    ):
+        response = client.post(
+            "/internal/v1/proxy-request",
+            json={"service": "aws", "label": "prod", "method": "GET", "url": "https://api.example.test"},
+        )
+    assert response.status_code == 403, response.text
+    assert response.json()["detail"]["error"] == "not_consented"
+    secret_fetch.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("revalidation", ["denied", "missing_authority"])
+async def test_gateway_proxy_rechecks_revocation_before_provider(db, revalidation):
+    client = _make_app(db, MagicMock())
+
+    async def clear_authority(request):
+        request.state.agent_tools_credential_authority = None
+
+    async def verified_gateway(request: Request):
+        request.state.agent_tools_credential_authority = GatewayCredentialAuthority(
+            user_id="user-canonical",
+            tenant_id="org-canonical",
+            agent_id="tools-facade",
+            credential_ids=frozenset({"cred-aws-1"}),
+            assertion_expires_at=9999999999,
+        )
+
+    client.app.dependency_overrides[verify_internal_or_irsa] = verified_gateway
+    with (
+        patch("src.internal.credential_routes.get_settings", return_value=_settings_mock()),
+        patch("src.internal.credential_routes._validate_proxy_url", return_value="https://api.example.test"),
+        patch("src.internal.credential_routes._validate_credential_host_binding"),
+        patch("src.internal.credential_routes._fetch_secret", new_callable=AsyncMock) as secret_fetch,
+        patch(
+            "src.internal.tools_credential_auth.verify_tools_credential_request",
+            new_callable=AsyncMock,
+            side_effect=HTTPException(403, {"error": "not_consented"}) if revalidation == "denied" else clear_authority,
+        ) as recheck,
+    ):
+        response = client.post(
+            "/internal/v1/proxy-request",
+            json={"service": "aws", "label": "prod", "method": "GET", "url": "https://api.example.test"},
+        )
+    assert response.status_code == 403, response.text
+    assert response.json()["detail"]["error"] == "not_consented"
+    recheck.assert_awaited_once()
+    secret_fetch.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_gateway_list_uses_verified_owner_without_public_identity_and_returns_metadata_only(db):
+    client = _make_app(db)
+
+    async def verified_gateway(request: Request):
+        request.state.agent_tools_credential_authority = GatewayCredentialAuthority(
+            user_id="user-canonical",
+            tenant_id="org-canonical",
+            agent_id="tools-facade",
+            credential_ids=frozenset({"cred-aws-1"}),
+            assertion_expires_at=9999999999,
+        )
+
+    client.app.dependency_overrides[verify_internal_or_irsa] = verified_gateway
+    with patch("src.internal.credential_routes.get_settings", return_value=_settings_mock()):
+        response = client.get("/internal/v1/user-credentials?service=aws")
+    assert response.status_code == 200, response.text
+    assert len(response.json()) == 1
+    assert set(response.json()[0]) == {"id", "service", "label", "credential_type", "expires_at", "last_used_at"}
+    assert response.json()[0]["id"] == "cred-aws-1"
+    assert "secret_arn" not in response.text
 
 
 class TestCredentialListCanonicalResolution:

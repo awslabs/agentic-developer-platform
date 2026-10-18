@@ -164,12 +164,28 @@ export async function buildLoginUrl(): Promise<string> {
   // Store verifier for the callback
   storePKCEVerifier(pkce.verifier);
 
+  // An older deployment's Cognito client may not allow the session-check
+  // scope yet. Request it only after this same client advertises native approval.
+  let scopes = 'openid email profile';
+  try {
+    const response = await fetch(`${deploymentSetting('VITE_API_URL') || '/api'}/.well-known/cognito-config`, {
+      credentials: 'omit', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(3000),
+    });
+    if (response.ok) {
+      const discovery = await response.json();
+      if (discovery.client_id === config.clientId && discovery.user_pool_id === config.userPoolId
+          && discovery.native_credential_approval_enabled === true) {
+        scopes += ' aws.cognito.signin.user.admin';
+      }
+    }
+  } catch { /* Older or temporarily unavailable discovery preserves ordinary login. */ }
+
   // Build the authorization URL with PKCE
   const params = new URLSearchParams({
     response_type: 'code',
     client_id: config.clientId,
     redirect_uri: config.redirectUri,
-    scope: 'openid email profile',
+    scope: scopes,
     code_challenge: pkce.challenge,
     code_challenge_method: 'S256',
   });

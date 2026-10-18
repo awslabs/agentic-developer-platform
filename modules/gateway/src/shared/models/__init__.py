@@ -27,6 +27,7 @@ from src.shared.models.dev_box import (
     DevBoxTemplate,
     DevBoxUsage,
 )
+from src.shared.models.native_credentials import NativeCredentialRequest
 from src.shared.models.onboarding import TenantMembership
 from src.shared.models.organization import (
     Department,
@@ -53,6 +54,7 @@ from src.shared.models.vault import (
 )
 
 __all__ = [
+    "NativeCredentialRequest",
     "CliAuthRequest",
     "CrewCheckpoint",
     "CrewExecutor",

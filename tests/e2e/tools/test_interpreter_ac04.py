@@ -57,11 +57,12 @@ class InstalledClient(Client):
 
 
 def fixture(name):
-    pricing = matrix_fixture()
+    pricing = matrix_fixture(name)
     pricing.update({"arguments": POSITIVE, "setup": [], "max_seconds": 300,
                     "cleanup_seconds": 600, "session_ttl_seconds": 300,
                     "max_cost_usd": 5, "unit_cost_usd": 0.01, "expected_provider_calls": 7})
-    pricing["all_in_quote"]["max_model_requests"] = 7
+    if name != "cli":
+        pricing["all_in_quote"]["max_model_requests"] = 7
     return {"positive": POSITIVE, "client_version": "pinned-" + name, "pricing": pricing}
 
 

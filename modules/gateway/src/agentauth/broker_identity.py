@@ -167,8 +167,14 @@ async def verify_selected_user_credential(request: Request, credential, *, reval
 
         await verify_tools_credential_request(request)
         tools_authority = getattr(request.state, "agent_tools_credential_authority", None)
+        if tools_authority is None:
+            raise HTTPException(403, {"error": "not_consented"})
     if tools_authority is not None:
-        if credential.id not in tools_authority.credential_ids or credential.org_id != tools_authority.tenant_id:
+        if (
+            credential.id not in tools_authority.credential_ids
+            or credential.org_id != tools_authority.tenant_id
+            or credential.user_id != tools_authority.user_id
+        ):
             raise HTTPException(403, {"error": "not_consented"})
         return
 

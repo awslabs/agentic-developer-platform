@@ -21,6 +21,7 @@ from src.shared.models.audit import AuditLog
 from src.shared.models.onboarding import TenantMembership
 from src.shared.models.vault import UserCredential
 from src.shared.services.credential_resolver import CredentialNotFoundError
+from tests.auth.proxy_stream import stream_from_request
 from tests.orchestration.test_runtime_policy import APPROVER, ORG_A, _limits, _policy
 from tests.orchestration.test_runtime_policy import assignment as assignment_fixture
 from tests.orchestration.test_runtime_policy import engine as engine_fixture
@@ -268,6 +269,7 @@ async def test_proxy_uses_approved_key_with_existing_destination_rules(broker):
     context = MagicMock()
     upstream = context.__aenter__.return_value
     upstream.request = AsyncMock(return_value=httpx.Response(200, text="provider-ok"))
+    upstream.stream = lambda **kwargs: stream_from_request(upstream, **kwargs)
     with (
         patch("src.internal.credential_routes.socket.getaddrinfo", return_value=[(2, 1, 6, "", ("93.184.216.34", 443))]),
         patch("src.internal.credential_routes.httpx.AsyncClient", return_value=context),
@@ -284,15 +286,16 @@ async def test_proxy_uses_approved_key_with_existing_destination_rules(broker):
     upstream.request.assert_awaited_once()
 
 
-async def test_file_materialization_retains_provider_value(broker):
+async def test_file_materialization_refuses_before_provider_value_fetch_or_upload(broker):
     broker.cred.credential_type = "config_file"
     await broker.db.commit()
     with patch("boto3.client") as aws:
         aws.return_value.generate_presigned_url.return_value = "https://fixture.s3.amazonaws.com/file"
         response = broker.client.post("/internal/v1/credential-materialize", json=broker.body, headers=broker.headers)
-        assert response.status_code == 201, response.text
-        assert aws.return_value.put_object.call_args.kwargs["Body"] == b"provider-key"
-        assert aws.return_value.generate_presigned_url.call_args.kwargs["ExpiresIn"] == 300
+        assert response.status_code == 503, response.text
+        assert response.json()["detail"]["error"] == "credential_materialization_cleanup_unavailable"
+        aws.assert_not_called()
+        broker.sm.get_secret.assert_not_called()
 
 
 @pytest.mark.parametrize("session_duration_seconds", [900, 1800, 3600])

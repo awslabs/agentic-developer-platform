@@ -142,8 +142,24 @@ variable "credential_target_url" {
   type        = string
   default     = ""
   validation {
-    condition     = var.credential_target_url == "" || can(regex("^https://[A-Za-z0-9.-]+(/[A-Za-z0-9/_-]+)?$", var.credential_target_url))
-    error_message = "Use an HTTPS broker base URL without a query or fragment."
+    condition = var.credential_target_url == "" ? var.credential_target_api_arn == "" : (
+      can(regex("^https://[a-z0-9]+\\.execute-api\\.${var.aws_region}\\.amazonaws\\.com/[A-Za-z0-9_-]+$", var.credential_target_url)) &&
+      var.credential_target_url == format("https://%s.execute-api.%s.amazonaws.com/%s", try(split("/", split(":", var.credential_target_api_arn)[5])[0], ""), var.aws_region, try(split("/", var.credential_target_api_arn)[1], ""))
+    )
+    error_message = "Broker URL must name the same-account, same-region execute-api host and stage granted to the gateway role."
+  }
+}
+
+variable "credential_target_api_arn" {
+  description = "Exact API Gateway execution ARN and stage authorized for the optional broker target."
+  type        = string
+  default     = ""
+  validation {
+    condition = var.credential_target_api_arn == "" || can(regex(
+      "^arn:aws:execute-api:${var.aws_region}:${var.aws_account_id}:[a-z0-9]+/[A-Za-z0-9_-]+$",
+      var.credential_target_api_arn
+    ))
+    error_message = "Broker target needs a same-account, same-region API stage ARN."
   }
 }
 

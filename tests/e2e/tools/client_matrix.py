@@ -346,7 +346,9 @@ def verify_readback(client_result, fixture, observer, *, operation, client):
             "cleanup": {"status": "confirmed", "observed_at": evidence["cleanup_observed_at"]}}
 
 
-def validate_fixture(fixture):
+def validate_fixture(fixture, *, client_name=None):
+    if client_name is not None and client_name not in CLIENTS:
+        raise ValueError("unknown installed client")
     fields = {"arguments", "setup", "all_in_quote", "max_seconds", "cleanup_seconds", "session_ttl_seconds", "max_cost_usd",
               "unit_cost_usd", "pricing_source", "authority_confirmed", "expected_provider_calls"}
     if (not isinstance(fixture, dict) or set(fixture) != fields or
@@ -369,4 +371,4 @@ def validate_fixture(fixture):
             fixture["expected_provider_calls"] < len(fixture["setup"]) + 1 or
             fixture["unit_cost_usd"] * max(1, fixture["expected_provider_calls"]) > fixture["max_cost_usd"]):
         raise ValueError("priced, authorized and bounded operation fixture required")
-    return reserve_all_in(fixture)
+    return reserve_all_in(fixture, execution_kind="stdio" if client_name == "cli" else "model")

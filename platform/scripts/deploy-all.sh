@@ -1527,6 +1527,8 @@ print(json.dumps(v, separators=(",", ":")))')
   ADP_TOOLS_GATEWAY_ROLE_ARN=$(_get_ssm "/adp/${ENVIRONMENT}/tools/target-role-arn" "")
   ADP_TOOLS_FACADE_ROLE_ARN=$(_get_ssm "/adp/${ENVIRONMENT}/tools/caller-role-arn" "")
   ADP_TOOLS_ASSERTION_KEY_ARN=$(_get_ssm "/adp/${ENVIRONMENT}/tools/assertion-signing-key-arn" "")
+  NATIVE_CREDENTIALS_VALUES=$(python3 "${ROOT_DIR}/modules/gateway/scripts/native-credential-config.py" "$ENVIRONMENT" "$AWS_REGION" "${ACCOUNT_ID}")
+  read -r ADP_NATIVE_CREDENTIALS_ENABLED ADP_NATIVE_CREDENTIALS_ISSUER ADP_NATIVE_CREDENTIALS_APPROVAL_ORIGIN ADP_NATIVE_CREDENTIALS_KEY_ID ADP_NATIVE_CREDENTIALS_KEY_ARN <<< "$NATIVE_CREDENTIALS_VALUES"
   BG_INTAKE_SESSIONS_TABLE=$(_get_ssm "/adp/${ENVIRONMENT}/agent-gateway/sessions-table" "adp-${ENVIRONMENT}-agent-gateway-sessions")
   ADP_CHAT_RESPONSE_QUEUE_URL=$(_get_ssm "/adp/${ENVIRONMENT}/agent-gateway/response-queue-url" "")
   ADP_CHAT_INPUT_QUEUE_URL=$(_get_ssm "/adp/${ENVIRONMENT}/agent-gateway/chat-input-queue-url" "")
@@ -1615,6 +1617,11 @@ print(json.dumps(v, separators=(",", ":")))')
       -e "s|__ADP_TOOLS_GATEWAY_ROLE_ARN__|${ADP_TOOLS_GATEWAY_ROLE_ARN}|g" \
       -e "s|__ADP_TOOLS_FACADE_ROLE_ARN__|${ADP_TOOLS_FACADE_ROLE_ARN}|g" \
       -e "s|__ADP_TOOLS_ASSERTION_KEY_ARN__|${ADP_TOOLS_ASSERTION_KEY_ARN}|g" \
+      -e "s|__ADP_NATIVE_CREDENTIALS_ENABLED__|${ADP_NATIVE_CREDENTIALS_ENABLED}|g" \
+      -e "s|__ADP_NATIVE_CREDENTIALS_ISSUER__|${ADP_NATIVE_CREDENTIALS_ISSUER}|g" \
+      -e "s|__ADP_NATIVE_CREDENTIALS_APPROVAL_ORIGIN__|${ADP_NATIVE_CREDENTIALS_APPROVAL_ORIGIN}|g" \
+      -e "s|__ADP_NATIVE_CREDENTIALS_KEY_ID__|${ADP_NATIVE_CREDENTIALS_KEY_ID}|g" \
+      -e "s|__ADP_NATIVE_CREDENTIALS_KEY_ARN__|${ADP_NATIVE_CREDENTIALS_KEY_ARN}|g" \
       -e "s|__BG_INTAKE_SESSIONS_TABLE__|${BG_INTAKE_SESSIONS_TABLE}|g" \
       -e "s|__ADP_CHAT_RESPONSE_QUEUE_URL__|${ADP_CHAT_RESPONSE_QUEUE_URL}|g" \
       -e "s|__ADP_CHAT_INPUT_QUEUE_URL__|${ADP_CHAT_INPUT_QUEUE_URL}|g" \

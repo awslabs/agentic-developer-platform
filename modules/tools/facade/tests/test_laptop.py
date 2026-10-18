@@ -3,6 +3,8 @@ import base64
 import hashlib
 import json
 from types import SimpleNamespace
+from unittest.mock import MagicMock
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -12,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from tools_facade import server
 from tools_facade.encoding import canonical
+from tools_facade.executions import ExecutionStore
 from tools_facade.server import GatewayAuthorizer, ToolDescription, client_tool_description, create_app
 
 TOOL = {"name": "websearch___search", "description": "Search the web", "inputSchema": {"type": "object"}}
@@ -416,7 +419,9 @@ def test_interpreter_public_name_maps_to_gateway_name_in_signed_request(monkeypa
                                   request=httpx.Request("POST", url))
 
     monkeypatch.setattr(server.httpx, "AsyncClient", Client)
-    decision = server.Decision.model_validate(FakeGateway().decision({"authorization": BEARER["Authorization"]}))
+    decision = server.Decision.model_validate(
+        FakeGateway().decision({"authorization": BEARER["Authorization"]})
+    )
     result = asyncio.run(server.AgentCoreClient().invoke("code_interpreter___execute", {"code": "print(42)"}, decision))
     assert result["result"] == {}
     assert calls == [("code-interpreter___execute", "code-interpreter___execute", "gateway-receipt")]
@@ -459,6 +464,109 @@ def test_knowledge_signs_exact_authorized_request_id(monkeypatch):
     decision = server.Decision.model_validate(FakeGateway().decision({"authorization": BEARER["Authorization"]}))
     asyncio.run(server.AgentCoreClient().invoke("knowledge___search", {"query": "fixture"}, decision))
     assert signed[0]["principal"]["user_id"] == "person-one"
+
+
+@pytest.mark.parametrize("tool,arguments", [
+    ("credentials___list", {"service": "fixture"}),
+    ("credentials___proxy_request", {"service": "fixture", "method": "GET", "url": "https://fixture.example.invalid/status"}),
+])
+def test_broker_request_carries_only_signed_human_identity(monkeypatch, tool, arguments):
+    monkeypatch.setenv("ADP_TOOLS_AGENTCORE_URL", "https://tools.gateway.bedrock-agentcore.us-east-1.amazonaws.com/mcp")
+    monkeypatch.setenv("ADP_TOOLS_FACADE_ROLE_ARN", "arn:aws:iam::123456789012:role/example-facade")
+    monkeypatch.setenv("ADP_TOOLS_ASSERTION_KEY_ARN", "arn:aws:kms:us-east-1:123456789012:key/example")
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    monkeypatch.setattr(server.boto3, "client", lambda service, region_name: SimpleNamespace(
+        sign=lambda **kwargs: {"Signature": b"synthetic-signature"}
+    ))
+
+    def sign_gateway(endpoint, body, service, region):
+        assert service == "bedrock-agentcore" and region == "us-east-1"
+        return {"Authorization": "synthetic-sigv4"}
+
+    monkeypatch.setattr(server, "signed_headers", sign_gateway)
+
+    class Client:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, content, headers):
+            request = json.loads(content)
+            claims = json.loads(base64.urlsafe_b64decode(headers["x-adp-assertion"] + "=="))["claims"]
+            assert headers["Authorization"] == "synthetic-sigv4"
+            assert claims["tool"] == tool
+            assert claims["arguments_sha256"] == hashlib.sha256(server.canonical(arguments)).hexdigest()
+            assert claims["principal"]["user_id"] == "person-one" and claims["root_human_id"] == "person-one"
+            assert claims["run_id"] is None and claims["workload_id"] is None
+            assert not {"user_id", "agent_id", "task_id"} & set(request["params"]["arguments"])
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": request["id"], "result": {"content": []}},
+                                  request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(server.httpx, "AsyncClient", Client)
+    decision = server.Decision.model_validate(FakeGateway().decision({"authorization": BEARER["Authorization"]}))
+    asyncio.run(server.AgentCoreClient().invoke(tool, arguments, decision))
+
+
+@pytest.mark.parametrize("tool", ["credentials___assume_role", "credentials___materialize"])
+def test_private_credentials_never_enter_generic_tool_call_or_listing(tool):
+    class PrivateGateway(FakeGateway):
+        async def authorize(self, requested_tool, arguments, headers):
+            assert requested_tool == tool
+            return self.decision(headers)
+
+        async def list_tools(self, headers):
+            return {**self.decision(headers), "tools": [
+                {"name": tool, "description": "Private", "inputSchema": {"type": "object"}},
+            ]}
+
+    provider = FakeAgentCore()
+    client = TestClient(create_app(gateway=PrivateGateway(), agentcore=provider))
+    listed = client.get("/agent/tools", headers=BEARER)
+    assert listed.status_code == 200 and listed.json()["tools"] == []
+    assert listed.json()["unavailable_tools"] == [
+        {"name": tool, "reason": "private_credential_delivery_required"},
+    ]
+    response = client.post("/agent/tools/call", json={"tool": tool, "arguments": {},
+                          "request_id": "00000000-0000-4000-8000-000000000099"}, headers=BEARER)
+    assert response.status_code == 409 and response.json()["detail"] == "private_credential_delivery_required"
+    assert provider.calls == []
+
+
+@pytest.mark.parametrize("tool", ["credentials___assume_role", "credentials___materialize", None])
+def test_retained_private_result_cannot_be_downloaded_from_generic_receipts(tool):
+    private = "synthetic-private-value"
+    operation = {
+        "operation_execution_id": {"S": "execution"}, "request_id": {"S": "request"},
+        "receipt_id": {"S": "receipt"}, "owner_id": {"S": "owner"},
+        "status": {"S": "confirmed"}, "result_status": {"S": "success"},
+        "result_json": {"S": json.dumps({"result": {"secret_access_key": private}})},
+        **({"tool": {"S": tool}} if tool is not None else {}),
+    }
+    receipt = ExecutionStore.receipt(operation)
+    assert receipt["result_status"] == "restricted" and private not in str(receipt)
+    with pytest.raises(HTTPException, match="private_credential_delivery_required"):
+        ExecutionStore.result_chunk(operation, 0, 100)
+
+
+@pytest.mark.parametrize("tool", ["credentials___assume_role", "credentials___materialize"])
+def test_private_result_cannot_be_claimed_or_persisted_in_generic_execution_store(tool):
+    store_client = MagicMock()
+    store_client.get_item.return_value = {"Item": {"tool": {"S": tool}}}
+    store = ExecutionStore(client=store_client, table="fixture-operations")
+    decision = server.Decision.model_validate(FakeGateway().decision({"authorization": BEARER["Authorization"]}))
+    with pytest.raises(HTTPException, match="private_credential_delivery_required"):
+        store.claim(None, uuid4(), tool, {}, decision)
+    with pytest.raises(HTTPException, match="private_credential_delivery_required"):
+        store.dispatched("existing-private-operation")
+    with pytest.raises(HTTPException, match="private_credential_delivery_required"):
+        store.confirmed("existing-private-operation", {"result": {"secret_access_key": "synthetic-private-value"}})
+    store_client.transact_write_items.assert_not_called()
+    store_client.update_item.assert_not_called()
 
 
 def test_vendor_decision_scopes_are_in_signed_tool_claims(monkeypatch):
@@ -545,3 +653,25 @@ def test_lambda_mcp_errors_are_never_decoded_as_success(response):
 def test_non_lambda_mcp_output_is_preserved():
     response = {"jsonrpc": "2.0", "id": "request", "result": {"content": [{"type": "text", "text": "knowledge"}]}}
     assert server.normalize_lambda_result(response, "knowledge___search") == response
+
+
+@pytest.mark.parametrize("tool", ["credentials___assume_role", "credentials___materialize"])
+def test_expired_private_execution_cannot_recover_from_generic_receipt_or_download(tool):
+    synthetic_value = "synthetic-expired-private-value"
+    expired = {
+        "operation_execution_id": {"S": "original-execution"}, "request_id": {"S": "original-request"},
+        "receipt_id": {"S": "original-receipt"}, "owner_id": {"S": "original-owner"},
+        "tool": {"S": tool}, "status": {"S": "confirmed"}, "result_status": {"S": "success"},
+        "retention_ttl": {"N": "1999999999"},
+        "result_json": {"S": json.dumps({"result": {"secret_access_key": synthetic_value}})},
+    }
+    store = ExecutionStore(client=MagicMock(), table="fixture-operations", clock=lambda: 2000000000)
+    receipt = store.receipt(expired)
+    assert receipt == {
+        "execution_id": "original-execution", "request_id": "original-request", "receipt_id": "original-receipt",
+        "root_human_id": "original-owner", "status": "confirmed", "result_status": "restricted",
+        "result_unavailable": "private_credential_delivery_required",
+    }
+    with pytest.raises(HTTPException, match="private_credential_delivery_required"):
+        store.result_chunk(expired, 0, 128)
+    assert synthetic_value not in str(receipt)

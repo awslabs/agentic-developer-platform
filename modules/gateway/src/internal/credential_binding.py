@@ -33,7 +33,7 @@ class BindingResult:
     # Whether drift was detected (body user_id != registry user_id).
     drift_detected: bool
     # The body-supplied user_id (for audit purposes).
-    body_user_id: str
+    body_user_id: str | None
     invocation_id: str | None = None
     tenant_id: str | None = None
 
@@ -46,15 +46,17 @@ class GatewayCredentialAuthority:
     tenant_id: str
     agent_id: str
     credential_ids: frozenset[str]
+    assertion_expires_at: int | None = None
 
 
 def resolve_broker_binding(
     request: Request,
     *,
-    body_user_id: str,
+    body_user_id: str | None,
     agent_id: str | None,
     invocation_id: str | None,
     settings: Settings,
+    task_id: str | None = None,
 ) -> BindingResult:
     """Select the verified gateway identity or the existing authenticated run."""
     authority = getattr(request.state, "agent_tools_credential_authority", None)
@@ -73,12 +75,18 @@ def resolve_broker_binding(
         or not isinstance(authority.credential_ids, frozenset)
         or request.url.path == "/internal/v1/credential-raw-read"
         or getattr(request.state, "agent_credential_binding", None) is not None
-        or body_user_id != authority.user_id
-        or (agent_id is not None and agent_id != authority.agent_id)
+        or body_user_id is not None
+        or agent_id is not None
+        or task_id is not None
         or invocation_id is not None
     ):
         raise HTTPException(403, {"error": "credential_binding_failed", "message": "Verified tools principal required"})
     return BindingResult(authority.user_id, False, False, body_user_id, tenant_id=authority.tenant_id)
+
+
+def broker_actor(request: Request, agent_id: str | None) -> str | None:
+    authority = getattr(request.state, "agent_tools_credential_authority", None)
+    return authority.user_id if isinstance(authority, GatewayCredentialAuthority) else agent_id
 
 
 def _get_dynamodb_table(table_name: str, aws_region: str):

@@ -10718,6 +10718,186 @@
       "response": {"stream": "human-text", "schema": "SSH host alias"},
       "tests": ["tests/cli/test_adp_devbox.py"],
       "required_capabilities": ["devbox.ssh.access"]
+    },
+    {
+      "command": "adp credential host-setup",
+      "helper": "adp-native-credentials.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "",
+      "flags": [
+        "--json"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "local",
+        "methods": [],
+        "paths": [],
+        "schema": "Dedicated native-human issuer routes; browser-only selection approval"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Nonsecret original delivery IDs/status in adp_common envelope; no credentials or encrypted envelope"
+      },
+      "tests": [
+        "tests/cli/test_adp_native_credentials.py",
+        "tests/cli/test_command_manifest.py"
+      ],
+      "required_capabilities": [],
+      "authentication": "native-cli-human-with-separate-browser-selection",
+      "capability_source": "/auth/native-credentials/config"
+    },
+    {
+      "command": "adp credential delivery-status",
+      "helper": "adp-native-credentials.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "",
+      "flags": [
+        "--json",
+        "--request-id"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/auth/native-credentials/**"
+        ],
+        "schema": "Dedicated native-human issuer routes; browser-only selection approval"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Nonsecret original delivery IDs/status in adp_common envelope; no credentials or encrypted envelope"
+      },
+      "tests": [
+        "tests/cli/test_adp_native_credentials.py",
+        "tests/cli/test_command_manifest.py"
+      ],
+      "required_capabilities": [],
+      "authentication": "native-cli-human-with-separate-browser-selection",
+      "capability_source": "/auth/native-credentials/config"
+    },
+    {
+      "command": "adp credential use",
+      "helper": "adp-native-credentials.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "",
+      "flags": [
+        "--credential-id",
+        "--cwd",
+        "--json",
+        "--label",
+        "--no-browser",
+        "--operation",
+        "--purpose",
+        "--request-id",
+        "--service",
+        "--use-seconds"
+      ],
+      "arguments": [
+        "command"
+      ],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET",
+          "POST"
+        ],
+        "paths": [
+          "/auth/native-credentials/**"
+        ],
+        "schema": "Dedicated native-human issuer routes; browser-only selection approval"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Nonsecret original delivery IDs/status in adp_common envelope; no credentials or encrypted envelope"
+      },
+      "tests": [
+        "tests/cli/test_adp_native_credentials.py",
+        "tests/cli/test_command_manifest.py"
+      ],
+      "required_capabilities": [],
+      "authentication": "native-cli-human-with-separate-browser-selection",
+      "capability_source": "/auth/native-credentials/config"
+    },
+    {
+      "command": "adp credential host-register",
+      "helper": "adp-native-credential-host.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "",
+      "flags": [
+        "--profile",
+        "--credential-id",
+        "--service",
+        "--label",
+        "--operation",
+        "--cwd",
+        "--use-seconds",
+        "--json"
+      ],
+      "arguments": [
+        "command"
+      ],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/auth/native-credentials/**"
+        ],
+        "schema": "Human-selected immutable recipient profile and native authenticated Unix coordinator"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Nonsecret profile metadata or coordinator readiness; private delivery requires browser approval"
+      },
+      "tests": [
+        "tests/cli/test_native_credential_handoff.py",
+        "tests/cli/test_command_manifest.py"
+      ],
+      "required_capabilities": [],
+      "authentication": "native-cli-human-with-separate-browser-selection",
+      "capability_source": "/auth/native-credentials/config"
+    },
+    {
+      "command": "adp credential host-serve",
+      "helper": "adp-native-credential-host.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "",
+      "flags": [
+        "--profile",
+        "--no-browser"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET",
+          "POST"
+        ],
+        "paths": [
+          "/auth/native-credentials/**"
+        ],
+        "schema": "Human-selected immutable recipient profile and native authenticated Unix coordinator"
+      },
+      "response": {
+        "stream": "human-text",
+        "schema": "Nonsecret profile metadata or coordinator readiness; private delivery requires browser approval"
+      },
+      "tests": [
+        "tests/cli/test_native_credential_handoff.py",
+        "tests/cli/test_command_manifest.py"
+      ],
+      "required_capabilities": [],
+      "authentication": "native-cli-human-with-separate-browser-selection",
+      "capability_source": "/auth/native-credentials/config"
     }
   ]
 }

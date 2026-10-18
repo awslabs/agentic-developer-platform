@@ -21,6 +21,7 @@ import urllib.request
 # This module is loaded by path in tests, so sys.path may not contain its directory.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import capacity_subnets  # noqa: E402
+from native_credential_inputs import native_credential_settings  # noqa: E402
 
 
 def aws(*args):
@@ -96,6 +97,7 @@ def legacy_worker_settings(state):
 
 def release_settings(state, module):
     """Retain account-local inputs; never import platform dev activation flags."""
+    native = native_credential_settings(state) if module == "gateway" else {}
     if os.environ.get("ADP_PORTABLE_RELEASE_CONFIG") != "true":
         # Security cutovers remain authoritative on subsequent source updates,
         # even when an older operator overlay still contains legacy defaults.
@@ -110,7 +112,7 @@ def release_settings(state, module):
         }
         if not isinstance(saved, dict):
             raise ValueError(f"Invalid retained {module} security configuration")
-        return {key: value for key, value in saved.items() if key in security.get(module, set())}
+        return {**{key: value for key, value in saved.items() if key in security.get(module, set())}, **native}
     contract = Path(__file__).resolve().parents[2] / "config/release-defaults/preserved-inputs.json"
     keys = set(json.loads(contract.read_text())[module])
     saved = output(state, "release_configuration")
@@ -122,7 +124,7 @@ def release_settings(state, module):
         raise ValueError("Existing test users have no retained configuration; use a reviewed direct upgrade with original "
                          "target-specific tfvars before a portable upgrade, to avoid deleting the only administrator")
     if saved is not None:
-        return saved
+        return {**saved, **native}
     # Older states did not retain inputs. Basic settings can be recovered from
     # their resources. Activated Task/authority configurations need exact original
     # inputs; guessing could disable active work or copy another account's proof.
@@ -165,7 +167,7 @@ def release_settings(state, module):
                     result[name] = env[key]
             if "FEATURE_ORCHESTRATION_ENGINE_ENABLED" in env:
                 result["orchestration_engine_enabled"] = env["FEATURE_ORCHESTRATION_ENGINE_ENABLED"] == "true"
-    return result
+    return {**result, **native}
 
 
 def preserve_access(state, cluster, extra=(), requested_cidrs=()):

@@ -379,7 +379,7 @@ def test_browser_lifecycle_live_refuses_before_start_or_fixture_lookup(tmp_path,
 
 def test_browser_lifecycle_live_requires_authoritative_admission_before_private_driver(tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "verify_gateway", lambda _: None)
-    monkeypatch.setattr(runner, "validate_fixture", lambda _: {"reserved_usd": 1})
+    monkeypatch.setattr(runner, "validate_fixture", lambda fixture, *, client_name: {"reserved_usd": 1})
     monkeypatch.setattr(runner, "client_runtime_window", lambda *args, **kwargs:
                         pytest.fail("release window must not open before admission"))
     success = runner.evaluate("SCN-8071-04", tmp_path, "https://example.invalid", SHA,

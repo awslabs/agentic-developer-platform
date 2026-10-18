@@ -216,6 +216,8 @@ async def tools_authorize(
 
     async def eligible(tool):
         permission = tool.replace("___", ".", 1)
+        if permission in {"credentials.assume_role", "credentials.materialize"}:
+            return None, "private_delivery_unavailable"
         if is_platform_tool(permission):
             # First-party read-only tools execute inside the gateway under the owner's chat
             # identity (/v1/chat/data/tools/call); the façade and AgentCore never run them (#8113).
@@ -329,11 +331,13 @@ async def tools_authorize(
         # Knowledge metadata comes only from the fresh authenticated producer.
         # Replace stale policy snapshots and discover newly exposed operations;
         # eligible()/permitted() still enforce existing grants and consent.
-        catalog = [entry for entry in catalog if not isinstance(entry, dict) or not str(entry.get("name", "")).startswith("knowledge___")]
+        catalog = [
+            entry for entry in catalog if not isinstance(entry, dict) or not str(entry.get("name", "")).startswith(("knowledge___", "credentials___"))
+        ]
         catalog.extend(
             {"name": entry["name"].replace(".", "___", 1), "description": entry["description"], "inputSchema": entry["inputSchema"]}
             for entry in catalogue["tools"]
-            if entry.get("connector") == "knowledge"
+            if entry.get("connector") in {"knowledge", "credentials"}
         )
         try:
             tools = [ToolDescription.model_validate(entry) for entry in catalog]

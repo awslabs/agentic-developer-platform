@@ -191,6 +191,15 @@ jobs:
             -backend-config="bucket=${STATE_BUCKET}" \
             -input=false -reconfigure
 
+      - name: Retain native credential owner input
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: |
+          set -euo pipefail
+          umask 077
+          NATIVE_INPUTS="$RUNNER_TEMP/gateway-native-inputs.tfvars.json"
+          terraform show -json | python3 ../../../platform/scripts/native_credential_inputs.py > "$NATIVE_INPUTS"
+          echo "ADP_NATIVE_INPUTS=$NATIVE_INPUTS" >> "$GITHUB_ENV"
+
       - name: State fixups (import drift, clean stale jobs)
         working-directory: ${{ env.TF_WORKING_DIR }}
         run: |
@@ -543,6 +552,7 @@ jobs:
           done
 
           terraform plan -var-file="../../../${{ env.VAR_FILE }}" \
+            -var-file="$ADP_NATIVE_INPUTS" \
             "${TARGET_ARGS[@]}" \
             -out=tfplan -detailed-exitcode -no-color 2>&1 | tee /tmp/plan-output.txt || EXIT_CODE=$?
           echo "detailed_exitcode=$EXIT_CODE" >> "$GITHUB_OUTPUT"
@@ -674,6 +684,7 @@ jobs:
           set -uo pipefail
           EXIT_CODE=0
           terraform plan -var-file="../../../${{ env.VAR_FILE }}" \
+            -var-file="$ADP_NATIVE_INPUTS" \
             -detailed-exitcode -no-color 2>&1 | tee /tmp/converge-plan.txt || EXIT_CODE=$?
 
           # Residual resource addresses, for the summary. Terraform prints one

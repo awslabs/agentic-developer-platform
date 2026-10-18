@@ -28,7 +28,8 @@ def test_credential_target_only_advertises_consent_bound_operations():
         for operation in methods.values():
             assert "invocation_id" not in str(operation)
             if path == "/internal/v1/user-credentials":
-                assert any(parameter["name"] == "user_id" for parameter in operation["parameters"])
+                assert {parameter["name"] for parameter in operation["parameters"]} == {"service"}
             else:
                 request = operation["requestBody"]["content"]["application/json"]["schema"]
-                assert {"user_id", "agent_id", "task_id"}.issubset(request["required"])
+                assert not {"user_id", "agent_id", "task_id"} & set(request.get("required", []))
+                assert not {"user_id", "agent_id", "task_id"} & set(request["properties"])

@@ -20,6 +20,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from tools_facade.credential_results import PRIVATE_DELIVERY_REQUIRED, PRIVATE_DELIVERY_TOOLS, require_generic_tool
 from tools_facade.encoding import canonical
 
 
@@ -388,9 +389,12 @@ def create_app(*, gateway=None, agentcore=None):
             except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError, RuntimeError,
                     BotoCoreError, ClientError) as exc:
                 raise HTTPException(503, "live tool discovery unavailable") from exc
+        unavailable = [{"name": tool.name, "reason": PRIVATE_DELIVERY_REQUIRED}
+                       for tool in listing.tools if tool.name in PRIVATE_DELIVERY_TOOLS]
         return {"tools": [client_tool_description(tool) for tool in listing.tools
-                          if tool.name not in PROVIDER_RECOVERY_TOOLS], "receipt_id": listing.receipt_id,
-                "root_human_id": listing.principal.root_human_id, **discovery, **dynamic_status}
+                          if tool.name not in PROVIDER_RECOVERY_TOOLS | PRIVATE_DELIVERY_TOOLS],
+                "receipt_id": listing.receipt_id, "root_human_id": listing.principal.root_human_id,
+                **({"unavailable_tools": unavailable} if unavailable else {}), **discovery, **dynamic_status}
 
     def interpreter_receipt_matches(execution_id, request_id, tool, decision, receipt, current):
         if tool in {"start", "execute", "file"}:
@@ -432,6 +436,7 @@ def create_app(*, gateway=None, agentcore=None):
             raise HTTPException(503, "tool authority unavailable") from exc
         if not decision.allowed or decision.principal.user_id != decision.principal.root_human_id:
             raise HTTPException(403, "tool authority refused")
+        require_generic_tool(body.tool)
         if (request.headers.get("x-adp-run-credential") or request.headers.get("x-adp-chat-capability")) and not (
             decision.run_id and decision.workload_id and decision.run_expires_at
         ):

@@ -3,17 +3,18 @@
 import base64
 import hashlib
 import json
+import os
+import shlex
+import shutil
 import socket
 import stat
-from uuid import uuid4
-from urllib.parse import urlsplit
-import os
-from pathlib import Path
-import shutil
 import subprocess
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from threading import Thread
+from urllib.parse import urlsplit
+from uuid import uuid4
 
 import pytest
 
@@ -153,6 +154,7 @@ def client(tmp_path):
     cli_dir.mkdir()
     shutil.copy(SHIM, cli_dir / "adp-mcp.py")
     shutil.copy(SHIM.parent / "adp_common.py", cli_dir / "adp_common.py")
+    shutil.copy(SHIM.parent / "adp_native_credential_handoff.py", cli_dir / "adp_native_credential_handoff.py")
     adp = cli_dir / "adp"
     adp.write_text("#!/bin/sh\nprintf 'example-token\\n'\n")
     adp.chmod(0o700)
@@ -181,6 +183,50 @@ def test_initialize_and_list_via_existing_token(client):
     assert messages[1]["result"]["tools"][0]["name"] == "websearch___search"
     assert Gateway.requests == [("/api/agent/tools", Gateway.requests[0][1], None)]
     assert Gateway.requests[0][1]["Authorization"] == "Bearer example-token"
+
+
+def test_cli_discovery_uses_real_stdio_without_model_setup(client, tmp_path, monkeypatch):
+    from contextlib import contextmanager
+
+    from tests.e2e.tools import client_matrix, runner
+
+    _, env, _ = client
+    installed = tmp_path / "bin/adp"
+    installed.write_text("#!/bin/sh\nif [ \"$1\" = mcp ]; then exec " + shlex.quote(sys.executable)
+                         + " " + shlex.quote(str(installed.parent / "adp-mcp.py"))
+                         + "; fi\nprintf 'example-token\\n'\n")
+    original = Gateway.respond
+
+    def respond(gateway):
+        if gateway.path != "/api/agent/tools":
+            return original(gateway)
+        Gateway.requests.append((gateway.path, dict(gateway.headers), None))
+        listing = {"tools": [{"name": name, "inputSchema": {"type": "object",
+                            "x-adp-schema-version": "1.0"}} for name in client_matrix.OPERATIONS
+                             if not name.startswith("adp___")]}
+        data = json.dumps(listing).encode()
+        gateway.send_response(200)
+        gateway.send_header("Content-Length", str(len(data)))
+        gateway.end_headers()
+        gateway.wfile.write(data)
+
+    @contextmanager
+    def installation(*args):
+        yield installed, env, {"adp": "a" * 64, "adp-mcp.py": "b" * 64}
+
+    monkeypatch.setattr(Gateway, "do_GET", respond)
+    monkeypatch.setattr(runner, "installed_clients", installation)
+    # Local protocol fixture only: no genuine session import or provider call.
+    monkeypatch.setattr(runner, "import_session", lambda *args: None)
+    monkeypatch.setattr(runner, "configure_model_transport",
+                        lambda *args: pytest.fail("stdio discovery attempted native model setup"))
+    # The real stdio bridge filters private delivery names from the facade.
+    # With no native host, that partial inventory cannot qualify all-tool access.
+    with pytest.raises(ValueError, match="required public operation inventory"):
+        runner.harness_ac01("cli", gateway_url="https://example.invalid",
+                           gateway_revision="a" * 40, refresh_file="offline-only")
+    assert [request[0] for request in Gateway.requests] == ["/api/agent/tools"]
+    assert Gateway.provider_calls == 0
 
 
 def test_call_forwards_arguments_and_reports_receipt(client):
@@ -236,7 +282,8 @@ def setup_cli(tmp_path):
     home.mkdir()
     installed = tmp_path / "installed"
     installed.mkdir()
-    for name in ("adp", "adp_deployments.py", "bg-gateway-proxy.py", "bg-cognito-auth.sh", "adp-mcp.py", "adp_common.py"):
+    for name in ("adp", "adp_deployments.py", "bg-gateway-proxy.py", "bg-cognito-auth.sh", "adp-mcp.py", "adp_common.py",
+                 "adp_native_credential_handoff.py"):
         shutil.copy(cli_dir / name, installed / name)
     auth = home / ".bedrock-gateway"
     auth.mkdir()

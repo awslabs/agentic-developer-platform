@@ -72,9 +72,27 @@ def test_installer_checks_served_source_and_preserves_other_client_settings(serv
     assert not home.exists()
 
 
+def test_installed_cli_requires_private_host_for_full_inventory(served_cli):
+    from tests.e2e.tools.client_matrix import OPERATIONS, cli_call
+    from tests.e2e.tools.runner import MCPClient
+
+    origin, _ = served_cli
+    with installed_clients(origin, REVISION) as (installed, environ, _):
+        environ.update(ADP_CREW_TOOLS_URL=origin, ADP_CREW_TOOLS_TOKEN="a" * 64,
+                       ADP_CREW_RUN_ID=str(uuid4()))
+        with MCPClient([str(installed), "mcp"], environ=environ) as client:
+            listing = client.request("tools/list")
+        names = [tool["name"] for tool in listing["tools"]]
+        assert len(OPERATIONS) == 30
+        assert len(names) == 28
+        assert set(names) == set(OPERATIONS) - {"credentials___assume_role", "credentials___materialize"}
+        with pytest.raises(ValueError, match="client discovery differs from the required public operation inventory"):
+            cli_call(installed, environ, "adp___operations_list", {}, client_factory=MCPClient)
+
+
 @pytest.mark.parametrize("binding_change", ("foreign", "missing"))
 def test_installed_cli_invokes_real_mcp_process_for_owned_local_recovery(served_cli, binding_change):
-    from tests.e2e.tools.client_matrix import cli_call
+    from tests.e2e.tools.client_matrix import recovery_result
     from tests.e2e.tools.runner import MCPClient
 
     origin, _ = served_cli
@@ -91,13 +109,16 @@ def test_installed_cli_invokes_real_mcp_process_for_owned_local_recovery(served_
         record.chmod(0o600)
         environ.update(ADP_CREW_TOOLS_URL=origin, ADP_CREW_TOOLS_TOKEN="a" * 64,
                        ADP_CREW_RUN_ID=run_id)
-        result = cli_call(installed, environ, "adp___operations_list", {}, client_factory=MCPClient,
-                          owned={"operation_ref": operation_ref, "receipt_id": "owned-receipt",
-                                 "execution_id": execution_id})
-        assert result["source"] == "installed-cli-mcp"
+        owned = {"operation_ref": operation_ref, "receipt_id": "owned-receipt", "execution_id": execution_id}
+        with MCPClient([str(installed), "mcp"], environ=environ) as client:
+            assert client.version == "1.0.0"
+            response = client.request("tools/call", {"name": "adp___operations_list", "arguments": {}})
+        assert json.loads(response["content"][0]["text"]) == {"operations": [{
+            "operation_ref": operation_ref, "request_id": operation_ref, "tool": "websearch___search",
+            "execution_id": execution_id, "status": "pending"}]}
+        result = recovery_result(response, "adp___operations_list", owned)
         assert result["operation_ref"] == operation_ref
-        assert result["client_version"] == "1.0.0"
-        assert result["discovery_sha256"] and result["receipt_sha256"]
+        assert result["receipt_sha256"]
         assert json.loads(record.read_text())["request_id"] == operation_ref
         unowned_record = json.loads(record.read_text())
         if binding_change == "foreign":
@@ -105,10 +126,12 @@ def test_installed_cli_invokes_real_mcp_process_for_owned_local_recovery(served_
         else:
             del unowned_record["binding"]
         record.write_text(json.dumps(unowned_record))
+        with MCPClient([str(installed), "mcp"], environ=environ) as client:
+            response = client.request("tools/call", {"name": "adp___operations_list", "arguments": {}})
+        assert json.loads(response["content"][0]["text"]) == {"operations": []}
         with pytest.raises(ValueError, match="recovery list omitted the owned operation"):
-            cli_call(installed, environ, "adp___operations_list", {}, client_factory=MCPClient,
-                     owned={"operation_ref": operation_ref, "receipt_id": "owned-receipt",
-                            "execution_id": execution_id})
+            recovery_result(response, "adp___operations_list", owned)
+        assert json.loads(record.read_text()) == unowned_record
 
 
 @pytest.mark.parametrize("name", ("install.sh", "adp-mcp.py"))
@@ -167,6 +190,7 @@ def test_recovery_root_must_be_private_before_any_install(served_cli, tmp_path):
     origin, _ = served_cli
     root = tmp_path / "shared"
     root.mkdir(mode=0o755)
+    root.chmod(0o755)
     with pytest.raises(ValueError, match="owned private"):
         with installed_clients(origin, REVISION, recovery_root=root, recovery_id=str(uuid4())):
             pytest.fail("shared recovery root used")

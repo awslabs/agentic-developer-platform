@@ -74,6 +74,7 @@ from src.shared.models.audit import AuditLog
 from src.shared.models.base import Base
 from src.shared.models.organization import Department, Organization, Team, User
 from src.shared.models.vault import UserCredential
+from tests.auth.proxy_stream import stream_from_request
 
 # ---------------------------------------------------------------------------
 # Test infrastructure
@@ -389,6 +390,7 @@ class TestProxyRequest:
             mock_client.__aenter__ = AsyncMock(return_value=mock_client)
             mock_client.__aexit__ = AsyncMock(return_value=None)
             mock_client.request = AsyncMock(return_value=mock_response)
+            mock_client.stream = lambda **kwargs: stream_from_request(mock_client, **kwargs)
             mock_client_cls.return_value = mock_client
 
             client = _make_app(db, mock_sm=mock_sm)
@@ -447,6 +449,7 @@ class TestProxyRequest:
             mock_client.__aenter__ = AsyncMock(return_value=mock_client)
             mock_client.__aexit__ = AsyncMock(return_value=None)
             mock_client.request = _fake_request
+            mock_client.stream = lambda **kwargs: stream_from_request(mock_client, **kwargs)
             mock_client_cls.return_value = mock_client
 
             client = _make_app(db, mock_sm=mock_sm)
@@ -502,6 +505,7 @@ class TestProxyRequest:
             mock_client.__aenter__ = AsyncMock(return_value=mock_client)
             mock_client.__aexit__ = AsyncMock(return_value=None)
             mock_client.request = _fake_request
+            mock_client.stream = lambda **kwargs: stream_from_request(mock_client, **kwargs)
             mock_client_cls.return_value = mock_client
 
             client = _make_app(db, mock_sm=mock_sm)
@@ -551,6 +555,7 @@ class TestProxyRequest:
             mock_client.__aenter__ = AsyncMock(return_value=mock_client)
             mock_client.__aexit__ = AsyncMock(return_value=None)
             mock_client.request = AsyncMock(return_value=r)
+            mock_client.stream = lambda **kwargs: stream_from_request(mock_client, **kwargs)
             mock_client_cls.return_value = mock_client
 
             client = _make_app(db, mock_sm=mock_sm)
@@ -604,6 +609,7 @@ class TestProxyRequest:
             mock_client.__aenter__ = AsyncMock(return_value=mock_client)
             mock_client.__aexit__ = AsyncMock(return_value=None)
             mock_client.request = AsyncMock(return_value=r)
+            mock_client.stream = lambda **kwargs: stream_from_request(mock_client, **kwargs)
             mock_client_cls.return_value = mock_client
 
             client = _make_app(db, mock_sm=mock_sm)
@@ -661,6 +667,7 @@ class TestProxyRequest:
             mock_client.__aenter__ = AsyncMock(return_value=mock_client)
             mock_client.__aexit__ = AsyncMock(return_value=None)
             mock_client.request = AsyncMock(side_effect=_httpx.ConnectError("Connection refused"))
+            mock_client.stream = lambda **kwargs: stream_from_request(mock_client, **kwargs)
             mock_client_cls.return_value = mock_client
 
             client = _make_app(db, mock_sm=mock_sm)
@@ -717,6 +724,7 @@ class TestProxyRequestAllowlist:
             mock_client.__aenter__ = AsyncMock(return_value=mock_client)
             mock_client.__aexit__ = AsyncMock(return_value=None)
             mock_client.request = AsyncMock(return_value=r)
+            mock_client.stream = lambda **kwargs: stream_from_request(mock_client, **kwargs)
             mock_client_cls.return_value = mock_client
 
             client = _make_app(db, mock_sm=mock_sm)
@@ -902,6 +910,7 @@ class TestProxyRequestAllowlist:
             mock_client.__aenter__ = AsyncMock(return_value=mock_client)
             mock_client.__aexit__ = AsyncMock(return_value=None)
             mock_client.request = AsyncMock(return_value=r)
+            mock_client.stream = lambda **kwargs: stream_from_request(mock_client, **kwargs)
             mock_client_cls.return_value = mock_client
 
             client = _make_app(db, mock_sm=mock_sm)
@@ -1052,6 +1061,7 @@ class TestCredentialHostBinding:
             mock_client.__aenter__ = AsyncMock(return_value=mock_client)
             mock_client.__aexit__ = AsyncMock(return_value=None)
             mock_client.request = AsyncMock(return_value=r)
+            mock_client.stream = lambda **kwargs: stream_from_request(mock_client, **kwargs)
             mock_client_cls.return_value = mock_client
 
             client = _make_app(db, mock_sm=mock_sm)
@@ -1283,7 +1293,7 @@ class TestCredentialMaterialize:
         return sm
 
     @patch("src.internal.credential_routes.get_settings")
-    def test_ssh_key_returns_presigned_url(self, mock_settings, db: AsyncSession):
+    def test_file_delivery_refuses_before_secret_or_upload(self, mock_settings, db: AsyncSession):
         mock_settings.return_value = _settings_mock(bucket="test-bucket")
 
         asyncio.get_event_loop().run_until_complete(
@@ -1297,22 +1307,7 @@ class TestCredentialMaterialize:
         )
         mock_sm = self._mock_sm("-----BEGIN RSA PRIVATE KEY-----\n...\n-----END RSA PRIVATE KEY-----")
 
-        fake_url = "https://s3.amazonaws.com/test-bucket/vault/materialize/xyz?X-Amz-Signature=abc"
-
-        def _mock_upload_and_sign():
-            return fake_url
-
-        from src.internal.credential_binding import resolve_credential_binding
-
-        async def _selective_to_thread(fn, *args, **kwargs):
-            """Run binding resolution normally; mock S3 upload."""
-            if fn is resolve_credential_binding:
-                return fn(*args, **kwargs)
-            return fake_url
-
-        with (
-            patch("asyncio.to_thread", new=_selective_to_thread),
-        ):
+        with patch("boto3.client") as aws:
             client = _make_app(db, mock_sm=mock_sm, token_context=_fake_token_context(credential_scopes=["credential:materialize"]))
             resp = client.post(
                 "/internal/v1/credential-materialize",
@@ -1329,11 +1324,11 @@ class TestCredentialMaterialize:
                 },
             )
 
-        assert resp.status_code == 201
-        body = resp.json()
-        assert "materialize_url" in body
-        assert "expires_at" in body
-        assert "provenance_id" in body
+        assert resp.status_code == 503
+        assert resp.json()["detail"]["error"] == "credential_materialization_cleanup_unavailable"
+        assert "materialize_url" not in resp.text
+        mock_sm.get_secret.assert_not_called()
+        aws.assert_not_called()
 
     @patch("src.internal.credential_routes.get_settings")
     def test_non_file_type_returns_400(self, mock_settings, db: AsyncSession):
@@ -1473,7 +1468,7 @@ class TestCredentialMaterialize:
         assert resp.status_code == 503
 
     @patch("src.internal.credential_routes.get_settings")
-    def test_last_used_at_updated_on_materialize(self, mock_settings, db: AsyncSession):
+    def test_refused_materialization_does_not_mark_last_used(self, mock_settings, db: AsyncSession):
         mock_settings.return_value = _settings_mock(bucket="test-bucket")
 
         asyncio.get_event_loop().run_until_complete(
@@ -1487,18 +1482,7 @@ class TestCredentialMaterialize:
         )
         mock_sm = self._mock_sm("-----BEGIN RSA PRIVATE KEY-----\n...\n-----END")
 
-        fake_url = "https://s3.amazonaws.com/test-bucket/vault/materialize/xyz"
-
-        from src.internal.credential_binding import resolve_credential_binding
-
-        async def _selective_to_thread(fn, *args, **kwargs):
-            if fn is resolve_credential_binding:
-                return fn(*args, **kwargs)
-            return fake_url
-
-        with (
-            patch("asyncio.to_thread", new=_selective_to_thread),
-        ):
+        with patch("boto3.client") as aws:
             client = _make_app(db, mock_sm=mock_sm, token_context=_fake_token_context(credential_scopes=["credential:materialize"]))
             resp = client.post(
                 "/internal/v1/credential-materialize",
@@ -1515,13 +1499,16 @@ class TestCredentialMaterialize:
                 },
             )
 
-        assert resp.status_code == 201
+        assert resp.status_code == 503
+        assert resp.json()["detail"]["error"] == "credential_materialization_cleanup_unavailable"
+        mock_sm.get_secret.assert_not_called()
+        aws.assert_not_called()
 
         async def _check():
             stmt = select(UserCredential).where(UserCredential.id == "cred-mat-lastused")
             result = await db.execute(stmt)
             cred = result.scalar_one()
-            assert cred.last_used_at is not None
+            assert cred.last_used_at is None
 
         asyncio.get_event_loop().run_until_complete(_check())
 
@@ -1807,6 +1794,7 @@ async def test_identity_pointer_proxies_jira_as_user_without_exposing_token(db):
         upstream.__aenter__ = AsyncMock(return_value=upstream)
         upstream.__aexit__ = AsyncMock(return_value=None)
         upstream.request = AsyncMock(return_value=response)
+        upstream.stream = lambda **kwargs: stream_from_request(upstream, **kwargs)
         http_client.return_value = upstream
         result = client.post(
             "/internal/v1/proxy-request",
@@ -1945,6 +1933,7 @@ async def test_expired_identity_token_refreshes_without_user_action_or_cached_fa
     upstream.__aenter__ = AsyncMock(return_value=upstream)
     upstream.__aexit__ = AsyncMock(return_value=None)
     upstream.request = AsyncMock(return_value=MagicMock(status_code=200, headers={}, text='{"ok":true}'))
+    upstream.stream = lambda **kwargs: stream_from_request(upstream, **kwargs)
     settings = _settings_mock()
     settings.oauth_workload_name = "adp-tools-dev-oauth-user"
     client = _make_app(db, sm)
@@ -1979,3 +1968,91 @@ async def test_expired_identity_token_refreshes_without_user_action_or_cached_fa
     assert identity.get_workload_access_token_for_user_id.call_count == 3
     assert identity.get_resource_oauth2_token.call_count == 3
     sm.get_secret.assert_not_called()
+
+
+@pytest.mark.parametrize("case", ["wire", "decoded", "compressed", "declared"])
+def test_proxy_stream_caps_response_before_generic_receipt_or_further_chunks(case, db, monkeypatch):
+    class Upstream(httpx.AsyncByteStream):
+        def __init__(self):
+            self.chunks = 0
+            self.closed = False
+
+        async def __aiter__(self):
+            for _ in range(17 if case == "decoded" else 64):
+                self.chunks += 1
+                yield (b"\xe9" * 32768) if case == "decoded" else (b"x" * 65536)
+
+        async def aclose(self):
+            self.closed = True
+
+    stream = Upstream()
+    calls = []
+
+    async def handler(request):
+        calls.append(request)
+        headers = {"content-type": "text/plain; charset=iso-8859-1" if case == "decoded" else "text/plain"}
+        if case == "compressed":
+            headers["content-encoding"] = "gzip"
+        if case == "declared":
+            headers["content-length"] = str(4 * 1048576)
+        return httpx.Response(200, headers=headers, stream=stream)
+
+    actual_client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: actual_client(transport=httpx.MockTransport(handler), **kwargs))
+    monkeypatch.setattr("src.internal.credential_routes.socket.getaddrinfo", _fake_getaddrinfo_public)
+    monkeypatch.setattr("src.internal.credential_routes.get_settings", lambda: _settings_mock())
+    asyncio.get_event_loop().run_until_complete(_seed_credential(db, cred_id=f"proxy-stream-{case}"))
+    secret = MagicMock()
+    secret.get_secret.return_value = "synthetic-private-value"
+    client = _make_app(db, mock_sm=secret)
+    result = client.post(
+        "/internal/v1/proxy-request",
+        json={
+            "user_id": "user-alice",
+            "invocation_id": "delivery-run",
+            "agent_id": "agent-001",
+            "task_id": "task-001",
+            "service": "github",
+            "method": "GET",
+            "url": "https://api.github.com/user",
+        },
+        headers={"X-Internal-Api-Key": _VALID_KEY},
+    )
+
+    assert result.status_code == 502
+    assert result.json()["detail"] == (
+        "credential proxy response encoding unsupported" if case == "compressed" else "credential proxy response too large"
+    )
+    assert stream.chunks == {"wire": 17, "decoded": 17, "compressed": 0, "declared": 0}[case]
+    assert stream.closed
+    assert len(calls) == 1
+    assert calls[0].headers["accept-encoding"] == "identity"
+    assert "synthetic-private-value" not in result.text
+
+
+def test_proxy_deadline_never_outlives_verified_assertion(monkeypatch):
+    from types import SimpleNamespace
+
+    from src.internal.credential_binding import GatewayCredentialAuthority
+    from src.internal.credential_routes import _proxy_total_timeout
+
+    monkeypatch.setattr("src.internal.credential_routes.time.time", lambda: 100.0)
+    authority = GatewayCredentialAuthority(
+        user_id="user-alice",
+        tenant_id="org-test",
+        agent_id="tools-facade",
+        credential_ids=frozenset({"fixture"}),
+        assertion_expires_at=107,
+    )
+    request = SimpleNamespace(state=SimpleNamespace(agent_tools_credential_authority=authority))
+    assert _proxy_total_timeout(request) == 7.0
+    assert _proxy_total_timeout(SimpleNamespace(state=SimpleNamespace())) == 30.0
+    expired = GatewayCredentialAuthority(
+        user_id="user-alice",
+        tenant_id="org-test",
+        agent_id="tools-facade",
+        credential_ids=frozenset({"fixture"}),
+        assertion_expires_at=100,
+    )
+    with pytest.raises(HTTPException, match="expired tools assertion"):
+        _proxy_total_timeout(SimpleNamespace(state=SimpleNamespace(agent_tools_credential_authority=expired)))

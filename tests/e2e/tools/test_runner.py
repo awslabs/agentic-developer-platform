@@ -7,11 +7,67 @@ from xml.etree import ElementTree
 import pytest
 
 from tests.e2e.tools import runner
+from tests.e2e.tools.credential_integration import broker_ac01
 from tests.e2e.tools.process_bounds import ProcessLimitError
 
 SHA = "a" * 40
 IMAGE = "example.invalid/adp-tools-facade@sha256:" + "b" * 64
 GATEWAY_IMAGE = "example.invalid/adp-gateway@sha256:" + "c" * 64
+
+
+def test_broker_ac01_two_isolated_owners_and_private_outputs():
+    class Observer:
+        calls = {"owner-a": 0, "owner-b": 0}
+
+        def expected(self, fixture_id, attempt_id):
+            return {"source": "independent-broker-fixture", "credential_id": fixture_id,
+                    "sentinel": "private-" + fixture_id, "result": "safe-" + fixture_id,
+                    "url": "https://fixture.example.invalid/" + fixture_id}
+
+        def provider_calls(self, fixture_id, attempt_id):
+            return self.calls[fixture_id]
+
+        def generic_evidence(self, attempt_id):
+            return {"receipt": "metadata-only"}
+
+        def cleaned(self, attempt_id):
+            return True
+
+    observer = Observer()
+
+    class Driver:
+        isolated = True
+
+        def discover(self, attempt_id):
+            return [{"name": "credentials___" + operation, "inputSchema": {"properties": {"service": {"type": "string"}}}}
+                    for operation in ("list", "proxy_request", "assume_role", "materialize")]
+
+        def invoke(self, fixture_id, operation, arguments, attempt_id):
+            if operation == "list":
+                return [{"id": fixture_id, "service": "fixture", "label": "owned", "credential_type": "bearer"}]
+            assert arguments["url"].endswith(fixture_id)
+            observer.calls[fixture_id] += 1
+            return {"status": 200, "body": "safe-" + fixture_id}
+
+        def cleanup(self, attempt_id):
+            pass
+
+    assert broker_ac01(Driver(), observer)["status"] == "pass"
+    assert observer.calls == {"owner-a": 1, "owner-b": 1}
+
+    class LeakingDriver(Driver):
+        def invoke(self, fixture_id, operation, arguments, attempt_id):
+            response = super().invoke(fixture_id, operation, arguments, attempt_id)
+            return {"status": 200, "body": "private-" + fixture_id} if operation == "proxy_request" else response
+
+    assert broker_ac01(LeakingDriver(), Observer())["status"] == "fail"
+
+
+def test_broker_selector_requires_private_fixture(tmp_path, monkeypatch):
+    success, report = evaluate(tmp_path, monkeypatch, pattern="SCN-8073-01")
+    assert not success
+    assert report["scenarios"][0]["status"] == "blocked"
+    assert report["scenarios"][0]["evidence_scope"] == "repository-integration"
 
 
 class FixtureClient:
@@ -391,9 +447,10 @@ def test_search_ac04_three_client_matrix_checks_receipts_errors_costs_and_cleanu
     adapters = {}
     fixtures = {}
     for name in runner.CLIENTS:
-        pricing = matrix_fixture()
+        pricing = matrix_fixture(name)
         pricing.update(unit_cost_usd=0.007, expected_provider_calls=2)
-        pricing["all_in_quote"]["max_model_requests"] = 7
+        if name != "cli":
+            pricing["all_in_quote"]["max_model_requests"] = 7
         fixtures[name] = {"positive": positive, "pricing": pricing, "client_version": "fixture-" + name}
 
     def factory(name, fixture):
@@ -567,6 +624,10 @@ def test_repair_registry_keeps_both_story_families_and_local_acceptance_mapping(
     expected["SCN-8072-02"] = (8072, 2, "knowledge_ac02")
     expected["SCN-8072-03"] = (8072, 3, "knowledge_ac03")
     expected["SCN-8072-04"] = (8072, 4, "knowledge_ac04")
+    expected["SCN-8073-01"] = (8073, 1, "broker_ac01")
+    expected["SCN-8073-02"] = (8073, 2, "broker_ac02")
+    expected["SCN-8073-03"] = (8073, 3, "broker_ac03")
+    expected["SCN-8073-04"] = (8073, 4, "broker_ac04")
     cases = runner.select_scenarios("repair")
     assert {case.identifier: case.action for case in cases} == {
         identifier: mapping[2] for identifier, mapping in expected.items()
@@ -580,7 +641,7 @@ def test_repair_registry_keeps_both_story_families_and_local_acceptance_mapping(
     assert not success and report["live_attestation"] is False
     assert set(report["selected_scenario_ids"]) == set(expected)
     rows = report["scenarios"]
-    assert len(rows) == 170
+    assert len(rows) == 176
     assert {row["scenario_id"] for row in rows} == set(expected)
     for row in rows:
         issue, number, _ = expected[row["scenario_id"]]
@@ -588,7 +649,7 @@ def test_repair_registry_keeps_both_story_families_and_local_acceptance_mapping(
         assert row["local_scenario_id"] == f"SCN-{number:02}"
         assert row["tags"] == [f"@scenario {row['scenario_id']}", f"@story {issue}",
                                 f"@acceptance AC-{number:02}"]
-        assert row["status"] == ("blocked" if issue == 8068 else "not-run") and row["reason"]
+        assert row["status"] == ("blocked" if issue in {8068, 8073} else "not-run") and row["reason"]
         if issue == 8068:
             assert row["evidence_scope"] == "repository-integration"
     assert {row["client"] for row in rows if row["scenario_id"] == "SCN-8064-04"} == set(runner.CLIENTS)
@@ -619,7 +680,7 @@ def test_live_repair_selection_retains_every_id_and_requires_separate_bounded_ac
     } | {"SCN-8068-01", "SCN-8068-02", "SCN-8068-03", "SCN-8068-04",
          "SCN-8069-01", "SCN-8069-02", "SCN-8069-03", "SCN-8069-04",
          "SCN-8070-01", "SCN-8070-02", "SCN-8070-03", "SCN-8070-04",
-         "SCN-8071-01", "SCN-8071-02", "SCN-8071-03", "SCN-8071-04", "SCN-8072-01", "SCN-8072-02", "SCN-8072-03", "SCN-8072-04"}
+         "SCN-8071-01", "SCN-8071-02", "SCN-8071-03", "SCN-8071-04", "SCN-8072-01", "SCN-8072-02", "SCN-8072-03", "SCN-8072-04", "SCN-8073-01", "SCN-8073-02", "SCN-8073-03", "SCN-8073-04"}
     assert "SCN-8065-04 must run alone" in report["selection_error"]
     assert "qualification must enumerate every repair case" in report["selection_error"]
 
@@ -1139,13 +1200,13 @@ def test_offline_harness_ac02_uses_only_injected_fake_backend_and_readback(monke
             return provider_evidence()
 
     monkeypatch.setattr(runner, "import_session", lambda *args: calls.append(("import", args[2])))
-    monkeypatch.setattr(runner, "configure_model_transport", lambda *args: calls.append(("setup", args[0])))
-    observation = runner._offline_harness_ac02("cli", OPERATION, matrix_fixture(), gateway_url="https://example.invalid",
+    monkeypatch.setattr(runner, "configure_model_transport", lambda *args: pytest.fail("stdio cannot configure models"))
+    observation = runner._offline_harness_ac02("cli", OPERATION, matrix_fixture("cli"), gateway_url="https://example.invalid",
                                       gateway_revision=SHA, refresh_file="/protected/ref", observer=Observer(),
                                       recovery_root="/protected/recovery", recovery_id="00000000-0000-4000-8000-000000000001",
                                       client_factory=lambda command, *, environ: Client(), offline_installer=installation)
-    assert [call[0] for call in calls] == ["import", "setup", "tools/list", "tools/call", "provider"]
-    assert calls[3][1]["name"] == OPERATION and observation["installed_mcp_sha256"] == "b" * 64
+    assert [call[0] for call in calls] == ["import", "tools/list", "tools/call", "provider"]
+    assert calls[2][1]["name"] == OPERATION and observation["installed_mcp_sha256"] == "b" * 64
     assert observation["source"] == "offline-synthetic-backend"
     assert observation["estimated_all_in_usd"] and "reserved_all_in_usd" not in observation
     assert observation["provider_observation"]["source"] == "provider-control-plane"
@@ -1156,15 +1217,39 @@ def test_offline_harness_ac02_uses_only_injected_fake_backend_and_readback(monke
             return {**super().observe(**binding), "cleanup_status": "pending"}
 
     with pytest.raises(ValueError, match="cleanup"):
-        runner._offline_harness_ac02("cli", OPERATION, matrix_fixture(), gateway_url="https://example.invalid",
+        runner._offline_harness_ac02("cli", OPERATION, matrix_fixture("cli"), gateway_url="https://example.invalid",
                             gateway_revision=SHA, refresh_file="/protected/ref", observer=Unconfirmed(),
                             recovery_root="/protected/recovery", recovery_id="00000000-0000-4000-8000-000000000001",
                             client_factory=lambda command, *, environ: Client(), offline_installer=installation)
     with pytest.raises(runner.FixtureUnavailable):
-        runner._offline_harness_ac02("cli", OPERATION, matrix_fixture(), gateway_url="https://example.invalid",
+        runner._offline_harness_ac02("cli", OPERATION, matrix_fixture("cli"), gateway_url="https://example.invalid",
                            gateway_revision=SHA, refresh_file="/protected/ref", observer=None,
                            recovery_root="/protected/recovery", recovery_id="00000000-0000-4000-8000-000000000001",
                            client_factory=lambda command, *, environ: Client(), offline_installer=installation)
+
+
+@pytest.mark.parametrize("client_name", ("claude-code", "codex"))
+def test_native_harness_keeps_model_setup_before_fixture_work(monkeypatch, client_name):
+    from contextlib import contextmanager
+
+    from tests.e2e.tools.test_client_matrix import OPERATION, matrix_fixture
+
+    @contextmanager
+    def installation(*args, **kwargs):
+        yield Path("/isolated/adp"), {"HOME": "/isolated"}, {}
+
+    def setup(*args):
+        raise RuntimeError("native model setup required")
+
+    monkeypatch.setattr(runner, "import_session", lambda *args: None)
+    monkeypatch.setattr(runner, "configure_model_transport", setup)
+    monkeypatch.setattr(runner, "prepare_owned", lambda *args, **kwargs: pytest.fail("setup not validated"))
+    with pytest.raises(RuntimeError, match="native model setup required"):
+        runner._offline_harness_ac02(client_name, OPERATION, matrix_fixture(client_name),
+                                    gateway_url="https://example.invalid", gateway_revision=SHA,
+                                    refresh_file="offline-only", observer=object(), recovery_root="/private",
+                                    recovery_id="00000000-0000-4000-8000-000000000001",
+                                    offline_installer=installation, client_factory=None)
 
 
 def test_paid_installed_client_helper_refuses_ci_before_loading_any_fixture(monkeypatch):
@@ -1203,7 +1288,7 @@ def test_unconfirmed_cleanup_cannot_accept_a_matrix_cell(tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "harness_ac02", lambda *args, **kwargs: pytest.fail("paid call attempted"))
     passed = runner.evaluate("SCN-8067-02", tmp_path / "results", "https://example.invalid", SHA,
                              GATEWAY_IMAGE, IMAGE, command=[], live=False,
-                             client_fixture={"operations": {"websearch___search": matrix_fixture()}},
+                             client_fixture={"operations": {"websearch___search": matrix_fixture("cli")}},
                              provider_observer=object(), client_refresh_file="/protected/ref",
                              recovery_root=tmp_path, cell_filter="cli:websearch___search")
     report = json.loads((tmp_path / "results/evidence.json").read_text())
@@ -1328,7 +1413,7 @@ def test_non_ci_matrix_cannot_dispatch_without_authoritative_admission(tmp_path,
     monkeypatch.setattr(runner, "verify_gateway", lambda _: None)
     result = runner.evaluate("SCN-8067-02", tmp_path / "matrix", "https://example.invalid", SHA,
                              GATEWAY_IMAGE, IMAGE, command=[], live=False,
-                             client_fixture={"operations": {OPERATION: matrix_fixture()}},
+                             client_fixture={"operations": {OPERATION: matrix_fixture("cli")}},
                              provider_observer=object(), client_refresh_file="/protected/ref",
                              recovery_root=tmp_path, cell_filter="cli:" + OPERATION)
     row = json.loads((tmp_path / "matrix/evidence.json").read_text())["scenarios"][0]
@@ -1382,3 +1467,322 @@ def test_public_operation_exception_does_not_weaken_generic_secret_text_redactio
     assert runner.client_evidence_value({"operation": operation, "source": operation,
                                          "provider_observation": {"operation": operation}}) == {
         "operation": "[redacted]", "source": "[redacted]", "provider_observation": {"operation": "[redacted]"}}
+
+
+def test_broker_ac02_isolated_role_file_and_provider_oracle(tmp_path, monkeypatch):
+    from tests.e2e.tools.credential_integration import broker_ac02
+
+    class Observer:
+        def __init__(self, defect=None):
+            self.defect = defect
+            self.calls = {f"{owner}-{operation}": 0 for owner in ("owner-a", "owner-b")
+                          for operation in ("assume_role", "materialize")}
+            self.was_cleaned = False
+
+        def clock(self, attempt_id):
+            return 2_000_000_000
+
+        def expected(self, fixture_id, attempt_id):
+            operation = fixture_id.split("-", 2)[-1]
+            return {"source": "independent-broker-fixture", "owner_id": fixture_id[:7],
+                    "credential_id": fixture_id if self.defect != "shared_credential" else "shared",
+                    "receipt_id": "receipt-" + fixture_id, "service": "aws" if operation == "assume_role" else "ssh",
+                    "label": "owned", "sentinel": "private-" + fixture_id}
+
+        def provider_calls(self, fixture_id, attempt_id):
+            return self.calls[fixture_id]
+
+        def issued(self, fixture_id, attempt_id):
+            operation = fixture_id.split("-", 2)[-1]
+            duration = 900 if operation == "assume_role" else 300
+            if self.defect == "overlong" and operation == "assume_role":
+                duration += 1
+            return {"source": "independent-broker-fixture", "owner_id": fixture_id[:7],
+                    "credential_id": fixture_id, "receipt_id": "receipt-" + fixture_id,
+                    "issued_at": 2_000_000_000, "expires_at": 2_000_000_000 + duration,
+                    "recipient_bound": self.defect != "unbound", "volatile_sink": True}
+
+        def generic_evidence(self, attempt_id):
+            return {"receipt": "metadata-only" if self.defect != "leak" else "private-owner-a-materialize"}
+
+        def cleaned(self, attempt_id):
+            return self.was_cleaned and self.defect != "cleanup_unknown"
+
+    class Driver:
+        isolated = True
+
+        def __init__(self, observer):
+            self.observer = observer
+
+        def invoke(self, fixture_id, operation, arguments, attempt_id):
+            assert operation in fixture_id and not {"user_id", "agent_id", "task_id"} & arguments.keys()
+            assert arguments["use_seconds"] == (900 if operation == "assume_role" else 300)
+            self.observer.calls[fixture_id] += 2 if self.observer.defect == "duplicate" else 1
+            return {"receipt_id": "receipt-" + fixture_id, "status": "delivered"}
+
+        def cleanup(self, attempt_id):
+            self.observer.was_cleaned = True
+
+    observer = Observer()
+    result = broker_ac02(Driver(observer), observer)
+    assert result["status"] == "pass" and result["cleanup"]["status"] == "confirmed"
+    assert observer.calls == {fixture_id: 1 for fixture_id in observer.calls}
+    isolated_observer = Observer()
+    monkeypatch.setattr(runner, "verify_gateway", lambda _: None)
+    runner.evaluate(
+        "SCN-8073-02", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE, IMAGE,
+        command=["adp", "mcp"], client_factory=FixtureClient,
+        integration_driver_factory=lambda *_: Driver(isolated_observer), integration_observer=isolated_observer,
+    )
+    row = json.loads((tmp_path / "evidence.json").read_text())["scenarios"][0]
+    assert row["scenario_id"] == "SCN-8073-02" and row["status"] == "pass"
+    assert row["evidence_scope"] == "repository-integration"
+    assert row["cleanup"] == {"status": "confirmed"}
+    for defect in ("overlong", "shared_credential", "unbound", "leak", "duplicate"):
+        broken = Observer(defect)
+        assert broker_ac02(Driver(broken), broken)["status"] == "fail"
+    unknown = Observer("cleanup_unknown")
+    assert broker_ac02(Driver(unknown), unknown)["status"] == "blocked"
+
+
+def test_broker_ac02_selector_requires_private_fixture(tmp_path, monkeypatch):
+    success, report = evaluate(tmp_path, monkeypatch, pattern="SCN-8073-02")
+    assert not success
+    assert report["selected_scenario_ids"] == ["SCN-8073-02"]
+    assert report["scenarios"][0]["status"] == "blocked"
+    assert report["scenarios"][0]["evidence_scope"] == "repository-integration"
+
+
+def test_broker_ac03_isolated_denial_oracle_and_provider_counters(tmp_path, monkeypatch):
+    from tests.e2e.tools.credential_integration import broker_ac03
+
+    class Observer:
+        def __init__(self, defect=None):
+            self.defect = defect
+            self.calls = {owner: 0 for owner in ("owner-a", "owner-b")}
+            self.clock_reads = 0
+            self.was_cleaned = False
+
+        def clock(self, attempt_id):
+            self.clock_reads += 1
+            return 2_000_000_000 + (self.defect == "clock_changed" and self.clock_reads > 1)
+
+        def expected(self, fixture_id, attempt_id):
+            return {"source": "independent-broker-fixture", "owner_id": fixture_id,
+                    "credential_id": "credential-" + fixture_id, "service": "service-" + fixture_id,
+                    "label": "owned", "sentinel": "sentinel-" + fixture_id}
+
+        def provider_calls(self, fixture_id, attempt_id):
+            return self.calls[fixture_id]
+
+        def generic_evidence(self, attempt_id):
+            return {"receipt": "sentinel-owner-a" if self.defect == "leak" else "metadata-only"}
+
+        def cleaned(self, attempt_id):
+            return self.was_cleaned and self.defect != "cleanup_unknown"
+
+    class Driver:
+        isolated = True
+
+        def __init__(self, observer):
+            self.observer = observer
+
+        def invoke(self, fixture_id, operation, arguments, attempt_id):
+            if self.observer.defect == "provider_called":
+                self.observer.calls[fixture_id] += 1
+            if {"user_id", "agent_id", "task_id"} & arguments.keys():
+                return {"status": "denied", "error": "unexpected" if self.observer.defect == "forgery_accepted" else "identity_binding_failed"}
+            if operation == "list":
+                return ["credential-owner-b"] if self.observer.defect == "foreign_visible" else []
+            return {"status": "denied", "error": "unexpected" if self.observer.defect == "foreign_accepted" else "credential_not_found"}
+
+        def cleanup(self, attempt_id):
+            self.observer.was_cleaned = True
+
+    observer = Observer()
+    result = broker_ac03(Driver(observer), observer)
+    assert result["status"] == "pass" and result["cleanup"]["status"] == "confirmed"
+    assert result["observations"]["denied_attempts"] == 32
+    assert observer.calls == {owner: 0 for owner in observer.calls}
+
+    isolated_observer = Observer()
+    monkeypatch.setattr(runner, "verify_gateway", lambda _: None)
+    runner.evaluate(
+        "SCN-8073-03", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE, IMAGE,
+        command=["adp", "mcp"], client_factory=FixtureClient,
+        integration_driver_factory=lambda *_: Driver(isolated_observer), integration_observer=isolated_observer,
+    )
+    row = json.loads((tmp_path / "evidence.json").read_text())["scenarios"][0]
+    assert row["scenario_id"] == "SCN-8073-03" and row["status"] == "pass"
+    assert row["evidence_scope"] == "repository-integration"
+    assert row["cleanup"] == {"status": "confirmed"}
+
+    for defect in ("provider_called", "forgery_accepted", "foreign_visible", "foreign_accepted", "leak", "clock_changed"):
+        broken = Observer(defect)
+        assert broker_ac03(Driver(broken), broken)["status"] == "fail"
+    unknown = Observer("cleanup_unknown")
+    assert broker_ac03(Driver(unknown), unknown)["status"] == "blocked"
+
+
+def test_broker_ac03_selector_requires_private_fixture(tmp_path, monkeypatch):
+    success, report = evaluate(tmp_path, monkeypatch, pattern="SCN-8073-03")
+    assert not success
+    assert report["selected_scenario_ids"] == ["SCN-8073-03"]
+    assert report["scenarios"][0]["status"] == "blocked"
+    assert report["scenarios"][0]["evidence_scope"] == "repository-integration"
+
+
+def test_broker_ac04_client_matrix_revocation_and_independent_oracles(tmp_path, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from tests.e2e.tools.credential_integration import OPERATIONS as BROKER_OPERATIONS
+    from tests.e2e.tools.credential_integration import broker_ac04
+    from tests.e2e.tools.test_client_matrix import matrix_fixture
+
+    class Observer:
+        def __init__(self, defect=None):
+            self.defect = defect
+            self.calls = {f"{client}-{operation}": 0 for client in runner.CLIENTS for operation in BROKER_OPERATIONS}
+            self.cleaned_attempts = set()
+
+        def pricing(self, client_name, attempt_id):
+            quote = matrix_fixture()["all_in_quote"]
+            quote["max_model_requests"] = 8
+            if client_name == "cli":
+                quote.update(max_model_requests=0, max_input_tokens=0, max_output_tokens=0,
+                             input_token_usd="0", output_token_usd="0")
+            changes = {
+                "overhead": {"startup_usd": "4"}, "retries": {"max_retries": 1},
+                "stale_quote": {"effective_at": (datetime.now(UTC) - timedelta(days=2)).isoformat()},
+                "unpriced_model": {"input_token_usd": "0"},
+                "underpriced_model": {"max_model_requests": 7},
+                "stdio_model": {"input_token_usd": "0.01"},
+            }
+            quote.update(changes.get(self.defect, {}))
+            return {"source": "independent-test-pricing", "max_sessions": 1, "ttl_seconds": 300,
+                    "cleanup_seconds": 600, "per_call_usd": "0" if self.defect == "unpriced" else "1",
+                    "max_cell_usd": "6", "all_in_quote": None if self.defect == "no_quote" else quote}
+
+        def client_version(self, client_name, attempt_id):
+            return {"source": "independent-client-install", "name": client_name,
+                    "version": "not-pinned" if self.defect == "version" else "fixture-v1"}
+
+        def expected(self, fixture_id, attempt_id):
+            client_name, operation = fixture_id.rsplit("-", 1)
+            return {"source": "independent-broker-fixture", "client": client_name, "operation": operation,
+                    "credential_id": "shared" if self.defect == "shared_credential" else fixture_id,
+                    "service": "fixture", "label": fixture_id,
+                    "sentinel": "PRIVATE_" + fixture_id, "receipt_id": "receipt-" + fixture_id,
+                    "result": "harmless-response", "issued_at": 2000000000,
+                    "expires_at": 2000000900 if operation == "assume_role" else 2000000300,
+                    "use_seconds": 900 if operation == "assume_role" else 300}
+
+        def provider_calls(self, fixture_id, attempt_id):
+            return self.calls[fixture_id]
+
+        def generic_evidence(self, attempt_id):
+            return {"canary": "PRIVATE_cli-materialize"} if self.defect == "leak" else {"receipt": "metadata-only"}
+
+        def session(self, attempt_id):
+            return {"source": "independent-broker-fixture", "count": 2 if self.defect == "second_session" else 1,
+                    "ttl_seconds": 300, "cleanup_seconds": 600}
+
+        def expired(self, attempt_id, fixture_id=None, receipt_id=None):
+            return self.defect != "unexpired"
+
+        def cleaned(self, attempt_id):
+            return attempt_id in self.cleaned_attempts and self.defect != "cleanup_unknown"
+
+    class Driver:
+        isolated = True
+        authorized = True
+        version = "fixture-v1"
+
+        def __init__(self, observer, client_name):
+            self.observer = observer
+            self.client_name = client_name
+            self.revoked = set()
+
+        def discover(self, attempt_id):
+            return [{"name": "credentials___" + operation, "inputSchema": {"properties": {}}}
+                    for operation in BROKER_OPERATIONS]
+
+        def invoke(self, operation, arguments, attempt_id):
+            item = self.observer.expected(fixture_id=self.client_name + "-" + operation, attempt_id=attempt_id)
+            if item["credential_id"] in self.revoked:
+                if self.observer.defect == "provider_after_revoke":
+                    self.observer.calls[item["credential_id"]] += 1
+                return ({"status": "completed"} if self.observer.defect == "accepted_after_revoke" else
+                        {"status": "denied", "error": "consent_revoked"})
+            if operation != "list":
+                self.observer.calls[item["credential_id"]] += 1
+            if operation == "list":
+                return [{"id": item["credential_id"], "service": item["service"], "label": item["label"]}]
+            if operation == "proxy_request":
+                return {"status": 200, "body": item["result"]}
+            return {"status": "completed", "delivery": "private", "receipt_id": item["receipt_id"],
+                    "expires_at": item["expires_at"]}
+
+        def revoke(self, operation, arguments, attempt_id):
+            self.revoked.add(arguments["credential_id"])
+            return {"status": "revoked"}
+
+        def cleanup(self, attempt_id):
+            self.observer.cleaned_attempts.add(attempt_id)
+
+    observer = Observer()
+    for client_name in runner.CLIENTS:
+        result = broker_ac04(Driver(observer, client_name), observer, client_name)
+        assert result["status"] == "pass" and result["cleanup"]["status"] == "confirmed"
+        assert result["observations"]["operations"] == list(BROKER_OPERATIONS)
+        assert result["observations"]["pricing_source_revision"] == "a" * 40
+        assert float(result["observations"]["estimated_all_in_usd"]) > 3
+        assert "reserved_all_in_usd" not in result["observations"]
+    assert all(value == (0 if name.endswith("-list") else 1) for name, value in observer.calls.items())
+
+    monkeypatch.setattr(runner, "verify_gateway", lambda _: None)
+    integration_observer = Observer()
+    runner.evaluate(
+        "SCN-8073-04", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE, IMAGE,
+        command=["adp", "mcp"], client_factory=FixtureClient,
+        integration_driver_factory=lambda case, client_name, tool: Driver(integration_observer, client_name),
+        integration_observer=integration_observer,
+    )
+    rows = json.loads((tmp_path / "evidence.json").read_text())["scenarios"]
+    assert {row["client"] for row in rows} == set(runner.CLIENTS)
+    assert len(rows) == 3 and all(row["scenario_id"] == "SCN-8073-04" and row["status"] == "pass" and
+                                  row["evidence_scope"] == "repository-integration" and
+                                  row["cleanup"] == {"status": "confirmed"} for row in rows)
+
+    for defect in ("version", "shared_credential", "leak", "second_session", "unexpired", "provider_after_revoke", "accepted_after_revoke"):
+        broken = Observer(defect)
+        assert broker_ac04(Driver(broken, "cli"), broken, "cli")["status"] == "fail"
+    unknown = Observer("cleanup_unknown")
+    assert broker_ac04(Driver(unknown, "cli"), unknown, "cli")["status"] == "blocked"
+    unpriced = Observer("unpriced")
+    with pytest.raises(runner.FixtureUnavailable, match="ceiling"):
+        broker_ac04(Driver(unpriced, "cli"), unpriced, "cli")
+    for client_name in runner.CLIENTS:
+        defects = ("no_quote", "overhead", "retries", "stale_quote")
+        defects += ("stdio_model",) if client_name == "cli" else ("unpriced_model", "underpriced_model")
+        for defect in defects:
+            broken = Observer(defect)
+            with pytest.raises(runner.FixtureUnavailable, match="all-in broker pricing"):
+                broker_ac04(Driver(broken, client_name), broken, client_name)
+            assert not any(broken.calls.values()), (client_name, defect)
+
+
+def test_broker_ac04_missing_protected_fixture_blocks_without_provider_calls(tmp_path, monkeypatch):
+    success, report = evaluate(tmp_path, monkeypatch, pattern="SCN-8073-04")
+    assert not success and report["selected_scenario_ids"] == ["SCN-8073-04"]
+    assert len(report["scenarios"]) == len(runner.CLIENTS)
+    assert all(row["status"] == "blocked" and row["evidence_scope"] == "repository-integration" and
+               row["cleanup"]["status"] == "not-run" for row in report["scenarios"])
+
+    monkeypatch.setattr(runner, "verify_gateway", lambda _: None)
+    runner.evaluate("SCN-8073-04", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE, IMAGE,
+                    command=["adp", "mcp"], client_factory=FixtureClient, live=True)
+    rows = json.loads((tmp_path / "evidence.json").read_text())["scenarios"]
+    assert len(rows) == len(runner.CLIENTS)
+    assert all(row["status"] == "blocked" and row["evidence_scope"] == "deployed-target" and
+               "protected broker deployment" in row["reason"] for row in rows)

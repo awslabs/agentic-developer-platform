@@ -74,6 +74,10 @@ case "$1 $2" in
   "ssm get-parameters") echo '{"Parameters":[],"InvalidParameters":[]}' ;;
   "ssm get-parameter")
     case "$*" in
+      *gateway/native-credentials-config*)
+        echo "An error occurred (${TEST_NATIVE_CONFIG_ERROR:-ParameterNotFound}) when calling GetParameter" >&2
+        exit 254
+        ;;
       *model-root-bindings*|*arc-model-bindings*) echo '[]' ;;
       # Digest allowlists: empty means "no pinned images" (Terraform seeds " ").
       *chat-authority-worker-images*|*chat-sandbox-image-digests*|*chat-crew-image-digests*) echo "" ;;
@@ -256,6 +260,9 @@ def harness(tmp_path):
 
     signing_helper = Path("modules/gateway/scripts/ensure-signing-secret.py")
     _write_exec(root / signing_helper, (_REPO_ROOT / signing_helper).read_text())
+
+    native_config_helper = Path("modules/gateway/scripts/native-credential-config.py")
+    _write_exec(root / native_config_helper, (_REPO_ROOT / native_config_helper).read_text())
 
     # deploy-all invokes this validator with python3 before continuing the
     # gateway phase.  Keep the offline scope harness self-contained: the
@@ -451,6 +458,16 @@ class TestHarnessIsOffline:
     def test_script_parses(self):
         result = subprocess.run(["bash", "-n", str(_DEPLOY_ALL)], capture_output=True, text=True)
         assert result.returncode == 0, f"deploy-all.sh is not valid bash: {result.stderr}"
+
+
+class TestNativeCredentialConfiguration:
+    @pytest.mark.parametrize("error", ["AccessDeniedException", "ExpiredTokenException"])
+    def test_unreadable_configuration_stops_gateway_deployment(self, harness, error):
+        result = harness("--gateway-only", env={"TEST_NATIVE_CONFIG_ERROR": error})
+        assert result.returncode != 0
+        assert "Cannot read native credential configuration; deployment refused" in result.stderr
+        assert "Step 4/11: Build and deploy gateway" in result.stdout
+        assert "Step 5/11" not in result.stdout
 
 
 class TestSuperplaneModuleBoundary:

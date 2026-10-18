@@ -36,6 +36,7 @@ from tests.e2e.tools.browser_integration import browser_ac01, browser_ac02, brow
 from tests.e2e.tools.access_scenarios import ACCESS_LIVE_FIXTURE, access_verdict, run_access_fixture
 from tests.e2e.tools.cleanup_integration import cleanup_ac01, cleanup_ac02, cleanup_ac03, cleanup_ac04
 from tests.e2e.tools.knowledge_integration import KNOWLEDGE_OPERATIONS, knowledge_ac01, knowledge_ac02, knowledge_ac03, knowledge_ac04
+from tests.e2e.tools.credential_integration import broker_ac01, broker_ac02, broker_ac03, broker_ac04
 from tests.e2e.tools.release_observer import from_environment as release_observer_from_environment, private_json
 from tests.e2e.tools.scenarios import (
     BASE_STORIES,
@@ -101,6 +102,10 @@ SCENARIOS = tuple(
     Scenario("SCN-8072-02", ("AC-02",), "knowledge_ac02"),
     Scenario("SCN-8072-03", ("AC-03",), "knowledge_ac03"),
     Scenario("SCN-8072-04", ("AC-04",), "knowledge_ac04"),
+    Scenario("SCN-8073-01", ("AC-01",), "broker_ac01"),
+    Scenario("SCN-8073-02", ("AC-02",), "broker_ac02"),
+    Scenario("SCN-8073-03", ("AC-03",), "broker_ac03"),
+    Scenario("SCN-8073-04", ("AC-04",), "broker_ac04"),
 )
 FIXTURES = {fixture.identifier: fixture for fixture in LIFECYCLE_FIXTURES}
 
@@ -418,7 +423,7 @@ def validate_interpreter_ac04_fixture(client_name, fixture):
             not 0 < pricing["max_cost_usd"] <= 20 or
             pricing["expected_provider_calls"] * pricing["unit_cost_usd"] > pricing["max_cost_usd"]):
         raise FixtureUnavailable("priced and authorized interpreter session with 300/600-second limits required")
-    return reserve_all_in(pricing)
+    return reserve_all_in(pricing, execution_kind="stdio" if client_name == "cli" else "model")
 
 
 def interpreter_ac04(client_name, fixture, adapter, observer):
@@ -544,7 +549,7 @@ def search_ac04(client_name, fixture, adapter, observer):
         raise FixtureUnavailable("isolated per-client search matrix and priced fixture required")
     pricing = fixture["pricing"]
     positive = fixture["positive"]
-    reservation = validate_fixture(pricing)
+    reservation = validate_fixture(pricing, client_name=client_name)
     if (pricing["arguments"] != {"query": positive.get("query")} or pricing["setup"] or
             pricing["expected_provider_calls"] != 2 or
             pricing["unit_cost_usd"] != positive.get("unit_cost_usd") or
@@ -1003,7 +1008,8 @@ def harness_ac01(client_name, *, gateway_url, gateway_revision, refresh_file, cl
         raise ValueError("unknown installed client")
     with installed_clients(gateway_url, gateway_revision) as (installed, environ, hashes):
         import_session(installed, environ, refresh_file)
-        configure_model_transport(installed, environ)
+        if client_name != "cli":
+            configure_model_transport(installed, environ)
         with client_factory([str(installed), "mcp"], environ=environ) as client:
             discovery = check_discovery(client.request("tools/list"))
             mcp_version = client.version
@@ -1035,7 +1041,7 @@ def _offline_harness_ac02(client_name, operation, fixture, *, gateway_url, gatew
                           refresh_file, observer, recovery_root, recovery_id, offline_installer,
                           client_factory, models=None):
     """Exercise fake MCP adapters only; never called by the protected evaluation path."""
-    reservation = validate_fixture(fixture)
+    reservation = validate_fixture(fixture, client_name=client_name)
     if observer is None:
         raise FixtureUnavailable("independent provider readback unavailable")
     if client_name not in CLIENTS or operation not in OPERATIONS:
@@ -1045,7 +1051,8 @@ def _offline_harness_ac02(client_name, operation, fixture, *, gateway_url, gatew
     with offline_installer(gateway_url, gateway_revision, recovery_root=recovery_root,
                            recovery_id=recovery_id) as (installed, environ, hashes):
         import_session(installed, environ, refresh_file)
-        configure_model_transport(installed, environ)
+        if client_name != "cli":
+            configure_model_transport(installed, environ)
         owned = prepare_owned(installed, environ, fixture["setup"], client_factory=client_factory)
         arguments = resolve_arguments(fixture["arguments"], owned)
         if client_name == "cli":
@@ -1172,6 +1179,8 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
                            else [(client_name, operation) for client_name in CLIENTS for operation in KNOWLEDGE_OPERATIONS] +
                                 [("engine-worker", "acl")] if case.action == "knowledge_ac04"
                            else [("cli", "search")] if case.action in {"knowledge_ac02", "knowledge_ac03"}
+                           else [(client_name, "broker") for client_name in CLIENTS] if case.action == "broker_ac04"
+                           else [("cli", "broker")] if case.action in {"broker_ac01", "broker_ac02", "broker_ac03"}
                            else [("cli", "gateway")] if case.action == "access_live"
                            else [("operator", "release")] if case.action in {"release_ac01", "release_ac02", "release_ac03", "release_ac04"}
                            else matrix_cells(case.identifier))]
@@ -1265,6 +1274,30 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
                         except FixtureUnavailable as exc:
                             row["reason"] = str(exc)
                         continue
+                    if case.action in {"broker_ac01", "broker_ac02", "broker_ac03", "broker_ac04"}:
+                        row["cleanup"] = {"status": "not-run"}
+                        row["evidence_scope"] = "deployed-target" if live and case.action == "broker_ac04" else "repository-integration"
+                        if live and case.action != "broker_ac04":
+                            row["status"] = "blocked"
+                            row["reason"] = "local broker fixture cannot establish deployed acceptance"
+                            continue
+                        try:
+                            driver = integration_driver_factory(case, client_name, tool) if integration_driver_factory else None
+                            if live and (driver is None or integration_observer is None or
+                                         getattr(driver, "deployed_target", False) is not True or
+                                         getattr(integration_observer, "deployed_target", False) is not True):
+                                row["status"] = "blocked"
+                                row["reason"] = "protected broker deployment, owner consent and independent provider observer required"
+                                continue
+                            if case.action == "broker_ac04":
+                                row.update(broker_ac04(driver, integration_observer, client_name))
+                            else:
+                                selector = {"broker_ac01": broker_ac01, "broker_ac02": broker_ac02, "broker_ac03": broker_ac03}[case.action]
+                                row.update(selector(driver, integration_observer))
+                        except FixtureUnavailable as exc:
+                            row["status"] = "blocked"
+                            row["reason"] = str(exc)
+                        continue
                     if case.action == "browser_ac01":
                         row["cleanup"] = {"status": "not-run", "provider_termination": None}
                         row["evidence_scope"] = "repository-integration"
@@ -1306,7 +1339,7 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
                                 continue
                             try:
                                 try:
-                                    reservation = validate_fixture(client_fixture["browser_lifecycle"])
+                                    reservation = validate_fixture(client_fixture["browser_lifecycle"], client_name=client_name)
                                 except ValueError:
                                     row["status"] = "blocked"
                                     row["reason"] = "priced authorized browser lifecycle fixture unavailable"
@@ -1410,7 +1443,7 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
                         if fixture is None or provider_observer is None or not client_refresh_file or not recovery_root:
                             row["reason"] = "priced authorized fixture, private recovery home, installed session or independent observer unavailable"
                             continue
-                        reservation = validate_fixture(fixture)
+                        reservation = validate_fixture(fixture, client_name=client_name)
                         if estimated_all_in + reservation["reserved_usd"] > Decimal("20"):
                             row["reason"] = "run-wide $20 cost bound exceeded"
                             continue
@@ -1498,7 +1531,7 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
                         if any(not isinstance(matrix.get(name), dict) or
                                matrix[name].get("positive") != fixture.get("positive") for name in CLIENTS):
                             raise ValueError("every client must run the same positive and negative search matrix")
-                        reservation = validate_fixture(fixture.get("pricing"))
+                        reservation = validate_fixture(fixture.get("pricing"), client_name=client_name)
                         if estimated_all_in + reservation["reserved_usd"] > Decimal("20"):
                             row["status"] = "blocked"
                             row["reason"] = "run-wide $20 cost bound exceeded"

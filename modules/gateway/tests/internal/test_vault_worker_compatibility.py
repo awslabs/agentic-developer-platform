@@ -17,6 +17,7 @@ from src.shared.database import get_db
 from src.shared.models.audit import AuditLog
 from src.shared.models.organization import Organization, User
 from src.shared.models.vault import UserCredential
+from tests.auth.proxy_stream import stream_from_request
 
 
 @pytest.fixture
@@ -165,6 +166,7 @@ async def test_proxy_injects_selected_key_and_preserves_host_restriction(vault):
     context = MagicMock()
     upstream = context.__aenter__.return_value
     upstream.request = AsyncMock(return_value=httpx.Response(200, text="provider-ok"))
+    upstream.stream = lambda **kwargs: stream_from_request(upstream, **kwargs)
     with (
         patch("src.internal.credential_routes.socket.getaddrinfo", return_value=[(2, 1, 6, "", ("93.184.216.34", 443))]),
         patch("src.internal.credential_routes.httpx.AsyncClient", return_value=context),
@@ -184,7 +186,7 @@ async def test_proxy_injects_selected_key_and_preserves_host_restriction(vault):
 
 
 @pytest.mark.asyncio
-async def test_file_materialization_and_metadata_remain_available(vault):
+async def test_file_materialization_refused_without_secret_effects_and_metadata_remains_available(vault):
     vault.cred.credential_type = "config_file"
     await vault.db.commit()
     with patch("boto3.client") as aws:
@@ -192,9 +194,10 @@ async def test_file_materialization_and_metadata_remain_available(vault):
         response = vault.client.post(
             "/internal/v1/credential-materialize", json=vault.body, headers={**vault.headers, "X-Agent-Scopes": "credential:materialize"}
         )
-        assert response.status_code == 201, response.text
-        assert aws.return_value.put_object.call_args.kwargs["Body"] == b"fixture-api-key"
-        assert aws.return_value.generate_presigned_url.call_args.kwargs["ExpiresIn"] == 300
+        assert response.status_code == 503, response.text
+        assert response.json()["detail"]["error"] == "credential_materialization_cleanup_unavailable"
+        aws.assert_not_called()
+        vault.sm.get_secret.assert_not_called()
     response = vault.client.get(
         "/internal/v1/user-credentials", params={"user_id": "vault-user", "invocation_id": "vault-run"}, headers=vault.headers
     )

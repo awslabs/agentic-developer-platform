@@ -17,6 +17,7 @@ from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import UUID, uuid4
 
+import adp_native_credential_handoff as native_handoff
 from adp_common import _jwt_claims, authenticated_scope
 
 
@@ -259,6 +260,8 @@ def operation_result(receipt, request_id):
 
 
 def submit_operation(record, *, recover=False):
+    if record["tool"] in native_handoff.PRIVATE_TOOLS:
+        return private_operation(record, action="status" if recover else "submit")
     if recover and record.get("status") == "rejected":
         return operation_result({"status": "rejected", "message": "Original operation was rejected before dispatch"},
                                 record["request_id"])
@@ -389,6 +392,10 @@ def stateful_binding(tool, arguments):
 def lifecycle_call(name, arguments):
     record = load_operation(arguments.get("operation_ref", arguments.get("request_id")))
     request_id = record["request_id"]
+    if record["tool"] in native_handoff.PRIVATE_TOOLS:
+        if name == "adp___artifact_read":
+            return private_result(record, {"request_id": request_id, "status": "unknown", "code": "native_private_artifact_unavailable"})
+        return private_operation(record, action="cancel" if name == "adp___execution_close" else "status")
     try:
         binding = gateway_context()["binding"]
     except ToolError as exc:
@@ -441,6 +448,58 @@ def lifecycle_call(name, arguments):
         return operation_result({"status": status, "message": str(exc)}, request_id)
 
 
+def private_result(record, result):
+    result = native_handoff.project_result(result, record["request_id"])
+    result = {**result, "operation_ref": record["request_id"],
+              "recovery": ("Read adp___operation_status with this original operation_ref. "
+                           "Private delivery is never retried or recovered as an artifact.")}
+    failed = (result.get("delivery_state") in {"failed", "unavailable", "unknown", "cancelled", "expired"}
+              or result.get("status") in {"denied", "expired", "unknown"}
+              or (result.get("delivery_state") == "completed" and
+                  (result.get("exit_code") != 0 or result.get("cleanup") != "complete"
+                   or result.get("acknowledgement") != "confirmed")))
+    return {"content": [{"type": "text", "text": json.dumps(result, sort_keys=True)}], "isError": failed}
+
+
+def private_operation(record, *, action):
+    request_id = record["request_id"]
+    try:
+        native_handoff.validate_arguments(record["tool"], record["arguments"])
+        # Recover with the currently native-authenticated coordinator; it reads
+        # issuer metadata with its own JWT. Generic facade authority is unused.
+        binding = native_handoff.current_binding()
+        if action == "submit":
+            readiness = native_handoff.ready()
+            if readiness["binding"] != binding or record["tool"] not in readiness["result"]["tools"]:
+                raise native_handoff.UnavailableError()
+            instance = readiness["instance"]
+            record["binding"] = {"mode": "native-private", "binding": binding}
+            record["private_host"] = True
+            store_operation(record)
+        else:
+            if record.get("binding") != {"mode": "native-private", "binding": binding}:
+                raise native_handoff.UnavailableError("native_host_changed")
+            # Recovery requires fresh issuer authority but does not require the
+            # original profile/executable/key still to be available for new use.
+            instance = native_handoff.rpc(binding, "connect")["instance"]
+        response = native_handoff.rpc(binding, action, instance=instance, request_id=request_id,
+                                      tool=record["tool"], arguments=record["arguments"])
+        result = response["result"]
+        if "state" in result:
+            raise native_handoff.UnavailableError()
+        if any(key in record and key in result and record[key] != result[key] for key in native_handoff.IDS):
+            raise native_handoff.UnavailableError("native_request_conflict")
+        for key in ("execution_id", "receipt_id", "status"):
+            if key in result:
+                record[key] = result[key]
+        store_operation(record)
+        return private_result(record, result)
+    except native_handoff.UnavailableError as error:
+        record["status"] = "unknown"
+        store_operation(record)
+        return private_result(record, {"request_id": request_id, "status": "unknown", "code": error.code})
+
+
 def handle(message):
     method = message.get("method")
     if method == "initialize":
@@ -451,11 +510,17 @@ def handle(message):
         listing = gateway_request("/agent/tools")
         tools = []
         for tool in listing["tools"]:
+            if tool["name"] in native_handoff.PRIVATE_TOOLS:
+                continue  # These names can only come from the local native host.
             if tool["name"] in {"browser___start", "code_interpreter___start"}:
                 schema = tool["inputSchema"]
                 tool = {**tool, "inputSchema": {**schema, "properties": {**schema.get("properties", {}),
                     "ttl_seconds": {"type": "integer", "minimum": 1, "maximum": 900}}}}
             tools.append(tool)
+        try:
+            tools += native_handoff.descriptors(native_handoff.ready()["result"]["tools"])
+        except native_handoff.UnavailableError:
+            pass
         return {"tools": tools + LOCAL_TOOLS}
     if method == "tools/call":
         params = message.get("params") or {}
@@ -468,7 +533,12 @@ def handle(message):
         if tool.startswith("adp___"):
             validate_local_arguments(tool, arguments)
         if tool == "adp___operations_list":
-            return {"content": [{"type": "text", "text": json.dumps({"operations": recent_operations(gateway_context()["binding"])})}]}
+            operations = recent_operations(gateway_context()["binding"])
+            try:
+                operations += recent_operations({"mode": "native-private", "binding": native_handoff.current_binding()})
+            except (native_handoff.UnavailableError, OSError, ValueError):
+                pass
+            return {"content": [{"type": "text", "text": json.dumps({"operations": operations})}]}
         if tool == "adp___operation_retry":
             record = load_operation(arguments.get("operation_ref", arguments.get("request_id")))
             if "tool" in arguments and (arguments["tool"] != record["tool"] or
@@ -479,6 +549,11 @@ def handle(message):
         if tool in {"adp___operation_status", "adp___artifact_read", "adp___execution_close"}:
             return lifecycle_call(tool, arguments)
         validate_arguments(tool, arguments)
+        if tool in native_handoff.PRIVATE_TOOLS:
+            try:
+                native_handoff.validate_arguments(tool, arguments)
+            except native_handoff.UnavailableError as error:
+                raise ToolError(error.code) from None
         provider_arguments, execution_id = stateful_binding(tool, arguments)
         request_id = str(uuid4())
         lifetime = arguments.get("ttl_seconds") if tool in {"browser___start", "code_interpreter___start"} else None
