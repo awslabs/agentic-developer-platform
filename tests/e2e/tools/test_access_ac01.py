@@ -380,7 +380,7 @@ def gateway_fixture(monkeypatch):
                                      account_type="human", auth_source="jwt", expires_at=datetime.now(UTC) + timedelta(hours=1))
         catalogue = {"tools": [{"name": name, "description": name, "inputSchema": {"type": "object"}}
                                for name in access_integration.CORE_TOOLS], "connectors": []}
-        monkeypatch.setattr(tool_routes, "gateway_catalogue", lambda: catalogue)
+        monkeypatch.setattr(tool_routes, "tool_catalogue", lambda: catalogue)
         monkeypatch.setattr(tools_authorize, "gateway_catalogue", lambda: catalogue)
 
         async def permission(self, caller, permission, *, target_org_id):

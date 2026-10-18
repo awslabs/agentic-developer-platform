@@ -41,6 +41,12 @@ resource "kubernetes_role_v1" "shared_tools_release" {
     resources  = ["pods"]
     verbs      = ["get", "list"]
   }
+  # The receipt reads the pod's exact controller to verify Deployment ownership.
+  rule {
+    api_groups = ["apps"]
+    resources  = ["replicasets"]
+    verbs      = ["get"]
+  }
   rule {
     api_groups     = ["networking.k8s.io"]
     resources      = ["networkpolicies"]

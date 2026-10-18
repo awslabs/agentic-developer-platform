@@ -10,6 +10,7 @@ from pathlib import Path
 
 IMAGE = re.compile(r"[a-z0-9./_-]+@sha256:[a-f0-9]{64}\Z")
 SOURCE = re.compile(r"[a-f0-9]{40}\Z")
+NAME = re.compile(r"[a-z0-9]([-a-z0-9]*[a-z0-9])?\Z")
 
 
 def command(*arguments):
@@ -22,6 +23,31 @@ def output_value(outputs, name):
     if not isinstance(value, str) or not re.fullmatch(r"[a-z0-9]([-a-z0-9]*[a-z0-9])?", value):
         raise ValueError(f"Coordinator: confirm the applied {name} output before publishing a receipt")
     return value
+
+
+def metadata(value, namespace, name=None):
+    result = value.get("metadata", {})
+    if (not isinstance(result.get("name"), str) or not NAME.fullmatch(result["name"])
+            or (name is not None and result["name"] != name)
+            or result.get("namespace") != namespace or not isinstance(result.get("uid"), str)
+            or not result["uid"] or result.get("deletionTimestamp")):
+        raise ValueError("Browser runtime object identity is missing or differs from the selected workload")
+    return result
+
+
+def controller_owner(value, kind):
+    owners = [owner for owner in value.get("ownerReferences", []) if owner.get("controller") is True]
+    if (len(owners) != 1 or owners[0].get("kind") != kind or owners[0].get("apiVersion") != "apps/v1"
+            or not isinstance(owners[0].get("name"), str) or not NAME.fullmatch(owners[0]["name"])
+            or not isinstance(owners[0].get("uid"), str) or not owners[0]["uid"]):
+        raise ValueError("Browser runtime controller ownership is missing or ambiguous")
+    return owners[0]
+
+
+def browser_image_matches(spec, image):
+    containers = spec.get("containers", [])
+    return (len(containers) == 1 and containers[0].get("name") == "browser"
+            and containers[0].get("image") == image)
 
 
 def receipt(environment, read=command):
@@ -63,14 +89,18 @@ def receipt(environment, read=command):
 
     read("kubectl", "rollout", "status", f"deployment/{deployment}", "-n", namespace, "--timeout=180s")
     deployed = json.loads(read("kubectl", "get", "deployment", deployment, "-n", namespace, "-o", "json"))
+    deployment_metadata = metadata(deployed, namespace, deployment)
     desired = deployed.get("spec", {}).get("replicas")
     status = deployed.get("status", {})
-    containers = deployed.get("spec", {}).get("template", {}).get("spec", {}).get("containers", [])
-    if (deployed.get("metadata", {}).get("name") != deployment or desired != 1
-            or status.get("observedGeneration", 0) < deployed.get("metadata", {}).get("generation", 1)
-            or status.get("readyReplicas") != desired or status.get("updatedReplicas") != desired
-            or len(containers) != 1 or containers[0].get("name") != "browser"
-            or containers[0].get("image") != built["browser"]):
+    labels = {"app.kubernetes.io/name": deployment}
+    if (type(desired) is not int or desired != 1
+            or type(deployment_metadata.get("generation")) is not int or deployment_metadata["generation"] < 1
+            or type(status.get("observedGeneration")) is not int
+            or status["observedGeneration"] < deployment_metadata["generation"]
+            or any(type(status.get(key)) is not int or status[key] != desired for key in
+                   ("replicas", "readyReplicas", "updatedReplicas", "availableReplicas"))
+            or deployed.get("spec", {}).get("selector") != {"matchLabels": labels}
+            or not browser_image_matches(deployed.get("spec", {}).get("template", {}).get("spec", {}), built["browser"])):
         raise ValueError("Applied Browser deployment is not fully ready on the reviewed image")
     pods = json.loads(read("kubectl", "get", "pods", "-n", namespace, "-l",
                            f"app.kubernetes.io/name={deployment}", "-o", "json")).get("items", [])
@@ -78,12 +108,24 @@ def receipt(environment, read=command):
     if len(active) != desired:
         raise ValueError("Browser pods are missing or mixed during release")
     pod = active[0]
+    pod_metadata = metadata(pod, namespace)
+    owner = controller_owner(pod_metadata, "ReplicaSet")
+    replica_set = json.loads(read("kubectl", "get", "replicaset", owner["name"], "-n", namespace, "-o", "json"))
+    replica_metadata = metadata(replica_set, namespace, owner["name"])
+    deployment_owner = controller_owner(replica_metadata, "Deployment")
+    if (replica_metadata["uid"] != owner["uid"]
+            or deployment_owner["name"] != deployment or deployment_owner["uid"] != deployment_metadata["uid"]
+            or not all(pod_metadata.get("labels", {}).get(key) == value for key, value in labels.items())
+            or not browser_image_matches(replica_set.get("spec", {}).get("template", {}).get("spec", {}), built["browser"])):
+        raise ValueError("Browser pod ownership differs from the selected Deployment and ReplicaSet")
     pod_images = pod.get("status", {}).get("containerStatuses", [])
     image_id = pod_images[0].get("imageID", "") if len(pod_images) == 1 else ""
+    # containerd may report the image config digest in status.image. Bind the
+    # requested pod spec and the complete resolved manifest identity instead.
     if (pod.get("status", {}).get("phase") != "Running" or len(pod_images) != 1
-            or not pod_images[0].get("ready", False)
-            or pod_images[0].get("name") != "browser" or pod_images[0].get("image") != built["browser"]
-            or not image_id.endswith("@" + built["browser"].split("@", 1)[1])):
+            or pod_images[0].get("ready") is not True or pod_images[0].get("name") != "browser"
+            or not browser_image_matches(pod.get("spec", {}), built["browser"])
+            or image_id.removeprefix("docker-pullable://") != built["browser"]):
         raise ValueError("Browser pod runtime image differs from the reviewed build")
 
     backend = Path(environment["BACKEND"])
@@ -91,7 +133,9 @@ def receipt(environment, read=command):
     state = read("terraform", f"-chdir={infra}", "state", "pull")
     if not state:
         raise ValueError("Applied shared Terraform state is unavailable")
-    digest = lambda content: hashlib.sha256(content).hexdigest()
+    def digest(content):
+        return hashlib.sha256(content).hexdigest()
+
     return {
         "component": "shared Lambda and Browser", "workflow": "shared-agentcore-tools-deploy.yml",
         "mode": "apply", "evidence_type": "independent-runtime",

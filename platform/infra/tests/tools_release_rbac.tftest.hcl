@@ -94,10 +94,13 @@ run "shared_provider_may_update_only_precreated_browser_objects" {
       kubernetes_role_v1.shared_tools_release[0].metadata[0].namespace == "fictional-agents" &&
       kubernetes_role_binding_v1.shared_tools_release[0].subject[0].name == "adp:shared-tools-release-dev" &&
       toset(flatten([for rule in kubernetes_role_v1.shared_tools_release[0].rule : rule.resources])) ==
-      toset(["deployments", "serviceaccounts", "networkpolicies", "pods"]) &&
+      toset(["deployments", "serviceaccounts", "networkpolicies", "pods", "replicasets"]) &&
       alltrue([for rule in kubernetes_role_v1.shared_tools_release[0].rule :
         contains(rule.resources, "pods") ? (
           try(length(coalesce(rule.resource_names, [])), 0) == 0 && toset(rule.verbs) == toset(["get", "list"])
+          ) : contains(rule.resources, "replicasets") ? (
+          toset(rule.api_groups) == toset(["apps"]) &&
+          try(length(coalesce(rule.resource_names, [])), 0) == 0 && toset(rule.verbs) == toset(["get"])
           ) : (
           toset(rule.resource_names) == toset(["fictional-shared-tools-browser"]) &&
           contains(rule.verbs, "get") && contains(rule.verbs, "update") && contains(rule.verbs, "patch") &&
