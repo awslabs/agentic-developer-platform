@@ -70,13 +70,16 @@ run "chat_release_publishes_only_the_three_digest_parameters" {
       "arn:aws:ssm:us-east-1:123456789012:parameter/adp/test/gateway/apigw-invoke-url",
       "arn:aws:ssm:us-east-1:123456789012:parameter/adp/test/gateway/crew-dashboard-origin",
       "arn:aws:ssm:us-east-1:123456789012:parameter/adp/test/gateway/crew-s3-interface-ip",
+      # Read-only: the persistent-executor default is rendered from SSM on this path but only
+      # published by deploy-all.sh --chat delegated / the operator (#8115).
+      "arn:aws:ssm:us-east-1:123456789012:parameter/adp/test/gateway/chat-persistent-executor",
       "arn:aws:ssm:us-east-1:123456789012:parameter/adp/test/gateway/chat-authority-worker-images",
       "arn:aws:ssm:us-east-1:123456789012:parameter/adp/test/gateway/chat-sandbox-image-digests",
       "arn:aws:ssm:us-east-1:123456789012:parameter/adp/test/gateway/chat-crew-image-digests",
       "arn:aws:ssm:us-east-1:123456789012:parameter/adp/test/gateway/chat-worker-service-account",
       "arn:aws:ssm:us-east-1:123456789012:parameter/adp/test/gateway/chat-data-enabled",
     ])
-    error_message = "The chat release identity reads exactly the Crew values and the published chat workload identities (#8058, #8086)."
+    error_message = "The chat release identity reads exactly the Crew values, the persistent-executor default and the published chat workload identities (#8058, #8086, #8115)."
   }
   assert {
     condition     = length([for s in jsondecode(aws_iam_role_policy.chat_deployment[0].policy).Statement : s if contains(flatten([s.Action]), "ssm:PutParameter") && s.Action != ["ssm:PutParameter"]]) == 0

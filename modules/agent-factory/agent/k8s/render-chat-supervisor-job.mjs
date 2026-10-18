@@ -11,7 +11,11 @@ const values = {
   CREW_DASHBOARD_ORIGIN: process.env.ADP_CREW_DASHBOARD_ORIGIN ?? '',
   // Explicit sandbox start deadline (#8059); the launcher accepts 5 s..300 s.
   SANDBOX_START_DEADLINE_MS: process.env.ADP_CHAT_SANDBOX_START_DEADLINE_MS || '120000',
+  // Deployment default for the persistent-session executor (#8115), resolved from SSM
+  // chat-persistent-executor by deploy-chat-scaledjob.sh; a session's own choice outranks it.
+  PERSISTENT_EXECUTOR: process.env.ADP_CHAT_PERSISTENT_EXECUTOR || 'sandbox-loop',
 };
+const executors = ['sandbox-loop', 'claude-code', 'kirocrew'];
 const imagePattern = /^[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}$/;
 const rolePattern = /^arn:(aws|aws-us-gov|aws-cn):iam::([0-9]{12}):role\/adp-[a-z0-9-]+-chat-supervisor-role$/;
 
@@ -55,6 +59,9 @@ try {
   if (!/^[0-9]{4,6}$/.test(values.SANDBOX_START_DEADLINE_MS) ||
       Number(values.SANDBOX_START_DEADLINE_MS) < 5000 || Number(values.SANDBOX_START_DEADLINE_MS) > 300000) {
     throw new Error('Sandbox start deadline must be 5000..300000 ms');
+  }
+  if (!executors.includes(values.PERSISTENT_EXECUTOR)) {
+    throw new Error('Persistent chat executor must be sandbox-loop, claude-code or kirocrew');
   }
   let rendered = readFileSync(new URL('./chat-supervisor-job.yaml', import.meta.url), 'utf8');
   for (const [key, value] of Object.entries(values)) {

@@ -202,6 +202,7 @@ class WorkloadIdentityPublicationTests(unittest.TestCase):
             ("chat_sandbox_image_digests", "chat-sandbox-image-digests"),
             ("chat_crew_image_digests", "chat-crew-image-digests"),
             ("chat_worker_service_account", "chat-worker-service-account"),
+            ("chat_persistent_executor", "chat-persistent-executor"),
         ):
             block = tf[tf.index(f'resource "aws_ssm_parameter" "{resource}"'):]
             block = block[:block.index("\n}\n") + 3]
@@ -305,7 +306,7 @@ aws() {{
 {self.helpers()}
 {body}
 """
-        child = {k: v for k, v in os.environ.items() if not k.startswith("ADP_CREW_")}
+        child = {k: v for k, v in os.environ.items() if not k.startswith("ADP_CREW_") and k != "ADP_CHAT_PERSISTENT_EXECUTOR"}
         child.update(env or {})
         with tempfile.TemporaryDirectory() as tmp:
             calls = Path(tmp) / "calls"
@@ -318,6 +319,8 @@ aws() {{
              'bash -c \'printf "child=%s\\n" "$ADP_CREW_DASHBOARD_ORIGIN"\'\n'
     S3_IP = "resolve_chat_value ADP_CREW_S3_INTERFACE_IP crew-s3-interface-ip\nvalidate_crew_s3_interface_ip\n" \
             'bash -c \'printf "child=%s\\n" "$ADP_CREW_S3_INTERFACE_IP"\'\n'
+    EXECUTOR = "resolve_chat_value ADP_CHAT_PERSISTENT_EXECUTOR chat-persistent-executor\nvalidate_chat_persistent_executor\n" \
+               'bash -c \'printf "child=%s\\n" "$ADP_CHAT_PERSISTENT_EXECUTOR"\'\n'
 
     def test_unset_variable_is_resolved_from_ssm_and_exported(self):
         result, calls = self.resolve(self.ORIGIN, ssm={"/adp/dev/gateway/crew-dashboard-origin": "https://d19slsojnl7bhj.cloudfront.net"})
@@ -382,7 +385,7 @@ aws() {{
         self.assertIn("parameter/adp/${var.environment}/gateway/${parameter}", statement)
         locals_block = policy[policy.index("chat_deployment_read_parameters = concat("):]
         locals_block = locals_block[:locals_block.index("\n  )")]
-        for parameter in ("apigw-invoke-url", "crew-dashboard-origin", "crew-s3-interface-ip"):
+        for parameter in ("apigw-invoke-url", "crew-dashboard-origin", "crew-s3-interface-ip", "chat-persistent-executor"):
             self.assertIn(f'"{parameter}"', locals_block)
         self.assertIn("local.chat_deployment_publish_parameters", locals_block)
         for parameter in ("chat-worker-service-account", "chat-data-enabled"):
@@ -418,6 +421,39 @@ aws() {{
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("Crew S3 interface IP must be a private IPv4 address", result.stderr)
 
+    def test_persistent_executor_default_is_resolved_from_ssm_validated_and_exported(self):
+        """#8115: the deployment default for the persistent-session executor follows the same
+        fail-closed SSM contract as the Crew values; empty means the renderer's sandbox-loop."""
+        result, calls = self.resolve(self.EXECUTOR, ssm={"/adp/dev/gateway/chat-persistent-executor": "claude-code"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("[deploy-chat] ADP_CHAT_PERSISTENT_EXECUTOR from ssm /adp/dev/gateway/chat-persistent-executor: claude-code", result.stdout)
+        self.assertIn("child=claude-code", result.stdout)
+        self.assertIn("aws ssm get-parameter --name /adp/dev/gateway/chat-persistent-executor --query Parameter.Value --output text --region us-east-1", calls)
+        result, calls = self.resolve(self.EXECUTOR, ssm={"/adp/dev/gateway/chat-persistent-executor": "claude-code"},
+                                     env={"ADP_CHAT_PERSISTENT_EXECUTOR": "kirocrew"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("from env: kirocrew", result.stdout)
+        self.assertEqual(calls, "")
+        for label, ssm, env in (("missing", {}, {}), ("None", {"/adp/dev/gateway/chat-persistent-executor": "None"}, {}),
+                                ("blank", {"/adp/dev/gateway/chat-persistent-executor": " "}, {})):
+            with self.subTest(label=label):
+                result, _ = self.resolve(self.EXECUTOR, ssm=ssm, env=env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("child=\n", result.stdout)
+        for value in ("claude", "Claude-Code", "sandbox-loop;rm", "codex"):
+            for source in ("ssm", "env"):
+                with self.subTest(value=value, source=source):
+                    ssm = {"/adp/dev/gateway/chat-persistent-executor": value} if source == "ssm" else {}
+                    env = {"ADP_CHAT_PERSISTENT_EXECUTOR": value} if source == "env" else {}
+                    result, _ = self.resolve(self.EXECUTOR, ssm=ssm, env=env)
+                    self.assertEqual(result.returncode, 1, result.stdout)
+                    self.assertIn("Persistent chat executor must be sandbox-loop, claude-code or kirocrew", result.stderr)
+                    self.assertNotIn("child=", result.stdout)
+        # A failed read (not ParameterNotFound) stops the rollout instead of rendering sandbox-loop.
+        result, _ = self.resolve(self.EXECUTOR, env={"MOCK_SSM_ERROR": "AccessDeniedException"})
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("refusing to treat the value as empty", result.stderr)
+
     def test_script_resolves_exactly_the_parameters_deploy_all_sources_for_it(self):
         """Parity (#7898, #8058): the SSM keys the script resolves are the ones deploy-all.sh
         --chat delegated reads and passes; the ADP-managed workflow passes none of them."""
@@ -440,6 +476,25 @@ aws() {{
         self.assertLess(full.index("resolve_chat_value ADP_CREW_DASHBOARD_ORIGIN"), full.index("render-chat-supervisor-job.mjs"))
         # The explicit sandbox start deadline is rendered with its default (#8059).
         self.assertIn('export ADP_CHAT_SANDBOX_START_DEADLINE_MS="${ADP_CHAT_SANDBOX_START_DEADLINE_MS:-120000}"', full)
+        # The persistent-executor default (#8115): resolved from SSM after the model verify, rendered
+        # into the ScaledJob, passed by deploy-all.sh from the same parameter (an operator export wins)
+        # and published back only when the caller named it; the ADP-managed workflow passes none.
+        resolve = full.index("resolve_chat_value ADP_CHAT_PERSISTENT_EXECUTOR chat-persistent-executor")
+        self.assertLess(full.index("enable-bedrock-models.sh"), resolve)
+        self.assertLess(resolve, full.index("validate_chat_persistent_executor\n"))
+        self.assertLess(resolve, full.index("render-chat-supervisor-job.mjs"))
+        self.assertLess(full.index('PERSISTENT_EXECUTOR_REQUESTED="$(_chat_normalise "${ADP_CHAT_PERSISTENT_EXECUTOR:-}")"'), resolve)
+        self.assertIn("ADP_CREW_DASHBOARD_ORIGIN ADP_CHAT_PERSISTENT_EXECUTOR\n", full[resolve:full.index("render-chat-supervisor-job.mjs")])
+        publish = full.index('publish_chat_value chat-persistent-executor "$PERSISTENT_EXECUTOR_REQUESTED"')
+        self.assertLess(full.index("publish_chat_value chat-data-enabled true"), publish)
+        self.assertIn('if [[ -n "$PERSISTENT_EXECUTOR_REQUESTED" ]]; then\n  publish_chat_value chat-persistent-executor', full)
+        self.assertIn('ADP_CHAT_PERSISTENT_EXECUTOR="${ADP_CHAT_PERSISTENT_EXECUTOR:-$(_chat_ssm "/adp/${ENVIRONMENT}/gateway/chat-persistent-executor")}"', stage)
+        self.assertIn('ADP_CHAT_PERSISTENT_EXECUTOR="$ADP_CHAT_PERSISTENT_EXECUTOR"', stage)
+        self.assertNotIn("ADP_CHAT_PERSISTENT_EXECUTOR", json.dumps(update.get("env", {})))
+        self.assertIsNone(re.search(r"^\s*(export\s+)?ADP_CHAT_PERSISTENT_EXECUTOR", update["run"], re.M))
+        template = yaml.safe_load((K8S / "chat-supervisor-job.yaml").read_text())
+        env = {entry["name"]: entry["value"] for entry in template["spec"]["template"]["spec"]["containers"][0]["env"]}
+        self.assertEqual(env["ADP_CHAT_PERSISTENT_EXECUTOR"], "REPLACE_WITH_PERSISTENT_EXECUTOR")
 
 
 class ChatDigestPublicationTests(unittest.TestCase):
@@ -657,13 +712,14 @@ class VerifyChatRolloutTests(unittest.TestCase):
 
     def live(self, crew_origin="https://crew.example.test", sandbox_env=SANDBOX, prepull_sandbox=SANDBOX, prepull=SUPERVISOR,
              deadline="120000", ready="True", updated=3, cm_worker=SUPERVISOR_DIGEST, cm_sandbox=SANDBOX_DIGEST,
-             cm_crew=SANDBOX_DIGEST, cm_service_account="adp-chat-supervisor"):
+             cm_crew=SANDBOX_DIGEST, cm_service_account="adp-chat-supervisor", executor="sandbox-loop"):
         scaledjob = {"kind": "ScaledJob", "spec": {"jobTargetRef": {"template": {"spec": {
             "serviceAccountName": "adp-chat-supervisor",
             "containers": [{"name": "supervisor", "image": SUPERVISOR, "env": [
                 {"name": "ADP_CHAT_SANDBOX_IMAGE", "value": sandbox_env},
                 {"name": "ADP_CREW_DASHBOARD_ORIGIN", "value": crew_origin},
                 {"name": "ADP_CHAT_SANDBOX_START_DEADLINE_MS", "value": deadline},
+                {"name": "ADP_CHAT_PERSISTENT_EXECUTOR", "value": executor},
             ]}]}}}}, "status": {"conditions": [{"type": "Ready", "status": ready}]}}
         daemonset = {"kind": "DaemonSet", "spec": {"template": {"spec": {"containers": [
             {"name": "prepull", "image": prepull}, {"name": "prepull-sandbox", "image": prepull_sandbox}]}}},
@@ -674,7 +730,7 @@ class VerifyChatRolloutTests(unittest.TestCase):
         return scaledjob, daemonset, configmap
 
     def run_verify(self, scaledjob, daemonset, configmap, ssm_origin="https://crew.example.test", env=None,
-                   ssm_worker=SUPERVISOR_DIGEST, ssm_sandbox=SANDBOX_DIGEST, ssm_crew=SANDBOX_DIGEST):
+                   ssm_worker=SUPERVISOR_DIGEST, ssm_sandbox=SANDBOX_DIGEST, ssm_crew=SANDBOX_DIGEST, ssm_executor=""):
         with tempfile.TemporaryDirectory() as tmp:
             binaries = Path(tmp) / "bin"
             binaries.mkdir()
@@ -691,6 +747,7 @@ class VerifyChatRolloutTests(unittest.TestCase):
                 '  /adp/dev/gateway/chat-authority-worker-images) value="$MOCK_SSM_WORKER" ;;\n'
                 '  /adp/dev/gateway/chat-sandbox-image-digests) value="$MOCK_SSM_SANDBOX" ;;\n'
                 '  /adp/dev/gateway/chat-crew-image-digests) value="$MOCK_SSM_CREW" ;;\n'
+                '  /adp/dev/gateway/chat-persistent-executor) value="$MOCK_SSM_EXECUTOR" ;;\n'
                 '  *) exit 9 ;;\n'
                 'esac\n'
                 '[[ -n "$value" ]] || { echo "An error occurred (${MOCK_SSM_ERROR:-ParameterNotFound}) when calling the GetParameter operation: $4" >&2; exit 254; }\n'
@@ -705,7 +762,7 @@ class VerifyChatRolloutTests(unittest.TestCase):
             child = {k: v for k, v in os.environ.items() if not k.startswith("ADP_CREW_") and not k.startswith("ADP_CHAT_")}
             child.update({
                 "PATH": f"{binaries}:{os.environ['PATH']}", "CALLS": str(calls), "MOCK_SSM_ORIGIN": ssm_origin,
-                "MOCK_SSM_WORKER": ssm_worker, "MOCK_SSM_SANDBOX": ssm_sandbox, "MOCK_SSM_CREW": ssm_crew,
+                "MOCK_SSM_WORKER": ssm_worker, "MOCK_SSM_SANDBOX": ssm_sandbox, "MOCK_SSM_CREW": ssm_crew, "MOCK_SSM_EXECUTOR": ssm_executor,
                 "MOCK_SCALEDJOB": str(Path(tmp) / "scaledjob.json"), "MOCK_DAEMONSET": str(Path(tmp) / "daemonset.json"),
                 "MOCK_CONFIGMAP": str(Path(tmp) / "configmap.json"),
                 "ENVIRONMENT": "dev", "AWS_REGION": "us-east-1", "SUPERVISOR_IMAGE": SUPERVISOR, "SANDBOX_IMAGE": SANDBOX,
@@ -731,6 +788,17 @@ class VerifyChatRolloutTests(unittest.TestCase):
         self.assertIn("ok SSM chat-crew-image-digests (== ScaledJob ADP_CHAT_SANDBOX_IMAGE digest)", result.stdout)
         self.assertIn("ok ConfigMap bedrockgateway-config ADP_CHAT_SANDBOX_IMAGE_DIGESTS (== ScaledJob ADP_CHAT_SANDBOX_IMAGE digest)", result.stdout)
         self.assertIn("ok ConfigMap bedrockgateway-config ADP_CHAT_WORKER_SERVICE_ACCOUNT", result.stdout)
+        # The persistent-executor default (#8115): an unpublished parameter means sandbox-loop; a
+        # published value must be what the live ScaledJob carries, env override included.
+        self.assertIn("[verify-chat] expected ADP_CHAT_PERSISTENT_EXECUTOR from ssm /adp/dev/gateway/chat-persistent-executor (ParameterNotFound): sandbox-loop", result.stdout)
+        self.assertIn("ok ScaledJob env ADP_CHAT_PERSISTENT_EXECUTOR", result.stdout)
+        result, _ = self.run_verify(*self.live(executor="claude-code"), ssm_executor="claude-code")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("[verify-chat] expected ADP_CHAT_PERSISTENT_EXECUTOR from ssm /adp/dev/gateway/chat-persistent-executor: claude-code", result.stdout)
+        result, calls = self.run_verify(*self.live(executor="kirocrew"), ssm_executor="claude-code", env={"ADP_CHAT_PERSISTENT_EXECUTOR": "kirocrew"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("expected ADP_CHAT_PERSISTENT_EXECUTOR from env: kirocrew", result.stdout)
+        self.assertNotIn("chat-persistent-executor", calls)
         # Both empty is the Crew-edge-off steady state, not drift; only ParameterNotFound counts as empty.
         result, _ = self.run_verify(*self.live(crew_origin=""), ssm_origin="")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -751,6 +819,10 @@ class VerifyChatRolloutTests(unittest.TestCase):
             ("missing deadline", self.live(deadline=""), "https://crew.example.test",
              "DRIFT ScaledJob env ADP_CHAT_SANDBOX_START_DEADLINE_MS: live='' expected 5000..300000"),
             ("ScaledJob not Ready", self.live(ready="False"), "https://crew.example.test", "DRIFT ScaledJob Ready"),
+            ("executor default re-rendered without the SSM value (#8115)", self.live(executor="claude-code"), "https://crew.example.test",
+             "DRIFT ScaledJob env ADP_CHAT_PERSISTENT_EXECUTOR: live='claude-code' expected='sandbox-loop'"),
+            ("executor default missing from the ScaledJob (#8115)", self.live(executor=""), "https://crew.example.test",
+             "DRIFT ScaledJob env ADP_CHAT_PERSISTENT_EXECUTOR: live='' expected='sandbox-loop'"),
             ("DaemonSet not rolled out", self.live(updated=1), "https://crew.example.test", "DRIFT DaemonSet updatedNumberScheduled"),
         ):
             with self.subTest(label=label):
@@ -804,6 +876,13 @@ class VerifyChatRolloutTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stdout)
                 self.assertIn(f"SSM read of /adp/dev/gateway/chat-authority-worker-images failed ({code}); refusing to compare against a failed read", result.stderr)
                 self.assertNotIn("kubectl", calls)
+        # The executor default (#8115) is read after the digests with the same fail-closed rule.
+        for code in ("AccessDeniedException", "ThrottlingException"):
+            with self.subTest(code=code, parameter="chat-persistent-executor"):
+                result, calls = self.run_verify(*self.live(), env={"MOCK_SSM_ERROR": code})
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(f"SSM read of /adp/dev/gateway/chat-persistent-executor failed ({code}); refusing to compare against a failed read", result.stderr)
+                self.assertNotIn("kubectl", calls)
 
     def test_a_failed_ssm_read_refuses_to_compare(self):
         """The expectation must never come from a failed read: on dev the AccessDenied read was
@@ -817,12 +896,14 @@ class VerifyChatRolloutTests(unittest.TestCase):
                 self.assertNotIn("kubectl", calls, "nothing is read from the cluster after a failed SSM read")
 
     def test_explicit_expectations_override_ssm_and_the_default_deadline(self):
-        result, calls = self.run_verify(*self.live(crew_origin="https://override.example.test", deadline="90000"),
+        result, calls = self.run_verify(*self.live(crew_origin="https://override.example.test", deadline="90000", executor="claude-code"),
                                         env={"ADP_CREW_DASHBOARD_ORIGIN": "https://override.example.test",
-                                             "ADP_CHAT_SANDBOX_START_DEADLINE_MS": "90000"})
+                                             "ADP_CHAT_SANDBOX_START_DEADLINE_MS": "90000", "ADP_CHAT_PERSISTENT_EXECUTOR": "claude-code"})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("expected ADP_CREW_DASHBOARD_ORIGIN from env", result.stdout)
+        self.assertIn("expected ADP_CHAT_PERSISTENT_EXECUTOR from env: claude-code", result.stdout)
         self.assertNotIn("crew-dashboard-origin", calls)
+        self.assertNotIn("chat-persistent-executor", calls)
         # The published digests are never an override: they are always read from SSM (#8086).
         self.assertEqual(calls.count("aws ssm get-parameter"), 3)
         result, _ = self.run_verify(*self.live(deadline="120000"), env={"ADP_CHAT_SANDBOX_START_DEADLINE_MS": "90000"})

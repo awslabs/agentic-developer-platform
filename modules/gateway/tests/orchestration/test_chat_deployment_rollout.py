@@ -428,6 +428,7 @@ echo 123456789012
     }
     env.pop("ADP_CREW_DASHBOARD_ORIGIN", None)
     env.pop("ADP_CHAT_SANDBOX_START_DEADLINE_MS", None)
+    env.pop("ADP_CHAT_PERSISTENT_EXECUTOR", None)
     env.pop("ADP_CHAT_GATEWAY_ROLLOUT_TIMEOUT", None)
     result = subprocess.run(["/bin/bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=20)
     if scaler_role != f"arn:aws:iam::{ACCOUNT}:role/adp-dev-chat-worker-role":
@@ -462,6 +463,12 @@ echo 123456789012
     assert supervisor_env["ADP_CREW_DASHBOARD_ORIGIN"] == "https://crew.example.test"
     assert supervisor_env["ADP_CHAT_SANDBOX_START_DEADLINE_MS"] == "120000"
     assert "[deploy-chat] ADP_CREW_DASHBOARD_ORIGIN from ssm /adp/dev/gateway/crew-dashboard-origin: https://crew.example.test" in result.stdout
+    # The persistent-executor default was resolved from SSM (unpublished here) and rendered as the
+    # supervisor's built-in sandbox-loop; the ADP-managed path never publishes it (#8115).
+    assert supervisor_env["ADP_CHAT_PERSISTENT_EXECUTOR"] == "sandbox-loop"
+    assert (
+        "[deploy-chat] ADP_CHAT_PERSISTENT_EXECUTOR from ssm /adp/dev/gateway/chat-persistent-executor (ParameterNotFound): <empty>" in result.stdout
+    )
     config = next(item for item in applied if item["kind"] == "ConfigMap")
     assert json.loads(config["data"]["pod.json"])["spec"]["containers"][0]["image"] == SANDBOX
     # Both release digests are pre-pulled on every node, and waited for, before the ScaledJob (#8059).

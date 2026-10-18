@@ -9,6 +9,9 @@ set -euo pipefail
 # wins. `None` (SSM text output for a null value) and blank values mean "not set".
 #   ADP_CREW_DASHBOARD_ORIGIN  <- /adp/<env>/gateway/crew-dashboard-origin  (https origin, or empty = Crew edge off)
 #   ADP_CREW_S3_INTERFACE_IP   <- /adp/<env>/gateway/crew-s3-interface-ip   (RFC 1918 IPv4, or empty = no S3 egress rule)
+#   ADP_CHAT_PERSISTENT_EXECUTOR <- /adp/<env>/gateway/chat-persistent-executor (sandbox-loop | claude-code |
+#                                   kirocrew, or empty = sandbox-loop; the deployment default a persistent
+#                                   session's pod runs when the session has not chosen one, #8115)
 # GATEWAY_HTTPS_ORIGIN is the only other value deploy-all.sh derives from SSM
 # (apigw-invoke-url); it stays a required explicit input on both paths (the
 # workflow passes vars.GATEWAY_HTTPS_ORIGIN) and is validated by the renderer.
@@ -96,6 +99,13 @@ validate_crew_dashboard_origin() {
   [[ -z "$ADP_CREW_DASHBOARD_ORIGIN" || "$ADP_CREW_DASHBOARD_ORIGIN" =~ ^https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] \
     || { echo "Crew dashboard origin must be an https origin with no path, port or query (ADP_CREW_DASHBOARD_ORIGIN / SSM crew-dashboard-origin): ${ADP_CREW_DASHBOARD_ORIGIN}" >&2; exit 1; }
 }
+# The deployment default for the persistent-session executor (#8115). Empty renders the
+# supervisor's built-in sandbox-loop; anything but the three executors stops the rollout
+# rather than shipping a ScaledJob every persistent dispatch would refuse.
+validate_chat_persistent_executor() {
+  [[ -z "$ADP_CHAT_PERSISTENT_EXECUTOR" || "$ADP_CHAT_PERSISTENT_EXECUTOR" =~ ^(sandbox-loop|claude-code|kirocrew)$ ]] \
+    || { echo "Persistent chat executor must be sandbox-loop, claude-code or kirocrew (ADP_CHAT_PERSISTENT_EXECUTOR / SSM chat-persistent-executor): ${ADP_CHAT_PERSISTENT_EXECUTOR}" >&2; exit 1; }
+}
 validate_crew_s3_interface_ip() {
   [[ -n "$ADP_CREW_S3_INTERFACE_IP" ]] || return 0
   python3 - "$ADP_CREW_S3_INTERFACE_IP" <<'PYTHON'
@@ -170,6 +180,12 @@ bash "${SCRIPT_DIR}/../../../../platform/scripts/enable-bedrock-models.sh" --ver
 STATE_BUCKET="${STATE_BUCKET:-adp-terraform-state-$(aws sts get-caller-identity --query Account --output text)}"
 resolve_chat_value ADP_CREW_DASHBOARD_ORIGIN crew-dashboard-origin
 validate_crew_dashboard_origin
+# Remember whether the caller named the executor default: only a caller-provided value is
+# published back to SSM after the apply (deploy-all.sh --chat delegated / an operator export);
+# the ADP-managed workflow passes none and holds no put on the parameter.
+PERSISTENT_EXECUTOR_REQUESTED="$(_chat_normalise "${ADP_CHAT_PERSISTENT_EXECUTOR:-}")"
+resolve_chat_value ADP_CHAT_PERSISTENT_EXECUTOR chat-persistent-executor
+validate_chat_persistent_executor
 # Rendered into the ScaledJob so the value is visible and parity-tested (#8059); the
 # renderer bounds it to the launcher's 5 s..300 s.
 export ADP_CHAT_SANDBOX_START_DEADLINE_MS="${ADP_CHAT_SANDBOX_START_DEADLINE_MS:-120000}"
@@ -192,7 +208,7 @@ matches = [item["metadata"]["name"] for item in json.load(sys.stdin)["items"]
 if len(matches) != 1: sys.exit("Expected one published sandbox gateway CA")
 print(matches[0])')"
 export SUPERVISOR_IMAGE SUPERVISOR_ROLE_ARN AWS_REGION CHAT_FIFO_URL
-export SANDBOX_IMAGE_DIGEST="$SANDBOX_IMAGE" GATEWAY_HTTPS_ORIGIN SANDBOX_CA_CONFIGMAP ADP_CREW_DASHBOARD_ORIGIN
+export SANDBOX_IMAGE_DIGEST="$SANDBOX_IMAGE" GATEWAY_HTTPS_ORIGIN SANDBOX_CA_CONFIGMAP ADP_CREW_DASHBOARD_ORIGIN ADP_CHAT_PERSISTENT_EXECUTOR
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 node "${SCRIPT_DIR}/render-chat-supervisor-job.mjs" > "$WORK/supervisor.yaml"
@@ -312,6 +328,12 @@ publish_chat_value chat-sandbox-image-digests "$SANDBOX_DIGEST"
 publish_chat_value chat-crew-image-digests "$SANDBOX_DIGEST"
 publish_chat_value chat-worker-service-account adp-chat-supervisor
 publish_chat_value chat-data-enabled true
+# The persistent-executor default the ScaledJob now carries (#8115): published only when the
+# caller named it, so the self-managed path records the operator's choice (dev: claude-code)
+# and the ADP-managed path, which passes no value, re-renders what SSM already holds.
+if [[ -n "$PERSISTENT_EXECUTOR_REQUESTED" ]]; then
+  publish_chat_value chat-persistent-executor "$PERSISTENT_EXECUTOR_REQUESTED"
+fi
 # The ordinary gateway needs the same values now rather than at the next ConfigMap
 # render (parity: modules/gateway/k8s/configmap.yaml placeholders), so the supervisor,
 # sandbox and Crew pods this ScaledJob launches are admitted from the first turn. Same

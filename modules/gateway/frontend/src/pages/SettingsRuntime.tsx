@@ -8,11 +8,13 @@ export default function SettingsRuntime() {
     <label className="mt-6 flex flex-col gap-2">Runtime
       <select aria-label="Runtime" disabled={runtime.loading} value={runtime.choice}
         onChange={event => runtime.setChoice(event.target.value as CrewRuntimeChoice)}>
-        <option value="adp-assistant">ADP assistant</option>
-        {runtime.allowed && <option value="kirocrew-eks">Kiro Crew on EKS</option>}
-        {runtime.hostAllowed && <option value="kirocrew-ec2">Kiro Crew on my EC2 box</option>}
+        {runtime.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
       </select>
     </label>
+    <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">
+      The default for your next conversation. Claude Code and Kiro Crew on EKS make the conversation
+      persistent and are stored on the session itself; change a running conversation from the chat header.
+    </p>
     {runtime.loading && <p role="status">Checking permitted runtimes…</p>}
     {!runtime.loading && runtime.hostAllowed && <CrewHostEnrollment />}
   </main>;

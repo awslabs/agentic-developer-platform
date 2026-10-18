@@ -119,6 +119,22 @@ resource "aws_ssm_parameter" "chat_worker_service_account" {
   }
 }
 
+# Deployment default for the executor a persistent chat session's pod runs when the session
+# has not chosen one (#8115): sandbox-loop (minimal look-up loop) | claude-code (Claude Agent
+# SDK in the sandbox, #7208) | kirocrew. deploy-chat-scaledjob.sh renders it into the chat
+# ScaledJob as ADP_CHAT_PERSISTENT_EXECUTOR; a session's own choice (PUT
+# /chat/sessions/{id}/mode executor) outranks it. Seeded to the minimal loop and
+# script-owned like the values above: `deploy-all.sh --chat delegated` publishes the
+# operator's ADP_CHAT_PERSISTENT_EXECUTOR (dev: claude-code).
+resource "aws_ssm_parameter" "chat_persistent_executor" {
+  name  = "/adp/${var.environment}/gateway/chat-persistent-executor"
+  type  = "String"
+  value = "sandbox-loop"
+  lifecycle {
+    ignore_changes = [value]
+  }
+}
+
 # Model-root bindings (#5425, #7899). With ADP_CHAT_MODEL_POLICY_ENABLED the ingest
 # Lambda registers every chat turn as a human-rooted model root through
 # POST /internal/v1/agent/roots/admit; the gateway admits the call only when a

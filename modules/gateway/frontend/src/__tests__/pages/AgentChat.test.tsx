@@ -36,6 +36,17 @@ vi.mock('@/services/chatSession', async () => {
 
 vi.mock('@/services/chatMode', () => ({ readChatMode: vi.fn(), selectChatMode: vi.fn(), endChatSession: vi.fn() }));
 
+const mockSetRuntimeChoice = vi.fn();
+let mockRuntimeChoice = 'adp-assistant';
+let mockCrewAllowed = false;
+vi.mock('@/hooks/useCrewRuntime', async () => {
+  const actual = await vi.importActual<typeof import('@/hooks/useCrewRuntime')>('@/hooks/useCrewRuntime');
+  return { ...actual, useCrewRuntime: () => ({
+    choice: mockRuntimeChoice, setChoice: mockSetRuntimeChoice, allowed: mockCrewAllowed, hostAllowed: false, loading: false,
+    options: actual.RUNTIME_OPTIONS.filter(option => !option.requires || (option.requires === 'eks-pod' && mockCrewAllowed)),
+  }) };
+});
+
 let crewEnabled = false;
 vi.mock('@/components/chat/CrewRuntimeAction', () => ({ default: () => <button>Open my Crew</button> }));
 
@@ -140,8 +151,11 @@ describe('AgentChat — server-issued session ids', () => {
     mockSendMessage.mockReset().mockReturnValue(true);
     mockRequestId.mockReset();
     mockReadChatMode.mockReset().mockResolvedValue({ mode: 'ephemeral', health: 'idle', sequence: 0 });
-    mockSelectChatMode.mockReset().mockResolvedValue({ mode: 'persistent', health: 'idle', sequence: 0 });
+    mockSelectChatMode.mockReset().mockResolvedValue({ mode: 'persistent', health: 'idle', sequence: 0, executor: 'claude-code' });
     mockEndChatSession.mockReset().mockResolvedValue({ mode: 'persistent', health: 'ending', sequence: 1 });
+    mockSetRuntimeChoice.mockReset();
+    mockRuntimeChoice = 'adp-assistant';
+    mockCrewAllowed = false;
     mockConnectionStatus = 'connected';
     mockReconnectAttempt = 0;
     mockSessionExpired = false;
@@ -164,17 +178,61 @@ describe('AgentChat — server-issued session ids', () => {
       { id: ISSUED_ID, title: 'Existing', createdAt: 1, updatedAt: 1, messages: [] },
     ]));
     const page = renderPage();
-    const selector = await screen.findByRole('combobox', { name: 'Session mode' });
+    const selector = await screen.findByRole('combobox', { name: 'Session runtime' });
     await waitFor(() => expect(selector).toBeEnabled());
-    await userEvent.setup().selectOptions(selector, 'persistent');
-    await waitFor(() => expect(mockSelectChatMode).toHaveBeenCalledWith(ISSUED_ID, 'persistent'));
-    await waitFor(() => expect(selector).toHaveValue('persistent'));
+    // The four runtimes of #8115; Kiro Crew options follow the tenant's Crew policy.
+    expect(within(selector).getAllByRole('option').map(option => option.textContent)).toEqual([
+      'ADP assistant (quick answers)', 'Claude Code in a sandbox (persistent, tools and workspace)']);
+    await userEvent.setup().selectOptions(selector, 'claude-code');
+    // Choosing Claude Code switches the session to persistent and stores the executor server-side.
+    await waitFor(() => expect(mockSelectChatMode).toHaveBeenCalledWith(ISSUED_ID, 'persistent', 'claude-code'));
+    expect(mockSetRuntimeChoice).toHaveBeenCalledWith('claude-code');
+    await waitFor(() => expect(selector).toHaveValue('claude-code'));
+    expect(screen.getByRole('status', { name: 'Persistent session idle' })).toHaveTextContent('idle · Claude Code');
     expect(storedConversations()[0]).not.toHaveProperty('sessionMode');
     page.unmount();
+    mockReadChatMode.mockResolvedValue({ mode: 'persistent', health: 'active', sequence: 1, executor: 'claude-code' });
+    renderPage();
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Session runtime' })).toHaveValue('claude-code'));
+    expect(screen.getByRole('status', { name: 'Persistent session active' })).toHaveTextContent('active · Claude Code');
+  });
+
+  it('switches a persistent conversation back to the assistant and offers Kiro Crew only when permitted', async () => {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify([
+      { id: ISSUED_ID, title: 'Existing', createdAt: 1, updatedAt: 1, messages: [] },
+    ]));
+    mockCrewAllowed = true;
+    mockReadChatMode.mockResolvedValue({ mode: 'persistent', health: 'idle', sequence: 1, executor: 'claude-code' });
+    mockSelectChatMode.mockResolvedValue({ mode: 'ephemeral', health: 'idle', sequence: 1 });
+    renderPage();
+    const selector = await screen.findByRole('combobox', { name: 'Session runtime' });
+    await waitFor(() => expect(selector).toHaveValue('claude-code'));
+    expect(within(selector).getAllByRole('option').map(option => option.textContent)).toEqual([
+      'ADP assistant (quick answers)', 'Claude Code in a sandbox (persistent, tools and workspace)', 'Kiro Crew on EKS']);
+    await userEvent.setup().selectOptions(selector, 'adp-assistant');
+    await waitFor(() => expect(mockSelectChatMode).toHaveBeenCalledWith(ISSUED_ID, 'ephemeral', undefined));
+    await waitFor(() => expect(selector).toHaveValue('adp-assistant'));
+    expect(screen.queryByRole('status', { name: /Persistent session/ })).not.toBeInTheDocument();
+    mockSelectChatMode.mockResolvedValue({ mode: 'persistent', health: 'idle', sequence: 1, executor: 'kirocrew' });
+    await userEvent.setup().selectOptions(selector, 'kirocrew-eks');
+    await waitFor(() => expect(mockSelectChatMode).toHaveBeenCalledWith(ISSUED_ID, 'persistent', 'kirocrew'));
+    await waitFor(() => expect(selector).toHaveValue('kirocrew-eks'));
+    expect(screen.getByRole('status', { name: 'Persistent session idle' })).toHaveTextContent('Kiro Crew');
+  });
+
+  it('names a persistent session that never chose an executor as running the deployment default', async () => {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify([
+      { id: ISSUED_ID, title: 'Existing', createdAt: 1, updatedAt: 1, messages: [] },
+    ]));
     mockReadChatMode.mockResolvedValue({ mode: 'persistent', health: 'active', sequence: 1 });
     renderPage();
-    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Session mode' })).toHaveValue('persistent'));
-    expect(screen.getByRole('status', { name: 'Persistent session active' })).toBeInTheDocument();
+    const selector = await screen.findByRole('combobox', { name: 'Session runtime' });
+    await waitFor(() => expect(selector).toHaveValue('persistent-default'));
+    expect(within(selector).getByRole('option', { name: 'Persistent sandbox (deployment default)' })).toBeDisabled();
+    expect(screen.getByRole('status', { name: 'Persistent session active' })).toHaveTextContent(/^active$/);
+    // Re-selecting the same assistant runtime on a persistent session is a real change (ephemeral).
+    await userEvent.setup().selectOptions(selector, 'adp-assistant');
+    await waitFor(() => expect(mockSelectChatMode).toHaveBeenCalledWith(ISSUED_ID, 'ephemeral', undefined));
   });
 
   it('shows the backend idle limit and cost warning only for an active persistent session', async () => {
@@ -232,14 +290,14 @@ describe('AgentChat — server-issued session ids', () => {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify([
       { id: ISSUED_ID, title: 'Existing', createdAt: 1, updatedAt: 1, messages: [] },
     ]));
-    mockReadChatMode.mockResolvedValue({ mode: 'persistent', health: 'active', sequence: 1 });
-    mockSelectChatMode.mockResolvedValue({ mode: 'persistent', health: 'active', pending_mode: 'ephemeral', sequence: 1 });
+    mockReadChatMode.mockResolvedValue({ mode: 'persistent', health: 'active', sequence: 1, executor: 'claude-code' });
+    mockSelectChatMode.mockResolvedValue({ mode: 'persistent', health: 'active', pending_mode: 'ephemeral', sequence: 1, executor: 'claude-code' });
     renderPage();
-    const selector = await screen.findByRole('combobox', { name: 'Session mode' });
+    const selector = await screen.findByRole('combobox', { name: 'Session runtime' });
     await waitFor(() => expect(selector).toBeEnabled());
-    await userEvent.setup().selectOptions(selector, 'ephemeral');
+    await userEvent.setup().selectOptions(selector, 'adp-assistant');
     expect(await screen.findByText(/waiting for sandbox cleanup/)).toBeInTheDocument();
-    expect(selector).toHaveValue('persistent');
+    expect(selector).toHaveValue('claude-code');
     expect(selector).toBeDisabled();
     expect(screen.getByTestId('chat-input')).toBeDisabled();
   });
@@ -252,7 +310,7 @@ describe('AgentChat — server-issued session ids', () => {
     renderPage();
     expect(await screen.findByRole('alert')).toHaveTextContent('removal not confirmed (123s)');
     expect(screen.getByTestId('chat-input')).toBeDisabled();
-    expect(screen.getByRole('combobox', { name: 'Session mode' })).toBeDisabled();
+    expect(screen.getByRole('combobox', { name: 'Session runtime' })).toBeDisabled();
   });
 
   it('shows an explicit replay retention gap above the saved conversation', () => {
@@ -500,7 +558,7 @@ describe('AgentChat — server-issued session ids', () => {
     mockReadChatMode.mockRejectedValue(new Error('gateway unavailable'));
     renderPage();
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Session mode unavailable'));
-    expect(screen.getByRole('combobox', { name: 'Session mode' })).toBeDisabled();
+    expect(screen.getByRole('combobox', { name: 'Session runtime' })).toBeDisabled();
     expect(mockSelectChatMode).not.toHaveBeenCalled();
   });
   it('clears a stale active state when the backend becomes unavailable', async () => {
@@ -517,7 +575,7 @@ describe('AgentChat — server-issued session ids', () => {
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Session mode unavailable'));
     expect(screen.queryByRole('status', { name: 'Persistent session active' })).not.toBeInTheDocument();
     expect(screen.queryByRole('note')).not.toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: 'Session mode' })).toBeDisabled();
+    expect(screen.getByRole('combobox', { name: 'Session runtime' })).toBeDisabled();
   });
 
   it('offers Stop for the active reply without enabling another send', async () => {

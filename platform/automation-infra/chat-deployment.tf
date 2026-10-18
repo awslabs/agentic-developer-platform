@@ -18,7 +18,7 @@ resource "aws_iam_role" "chat_deployment" {
 locals {
   chat_deployment_publish_parameters = ["chat-authority-worker-images", "chat-sandbox-image-digests", "chat-crew-image-digests"]
   chat_deployment_read_parameters = concat(
-    ["apigw-invoke-url", "crew-dashboard-origin", "crew-s3-interface-ip"],
+    ["apigw-invoke-url", "crew-dashboard-origin", "crew-s3-interface-ip", "chat-persistent-executor"],
     local.chat_deployment_publish_parameters,
     ["chat-worker-service-account", "chat-data-enabled"],
   )

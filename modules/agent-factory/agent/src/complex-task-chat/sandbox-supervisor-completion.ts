@@ -5,7 +5,7 @@ import { type SandboxPodApi, type SandboxPodIdentity } from './sandbox-launcher'
 import { sandboxCreationName } from './sandbox-pod';
 import {
   COMPLETE_PATH, RESUME_PATH, RESERVE_PATH, SESSION_COMMIT_PATH, SandboxStartError, SupervisorResponseError, isRemovalUnconfirmed, reconcileAdmittedSandbox,
-  supervisorLog, supervisorRequest, waitForSandboxRemoval,
+  persistentExecutor, supervisorLog, supervisorRequest, waitForSandboxRemoval,
   admitSandboxPod, sandboxPodExited, validateSandboxTerminal, waitForCrewReadiness, withAdmittedSandboxPod,
   type Admission, type Assignment, type RegisteredAssignment, type SandboxTerminalReceipt, type SupervisorIdentity, type SupervisorTiming,
 } from './sandbox-supervisor-admission';
@@ -189,7 +189,7 @@ export async function restoreSupervisorTurn(
   const sessionRunId = receipt.session_mode === 'persistent' ? receipt.session_run_id as string : undefined;
   const prefix = `chat-turn-${createHash('sha256').update(sessionRunId ?? assignment.runId).digest('hex').slice(0, 12)}-`;
   const crewOwner = receipt.crew_owner_pod === true && receipt.state === 'admitted' && sessionRunId !== undefined &&
-    (process.env.ADP_CHAT_PERSISTENT_EXECUTOR ?? assignment.executor) === 'kirocrew' && process.env.ADP_EXECUTOR_SCOPE === 'user';
+    persistentExecutor(assignment) === 'kirocrew' && process.env.ADP_EXECUTOR_SCOPE === 'user';
   if (receipt.crew_owner_pod !== undefined && !crewOwner) throw new Error('Crew supervisor recovery owner invalid');
   const crewReadiness = receipt.crew_readiness as Record<string, unknown> | undefined;
   if (crewReadiness !== undefined && (!crewOwner || sessionRunId !== assignment.runId || !crewReadiness ||
@@ -347,7 +347,7 @@ async function launchSupervisedTurn(
   if (resume?.state === 'creation_reserved') {
     launchAssignment = { ...assignment, sessionMode: 'persistent', podName: sandboxCreationName(assignment.runId),
       ...(resume.crewRunId ? { runBindingId: resume.crewRunId } : {}) };
-    const userCrew = (process.env.ADP_CHAT_PERSISTENT_EXECUTOR ?? assignment.executor) === 'kirocrew' && process.env.ADP_EXECUTOR_SCOPE === 'user';
+    const userCrew = persistentExecutor(assignment) === 'kirocrew' && process.env.ADP_EXECUTOR_SCOPE === 'user';
     if (userCrew) reservedCrewPod = resume.pod;
     resume = resume.pod && !userCrew ? { state: 'admitted', pod: resume.pod, attempt: resume.attempt,
       admission: await admitSandboxPod(launchAssignment, resume.pod, identity, send, load) } : undefined;

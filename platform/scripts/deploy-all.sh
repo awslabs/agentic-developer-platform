@@ -1131,6 +1131,7 @@ PYENGINE
     "aws_ssm_parameter.chat_sandbox_image_digests=/adp/${ENVIRONMENT}/gateway/chat-sandbox-image-digests" \
     "aws_ssm_parameter.chat_crew_image_digests=/adp/${ENVIRONMENT}/gateway/chat-crew-image-digests" \
     "aws_ssm_parameter.chat_worker_service_account=/adp/${ENVIRONMENT}/gateway/chat-worker-service-account" \
+    "aws_ssm_parameter.chat_persistent_executor=/adp/${ENVIRONMENT}/gateway/chat-persistent-executor" \
     "aws_ssm_parameter.model_root_bindings=/adp/${ENVIRONMENT}/gateway/model-root-bindings" \
     "aws_ssm_parameter.chat_data_enabled=/adp/${ENVIRONMENT}/gateway/chat-data-enabled"; do
     tf_adopt_existing "${pair%%=*}" "${pair#*=}" \
@@ -2250,6 +2251,12 @@ print(f"https://{host}{u.path.rstrip(chr(47))}" if ok else "")' "$GATEWAY_HTTPS_
     [ "$ADP_CREW_DASHBOARD_ORIGIN" != "None" ] || ADP_CREW_DASHBOARD_ORIGIN=""
     ADP_CREW_S3_INTERFACE_IP=$(_chat_ssm "/adp/${ENVIRONMENT}/gateway/crew-s3-interface-ip")
     [ "$ADP_CREW_S3_INTERFACE_IP" != "None" ] || ADP_CREW_S3_INTERFACE_IP=""
+    # Deployment default for the persistent-session executor (#8115): an operator export
+    # (ADP_CHAT_PERSISTENT_EXECUTOR=claude-code) wins and is published back to SSM by
+    # deploy-chat-scaledjob.sh after the apply; otherwise the SSM value is passed through so
+    # the log shows what the ScaledJob will carry (empty = the supervisor's sandbox-loop).
+    ADP_CHAT_PERSISTENT_EXECUTOR="${ADP_CHAT_PERSISTENT_EXECUTOR:-$(_chat_ssm "/adp/${ENVIRONMENT}/gateway/chat-persistent-executor")}"
+    [ "$ADP_CHAT_PERSISTENT_EXECUTOR" != "None" ] || ADP_CHAT_PERSISTENT_EXECUTOR=""
     kubectl create namespace adp-gateway-agents --dry-run=client -o yaml | kubectl apply -f -
     # Sandbox gateway TLS endpoint; idempotent, publishes the CA ConfigMap name to
     # SSM /adp/<env>/gateway/chat-sandbox-ca-configmap and prints it.
@@ -2279,6 +2286,7 @@ print(f"https://{host}{u.path.rstrip(chr(47))}" if ok else "")' "$GATEWAY_HTTPS_
     ENVIRONMENT="$ENVIRONMENT" AWS_REGION="$AWS_REGION" STATE_BUCKET="$STATE_BUCKET" \
       SUPERVISOR_IMAGE="$SUPERVISOR_IMAGE" SANDBOX_IMAGE="$SANDBOX_IMAGE" \
       GATEWAY_HTTPS_ORIGIN="$GATEWAY_HTTPS_ORIGIN" ADP_CREW_DASHBOARD_ORIGIN="$ADP_CREW_DASHBOARD_ORIGIN" \
+      ADP_CHAT_PERSISTENT_EXECUTOR="$ADP_CHAT_PERSISTENT_EXECUTOR" \
       ADP_CHAT_EXISTING_NAMESPACE_ONLY=true ADP_CHAT_MODEL_POLICY_ENABLED=true ADP_CHAT_CREW_CONTROLS_ONLY=false \
       bash "$ROOT_DIR/modules/agent-factory/agent/k8s/deploy-chat-scaledjob.sh" \
       || fail "Delegated chat ScaledJob rollout failed"

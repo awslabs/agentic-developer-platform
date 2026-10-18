@@ -130,6 +130,30 @@ def test_renderer_pins_the_sandbox_start_deadline_with_a_bounded_default():
         assert result.stdout == "" and "rendering refused" in result.stderr, invalid
 
 
+def test_supervisor_job_declares_the_persistent_executor_default():
+    """The deployment default for the persistent-session executor is rendered from SSM rather than
+    left unset (dev ran every persistent session on sandbox-loop because nothing set it, #8115)."""
+    env = {entry["name"]: entry["value"] for entry in JOB["spec"]["template"]["spec"]["containers"][0]["env"]}
+    assert env["ADP_CHAT_PERSISTENT_EXECUTOR"] == "REPLACE_WITH_PERSISTENT_EXECUTOR"
+
+
+def test_renderer_pins_the_persistent_executor_default_to_a_known_executor():
+    def executor(result):
+        assert result.returncode == 0, result.stderr
+        env = {item["name"]: item["value"] for item in yaml.safe_load(result.stdout)["spec"]["template"]["spec"]["containers"][0]["env"]}
+        return env["ADP_CHAT_PERSISTENT_EXECUTOR"]
+
+    assert executor(render_job()) == "sandbox-loop"
+    assert executor(render_job({"ADP_CHAT_PERSISTENT_EXECUTOR": ""})) == "sandbox-loop"
+    for value in ("sandbox-loop", "claude-code", "kirocrew"):
+        assert executor(render_job({"ADP_CHAT_PERSISTENT_EXECUTOR": value})) == value
+    # Same set as sandbox-supervisor-admission.ts CHAT_EXECUTORS / sandbox-entrypoint.ts ADP_EXECUTOR.
+    for invalid in ("claude", "Claude-Code", "codex", "sandbox-loop "):
+        result = render_job({"ADP_CHAT_PERSISTENT_EXECUTOR": invalid})
+        assert result.returncode == 1, invalid
+        assert result.stdout == "" and "rendering refused" in result.stderr, invalid
+
+
 def test_renderer_refuses_mismatched_role_queue_image_or_gateway():
     invalid_assignments = (
         {"SUPERVISOR_ROLE_ARN": "arn:aws:iam::000000000000:role/adp-test-chat-worker-role"},

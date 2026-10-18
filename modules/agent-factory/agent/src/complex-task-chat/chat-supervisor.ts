@@ -79,7 +79,7 @@ export async function runOneSupervisorDispatch(
     throw new Error('Chat supervisor queue delivery invalid');
   }
   const assignment = registeredSandboxAssignment(message.Body, settings.image, settings.gatewayUrl);
-  supervisorLog(assignment.runId, 'dispatch', 'received', { session_mode: assignment.sessionMode ?? '' });
+  supervisorLog(assignment.runId, 'dispatch', 'received', { session_mode: assignment.sessionMode ?? '', executor: assignment.executor ?? '' });
   // The delivery stays in flight for the queue's visibility timeout from receipt; completion
   // retries must end before then rather than race the redelivery (#8047).
   const dispatchTiming: SupervisorTiming = { ...timing,

@@ -3,8 +3,16 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import CrewRuntimeAction from '@/components/chat/CrewRuntimeAction';
 import SettingsRuntime from '@/pages/SettingsRuntime';
 
-let runtime = { choice: 'adp-assistant', allowed: false, hostAllowed: false, loading: false, setChoice: vi.fn() };
-vi.mock('@/hooks/useCrewRuntime', () => ({ useCrewRuntime: () => runtime }));
+import { RUNTIME_OPTIONS } from '@/hooks/useCrewRuntime';
+
+type Runtime = { choice: string; allowed: boolean; hostAllowed: boolean; loading: boolean; setChoice: ReturnType<typeof vi.fn> };
+const withOptions = (runtime: Runtime) => ({ ...runtime,
+  options: RUNTIME_OPTIONS.filter(option => !option.requires || (option.requires === 'eks-pod' ? runtime.allowed : runtime.hostAllowed)) });
+let runtime: Runtime = { choice: 'adp-assistant', allowed: false, hostAllowed: false, loading: false, setChoice: vi.fn() };
+vi.mock('@/hooks/useCrewRuntime', async () => {
+  const actual = await vi.importActual<typeof import('@/hooks/useCrewRuntime')>('@/hooks/useCrewRuntime');
+  return { ...actual, useCrewRuntime: () => withOptions(runtime) };
+});
 vi.mock('@/components/chat/OpenMyCrew', () => ({ default: () => <button>Open my Crew</button> }));
 vi.mock('@/components/chat/OpenMyCrewBox', () => ({ default: () => <button>Open my EC2 Crew</button> }));
 
@@ -31,8 +39,16 @@ it('offers only ADP assistant when the tenant forbids EKS and keeps pending poli
   expect(screen.queryByRole('button', { name: 'Enroll my Crew box' })).not.toBeInTheDocument();
   runtime = { ...runtime, loading: false, allowed: false };
   view.rerender(<SettingsRuntime />);
-  expect(screen.getAllByRole('option')).toHaveLength(1);
+  // Claude Code in a sandbox needs no Crew grant: it runs in the admitted ADP sandbox (#8115).
+  expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual([
+    'ADP assistant (quick answers)', 'Claude Code in a sandbox (persistent, tools and workspace)']);
   expect(screen.queryByRole('button', { name: 'Enroll my Crew box' })).not.toBeInTheDocument();
+});
+
+it('lets anyone choose Claude Code in a sandbox as the default runtime', () => {
+  render(<SettingsRuntime />);
+  fireEvent.change(screen.getByRole('combobox', { name: 'Runtime' }), { target: { value: 'claude-code' } });
+  expect(runtime.setChoice).toHaveBeenCalledWith('claude-code');
 });
 
 it('allows a permitted tenant to choose Kiro Crew on EKS', () => {

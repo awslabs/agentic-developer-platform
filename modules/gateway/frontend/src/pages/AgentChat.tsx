@@ -17,9 +17,10 @@ import {
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { useFeatures } from '@/hooks/useFeatures';
 import CrewRuntimeAction from '@/components/chat/CrewRuntimeAction';
+import { EXECUTOR_LABELS, runtimeChoiceFor, sessionSelectionFor, useCrewRuntime, type CrewRuntimeChoice } from '@/hooks/useCrewRuntime';
 import { useAgUiEvents } from '@/hooks/useAgUiEvents';
 import { requestServerSessionId } from '@/services/chatSession';
-import { readChatMode, selectChatMode, endChatSession, type ChatSessionMode, type ChatSessionState } from '@/services/chatMode';
+import { readChatMode, selectChatMode, endChatSession, type ChatExecutor, type ChatSessionMode, type ChatSessionState } from '@/services/chatMode';
 import { ConversationSidebar } from '@/components/chat/ConversationSidebar';
 import { ChatMessageRenderer } from '@/components/chat/ChatMessageRenderer';
 import { ToolCallRow } from '@/components/chat/ToolCallRow';
@@ -104,6 +105,10 @@ export default function AgentChat({ activityId, installationId }: { activityId?:
   const [modeError, setModeError] = useState<string | null>(null);
   const currentMode = modeState?.sessionId === activeConvId ? modeState.state : null;
   const modeActionVersion = useRef(0);
+  // The runtime select (#8115): the local preference seeds new conversations; an active
+  // conversation's choice is the session's server-owned mode + executor.
+  const runtime = useCrewRuntime();
+  const runtimeChoice = runtimeChoiceFor(currentMode, runtime.choice);
 
   // Sidebar collapsed state for responsive
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -244,21 +249,31 @@ export default function AgentChat({ activityId, installationId }: { activityId?:
     return () => { active = false; clearInterval(interval); };
   }, [activeConvId, isAwaitingReply]);
 
-  const changeMode = useCallback(async (mode: ChatSessionMode) => {
+  const changeMode = useCallback(async (mode: ChatSessionMode, executor?: ChatExecutor) => {
     if (!activeConvId || !currentMode || modeBusy) return;
     setModeBusy(true);
     setModeError(null);
     modeActionVersion.current += 1;
     try {
-      const state = await selectChatMode(activeConvId, mode);
+      const state = await selectChatMode(activeConvId, mode, executor);
       setModeState({ sessionId: activeConvId, state });
     } catch {
-      setModeError('Could not change session mode. Please try again.');
+      setModeError('Could not change the session runtime. If a sandbox is running, end the session first, then try again.');
     } finally {
       modeActionVersion.current += 1;
       setModeBusy(false);
     }
   }, [activeConvId, currentMode, modeBusy]);
+
+  const changeRuntime = useCallback((choice: CrewRuntimeChoice) => {
+    runtime.setChoice(choice);
+    if (!currentMode) return;
+    const selection = sessionSelectionFor(choice);
+    const sameMode = currentMode.mode === selection.mode && !currentMode.pending_mode;
+    const sameExecutor = selection.mode === 'ephemeral' || currentMode.executor === selection.executor;
+    if (sameMode && sameExecutor) return;
+    void changeMode(selection.mode, selection.executor);
+  }, [runtime, currentMode, changeMode]);
 
   const endSession = useCallback(async () => {
     if (!activeConvId || !currentMode || modeBusy) return;
@@ -453,13 +468,14 @@ export default function AgentChat({ activityId, installationId }: { activityId?:
               {currentMode?.mode === 'persistent' && (
                 <span role="status" aria-label={`Persistent session ${currentMode.health}`} className="flex items-center gap-1">
                   {currentMode.health === 'active' && <span aria-hidden="true" className="h-2 w-2 rounded-full bg-green-500" />}
-                  {currentMode.health}
+                  {currentMode.health}{currentMode.executor ? ` · ${EXECUTOR_LABELS[currentMode.executor]}` : ''}
                 </span>
               )}
-              <select aria-label="Session mode" value={currentMode?.mode ?? 'ephemeral'}
-                disabled={!currentMode || modeBusy || !!currentMode.pending_mode || currentMode.health === 'ending' || currentMode.health === 'recovering' || currentMode.health === 'cleanup_delayed'} onChange={(event) => { void changeMode(event.target.value as ChatSessionMode); }}>
-                <option value="ephemeral">Ephemeral</option>
-                <option value="persistent">Persistent</option>
+              <select aria-label="Session runtime" value={runtimeChoice}
+                disabled={!currentMode || modeBusy || runtime.loading || !!currentMode.pending_mode || currentMode.health === 'ending' || currentMode.health === 'recovering' || currentMode.health === 'cleanup_delayed'}
+                onChange={(event) => { changeRuntime(event.target.value as CrewRuntimeChoice); }}>
+                {runtime.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                {runtimeChoice === 'persistent-default' && <option value="persistent-default" disabled>Persistent sandbox (deployment default)</option>}
               </select>
               {currentMode?.mode === 'persistent' && currentMode.health === 'active' && !currentMode.pending_mode && (
                 <button type="button" disabled={modeBusy} onClick={() => void endSession()} aria-label="End session">End session</button>

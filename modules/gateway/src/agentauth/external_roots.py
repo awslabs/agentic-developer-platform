@@ -286,6 +286,7 @@ async def admit_root(
         envelope.pop("parent_principal", None)
         if body.source == "chat":
             envelope.pop("session_mode", None)
+            envelope.pop("executor", None)
         mailbox = None
         owner = None
         selected_mode = "ephemeral"
@@ -309,6 +310,11 @@ async def admit_root(
                 except (ChatAuthorizationUnavailableError, BotoCoreError, ClientError):
                     raise HTTPException(503, "chat mailbox unavailable") from None
                 envelope["session_mode"] = selected_mode
+                # The session's executor choice rides on the persistent turn so the supervisor's
+                # assignment names it ahead of the deployment default (#8115); the client cannot
+                # supply one (popped above) and ephemeral envelopes stay byte-identical.
+                if selected_mode == "persistent" and selected.get("executor") is not None:
+                    envelope["executor"] = selected["executor"]
         await run_in_threadpool(provision_root, store, envelope, source=body.source, human_id=human_id, team_id=team_id, now=datetime.now(UTC))
         snapshot = await ensure_snapshot_report_only(session, store=store, invocation_id=invocation)
         if mailbox is not None and selected_mode == "persistent":

@@ -7,9 +7,13 @@ import { enrollCrewHost } from '@/services/crewHostEnrollment';
 
 vi.mock('@/services/api', () => ({ apiClient: { get: vi.fn() } }));
 vi.mock('@/services/crewHostEnrollment', () => ({ enrollCrewHost: vi.fn() }));
-vi.mock('@/hooks/useCrewRuntime', () => ({ useCrewRuntime: () => ({
-  choice: 'adp-assistant', allowed: false, hostAllowed: true, loading: false, setChoice: vi.fn(),
-}) }));
+vi.mock('@/hooks/useCrewRuntime', async () => {
+  const actual = await vi.importActual<typeof import('@/hooks/useCrewRuntime')>('@/hooks/useCrewRuntime');
+  return { ...actual, useCrewRuntime: () => ({
+    choice: 'adp-assistant', allowed: false, hostAllowed: true, loading: false, setChoice: vi.fn(),
+    options: actual.RUNTIME_OPTIONS.filter(option => option.requires !== 'eks-pod'),
+  }) };
+});
 
 const current = { desktop_id: 'current-box', profile: 'crew', status: 'running' };
 

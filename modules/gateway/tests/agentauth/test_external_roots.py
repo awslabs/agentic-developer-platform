@@ -209,6 +209,27 @@ async def test_persistent_ingest_root_accepts_ordered_mailbox_turns_before_publi
     assert mailbox.table.get_item(Key={"PK": "session#session-a", "SK": "mailbox#00000002"})["Item"]["message"] == "second turn"
 
 
+async def test_persistent_root_carries_the_session_executor_and_drops_client_supplied_values(root_client, monkeypatch):
+    """#8115: the executor rides on persistent envelopes from the session header only."""
+    monkeypatch.setenv("ADP_CHAT_DATA_ENABLED", "true")
+    mailbox = ChatSessionMailbox(intake_wiring._context_table)
+    now = int(datetime.now(UTC).timestamp())
+    mailbox.select_mode(session_id="session-a", owner=("tenant", "", "human"), mode="persistent", now=now)
+    mailbox.select_executor(session_id="session-a", owner=("tenant", "", "human"), executor="claude-code", now=now)
+    forged = body()
+    forged["envelope"]["executor"] = "kirocrew"
+    accepted = await post(root_client, forged)
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["envelope"]["session_mode"] == "persistent"
+    assert accepted.json()["envelope"]["executor"] == "claude-code"
+    assert (await post(root_client, forged)).json()["envelope"] == accepted.json()["envelope"]
+    ephemeral = body(envelope={**body()["envelope"], "message_id": "root-b", "session_id": "session-b", "executor": "claude-code"})
+    plain = await post(root_client, ephemeral)
+    assert plain.status_code == 200, plain.text
+    assert plain.json()["envelope"]["session_mode"] == "ephemeral"
+    assert "executor" not in plain.json()["envelope"]
+
+
 async def test_persistent_ingest_root_cannot_append_to_another_owner_or_reuse_turn_id(root_client, store, monkeypatch):
     monkeypatch.setenv("ADP_CHAT_DATA_ENABLED", "true")
     mailbox = ChatSessionMailbox(intake_wiring._context_table)

@@ -3,7 +3,7 @@ import type { fromTokenFile } from '@aws-sdk/credential-provider-web-identity';
 import { Hash } from '@smithy/hash-node';
 import { SignatureV4 } from '@smithy/signature-v4';
 import { canonicalJson } from '../invocability-probe/canonical-json';
-import { SupervisorResponseError, activateCrewRun, admitSandboxPod, isRemovalUnconfirmed, mintCrewRun, provisionCrewLease, waitForCrewReadiness, registeredSandboxAssignment, sandboxPodExited, waitForSandboxExit, withAdmittedSandboxPod, supervisorRequest, SESSION_COMMIT_PATH } from './sandbox-supervisor-admission';
+import { SupervisorResponseError, activateCrewRun, admitSandboxPod, isRemovalUnconfirmed, mintCrewRun, persistentExecutor, provisionCrewLease, waitForCrewReadiness, registeredSandboxAssignment, sandboxPodExited, waitForSandboxExit, withAdmittedSandboxPod, supervisorRequest, SESSION_COMMIT_PATH } from './sandbox-supervisor-admission';
 import { buildSandboxPod, sandboxCreationName } from './sandbox-pod';
 import { gatewayBinding, runningSandboxPod } from './sandbox-gateway.fixture';
 import type { SandboxPodApi } from './sandbox-launcher';
@@ -814,4 +814,75 @@ describe('gateway error bodies (#8047)', () => {
   ])('isRemovalUnconfirmed(%p) is %s', (error, expected) => {
     expect(isRemovalUnconfirmed(error)).toBe(expected);
   });
+});
+
+
+test('the session executor outranks the deployment default, which outranks sandbox-loop (#8115)', () => {
+  expect(persistentExecutor({}, {})).toBe('sandbox-loop');
+  expect(persistentExecutor({}, { ADP_CHAT_PERSISTENT_EXECUTOR: 'claude-code' })).toBe('claude-code');
+  expect(persistentExecutor({ executor: 'sandbox-loop' }, { ADP_CHAT_PERSISTENT_EXECUTOR: 'claude-code' })).toBe('sandbox-loop');
+  expect(persistentExecutor({ executor: 'claude-code' }, { ADP_CHAT_PERSISTENT_EXECUTOR: 'kirocrew' })).toBe('claude-code');
+  expect(persistentExecutor({ executor: 'kirocrew' }, {})).toBe('kirocrew');
+  expect(() => persistentExecutor({}, { ADP_CHAT_PERSISTENT_EXECUTOR: 'bogus' })).toThrow('Unsupported persistent chat executor selection');
+  expect(() => persistentExecutor({ executor: 'bogus' as never }, {})).toThrow('Unsupported persistent chat executor selection');
+});
+
+test('a registered envelope or wake-up carries the session executor only for persistent sessions (#8115)', () => {
+  const image = assignment.image;
+  const gateway = assignment.gatewayUrl;
+  const base = { message_id: 'run-a', session_id: 'session-a', task_id: 'task-a', session_generation: 1 };
+  const persistent = registeredSandboxAssignment(JSON.stringify({ ...base, session_mode: 'persistent', executor: 'claude-code' }), image, gateway);
+  expect(persistent.sessionMode).toBe('persistent');
+  expect(persistent.executor).toBe('claude-code');
+  expect(registeredSandboxAssignment(JSON.stringify({ ...base, session_mode: 'persistent' }), image, gateway).executor).toBeUndefined();
+  expect(registeredSandboxAssignment(JSON.stringify(base), image, gateway).executor).toBeUndefined();
+  for (const envelope of [
+    { ...base, session_mode: 'ephemeral', executor: 'claude-code' },
+    { ...base, executor: 'claude-code' },
+    { ...base, session_mode: 'persistent', executor: 'bogus' },
+    { ...base, session_mode: 'persistent', executor: 1 },
+  ]) {
+    expect(() => registeredSandboxAssignment(JSON.stringify(envelope), image, gateway)).toThrow('registered envelope unavailable');
+  }
+  const notice = { ...base, notification_version: 1, session_mode: 'persistent', envelope_digest: 'a'.repeat(64) };
+  expect(registeredSandboxAssignment(JSON.stringify({ ...notice, executor: 'kirocrew' }), image, gateway).executor).toBe('kirocrew');
+  expect(registeredSandboxAssignment(JSON.stringify(notice), image, gateway).executor).toBeUndefined();
+  expect(() => registeredSandboxAssignment(JSON.stringify({ ...notice, executor: 'bogus' }), image, gateway)).toThrow('registered envelope unavailable');
+  expect(() => registeredSandboxAssignment(JSON.stringify({ ...notice, executor: 'claude-code', extra: true }), image, gateway)).toThrow('notification unavailable');
+});
+
+test('the persistent pod runs the session executor even when the deployment default differs (#8115)', async () => {
+  const minted = '00000000-0000-4000-8000-000000000001';
+  const name = sandboxCreationName(assignment.runId);
+  const created: string[] = [];
+  const api: jest.Mocked<SandboxPodApi> = {
+    resolveGateway: jest.fn(async () => gatewayBinding),
+    inspect: jest.fn(async (name: string, uid: string) => runningSandboxPod(name, uid)),
+    create: jest.fn(async requested => {
+      const env = requested.spec.containers[0].env as Array<{ name: string; value?: string }>;
+      created.push(env.find(entry => entry.name === 'ADP_EXECUTOR')?.value ?? '<none>');
+      return { metadata: { ...requested.metadata, name, uid: pod.uid }, spec: requested.spec };
+    }),
+    remove: jest.fn(async (_name: string, _uid: string) => {}),
+  };
+  const signed = jest.fn(async (url: string | URL | Request) => String(url).endsWith('/crew-run') ?
+    new Response(JSON.stringify({ run_id: minted, lease_generation: 1 })) : new Response(JSON.stringify(receipt))) as unknown as typeof fetch;
+  const prior = process.env.ADP_CHAT_PERSISTENT_EXECUTOR;
+  process.env.ADP_CHAT_PERSISTENT_EXECUTOR = 'sandbox-loop';
+  try {
+    const session = { ...assignment, podName: name, sessionMode: 'persistent' as const, ownerKey: 'a'.repeat(52), executor: 'claude-code' as const };
+    await withAdmittedSandboxPod(session, api, identity, async () => {}, signed, load);
+    const unselected = { ...assignment, podName: name, sessionMode: 'persistent' as const, ownerKey: 'a'.repeat(52) };
+    await withAdmittedSandboxPod(unselected, api, identity, async () => {}, signed, load);
+    delete process.env.ADP_CHAT_PERSISTENT_EXECUTOR;
+    await withAdmittedSandboxPod(unselected, api, identity, async () => {}, signed, load);
+    // An ephemeral assignment never names an executor on its pod (the gateway never puts one on
+    // an ephemeral envelope and registeredSandboxAssignment refuses it).
+    process.env.ADP_CHAT_PERSISTENT_EXECUTOR = 'claude-code';
+    await withAdmittedSandboxPod(assignment, api, identity, async () => {}, signed, load);
+  } finally {
+    if (prior === undefined) delete process.env.ADP_CHAT_PERSISTENT_EXECUTOR;
+    else process.env.ADP_CHAT_PERSISTENT_EXECUTOR = prior;
+  }
+  expect(created).toEqual(['claude-code', 'sandbox-loop', 'sandbox-loop', '<none>']);
 });

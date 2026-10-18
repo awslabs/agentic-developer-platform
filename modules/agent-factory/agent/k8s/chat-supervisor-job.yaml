@@ -62,6 +62,14 @@ spec:
             # (default 180 s) on top; the pre-pull DaemonSet makes that the exception.
             - name: ADP_CHAT_SANDBOX_START_DEADLINE_MS
               value: "REPLACE_WITH_SANDBOX_START_DEADLINE_MS"
+            # Deployment default for the executor a persistent session's pod runs when the
+            # session has not chosen one (sandbox-supervisor-admission.ts persistentExecutor):
+            # sandbox-loop (minimal look-up loop) | claude-code (Claude Agent SDK in the
+            # sandbox, #7208) | kirocrew. Rendered from SSM /adp/<env>/gateway/chat-persistent-
+            # executor by deploy-chat-scaledjob.sh and parity-tested (#8115). Ephemeral sessions
+            # always run sandbox-loop.
+            - name: ADP_CHAT_PERSISTENT_EXECUTOR
+              value: REPLACE_WITH_PERSISTENT_EXECUTOR
             - name: AWS_EC2_METADATA_DISABLED
               value: "true"
           volumeMounts:

@@ -111,8 +111,23 @@ test('recovers a durable wake-up through the original protected digest without r
   expect(queue.acknowledge).toHaveBeenCalledWith('recovered');
 });
 
+test('a durable wake-up may name the session executor the gateway stored (#8115)', async () => {
+  const digest = createHash('sha256').update(body).digest('hex');
+  const notice = JSON.stringify({ ...JSON.parse(body), notification_version: 1, session_mode: 'persistent', envelope_digest: digest, executor: 'claude-code' });
+  const api = podApi();
+  const queue = { receive: async () => [{ Body: notice, ReceiptHandle: 'recovered' }], acknowledge: jest.fn() };
+  send.mockResolvedValueOnce(new Response(JSON.stringify({ ...unstarted, state: 'admitted', session_mode: 'persistent',
+    session_run_id: 'run-a', pod_name: pod.name, sandbox_uid: pod.uid, attempt: 1, lease_generation: 1,
+    image_digest: settings.image.split('@')[1] })));
+  await expect(runOneSupervisorDispatch(settings, queue, api, send, load)).resolves.toBe('completed');
+  expect(JSON.parse(send.mock.calls[0][1]!.body as string)).toEqual({ run_id: 'run-a', envelope_digest: digest });
+  expect(api.create).not.toHaveBeenCalled();
+  expect(queue.acknowledge).toHaveBeenCalledWith('recovered');
+});
+
 test.each([
   { notification_version: 2 }, { envelope_digest: 'invalid' }, { session_mode: 'ephemeral' }, { message: 'untrusted input' },
+  { executor: 'bogus' }, { executor: 'claude-code', session_mode: 'ephemeral' },
 ])('rejects malformed durable notification before contacting the gateway: %j', async change => {
   const notice = JSON.stringify({ ...JSON.parse(body), notification_version: 1, session_mode: 'persistent', envelope_digest: 'a'.repeat(64), ...change });
   const api = podApi();

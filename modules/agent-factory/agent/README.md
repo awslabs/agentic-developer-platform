@@ -90,12 +90,40 @@ Crew binding, which the default turn does not hold; the listing reports this as
 not list (a withheld tool is named with its reason, e.g. `not_consented`, so the
 assistant can point the owner at Settings → Tools).
 
-## Persistent Chat Executor
+## Executors
 
-The chat supervisor defaults persistent sessions to `sandbox-loop`. Set
-`ADP_CHAT_PERSISTENT_EXECUTOR=claude-code` on the supervisor to select the Claude
-Agent SDK for persistent sessions; ephemeral sessions remain on the existing
-loop. The selected pod runs without AWS or provider credentials. Its SDK sends
+A chat turn runs in one of three executors inside the admitted sandbox pod
+(`ADP_EXECUTOR` in `sandbox-entrypoint.ts`):
+
+| Executor | What runs | Selected by |
+|----------|-----------|-------------|
+| `sandbox-loop` | the minimal look-up loop (`sandbox-turn.ts`) | every ephemeral session; the built-in fallback |
+| `claude-code` | the Claude Agent SDK (`crew-turn.ts`, #7208): scratch workspace under `/tmp/workspace`, allowlisted workspace and gateway data tools, AG-UI tool events | "Claude Code in a sandbox" in the chat runtime select |
+| `kirocrew` | the user-scoped Kiro Crew pod (#7201) | "Kiro Crew on EKS" (tenant policy `crew.allowed_targets` must include `eks-pod`) |
+
+Which executor a **persistent** pod runs is decided by the supervisor
+(`sandbox-supervisor-admission.ts` `persistentExecutor`, #8115) with this precedence:
+
+1. **The session's own choice.** `PUT /chat/sessions/{id}/mode` with
+   `{"mode": "persistent", "executor": "claude-code"}` stores `sessionExecutor` on the
+   session header (validated against the tenant's Crew policy for `kirocrew`; an
+   ephemeral session cannot name a harness). The intake copies it onto every
+   persistent turn envelope (`executor`) and the durable wake-up notification, so the
+   supervisor's assignment names it. Switching the session back to ephemeral clears it.
+   A persistent pod keeps the executor it was created with: changing it while the pod
+   is alive answers `409 session_executor_locked` — end the session first.
+2. **The deployment default** `ADP_CHAT_PERSISTENT_EXECUTOR` on the chat ScaledJob,
+   rendered by `k8s/deploy-chat-scaledjob.sh` from SSM
+   `/adp/<env>/gateway/chat-persistent-executor` (fail-closed read; empty means
+   `sandbox-loop`; dev publishes `claude-code`). `deploy-all.sh --chat delegated`
+   publishes an operator export (`ADP_CHAT_PERSISTENT_EXECUTOR=claude-code`) back to
+   SSM; `verify-chat-rollout.sh` asserts the live ScaledJob matches SSM.
+3. **`sandbox-loop`** when neither says.
+
+Ephemeral sessions are unaffected by all of this: their envelopes carry no executor
+and their pods run `sandbox-loop`.
+
+The `claude-code` pod runs without AWS or provider credentials. Its SDK sends
 bounded Anthropic Messages requests to a secret-protected loopback adapter,
 which uses only the run-scoped gateway model client. Gateway policy and receipts
 remain authoritative, and the gateway publishes text and scoped tool events.
@@ -112,8 +140,9 @@ unsupported tool inputs return model-visible errors under the existing schemas.
 
 Claude's workspace and configuration live in the pod's `/tmp/workspace` scratch
 volume; the executor offers only allowlisted workspace and gateway data tools.
-Writes outside the workspace return tool errors. To revert, select
-`ADP_CHAT_PERSISTENT_EXECUTOR=sandbox-loop` for new persistent pods.
+Writes outside the workspace return tool errors. To revert a deployment, publish
+`sandbox-loop` to the SSM parameter and re-run the chat rollout; a single session
+reverts by selecting "ADP assistant" (ephemeral) or ending and re-selecting.
 
 Local checks from the agent directory: `npm test -- --runInBand crew-turn`,
 `npm run build:sandbox`, then `node scripts/crew-adapter-smoke.js` (after

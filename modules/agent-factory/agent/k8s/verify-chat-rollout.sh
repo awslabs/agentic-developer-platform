@@ -11,6 +11,7 @@
 #   SUPERVISOR_IMAGE, SANDBOX_IMAGE     the release digests (<registry>/adp-chat-agent@sha256:...)
 #   ADP_CREW_DASHBOARD_ORIGIN           optional: expected value when the deploy overrode SSM
 #   ADP_CHAT_SANDBOX_START_DEADLINE_MS  optional: expected value when the deploy overrode the default
+#   ADP_CHAT_PERSISTENT_EXECUTOR        optional: expected value when the deploy overrode SSM (#8115)
 set -euo pipefail
 NAMESPACE="${NAMESPACE:-adp-gateway-agents}"
 ENVIRONMENT="${ENVIRONMENT:?environment required}"
@@ -77,11 +78,33 @@ read_published_digest SSM_WORKER_DIGESTS chat-authority-worker-images
 read_published_digest SSM_SANDBOX_DIGESTS chat-sandbox-image-digests
 read_published_digest SSM_CREW_DIGESTS chat-crew-image-digests
 
+# The persistent-executor default (#8115): env override, else SSM chat-persistent-executor;
+# ParameterNotFound or an empty value means the renderer's sandbox-loop. Same fail-closed read.
+EXPECTED_EXECUTOR="$(_normalise "${ADP_CHAT_PERSISTENT_EXECUTOR:-}")"
+EXECUTOR_PARAMETER="/adp/${ENVIRONMENT}/gateway/chat-persistent-executor"
+if [[ -n "$EXPECTED_EXECUTOR" ]]; then
+  EXECUTOR_SOURCE="env"
+elif RAW="$(aws ssm get-parameter --name "$EXECUTOR_PARAMETER" --query Parameter.Value --output text --region "$AWS_REGION" 2>"$WORK/ssm.err")"; then
+  EXPECTED_EXECUTOR="$(_normalise "$RAW")"
+  EXECUTOR_SOURCE="ssm ${EXECUTOR_PARAMETER}"
+else
+  CODE="$(sed -nE 's/.*An error occurred \(([A-Za-z0-9.]+)\).*/\1/p' "$WORK/ssm.err" | head -1)"
+  if [[ "$CODE" == ParameterNotFound ]]; then
+    EXPECTED_EXECUTOR=""
+    EXECUTOR_SOURCE="ssm ${EXECUTOR_PARAMETER} (ParameterNotFound)"
+  else
+    echo "verify-chat-rollout: SSM read of ${EXECUTOR_PARAMETER} failed (${CODE:-no AWS error code}); refusing to compare against a failed read: $(tr '\n' ' ' < "$WORK/ssm.err")" >&2
+    exit 1
+  fi
+fi
+EXPECTED_EXECUTOR="${EXPECTED_EXECUTOR:-sandbox-loop}"
+echo "[verify-chat] expected ADP_CHAT_PERSISTENT_EXECUTOR from ${EXECUTOR_SOURCE}: ${EXPECTED_EXECUTOR}"
+
 kubectl get scaledjob chat-agent-worker -n "$NAMESPACE" -o json > "$WORK/scaledjob.json"
 kubectl get daemonset chat-agent-image-prepull -n "$NAMESPACE" -o json > "$WORK/daemonset.json"
 kubectl get configmap bedrockgateway-config -n adp-gateway -o json > "$WORK/gateway-config.json" \
   || { echo 'verify-chat-rollout: cannot read configmap/bedrockgateway-config in adp-gateway; refusing to assume the gateway converged' >&2; exit 1; }
-EXPECTED_CREW_ORIGIN="$EXPECTED_CREW_ORIGIN" EXPECTED_DEADLINE_MS="${ADP_CHAT_SANDBOX_START_DEADLINE_MS:-}" \
+EXPECTED_CREW_ORIGIN="$EXPECTED_CREW_ORIGIN" EXPECTED_DEADLINE_MS="${ADP_CHAT_SANDBOX_START_DEADLINE_MS:-}" EXPECTED_EXECUTOR="$EXPECTED_EXECUTOR" \
   python3 - "$WORK/scaledjob.json" "$WORK/daemonset.json" "$WORK/gateway-config.json" "$SUPERVISOR_IMAGE" "$SANDBOX_IMAGE" <<'PYCODE'
 import json, os, re, sys
 from pathlib import Path
@@ -116,6 +139,8 @@ elif re.fullmatch(r"[0-9]{4,6}", deadline) and 5000 <= int(deadline) <= 300000:
 else:
     drift.append(f"ScaledJob env ADP_CHAT_SANDBOX_START_DEADLINE_MS: live={deadline!r} expected 5000..300000")
 ready = [c for c in scaledjob.get("status", {}).get("conditions", []) if c.get("type") == "Ready"]
+# The persistent-executor default the supervisor applies when a session has not chosen (#8115).
+check("ScaledJob env ADP_CHAT_PERSISTENT_EXECUTOR", env.get("ADP_CHAT_PERSISTENT_EXECUTOR", ""), os.environ["EXPECTED_EXECUTOR"])
 check("ScaledJob Ready", ready[0].get("status") if ready else None, "True")
 
 images = {c.get("name"): c.get("image") for c in daemonset["spec"]["template"]["spec"]["containers"]}

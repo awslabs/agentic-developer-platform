@@ -10,6 +10,30 @@ import { sandboxCreationName, supervisorGatewayTarget, validateSandboxAssignment
 type Credentials = { accessKeyId: string; secretAccessKey: string; sessionToken?: string };
 export type Admission = { run_id: string; session_id: string; lease_generation: number; session_mode?: 'ephemeral' | 'persistent' };
 export type Assignment = SandboxPodInput & { sessionId: string; envelopeDigest: string; sessionRunId?: string; verifiedCrewOwner?: SandboxPodIdentity };
+/** Turn executors a persistent session may run (sandbox-pod.ts ADP_EXECUTOR); ephemeral is always sandbox-loop. */
+export const CHAT_EXECUTORS = ['sandbox-loop', 'claude-code', 'kirocrew'] as const;
+export type ChatExecutor = typeof CHAT_EXECUTORS[number];
+const NOTIFICATION_KEYS = 'envelope_digest,message_id,notification_version,session_generation,session_id,session_mode,task_id';
+const NOTIFICATION_KEYS_WITH_EXECUTOR = 'envelope_digest,executor,message_id,notification_version,session_generation,session_id,session_mode,task_id';
+
+/**
+ * Which executor a persistent pod runs (#8115): the session's own choice, carried on the
+ * queue message by the gateway (`executor`), outranks the deployment default
+ * `ADP_CHAT_PERSISTENT_EXECUTOR` (rendered from SSM by deploy-chat-scaledjob.sh), which
+ * outranks the built-in `sandbox-loop`. An unsupported deployment value fails the dispatch
+ * rather than silently falling back. Ephemeral assignments never reach the pod template
+ * with an executor; callers apply the result to persistent assignments only.
+ */
+export function persistentExecutor(assignment: Pick<Assignment, 'executor'>, env: NodeJS.ProcessEnv = process.env): ChatExecutor {
+  const deploymentDefault = env.ADP_CHAT_PERSISTENT_EXECUTOR;
+  if (deploymentDefault !== undefined && !(CHAT_EXECUTORS as readonly string[]).includes(deploymentDefault)) {
+    throw new Error('Unsupported persistent chat executor selection');
+  }
+  if (assignment.executor !== undefined && !(CHAT_EXECUTORS as readonly string[]).includes(assignment.executor)) {
+    throw new Error('Unsupported persistent chat executor selection');
+  }
+  return assignment.executor ?? (deploymentDefault as ChatExecutor | undefined) ?? 'sandbox-loop';
+}
 export type SupervisorIdentity = { roleArn: string; tokenFile: string; region: string; workerRoleArn?: string };
 export type RegisteredAssignment = Assignment & { taskId: string; sessionGeneration: number };
 export type SupervisorTiming = {
@@ -67,7 +91,7 @@ export function registeredSandboxAssignment(rawEnvelope: string, image: string, 
   const fields = envelope as Record<string, unknown>;
   if (fields.notification_version !== undefined && (fields.notification_version !== 1 ||
       fields.session_mode !== 'persistent' || typeof fields.envelope_digest !== 'string' || !DIGEST.test(fields.envelope_digest) ||
-      Object.keys(fields).sort().join(',') !== 'envelope_digest,message_id,notification_version,session_generation,session_id,session_mode,task_id')) {
+      ![NOTIFICATION_KEYS, NOTIFICATION_KEYS_WITH_EXECUTOR].includes(Object.keys(fields).sort().join(',')))) {
     throw new Error('Chat supervisor notification unavailable');
   }
   if (typeof fields.message_id !== 'string' || !RUN.test(fields.message_id) ||
@@ -77,9 +101,16 @@ export function registeredSandboxAssignment(rawEnvelope: string, image: string, 
       typeof fields.session_generation !== 'number' || !Number.isSafeInteger(fields.session_generation) || fields.session_generation < 1) {
     throw new Error('Chat supervisor registered envelope unavailable');
   }
+  // The gateway puts the session's executor choice on persistent envelopes and wake-ups only
+  // (#8115); anything else naming one is not a registered chat turn.
+  if (fields.executor !== undefined && (fields.session_mode !== 'persistent' ||
+      typeof fields.executor !== 'string' || !(CHAT_EXECUTORS as readonly string[]).includes(fields.executor))) {
+    throw new Error('Chat supervisor registered envelope unavailable');
+  }
   const assignment = { runId: fields.message_id, sessionId: fields.session_id, taskId: fields.task_id, sessionGeneration: fields.session_generation,
     envelopeDigest: fields.notification_version === 1 ? fields.envelope_digest as string : createHash('sha256').update(rawEnvelope).digest('hex'), image, gatewayUrl,
-    ...(fields.session_mode !== undefined ? { sessionMode: fields.session_mode as 'ephemeral' | 'persistent' } : {}) };
+    ...(fields.session_mode !== undefined ? { sessionMode: fields.session_mode as 'ephemeral' | 'persistent' } : {}),
+    ...(fields.executor !== undefined ? { executor: fields.executor as ChatExecutor } : {}) };
   validateSandboxAssignment(assignment);
   return assignment;
 }
@@ -561,14 +592,11 @@ export async function withAdmittedSandboxPod<Result>(
   timing: SupervisorTiming = {},
 ): Promise<Result> {
   let completed = false;
-  const selectedExecutor = process.env.ADP_CHAT_PERSISTENT_EXECUTOR;
-  if (selectedExecutor !== undefined && !['sandbox-loop', 'claude-code', 'kirocrew'].includes(selectedExecutor)) {
-    throw new Error('Unsupported persistent chat executor selection');
-  }
+  // Session choice > deployment default > sandbox-loop (#8115).
+  const executor = persistentExecutor(assignment);
   if (process.env.ADP_EXECUTOR_SCOPE !== undefined && !['user', 'session'].includes(process.env.ADP_EXECUTOR_SCOPE)) {
     throw new Error('Unsupported persistent chat executor scope');
   }
-  const executor = (selectedExecutor ?? assignment.executor ?? 'sandbox-loop') as 'sandbox-loop' | 'claude-code' | 'kirocrew';
   const userScope = assignment.sessionMode === 'persistent' && executor === 'kirocrew' && process.env.ADP_EXECUTOR_SCOPE === 'user';
   const minted = assignment.sessionMode === 'persistent' && (!assignment.runBindingId || userScope) ?
     await mintCrewRun({ ...assignment, executor }, identity, send, load) : undefined;

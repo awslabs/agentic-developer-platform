@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { useCrewRuntime } from '@/hooks/useCrewRuntime';
+import { runtimeChoiceFor, sessionSelectionFor, useCrewRuntime } from '@/hooks/useCrewRuntime';
 import { apiClient } from '@/services/api';
 
 vi.mock('@/services/api', () => ({ apiClient: { get: vi.fn() } }));
@@ -52,4 +52,30 @@ it('retains the EC2 choice only while EC2 is permitted', async () => {
   const second = renderHook(useCrewRuntime);
   await waitFor(() => expect(second.result.current.loading).toBe(false));
   expect(second.result.current.choice).toBe('adp-assistant');
+});
+
+it('always offers Claude Code in a sandbox and keeps that choice without a Crew policy grant', async () => {
+  window.localStorage.setItem('adp_crew_runtime', JSON.stringify('claude-code'));
+  vi.mocked(apiClient.get).mockRejectedValueOnce(new Error('backend unavailable'));
+  const { result } = renderHook(useCrewRuntime);
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  expect(result.current.choice).toBe('claude-code');
+  expect(result.current.options.map(option => option.value)).toEqual(['adp-assistant', 'claude-code']);
+});
+
+it('maps runtime choices to the session mode and executor the gateway stores (#8115)', () => {
+  expect(sessionSelectionFor('adp-assistant')).toEqual({ mode: 'ephemeral' });
+  expect(sessionSelectionFor('claude-code')).toEqual({ mode: 'persistent', executor: 'claude-code' });
+  expect(sessionSelectionFor('kirocrew-eks')).toEqual({ mode: 'persistent', executor: 'kirocrew' });
+  expect(sessionSelectionFor('kirocrew-ec2')).toEqual({ mode: 'ephemeral' });
+});
+
+it('derives the select value from the server-owned session before the local preference', () => {
+  expect(runtimeChoiceFor(null, 'claude-code')).toBe('adp-assistant');
+  expect(runtimeChoiceFor({ mode: 'ephemeral' }, 'kirocrew-ec2')).toBe('kirocrew-ec2');
+  expect(runtimeChoiceFor({ mode: 'ephemeral' }, 'kirocrew-eks')).toBe('adp-assistant');
+  expect(runtimeChoiceFor({ mode: 'persistent', executor: 'claude-code' }, 'adp-assistant')).toBe('claude-code');
+  expect(runtimeChoiceFor({ mode: 'persistent', executor: 'kirocrew' }, 'adp-assistant')).toBe('kirocrew-eks');
+  expect(runtimeChoiceFor({ mode: 'persistent' }, 'claude-code')).toBe('persistent-default');
+  expect(runtimeChoiceFor({ mode: 'ephemeral', pending_mode: 'persistent', executor: 'claude-code' }, 'adp-assistant')).toBe('claude-code');
 });
