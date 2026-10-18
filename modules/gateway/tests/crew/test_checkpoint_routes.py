@@ -714,3 +714,11 @@ async def test_container_ec2_container_handoff_keeps_owner_selected_identity(con
             await session.execute(update(CrewCheckpoint).where(CrewCheckpoint.id == first.id).values(manifest_version_id=None))
         unavailable = (await client.get("/v1/crew/checkpoints/selection")).json()
         assert unavailable["checkpoint_status"] == "none" and unavailable["checkpoint_id"] is None
+
+
+def test_sandbox_transport_admits_the_platform_tool_routes():
+    """#8113: the sandbox calls /v1/chat/data/tools/list and /tools/call; the TLS transport matches exact paths (seen live: denied)."""
+    from src.agentauth.chat_tls import POST_PATHS
+
+    assert "/v1/chat/data/tools/list" in POST_PATHS
+    assert "/v1/chat/data/tools/call" in POST_PATHS

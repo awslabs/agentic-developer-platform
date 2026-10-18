@@ -26,6 +26,8 @@ POST_PATHS = frozenset(
         "data/turn/result",
         "data/bootstrap",
         "data/tools",
+        "data/tools/list",  # first-party platform tools (#8113): listing offered to the turn
+        "data/tools/call",  # ... and server-side execution under the turn capability
         "data/qualification/pending",
         "data/qualification/claim",
         "data/qualification/active",
