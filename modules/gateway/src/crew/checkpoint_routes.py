@@ -151,8 +151,9 @@ class HostRestoreGrant(BaseModel):
 
 
 async def _host_restore_binding(
-    request: Request, context: TokenContext, store: CrewCheckpointStore, checkpoint_id: str, *, run_id: str | None = None
+    request: Request, context: TokenContext, store: CrewCheckpointStore, checkpoint_id: str | None, *, run_id: str | None = None
 ):
+    """Bind the calling host to its run; ``checkpoint_id`` is ``None`` only for a first host with nothing to restore (#8171)."""
     run_id = run_id or request.headers.get("x-agent-runid")
     caller = verified_caller_identity(request)
     instance_id = caller.rsplit("/", 1)[-1] if caller else None
@@ -320,9 +321,11 @@ async def host_restore_context(
                 CrewExecutor.state == "provisioning",
             )
         )
-        checkpoint_id = executor.latest_verified_checkpoint_id if executor else None
-        if not checkpoint_id:
+        if executor is None:
             raise HTTPException(409, detail={"error": "host_restore_fenced"}, headers=NO_CACHE)
+        # A first host has no verified checkpoint (#8171): it receives a fresh scope (no pins,
+        # manifest version 0) and never asks for a restore grant.
+        checkpoint_id = executor.latest_verified_checkpoint_id
     owner, box_id, generation, deployment_id = await _host_restore_binding(
         request,
         context,
@@ -331,7 +334,7 @@ async def host_restore_context(
         run_id=run_id,
     )
     async with store.session_factory() as db:
-        checkpoint = await db.get(CrewCheckpoint, checkpoint_id)
+        checkpoint = await db.get(CrewCheckpoint, checkpoint_id) if checkpoint_id else None
         box = await db.get(DevBox, box_id)
         instance = await db.scalar(
             select(DevBoxInstance).where(
@@ -341,11 +344,16 @@ async def host_restore_context(
             )
         )
         if (
-            checkpoint is None
-            or checkpoint.status != "verified"
-            or checkpoint.restore_pins
-            or not checkpoint.manifest_sha256
-            or not checkpoint.manifest_version_id
+            (
+                checkpoint_id is not None
+                and (
+                    checkpoint is None
+                    or checkpoint.status != "verified"
+                    or checkpoint.restore_pins
+                    or not checkpoint.manifest_sha256
+                    or not checkpoint.manifest_version_id
+                )
+            )
             or box is None
             or box.auth_readiness != "pending"
             or box.machine_generation != generation
@@ -377,8 +385,8 @@ async def host_restore_context(
                 "private_ip": instance.private_address,
                 "lease_generation": generation,
                 "checkpoint_id": checkpoint_id,
-                "manifest_sha256": checkpoint.manifest_sha256,
-                "restore_manifest_version": checkpoint.sequence,
+                "manifest_sha256": checkpoint.manifest_sha256 if checkpoint else None,
+                "restore_manifest_version": checkpoint.sequence if checkpoint else 0,
                 "deployment_id": deployment_id,
                 "lease_expires_at": int(run["lease_expires_at"]),
                 "client_certificate": client.certificate,

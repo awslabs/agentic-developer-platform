@@ -3299,3 +3299,107 @@ async def test_replaced_box_retires_the_previous_generations_host_executor_on_ap
     assert response.status_code == 201, response.text
     assert [(row.generation, row.state, row.dev_box_id) for row in rows] == [(1, "deleted", "host-box"), (2, "provisioning", "host-box")]
     assert rows[0].lease_generation is None and rows[0].lease_expires_at is None and rows[0].target_ref is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("proof", ["crew-profile-ok\ncrew-bootstrap-ok\ncrew-ready-ok\n", ""])
+async def test_first_host_without_checkpoint_is_verified_with_a_fresh_scope(pending_host, proof):
+    """An owner's first Crew host has no verified checkpoint (#8171); it is verified fresh, not refused."""
+    from controller.launch import LaunchTemplate
+
+    factory, run_store, run_id = pending_host
+    async with factory.begin() as db:
+        executor = await db.scalar(select(CrewExecutor).where(CrewExecutor.user_id == "alice"))
+        executor.latest_verified_checkpoint_id = None
+
+    class Owned(Instance):
+        def describe_instances(self, **kwargs):
+            data = super().describe_instances(**kwargs)
+            data["Reservations"][0]["Instances"][0]["PrivateIpAddress"] = "10.4.0.3"
+            return data
+
+    class Proof:
+        def send_command(self, **kwargs):
+            shell = kwargs["Parameters"]["commands"][0]
+            assert subprocess.run(["bash", "-n", "-c", shell], capture_output=True).returncode == 0
+            assert "crew-host-bootstrap.js" in shell and "test -e /run/adp/crew-ready ||" in shell
+            scope = json.loads(shlex.split(shell)[-1])
+            assert scope["run_id_sha256"] == hashlib.sha256(run_id.encode()).hexdigest()
+            assert scope["restore_manifest_version"] == 0
+            assert scope["checkpoint_id"] is None and scope["manifest_sha256"] is None
+            assert "verified-one" not in shell and "b" * 64 not in shell
+            return {"Command": {"CommandId": "fresh-readback"}}
+
+        def get_command_invocation(self, **kwargs):
+            assert kwargs == {"CommandId": "fresh-readback", "InstanceId": "i-0123456789abcdef0"}
+            return {"Status": "Success" if proof else "Failed", "StandardOutputContent": proof}
+
+    template = LaunchTemplate(
+        "lt-example",
+        "4",
+        "us-east-1",
+        image_id="ami-approved",
+        revision="r1",
+        profile_revision="crew-r1",
+        source_revision="a" * 40,
+        gateway_execute_arn="arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev",
+        crew_model_id="us.anthropic.example-v1:0",
+    )
+    verified = bool(proof)
+    assert (
+        await reconcile_host_readiness(
+            factory, Owned(image_id="ami-approved"), Proof(), run_store, await _host_instance_id(factory), launch_template=template
+        )
+        is verified
+    )
+    async with factory() as db:
+        box = await db.get(DevBox, "host-box")
+        instance = await db.scalar(select(DevBoxInstance))
+        executor = await db.scalar(select(CrewExecutor).where(CrewExecutor.user_id == "alice"))
+        assert (box.auth_readiness == "ready") is verified
+        assert (instance.readiness_class == "crew_ready") is verified
+        assert executor.latest_verified_checkpoint_id is None
+
+
+@pytest.mark.asyncio
+async def test_first_host_context_is_fresh_and_cannot_take_a_restore_grant(pending_host, monkeypatch):
+    """With no verified checkpoint the context route issues a fresh scope (#8171); the grant route stays closed."""
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+    from starlette.responses import JSONResponse
+
+    from src.crew import checkpoint_routes as routes
+    from src.crew.checkpoint_store import CrewCheckpointStore
+
+    factory, run_store, run_id = pending_host
+    async with factory.begin() as db:
+        executor = await db.scalar(select(CrewExecutor).where(CrewExecutor.user_id == "alice"))
+        executor.latest_verified_checkpoint_id = None
+    monkeypatch.setattr(routes, "current_crew_store", lambda: run_store)
+    monkeypatch.setattr(routes, "gateway_client_identity", lambda: SimpleNamespace(certificate="public-cert", fingerprint="f" * 64))
+
+    async def public_keys():
+        return JSONResponse({"keys": {"test": "public-key"}})
+
+    monkeypatch.setattr(routes, "model_policy_keys", public_keys)
+    monkeypatch.setattr(routes, "verified_caller_identity", lambda _request: "arn:aws:sts::000000000000:assumed-role/guest/i-0123456789abcdef0")
+    identity = worker_context()
+    identity.requires_host_identity = True
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.enabled] = lambda: None
+    app.dependency_overrides[routes.get_store] = lambda: CrewCheckpointStore(factory)
+    app.dependency_overrides[routes.get_token_context] = lambda: identity
+    app.dependency_overrides[routes.get_objects] = lambda: None
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        fresh = await client.post("/agent/crew/host-restore/context")
+        assert fresh.status_code == 200, fresh.text
+        body = fresh.json()
+        assert body["run_id"] == run_id
+        assert body["checkpoint_id"] is None and body["manifest_sha256"] is None and body["restore_manifest_version"] == 0
+        assert "verified-one" not in fresh.text
+        # Nothing to pin: a grant for the owner's stale checkpoint row, or for no checkpoint, is refused.
+        stale = await client.post("/agent/crew/host-restore/grant", headers={"X-Agent-RunId": run_id}, json={"checkpoint_id": "verified-one"})
+        assert stale.status_code == 409
+        empty = await client.post("/agent/crew/host-restore/grant", headers={"X-Agent-RunId": run_id}, json={"checkpoint_id": None})
+        assert empty.status_code == 422

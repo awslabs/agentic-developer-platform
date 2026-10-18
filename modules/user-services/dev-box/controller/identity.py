@@ -255,13 +255,18 @@ async def reconcile_host_readiness(session_factory, ec2, ssm, store, instance_id
         ))
         checkpoint = await db.get(CrewCheckpoint, executor.latest_verified_checkpoint_id) if executor and executor.latest_verified_checkpoint_id else None
         device = await db.get(DevBoxDevice, access.device_id) if access else None
+        # A first host has no verified checkpoint to restore (#8171): it is verified with a
+        # fresh scope (restore_manifest_version 0, no checkpoint pins) and starts with an
+        # empty Crew home. An owner who has one is restored from exactly that checkpoint.
+        fresh = executor is not None and executor.latest_verified_checkpoint_id is None
         if (access is None or not access.provider_session_ref or device is None
                 or device.revoked_at or device.machine_generation != box.machine_generation
                 or not device.enrollment_consumed_at or executor is None
-                or checkpoint is None or checkpoint.status != "verified" or checkpoint.restore_pins
-                or checkpoint.tenant_id != box.org_id or checkpoint.user_id != box.user_id
-                or checkpoint.owner_key != executor.owner_key
-                or not checkpoint.manifest_sha256 or not checkpoint.manifest_version_id
+                or (not fresh and (
+                    checkpoint is None or checkpoint.status != "verified" or checkpoint.restore_pins
+                    or checkpoint.tenant_id != box.org_id or checkpoint.user_id != box.user_id
+                    or checkpoint.owner_key != executor.owner_key
+                    or not checkpoint.manifest_sha256 or not checkpoint.manifest_version_id))
                 or await current_host(db, box_id=box.id, generation=box.machine_generation,
                                       provider_instance_id=instance.provider_instance_id, user_id=box.user_id,
                                       org_id=box.org_id, deployment_id=box.deployment_id) is None):
@@ -288,8 +293,9 @@ async def reconcile_host_readiness(session_factory, ec2, ssm, store, instance_id
             "run_id": access.provider_session_ref, "tenant_id": box.org_id, "user_id": box.user_id,
             "box_id": box.id, "instance_ref": instance.provider_instance_id, "private_ip": address,
             "profile_revision": launch_template.profile_revision, "lease_generation": box.machine_generation,
-            "restore_manifest_version": checkpoint.sequence, "checkpoint_id": checkpoint.id,
-            "manifest_sha256": checkpoint.manifest_sha256,
+            "restore_manifest_version": 0 if fresh else checkpoint.sequence,
+            "checkpoint_id": None if fresh else checkpoint.id,
+            "manifest_sha256": None if fresh else checkpoint.manifest_sha256,
         }
         public_scope = {key: value for key, value in scope.items() if key != "run_id"}
         public_scope["run_id_sha256"] = hashlib.sha256(scope["run_id"].encode()).hexdigest()
@@ -331,14 +337,17 @@ async def reconcile_host_readiness(session_factory, ec2, ssm, store, instance_id
         await db.refresh(instance)
         await db.refresh(access)
         await db.refresh(executor)
-        await db.refresh(checkpoint)
+        if checkpoint is not None:
+            await db.refresh(checkpoint)
         await db.refresh(device)
         if (box.auth_readiness != "pending" or instance.readiness_class == "host_fenced"
-                or checkpoint.status != "verified" or checkpoint.restore_pins
-                or checkpoint.manifest_sha256 != scope["manifest_sha256"]
+                or (fresh and executor.latest_verified_checkpoint_id is not None)
+                or (not fresh and (
+                    checkpoint.status != "verified" or checkpoint.restore_pins
+                    or checkpoint.manifest_sha256 != scope["manifest_sha256"]
+                    or executor.latest_verified_checkpoint_id != checkpoint.id))
                 or executor.state != "provisioning" or executor.generation != box.machine_generation
                 or executor.target_kind != "ec2-instance" or executor.dev_box_id != box.id
-                or executor.latest_verified_checkpoint_id != checkpoint.id
                 or access.provider_session_ref != scope["run_id"]
                 or device.revoked_at or device.machine_generation != box.machine_generation
                 or access.terminated_at or access.expires_at.replace(tzinfo=access.expires_at.tzinfo or UTC) <= datetime.now(UTC)

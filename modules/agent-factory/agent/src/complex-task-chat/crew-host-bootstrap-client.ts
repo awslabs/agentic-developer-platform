@@ -12,12 +12,16 @@ const scopeSchema = z.object({
   box_id: z.string().min(1), instance_ref: z.string().regex(instanceId),
   private_ip: z.string().min(1), lease_generation: z.number().int().positive(),
   lease_expires_at: z.number().int().positive(),
-  checkpoint_id: z.string().min(1), manifest_sha256: z.string().regex(/^[a-f0-9]{64}$/),
-  restore_manifest_version: z.number().int().positive(), deployment_id: z.string().min(1),
+  // A first host has nothing to restore (#8171): the gateway issues a fresh scope with no
+  // checkpoint pins and manifest version 0; a restore scope pins all three together.
+  checkpoint_id: z.string().min(1).nullable(), manifest_sha256: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
+  restore_manifest_version: z.number().int().nonnegative(), deployment_id: z.string().min(1),
   client_certificate: z.string().startsWith('-----BEGIN CERTIFICATE-----'),
   gateway_fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
   verification_keys: z.record(z.string(), z.string()),
-}).strict();
+}).strict().refine(scope => (scope.checkpoint_id === null) === (scope.manifest_sha256 === null) &&
+  (scope.checkpoint_id === null) === (scope.restore_manifest_version === 0),
+{ message: 'Crew host restore scope mixes fresh and pinned fields' });
 
 const grantSchema = z.object({ id: z.string().min(1), restore_token: z.string().min(32),
   crew_version: z.literal('0.8.0'), schema_version: z.literal(1),
@@ -26,6 +30,11 @@ const grantSchema = z.object({ id: z.string().min(1), restore_token: z.string().
 
 export type HostRestoreScope = z.infer<typeof scopeSchema>;
 export type HostRestoreGrant = z.infer<typeof grantSchema>;
+
+/** A fresh scope: the owner has no verified checkpoint, so the host starts Crew on an empty home. */
+export function isFreshCrewHostScope(scope: HostRestoreScope): boolean {
+  return scope.checkpoint_id === null;
+}
 
 export function crewGatewayEndpoint(gatewayExecuteArn: string) {
   const match = /^arn:aws:execute-api:([a-z0-9-]+):[0-9]{12}:([a-z0-9]{8,20})\/([A-Za-z0-9_-]+)$/.exec(gatewayExecuteArn);
@@ -98,6 +107,7 @@ export async function discoverCrewHostRestore(options: Parameters<typeof signedC
 
 export async function withCrewHostRestoreGrant(options: Parameters<typeof signedCrewRestoreRequest>[0],
   scope: HostRestoreScope, restore: (grant: HostRestoreGrant) => Promise<void>): Promise<void> {
+  if (scope.checkpoint_id === null) throw new Error('Crew host restore grant requires a pinned checkpoint');
   const grant = grantSchema.parse(await signedCrewRestoreRequest(options, 'grant',
     { checkpoint_id: scope.checkpoint_id }, scope.run_id));
   try {

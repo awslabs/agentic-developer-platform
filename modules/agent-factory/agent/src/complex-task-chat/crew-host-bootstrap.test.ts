@@ -71,3 +71,23 @@ test('selected scope and grant reach the restorer, and the pin is released', asy
   expect(publish).toHaveBeenCalledTimes(1);
   expect(restore).toHaveBeenCalledTimes(1);
 });
+
+test('a first host with no checkpoint is initialised fresh: no grant, no release, pins stay null', async () => {
+  const fresh = { ...scope, checkpoint_id: null, manifest_sha256: null, restore_manifest_version: 0 };
+  const send = jest.fn(async (url) => {
+    if (!String(url).endsWith('/context')) throw new Error(`unexpected call ${url}`);
+    return new Response(JSON.stringify(fresh));
+  }) as unknown as typeof fetch;
+  const publish = jest.fn();
+  const restore = jest.fn();
+  await bootstrapCrewHost(gatewayExecuteArn, 'us.anthropic.example-v1:0', {
+    credentials, send, currentInstance: async () => instanceRef, profile: () => 'profile-r1', publish, restore,
+  });
+  expect(publish).toHaveBeenCalledWith(fresh, gatewayExecuteArn, 'us.anthropic.example-v1:0', 'profile-r1');
+  expect(restore).toHaveBeenCalledWith({ scope: {
+    run_id: runId, tenant_id: 'tenant', user_id: 'owner', box_id: 'box', instance_ref: instanceRef,
+    private_ip: '10.2.3.4', profile_revision: 'profile-r1', lease_generation: 2,
+    restore_manifest_version: 0, checkpoint_id: null, manifest_sha256: null,
+  }, grant: null, model_id: 'us.anthropic.example-v1:0' });
+  expect(jest.mocked(send).mock.calls.map(([url]) => String(url).split('/').pop())).toEqual(['context']);
+});

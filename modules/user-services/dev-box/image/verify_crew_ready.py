@@ -35,14 +35,23 @@ def verify(scope: dict, *, root: Path = Path("/run/adp"),
            run=subprocess.run) -> bool:
     fields = ("run_id", "tenant_id", "user_id", "box_id", "instance_ref", "private_ip",
               "profile_revision", "lease_generation", "restore_manifest_version")
-    if (set(scope) != ((set(fields) - {"run_id"}) | {"run_id_sha256", "checkpoint_id", "manifest_sha256"})
-            or type(scope["lease_generation"]) is not int or scope["lease_generation"] < 1
-            or type(scope["restore_manifest_version"]) is not int or scope["restore_manifest_version"] < 1
+    if set(scope) != ((set(fields) - {"run_id"}) | {"run_id_sha256", "checkpoint_id", "manifest_sha256"}):
+        return False
+    # A first host is verified with a fresh scope (#8171): no checkpoint pins and manifest
+    # version 0. Any other mix of pins and version is neither fresh nor a restore.
+    fresh = scope["checkpoint_id"] is None
+    if (type(scope["lease_generation"]) is not int or scope["lease_generation"] < 1
+            or type(scope["restore_manifest_version"]) is not int
             or any(not isinstance(scope[field], str) or not scope[field] for field in
-                   ("tenant_id", "user_id", "box_id", "instance_ref", "private_ip",
-                    "profile_revision", "checkpoint_id"))
+                   ("tenant_id", "user_id", "box_id", "instance_ref", "private_ip", "profile_revision"))
             or not isinstance(scope["run_id_sha256"], str)
-            or not re.fullmatch(r"[0-9a-f]{64}", scope["run_id_sha256"])
+            or not re.fullmatch(r"[0-9a-f]{64}", scope["run_id_sha256"])):
+        return False
+    if fresh:
+        if scope["manifest_sha256"] is not None or scope["restore_manifest_version"] != 0:
+            return False
+    elif (scope["restore_manifest_version"] < 1
+            or not isinstance(scope["checkpoint_id"], str) or not scope["checkpoint_id"]
             or not isinstance(scope["manifest_sha256"], str)
             or not re.fullmatch(r"[0-9a-f]{64}", scope["manifest_sha256"])):
         return False
@@ -57,7 +66,8 @@ def verify(scope: dict, *, root: Path = Path("/run/adp"),
             or not isinstance(authority.get("run_id"), str)
             or hashlib.sha256(authority["run_id"].encode()).hexdigest() != scope["run_id_sha256"]
             or ready.get("run_id") != authority["run_id"]
-            or any(restored.get(field) != scope[field] for field in ("checkpoint_id", "manifest_sha256"))
+            or set(restored) != {"checkpoint_id", "manifest_sha256"}
+            or any(restored[field] != scope[field] for field in ("checkpoint_id", "manifest_sha256"))
             or installed.get("revision") != scope["profile_revision"]
             or run(["systemctl", "is-active", "--quiet", "adp-crew.service"], check=False).returncode
             or run(["systemctl", "is-active", "--quiet", "adp-crew-host.service"], check=False).returncode):

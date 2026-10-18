@@ -3,8 +3,8 @@ import { chmodSync, chownSync, constants, closeSync, fchownSync, fstatSync, lsta
 import { join } from 'node:path';
 import { defaultProvider } from '@aws-sdk/credential-provider-node';
 import { CREW_MODEL_SHA256, renderCrewConfig } from './crew-kirocrew';
-import { crewGatewayEndpoint, discoverCrewHostRestore, readCrewInstanceId, withCrewHostRestoreGrant,
-  type HostRestoreScope } from './crew-host-bootstrap-client';
+import { crewGatewayEndpoint, discoverCrewHostRestore, isFreshCrewHostScope, readCrewInstanceId,
+  withCrewHostRestoreGrant, type HostRestoreGrant, type HostRestoreScope } from './crew-host-bootstrap-client';
 import { readTrustedJson } from './crew-host-entrypoint';
 
 const ROOT = '/run/adp';
@@ -72,7 +72,7 @@ export async function bootstrapCrewHost(gatewayExecuteArn: string, modelId: stri
   const scope = await discoverCrewHostRestore({ ...transport, currentInstance: options.currentInstance ?? readCrewInstanceId });
   const profile = options.profile?.() ?? readTrustedJson(PROFILE, 0).revision as string;
   (options.publish ?? publishCrewHostScope)(scope, gatewayExecuteArn, modelId, profile);
-  await withCrewHostRestoreGrant(transport, scope, async grant => {
+  const restore = (grant: HostRestoreGrant | null) => {
     const payload = { scope: {
       run_id: scope.run_id, tenant_id: scope.tenant_id, user_id: scope.user_id,
       box_id: scope.box_id, instance_ref: scope.instance_ref, private_ip: scope.private_ip,
@@ -85,7 +85,11 @@ export async function bootstrapCrewHost(gatewayExecuteArn: string, modelId: stri
       input: JSON.stringify(payload), encoding: 'utf8', timeout: 180_000, maxBuffer: 2048,
     });
     if (result.status !== 0 || result.error) throw new Error('Crew host verified restore failed');
-  });
+  };
+  // A first host (#8171) has no checkpoint to pin: no grant is requested and the restorer
+  // initialises an empty, owner-scoped Crew home under the same scoped receipts.
+  if (isFreshCrewHostScope(scope)) { restore(null); return; }
+  await withCrewHostRestoreGrant(transport, scope, async grant => { restore(grant); });
 }
 
 async function main() {

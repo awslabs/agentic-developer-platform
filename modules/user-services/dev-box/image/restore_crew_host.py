@@ -101,7 +101,15 @@ def restore_host(scope: dict, grant: dict, *, home: Path = Path("/mnt/crew"), ro
     if (set(scope) != set(fields) | {"checkpoint_id", "manifest_sha256"}
             or any(not isinstance(scope[field], str) or not scope[field] for field in fields[:7])
             or type(scope["lease_generation"]) is not int or scope["lease_generation"] < 1
-            or type(scope["restore_manifest_version"]) is not int or scope["restore_manifest_version"] < 1
+            or type(scope["restore_manifest_version"]) is not int):
+        raise InvalidCheckpoint("invalid host restore scope")
+    # A first host has nothing to restore (#8171): a fresh scope carries no checkpoint pins,
+    # manifest version 0 and no grant, and starts Crew on an empty, owner-scoped home.
+    fresh = scope["checkpoint_id"] is None
+    if fresh:
+        if scope["manifest_sha256"] is not None or scope["restore_manifest_version"] != 0 or grant is not None:
+            raise InvalidCheckpoint("invalid fresh host scope")
+    elif (grant is None or scope["restore_manifest_version"] < 1
             or not isinstance(scope["checkpoint_id"], str) or not scope["checkpoint_id"]
             or not isinstance(scope["manifest_sha256"], str)
             or not re.fullmatch(r"[0-9a-f]{64}", scope["manifest_sha256"])):
@@ -123,15 +131,16 @@ def restore_host(scope: dict, grant: dict, *, home: Path = Path("/mnt/crew"), ro
     if any(home.iterdir()) or any((root / name).exists() or (root / name).is_symlink()
                                for name in ("crew-ready", "crew-restore.json")):
         raise InvalidCheckpoint("host restore requires an empty, unready box")
-    if (grant.get("id") != scope["checkpoint_id"] or grant.get("crew_version") != "0.8.0"
-            or grant.get("schema_version") != 1 or grant.get("manifest_version") != scope["restore_manifest_version"]
-            or not isinstance(grant.get("restore_token"), str) or len(grant["restore_token"]) < 32):
-        raise InvalidCheckpoint("incompatible host restore grant")
-    objects = grant.get("objects")
-    if (not isinstance(objects, dict) or set(objects) != {"archive", "manifest"}
-            or any(not isinstance(item, dict) for item in objects.values())
-            or objects["manifest"].get("sha256") != scope["manifest_sha256"]):
-        raise InvalidCheckpoint("host restore pin differs from selected checkpoint")
+    if not fresh:
+        if (grant.get("id") != scope["checkpoint_id"] or grant.get("crew_version") != "0.8.0"
+                or grant.get("schema_version") != 1 or grant.get("manifest_version") != scope["restore_manifest_version"]
+                or not isinstance(grant.get("restore_token"), str) or len(grant["restore_token"]) < 32):
+            raise InvalidCheckpoint("incompatible host restore grant")
+        objects = grant.get("objects")
+        if (not isinstance(objects, dict) or set(objects) != {"archive", "manifest"}
+                or any(not isinstance(item, dict) for item in objects.values())
+                or objects["manifest"].get("sha256") != scope["manifest_sha256"]):
+            raise InvalidCheckpoint("host restore pin differs from selected checkpoint")
     if opener is None:
         opener = build_opener(NoRedirect, ProxyHandler({}))
 
@@ -141,8 +150,9 @@ def restore_host(scope: dict, grant: dict, *, home: Path = Path("/mnt/crew"), ro
     if agent_gid is None:
         raise InvalidCheckpoint("Crew agent group unavailable")
 
-    restore_empty_mount(home, objects, lambda bucket, key, version: _fetch_versioned(
-        objects, bucket, key, version, opener=opener))
+    if not fresh:
+        restore_empty_mount(home, objects, lambda bucket, key, version: _fetch_versioned(
+            objects, bucket, key, version, opener=opener))
     for directory, folders, files in os.walk(home, followlinks=False):
         for name in folders + files:
             entry = Path(directory) / name

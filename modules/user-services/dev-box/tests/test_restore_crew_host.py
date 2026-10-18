@@ -159,3 +159,62 @@ def test_failed_service_start_retracts_readiness(host):
     with pytest.raises(subprocess.CalledProcessError):
         invoke(host, fail_start=True)
     assert not (host[0] / "crew-ready").exists()
+
+
+def _fresh(host):
+    root, home, scope, _grant, opener = host
+    fresh = {**scope, "checkpoint_id": None, "manifest_sha256": None, "restore_manifest_version": 0}
+    for name in ("crew-host.json",):
+        authority = json.loads((root / name).read_text())
+        authority["restore_manifest_version"] = 0
+        (root / name).write_text(json.dumps(authority))
+    return root, home, fresh, opener
+
+
+def test_fresh_first_host_starts_on_an_empty_owner_home_without_a_grant(host):
+    """A first host (#8171) has nothing to restore: no grant, no fetch, receipts pin nothing."""
+    root, home, scope, opener = _fresh(host)
+    commands = []
+
+    class NoFetch:
+        def open(self, *_args, **_kwargs):
+            raise AssertionError("a fresh host must not fetch checkpoint objects")
+
+    configured = []
+    RESTORE.restore_host(scope, None, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
+                         opener=NoFetch(), run=lambda command, *, check: commands.append(command), configure=configured.append)
+    assert commands == [["systemctl", "start", "adp-crew.service"], ["systemctl", "start", "adp-crew-host.service"]]
+    assert configured == [home] and list(home.iterdir()) == []
+    assert json.loads((root / "crew-restore.json").read_text()) == {"checkpoint_id": None, "manifest_sha256": None}
+    ready = json.loads((root / "crew-ready").read_text())
+    assert ready["restore_manifest_version"] == 0 and ready["lease_generation"] == 2
+    profile = root / "profile.json"
+    profile.write_text(json.dumps({"revision": scope["profile_revision"]}))
+    expected = {field: value for field, value in scope.items() if field != "run_id"}
+    expected["run_id_sha256"] = hashlib.sha256(scope["run_id"].encode()).hexdigest()
+
+    def active(*_args, **_kwargs):
+        return SimpleNamespace(returncode=0)
+
+    assert VERIFY.verify(expected, root=root, profile=profile, uid=os.getuid(), run=active)
+    assert not VERIFY.verify({**expected, "restore_manifest_version": 7, "checkpoint_id": "checkpoint", "manifest_sha256": "a" * 64},
+                             root=root, profile=profile, uid=os.getuid(), run=active)
+
+
+@pytest.mark.parametrize("change", ["grant_with_fresh_scope", "fresh_scope_with_version", "pinned_scope_without_grant", "existing_home"])
+def test_fresh_host_refuses_mixed_pins_and_occupied_homes(host, change):
+    root, home, fresh, opener = _fresh(host)
+    _root, _home, pinned, grant, _opener = host
+    scope, given = fresh, None
+    if change == "grant_with_fresh_scope":
+        given = grant
+    elif change == "fresh_scope_with_version":
+        scope = {**fresh, "restore_manifest_version": 7}
+    elif change == "pinned_scope_without_grant":
+        scope = pinned
+    else:
+        (home / "memory.db").write_bytes(b"old")
+    with pytest.raises(ValueError):
+        RESTORE.restore_host(scope, given, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
+                             opener=opener, run=lambda *_args, **_kwargs: None)
+    assert not (root / "crew-ready").exists() and not (root / "crew-restore.json").exists()

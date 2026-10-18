@@ -107,3 +107,25 @@ test('instance id comes only from an IMDSv2 exchange', async () => {
     ? new Response('metadata-token') : new Response('i-wrong')) as unknown as typeof fetch;
   await expect(readCrewInstanceId(refused)).rejects.toThrow('instance identity');
 });
+
+test('a scope that mixes fresh and pinned restore fields is refused, and a fresh scope cannot take a grant', async () => {
+  for (const mixed of [
+    { ...scope, checkpoint_id: null },
+    { ...scope, checkpoint_id: null, manifest_sha256: null },
+    { ...scope, restore_manifest_version: 0 },
+    { ...scope, checkpoint_id: null, manifest_sha256: null, restore_manifest_version: -1 },
+  ]) {
+    const send = jest.fn(async () => new Response(JSON.stringify(mixed))) as unknown as typeof fetch;
+    await expect(discoverCrewHostRestore({ gatewayExecuteArn, credentials, currentInstance: async () => instanceRef, send }))
+      .rejects.toThrow();
+  }
+  const fresh = { ...scope, checkpoint_id: null, manifest_sha256: null, restore_manifest_version: 0 };
+  const send = jest.fn(async () => new Response(JSON.stringify(fresh))) as unknown as typeof fetch;
+  await expect(discoverCrewHostRestore({ gatewayExecuteArn, credentials, currentInstance: async () => instanceRef, send }))
+    .resolves.toEqual(fresh);
+  const restore = jest.fn();
+  await expect(withCrewHostRestoreGrant({ gatewayExecuteArn, credentials, send }, fresh, restore))
+    .rejects.toThrow('pinned checkpoint');
+  expect(restore).not.toHaveBeenCalled();
+  expect(send).toHaveBeenCalledTimes(1);
+});
