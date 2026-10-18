@@ -162,9 +162,27 @@ jobs:
           chmod 600 "$config"
           printf 'KUBE_CONFIG_PATH=%s\n' "$config" >> "$GITHUB_ENV"
       - name: Plan isolated state with no deletion or replacement
+        id: shared_plan
         env:
           EXPECTED_AWS_ACCOUNT_ID: ${{ inputs.expected_account_id }}
         run: bash modules/tools/agentcore/infra/deploy.sh plan "$BACKEND" "$TFVARS" "$RUNNER_TEMP/shared-tools.tfplan"
+      - name: Retain plan diagnostics in the protected state bucket
+        if: always() && (steps.shared_plan.outcome == 'failure' || (inputs.mode == 'plan' && steps.shared_plan.outcome == 'success'))
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          WORKFLOW_REVISION: ${{ github.workflow_sha }}
+          RELEASE_MODE: ${{ inputs.mode }}
+          EXPECTED_AWS_ACCOUNT_ID: ${{ inputs.expected_account_id }}
+          EXPECTED_DEPLOY_ROLE_ARN: ${{ vars.ADP_SHARED_TOOLS_DEPLOY_ROLE_ARN }}
+          AWS_REGION: ${{ inputs.aws_region }}
+          TARGET_ENVIRONMENT: ${{ inputs.target_environment }}
+          STATE_KEY: ${{ vars.ADP_SHARED_TOOLS_STATE_KEY }}
+          STATE_LOCK_TABLE: ${{ vars.ADP_SHARED_TOOLS_LOCK_TABLE }}
+          PLAN_OUTCOME: ${{ steps.shared_plan.outcome }}
+        run: |
+          set -euo pipefail
+          export SAVED_PLAN_FILE="$RUNNER_TEMP/shared-tools.tfplan"
+          python3 modules/tools/agentcore/infra/shared_plan_evidence.py
       - name: Explicitly apply the reviewed saved plan
         if: inputs.mode == 'apply'
         env:
@@ -195,4 +213,4 @@ jobs:
           echo 'Independent shared Lambda and Browser runtime receipt saved in protected state bucket'
       - name: Remove temporary deployment files
         if: always()
-        run: rm -f "$RUNNER_TEMP/shared-tools-kubeconfig" "$RUNNER_TEMP/shared-tools.tfplan" "$RUNNER_TEMP/shared-tools-images.env" "$RUNNER_TEMP/shared-tools-backend.hcl" "$RUNNER_TEMP/shared-tools.tfvars" "$RUNNER_TEMP/shared-tools-runtime-receipt.json"
+        run: rm -f "$RUNNER_TEMP/shared-tools-kubeconfig" "$RUNNER_TEMP/shared-tools.tfplan" "$RUNNER_TEMP/shared-tools-images.env" "$RUNNER_TEMP/shared-tools-backend.hcl" "$RUNNER_TEMP/shared-tools.tfvars" "$RUNNER_TEMP/shared-tools-runtime-receipt.json" "$RUNNER_TEMP/shared-tools-plan-diagnostic.json" "$RUNNER_TEMP/shared-tools-plan-evidence.json"
