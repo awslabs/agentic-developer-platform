@@ -1255,6 +1255,11 @@ def test_signed_superplane_adapter_reads_bound_producer_evidence(signed_producer
     from botocore.awsrequest import AWSRequest
     from botocore.credentials import Credentials
 
+    # add_auth replaces X-Amz-Date, including on the offline edge's verification
+    # request. Both signatures must use one instant across the thread handoff.
+    signed_at = datetime(2026, 10, 18, tzinfo=UTC)
+    monkeypatch.setattr(botocore.auth, "get_current_datetime", lambda: signed_at)
+
     root = Path(__file__).resolve().parents[3]
     superplane = root / "domain-apps/superplane"
     for package in ("contracts", "auth", "workspace_bootstrap", "executor", "infra/account-factory", "src/superplane-api"):
