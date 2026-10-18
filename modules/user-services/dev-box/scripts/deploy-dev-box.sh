@@ -311,6 +311,12 @@ FOUNDATION_ARGS=(-var-file="$FOUNDATION_TFVARS" -var "account_id=$ACCOUNT_ID" -v
   -var "crew_profile_revision=$PROFILE_REVISION" -var "kms_key_arn=$KMS_KEY_ARN" -var "ssm_endpoint_security_group_id=$SSM_ENDPOINT_SG"
   -var "crew_bootstrap=$CREW_BOOTSTRAP" -var "crew_bundle_s3_uri=$CREW_BUNDLE_URI" -var "crew_manifest_s3_uri=$CREW_MANIFEST_URI"
   -var "crew_bundle_sha256=$CREW_BUNDLE_SHA" -var "crew_source_revision=$CREW_SOURCE_REVISION")
+# Crew model pin: the flag, else what this environment last applied (SSM crew-model-id,
+# written by the foundation). The foundation only wires gateway_execute_arn (the host role
+# that lets the controller consume enrollments) while the model is pinned, so a re-run
+# without --crew-model-id must keep the pin rather than silently drop it (dev, 2026-10-18).
+[ -n "$CREW_MODEL_ID" ] || CREW_MODEL_ID=$(ssm_or_empty "$SSM_PREFIX/crew-model-id")
+[ -z "$CREW_MODEL_ID" ] || [[ "$CREW_MODEL_ID" =~ ^[A-Za-z0-9_.:-]{1,256}$ ]] || inputs_missing "$SSM_PREFIX/crew-model-id is not a valid gateway model id: $CREW_MODEL_ID"
 [ -z "$CREW_MODEL_ID" ] || FOUNDATION_ARGS+=(-var "crew_model_id=$CREW_MODEL_ID")
 FOUNDATION_ARGS+=(-var "run_table_kms_key_arn=$RUN_TABLE_KMS_KEY_ARN")
 if [ -z "$(tfvar "$FOUNDATION_TFVARS" controller_principal_arn)" ] && [ -z "$(tfvar "$FOUNDATION_TFVARS" eks_oidc_provider_arn)" ]; then
