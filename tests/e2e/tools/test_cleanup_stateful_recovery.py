@@ -73,6 +73,13 @@ def test_original_short_ttl_start_survives_lost_reply_revocation_and_restart(
     key = {"execution_id": {"S": identifier}}
     before = db.get_item(TableName="facade-executions", Key=key, ConsistentRead=True)["Item"]
     assert int(before["deadline_at"]["N"]) == now[0] + 2
+    browser_session = None
+    if tool == "browser___start":
+        sessions = boto3.resource("dynamodb", region_name="us-east-1").Table("browser-operations")
+        browser_session, = [row for row in sessions.scan(ConsistentRead=True)["Items"]
+                            if row["arrived_at"] == "SESSION"]
+        assert browser_session["execution_id"] == identifier
+        assert browser_session["provider_id"] == "private-provider"
     now[0] += 2
     authority.grants.clear()
     if scheduled_close:
@@ -100,12 +107,32 @@ def test_original_short_ttl_start_survives_lost_reply_revocation_and_restart(
     content = base64.b64decode(packet["data_base64"])
     assert packet["length"] == packet["total_length"] == len(content)
     assert hashlib.sha256(content).hexdigest() == packet["sha256"]
-    assert json.loads(content) == result["result"]
+    if browser_session is None:
+        assert json.loads(content) == result["result"]
+    else:
+        # Browser artifacts contain the original provider view, while the
+        # public receipt contains an owned handle and its artifact descriptor.
+        assert json.loads(content) == {
+            "manifest": {"session_id": "private-provider"},
+            "observations": [], "view_id": "view-one",
+        }
+        view = result["result"]["result"]["result"]["result"]
+        assert view["session_id"] == browser_session["session_id"] != browser_session["provider_id"]
+        assert view["view_id"] == "view-one" and view["observations"] == []
+        assert result["artifact"] == view["artifact"] == {
+            "artifact_id": saved["request_id"], "content_type": "application/json",
+            "byte_length": len(content), "content_sha256": hashlib.sha256(content).hexdigest(),
+        }
     closed = driver.call("adp___execution_close", {"operation_ref": reference})[1]
     assert closed["cleanup_status"] == "confirmed"
     after = db.get_item(TableName="facade-executions", Key=key, ConsistentRead=True)["Item"]
     for field in ("generation", "deadline_at", "retention_ttl", "owner_id", "tenant_id", "team_id", "binding"):
         assert after[field] == before[field]
+    if browser_session is not None:
+        current = sessions.get_item(Key={name: browser_session[name] for name in ("event_id", "arrived_at")},
+                                    ConsistentRead=True)["Item"]
+        for field in ("execution_id", "start_id", "provider_id", "provider_token", "session_id"):
+            assert current[field] == browser_session[field]
     driver.restart()
     assert driver.call("adp___operation_status", {"operation_ref": reference})[1]["result"] == result["result"]
     assert calls.count("start") == 1
