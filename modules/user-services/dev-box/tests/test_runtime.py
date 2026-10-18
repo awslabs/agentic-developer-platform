@@ -533,7 +533,7 @@ def test_run_registry_key_release_accepts_exactly_the_dynamodb_scoped_kms_grant(
     enable_host_policies(provider, gateway=gateway, run_table_key=True)
     receipt = RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)
     assert receipt["run_table_arn"] == provider.manifest["run_table_arn"]
-    assert "run_table_kms_key_arn" not in receipt, "the receipt contract (gateway StrictEvidence) is unchanged"
+    assert receipt["run_table_kms_key_arn"] == RUN_TABLE_KEY, "the gateway read-back (#8145) learns the key from the receipt"
 
 
 def test_run_registry_key_in_manifest_requires_its_kms_grant(provider):
@@ -618,6 +618,20 @@ def test_host_release_rejects_wrong_item_permissions_and_command_scope(provider,
         next(row for row in provider.iam.policies["owned-host-lifecycle"]["Statement"] if row["Sid"] == "ReadCommandResult")["Condition"] = {}
     with pytest.raises(RUNTIME.VerificationError):
         RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)
+
+
+def test_release_receipt_names_the_run_registry_key_exactly_as_the_manifest_does(provider):
+    """#8145: the gateway's Dev Box read-back (DevBoxRuntimeEvidence.run_table_kms_key_arn) learns from
+    the receipt whether the controller's owner-bound-host-runs policy may carry the DynamoDB-only KMS
+    statement (#8139). An AWS-owned key yields no key; a customer key is carried exactly as the manifest names it."""
+    enable_host_policies(provider)
+    receipt = RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)
+    assert receipt["run_table_kms_key_arn"] is None
+    provider.manifest["run_table_kms_key_arn"] = RUN_TABLE_KEY
+    provider.iam.policies["owner-bound-host-runs"]["Statement"].append(dict(RUN_TABLE_KEY_STATEMENT))
+    sign(provider.manifest)
+    receipt = RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)
+    assert receipt["run_table_kms_key_arn"] == RUN_TABLE_KEY
 
 
 @pytest.mark.parametrize("tag", [None, "crew-r2"])

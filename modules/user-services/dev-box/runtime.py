@@ -451,6 +451,7 @@ def verify_release(manifest: dict, outputs: dict, ec2, iam, controller=None) -> 
         "guest_role_arn": _output(outputs, "guest_role_arn"),
         "controller_role_arn": _output(outputs, "controller_role_arn"),
         "run_table_arn": manifest.get("run_table_arn") or None,
+        "run_table_kms_key_arn": manifest.get("run_table_kms_key_arn") or None,
         "gateway_execute_arn": manifest.get("gateway_execute_arn") or None,
         "dashboard_enabled": manifest["dashboard_enabled"],
         "controller_status": status,

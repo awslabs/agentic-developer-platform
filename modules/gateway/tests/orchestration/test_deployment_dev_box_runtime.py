@@ -21,7 +21,19 @@ GROUP = "sg-33333333333333333"
 GATEWAY = "sg-11111111111111111"
 
 
-def release(*, ready=True, run_table_arn=None, gateway_execute_arn=None):
+RUN_TABLE = f"arn:aws:dynamodb:us-east-1:{ACCOUNT}:table/example-runs"
+RUN_TABLE_KEY = f"arn:aws:kms:us-east-1:{ACCOUNT}:key/11111111-2222-3333-4444-555555555555"
+# Exactly what infra/main.tf (aws_iam_role_policy.controller_run_registry) emits for a run
+# registry encrypted with a customer KMS key (#8139); runtime.py accepts the same (#8144).
+RUN_TABLE_KEY_STATEMENT = {
+    "Effect": "Allow",
+    "Action": ["kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey", "kms:DescribeKey"],
+    "Resource": RUN_TABLE_KEY,
+    "Condition": {"StringEquals": {"kms:ViaService": "dynamodb.us-east-1.amazonaws.com"}},
+}
+
+
+def release(*, ready=True, run_table_arn=None, run_table_kms_key_arn=None, gateway_execute_arn=None):
     receipt = {
         "schema_version": 1,
         "component": "dev-box",
@@ -41,6 +53,7 @@ def release(*, ready=True, run_table_arn=None, gateway_execute_arn=None):
         "guest_role_arn": GUEST,
         "controller_role_arn": CONTROLLER,
         "run_table_arn": run_table_arn,
+        "run_table_kms_key_arn": run_table_kms_key_arn,
         "gateway_execute_arn": gateway_execute_arn,
         "dashboard_enabled": True,
         "controller_status": "present" if ready else "absent",
@@ -137,23 +150,25 @@ def test_verified_controller_and_immutable_host_are_accepted(provider):
     assert result.host_image_id == IMAGE and result.host_template_id == TEMPLATE
 
 
-def host_release(provider, *, gateway=True):
+def host_release(provider, *, gateway=True, run_table_key=False):
     artifact = release(
-        run_table_arn=f"arn:aws:dynamodb:us-east-1:{ACCOUNT}:table/example-runs",
+        run_table_arn=RUN_TABLE,
+        run_table_kms_key_arn=RUN_TABLE_KEY if run_table_key else None,
         gateway_execute_arn=f"arn:aws:execute-api:us-east-1:{ACCOUNT}:exampleapi/dev" if gateway else None,
     )
     receipt = artifact.dev_box_receipt
+    run_statements = [
+        {
+            "Effect": "Allow",
+            "Action": ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:GetItem", "dynamodb:Query", "dynamodb:DeleteItem"],
+            "Resource": receipt.run_table_arn,
+        }
+    ]
+    if run_table_key:
+        run_statements.append(dict(RUN_TABLE_KEY_STATEMENT))
     policies = {
         "owned-host-lifecycle": provider.iam.get_role_policy()["PolicyDocument"],
-        "owner-bound-host-runs": {
-            "Statement": [
-                {
-                    "Effect": "Allow",
-                    "Action": ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:GetItem", "dynamodb:Query", "dynamodb:DeleteItem"],
-                    "Resource": receipt.run_table_arn,
-                }
-            ]
-        },
+        "owner-bound-host-runs": {"Statement": run_statements},
         "approved-model-route-only": {
             "Statement": [
                 {
@@ -204,6 +219,128 @@ def test_host_policy_drift_is_rejected(provider, tamper):
         provider.iam.list_role_policies = lambda **kwargs: {"PolicyNames": ["unexpected"]}
     with pytest.raises(CycleBlockedError, match="deployment_dev_box_"):
         inspect(provider, artifact)
+
+
+@pytest.mark.parametrize("gateway", [False, True])
+def test_encrypted_run_registry_release_accepts_exactly_the_dynamodb_scoped_kms_grant(provider, gateway):
+    """#8145: the receipt names the registry's customer key, so the controller's policy may carry
+    the one DynamoDB-only KMS statement Terraform writes (#8139) in addition to the table grant."""
+    artifact, _ = host_release(provider, gateway=gateway, run_table_key=True)
+    ReleaseArtifact.model_validate(artifact.model_dump())
+    assert artifact.dev_box_receipt.run_table_kms_key_arn == RUN_TABLE_KEY
+    assert inspect(provider, artifact).healthy
+
+
+def test_named_run_registry_key_requires_its_kms_grant(provider):
+    artifact, policies = host_release(provider, run_table_key=True)
+    policies["owner-bound-host-runs"]["Statement"].pop()
+    with pytest.raises(CycleBlockedError, match="deployment_dev_box_run_key_policy_changed"):
+        inspect(provider, artifact)
+
+
+def test_kms_grant_the_receipt_does_not_name_is_refused(provider):
+    artifact, policies = host_release(provider)
+    policies["owner-bound-host-runs"]["Statement"].append(dict(RUN_TABLE_KEY_STATEMENT))
+    with pytest.raises(CycleBlockedError, match="deployment_dev_box_run_key_policy_changed"):
+        inspect(provider, artifact)
+
+
+@pytest.mark.parametrize(
+    "tamper",
+    [
+        "other_key",
+        "wildcard_key",
+        "extra_action",
+        "missing_action",
+        "reordered_actions",
+        "no_condition",
+        "other_service",
+        "other_region",
+        "duplicate_statement",
+        "deny_effect",
+        "extra_field",
+    ],
+)
+def test_encrypted_run_registry_release_rejects_any_other_kms_grant(provider, tamper):
+    artifact, policies = host_release(provider, run_table_key=True)
+    statements = policies["owner-bound-host-runs"]["Statement"]
+    key_statement = statements[1]
+    if tamper == "other_key":
+        key_statement["Resource"] = RUN_TABLE_KEY.replace("1111", "9999")
+    elif tamper == "wildcard_key":
+        key_statement["Resource"] = "*"
+    elif tamper == "extra_action":
+        key_statement["Action"] = key_statement["Action"] + ["kms:CreateGrant"]
+    elif tamper == "missing_action":
+        key_statement["Action"] = key_statement["Action"][:-1]
+    elif tamper == "reordered_actions":
+        key_statement["Action"] = list(reversed(key_statement["Action"]))
+    elif tamper == "no_condition":
+        del key_statement["Condition"]
+    elif tamper == "other_service":
+        key_statement["Condition"] = {"StringEquals": {"kms:ViaService": "ec2.us-east-1.amazonaws.com"}}
+    elif tamper == "other_region":
+        key_statement["Condition"] = {"StringEquals": {"kms:ViaService": "dynamodb.us-west-2.amazonaws.com"}}
+    elif tamper == "duplicate_statement":
+        statements.append(dict(RUN_TABLE_KEY_STATEMENT))
+    elif tamper == "deny_effect":
+        key_statement["Effect"] = "Deny"
+    else:
+        key_statement["Principal"] = "*"
+    with pytest.raises(CycleBlockedError, match="deployment_dev_box_run_key_policy_changed"):
+        inspect(provider, artifact)
+
+
+def test_encrypted_run_registry_release_still_requires_the_dynamodb_statement_first(provider):
+    artifact, policies = host_release(provider, run_table_key=True)
+    policies["owner-bound-host-runs"]["Statement"].reverse()
+    with pytest.raises(CycleBlockedError, match="deployment_dev_box_run_policy_changed"):
+        inspect(provider, artifact)
+    for statements in ([], None, "Allow"):
+        policies["owner-bound-host-runs"]["Statement"] = statements
+        with pytest.raises(CycleBlockedError, match="deployment_dev_box_run_policy_changed"):
+            inspect(provider, artifact)
+
+
+def test_receipt_written_before_the_run_registry_key_field_is_still_accepted(provider):
+    """Receipts from an older runtime.py (or an AWS-owned key) carry no run_table_kms_key_arn at all."""
+    artifact, _ = host_release(provider)
+    payload = artifact.model_dump()
+    del payload["dev_box_receipt"]["run_table_kms_key_arn"]
+    legacy = ReleaseArtifact.model_validate(payload)
+    assert legacy.dev_box_receipt.run_table_kms_key_arn is None
+    assert inspect(provider, legacy).healthy
+
+
+@pytest.mark.parametrize(
+    "tamper",
+    ["foreign_account", "foreign_region", "alias", "wildcard", "bare_uuid", "partition", "unknown_field", "key_without_registry"],
+)
+def test_host_release_contract_rejects_unscoped_run_registry_keys(provider, tamper):
+    from pydantic import ValidationError
+
+    artifact, _ = host_release(provider, run_table_key=True)
+    payload = artifact.model_dump()
+    receipt = payload["dev_box_receipt"]
+    if tamper == "foreign_account":
+        receipt["run_table_kms_key_arn"] = RUN_TABLE_KEY.replace(ACCOUNT, "111111111111")
+    elif tamper == "foreign_region":
+        receipt["run_table_kms_key_arn"] = RUN_TABLE_KEY.replace("us-east-1", "us-west-2")
+    elif tamper == "alias":
+        receipt["run_table_kms_key_arn"] = f"arn:aws:kms:us-east-1:{ACCOUNT}:alias/example-runs"
+    elif tamper == "wildcard":
+        receipt["run_table_kms_key_arn"] = "*"
+    elif tamper == "bare_uuid":
+        receipt["run_table_kms_key_arn"] = RUN_TABLE_KEY.rsplit("/", 1)[-1]
+    elif tamper == "partition":
+        receipt["run_table_kms_key_arn"] = RUN_TABLE_KEY.replace("arn:aws:", "arn:aws-cn:")
+    elif tamper == "unknown_field":
+        receipt["run_table_kms_key_alias"] = receipt["run_table_kms_key_arn"]
+    else:
+        receipt["run_table_arn"] = None
+        receipt["gateway_execute_arn"] = None
+    with pytest.raises(ValidationError):
+        ReleaseArtifact.model_validate(payload)
 
 
 @pytest.mark.parametrize("tamper", ["foreign_table", "foreign_gateway", "wildcard_table", "wildcard_gateway", "missing_table"])

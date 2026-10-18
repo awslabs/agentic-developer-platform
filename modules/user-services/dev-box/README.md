@@ -273,6 +273,14 @@ grant role that `adp devbox ssh` depends on; the self-managed stage resolves the
 same value from the live `gateway-service` ServiceAccount instead. Leave it empty
 and no grant role exists, the gateway renders `BG_DEV_BOX_SSH_GRANT_ROLE_ARN=""`
 and `POST /cloud-desktops/{id}/ssh-access` answers 503.
+The runtime receipt `runtime.py` writes (`DevBoxRuntimeEvidence` in the gateway's
+`deployment_runtime_contract.py`) carries the optional `run_table_kms_key_arn`
+from the manifest (#8145): the gateway-side deployment read-back then expects the
+controller's `owner-bound-host-runs` policy to hold the table statement plus exactly
+the DynamoDB-only KMS statement for that key, and only the table statement when the
+receipt names no key (`deployment_dev_box_run_policy_changed` /
+`deployment_dev_box_run_key_policy_changed` otherwise). Receipts without the field
+remain valid.
 Without both values the guest gets no model-route IAM grant. The only additional
 guest grant is `execute-api:Invoke` on the native
 `POST /agent/model/*/invoke` route; no Bedrock, STS assume-role, other gateway

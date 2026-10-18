@@ -650,17 +650,35 @@ class PilotRuntimeReader:
         )
         if receipt.run_table_arn:
             policy = iam.get_role_policy(RoleName=controller_name, PolicyName="owner-bound-host-runs")["PolicyDocument"]
+            run_statements = policy.get("Statement")
+            require(isinstance(run_statements, list) and bool(run_statements), "deployment_dev_box_run_policy_changed")
             require(
-                policy.get("Statement")
-                == [
-                    {
-                        "Effect": "Allow",
-                        "Action": ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:GetItem", "dynamodb:Query", "dynamodb:DeleteItem"],
-                        "Resource": receipt.run_table_arn,
-                    }
-                ],
+                run_statements[0]
+                == {
+                    "Effect": "Allow",
+                    "Action": ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:GetItem", "dynamodb:Query", "dynamodb:DeleteItem"],
+                    "Resource": receipt.run_table_arn,
+                },
                 "deployment_dev_box_run_policy_changed",
             )
+            # A run registry encrypted with a customer KMS key (#8139) adds exactly one KMS statement,
+            # usable through DynamoDB only, and only when the receipt names that key (#8145, mirroring
+            # runtime.py's #8144 read-back). A KMS grant the receipt does not name, or a named key without
+            # its grant, fails closed; the action order is the one infra/main.tf
+            # (aws_iam_role_policy.controller_run_registry) emits.
+            expected_key_statements = (
+                [
+                    {
+                        "Effect": "Allow",
+                        "Action": ["kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey", "kms:DescribeKey"],
+                        "Resource": receipt.run_table_kms_key_arn,
+                        "Condition": {"StringEquals": {"kms:ViaService": f"dynamodb.{receipt.region}.amazonaws.com"}},
+                    }
+                ]
+                if receipt.run_table_kms_key_arn
+                else []
+            )
+            require(run_statements[1:] == expected_key_statements, "deployment_dev_box_run_key_policy_changed")
         if receipt.gateway_execute_arn:
             policy = iam.get_role_policy(RoleName=receipt.guest_role_arn.rsplit("/", 1)[-1], PolicyName="approved-model-route-only")["PolicyDocument"]
             require(

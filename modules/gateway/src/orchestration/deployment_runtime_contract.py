@@ -65,6 +65,13 @@ class DevBoxRuntimeEvidence(StrictEvidence):
     guest_role_arn: Name
     controller_role_arn: Name
     run_table_arn: str | None = Field(default=None, pattern=r"^arn:aws:dynamodb:[a-z]{2}-[a-z]+-[0-9]:[0-9]{12}:table/[A-Za-z0-9_.-]+$")
+    # Customer KMS key encrypting the run registry (#8139): names the one extra KMS statement the
+    # controller's owner-bound-host-runs policy may carry. Optional so receipts written before
+    # #8145 (AWS-owned key, or an older runtime.py) stay valid.
+    run_table_kms_key_arn: str | None = Field(
+        default=None,
+        pattern=r"^arn:aws:kms:[a-z]{2}-[a-z]+-[0-9]:[0-9]{12}:key/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+    )
     gateway_execute_arn: str | None = Field(default=None, pattern=r"^arn:aws:execute-api:[a-z]{2}-[a-z]+-[0-9]:[0-9]{12}:[a-z0-9]+/[A-Za-z0-9_-]+$")
     dashboard_enabled: bool
     controller_status: Literal["absent", "present"]
@@ -76,7 +83,13 @@ class DevBoxRuntimeEvidence(StrictEvidence):
     def readiness(self):
         if self.gateway_execute_arn and not self.run_table_arn:
             raise ValueError("Dev Box gateway access requires a run registry")
-        for service, arn in (("dynamodb", self.run_table_arn), ("execute-api", self.gateway_execute_arn)):
+        if self.run_table_kms_key_arn and not self.run_table_arn:
+            raise ValueError("Dev Box run registry key requires a run registry")
+        for service, arn in (
+            ("dynamodb", self.run_table_arn),
+            ("kms", self.run_table_kms_key_arn),
+            ("execute-api", self.gateway_execute_arn),
+        ):
             if arn and not arn.startswith(f"arn:aws:{service}:{self.region}:{self.account_id}:"):
                 raise ValueError("Dev Box host authority must use the selected account and region")
         if self.verified_at.tzinfo is None or self.controller_ready != (self.controller_status == "present"):
