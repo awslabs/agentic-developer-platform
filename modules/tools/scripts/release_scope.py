@@ -15,6 +15,10 @@ RELEASES = (
     ("platform/automation-infra/shared-tools-", "platform bootstrap", None, "protected bootstrap prerequisite"),
     ("platform/infra/shared-tools-release-rbac.tf", "platform bootstrap", None, "protected bootstrap prerequisite"),
     ("modules/tools/agentcore/", "shared Lambda and Browser", "shared-agentcore-tools-deploy.yml", "dispatch apply"),
+    # Shared source is copied into the provider images and installed by the
+    # facade. Both tools consumers must be released from the reviewed source.
+    ("modules/tools/adp_tools/", "shared Lambda and Browser", "shared-agentcore-tools-deploy.yml", "dispatch apply"),
+    ("modules/tools/adp_tools/", "facade and reconciler", "tools-facade-deploy.yml", "push apply"),
     ("modules/tools/interceptor/", "interceptor", "tools-interceptor-deploy.yml", "push apply"),
     ("modules/tools/facade/", "facade and reconciler", "tools-facade-deploy.yml", "push apply"),
     ("modules/gateway/src/", "gateway", "gateway-deploy.yml", "push apply"),
@@ -28,6 +32,13 @@ RELEASES = (
     (".github/workflows/shared-agentcore-tools-deploy.yml", "shared Lambda and Browser", "shared-agentcore-tools-deploy.yml", "dispatch apply"),
 )
 
+# Only the facade installs this distribution. The provider images copy shared
+# source and retain their own dependency installation, so metadata is not a
+# reason to publish a provider image. Match the metadata file exactly.
+FILE_RELEASES = {
+    "modules/tools/pyproject.toml": ("facade and reconciler", "tools-facade-deploy.yml", "push apply"),
+}
+
 
 def release_scope(paths):
     """Return component, existing workflow, and trigger; never treat dispatch as push."""
@@ -35,11 +46,13 @@ def release_scope(paths):
     for path in paths:
         if PurePosixPath(path).is_absolute() or ".." in PurePosixPath(path).parts:
             raise ValueError("release paths must be repository relative")
-        for prefix, component, workflow, trigger in RELEASES:
-            if path.startswith(prefix):
-                target = {"component": component, "workflow": workflow, "trigger": trigger}
-                if target not in selected:
-                    selected.append(target)
+        matches = [entry[1:] for entry in RELEASES if path.startswith(entry[0])]
+        if path in FILE_RELEASES:
+            matches.append(FILE_RELEASES[path])
+        for component, workflow, trigger in matches:
+            target = {"component": component, "workflow": workflow, "trigger": trigger}
+            if target not in selected:
+                selected.append(target)
     return selected
 
 
@@ -94,7 +107,7 @@ def verify_shared_receipt(path, *, source, environment, account):
 
 
 def platform_push_deferred(paths):
-    return any(path.startswith(("modules/tools/agentcore/", "modules/tools/platform/bootstrap/",
+    return any(path.startswith(("modules/tools/agentcore/", "modules/tools/adp_tools/", "modules/tools/platform/bootstrap/",
                                 "platform/automation-infra/shared-tools-",
                                 "platform/infra/shared-tools-release-rbac.tf")) or
                path == ".github/workflows/shared-agentcore-tools-deploy.yml" for path in paths)
