@@ -171,8 +171,11 @@ async def test_reviewer_and_merge_keep_failed_same_named_workflow_identity(share
         monkeypatch.setattr("src.orchestration.reviewer_checks.GitHubMergeObserver.get", read)
         async with ctx.factory() as db:
             arguments = dict(
-                credential=envelope["run_report"]["credential"], head_sha=ctx.head, for_merge=True,
-                provider=ctx.merge_services.provider, storage=ctx.merge_services.storage,
+                credential=envelope["run_report"]["credential"],
+                head_sha=ctx.head,
+                for_merge=True,
+                provider=ctx.merge_services.provider,
+                storage=ctx.merge_services.storage,
             )
             if changed_identity:
                 with pytest.raises(RunReportError, match="review_checks_identity_changed"):
@@ -569,8 +572,15 @@ async def test_reviewer_missing_actions_grant_keeps_annotations(shared, monkeypa
     async def get(self, path, *, kind):
         called.append(path)
         if path.endswith("/check-runs/17"):
-            return {"id": 17, "head_sha": shared.head, "name": "compile", "app": {"id": 9},
-                    "output": {}, "details_url": "", "check_suite": {"id": 42}}
+            return {
+                "id": 17,
+                "head_sha": shared.head,
+                "name": "compile",
+                "app": {"id": 9},
+                "output": {},
+                "details_url": "",
+                "check_suite": {"id": 42},
+            }
         if path.endswith("/annotations?per_page=20&page=1"):
             return [{"annotation_level": "failure", "path": "src/main.rs", "message": "missing manifest entry"}]
         raise AssertionError(f"Actions endpoint must not be called: {path}")
@@ -780,8 +790,14 @@ async def test_required_failures_are_capped_and_nonempty_provider_output_is_pres
         output = {"summary": f"provided failure {check_id}"}
         if header_name:
             output["text"] = '{"headers":{"' + header_name + '":"Basic ' + basic_credential + '"}}'
-        return {"id": check_id, "head_sha": shared.head, "name": f"build {check_id - 17}",
-                "app": {"id": 9}, "check_suite": {"id": 42}, "output": output}
+        return {
+            "id": check_id,
+            "head_sha": shared.head,
+            "name": f"build {check_id - 17}",
+            "app": {"id": 9},
+            "check_suite": {"id": 42},
+            "output": output,
+        }
 
     monkeypatch.setattr("src.orchestration.reviewer_checks.GitHubMergeObserver.get", get)
     fallback = AsyncMock()

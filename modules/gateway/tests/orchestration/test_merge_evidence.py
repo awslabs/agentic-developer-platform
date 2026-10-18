@@ -85,8 +85,15 @@ def provider_data():
         "checks": {
             "total_count": 1,
             "check_runs": [
-                {"id": 55, "name": "test", "head_sha": HEAD, "status": "completed", "conclusion": "success",
-                 "app": {"id": 9}, "check_suite": {"id": 42}}
+                {
+                    "id": 55,
+                    "name": "test",
+                    "head_sha": HEAD,
+                    "status": "completed",
+                    "conclusion": "success",
+                    "app": {"id": 9},
+                    "check_suite": {"id": 42},
+                }
             ],
         },
         "statuses": [],
