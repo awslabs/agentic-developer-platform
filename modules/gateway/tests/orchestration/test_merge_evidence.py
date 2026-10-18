@@ -77,7 +77,7 @@ def provider_data():
     return {
         "pr": pr,
         "rules": required_rules(),
-        "protection": None,
+        "protection": httpx.Response(404, json={"message": "Branch not protected"}),
         "branch": {"protected": False, "commit": {"sha": BASE}},
         "repository": {"id": 42, "full_name": REPO, "allow_merge_commit": True, "allow_squash_merge": True, "allow_rebase_merge": True},
         "checks": {
@@ -203,7 +203,100 @@ async def test_repository_source_preserves_raw_provenance_with_stable_settings_d
     assert old.payload_sha256 != new.payload_sha256
     assert old.semantic_sha256 and old.semantic_sha256 == new.semantic_sha256
     assert before.requirements == after.requirements
-    assert all(source.semantic_sha256 is None for source in after.sources if source.kind != "repository_settings")
+    assert all(source.semantic_sha256 for source in after.sources)
+
+
+@pytest.mark.parametrize("side", ["head", "base"])
+async def test_embedded_repository_token_rotation_preserves_pr_semantics_and_raw_audit(side):
+    data = provider_data()
+    data["pr"][side].setdefault("repo", {}).update(temp_clone_token="synthetic-one")
+    before, _ = await observe(data)
+    data["pr"][side]["repo"]["temp_clone_token"] = "synthetic-two"
+    after, _ = await observe(data)
+    for kind in ("pull_request", "pull_request_recheck"):
+        old = next(source for source in before.sources if source.kind == kind)
+        new = next(source for source in after.sources if source.kind == kind)
+        assert old.payload_sha256 != new.payload_sha256
+        assert old.semantic_sha256 and old.semantic_sha256 == new.semantic_sha256
+
+
+@pytest.mark.parametrize("side", ["head", "base"])
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("pushed_at", "2026-10-02T00:00:00Z"),
+        ("updated_at", "2026-10-02T00:00:00Z"),
+        ("size", 100),
+        ("open_issues", 4),
+        ("open_issues_count", 4),
+        ("stargazers_count", 4),
+        ("watchers", 4),
+        ("watchers_count", 4),
+        ("forks", 4),
+        ("forks_count", 4),
+        ("network_count", 4),
+        ("subscribers_count", 4),
+    ],
+)
+async def test_unrelated_embedded_repository_activity_preserves_pr_semantics(side, field, value):
+    data = provider_data()
+    data["pr"][side].setdefault("repo", {})
+    before, _ = await observe(data)
+    data["pr"][side]["repo"][field] = value
+    after, _ = await observe(data)
+    for kind in ("pull_request", "pull_request_recheck"):
+        old = next(source for source in before.sources if source.kind == kind)
+        new = next(source for source in after.sources if source.kind == kind)
+        assert old.payload_sha256 != new.payload_sha256
+        assert old.semantic_sha256 == new.semantic_sha256
+
+
+@pytest.mark.parametrize("side", ["head", "base"])
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("private", True),
+        ("visibility", "private"),
+        ("archived", True),
+        ("disabled", True),
+        ("default_branch", "release"),
+        ("permissions", {"push": False}),
+        ("allow_merge_commit", False),
+        ("allow_squash_merge", False),
+        ("allow_rebase_merge", False),
+        ("security_and_analysis", {"secret_scanning": {"status": "disabled"}}),
+        ("future_security_rule", {"enabled": True}),
+        ("owner", {"id": 200}),
+    ],
+)
+async def test_embedded_repository_authority_and_unknown_fields_still_change_pr_digest(side, field, value):
+    data = provider_data()
+    data["pr"][side].setdefault("repo", {})
+    before, _ = await observe(data)
+    data["pr"][side]["repo"][field] = value
+    after, _ = await observe(data)
+    for kind in ("pull_request", "pull_request_recheck"):
+        old = next(source for source in before.sources if source.kind == kind)
+        new = next(source for source in after.sources if source.kind == kind)
+        assert old.semantic_sha256 and old.semantic_sha256 != new.semantic_sha256
+
+
+async def test_pr_json_object_order_is_not_authority_but_array_order_and_same_named_fields_are():
+    from src.orchestration.merge_evidence import _pull_request_semantic_digest
+
+    data = provider_data()
+    payload = data["pr"]
+    before = deepcopy(payload)
+    baseline = _pull_request_semantic_digest(payload)
+    reordered = dict(reversed(list(payload.items())))
+    reordered["base"] = dict(reversed(list(payload["base"].items())))
+    assert _pull_request_semantic_digest(reordered) == baseline
+    for key in ("updated_at", "temp_clone_token", "future_security_field"):
+        # Only the exact head.repo/base.repo leaves are excluded, never matching
+        # names elsewhere in the provider response.
+        assert _pull_request_semantic_digest({**payload, key: "new"}) != baseline
+    assert _pull_request_semantic_digest({**payload, "reviewers": [1, 2]}) != _pull_request_semantic_digest({**payload, "reviewers": [2, 1]})
+    assert payload == before
 
 
 @pytest.mark.parametrize(

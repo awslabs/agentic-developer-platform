@@ -354,7 +354,7 @@ class MergeServices:
                 {
                     "kind": source.kind,
                     "digest": source.payload_sha256,
-                    **({"semantic_digest": source.semantic_sha256} if source.kind == "repository_settings" and source.semantic_sha256 else {}),
+                    **({"semantic_digest": source.semantic_sha256} if source.semantic_sha256 else {}),
                 }
                 for source in observation.sources
             ],

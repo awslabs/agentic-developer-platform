@@ -502,6 +502,61 @@ _REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
 MAX_PAGES = 10
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 READ_PERMISSIONS = {"contents": "read", "pull_requests": "read", "checks": "read", "statuses": "read", "administration": "read", "metadata": "read"}
+SEMANTIC_SOURCE_KINDS = frozenset(
+    {
+        "repository_settings",
+        "pull_request",
+        "pull_request_recheck",
+        "base_branch",
+        "base_branch_recheck",
+        "branch_rules",
+        "branch_protection",
+        "rules_capability_verification",
+        "check_runs",
+        "statuses",
+        "reviews",
+        "review_requirements",
+    }
+)
+
+# GitHub embeds live repository metadata in both PR refs. These exact leaves
+# describe a temporary clone credential or unrelated repository activity, not
+# the PR's identity or merge authority. Keep every other field, including unknown
+# fields, permissions, visibility, merge settings and branch/commit identities.
+_REPOSITORY_ACTIVITY_FIELDS = frozenset(
+    {
+        "temp_clone_token",
+        "pushed_at",
+        "updated_at",
+        "size",
+        "open_issues",
+        "open_issues_count",
+        "stargazers_count",
+        "watchers",
+        "watchers_count",
+        "forks",
+        "forks_count",
+        "network_count",
+        "subscribers_count",
+    }
+)
+
+
+def _canonical_digest(payload):
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _pull_request_semantic_digest(payload):
+    """Canonical PR evidence, excluding only known embedded repository noise."""
+    contract = dict(_object(payload))
+    for side in ("head", "base"):
+        ref = contract.get(side)
+        if isinstance(ref, dict) and isinstance(ref.get("repo"), dict):
+            contract[side] = {
+                **ref,
+                "repo": {key: value for key, value in ref["repo"].items() if key not in _REPOSITORY_ACTIVITY_FIELDS},
+            }
+    return _canonical_digest(contract)
 
 
 def _refuse(reason=EligibilityReason.INCOMPLETE_OBSERVATION):
@@ -755,7 +810,8 @@ class GitHubMergeObserver:
         if response.status_code != 200:
             if rules and response.status_code == 403 and len(response.content) <= MAX_RESPONSE_BYTES:
                 try:
-                    message = response.json().get("message")
+                    body = response.json()
+                    message = body.get("message")
                 except (ValueError, AttributeError):
                     message = None
                 if message in {
@@ -763,7 +819,9 @@ class GitHubMergeObserver:
                     "Upgrade to GitHub Team or make this repository public to enable this feature.",
                 }:
                     self.rules_capability_unavailable = True
-                    self.sources.append(SourceEvidence(kind, url, self.clock(), hashlib.sha256(response.content).hexdigest()))
+                    self.sources.append(
+                        SourceEvidence(kind, url, self.clock(), hashlib.sha256(response.content).hexdigest(), _canonical_digest(body))
+                    )
             _refuse(EligibilityReason.RULES_UNAVAILABLE if rules else EligibilityReason.PROVIDER_UNAVAILABLE)
         if len(response.content) > MAX_RESPONSE_BYTES:
             _refuse()
@@ -771,7 +829,15 @@ class GitHubMergeObserver:
             body = response.json()
         except ValueError:
             _refuse()
-        self.sources.append(SourceEvidence(kind, url, self.clock(), hashlib.sha256(response.content).hexdigest()))
+        self.sources.append(
+            SourceEvidence(
+                kind,
+                url,
+                self.clock(),
+                hashlib.sha256(response.content).hexdigest(),
+                _pull_request_semantic_digest(body) if kind in {"pull_request", "pull_request_recheck"} else _canonical_digest(body),
+            )
+        )
         return body
 
     async def get(self, path, *, kind, params=None, rules=False, absent=False):
@@ -779,7 +845,13 @@ class GitHubMergeObserver:
         response = await self.client.get(url, headers=self.headers, params=params, follow_redirects=False)
         self.has_next_page = "next" in response.links
         if absent and response.status_code == 404:
-            self.sources.append(SourceEvidence(kind, url, self.clock(), hashlib.sha256(response.content).hexdigest()))
+            if len(response.content) > MAX_RESPONSE_BYTES:
+                _refuse()
+            try:
+                body = response.json()
+            except ValueError:
+                _refuse()
+            self.sources.append(SourceEvidence(kind, url, self.clock(), hashlib.sha256(response.content).hexdigest(), _canonical_digest(body)))
             return None
         return self._decode(response, kind=kind, url=url, rules=rules)
 
@@ -882,7 +954,7 @@ class GitHubMergeObserver:
         repository_contract["full_name"] = repo.lower()
         self.sources[-1] = replace(
             self.sources[-1],
-            semantic_sha256=hashlib.sha256(json.dumps(repository_contract, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
+            semantic_sha256=_canonical_digest(repository_contract),
         )
         check_runs = await self.pages(f"{root}/commits/{head}/check-runs", kind="check_runs", key="check_runs", params={"filter": "latest"})
         statuses = await self.pages(f"{root}/commits/{head}/statuses", kind="statuses")

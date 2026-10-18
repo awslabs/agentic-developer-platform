@@ -171,7 +171,11 @@ async def prepared_merge(ctx, monkeypatch, *, merge_sha="c" * 40, reviewer_owned
             key = "repository"
         else:
             pytest.fail(f"Unexpected request {request.method} {path}")
-        return data[key] if isinstance(data[key], httpx.Response) else httpx.Response(404 if data[key] is None else 200, json=data[key])
+        if data[key] is None:
+            # GitHub's absent branch-protection response is JSON. HTTPX's
+            # json=None emits an empty body, which is incomplete provider proof.
+            return httpx.Response(404, json={"message": "Not Found", "status": "404"})
+        return data[key] if isinstance(data[key], httpx.Response) else httpx.Response(200, json=data[key])
 
     credentials = AsyncMock(return_value=("app", "test-key"))
     mint = AsyncMock(return_value=("scoped-test-token", (datetime.now(UTC) + timedelta(hours=1)).isoformat()))

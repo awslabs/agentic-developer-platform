@@ -26,7 +26,7 @@ from .execution_state import OutcomeKind
 from .execution_store import load_execution, settle_released_merge
 from .handoff import identity_for_attempt
 from .merge_controller import MERGE_KIND, MergeServices, MergeVerificationPendingError, code_only_delivery, settle_merge
-from .merge_evidence import EvidenceUnavailableError
+from .merge_evidence import SEMANTIC_SOURCE_KINDS, EvidenceUnavailableError
 from .models import (
     OrchestrationAcceptedPlan,
     OrchestrationAction,
@@ -41,24 +41,103 @@ from .protected_review_recovery import require
 from .review_cycle import DISPATCH_KIND, CycleBlockedError
 from .review_cycle_dispatch import ACTOR, ReviewCycleServices, continuation_run_id, receipt_id
 from .shared_window import policy_owner_matches
+from .state import ActorKind, NodeState, transition
 
 KIND = "merged_delivery_settled"
 CONTRACT = "protected-merged-delivery-settlement/v1"
 
 
 def snapshot_verification(verification):
-    """Compare verified repository settings, preserving every raw source for audit."""
+    """Compare stable provider evidence, preserving every raw source for audit."""
     sources = []
-    repository_sources = 0
+    semantic_sources = dict.fromkeys(SEMANTIC_SOURCE_KINDS, 0)
     for source in verification["check_sources"]:
-        if source["kind"] == "repository_settings":
-            repository_sources += 1
-            semantic = source.get("semantic_digest")
-            require(isinstance(semantic, str) and re.fullmatch(r"[0-9a-f]{64}", semantic), "merge_evidence_unavailable")
-            source = {**source, "digest": semantic}
-        sources.append(source)
-    require(repository_sources == 1, "merge_evidence_unavailable")
+        kind = source.get("kind") if isinstance(source, dict) else None
+        require(isinstance(kind, str) and kind in SEMANTIC_SOURCE_KINDS, "merge_evidence_unavailable")
+        semantic_sources[kind] += 1
+        raw = source.get("digest")
+        semantic = source.get("semantic_digest")
+        require(
+            isinstance(raw, str) and re.fullmatch(r"[0-9a-f]{64}", raw) and isinstance(semantic, str) and re.fullmatch(r"[0-9a-f]{64}", semantic),
+            "merge_evidence_unavailable",
+        )
+        sources.append({**source, "digest": semantic})
+    require(
+        all(
+            semantic_sources[kind] == 1
+            for kind in ("pull_request", "pull_request_recheck", "repository_settings", "base_branch", "base_branch_recheck", "review_requirements")
+        )
+        and all(semantic_sources[kind] >= 1 for kind in ("branch_rules", "check_runs", "statuses", "reviews"))
+        and semantic_sources["branch_protection"] <= 1
+        and semantic_sources["rules_capability_verification"] <= 1
+        and semantic_sources["branch_protection"] + semantic_sources["rules_capability_verification"] >= 1,
+        "merge_evidence_unavailable",
+    )
     return {**verification, "check_sources": sources}
+
+
+async def legacy_stall_provenance(session, node, execution, claim, *, lock=False):
+    """Bind only an unfenced legacy deadline projection of this completed assignment."""
+    if node.state != "failed":
+        return None
+    query = (
+        select(OrchestrationDecision)
+        .where(
+            OrchestrationDecision.org_id == node.org_id,
+            OrchestrationDecision.flow_id == node.flow_id,
+            OrchestrationDecision.node_id == node.id,
+            OrchestrationDecision.to_state.is_not(None),
+            OrchestrationDecision.rejection_reason.is_(None),
+        )
+        .order_by(OrchestrationDecision.created_at.desc(), OrchestrationDecision.id.desc())
+        .limit(1)
+    )
+    event = await session.scalar((query.with_for_update() if lock else query).execution_options(populate_existing=True))
+    require(
+        event is not None
+        and event.kind == "node_stalled"
+        and event.actor_kind == "service"
+        and event.actor_id == "system:orchestration-stall-detector"
+        and event.actor_role == "engine"
+        and event.from_state == "running"
+        and event.to_state == "failed",
+        "merge_settlement_stall_provenance_changed",
+    )
+    reason = re.fullmatch(r"stalled: ([0-9]+)s in 'running' exceeds the ([0-9]+)s threshold \(agent pod deadline ([0-9]+)s\)", event.reason or "")
+    require(reason is not None, "merge_settlement_stall_provenance_changed")
+    elapsed, threshold, deadline = map(int, reason.groups())
+    require(elapsed > threshold > 0 and deadline > threshold, "merge_settlement_stall_provenance_changed")
+    require(
+        execution.created_at is not None
+        and claim.released_at <= event.created_at <= datetime.now(UTC)
+        and execution.created_at <= event.created_at
+        and (execution.updated_at is None or execution.updated_at <= event.created_at),
+        "merge_settlement_stall_provenance_changed",
+    )
+    return {
+        "decision_id": event.id,
+        "decision_digest": digest(
+            {
+                key: getattr(event, key)
+                for key in (
+                    "id",
+                    "org_id",
+                    "flow_id",
+                    "node_id",
+                    "kind",
+                    "actor_kind",
+                    "actor_id",
+                    "actor_role",
+                    "from_state",
+                    "to_state",
+                    "reason",
+                    "rejection_reason",
+                )
+            }
+            | {"created_at": event.created_at.isoformat()}
+        ),
+        "created_at": event.created_at.isoformat(),
+    }
 
 
 async def current(session, *, org_id, node_id, request, actor_id, lock=False):
@@ -72,7 +151,7 @@ async def current(session, *, org_id, node_id, request, actor_id, lock=False):
     query = select(OrchestrationNode).where(OrchestrationNode.org_id == org_id, OrchestrationNode.id == node_id)
     node = await session.scalar((query.with_for_update() if lock else query).execution_options(populate_existing=True))
     require(
-        node is not None and node.kind == "story" and node.state in {"running", "awaiting_merge"} and node.attempts == identity.cycle,
+        node is not None and node.kind == "story" and node.state in {"running", "awaiting_merge", "failed"} and node.attempts == identity.cycle,
         "merge_settlement_story_not_current",
     )
     flow = await session.get(OrchestrationFlow, node.flow_id, populate_existing=True)
@@ -88,6 +167,7 @@ async def current(session, *, org_id, node_id, request, actor_id, lock=False):
         and claim.generation == identity.claim_generation,
         "released_reviewer_assignment_changed",
     )
+    legacy_stall = await legacy_stall_provenance(session, node, execution, claim, lock=lock)
     binding = await active_binding_for_node(session, org_id=org_id, node_id=node_id, attempt=node.attempts)
     require(
         binding is not None
@@ -166,6 +246,7 @@ async def current(session, *, org_id, node_id, request, actor_id, lock=False):
         node_id=node_id,
         attempt=node.attempts,
         node_state=node.state,
+        legacy_stall=legacy_stall,
         plan_version=inputs.plan_version,
         plan_hash=plan.plan_hash,
         plan_document_digest=digest(plan.plan_document),
@@ -354,6 +435,34 @@ async def request_recovery(session, *, org_id, node_id, actor_id, actor_role, re
         verification=verification,
     )
     require(settled.kind is OutcomeKind.APPLIED, "merge_settlement_assignment_changed")
+    if data["legacy_stall"] is not None:
+        # The locked provenance and full fresh merge proof authorize only an
+        # atomic projection repair. RUNNING is never committed separately and
+        # no dispatch, claim acquisition or attempt admission occurs.
+        move = transition(
+            NodeState.FAILED,
+            NodeState.RUNNING,
+            actor_kind=ActorKind.SERVICE,
+            reason="Restore legacy stall projection for verified existing merge settlement",
+            stalled_review_authorized=True,
+        )
+        require(move.allowed and node.state == "failed", "merge_settlement_stall_provenance_changed")
+        session.add(
+            OrchestrationDecision(
+                org_id=org_id,
+                flow_id=node.flow_id,
+                node_id=node.id,
+                kind="merged_delivery_stall_recovered",
+                actor_kind="service",
+                actor_id="system:merged-delivery-settlement",
+                actor_role="engine",
+                from_state="failed",
+                to_state="running",
+                reason=json.dumps({"legacy_stall": data["legacy_stall"], "snapshot": snapshot, "owner_actor_id": actor_id}),
+            )
+        )
+        node.state = "running"
+        await session.flush()
     await settle_merge(session, context, receipt, data)
     session.add(
         OrchestrationDecision(

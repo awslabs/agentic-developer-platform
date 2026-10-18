@@ -7,8 +7,10 @@ import hashlib
 import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from sqlalchemy import select
 
@@ -21,6 +23,7 @@ from src.orchestration.models import (
     OrchestrationDecision,
     OrchestrationExecution,
     OrchestrationFlow,
+    OrchestrationNode,
     OrchestrationPullRequestBinding,
     OrchestrationWorkClaim,
 )
@@ -31,6 +34,7 @@ from src.orchestration.work_claims import ClaimBinding, ClaimOwner, OwnerKind, c
 from tests.orchestration.test_merge_controller import merge, prepared_merge  # noqa: F401
 from tests.orchestration.test_protected_developer_recovery import amend_to_v3
 from tests.orchestration.test_review_cycle import ORG, cycle, pg_server, pg_url, state, store  # noqa: F401
+from tests.orchestration.test_settlement_evidence_fingerprint import reordered
 
 pytestmark = pytest.mark.parametrize("cycle", [{"plan_version": 2, "claim_generation": 2}], indirect=True)
 
@@ -90,6 +94,174 @@ async def history(ctx):
         return [dict(id=r.id, kind=r.kind, status=r.status, detail=r.detail, artifact=r.artifact_ref, attempt=r.attempt) for r in actions], [
             r.id for r in decisions
         ]
+
+
+async def legacy_stall(ctx, **overrides):
+    async with ctx.factory() as db:
+        node = await db.get(OrchestrationNode, ctx.node.id)
+        node.state = "failed"
+        values = dict(
+            org_id=ORG,
+            flow_id=node.flow_id,
+            node_id=node.id,
+            kind="node_stalled",
+            actor_id="system:orchestration-stall-detector",
+            actor_kind="service",
+            actor_role="engine",
+            from_state="running",
+            to_state="failed",
+            reason="stalled: 19477s in 'running' exceeds the 19440s threshold (agent pod deadline 21600s)",
+        )
+        event = OrchestrationDecision(**(values | overrides))
+        db.add(event)
+        await db.commit()
+        return event.id
+
+
+async def test_released_completed_merge_wait_has_no_legacy_worker_stall_clock(merge):
+    from src.orchestration.stall import _continuation_clock
+
+    await stranded(merge)
+    candidate = SimpleNamespace(org_id=ORG, flow_id=merge.node.flow_id, node_id=merge.node.id, attempts=1)
+    async with merge.factory() as db:
+        assert await _continuation_clock(db, candidate) == (True, None)
+
+
+async def test_exact_legacy_stall_settles_existing_merge_without_replaying_attempt(merge):
+    req, raw = await stranded(merge)
+    event_id = await legacy_stall(merge)
+    before = await state(merge)
+    preview = await call(merge, req)
+    assert preview["legacy_stall"]["decision_id"] == event_id
+    req.expected_snapshot = preview["snapshot"]
+    accepted = await call(merge, req, accept=True)
+    assert accepted["created"]
+    after = await state(merge)
+    assert after[0].phase == after[0].status == "concluded" and after[2].state == "passed"
+    assert after[0].id == before[0].id and after[0].revision == before[0].revision + 1
+    assert after[0].claim_generation == after[1].generation == 2 and after[2].attempts == before[2].attempts == 1
+    assert after[1].state == "released" and after[1].claim_event_id == req.expected_run_id and after[1].active_run_id is None
+    assert after[0].attempts == before[0].attempts and after[0].handoff_receipt_ref is None
+    assert merge.store._read(f"TENANT#{ORG}", f"EXEC#{req.expected_run_id}") == raw
+    assert not merge.mutations
+    async with merge.factory() as db:
+        event = await db.get(OrchestrationDecision, event_id)
+        assert event.from_state == "running" and event.to_state == "failed"
+    assert (await call(merge, req, accept=True))["created"] is False
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "actor",
+        "actor_kind",
+        "actor_role",
+        "kind",
+        "from_state",
+        "partial_transition",
+        "reason",
+        "fenced",
+        "threshold",
+        "old",
+        "future",
+        "execution_moved",
+        "manual_failure",
+    ],
+)
+async def test_failed_projection_requires_current_exact_legacy_stall_provenance(merge, change):
+    req, _ = await stranded(merge)
+    before = await state(merge)
+    overrides = {
+        "actor": {"actor_id": "other-service"},
+        "actor_kind": {"actor_kind": "human"},
+        "actor_role": {"actor_role": "owner"},
+        "kind": {"kind": "result_observed"},
+        "from_state": {"from_state": "ready"},
+        "partial_transition": {"from_state": None},
+        "reason": {"reason": "arbitrary failure"},
+        "fenced": {"reason": json.dumps({"fence": "unacknowledged_stall"})},
+        "threshold": {"reason": "stalled: 10s in 'running' exceeds the 19440s threshold (agent pod deadline 21600s)"},
+        "old": {"created_at": before[1].released_at - timedelta(seconds=1)},
+        "future": {"created_at": datetime.now(UTC) + timedelta(hours=1)},
+    }.get(change, {})
+    await legacy_stall(merge, **overrides)
+    if change in {"execution_moved", "manual_failure"}:
+        async with merge.factory() as db:
+            if change == "execution_moved":
+                execution = await db.get(OrchestrationExecution, before[0].id)
+                execution.revision += 1
+            else:
+                db.add(
+                    OrchestrationDecision(
+                        org_id=ORG,
+                        flow_id=merge.node.flow_id,
+                        node_id=merge.node.id,
+                        kind="node_failed",
+                        actor_kind="human",
+                        actor_id="human",
+                        actor_role="owner",
+                        from_state="running",
+                        to_state="failed",
+                        reason="Manual failure after the old stall",
+                    )
+                )
+            await db.commit()
+    old_history = await history(merge)
+    with pytest.raises(CycleBlockedError, match="merge_settlement_stall_provenance_changed"):
+        await call(merge, req)
+    assert await history(merge) == old_history and not merge.mutations
+    assert (await state(merge))[2].state == "failed"
+
+
+@pytest.mark.parametrize("change", ["release_failed", "active_run", "generation", "event", "phase", "pending_action"])
+async def test_legacy_stall_clock_exemption_requires_exact_completed_merge_assignment(merge, change):
+    from src.orchestration.stall import _continuation_clock
+
+    await stranded(merge)
+    current = await state(merge)
+    async with merge.factory() as db:
+        claim = await db.get(OrchestrationWorkClaim, current[1].id)
+        execution = await db.get(OrchestrationExecution, current[0].id)
+        if change == "release_failed":
+            claim.release_reason = "failed"
+        elif change == "active_run":
+            claim.active_run_id = "new-worker"
+        elif change == "generation":
+            claim.generation += 1
+        elif change == "event":
+            claim.claim_event_id = "other-reviewer"
+        elif change == "phase":
+            execution.phase = "review_pending"
+        else:
+            execution.pending_action_key = "unsettled-effect"
+        await db.flush()
+        candidate = SimpleNamespace(org_id=ORG, flow_id=merge.node.flow_id, node_id=merge.node.id, attempts=1)
+        assert await _continuation_clock(db, candidate) == (False, None)
+
+
+async def test_legacy_stall_proposal_rechecks_merge_wait_under_flow_lock(merge, monkeypatch):
+    from src.orchestration import stall
+    from src.orchestration.models import DecisionKind
+    from src.orchestration.state import NodeState
+
+    await stranded(merge)
+    apply = AsyncMock(side_effect=AssertionError("Stale clock must not fail this completed merge wait"))
+    monkeypatch.setattr(stall, "apply_guarded_transition", apply)
+    candidate = SimpleNamespace(org_id=ORG, flow_id=merge.node.flow_id, node_id=merge.node.id, attempts=1, observed_state="running")
+    async with merge.factory() as db:
+        await stall._propose(
+            db,
+            candidate,
+            stall.StallReport(),
+            to_state=NodeState.FAILED,
+            kind=DecisionKind.NODE_STALLED,
+            reason="stale clock",
+            detail={},
+            detected_counter="stalls_detected",
+            notify_config=None,
+        )
+    apply.assert_not_awaited()
+    assert (await state(merge))[2].state == "running"
 
 
 async def test_preview_accept_and_replay_preserve_generation_review_attempts_spend_and_plan3(merge, monkeypatch):
@@ -174,6 +346,113 @@ async def test_repository_metadata_changes_preserve_preview_and_current_raw_audi
         decision = await db.get(OrchestrationDecision, accepted["decision_id"])
         assert repository(json.loads(decision.reason)) == repository(after)
     assert not merge.mutations
+
+
+async def test_embedded_repository_token_rotation_preserves_settlement_and_fresh_audit(merge):
+    req, _ = await stranded(merge)
+    for side in ("head", "base"):
+        merge.remote["pr"][side]["repo"].update(
+            temp_clone_token="synthetic-first",
+            pushed_at="2026-10-01T00:00:00Z",
+            updated_at="2026-10-01T00:00:00Z",
+            size=100,
+            open_issues_count=5,
+            stargazers_count=10,
+            forks_count=1,
+            watchers_count=10,
+        )
+    before = await call(merge, req)
+    req.expected_snapshot = before["snapshot"]
+    for side in ("head", "base"):
+        merge.remote["pr"][side]["repo"].update(
+            temp_clone_token="synthetic-second",
+            pushed_at="2026-10-02T00:00:00Z",
+            updated_at="2026-10-02T00:00:00Z",
+            size=105,
+            open_issues_count=4,
+            stargazers_count=11,
+            forks_count=2,
+            watchers_count=11,
+        )
+    after = await call(merge, req)
+    assert after["snapshot"] == before["snapshot"]
+    kinds = {"pull_request", "pull_request_recheck"}
+    old = {s["kind"]: s for s in before["provider_verification"]["check_sources"] if s["kind"] in kinds}
+    fresh = {s["kind"]: s for s in after["provider_verification"]["check_sources"] if s["kind"] in kinds}
+    for kind in kinds:
+        assert old[kind]["digest"] != fresh[kind]["digest"]
+        assert old[kind]["semantic_digest"] == fresh[kind]["semantic_digest"]
+    accepted = await call(merge, req, accept=True)
+    assert accepted["created"]
+    action = next(row for row in (await history(merge))[0] if row["kind"] == MERGE_KIND)
+    verification = action["detail"]["post_merge_verification"]
+    assert {s["kind"]: s for s in verification["check_sources"] if s["kind"] in kinds} == fresh
+    assert (
+        action["detail"]["merge_receipt"]["eligibility_digest"]
+        == hashlib.sha256(json.dumps(verification, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    )
+    assert not merge.mutations
+
+
+async def test_complete_provider_json_reserialization_preserves_acceptance_and_fresh_audit(merge, monkeypatch):
+    req, _ = await stranded(merge)
+    before = await call(merge, req)
+    req.expected_snapshot = before["snapshot"]
+    client = merge.merge_services.provider.client
+    original = client._transport
+
+    async def reserialized(request):
+        response = await original.handle_async_request(request)
+        payload = json.dumps(reordered(response.json()), indent=1).encode() + b"\n"
+        return httpx.Response(response.status_code, content=payload)
+
+    monkeypatch.setattr(client, "_transport", httpx.MockTransport(reserialized))
+    after = await call(merge, req)
+    assert after["snapshot"] == before["snapshot"]
+    assert after["provider_verification"]["check_sources"] != before["provider_verification"]["check_sources"]
+    assert (await call(merge, req, accept=True))["created"]
+    action = next(row for row in (await history(merge))[0] if row["kind"] == MERGE_KIND)
+    assert action["detail"]["post_merge_verification"]["check_sources"] == after["provider_verification"]["check_sources"]
+    assert not merge.mutations
+
+
+@pytest.mark.parametrize(
+    "path,value",
+    [
+        (("head", "repo", "private"), True),
+        (("base", "repo", "archived"), True),
+        (("head", "repo", "default_branch"), "release"),
+        (("base", "repo", "permissions"), {"push": False}),
+        (("head", "repo", "allow_merge_commit"), False),
+        (("base", "repo", "allow_squash_merge"), False),
+        (("head", "repo", "allow_rebase_merge"), False),
+        (("base", "repo", "future_security_rule"), {"enabled": True}),
+        (("head", "repo", "id"), 999),
+        (("head", "ref"), "changed-source-branch"),
+        (("head", "sha"), "d" * 40),
+        (("base", "sha"), "d" * 40),
+        (("base", "ref"), "release"),
+        (("merge_commit_sha",), "d" * 40),
+        (("merged_at",), "2026-10-02T00:00:00Z"),
+        (("updated_at",), "2026-10-02T00:00:00Z"),
+    ],
+)
+async def test_pr_authority_drift_refuses_old_settlement_without_writes(merge, path, value):
+    req, _ = await stranded(merge)
+    before = await call(merge, req)
+    req.expected_snapshot = before["snapshot"]
+    old_history = await history(merge)
+    old_state = await state(merge)
+    document = merge.remote["pr"]
+    for key in path[:-1]:
+        document = document[key]
+    document[path[-1]] = value
+    with pytest.raises(CycleBlockedError):
+        await call(merge, req, accept=True)
+    assert await history(merge) == old_history and not merge.mutations
+    current = await state(merge)
+    assert current[0].revision == old_state[0].revision and current[0].phase == "merge_ready"
+    assert current[1].generation == old_state[1].generation == 2
 
 
 @pytest.mark.parametrize("change", ["merge_method", "merge_setting_presence", "required_approvals"])

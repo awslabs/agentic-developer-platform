@@ -116,7 +116,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from botocore.exceptions import BotoCoreError, ClientError
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .models import DecisionKind, OrchestrationDecision, OrchestrationFlow, OrchestrationNode
@@ -838,6 +838,13 @@ async def _propose(
     if flow is None or flow.archived_at is not None:
         return
 
+    if kind is DecisionKind.NODE_STALLED and candidate.observed_state == NodeState.RUNNING.value and fence is None:
+        managed, worker_since = await _continuation_clock(session, candidate)
+        if managed and worker_since is None:
+            # Recheck under the flow lock: the completed assignment may have
+            # entered its merge wait after the earlier clock read.
+            return
+
     rows, allowed = await apply_guarded_transition(
         session,
         node_id=candidate.node_id,
@@ -1119,7 +1126,18 @@ async def _continuation_clock(session, candidate):
                 OrchestrationWorkClaim.org_id == candidate.org_id,
                 OrchestrationWorkClaim.owner_kind == "engine_flow",
                 OrchestrationWorkClaim.owner_ref == candidate.flow_id,
-                OrchestrationWorkClaim.state == "held",
+                or_(
+                    OrchestrationWorkClaim.state == "held",
+                    and_(
+                        OrchestrationWorkClaim.state == "released",
+                        OrchestrationWorkClaim.release_reason == "completed",
+                        OrchestrationWorkClaim.released_at.is_not(None),
+                        OrchestrationWorkClaim.active_run_id.is_(None),
+                        OrchestrationExecution.phase == "merge_ready",
+                        OrchestrationExecution.status == "runnable",
+                        OrchestrationExecution.pending_action_key.is_(None),
+                    ),
+                ),
                 OrchestrationWorkClaim.generation == OrchestrationExecution.claim_generation,
                 OrchestrationExecution.org_id == candidate.org_id,
                 OrchestrationExecution.flow_id == candidate.flow_id,
@@ -1129,6 +1147,7 @@ async def _continuation_clock(session, candidate):
                 OrchestrationAcceptedPlan.org_id == candidate.org_id,
                 OrchestrationAcceptedPlan.superseded_at.is_(None),
             )
+            .execution_options(populate_existing=True)
         )
     ).one_or_none()
     if row is None:
@@ -1138,6 +1157,27 @@ async def _continuation_clock(session, candidate):
 
     if await ancestor_plan(session, plan, execution.accepted_plan_version, node_id=candidate.node_id) is None:
         return False, None
+    if claim.state == "released":
+        from .review_cycle_dispatch import continuation_run_id
+
+        dispatch = await session.scalar(
+            select(OrchestrationAction)
+            .where(
+                OrchestrationAction.org_id == candidate.org_id,
+                OrchestrationAction.execution_id == execution.id,
+                OrchestrationAction.kind == "review_cycle_dispatch",
+            )
+            .order_by(OrchestrationAction.created_at.desc(), OrchestrationAction.id.desc())
+            .limit(1)
+            .execution_options(populate_existing=True)
+        )
+        return (
+            dispatch is not None
+            and dispatch.status == "succeeded"
+            and continuation_run_id(dispatch.operation_key) == claim.claim_event_id
+            and dispatch.created_at <= claim.released_at,
+            None,
+        )
     if execution.status == "blocked":
         # A blocked execution has no worker in flight: the runner is waiting on the
         # input its block names (a human, the budget meter, a provider), not on a
