@@ -65,3 +65,16 @@ def test_staged_image_copy_is_preferred_over_the_checkout(tmp_path, monkeypatch)
     monkeypatch.setattr(chat_persona_prompt, "persona_directories", lambda: [staged, RULES])
     assert persona_text("developer") == "# staged developer"
     assert render_system_prompt("developer").system_prompt.endswith("# staged developer")
+
+
+def test_persona_directories_tolerate_the_shallow_image_layout():
+    """In the image the module sits at /app/src/agentauth/...; the repository fallback must not raise (#8113)."""
+    from pathlib import Path
+
+    from src.agentauth import chat_persona_prompt
+
+    image_layout = chat_persona_prompt.persona_directories(Path("/app/src/agentauth/chat_persona_prompt.py"))
+    assert image_layout == [Path("/app/contracts/chat-personas")]
+    repo_layout = chat_persona_prompt.persona_directories(Path("/w/modules/gateway/src/agentauth/chat_persona_prompt.py"))
+    assert repo_layout == [Path("/w/modules/gateway/contracts/chat-personas"), Path("/w/modules/agent-factory/rules/personas")]
+    assert chat_persona_prompt.render_system_prompt("intent-refinement").system_prompt

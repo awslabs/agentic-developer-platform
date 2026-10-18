@@ -81,13 +81,21 @@ class RenderedPrompt:
         return {"chat_prompt_revision": self.prompt_revision, "chat_prompt_persona_source": self.persona_source}
 
 
-def persona_directories() -> list[Path]:
-    """Where persona markdown may live: the staged image copy first, then the repository tree."""
-    here = Path(__file__).resolve()
-    return [
-        here.parents[2] / "contracts" / "chat-personas",  # /app/contracts/chat-personas in the image
-        here.parents[4] / "modules" / "agent-factory" / "rules" / "personas",  # repository checkout
-    ]
+def persona_directories(here: Path | None = None) -> list[Path]:
+    """Where persona markdown may live: the staged image copy first, then the repository tree.
+
+    Inside the image this module lives at ``/app/src/agentauth/chat_persona_prompt.py``, which
+    has only four ancestors; indexing ``parents[4]`` there raised IndexError and turned every
+    ``turn/next`` into a 500 (seen live 2026-10-18). Each candidate is therefore guarded by depth.
+    """
+    here = (here or Path(__file__)).resolve()
+    parents = here.parents
+    candidates: list[Path] = []
+    if len(parents) > 2:
+        candidates.append(parents[2] / "contracts" / "chat-personas")  # /app/contracts/chat-personas in the image
+    if len(parents) > 4:
+        candidates.append(parents[4] / "modules" / "agent-factory" / "rules" / "personas")  # repository checkout
+    return candidates
 
 
 def persona_text(persona: str | None) -> str | None:
