@@ -1231,6 +1231,27 @@ def _handle_gitlab_mention(
     return 1 if ack_failed else 0
 
 
+def _refuse_codex_pr_bootstrap(message_id, arrived_at, bootstrap_log, acknowledge):
+    from lib.codex_pr_context import record_context_refusal
+
+    failure = "PR review context verification failed before review execution."
+    bootstrap_log.step_error(4, "pr_review_context", RuntimeError(failure))
+    try:
+        if authority_enabled():
+            from lib.status_gateway_client import record_status
+
+            record_context_refusal(record_status, acknowledge)
+        else:
+            _fail_bootstrap_status(message_id, arrived_at, failure)
+    except Exception:
+        # A lost/refused status or acknowledgement remains unresolved. No
+        # terminal claim or delivery removal without the authenticated receipt.
+        bootstrap_log.close()
+        return AGENT_EXIT_RETRYABLE
+    bootstrap_log.close()
+    return 1
+
+
 def _fail_bootstrap_status(message_id: str, arrived_at: str, error_message: str) -> None:
     """Mark the webhook-events row failed with a concrete reason. Issue #4030.
 
@@ -2402,9 +2423,15 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
     if is_codex_review and not is_codex_pr_review:
         from lib.codex_pr_context import hydrate_pr_comment
 
-        if hydrate_pr_comment(envelope, run_cmd):
-            is_codex_pr_review = True
-            raw_message = json.dumps(envelope)
+        try:
+            if hydrate_pr_comment(envelope, run_cmd):
+                is_codex_pr_review = True
+                raw_message = json.dumps(envelope)
+        except Exception:
+            return _refuse_codex_pr_bootstrap(
+                message_id, arrived_at, bootstrap_log,
+                lambda: _delete_message(queue_url, region, receipt_handle),
+            )
 
 
     # Step 4b: Compose OTEL_RESOURCE_ATTRIBUTES with per-run dimensions (#1630).
@@ -2559,7 +2586,22 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
                 "agent-codex-reviewer requires the default GitHub token; "
                 "mediated comment/push support is not configured"
             )
-        if is_codex_pr_review:
+        if is_codex_pr_review and (envelope.get("payload") or {}).get("review_only") is True:
+            from lib.codex_pr_context import checkout_review_only_pr
+
+            try:
+                actual_review_sha = checkout_review_only_pr(envelope, run_cmd, WORK_DIR)
+                prepare_review_history(
+                    {"baseRefOid": envelope["payload"]["pull_request"]["base"]["sha"]},
+                    run=run_cmd, cwd=WORK_DIR,
+                )
+            except Exception:
+                return _refuse_codex_pr_bootstrap(
+                    message_id, arrived_at, bootstrap_log,
+                    lambda: _delete_message(queue_url, region, receipt_handle),
+                )
+            bootstrap_step = "review_only_head"
+        elif is_codex_pr_review:
             if not isinstance(branch_name, str) or not branch_name:
                 raise RuntimeError("agent-codex-reviewer envelope has no PR head branch")
             expected_review_sha = str(source.get("sha") or "")

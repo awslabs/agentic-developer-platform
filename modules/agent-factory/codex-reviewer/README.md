@@ -1,5 +1,14 @@
 # agent-codex-reviewer
 
+An authenticated human PR-comment request can inspect an already merged PR or a
+same-repository branch outside `agent/issue-*`. These requests use source-only
+review: the worker checks out the exact PR head without recreating its branch,
+runs offline inspection and regression tests, and submits the actual verdict
+through the reviewer identity. It does not repair, push, reopen or merge that PR.
+Repository, head, base and merge identity are checked again before publication;
+a fallback comment or unknown publication outcome is not approval. Ordinary
+open-agent PR reviews retain their existing repair and merge behavior.
+
 `agent-codex-reviewer` is a Codex SDK execution adapter packaged inside the
 standard `adp-agent-runtime` image. It has no image, queue, KEDA job, service
 account, or IAM role of its own.

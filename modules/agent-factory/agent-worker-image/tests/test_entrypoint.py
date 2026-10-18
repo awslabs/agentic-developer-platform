@@ -5042,3 +5042,35 @@ def test_native_codex_failure_selects_first_terminal_outcome(monkeypatch, tmp_pa
     assert exit_code == (entrypoint.AGENT_EXIT_RETRYABLE if budget and not recorded else 1)
     if budget and not recorded:
         entrypoint._delete_message.assert_not_called()
+
+
+@pytest.mark.parametrize("failure", [None, "report", "ack"])
+def test_protected_pr_bootstrap_refusal_reports_before_acknowledging(monkeypatch, failure):
+    import entrypoint
+    from lib import status_gateway_client
+
+    monkeypatch.setenv("ADP_AGENT_AUTHORITY_ENABLED", "true")
+    calls = []
+
+    def report(status, fields):
+        calls.append(("report", status, fields))
+        if failure == "report":
+            raise RuntimeError("terminal receipt unavailable")
+
+    def acknowledge():
+        calls.append(("ack",))
+        if failure == "ack":
+            raise RuntimeError("acknowledgement unavailable")
+
+    monkeypatch.setattr(status_gateway_client, "record_status", report)
+    legacy = MagicMock(side_effect=AssertionError("protected refusal must use authenticated status client"))
+    monkeypatch.setattr(entrypoint, "_fail_bootstrap_status", legacy)
+    bootstrap_log = MagicMock()
+    result = entrypoint._refuse_codex_pr_bootstrap("run", "arrived", bootstrap_log, acknowledge)
+
+    assert calls[0][0:2] == ("report", "failed")
+    assert bool([call for call in calls if call[0] == "ack"]) is (failure != "report")
+    assert result == (entrypoint.AGENT_EXIT_RETRYABLE if failure else 1)
+    bootstrap_log.step_error.assert_called_once()
+    bootstrap_log.close.assert_called_once()
+    legacy.assert_not_called()
