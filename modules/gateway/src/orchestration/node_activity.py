@@ -23,6 +23,7 @@ from starlette.concurrency import run_in_threadpool
 from src.activity.liveness import OBSERVED_TERMINAL_STATUSES, LivenessVerdict
 from src.activity.schemas import InvocationChainResponse
 from src.activity.service import ActivityService
+from src.shared.model_admission import RuntimeBudgetWait, runtime_budget_wait
 
 logger = logging.getLogger("bedrockgateway.orchestration")
 
@@ -32,6 +33,7 @@ class NodeActivity(BaseModel):
     persona: Literal["developer", "agent-codex-developer", "reviewer", "agent-codex-reviewer"]
     status: str
     liveness: LivenessVerdict
+    runtime_budget_wait: RuntimeBudgetWait | None = None
 
 
 class StoryRun(NodeActivity):
@@ -73,6 +75,12 @@ def story_execution(chain: InvocationChainResponse) -> StoryExecution:
                     persona=item.persona,
                     status=item.status or "unknown",
                     liveness=item.liveness or "unverifiable",
+                    runtime_budget_wait=runtime_budget_wait(
+                        status=item.model_admission_status,
+                        updated_at=item.model_admission_updated_at,
+                        run_status=item.status,
+                        liveness=item.liveness,
+                    ),
                     invoked_at=item.invoked_at,
                 ),
             )

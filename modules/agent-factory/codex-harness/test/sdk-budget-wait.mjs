@@ -14,6 +14,11 @@ import assert from 'node:assert/strict';
 const production = ts.transpileModule(readFileSync(new URL('../../agent/src/sigv4-proxy.ts', import.meta.url), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
+// Exercise the production reporter without opening the proxy dependency allowlist.
+const admissionProgress = {};
+vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../../agent/src/lib/modelAdmissionProgress.ts', import.meta.url), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText, { exports: admissionProgress });
 const root = await mkdtemp(join(tmpdir(), 'adp-codex-budget-'));
 const home = join(root, 'home');
 const workspace = join(root, 'workspace');
@@ -90,6 +95,7 @@ try {
       './lib/knowledgeBridge': { handleKnowledgeBridge: async () => false },
       './lib/proxyPort': { proxyPort: () => '0' },
       './lib/responsesOutputBound': { responsesOutputDefault: () => 1, withResponsesOutputBound: (_path, body) => body },
+      './lib/modelAdmissionProgress': admissionProgress,
     })[name] ?? (() => { throw new Error(`Unexpected proxy dependency: ${name}`); })(),
     process: { argv: ['node', 'proxy', '--target', 'https://test.invalid/agent', '--port', '0'], env: { ADP_BUDGET_WAIT_MAX_SECONDS: '4200' } },
     console: { log() {}, error(message) { failures.push(new Error(message)); } }, setTimeout, clearTimeout,

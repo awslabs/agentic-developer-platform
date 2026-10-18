@@ -161,6 +161,8 @@ class InvocationChainItem(BaseModel):
     invoked_at: str
     channel: str | None = None
     status: str | None = None
+    model_admission_status: str | None = None
+    model_admission_updated_at: str | None = None
     topic: str | None = None
     persona: str | None = None
     parent_invocation_id: str | None = None

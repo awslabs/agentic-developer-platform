@@ -125,7 +125,13 @@ async def test_story_activity_uses_only_current_committed_dispatch(session, app_
         assert card["execution_history"]["history_complete"] is True
         assert card["execution_history"]["runs"][0]["invocation_id"] == "review-1"
         if state in ("running", "awaiting_merge"):
-            assert card["activity"] == {"invocation_id": "review-1", "persona": persona, "status": "in_progress", "liveness": "live"}
+            assert card["activity"] == {
+                "invocation_id": "review-1",
+                "persona": persona,
+                "status": "in_progress",
+                "liveness": "live",
+                "runtime_budget_wait": None,
+            }
         else:
             assert card["activity"] is None
     else:

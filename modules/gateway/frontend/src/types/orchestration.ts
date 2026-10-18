@@ -186,6 +186,12 @@ export interface StoryActivity {
   persona: 'developer' | 'agent-codex-developer' | 'reviewer' | 'agent-codex-reviewer' | 'operations' | 'agent-codex-operations';
   status: string;
   liveness: 'live' | 'unverifiable' | 'exited';
+  runtime_budget_wait?: {
+    blocker: string;
+    detail: string;
+    next_action: string;
+    observed_at: string;
+  } | null;
 }
 
 export interface StoryRun extends StoryActivity {

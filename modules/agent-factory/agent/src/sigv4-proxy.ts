@@ -24,6 +24,7 @@ import { workerAwsCredentialProvider, workerIdentityHeaders, readIdentityToken, 
 import { handleKnowledgeBridge } from './lib/knowledgeBridge';
 import { proxyPort } from './lib/proxyPort';
 import { responsesOutputDefault, withResponsesOutputBound } from './lib/responsesOutputBound';
+import { modelAdmissionProgress, AdmissionStatus } from './lib/modelAdmissionProgress';
 
 const args = process.argv.slice(2);
 const get = (flag: string, def: string) => {
@@ -97,42 +98,50 @@ const toolsSigner = toolsTargetUrl ? new SignatureV4({
 // rather than denied (gateway model_identity.py): the meter heals within minutes.
 const RETRYABLE_POLICY_REASONS = new Set(['spend_unknown', 'budget_unavailable', 'budget_enforcement_unavailable']);
 
-const reportBudgetWait = async (remaining: number, downstream: http.ServerResponse): Promise<void> => {
-  if (!progressPath || downstream.destroyed) return;
+let admissionSequence = 0;
+const reportModelAdmission = (status: AdmissionStatus, remaining: number): Promise<void> => {
+  if (!progressPath) return Promise.resolve();
+  admissionSequence = Math.max(Date.now(), admissionSequence + 1);
   const body = JSON.stringify({
     status: 'in_progress',
-    summary: `Waiting for budget holds to settle; retrying model admission (up to ${Math.ceil(remaining / 1000)}s remaining)`,
+    model_admission_status: status,
+    model_admission_sequence: String(admissionSequence),
+    summary: status === 'not_waiting' ? 'Model admission is no longer waiting for budget.'
+      : `Waiting for budget holds to settle; retrying model admission (up to ${Math.ceil(remaining / 1000)}s remaining)`,
   });
-  let signed: { headers: Record<string, string> };
-  try {
-    signed = await signer.sign({
-      method: 'POST', hostname: targetUrl.hostname, protocol: targetUrl.protocol,
-      path: progressPath, headers: {
-        host: targetUrl.host, 'content-type': 'application/json',
-        'content-length': String(Buffer.byteLength(body)), ...workerIdentityHeaders(),
-      }, body,
-    });
-  } catch {
-    console.error('[proxy] budget wait progress unavailable');
-    return;
-  }
-  if (downstream.destroyed) return;
-  const request = https.request({
-    hostname: targetUrl.hostname, port: targetUrl.port || 443,
-    path: progressPath, method: 'POST', headers: signed.headers, timeout: 5000,
-  }, response => {
-    if (response.statusCode !== 200) console.error('[proxy] budget wait progress update refused');
-    response.destroy();
+  return new Promise(resolve => {
+    let finished = false;
+    let request: http.ClientRequest | undefined;
+    const finish = (failed: boolean) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      request?.destroy();
+      if (failed) console.error('[proxy] budget wait progress unavailable');
+      resolve();
+    };
+    const timer = setTimeout(() => finish(true), 5000);
+    void (async () => {
+      try {
+        const signed = await signer.sign({
+          method: 'POST', hostname: targetUrl.hostname, protocol: targetUrl.protocol,
+          path: progressPath, headers: {
+            host: targetUrl.host, 'content-type': 'application/json',
+            'content-length': String(Buffer.byteLength(body)), ...workerIdentityHeaders(),
+          }, body,
+        });
+        if (finished) return;
+        request = https.request({
+          hostname: targetUrl.hostname, port: targetUrl.port || 443,
+          path: progressPath, method: 'POST', headers: signed.headers,
+        }, response => { response.resume(); finish(response.statusCode !== 200); });
+        request.once('error', () => finish(true));
+        request.end(body);
+      } catch { finish(true); }
+    })();
   });
-  const cancel = () => request.destroy();
-  downstream.once('close', cancel);
-  request.once('close', () => downstream.off('close', cancel));
-  request.once('timeout', () => request.destroy(new Error('progress timeout')));
-  request.once('error', () => {
-    if (!downstream.destroyed) console.error('[proxy] budget wait progress unavailable');
-  });
-  request.end(body);
 };
+const admissionProgress = modelAdmissionProgress(reportModelAdmission);
 
 const server = http.createServer(async (req, res) => {
   if (await handleKnowledgeBridge(req, res)) return;
@@ -218,8 +227,9 @@ const server = http.createServer(async (req, res) => {
   let proxyReq: http.ClientRequest | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let attempt = 0;
-  let nextProgressAt = 0;
+  const admissionKey = Symbol();
   res.once('close', () => {
+    admissionProgress.clear(admissionKey);
     if (!res.writableFinished) {
       if (retryTimer) clearTimeout(retryTimer);
       proxyReq?.destroy();
@@ -227,6 +237,7 @@ const server = http.createServer(async (req, res) => {
   });
 
   const exhausted = () => {
+    admissionProgress.clear(admissionKey);
     if (res.destroyed) return;
     res.writeHead(409, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ error: 'budget_wait_exhausted', retryable: false }));
@@ -282,6 +293,7 @@ const server = http.createServer(async (req, res) => {
         let forwarded = false;
         const forward = () => {
           if (forwarded || res.destroyed) return;
+          admissionProgress.clear(admissionKey);
           forwarded = true;
           res.writeHead(proxyRes.statusCode || 502, proxyRes.headers);
           for (const chunk of chunks) res.write(chunk);
@@ -335,12 +347,7 @@ const server = http.createServer(async (req, res) => {
           const backoff = Math.min(30_000, 1000 * 2 ** Math.min(attempt - 1, 5));
           const wait = Math.max(retryAfterMs(proxyRes.headers['retry-after']), backoff + Math.random() * backoff * 0.2);
           console.log(`[proxy] waiting for budget holds (${unavailablePolicy ? policyReason : 'budget_reservations_pending'}, attempt ${attempt}, up to ${Math.ceil(remaining / 1000)}s remaining)`);
-          if (Date.now() >= nextProgressAt) {
-            nextProgressAt = Date.now() + 60_000;
-            void reportBudgetWait(remaining, res).catch(() => {
-              if (!res.destroyed) console.error('[proxy] budget wait progress unavailable');
-            });
-          }
+          admissionProgress.wait(admissionKey, unavailablePolicy ? 'budget_unavailable' : 'budget_reservations_pending', deadline);
           retryTimer = setTimeout(() => {
             const elapsedTimer = retryTimer;
             retryTimer = undefined;
@@ -363,6 +370,7 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
+      admissionProgress.clear(admissionKey);
       res.writeHead(proxyRes.statusCode || 502, proxyRes.headers);
 
       // Idle watchdog on the response body — upstream can send headers then stall.

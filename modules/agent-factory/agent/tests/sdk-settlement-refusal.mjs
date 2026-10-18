@@ -11,6 +11,12 @@ import ts from 'typescript';
 const production = ts.transpileModule(readFileSync(new URL('../src/sigv4-proxy.ts', import.meta.url), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
+// Load the real diagnostic reporter while keeping the proxy dependency allowlist
+// closed. Settlement refusal and ordinary provider retries still run unchanged.
+const admissionProgress = {};
+vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/lib/modelAdmissionProgress.ts', import.meta.url), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText, { exports: admissionProgress });
 const root = await mkdtemp(join(tmpdir(), 'adp-claude-settlement-'));
 const home = join(root, 'home');
 const workspace = join(root, 'workspace');
@@ -63,6 +69,7 @@ try {
       './lib/knowledgeBridge': { handleKnowledgeBridge: async () => false },
       './lib/proxyPort': { proxyPort: () => '0' },
       './lib/responsesOutputBound': { responsesOutputDefault: () => 1, withResponsesOutputBound: (_path, body) => body },
+      './lib/modelAdmissionProgress': admissionProgress,
     })[name] ?? (() => { throw new Error(`Unexpected proxy dependency: ${name}`); })(),
     process: { argv: ['node', 'proxy', '--target', 'https://test.invalid/agent', '--port', '0'], env: {} },
     console: { log() {}, error(message) { failures.push(new Error(message)); } }, setTimeout, clearTimeout,

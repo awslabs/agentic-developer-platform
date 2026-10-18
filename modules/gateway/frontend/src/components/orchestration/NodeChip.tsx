@@ -61,6 +61,7 @@ function reasonBadge(node: GraphNode): string | null {
   if (node.kind === 'eval' && node.delivery_progress?.stage === 'evidence_wait') return 'Evidence needed';
   if (node.state === 'passed' || node.state === 'superseded') return null;
   if (node.delivery_progress?.blocker === 'budget_exhausted') return 'Budget blocked';
+  if (['budget_wait', 'budget_reservations_pending', 'budget_unavailable'].includes(node.delivery_progress?.blocker ?? '')) return 'Budget waiting';
   if (node.state === 'halted') return 'Halted';
   if (node.stalled) return 'Stalled';
   if (node.state === 'rejected_at_gate') return 'Changes requested at gate';

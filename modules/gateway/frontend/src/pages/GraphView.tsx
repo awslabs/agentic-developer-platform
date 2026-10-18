@@ -20,6 +20,7 @@ import { CostFigureDisplay } from '@/components/orchestration/CostFigureDisplay'
 import { ExecutionProgress } from '@/components/orchestration/ExecutionProgress';
 import { AmendmentReviewPanel } from '@/components/orchestration/AmendmentReviewPanel';
 import { executionForNode } from '@/utils/executionProgress';
+import { withStoryActivity } from '@/utils/runtimeBudgetWait';
 import { LastUpdated } from '@/components/LastUpdated';
 import { Alert, Spinner } from '@/components/ui';
 
@@ -94,7 +95,7 @@ export function GraphView() {
     nodes: data.nodes.map((node) => {
       const item = activity.item(node);
       return item && activity.status(node) !== 'unavailable'
-        ? { ...node, activity: item.execution_history?.activity ?? null, execution_history: item.execution_history }
+        ? withStoryActivity(node, item.execution_history)
         : node;
     }),
   } : data;

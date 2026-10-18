@@ -1050,6 +1050,8 @@ class ActivityService:
                             invoked_at=item_arrived_at,
                             channel=item.get("channel"),
                             status=item_status,
+                            model_admission_status=item.get("model_admission_status"),
+                            model_admission_updated_at=item.get("model_admission_updated_at"),
                             # Issue #4176: derived liveness verdict. Issue #4235:
                             # dated from the last signal, not the start time.
                             liveness=compute_liveness(
@@ -1232,6 +1234,8 @@ def _build_chain_tree(items: list[dict]) -> list[InvocationChainItem]:
             invoked_at=arrived_at,
             channel=item.get("channel"),
             status=item.get("status"),
+            model_admission_status=item.get("model_admission_status"),
+            model_admission_updated_at=item.get("model_admission_updated_at"),
             # Issue #4176: derived liveness verdict. `now` is hoisted out of the
             # loop so every node in one tree is judged against the same instant —
             # otherwise a run near the cutoff could read `live` while its sibling

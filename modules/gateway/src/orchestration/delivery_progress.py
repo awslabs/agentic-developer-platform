@@ -220,6 +220,21 @@ def provider_progress(binding, evidence) -> dict:
     ).model_dump()
 
 
+def with_runtime_budget_wait(progress, activity):
+    """Overlay fresh current-worker diagnostics without changing engine authority."""
+    wait = activity.runtime_budget_wait if activity else None
+    if progress is None or wait is None or progress.blocker or progress.automation != "engine":
+        return progress
+    return progress.model_copy(
+        update={
+            **wait.model_dump(),
+            "blockers": [wait.blocker],
+            "automation": "blocked",
+            "actor": "reviewer" if "reviewer" in activity.persona else "developer",
+        }
+    )
+
+
 async def current_executions(session, *, org_id: str, flow_id: str) -> dict:
     """Newest cycle per node, tenant-filtered before projection."""
     rows = await session.scalars(

@@ -55,6 +55,7 @@ from src.agentauth.routes import AgentRuntime, get_agent_runtime, require_agent_
 from src.agentauth.run_credential import CredentialError
 from src.agentauth.store import AuthorityStoreError
 from src.agentauth.workload import WORKLOAD_HEADER, WorkloadRefusedError
+from src.shared.model_admission import ModelAdmissionStatus
 
 # ``/self``, not bare ``/internal/v1/agent``, and the segment is load-bearing
 # twice over.
@@ -102,6 +103,8 @@ class StatusRequest(BaseModel):
     status: str = Field(min_length=1, max_length=64)
     run_id: str | None = Field(default=None, max_length=_MAX_FIELD_CHARS)
     summary: str | None = Field(default=None, max_length=_MAX_FIELD_CHARS)
+    model_admission_status: ModelAdmissionStatus | None = None
+    model_admission_sequence: str | None = Field(default=None, pattern=r"^[0-9]{1,16}$")
     transcript_key: str | None = Field(default=None, max_length=_MAX_FIELD_CHARS)
     session_id: str | None = Field(default=None, max_length=_MAX_FIELD_CHARS)
     token_mode: str | None = Field(default=None, max_length=_MAX_FIELD_CHARS)

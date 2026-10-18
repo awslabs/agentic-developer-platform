@@ -126,7 +126,7 @@ from src.orchestration.shared_window_routes import router as shared_window_route
 from src.shared.database import get_db
 from src.shared.schemas.auth import TokenContext
 
-from .delivery_progress import DeliveryProgress, current_executions, is_preserved_execution, node_progress
+from .delivery_progress import DeliveryProgress, current_executions, is_preserved_execution, node_progress, with_runtime_budget_wait
 
 logger = logging.getLogger("bedrockgateway.orchestration")
 
@@ -1649,6 +1649,7 @@ async def get_flow_graph(
             node.execution_history = execution
             if node.state in ("running", "awaiting_merge"):
                 node.activity = execution.activity if execution else None
+                node.delivery_progress = with_runtime_budget_wait(node.delivery_progress, node.activity)
     return response
 
 
