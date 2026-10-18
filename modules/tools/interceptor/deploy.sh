@@ -38,14 +38,17 @@ if [[ -n "${ROLLBACK_TO_VERSION:-}" ]]; then
   [[ "$code_sha256" =~ ^[a-zA-Z0-9+/]{43}=$ ]] || { echo 'Rollback version hash missing' >&2; exit 1; }
   aws lambda update-alias --function-name "$TOOLS_INTERCEPTOR_FUNCTION_NAME" --name live --revision-id "$revision" --function-version "$version" >/dev/null
 else
-  configuration=$(aws lambda get-function-configuration --function-name "$TOOLS_INTERCEPTOR_FUNCTION_NAME" --query Environment.Variables --output json)
+  configuration=$(aws lambda get-function-configuration --function-name "$TOOLS_INTERCEPTOR_FUNCTION_NAME" --query Environment --output json)
   INTERCEPTOR_CONFIGURATION="$configuration" python3 - "$ACCOUNT_ID" "${AWS_REGION:?Set the confirmed region}" <<'PYCONFIG'
 import json
 import os
 import re
 import sys
 
-variables = json.loads(os.environ["INTERCEPTOR_CONFIGURATION"])
+environment = json.loads(os.environ["INTERCEPTOR_CONFIGURATION"])
+if isinstance(environment, dict) and environment.get("Error") is not None:
+    raise SystemExit("Interceptor environment cannot be read; check Lambda KMS decrypt authorization for the deployment role")
+variables = environment.get("Variables") if isinstance(environment, dict) else None
 account, region = sys.argv[1:]
 role = variables.get("ADP_TOOLS_FACADE_ROLE_ARN", "") if isinstance(variables, dict) else ""
 key = variables.get("ADP_TOOLS_ASSERTION_KEY_ARN", "") if isinstance(variables, dict) else ""

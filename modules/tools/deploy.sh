@@ -83,6 +83,10 @@ verify_interceptor() {
     echo 'Tools interceptor alias changed during platform release' >&2; return 2;
   }
   configuration=$(aws lambda get-function --region "$region" --function-name "$function_name" --qualifier "$version" --query Configuration --output json)
+  if jq -e '.Environment.Error != null' <<< "$configuration" >/dev/null; then
+    echo 'Tools interceptor environment cannot be read; check Lambda KMS decrypt authorization for the deployment role' >&2
+    return 2
+  fi
   jq -e --arg arn "${function_arn}:${version}" --arg role "$interceptor_role" \
     --arg facade "$facade_role" --arg key "$assertion_key" --arg hash "$interceptor_code_sha256" '
     .FunctionArn == $arn and .Version == ($arn | split(":")[-1]) and

@@ -6,6 +6,9 @@ mock_provider "aws" {
   mock_data "aws_iam_openid_connect_provider" {
     defaults = { arn = "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com" }
   }
+  mock_data "aws_kms_key" {
+    defaults = { arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000000" }
+  }
   mock_data "aws_ssm_parameter" { defaults = { value = "mock" } }
   mock_resource "aws_iam_role" { defaults = { arn = "arn:aws:iam::123456789012:role/test" } }
   mock_resource "aws_iam_policy" { defaults = { arn = "arn:aws:iam::123456789012:policy/test" } }
@@ -347,5 +350,93 @@ run "tools_deployment_is_absent_by_default" {
   assert {
     condition     = length(aws_iam_role.tools_deployment) == 0 && length(aws_iam_role_policy.tools_deployment_ceiling) == 0 && length(aws_eks_access_entry.tools_deployment) == 0 && output.tools_deployment_role_arn == null
     error_message = "The tools deployment profile must remain opt-in."
+  }
+}
+
+
+run "lambda_environment_decryption_is_exact_and_both_action_ceilings_allow_it" {
+  command = plan
+  override_data {
+    target = data.aws_ssm_parameter.frontend_bucket
+    values = { value = "adp-test-frontend" }
+  }
+  override_data {
+    target = data.aws_ssm_parameter.frontend_cloudfront_id
+    values = { value = "E1234567890" }
+  }
+  assert {
+    condition = (
+      data.aws_kms_key.tools_lambda_environment[0].key_id == "alias/aws/lambda" &&
+      one([for s in jsondecode(aws_iam_role_policy.tools_deployment[0].policy).Statement : s if s.Sid == "InterceptorEnvironmentRead"]) == {
+        Sid      = "InterceptorEnvironmentRead", Effect = "Allow", Action = ["kms:Decrypt"],
+        Resource = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000000",
+        Condition = { StringEquals = {
+          "kms:ViaService"                               = "lambda.us-east-1.amazonaws.com",
+          "kms:CallerAccount"                            = "123456789012",
+          "kms:EncryptionContext:aws:lambda:FunctionArn" = "arn:aws:lambda:us-east-1:123456789012:function:adp-tools-test-interceptor"
+        } }
+      } &&
+      alltrue([for policy in [aws_iam_role_policy.tools_deployment[0].policy, aws_iam_role_policy.tools_deployment_ceiling[0].policy] :
+        contains(one([for s in jsondecode(policy).Statement : s if s.Sid == "DenyOtherAPIs"]).NotAction, "kms:Decrypt")
+      ]) &&
+      alltrue([for action in ["kms:Encrypt", "kms:GenerateDataKey", "kms:DescribeKey", "kms:Sign", "kms:CreateGrant", "kms:PutKeyPolicy"] :
+        !contains(local.tools_actions, action)
+      ])
+    )
+    error_message = "Both action ceilings must permit only the exact Lambda environment decrypt grant; no key mutation, signing, or discovery authority."
+  }
+  assert {
+    # Each denied dimension is tested alone. This also models an independent
+    # resource-policy Allow, as on aws/lambda: explicit identity Deny must win.
+    condition = alltrue([for input in [
+      { key = local.tools_lambda_environment_key, service = "lambda.us-east-1.amazonaws.com", function = local.tools_function, deny = false },
+      { key = local.tools_lambda_environment_key, service = "", function = local.tools_function, deny = true },
+      { key = local.tools_lambda_environment_key, service = "secretsmanager.us-east-1.amazonaws.com", function = local.tools_function, deny = true },
+      { key = local.tools_lambda_environment_key, service = "lambda.us-west-2.amazonaws.com", function = local.tools_function, deny = true },
+      { key = local.tools_lambda_environment_key, service = "lambda.us-east-1.amazonaws.com", function = "", deny = true },
+      { key = local.tools_lambda_environment_key, service = "lambda.us-east-1.amazonaws.com", function = local.tools_shared_function, deny = true },
+      { key = local.tools_lambda_environment_key, service = "lambda.us-east-1.amazonaws.com", function = "${local.tools_function}:12", deny = true },
+      { key = local.tools_lambda_environment_key, service = "lambda.us-east-1.amazonaws.com", function = "arn:aws:lambda:us-east-1:123456789012:function:adp-tools-prod-interceptor", deny = true },
+      { key = local.tools_lambda_environment_key, service = "lambda.us-east-1.amazonaws.com", function = "arn:aws:lambda:us-east-1:000000000000:function:adp-tools-test-interceptor", deny = true },
+      { key = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111", service = "lambda.us-east-1.amazonaws.com", function = local.tools_function, deny = true },
+      { key = "arn:aws:kms:us-west-2:123456789012:key/00000000-0000-0000-0000-000000000000", service = "lambda.us-east-1.amazonaws.com", function = local.tools_function, deny = true },
+      { key = "arn:aws:kms:us-east-1:000000000000:key/00000000-0000-0000-0000-000000000000", service = "lambda.us-east-1.amazonaws.com", function = local.tools_function, deny = true },
+      ] : anytrue([
+        for s in jsondecode(aws_iam_role_policy.tools_deployment[0].policy).Statement : (
+          s.Effect == "Deny" && try(s.Action == "kms:Decrypt", false) &&
+          try(input.key != s.NotResource, s.Resource == "*" || s.Resource == input.key) &&
+          try(alltrue([for key, expected in s.Condition.StringNotEquals :
+            lookup({ "kms:ViaService" = input.service, "kms:EncryptionContext:aws:lambda:FunctionArn" = input.function }, key, "") != expected
+          ]), true)
+        )
+      ]) == input.deny
+    ])
+    error_message = "AWS-managed key-policy access must not bypass the exact key, Lambda service, region/account or base interceptor encryption context."
+  }
+  assert {
+    condition = (
+      length(aws_iam_role_policy.tools_deployment[0].policy) + length(aws_iam_role_policy.tools_deployment_ceiling[0].policy) <= 10240 &&
+      length(aws_iam_policy.tools_deployment_resource_ceiling[0].policy) <= 6144
+    )
+    error_message = "The environment-read fix must fit existing IAM quotas without widening resource ceilings."
+  }
+}
+
+run "disabled_tools_release_does_not_resolve_or_grant_lambda_key" {
+  command = plan
+  variables {
+    enable_tools_deployment = false
+  }
+  override_data {
+    target = data.aws_ssm_parameter.frontend_bucket
+    values = { value = "adp-test-frontend" }
+  }
+  override_data {
+    target = data.aws_ssm_parameter.frontend_cloudfront_id
+    values = { value = "E1234567890" }
+  }
+  assert {
+    condition     = length(data.aws_kms_key.tools_lambda_environment) == 0 && length(aws_iam_role_policy.tools_deployment) == 0
+    error_message = "Disabled tools deployment must neither resolve a missing Lambda key nor grant environment access."
   }
 }

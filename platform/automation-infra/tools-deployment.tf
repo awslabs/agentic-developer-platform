@@ -40,6 +40,13 @@ variable "tools_inputs_secret_arn" {
   }
 }
 
+# Resolve the provider-owned environment key without granting key discovery to
+# the release role. Lambda's default encryption still calls KMS as the reader.
+data "aws_kms_key" "tools_lambda_environment" {
+  count  = var.enable_tools_deployment ? 1 : 0
+  key_id = "alias/aws/lambda"
+}
+
 locals {
   tools_account            = data.aws_caller_identity.current.account_id
   tools_cluster            = "arn:aws:eks:${var.aws_region}:${local.tools_account}:cluster/${var.cluster_name}"
@@ -50,6 +57,9 @@ locals {
   tools_state_object       = "${local.tools_state_bucket}/${local.tools_state_key}"
   tools_state_lock         = "${local.tools_state_object}.tflock"
   tools_function           = "arn:aws:lambda:${var.aws_region}:${local.tools_account}:function:adp-tools-${var.environment}-interceptor"
+
+  tools_lambda_environment_key = var.enable_tools_deployment ? data.aws_kms_key.tools_lambda_environment[0].arn : ""
+
   # Deployment context and release receipts (#7624); bucket and prefix match modules/gateway/infra/deployment-evidence.
   tools_evidence_objects = "arn:aws:s3:::adp-${var.environment}-deployment-evidence-${local.tools_account}/deployment-evidence/v1/*"
   # Shared AgentCore tools Lambda (web search, code interpreter, browser): the release root only reads it to verify it trusts this gateway.
@@ -97,6 +107,13 @@ locals {
       "lambda:GetFunction", "lambda:GetFunctionConfiguration", "lambda:UpdateFunctionCode", "lambda:PublishVersion",
       "lambda:GetAlias", "lambda:CreateAlias", "lambda:UpdateAlias", "lambda:ListVersionsByFunction",
     ], Resource = [local.tools_function, "${local.tools_function}:*"] },
+    { Sid = "InterceptorEnvironmentRead", Effect = "Allow", Action = ["kms:Decrypt"], Resource = local.tools_lambda_environment_key,
+      Condition = { StringEquals = {
+        "kms:ViaService"                               = "lambda.${var.aws_region}.amazonaws.com"
+        "kms:CallerAccount"                            = local.tools_account
+        "kms:EncryptionContext:aws:lambda:FunctionArn" = local.tools_function
+      } }
+    },
     { Sid = "SharedToolsRead", Effect = "Allow", Action = [
       "lambda:GetFunction", "lambda:GetFunctionConfiguration", "lambda:ListVersionsByFunction", "lambda:GetAlias", "lambda:ListAliases", "lambda:GetPolicy", "lambda:ListTags",
     ], Resource = [local.tools_shared_function, "${local.tools_shared_function}:*"] },
@@ -112,6 +129,16 @@ locals {
     { Sid = "ToolsInputsOnly", Effect = "Allow", Action = ["secretsmanager:GetSecretValue"], Resource = var.tools_inputs_secret_arn },
   ])
   tools_actions = distinct(flatten([for statement in local.tools_resource_grants : statement.Action]))
+  # The AWS-managed key policy independently allows account-wide decryption.
+  # Conditional Allow alone is insufficient: keep explicit fences in the same
+  # inline document as its exception to the action ceiling, updated atomically.
+  tools_environment_denials = [
+    { Sid = "DenyOtherEnvironmentKeys", Effect = "Deny", Action = "kms:Decrypt", NotResource = local.tools_lambda_environment_key },
+    { Sid = "DenyNonLambdaEnvironmentDecrypt", Effect = "Deny", Action = "kms:Decrypt", Resource = "*",
+    Condition = { StringNotEquals = { "kms:ViaService" = "lambda.${var.aws_region}.amazonaws.com" } } },
+    { Sid = "DenyOtherFunctionEnvironments", Effect = "Deny", Action = "kms:Decrypt", Resource = "*",
+    Condition = { StringNotEquals = { "kms:EncryptionContext:aws:lambda:FunctionArn" = local.tools_function } } },
+  ]
 }
 
 resource "aws_iam_role" "tools_deployment" {
@@ -135,7 +162,7 @@ resource "aws_iam_role_policy" "tools_deployment" {
   # Legacy installations keep their action denial in this same document. Retain
   # it atomically when replacing the broad legacy grants, before the standalone
   # ceiling exists. The duplicate denial also preserves already-owned identities.
-  policy = jsonencode({ Version = "2012-10-17", Statement = concat(local.tools_resource_grants, [
+  policy = jsonencode({ Version = "2012-10-17", Statement = concat(local.tools_resource_grants, local.tools_environment_denials, [
     { Sid = "DenyOtherAPIs", Effect = "Deny", NotAction = local.tools_actions, Resource = "*" }
   ]) })
   depends_on = [aws_iam_role_policy_attachment.tools_deployment_resource_ceiling]

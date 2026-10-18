@@ -93,6 +93,10 @@ case "$1 $2" in
     printf '{"AliasArn":"%s","FunctionVersion":"%s","RoutingConfig":{"AdditionalVersionWeights":%s}}\n' \
       "$FAKE_INTERCEPTOR_ARN" "$version" "${FAKE_ALIAS_WEIGHTS:-{}}" ;;
   'lambda get-function')
+    if [[ -n "${FAKE_INTERCEPTOR_ENVIRONMENT_ERROR:-}" ]]; then
+      printf '%s\n' "$FAKE_INTERCEPTOR_ENVIRONMENT_ERROR"
+      exit 0
+    fi
     version="${FAKE_INTERCEPTOR_VERSION:-42}"
     printf '{"FunctionArn":"%s:%s","Version":"%s","CodeSha256":"%s","Role":"%s","Runtime":"python3.12","Handler":"%s","State":"%s","LastUpdateStatus":"%s","Environment":{"Variables":{"ADP_TOOLS_FACADE_ROLE_ARN":"%s","ADP_TOOLS_ASSERTION_KEY_ARN":"%s"}}}\n' \
       "${FAKE_INTERCEPTOR_ARN%:live}" "$version" "$version" "${FAKE_INTERCEPTOR_SHA:-}" \
@@ -266,6 +270,20 @@ else:
                 self.assertFalse(self.release_dir.exists())
                 self.env.pop(key)
                 (self.directory / "alias-count").unlink(missing_ok=True)
+
+    def test_unreadable_environment_is_distinct_from_a_source_mismatch(self):
+        self.env["FAKE_INTERCEPTOR_ENVIRONMENT_ERROR"] = json.dumps({
+            "Environment": {"Error": {"ErrorCode": "KMSAccessDeniedException", "Message": "private-deployment-sentinel"}},
+        })
+        result = self.invoke()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("environment cannot be read", result.stderr)
+        self.assertIn("KMS decrypt authorization", result.stderr)
+        self.assertNotIn("private-deployment-sentinel", result.stderr + result.stdout)
+        self.assertNotIn("version, hash or verification configuration", result.stderr)
+        self.assertFalse(self.tf_log.exists())
+        self.assertFalse(self.release_dir.exists())
+        self.assertFalse(self.smoke_log.exists())
 
     def test_interceptor_alias_changes_during_plan_never_apply(self):
         self.env["FAKE_ALIAS_CHANGE_ON"] = "2"

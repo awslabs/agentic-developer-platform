@@ -43,10 +43,10 @@ metadata = json.loads(metadata_path.read_text()) if metadata_path.exists() else 
 if operation == ['sts', 'get-caller-identity']:
     print(os.environ.get('AWS_TEST_EXPECTED_ACCOUNT', os.environ['ACCOUNT_ID']))
 elif operation == ['lambda', 'get-function-configuration']:
-    print(os.environ.get('AWS_TEST_INTERCEPTOR_CONFIGURATION', json.dumps({
+    print(os.environ.get('AWS_TEST_INTERCEPTOR_ENVIRONMENT', json.dumps({'Variables': json.loads(os.environ.get('AWS_TEST_INTERCEPTOR_CONFIGURATION', json.dumps({
         'ADP_TOOLS_FACADE_ROLE_ARN': 'arn:aws:iam::123456789012:role/adp-dev-role-tools-facade',
         'ADP_TOOLS_ASSERTION_KEY_ARN': 'arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000000',
-    })))
+    })))})))
 elif operation == ['lambda', 'update-function-code']:
     print('42')
 elif operation == ['lambda', 'get-function']:
@@ -365,6 +365,23 @@ def test_publish_requires_matching_assertion_configuration_before_version_change
     env["AWS_TEST_INTERCEPTOR_CONFIGURATION"] = json.dumps(configuration)
     result = run_deploy(env)
     assert result.returncode != 0
+    assert state.read_text() == "1"
+    assert not (tmp_path / "release/release.json").exists()
+    assert ["lambda", "update-function-code"] not in [call[:2] for call in calls(env)]
+
+
+@pytest.mark.parametrize("environment", [
+    {"Error": {"ErrorCode": "KMSAccessDeniedException", "Message": "private-deployment-sentinel"}},
+    {"Error": {"ErrorCode": "private-deployment-sentinel"}, "Variables": {}},
+])
+def test_environment_error_refuses_before_publish_without_echoing_provider_details(tmp_path, environment):
+    env, _, state = aws_stub(tmp_path)
+    env["AWS_TEST_INTERCEPTOR_ENVIRONMENT"] = json.dumps(environment)
+    result = run_deploy(env)
+    assert result.returncode != 0
+    assert "environment cannot be read" in result.stderr
+    assert "KMS decrypt authorization" in result.stderr
+    assert "private-deployment-sentinel" not in result.stderr + result.stdout
     assert state.read_text() == "1"
     assert not (tmp_path / "release/release.json").exists()
     assert ["lambda", "update-function-code"] not in [call[:2] for call in calls(env)]
