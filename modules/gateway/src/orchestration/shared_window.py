@@ -16,6 +16,7 @@ from sqlalchemy import select
 from .continuation import digest
 from .execution_policy import ExecutionPolicy, policy_hash, stamp_policy
 from .models import OrchestrationDecision, OrchestrationExecution
+from .policy_identity import same_human_principal
 from .state import ActorKind
 
 CONTRACT = "shared-window-renewal/v1"
@@ -54,17 +55,7 @@ def accepted_document_hash(plan):
 
 
 async def policy_owner_matches(session, actor_id, policy):
-    if actor_id == policy.principal_id:
-        return True
-    # Protected plans can retain the verified login subject, while the human
-    # control route attributes decisions to the canonical workspace user ID.
-    from src.shared.identity.resolver import UnresolvableUserEntityError, resolve_root_user_entity_id
-
-    try:
-        owner = await resolve_root_user_entity_id(session, policy.org_id, policy.principal_id or "")
-    except UnresolvableUserEntityError:
-        return False
-    return actor_id == owner
+    return await same_human_principal(session, org_id=policy.org_id, recorded_id=policy.principal_id, current_id=actor_id)
 
 
 def apply_window(policy, limit, decision_id, wall_clock=None):
@@ -151,7 +142,7 @@ async def effective_shared_window(session, plan, policy, *, display_lineage=None
         or data.get("original_policy_hash") != original.policy_hash
         or original.policy_hash != policy_hash(original)
         or policy.policy_hash != policy_hash(policy)
-        or data.get("principal_id") != policy.principal_id
+        or not await same_human_principal(session, org_id=plan.org_id, recorded_id=data.get("principal_id"), current_id=policy.principal_id)
     ):
         raise WindowRenewalError("window_receipt_unverifiable")
     if limit < policy.expires_at or (limit == policy.expires_at and (wall_clock is None or wall_clock <= policy.limits.max_wall_clock_seconds)):
