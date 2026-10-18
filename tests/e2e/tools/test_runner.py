@@ -7,6 +7,7 @@ from xml.etree import ElementTree
 import pytest
 
 from tests.e2e.tools import runner
+from tests.e2e.tools.process_bounds import ProcessLimitError
 
 SHA = "a" * 40
 IMAGE = "example.invalid/adp-tools-facade@sha256:" + "b" * 64
@@ -81,6 +82,85 @@ def test_incomplete_image_binding_refused(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="verified gateway"):
         runner.evaluate("SCN-TLS-00*", tmp_path, "https://example.invalid", SHA,
                         "latest", IMAGE, client_factory=FixtureClient, command=["adp", "mcp"])
+
+
+def client_release_window():
+    from tests.e2e.tools.test_release_window import fixture
+
+    release = fixture()
+    digest = GATEWAY_IMAGE.rsplit("@", 1)[-1]
+    gateway = release["components"]["gateway"]
+    gateway["expected_runtime"]["image"] = digest
+    for field in ("component_digests", "runtime_digests"):
+        gateway["receipt"][field]["image"] = digest
+    for phase in ("before", "after"):
+        release["readbacks"][phase]["gateway"]["image"] = digest
+    return release
+
+
+def test_client_install_missing_release_receipts_cannot_launch_or_attest(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "verify_gateway", lambda _: None)
+    monkeypatch.setattr(runner, "harness_ac01", lambda *args, **kwargs: pytest.fail("unverified client launch"))
+    passed = runner.evaluate("SCN-8067-01", tmp_path, "https://example.invalid", SHA,
+                             GATEWAY_IMAGE, IMAGE, command=[], live=True,
+                             client_refresh_file="/protected/fixture")
+    report = json.loads((tmp_path / "evidence.json").read_text())
+    assert not passed and report["live_attestation"] is False
+    assert len(report["scenarios"]) == 3
+    assert {row["status"] for row in report["scenarios"]} == {"blocked"}
+    assert all("release receipts" in row["reason"] for row in report["scenarios"])
+
+
+def test_client_runtime_window_rejects_wrong_image_before_launch():
+    release = client_release_window()
+    gateway = release["components"]["gateway"]
+    gateway["expected_runtime"]["image"] = "sha256:" + "f" * 64
+    gateway["receipt"]["component_digests"]["image"] = "sha256:" + "f" * 64
+    gateway["receipt"]["runtime_digests"]["image"] = "sha256:" + "f" * 64
+    with pytest.raises(ValueError, match="pinned image"):
+        with runner.client_runtime_window(release, lambda phase: pytest.fail("unverified runtime read"),
+                                          source=SHA, account=release["account"],
+                                          gateway_image=GATEWAY_IMAGE, facade_image=IMAGE):
+            pytest.fail("wrong image served a client")
+
+
+@pytest.mark.parametrize("phase", ("before", "after"))
+def test_client_install_changed_runtime_digest_cannot_attest(tmp_path, monkeypatch, phase):
+    release = client_release_window()
+    release["readbacks"][phase]["gateway"]["image"] = "sha256:" + "f" * 64
+    calls = []
+    monkeypatch.setattr(runner, "verify_gateway", lambda _: None)
+
+    def installed(*args, **kwargs):
+        calls.append(kwargs["gateway_revision"])
+        return {"source": "synthetic-installed-client", "client_version": "1.0.0"}
+
+    monkeypatch.setattr(runner, "harness_ac01", installed)
+    passed = runner.evaluate("SCN-8067-01", tmp_path, "https://example.invalid", SHA,
+                             GATEWAY_IMAGE, IMAGE, command=[], live=True, client_refresh_file="/protected/fixture",
+                             release_manifest=release, release_observer=lambda phase: release["readbacks"][phase],
+                             release_source_revision=SHA, release_account=release["account"])
+    report = json.loads((tmp_path / "evidence.json").read_text())
+    assert not passed and report["live_attestation"] is False
+    assert len(calls) == (0 if phase == "before" else 3)
+    assert {row["status"] for row in report["scenarios"]} == {"fail"}
+    assert all(row["reason"] == "ValueError" for row in report["scenarios"])
+
+
+def test_client_runtime_receipts_bind_both_sides_of_invocation():
+    release = client_release_window()
+    events = []
+
+    def readback(phase):
+        events.append(phase)
+        return release["readbacks"][phase]
+
+    with runner.client_runtime_window(release, readback, source=SHA, account=release["account"],
+                                      gateway_image=GATEWAY_IMAGE, facade_image=IMAGE) as window:
+        events.append("client")
+        assert window["receipts"]["gateway"]["run_attempt"] == 2
+        assert window["source_revision"] == SHA
+    assert events == ["before", "client", "after"]
 
 
 def test_workflow_requires_protected_identity_and_verified_images():
@@ -208,6 +288,7 @@ def test_repair_registry_keeps_both_story_families_and_local_acceptance_mapping(
         8064: ("contract_ac01", "contract_ac02", "contract_ac03", "contract_ac04"),
         8065: ("access_ac01", "access_ac02", "access_ac03", "access_live"),
         8066: ("cleanup_ac01", "cleanup_ac02", "cleanup_ac03", "cleanup_ac04"),
+        8067: ("client_install", "client_matrix", "client_faults", "client_evidence"),
         8068: ("release_ac01", "release_ac02", "release_ac03", "release_ac04"),
     }
     expected = {f"SCN-{issue}-{number:02}": (issue, number, action)
@@ -226,7 +307,7 @@ def test_repair_registry_keeps_both_story_families_and_local_acceptance_mapping(
     assert not success and report["live_attestation"] is False
     assert set(report["selected_scenario_ids"]) == set(expected)
     rows = report["scenarios"]
-    assert len(rows) == 22
+    assert len(rows) == 121
     assert {row["scenario_id"] for row in rows} == set(expected)
     for row in rows:
         issue, number, _ = expected[row["scenario_id"]]
@@ -261,8 +342,8 @@ def test_live_repair_selection_retains_every_id_and_requires_separate_bounded_ac
     report = json.loads((tmp_path / "evidence.json").read_text())
     assert not success and not report["scenarios"]
     assert set(report["selected_scenario_ids"]) == {
-        f"SCN-{issue}-{number:02}" for issue in (8064, 8065) for number in range(1, 5)
-    } | {"SCN-8066-01", "SCN-8066-02", "SCN-8066-03", "SCN-8066-04", "SCN-8068-01", "SCN-8068-02", "SCN-8068-03", "SCN-8068-04"}
+        f"SCN-{issue}-{number:02}" for issue in (8064, 8065, 8066, 8067) for number in range(1, 5)
+    } | {"SCN-8068-01", "SCN-8068-02", "SCN-8068-03", "SCN-8068-04"}
     assert "SCN-8065-04 must run alone" in report["selection_error"]
     assert "qualification must enumerate every repair case" in report["selection_error"]
 
@@ -694,3 +775,334 @@ def test_contract_ac04_synthetic_oracle_requires_bounded_cost_and_independent_cl
     assert runner.contract_ac04(ContractClient(["test"]), fixture, Observer(cleanup="pending"), live=True)[0] == "blocked"
     assert runner.contract_ac04(ContractClient(["test"]), fixture, Observer(ttl=301), live=True)[0] == "fail"
     assert runner.contract_ac04(ContractClient(["test"]), fixture, Observer(cleanup_elapsed=601), live=True)[0] == "fail"
+
+
+def test_installed_client_matrix_enumerates_every_operation_without_fixtures(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "verify_gateway", lambda url: None)
+    assert not runner.evaluate("SCN-8067-02", tmp_path, "https://example.invalid", SHA,
+                               GATEWAY_IMAGE, IMAGE, command=["checkout", "mcp"],
+                               client_factory=lambda _: pytest.fail("checkout shim must not launch"))
+    report = json.loads((tmp_path / "evidence.json").read_text())
+    assert len(report["scenarios"]) == 90
+    assert {row["status"] for row in report["scenarios"]} == {"not-run"}
+    assert {row["tool"] for row in report["scenarios"]} == set(runner.OPERATIONS)
+    assert {row["client"] for row in report["scenarios"]} == set(runner.CLIENTS)
+
+
+def test_one_matrix_cell_never_counts_as_complete_live_qualification(tmp_path, monkeypatch):
+    from tests.e2e.tools.test_client_matrix import matrix_fixture
+
+    monkeypatch.setattr(runner, "verify_gateway", lambda url: None)
+    calls = []
+
+    def execute(client, operation, fixture, **binding):
+        calls.append((client, operation, binding["gateway_revision"]))
+        return {"client_version": "1.0.0", "source": "installed-cli-mcp", "cleanup": {"status": "confirmed"}}
+
+    monkeypatch.setattr(runner, "harness_ac02", execute)
+    observer = object()
+    result = runner.evaluate("SCN-8067-02", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE,
+                             IMAGE, command=["checkout", "mcp"], live=True, client_fixture={"operations": {
+                                 "websearch___search": matrix_fixture()}}, provider_observer=observer,
+                             client_refresh_file="/protected/ref", cell_filter="cli:websearch___search",
+                             recovery_root=tmp_path,
+                             client_factory=lambda _: pytest.fail("checkout shim must not launch"))
+    report = json.loads((tmp_path / "evidence.json").read_text())
+    assert result is False and report["live_attestation"] is False and report["matrix_complete"] is False
+    assert len(report["scenarios"]) == 1 and report["scenarios"][0]["status"] == "blocked"
+    assert "#8078" in report["scenarios"][0]["reason"] and calls == []
+
+
+def test_matrix_rejects_unpriced_fixture_before_any_client_launch(tmp_path, monkeypatch):
+    from tests.e2e.tools.test_client_matrix import matrix_fixture
+
+    monkeypatch.setattr(runner, "verify_gateway", lambda url: None)
+    monkeypatch.setattr(runner, "harness_ac02", lambda *a, **k: pytest.fail("fixture must be rejected"))
+    fixture = {**matrix_fixture(), "max_cost_usd": 21}
+    result = runner.evaluate("SCN-8067-02", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE,
+                             IMAGE, command=[], live=False, client_fixture={"operations": {
+                                 "websearch___search": fixture}}, provider_observer=object(),
+                             client_refresh_file="/protected/ref", cell_filter="cli:websearch___search",
+                             recovery_root=tmp_path,
+                             client_factory=lambda _: pytest.fail("checkout shim must not launch"))
+    row = json.loads((tmp_path / "evidence.json").read_text())["scenarios"][0]
+    assert result is False and row["status"] == "fail" and row["reason"] == "ValueError"
+
+
+def test_offline_harness_ac02_uses_only_injected_fake_backend_and_readback(monkeypatch):
+    from contextlib import contextmanager
+    from tests.e2e.tools.test_client_matrix import LISTING, OPERATION, RECEIPT, matrix_fixture, provider_evidence
+
+    calls = []
+
+    @contextmanager
+    def installation(url, revision, **kwargs):
+        assert url == "https://example.invalid" and revision == SHA
+        assert kwargs["recovery_root"] == "/protected/recovery"
+        yield Path("/isolated/.adp/bin/adp"), {"HOME": "/isolated"}, {"adp": "a" * 64,
+                                                           "adp-mcp.py": "b" * 64}
+
+    class Client:
+        version = "1.0.0"
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def request(self, method, params=None):
+            calls.append((method, params))
+            if method == "tools/list":
+                return LISTING
+            return {"content": [{"type": "text", "text": json.dumps(RECEIPT)}]}
+
+    class Observer:
+        def observe(self, **binding):
+            calls.append(("provider", binding))
+            return provider_evidence()
+
+    monkeypatch.setattr(runner, "import_session", lambda *args: calls.append(("import", args[2])))
+    monkeypatch.setattr(runner, "configure_model_transport", lambda *args: calls.append(("setup", args[0])))
+    observation = runner._offline_harness_ac02("cli", OPERATION, matrix_fixture(), gateway_url="https://example.invalid",
+                                      gateway_revision=SHA, refresh_file="/protected/ref", observer=Observer(),
+                                      recovery_root="/protected/recovery", recovery_id="00000000-0000-4000-8000-000000000001",
+                                      client_factory=lambda command, *, environ: Client(), offline_installer=installation)
+    assert [call[0] for call in calls] == ["import", "setup", "tools/list", "tools/call", "provider"]
+    assert calls[3][1]["name"] == OPERATION and observation["installed_mcp_sha256"] == "b" * 64
+    assert observation["source"] == "offline-synthetic-backend"
+    assert observation["estimated_all_in_usd"] and "reserved_all_in_usd" not in observation
+    assert observation["provider_observation"]["source"] == "provider-control-plane"
+    assert observation["cleanup"] == observation["provider_observation"]["cleanup"]
+
+    class Unconfirmed(Observer):
+        def observe(self, **binding):
+            return {**super().observe(**binding), "cleanup_status": "pending"}
+
+    with pytest.raises(ValueError, match="cleanup"):
+        runner._offline_harness_ac02("cli", OPERATION, matrix_fixture(), gateway_url="https://example.invalid",
+                            gateway_revision=SHA, refresh_file="/protected/ref", observer=Unconfirmed(),
+                            recovery_root="/protected/recovery", recovery_id="00000000-0000-4000-8000-000000000001",
+                            client_factory=lambda command, *, environ: Client(), offline_installer=installation)
+    with pytest.raises(runner.FixtureUnavailable):
+        runner._offline_harness_ac02("cli", OPERATION, matrix_fixture(), gateway_url="https://example.invalid",
+                           gateway_revision=SHA, refresh_file="/protected/ref", observer=None,
+                           recovery_root="/protected/recovery", recovery_id="00000000-0000-4000-8000-000000000001",
+                           client_factory=lambda command, *, environ: Client(), offline_installer=installation)
+
+
+def test_paid_installed_client_helper_refuses_ci_before_loading_any_fixture(monkeypatch):
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setattr(runner, "installed_clients", lambda *_: pytest.fail("paid CI operation attempted"))
+    with pytest.raises(runner.FixtureUnavailable, match="forbidden in CI"):
+        runner.harness_ac02("cli", "websearch___search", {}, gateway_url="https://example.invalid",
+                            gateway_revision=SHA, refresh_file="/protected/ref", observer=object(),
+                            recovery_root="/protected/recovery", recovery_id="00000000-0000-4000-8000-000000000001")
+
+
+@pytest.mark.parametrize("fault", (TimeoutError("reply lost after dispatch"),
+                                   ProcessLimitError("client process deadline exceeded")))
+def test_unknown_matrix_outcome_keeps_original_reference_and_blocks(tmp_path, fault):
+    from uuid import uuid4
+
+    original = str(uuid4())
+    recovery_id = str(uuid4())
+    store = tmp_path / recovery_id / ".bedrock-gateway" / "tool-operations"
+    store.mkdir(parents=True)
+    (store / (original + ".json")).write_text(json.dumps({"request_id": original}))
+    row = {"recovery_id": recovery_id}
+    runner.block_uncertain_matrix(row, tmp_path, fault)
+    assert row["status"] == "blocked" and row["reason"] == type(fault).__name__
+    assert row["request_ids"] == [original] and row["cleanup"]["status"] == "unconfirmed"
+    assert (store / (original + ".json")).exists()
+
+
+def test_unconfirmed_cleanup_cannot_accept_a_matrix_cell(tmp_path, monkeypatch):
+    from tests.e2e.tools.test_client_matrix import matrix_fixture
+
+    with pytest.raises(ValueError, match="cleanup"):
+        runner.confirmed_cleanup({"cleanup": {"status": "pending"},
+                                  "provider_observation": {"cleanup": {"status": "pending"}}})
+    monkeypatch.setattr(runner, "verify_gateway", lambda _: None)
+    monkeypatch.setattr(runner, "harness_ac02", lambda *args, **kwargs: pytest.fail("paid call attempted"))
+    passed = runner.evaluate("SCN-8067-02", tmp_path / "results", "https://example.invalid", SHA,
+                             GATEWAY_IMAGE, IMAGE, command=[], live=False,
+                             client_fixture={"operations": {"websearch___search": matrix_fixture()}},
+                             provider_observer=object(), client_refresh_file="/protected/ref",
+                             recovery_root=tmp_path, cell_filter="cli:websearch___search")
+    report = json.loads((tmp_path / "results/evidence.json").read_text())
+    row = report["scenarios"][0]
+    assert not passed and not report["live_attestation"] and row["status"] == "blocked"
+    assert "#8078" in row["reason"] and row["cleanup"]["status"] == "unconfirmed"
+    assert "recovery_id" not in row and "request_ids" not in row
+
+
+def test_recovery_restarts_original_installed_mcp_without_new_provider_dispatch(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    from uuid import uuid4
+
+    original = str(uuid4())
+    recovery_id = str(uuid4())
+    home = tmp_path / recovery_id
+    store = home / ".bedrock-gateway/tool-operations"
+    store.mkdir(parents=True)
+    record = store / (original + ".json")
+    record.write_text(json.dumps({"request_id": original, "tool": "websearch___search",
+                                  "arguments": {"query": "fixture"}}))
+    record.chmod(0o600)
+    calls = []
+
+    @contextmanager
+    def resume(*args, **kwargs):
+        calls.append(("resume", kwargs["recovery_id"]))
+        yield Path("/retained/.adp/bin/adp"), {"BG_CONFIG_DIR": str(store.parent)}, {}
+
+    class Client:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def request(self, method, params):
+            calls.append((method, params))
+            return {"content": [{"type": "text", "text": json.dumps({"status": "confirmed",
+                "receipt_id": "receipt-1", "operation_ref": original})}]}
+
+    monkeypatch.setattr(runner, "resume_installed_clients", resume)
+    monkeypatch.setattr(runner, "import_session", lambda *args: calls.append(("import", args[2])))
+    result = runner.recover_original_operation(tmp_path, recovery_id, original,
+                                               gateway_url="https://example.invalid", gateway_revision=SHA,
+                                               refresh_file="/protected/ref",
+                                               client_factory=lambda command, *, environ: Client())
+    assert [item[0] for item in calls] == ["resume", "import", "tools/call"]
+    assert calls[-1][1] == {"name": "adp___operation_status", "arguments": {"operation_ref": original}}
+    assert result["operation_ref"] == original and result["cleanup"]["status"] == "unconfirmed"
+
+
+def test_installed_client_evidence_is_versioned_redacted_and_checksummed(tmp_path):
+    import hashlib
+
+    secret = "PRIVATE_TEST_SENTINEL"
+    report = {"evidence_schema": "workflow-evaluation/v1", "schema_version": 1,
+              "harness_revision": SHA, "github_run_id": "8100", "github_run_attempt": "2",
+              "deployed_revisions": {"gateway": SHA, "gateway_image": GATEWAY_IMAGE,
+                                     "facade_image": IMAGE}, "scenarios": []}
+    for client in runner.CLIENTS:
+        report["scenarios"].append({
+            "scenario_id": "SCN-8067-02", "issue_number": 8067, "local_scenario_id": "SCN-02",
+            "tags": ["@scenario SCN-8067-02", "@story 8067", "@acceptance AC-02"],
+            "client": client, "cell_id": client + ":websearch___search", "tool": "websearch___search",
+            "status": "blocked", "reason": "Bearer " + secret,
+            "client_version": "1.0.0", "evidence_scope": "repository-integration",
+            "observations": {"source": client + "-native-mcp" if client != "cli" else "installed-cli-mcp",
+                             "client_version": "1.0.0", "discovery_sha256": "a" * 64,
+                             "input_tokens": 17, "output_tokens": 23,
+                             "provider_observation": {"source": "provider-control-plane",
+                                                      "provider_request_count": 1,
+                                                      "assertion": {"passed": True, "operation": "websearch___search"},
+                                                      "cleanup": {"status": "confirmed", "observed_at": "now"},
+                                                      "refresh_token": secret},
+                             "raw_tool_result": secret, "authorization": "Bearer " + secret},
+        })
+    runner.write_results(tmp_path, report)
+    published = json.loads((tmp_path / "evidence.json").read_text())
+    assert published["evidence_schema"] == "workflow-evaluation/v1" and published["schema_version"] == 1
+    assert secret not in (tmp_path / "evidence.json").read_text()
+    assert secret not in (tmp_path / "junit.xml").read_text()
+    assert len(published["scenarios"]) == 3
+    for row in published["scenarios"]:
+        evidence = row["client_evidence"]
+        assert evidence["schema"] == "installed-client-evidence/v1"
+        assert evidence["scenario_id"] == "SCN-8067-02" and evidence["acceptance_ids"] == ["AC-02"]
+        assert evidence["client"] == row["client"] and evidence["cell_id"] == row["cell_id"]
+        assert evidence["run"] == {"id": "8100", "attempt": "2"}
+        assert evidence["source"]["harness_revision"] == SHA
+        assert evidence["source"]["invocation"] == row["observations"]["source"]
+        assert evidence["provider_source"] == row["observations"]["provider_observation"]["source"]
+        assert evidence["target"] == report["deployed_revisions"]
+        assert row["observations"]["provider_observation"]["provider_request_count"] == 1
+        assert row["observations"]["input_tokens"] == 17
+        assert row["observations"]["output_tokens"] == 23
+        assert "raw_tool_result" not in row["observations"]
+        assert "refresh_token" not in row["observations"]["provider_observation"]
+        checksum = row.pop("evidence_sha256")
+        assert checksum == hashlib.sha256(json.dumps(row, sort_keys=True, separators=(",", ":"),
+                                                   allow_nan=False).encode()).hexdigest()
+
+
+def test_client_evidence_rejects_token_text_even_under_usage_keys():
+    assert runner.client_evidence_value({"input_tokens": 17, "output_tokens": 23,
+                                         "refresh_token": "private-token",
+                                         "provider_observation": {"input_tokens": "Bearer test-token",
+                                                                  "output_tokens": -1}}) == {
+        "input_tokens": 17, "output_tokens": 23, "provider_observation": {}}
+
+
+def test_non_ci_matrix_cannot_dispatch_without_authoritative_admission(tmp_path, monkeypatch):
+    from tests.e2e.tools.test_client_matrix import OPERATION, matrix_fixture
+
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setattr(runner, "installed_clients", lambda *args, **kwargs: pytest.fail("installer started"))
+    monkeypatch.setattr(runner, "prepare_owned", lambda *args, **kwargs: pytest.fail("setup dispatched"))
+    with pytest.raises(runner.FixtureUnavailable, match="#8078"):
+        runner.harness_ac02("cli", OPERATION, matrix_fixture(), gateway_url="https://example.invalid",
+                            gateway_revision=SHA, refresh_file="/protected/ref", observer=object(),
+                            recovery_root=tmp_path, recovery_id="00000000-0000-4000-8000-000000000001")
+    monkeypatch.setattr(runner, "verify_gateway", lambda _: None)
+    result = runner.evaluate("SCN-8067-02", tmp_path / "matrix", "https://example.invalid", SHA,
+                             GATEWAY_IMAGE, IMAGE, command=[], live=False,
+                             client_fixture={"operations": {OPERATION: matrix_fixture()}},
+                             provider_observer=object(), client_refresh_file="/protected/ref",
+                             recovery_root=tmp_path, cell_filter="cli:" + OPERATION)
+    row = json.loads((tmp_path / "matrix/evidence.json").read_text())["scenarios"][0]
+    assert not result and row["status"] == "blocked" and "#8078" in row["reason"]
+    assert "recovery_id" not in row and row["cleanup"]["status"] == "unconfirmed"
+
+
+def test_bounded_fault_selector_executes_all_four_rejections_without_client_launch(tmp_path, monkeypatch):
+    release = client_release_window()
+    monkeypatch.setattr(runner, "verify_gateway", lambda _: None)
+    monkeypatch.setattr(runner, "installed_clients", lambda *args, **kwargs: pytest.fail("client launched"))
+    monkeypatch.setattr(runner, "harness_ac02", lambda *args, **kwargs: pytest.fail("tool dispatched"))
+    result = runner.evaluate("SCN-8067-03", tmp_path, "https://example.invalid", SHA,
+                             GATEWAY_IMAGE, IMAGE, command=[], live=True,
+                             release_manifest=release, release_observer=lambda phase: release["readbacks"][phase],
+                             release_source_revision=SHA, release_account=release["account"])
+    report = json.loads((tmp_path / "evidence.json").read_text())
+    assert not result and report["live_attestation"] is False and len(report["scenarios"]) == 3
+    for row in report["scenarios"]:
+        assert row["scenario_id"] == "SCN-8067-03" and row["status"] == "blocked"
+        assert row["evidence_scope"] == "repository-integration"
+        assert row["cleanup"]["status"] == "unconfirmed"
+        assert row["observations"] == {"source": "isolated-bounded-faults", "faults": {
+            "missing_fixture": "rejected", "changed_digest": "rejected",
+            "timeout": "rejected", "unconfirmed_cleanup": "rejected"}}
+        assert row["client_evidence"]["source"]["invocation"] == "isolated-bounded-faults"
+        assert row["client_evidence"]["provider_source"] is None
+    assert {row["client"] for row in report["scenarios"]} == set(runner.CLIENTS)
+
+
+def test_fault_selector_missing_or_changed_release_binding_cannot_attest(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "verify_gateway", lambda _: None)
+    incomplete = runner.evaluate("SCN-8067-03", tmp_path / "missing", "https://example.invalid",
+                                 SHA, GATEWAY_IMAGE, IMAGE, command=[], live=True)
+    rows = json.loads((tmp_path / "missing/evidence.json").read_text())["scenarios"]
+    assert not incomplete and all(row["status"] == "not-run" for row in rows)
+    release = client_release_window()
+    release["readbacks"]["before"]["gateway"]["image"] = "sha256:" + "f" * 64
+    changed = runner.evaluate("SCN-8067-03", tmp_path / "changed", "https://example.invalid",
+                              SHA, GATEWAY_IMAGE, IMAGE, command=[], live=True,
+                              release_manifest=release,
+                              release_observer=lambda phase: release["readbacks"][phase],
+                              release_source_revision=SHA, release_account=release["account"])
+    rows = json.loads((tmp_path / "changed/evidence.json").read_text())["scenarios"]
+    assert not changed and all(row["status"] == "fail" and row["reason"] == "ValueError" for row in rows)
+
+
+def test_public_operation_exception_does_not_weaken_generic_secret_text_redaction():
+    operation = "credentials___list"
+    assert runner.client_evidence_value(operation) == "[redacted]"
+    assert runner.client_evidence_value({"operation": operation, "source": operation,
+                                         "provider_observation": {"operation": operation}}) == {
+        "operation": "[redacted]", "source": "[redacted]", "provider_observation": {"operation": "[redacted]"}}

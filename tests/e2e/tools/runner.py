@@ -12,18 +12,23 @@ import select
 import subprocess
 import sys
 import time
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
+from copy import deepcopy
 from dataclasses import dataclass
+from decimal import Decimal
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.request import urlopen
-from uuid import UUID
+from uuid import UUID, uuid4
 from xml.etree import ElementTree
 
 from modules.tools.scripts.reconcile_release import reconcile
 from modules.tools.scripts.release_journal import decision as journal_decision, load as load_journal, prerequisites
 from modules.tools.scripts.release_scope import operator_sequence
-from modules.tools.scripts.release_window import verify_window
+from modules.tools.scripts.release_window import verify_manifest, verify_window
+from tests.e2e.tools.client_matrix import OPERATIONS, check_discovery, cli_call, import_session, native_call, prepare_owned, resolve_arguments, validate_fixture, verify_readback
+from tests.e2e.tools.installed_clients import installed_clients, configure_model_transport, resume_installed_clients
+from tests.e2e.tools.process_bounds import ProcessLimitError, run_bounded
 from tests.e2e.tools.access_integration import access_ac01, access_ac02, access_ac03
 from tests.e2e.tools.access_scenarios import ACCESS_LIVE_FIXTURE, access_verdict, run_access_fixture
 from tests.e2e.tools.cleanup_integration import cleanup_ac01, cleanup_ac02, cleanup_ac03, cleanup_ac04
@@ -60,6 +65,10 @@ SCENARIOS = tuple(
     Scenario("SCN-8064-02", ("AC-02",), "contract_ac02"),
     Scenario("SCN-8064-03", ("AC-03",), "contract_ac03"),
     Scenario("SCN-8064-04", ("AC-04",), "contract_ac04"),
+    Scenario("SCN-8067-01", ("AC-01",), "client_install"),
+    Scenario("SCN-8067-02", ("AC-02",), "client_matrix"),
+    Scenario("SCN-8067-03", ("AC-03",), "client_faults"),
+    Scenario("SCN-8067-04", ("AC-04",), "client_evidence"),
     Scenario("SCN-8065-01", ("AC-01",), "access_ac01"),
     Scenario("SCN-8065-02", ("AC-02",), "access_ac02"),
     Scenario("SCN-8065-03", ("AC-03",), "access_ac03"),
@@ -468,10 +477,114 @@ def verify_gateway(url):
             raise ValueError("deployed gateway is not healthy")
 
 
+@contextmanager
+def client_runtime_window(manifest, readback, *, source, account, gateway_image, facade_image):
+    expected = verify_manifest(manifest, source=source, account=account,
+                               gateway_image=gateway_image, facade_image=facade_image)
+    if readback("before") != expected:
+        raise ValueError("independent runtime changed before installed client invocation")
+    try:
+        yield {"source_revision": source, "components": sorted(expected),
+               "receipts": {name: {"source_revision": entry["source_revision"],
+                                   "run_id": entry["receipt"]["run_id"],
+                                   "run_attempt": entry["receipt"]["run_attempt"]}
+                            for name, entry in manifest["components"].items()}}
+    finally:
+        if readback("after") != expected:
+            raise ValueError("independent runtime changed during installed client invocation")
+
+
+CLIENT_EVIDENCE_FIELDS = frozenset({
+    "source", "client_version", "mcp_version", "discovery_sha256", "installed_cli_sha256",
+    "installed_mcp_sha256", "operation_ref", "receipt_id", "receipt_sha256", "execution_id",
+    "artifact_sha256", "artifact_chunk_sha256", "artifact_offset", "artifact_length",
+    "artifact_total_length", "model_requests", "input_tokens", "output_tokens",
+    "estimated_all_in_usd", "pricing_source_revision", "provider_request_count", "session_count",
+    "session_ttl_seconds", "cleanup_elapsed_seconds", "cost_usd", "status", "observed_at",
+    "operation", "passed", "source_revision", "run_id", "run_attempt",
+    "provider_observation", "assertion", "cleanup", "faults", "missing_fixture",
+    "changed_digest", "timeout", "unconfirmed_cleanup",
+})
+SECRET_TEXT = re.compile(r"(?i)(?:bearer\s+|authorization|password|secret|token|api[_-]?key|credential|https?://\S*@)")
+
+
+def client_evidence_value(value):
+    if isinstance(value, dict):
+        return {key: client_evidence_value(item) for key, item in value.items()
+                if key in CLIENT_EVIDENCE_FIELDS and (not SECRET_TEXT.search(key) or
+                (key in {"input_tokens", "output_tokens"} and type(item) is int and item >= 0))}
+    if isinstance(value, (list, tuple)):
+        return [client_evidence_value(item) for item in value]
+    if isinstance(value, str):
+        return value if len(value) <= 256 and not SECRET_TEXT.search(value) else "[redacted]"
+    return value if value is None or type(value) in (int, float, bool) else "[redacted]"
+
+
+def client_evidence_row(row, report):
+    allowed = {"scenario_id", "cell_id", "tags", "client", "tool", "client_version", "status",
+               "issue_number", "local_scenario_id", "evidence_scope", "reason", "recovery_id",
+               "request_ids", "cleanup", "observations"}
+    record = {key: value for key, value in row.items() if key in allowed}
+    for key in ("client_version", "reason"):
+        if key in record:
+            record[key] = client_evidence_value(record[key])
+    if "request_ids" in record:
+        record["request_ids"] = [client_evidence_value(ref) for ref in record["request_ids"]]
+    if "observations" in record:
+        observation = record["observations"]
+        record["observations"] = client_evidence_value(observation)
+        if isinstance(observation, dict):
+            provider = observation.get("provider_observation")
+            assertion = provider.get("assertion") if isinstance(provider, dict) else None
+            # Exact public cell identifiers are schema, not credential values.
+            # Preserve only the allowlisted operation in its assertion slot;
+            # arbitrary text, other fields and mismatched cells stay redacted.
+            if (record.get("tool") in OPERATIONS and isinstance(assertion, dict) and
+                    assertion.get("operation") == record["tool"]):
+                record["observations"]["provider_observation"]["assertion"]["operation"] = record["tool"]
+        if isinstance(observation, dict) and isinstance(observation.get("runtime_window"), dict):
+            window = observation["runtime_window"]
+            record["observations"]["runtime_window"] = {
+                "source_revision": client_evidence_value(window.get("source_revision")),
+                "components": [name for name in window.get("components", [])
+                               if isinstance(name, str) and len(name) <= 100 and not SECRET_TEXT.search(name)],
+                "receipts": {name: client_evidence_value(receipt)
+                             for name, receipt in window.get("receipts", {}).items()
+                             if name in window.get("components", []) and isinstance(name, str)
+                             and len(name) <= 100 and not SECRET_TEXT.search(name)},
+            }
+    if "cleanup" in record:
+        record["cleanup"] = client_evidence_value(record["cleanup"])
+    invocation = record.get("observations", {})
+    if not isinstance(invocation, dict):
+        invocation = {}
+    provider = invocation.get("provider_observation")
+    record["client_evidence"] = {
+        "schema": "installed-client-evidence/v1",
+        "scenario_id": record["scenario_id"],
+        "acceptance_ids": [tag.removeprefix("@acceptance ") for tag in record["tags"]
+                           if tag.startswith("@acceptance ")],
+        "client": record["client"], "cell_id": record["cell_id"],
+        "status": record["status"],
+        "source": {"harness_revision": client_evidence_value(report.get("harness_revision")),
+                   "gateway_revision": report["deployed_revisions"]["gateway"],
+                   "invocation": invocation.get("source")},
+        "run": {"id": client_evidence_value(report.get("github_run_id")),
+                "attempt": client_evidence_value(report.get("github_run_attempt"))},
+        "target": report["deployed_revisions"],
+        "provider_source": provider.get("source") if isinstance(provider, dict) else None,
+    }
+    serialized = json.dumps(record, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    record["evidence_sha256"] = hashlib.sha256(serialized).hexdigest()
+    return record
+
+
 def write_results(directory, report):
     destination = Path(directory)
     destination.mkdir(parents=True, exist_ok=True)
-    (destination / "evidence.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+    published = {**report, "scenarios": [client_evidence_row(row, report) if row["scenario_id"].startswith("SCN-8067-")
+                                        else row for row in report["scenarios"]]}
+    (destination / "evidence.json").write_text(json.dumps(published, indent=2, sort_keys=True) + "\n")
     suite = ElementTree.Element("testsuite", name="tools-live-evaluation",
                                  tests=str(len(report["scenarios"])),
                                  failures=str(sum(row["status"] != "pass" for row in report["scenarios"])))
@@ -480,12 +593,187 @@ def write_results(directory, report):
                                "failure", message=report["error"])
         suite.set("tests", "1")
         suite.set("failures", "1")
-    for row in report["scenarios"]:
+    for row in published["scenarios"]:
         entry = ElementTree.SubElement(suite, "testcase", name=row["scenario_id"] + "[" + row["cell_id"] + "]",
                                        classname=",".join(row["tags"]))
         if row["status"] != "pass":
             ElementTree.SubElement(entry, "failure", message=row["status"]).text = row.get("reason", "")
     ElementTree.ElementTree(suite).write(destination / "junit.xml", encoding="unicode", xml_declaration=True)
+
+
+
+
+def recovery_request_ids(root, recovery_id):
+    if not root or not recovery_id or str(UUID(recovery_id)) != recovery_id:
+        raise ValueError("run-owned recovery binding missing")
+    store = Path(root) / recovery_id / ".bedrock-gateway" / "tool-operations"
+    if not store.is_dir() or store.is_symlink():
+        return []
+    identifiers = []
+    for record in store.iterdir():
+        if not record.is_file() or record.is_symlink() or not record.name.endswith(".json"):
+            raise ValueError("unsafe run-owned recovery record")
+        identifier = record.name.removesuffix(".json")
+        if str(UUID(identifier)) != identifier:
+            raise ValueError("noncanonical original recovery reference")
+        identifiers.append(identifier)
+    return sorted(identifiers)
+
+
+def block_uncertain_matrix(row, recovery_root, error):
+    row["status"], row["reason"] = "blocked", type(error).__name__
+    row["cleanup"] = {"status": "unconfirmed", "provider_termination": None}
+    try:
+        row["request_ids"] = recovery_request_ids(recovery_root, row["recovery_id"])
+    except (ValueError, OSError):
+        row["request_ids"] = []
+        row["reason"] = "recovery references cannot be inspected"
+
+
+def recover_original_operation(recovery_root, recovery_id, operation_ref, *, gateway_url,
+                               gateway_revision, refresh_file, client_factory=MCPClient):
+    if str(UUID(operation_ref)) != operation_ref or operation_ref not in recovery_request_ids(
+            recovery_root, recovery_id):
+        raise ValueError("owned original operation reference unavailable")
+    with resume_installed_clients(gateway_url, gateway_revision, recovery_root=recovery_root,
+                                  recovery_id=recovery_id) as (installed, environ, _):
+        record_path = Path(environ["BG_CONFIG_DIR"]) / "tool-operations" / (operation_ref + ".json")
+        metadata = record_path.lstat()
+        if not record_path.is_file() or record_path.is_symlink() or metadata.st_mode & 0o077:
+            raise ValueError("original operation record is not private")
+        record = json.loads(record_path.read_text())
+        if record.get("request_id") != operation_ref or not isinstance(record.get("arguments"), dict):
+            raise ValueError("original operation record does not match its reference")
+        import_session(installed, environ, refresh_file)
+        with client_factory([str(installed), "mcp"], environ=environ) as client:
+            response = client.request("tools/call", {"name": "adp___operation_status",
+                                                      "arguments": {"operation_ref": operation_ref}})
+        content = response.get("content") if isinstance(response, dict) else None
+        if not isinstance(content, list) or len(content) != 1 or content[0].get("type") != "text":
+            raise ValueError("original operation readback unavailable")
+        receipt = json.loads(content[0]["text"])
+        if (response.get("isError") or receipt.get("status") != "confirmed" or
+                receipt.get("operation_ref") != operation_ref or not receipt.get("receipt_id")):
+            raise ValueError("original operation remains unknown or unconfirmed")
+        return {"operation_ref": operation_ref, "receipt_id": receipt["receipt_id"],
+                "receipt_sha256": hashlib.sha256(content[0]["text"].encode()).hexdigest(),
+                "cleanup": {"status": "unconfirmed", "provider_termination": None}}
+
+
+def harness_ac01(client_name, *, gateway_url, gateway_revision, refresh_file, client_factory=MCPClient):
+    if client_name not in CLIENTS:
+        raise ValueError("unknown installed client")
+    with installed_clients(gateway_url, gateway_revision) as (installed, environ, hashes):
+        import_session(installed, environ, refresh_file)
+        configure_model_transport(installed, environ)
+        with client_factory([str(installed), "mcp"], environ=environ) as client:
+            discovery = check_discovery(client.request("tools/list"))
+            mcp_version = client.version
+        client_version = mcp_version
+        if client_name != "cli":
+            binary = "claude" if client_name == "claude-code" else "codex"
+            result = subprocess.run([binary, "--version"], env=environ, cwd=environ["HOME"],
+                                    capture_output=True, timeout=15)
+            if result.returncode or not result.stdout.strip():
+                raise ValueError("fresh native client cannot launch")
+            client_version = result.stdout.decode().strip().splitlines()[0][:100]
+        return {"source": "verified-installed-cli", "client_version": client_version,
+                "mcp_version": mcp_version, "discovery_sha256": discovery,
+                "installed_cli_sha256": hashes["adp"], "installed_mcp_sha256": hashes["adp-mcp.py"]}
+
+
+def require_paid_admission():
+    raise FixtureUnavailable("authoritative #8078 operation-keyed admission is unavailable before provider dispatch")
+
+
+def harness_ac02(client_name, operation, fixture, *, gateway_url, gateway_revision,
+                 refresh_file, observer, recovery_root, recovery_id, models=None, client_factory=MCPClient):
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        raise FixtureUnavailable("paid installed-client operations are forbidden in CI")
+    require_paid_admission()
+
+
+def _offline_harness_ac02(client_name, operation, fixture, *, gateway_url, gateway_revision,
+                          refresh_file, observer, recovery_root, recovery_id, offline_installer,
+                          client_factory, models=None):
+    """Exercise fake MCP adapters only; never called by the protected evaluation path."""
+    reservation = validate_fixture(fixture)
+    if observer is None:
+        raise FixtureUnavailable("independent provider readback unavailable")
+    if client_name not in CLIENTS or operation not in OPERATIONS:
+        raise ValueError("unregistered laptop operation cell")
+    if not recovery_root or not recovery_id:
+        raise FixtureUnavailable("private durable recovery home required before provider work")
+    with offline_installer(gateway_url, gateway_revision, recovery_root=recovery_root,
+                           recovery_id=recovery_id) as (installed, environ, hashes):
+        import_session(installed, environ, refresh_file)
+        configure_model_transport(installed, environ)
+        owned = prepare_owned(installed, environ, fixture["setup"], client_factory=client_factory)
+        arguments = resolve_arguments(fixture["arguments"], owned)
+        if client_name == "cli":
+            result = cli_call(installed, environ, operation, arguments, client_factory=client_factory, owned=owned)
+        else:
+            with client_factory([str(installed), "mcp"], environ=environ) as discovery_client:
+                discovery = check_discovery(discovery_client.request("tools/list"))
+            result = native_call(client_name, installed, environ, operation, arguments,
+                                 model=(models or {}).get(client_name), timeout=fixture["max_seconds"],
+                                 bounds=reservation["limits"], owned=owned)
+            result["discovery_sha256"] = discovery
+        readback = verify_readback(result, fixture, observer, operation=operation, client=client_name)
+        return {**result, "source": "offline-synthetic-backend",
+                "estimated_all_in_usd": str(reservation["reserved_usd"]),
+                "pricing_source_revision": reservation["pricing_source_revision"],
+                "installed_cli_sha256": hashes["adp"],
+                "installed_mcp_sha256": hashes["adp-mcp.py"],
+                "provider_observation": readback, "cleanup": readback["cleanup"]}
+
+
+def confirmed_cleanup(observation):
+    cleanup = observation.get("cleanup")
+    if (not isinstance(cleanup, dict) or cleanup.get("status") != "confirmed" or
+            not cleanup.get("observed_at") or
+            observation.get("provider_observation", {}).get("cleanup") != cleanup):
+        raise ValueError("independent provider cleanup is not confirmed")
+    return cleanup
+
+
+def harness_ac03(*, manifest, readback, source, account, gateway_image, facade_image):
+    """Exercise safety failures without launching a client or provider operation."""
+    if manifest is None or not callable(readback) or not source or not account:
+        raise FixtureUnavailable("approved release fixture and independent runtime observer unavailable")
+    with client_runtime_window(manifest, readback, source=source, account=account,
+                               gateway_image=gateway_image, facade_image=facade_image):
+        pass
+    faults = {}
+    try:
+        validate_fixture(None)
+    except ValueError:
+        faults["missing_fixture"] = "rejected"
+    observed = deepcopy(readback("before"))
+    if not isinstance(observed, dict) or not isinstance(observed.get("gateway"), dict):
+        raise FixtureUnavailable("independent gateway runtime cannot be inspected")
+    original = observed["gateway"].get("image")
+    observed["gateway"]["image"] = "sha256:" + ("0" if original != "sha256:" + "0" * 64 else "1") * 64
+    try:
+        with client_runtime_window(manifest, lambda phase: observed, source=source, account=account,
+                                   gateway_image=gateway_image, facade_image=facade_image):
+            raise ValueError("changed digest was not rejected")
+    except ValueError as exc:
+        if str(exc) == "changed digest was not rejected":
+            raise
+        faults["changed_digest"] = "rejected"
+    try:
+        run_bounded([sys.executable, "-c", "import time; time.sleep(0.5)"], environ={},
+                    timeout=0.01, max_input_bytes=0, max_output_bytes=64)
+    except ProcessLimitError:
+        faults["timeout"] = "rejected"
+    try:
+        confirmed_cleanup({"cleanup": {"status": "pending"}, "provider_observation": {}})
+    except ValueError:
+        faults["unconfirmed_cleanup"] = "rejected"
+    if set(faults) != {"missing_fixture", "changed_digest", "timeout", "unconfirmed_cleanup"}:
+        raise ValueError("bounded offline fault probes did not reject every unsafe outcome")
+    return {"source": "isolated-bounded-faults", "faults": faults}
 
 
 def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, facade_image, *, command,
@@ -494,7 +782,8 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
              integration_driver_factory=None, integration_observer=None,
              cleanup_driver_factory=None, cleanup_observer=None, live=False,
              contract_fixture=None, pinned_client_factory=None, release_manifest=None, release_observer=None,
-             release_source_revision=None, release_account=None):
+             release_source_revision=None, release_account=None, client_fixture=None,
+             client_refresh_file=None, cell_filter=None, recovery_root=None):
     if not IMAGE.fullmatch(facade_image) or not IMAGE.fullmatch(gateway_image) or not REVISION.fullmatch(gateway_revision):
         raise ValueError("verified gateway and façade images and expected revision required")
     report = {"evidence_schema": "workflow-evaluation/v1", "schema_version": 1,
@@ -503,12 +792,15 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
               "github_run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
               "deployed_revisions": {"gateway": gateway_revision, "gateway_image": gateway_image, "facade_image": facade_image},
               "started_at": datetime.now(UTC).isoformat(), "scenarios": [],
-              "harness_revision": os.environ.get("GITHUB_SHA")}
+              "harness_revision": os.environ.get("GITHUB_SHA"),
+              "matrix_complete": cell_filter is None}
     try:
         validate_scenarios(scenarios)
         try:
             selected = select_scenarios(pattern, scenarios)
             report["selected_scenario_ids"] = [case.identifier for case in selected]
+            if cell_filter is not None:
+                report["live_attestation"] = False
             if live and any(case.action in {"release_ac01", "release_ac02", "release_ac03"} for case in selected):
                 report["live_attestation"] = False
             if live and any(case.action == "access_live" for case in selected) and len(selected) != 1:
@@ -517,8 +809,18 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
         except ValueError as exc:
             report["selection_error"] = str(exc)
             raise
+        if cell_filter is not None and not any(case.action == "client_matrix" for case in selected):
+            raise ValueError("cell filter requires the installed-client matrix")
         selected_cells = [(case, client_name, tool) for case in selected for client_name, tool in
-                          ([(client_name, "contract") for client_name in CLIENTS] if case.action == "contract_ac04"
+                          ([(client_name, "install") for client_name in CLIENTS] if case.action == "client_install"
+                           else [(client_name, operation) for client_name in CLIENTS for operation in OPERATIONS
+                                 if cell_filter is None or cell_filter == client_name + ":" + operation]
+                           if case.action == "client_matrix"
+                           else [(client_name, "faults") for client_name in CLIENTS]
+                           if case.action == "client_faults"
+                           else [(client_name, "evidence") for client_name in CLIENTS]
+                           if case.action == "client_evidence"
+                           else [(client_name, "contract") for client_name in CLIENTS] if case.action == "contract_ac04"
                            else [("cli", "contract")] if case.action in {"contract_ac01", "contract_ac02", "contract_ac03"}
                            else [("cli", tool) for tool in ("search", "interpreter", "browser")]
                                 if case.action in {"cleanup_ac01", "cleanup_ac02"}
@@ -540,10 +842,12 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
                 row.update({"issue_number": int(match[1]), "local_scenario_id": "SCN-" + match[2]})
                 row["tags"].insert(1, "@story " + match[1])
         release_only = all(case.action in {"release_ac01", "release_ac02", "release_ac03", "release_ac04"} for case in selected)
+        client_only = all(case.action in {"client_install", "client_matrix", "client_faults", "client_evidence"} for case in selected)
         if not release_only:
             verify_gateway(gateway_url)
         reserved_cost_usd = 0
-        with nullcontext(None) if release_only else client_factory(command) as client:
+        estimated_all_in = Decimal("0")
+        with nullcontext(None) if release_only or client_only else client_factory(command) as client:
             for (case, client_name, tool), row in zip(selected_cells, report["scenarios"]):
                 if client is not None and client_name == "cli" and case.action != "contract_ac04":
                     row["client_version"] = client.version
@@ -623,6 +927,82 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
                             )
                         except FixtureUnavailable:
                             row["reason"] = "approved private fixture and independent observer unavailable"
+                        continue
+                    if case.action == "client_install":
+                        row["evidence_scope"] = "deployed-target" if live else "repository-integration"
+                        if not live or not client_refresh_file:
+                            row["reason"] = "protected installed session or gateway release unavailable"
+                            continue
+                        if (release_manifest is None or not callable(release_observer) or
+                                not release_source_revision or not release_account):
+                            row["status"] = "blocked"
+                            row["reason"] = "approved release receipts or independent runtime readback unavailable"
+                            continue
+                        with client_runtime_window(release_manifest, release_observer,
+                                                   source=release_source_revision, account=release_account,
+                                                   gateway_image=gateway_image, facade_image=facade_image) as window:
+                            observation = harness_ac01(client_name, gateway_url=gateway_url,
+                                                       gateway_revision=gateway_revision,
+                                                       refresh_file=client_refresh_file)
+                        observation["runtime_window"] = window
+                        row["observations"] = observation
+                        row["client_version"] = observation["client_version"]
+                        row["status"], row["reason"] = "pass", "served CLI and client discovery verified"
+                        continue
+                    if case.action == "client_matrix":
+                        row["evidence_scope"] = "deployed-target" if live else "repository-integration"
+                        if live:
+                            report["live_attestation"] = False
+                            row["status"] = "blocked"
+                            row["reason"] = ("trusted all-in model and provider reservation and operation-keyed "
+                                             "replay accounting (#8078) unavailable; paid client calls forbidden in CI")
+                            continue
+                        fixture = (client_fixture or {}).get("operations", {}).get(tool)
+                        if fixture is None or provider_observer is None or not client_refresh_file or not recovery_root:
+                            row["reason"] = "priced authorized fixture, private recovery home, installed session or independent observer unavailable"
+                            continue
+                        reservation = validate_fixture(fixture)
+                        if estimated_all_in + reservation["reserved_usd"] > Decimal("20"):
+                            row["reason"] = "run-wide $20 cost bound exceeded"
+                            continue
+                        estimated_all_in += reservation["reserved_usd"]
+                        try:
+                            require_paid_admission()
+                        except FixtureUnavailable:
+                            row["status"] = "blocked"
+                            row["reason"] = "authoritative #8078 operation-keyed admission unavailable"
+                            row["cleanup"] = {"status": "unconfirmed", "provider_termination": None}
+                            continue
+                        row["recovery_id"] = str(uuid4())
+                        observation = harness_ac02(client_name, tool, fixture, gateway_url=gateway_url,
+                                                   gateway_revision=gateway_revision,
+                                                   refresh_file=client_refresh_file, observer=provider_observer,
+                                                   recovery_root=recovery_root, recovery_id=row["recovery_id"],
+                                                   models=(client_fixture or {}).get("client_models"))
+                        confirmed_cleanup(observation)
+                        row["observations"] = observation
+                        row["client_version"] = observation["client_version"]
+                        row["status"] = "pass" if live else "blocked"
+                        row["cleanup"] = observation["cleanup"]
+                        row["reason"] = "independent protected readback confirmed" if live else "local fixture cannot establish deployed acceptance"
+                        continue
+                    if case.action == "client_faults":
+                        row["evidence_scope"] = "repository-integration"
+                        report["live_attestation"] = False
+                        try:
+                            row["observations"] = harness_ac03(
+                                manifest=release_manifest, readback=release_observer,
+                                source=release_source_revision, account=release_account,
+                                gateway_image=gateway_image, facade_image=facade_image)
+                        except FixtureUnavailable:
+                            row["reason"] = "approved runtime receipt or independent observer unavailable"
+                            continue
+                        row["status"] = "blocked"
+                        row["cleanup"] = {"status": "unconfirmed", "provider_termination": None}
+                        row["reason"] = "isolated fault probes cannot establish real installed-client invocation or cleanup"
+                        continue
+                    if case.action == "client_evidence":
+                        row["reason"] = "required installed-client fixture or protected evidence unavailable"
                         continue
                     if case.action == "contract_ac04":
                         fixture = contract_fixture.get(client_name) if isinstance(contract_fixture, dict) else None
@@ -715,13 +1095,19 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
                     row["observations"] = {"tools_list_sha256": hashlib.sha256(
                         json.dumps(sorted(names), separators=(",", ":")).encode()).hexdigest()}
                 except (ValueError, KeyError, TimeoutError, OSError) as exc:
-                    row["status"], row["reason"] = "fail", type(exc).__name__
+                    if case.action == "client_matrix" and row.get("recovery_id"):
+                        block_uncertain_matrix(row, recovery_root, exc)
+                    else:
+                        row["status"], row["reason"] = "fail", type(exc).__name__
     except (ValueError, KeyError, TimeoutError, OSError) as exc:
         report["error"] = type(exc).__name__
     finally:
         report["completed_at"] = datetime.now(UTC).isoformat()
+        if (report.get("error") or not report["matrix_complete"] or
+                any(row["status"] != "pass" for row in report["scenarios"])):
+            report["live_attestation"] = False
         write_results(output, report)
-    return not report.get("error") and bool(report["scenarios"]) and all(
+    return report["matrix_complete"] and not report.get("error") and bool(report["scenarios"]) and all(
         row["status"] == "pass" for row in report["scenarios"])
 
 
@@ -729,6 +1115,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--lint", action="store_true")
     parser.add_argument("--scenario-filter", default="SCN-TLS-00*")
+    parser.add_argument("--cell-filter")
     parser.add_argument("--output")
     parser.add_argument("--gateway-url")
     parser.add_argument("--gateway-revision")
@@ -742,17 +1129,25 @@ def main(argv=None):
             print(str(exc), file=sys.stderr)
             return 2
         return 0
+    if args.cell_filter and (args.scenario_filter != "SCN-8067-02" or
+                             args.cell_filter not in {client + ":" + operation for client in CLIENTS
+                                                      for operation in OPERATIONS}):
+        parser.error("cell filter must identify one SCN-8067-02 client:operation cell")
     if not all((args.output, args.gateway_url, args.gateway_revision, args.gateway_image, args.facade_image)):
         parser.error("output, gateway URL, revision and image digests are required for a live run")
     live = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and os.environ.get("GITHUB_REF") == "refs/heads/main"
     access_driver_factory, access_observer = private_access_bindings() if live else (None, None)
     release_manifest, release_observer = private_release_bindings() if live else (None, None)
+    client_fixture = provider_observer = None
     passed = evaluate(args.scenario_filter, args.output, args.gateway_url, args.gateway_revision,
                       args.gateway_image, args.facade_image, command=["modules/gateway/cli/adp", "mcp"],
                       access_driver_factory=access_driver_factory, access_observer=access_observer, live=live,
                       release_manifest=release_manifest, release_observer=release_observer,
                       release_source_revision=os.environ.get("SOURCE_REVISION"),
-                      release_account=os.environ.get("EXPECTED_ACCOUNT"))
+                      release_account=os.environ.get("EXPECTED_ACCOUNT"), client_fixture=client_fixture,
+                      provider_observer=provider_observer,
+                      client_refresh_file=os.environ.get("ADP_TOOLS_REFRESH_FILE"), cell_filter=args.cell_filter,
+                      recovery_root=os.environ.get("ADP_TOOLS_RECOVERY_ROOT"))
     return 0 if passed else 1
 
 

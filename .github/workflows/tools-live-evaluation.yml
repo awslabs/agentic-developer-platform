@@ -20,6 +20,10 @@ on:
         description: Deployed gateway source SHA
         required: true
         type: string
+      cell_filter:
+        description: "Optional single SCN-8067-02 client:operation diagnostic; never a complete matrix"
+        required: false
+        type: string
       scenario_filter:
         description: "Scenario glob; full/l5 = legacy TLS; repair = all repair cases (SCN-8065-04 requires a separate live run)"
         required: false
@@ -53,6 +57,7 @@ jobs:
       DEFINITION_REVISION: ${{ inputs.adp_definition_revision }}
       GATEWAY_REVISION: ${{ inputs.gateway_revision }}
       SCENARIO_FILTER: ${{ inputs.scenario_filter }}
+      CELL_FILTER: ${{ inputs.cell_filter }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -108,7 +113,7 @@ jobs:
           done
           printf 'GATEWAY_IMAGE=%s\nFACADE_IMAGE=%s\n' "$gateway_image" "$facade_image" >> "$GITHUB_ENV"
       - name: Bind the approved private release window
-        if: inputs.scenario_filter == 'SCN-8068-04'
+        if: inputs.scenario_filter == 'SCN-8068-04' || inputs.scenario_filter == 'repair' || startsWith(inputs.scenario_filter, 'SCN-8067-')
         env:
           PRIVATE_RELEASE_MANIFEST: ${{ secrets.ADP_TOOLS_RELEASE_MANIFEST_JSON }}
           PRIVATE_RELEASE_SELECTORS: ${{ secrets.ADP_TOOLS_RELEASE_SELECTORS_JSON }}
@@ -124,13 +129,27 @@ jobs:
           printf '%s' "$PRIVATE_RELEASE_MANIFEST" > "$receipt"
           printf '%s' "$PRIVATE_RELEASE_SELECTORS" > "$selectors"
           printf 'ADP_TOOLS_RELEASE_MANIFEST_FILE=%s\nADP_TOOLS_RELEASE_SELECTORS_FILE=%s\n' "$receipt" "$selectors" >> "$GITHUB_ENV"
+      - name: Bind the dedicated installed-client test session
+        if: inputs.scenario_filter == 'repair' || startsWith(inputs.scenario_filter, 'SCN-8067-')
+        env:
+          DEDICATED_REFRESH: ${{ secrets.ADP_TOOLS_DEDICATED_EVAL_REFRESH_TOKEN }}
+        run: |
+          set -euo pipefail
+          [[ -n "$DEDICATED_REFRESH" ]] || {
+            echo 'Coordinator: supply an authorized dedicated tools evaluation session' >&2
+            exit 2
+          }
+          umask 077
+          refresh="$RUNNER_TEMP/tools-dedicated-refresh"
+          printf '%s' "$DEDICATED_REFRESH" > "$refresh"
+          printf 'ADP_TOOLS_REFRESH_FILE=%s\n' "$refresh" >> "$GITHUB_ENV"
       - name: Prove the protected tools identity and authorization scope
-        if: inputs.scenario_filter == 'SCN-8068-04'
+        if: inputs.scenario_filter == 'SCN-8068-04' || inputs.scenario_filter == 'repair' || startsWith(inputs.scenario_filter, 'SCN-8067-')
         env:
           EXPECTED_KUBERNETES_GROUP: adp:tools-release-dev
         run: python3 -m tests.e2e.tools.release_authorization
       - name: Import the protected test user's refresh session
-        if: inputs.scenario_filter != 'SCN-8068-04'
+        if: inputs.scenario_filter != 'SCN-8068-04' && inputs.scenario_filter != 'repair' && !startsWith(inputs.scenario_filter, 'SCN-8067-')
         env:
           EVAL_REFRESH_TOKEN: ${{ secrets.TLS_EVAL_REFRESH_TOKEN }}
         run: |
@@ -143,8 +162,9 @@ jobs:
           printf 'HOME=%s\nBG_CONFIG_DIR=%s\n' "$HOME" "$BG_CONFIG_DIR" >> "$GITHUB_ENV"
       - name: Exercise deployed gateway through the MCP client
         run: |
-          python3 -m tests.e2e.tools.runner --scenario-filter "$SCENARIO_FILTER" --output "$RUNNER_TEMP/tools-eval-evidence" --gateway-url "$GATEWAY_URL" --gateway-revision "$GATEWAY_REVISION" --gateway-image "$GATEWAY_IMAGE" --facade-image "$FACADE_IMAGE"
+          python3 -m tests.e2e.tools.runner --scenario-filter "$SCENARIO_FILTER" ${CELL_FILTER:+--cell-filter "$CELL_FILTER"} --output "$RUNNER_TEMP/tools-eval-evidence" --gateway-url "$GATEWAY_URL" --gateway-revision "$GATEWAY_REVISION" --gateway-image "$GATEWAY_IMAGE" --facade-image "$FACADE_IMAGE"
       - name: Publish result and failure evidence
+        id: publish
         if: always()
         uses: ./.github/actions/upload-ci-evidence-s3
         with:
@@ -152,10 +172,17 @@ jobs:
           path: ${{ runner.temp }}/tools-eval-evidence/
           if-no-files-found: error
           retention-days: 14
+      - name: Retrieve and validate protected client evidence
+        if: always() && (inputs.scenario_filter == 'repair' || startsWith(inputs.scenario_filter, 'SCN-8067-'))
+        env:
+          CI_EVIDENCE_MANIFEST_URI: ${{ steps.publish.outputs.manifest-uri }}
+          CI_EVIDENCE_MANIFEST_VERSION: ${{ steps.publish.outputs.manifest-version }}
+        run: |
+          python3 -m tests.e2e.tools.evidence_reader
       - name: Remove owned evaluation configuration and test-user session
         if: always()
         run: |
-          rm -f -- "$RUNNER_TEMP/tools-release-window.json" "$RUNNER_TEMP/tools-release-selectors.json" "$RUNNER_TEMP/tools-eval-kubeconfig"
+          rm -f -- "$RUNNER_TEMP/tools-release-window.json" "$RUNNER_TEMP/tools-release-selectors.json" "$RUNNER_TEMP/tools-eval-kubeconfig" "$RUNNER_TEMP/tools-dedicated-refresh"
           if [ -d "$RUNNER_TEMP/tools-eval-home" ]; then
             rm -rf -- "$RUNNER_TEMP/tools-eval-home"
           fi

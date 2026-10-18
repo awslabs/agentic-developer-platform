@@ -1,0 +1,792 @@
+{
+  "version": 2,
+  "issue": 8067,
+  "updated_at": "2026-10-18T08:31:04.275Z",
+  "node_address": "adp-tools-access-repair-8063/epic-8063/foundation/harness",
+  "flow_id": "5b378bef-98e2-4130-8ace-30a44612e249",
+  "plan": [
+    {
+      "id": "install",
+      "title": "Launch verified installed clients without changing other settings",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "execute",
+      "title": "Prove real tool use across all three client types",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c2",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-c3",
+        "AC-02-t4"
+      ],
+      "completed": 4,
+      "total": 8
+    },
+    {
+      "id": "safety",
+      "title": "Fail closed when a live result cannot be trusted",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4",
+        "AC-03-c2",
+        "AC-03-t5",
+        "AC-03-c3",
+        "AC-03-t6",
+        "AC-03-c4",
+        "AC-03-t7"
+      ],
+      "completed": 9,
+      "total": 11
+    },
+    {
+      "id": "evidence",
+      "title": "Publish and independently validate protected-run evidence",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c-wire",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3",
+        "AC-04-c2",
+        "AC-04-t4"
+      ],
+      "completed": 4,
+      "total": 7
+    },
+    {
+      "id": "repair-base",
+      "title": "Preserve both scenario families and recovery isolation when integrating the base",
+      "status": "done",
+      "taskIds": [
+        "R3"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Install the served CLI into an isolated home and verify its bytes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/installed_clients.py"
+      ],
+      "note": "Prior completed status retained.",
+      "planStep": {
+        "id": "install",
+        "title": "Launch verified installed clients without changing other settings"
+      },
+      "commits": [
+        "6997c76"
+      ],
+      "started_at": "2026-10-18T01:03:34.597Z",
+      "finished_at": "2026-10-18T01:06:08.462Z",
+      "run_id": "orch:d93a03bf-a34a-56cd-8217-98f6dfae7f71",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Configure fresh Claude Code and Codex processes for the pinned deployment",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/installed_clients.py"
+      ],
+      "note": "Prior completed status retained; native live launch remains unverified.",
+      "planStep": {
+        "id": "install",
+        "title": "Launch verified installed clients without changing other settings"
+      },
+      "started_at": "2026-10-18T01:06:08.462Z",
+      "finished_at": "2026-10-18T01:06:08.462Z",
+      "run_id": "orch:d93a03bf-a34a-56cd-8217-98f6dfae7f71",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; native live launch remains unverified."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run isolated-home installation and native configuration tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2"
+      ],
+      "files": [
+        "tests/e2e/tools/test_installed_clients.py"
+      ],
+      "note": "Final installer suite: 19 passed using the verified base-revision fixture pin.",
+      "planStep": {
+        "id": "install",
+        "title": "Launch verified installed clients without changing other settings"
+      },
+      "started_at": "2026-10-18T01:06:08.462Z",
+      "finished_at": "2026-10-18T01:06:08.462Z",
+      "run_id": "orch:d93a03bf-a34a-56cd-8217-98f6dfae7f71",
+      "attempt": 1,
+      "checkpoint_note": "Final installer suite: 19 passed using the verified base-revision fixture pin."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Execute the required matrix through the installed CLI",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/client_matrix.py"
+      ],
+      "note": "Prior completed status retained; no live acceptance claim.",
+      "planStep": {
+        "id": "execute",
+        "title": "Prove real tool use across all three client types"
+      },
+      "commits": [
+        "23ba249"
+      ],
+      "started_at": "2026-10-18T01:06:08.462Z",
+      "finished_at": "2026-10-18T01:25:15.858Z",
+      "run_id": "orch:d93a03bf-a34a-56cd-8217-98f6dfae7f71",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; no live acceptance claim."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Execute real tool calls through fresh Claude Code and Codex processes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/client_matrix.py"
+      ],
+      "note": "Prior completed status retained; authenticated calls remain unverified.",
+      "planStep": {
+        "id": "execute",
+        "title": "Prove real tool use across all three client types"
+      },
+      "commits": [
+        "d7ce8a8",
+        "c89a06c",
+        "21cd52f"
+      ],
+      "started_at": "2026-10-18T01:27:40.765Z",
+      "finished_at": "2026-10-18T01:32:03.715Z",
+      "run_id": "orch:d93a03bf-a34a-56cd-8217-98f6dfae7f71",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; authenticated calls remain unverified."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Bind client results to independent provider observations in the runner",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/runner.py"
+      ],
+      "note": "Carried forward: coordinator/provider owners must supply maintained independent readback; not reassessed by this repair.",
+      "planStep": {
+        "id": "execute",
+        "title": "Prove real tool use across all three client types"
+      },
+      "started_at": "2026-10-18T01:32:03.715Z",
+      "finished_at": null,
+      "run_id": "orch:d93a03bf-a34a-56cd-8217-98f6dfae7f71",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: coordinator/provider owners must supply maintained independent readback; not reassessed by this repair."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run installed-CLI, native-process and independent-oracle integration tests",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c2",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "tests/e2e/tools/test_runner.py"
+      ],
+      "note": "Still requires authorized native clients, provider readback, private fixtures and admission.",
+      "planStep": {
+        "id": "execute",
+        "title": "Prove real tool use across all three client types"
+      },
+      "commits": [
+        "cb010de"
+      ],
+      "started_at": "2026-10-18T01:15:38.646Z",
+      "finished_at": null,
+      "run_id": "orch:d93a03bf-a34a-56cd-8217-98f6dfae7f71",
+      "attempt": 1,
+      "checkpoint_note": "Still requires authorized native clients, provider readback, private fixtures and admission."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reject incomplete fixtures, changed deployments and uncertain cleanup",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/runner.py"
+      ],
+      "note": "Prior completed status retained.",
+      "planStep": {
+        "id": "safety",
+        "title": "Fail closed when a live result cannot be trusted"
+      },
+      "commits": [
+        "e2024f8"
+      ],
+      "started_at": "2026-10-18T01:33:15.849Z",
+      "finished_at": "2026-10-18T01:37:44.668Z",
+      "run_id": "orch:d93a03bf-a34a-56cd-8217-98f6dfae7f71",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run missing-fixture rejection tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/test_runner.py"
+      ],
+      "note": "Prior completed status retained; runner suite passed.",
+      "planStep": {
+        "id": "safety",
+        "title": "Fail closed when a live result cannot be trusted"
+      },
+      "started_at": "2026-10-18T01:37:44.668Z",
+      "finished_at": "2026-10-18T01:37:44.668Z",
+      "run_id": "orch:d93a03bf-a34a-56cd-8217-98f6dfae7f71",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; runner suite passed."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run changed-image and digest rejection tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/test_runner.py"
+      ],
+      "note": "Prior completed status retained; runner suite passed.",
+      "planStep": {
+        "id": "safety",
+        "title": "Fail closed when a live result cannot be trusted"
+      },
+      "started_at": "2026-10-18T01:37:44.668Z",
+      "finished_at": "2026-10-18T01:37:44.668Z",
+      "run_id": "orch:d93a03bf-a34a-56cd-8217-98f6dfae7f71",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; runner suite passed."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run bounded-timeout rejection tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/test_runner.py"
+      ],
+      "note": "Prior completed status retained; runner suite passed.",
+      "planStep": {
+        "id": "safety",
+        "title": "Fail closed when a live result cannot be trusted"
+      },
+      "started_at": "2026-10-18T01:37:44.668Z",
+      "finished_at": "2026-10-18T01:37:44.668Z",
+      "run_id": "orch:d93a03bf-a34a-56cd-8217-98f6dfae7f71",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; runner suite passed."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run unconfirmed-cleanup rejection tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/test_runner.py"
+      ],
+      "note": "Prior completed status retained; runner suite passed.",
+      "planStep": {
+        "id": "safety",
+        "title": "Fail closed when a live result cannot be trusted"
+      },
+      "started_at": "2026-10-18T01:37:44.668Z",
+      "finished_at": "2026-10-18T01:37:44.668Z",
+      "run_id": "orch:d93a03bf-a34a-56cd-8217-98f6dfae7f71",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; runner suite passed."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Record versioned per-client evidence with checksums and redaction",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/runner.py"
+      ],
+      "note": "Prior completed status retained.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Publish and independently validate protected-run evidence"
+      },
+      "commits": [
+        "3f02643"
+      ],
+      "started_at": "2026-10-18T01:37:44.668Z",
+      "finished_at": "2026-10-18T01:41:52.350Z",
+      "run_id": "orch:d93a03bf-a34a-56cd-8217-98f6dfae7f71",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Connect protected workflow publication to evidence retrieval and validation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/tools-live-evaluation.yml",
+        "tests/e2e/tools/evidence_reader.py"
+      ],
+      "note": "Prior completed status retained; no publication or protected live run performed.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Publish and independently validate protected-run evidence"
+      },
+      "commits": [
+        "7467173"
+      ],
+      "started_at": "2026-10-18T01:41:52.350Z",
+      "finished_at": "2026-10-18T01:49:22.186Z",
+      "run_id": "orch:d93a03bf-a34a-56cd-8217-98f6dfae7f71",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; no publication or protected live run performed."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run local evidence schema, checksum and retrieval contract tests",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [
+        "tests/e2e/tools/test_evidence_reader.py"
+      ],
+      "note": "Prior completed status retained; broader Tools tests passed.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Publish and independently validate protected-run evidence"
+      },
+      "started_at": "2026-10-18T01:49:22.186Z",
+      "finished_at": "2026-10-18T01:49:22.186Z",
+      "run_id": "orch:d93a03bf-a34a-56cd-8217-98f6dfae7f71",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; broader Tools tests passed."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Validate protected deployed-run evidence against independent readback",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire",
+        "AC-04-c2"
+      ],
+      "files": [
+        ".github/workflows/tools-live-evaluation.yml"
+      ],
+      "note": "Coordinator/developer still own authorized fixtures, compatible releases, provider observations and the protected deployed run.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Publish and independently validate protected-run evidence"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Coordinator/developer still own authorized fixtures, compatible releases, provider observations and the protected deployed run."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run offline installed-CLI MCP subprocess and owned-recovery test",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/test_installed_clients.py"
+      ],
+      "note": "Repaired the fixture's run binding. Real installed MCP subprocess verifies owned recovery and rejects foreign/missing bindings; both cases passed.",
+      "planStep": {
+        "id": "execute",
+        "title": "Prove real tool use across all three client types"
+      },
+      "commits": [
+        "d2cfe4a"
+      ],
+      "started_at": "2026-10-18T01:25:15.858Z",
+      "finished_at": "2026-10-18T01:25:15.858Z",
+      "run_id": "orch:d93a03bf-a34a-56cd-8217-98f6dfae7f71",
+      "attempt": 1,
+      "checkpoint_note": "Repaired the fixture's run binding. Real installed MCP subprocess verifies owned recovery and rejects foreign/missing bindings; both cases passed."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run offline native-process bounds and transcript-identity tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [
+        "tests/e2e/tools/test_client_matrix.py"
+      ],
+      "note": "Prior completed status retained; offline tests are not authenticated provider acceptance.",
+      "planStep": {
+        "id": "execute",
+        "title": "Prove real tool use across all three client types"
+      },
+      "commits": [
+        "c89a06c",
+        "21cd52f"
+      ],
+      "started_at": "2026-10-18T01:32:03.715Z",
+      "finished_at": "2026-10-18T01:32:03.715Z",
+      "run_id": "orch:d93a03bf-a34a-56cd-8217-98f6dfae7f71",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; offline tests are not authenticated provider acceptance."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Implement the bounded fault selector for installed clients",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/runner.py"
+      ],
+      "note": "Prior completed status retained.",
+      "planStep": {
+        "id": "safety",
+        "title": "Fail closed when a live result cannot be trusted"
+      },
+      "commits": [
+        "1f366a0"
+      ],
+      "started_at": "2026-10-18T01:49:22.186Z",
+      "finished_at": "2026-10-18T01:55:21.700Z",
+      "run_id": "orch:d93a03bf-a34a-56cd-8217-98f6dfae7f71",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained."
+    },
+    {
+      "id": "AC-03-t5",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run isolated bounded-fault selector tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [
+        "tests/e2e/tools/test_runner.py"
+      ],
+      "note": "Prior completed status retained; runner suite passed.",
+      "planStep": {
+        "id": "safety",
+        "title": "Fail closed when a live result cannot be trusted"
+      },
+      "started_at": "2026-10-18T01:55:21.700Z",
+      "finished_at": "2026-10-18T01:55:21.700Z",
+      "run_id": "orch:d93a03bf-a34a-56cd-8217-98f6dfae7f71",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; runner suite passed."
+    },
+    {
+      "id": "AC-02-c3",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Keep the artifact-producing operation reference distinct from the root execution",
+      "status": "in_progress",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/client_matrix.py"
+      ],
+      "note": "Supplied status retained; completion was not reassessed in this bounded repair.",
+      "planStep": {
+        "id": "execute",
+        "title": "Prove real tool use across all three client types"
+      },
+      "started_at": "2026-10-18T08:31:04.275Z",
+      "finished_at": null,
+      "run_id": "af7b2df5-501e-5ace-8c90-bdc3e36d57c9",
+      "attempt": 2,
+      "checkpoint_note": "Supplied status retained; completion was not reassessed in this bounded repair."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run a distinct start-and-execute artifact-route identity regression",
+      "status": "open",
+      "covers": [
+        "AC-02-c3"
+      ],
+      "files": [
+        "tests/e2e/tools/test_client_matrix.py"
+      ],
+      "note": "Supplied status retained; no separate task-completion determination made.",
+      "planStep": {
+        "id": "execute",
+        "title": "Prove real tool use across all three client types"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Supplied status retained; no separate task-completion determination made."
+    },
+    {
+      "id": "AC-03-c3",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Tear down only the isolated run’s verified detached auth proxy",
+      "status": "open",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/installed_clients.py",
+        "tests/e2e/tools/client_matrix.py"
+      ],
+      "note": "Supplied status retained; completion was not reassessed in this bounded repair.",
+      "planStep": {
+        "id": "safety",
+        "title": "Fail closed when a live result cannot be trusted"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Supplied status retained; completion was not reassessed in this bounded repair."
+    },
+    {
+      "id": "AC-03-t6",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run isolated-proxy normal, exception and unrelated-process teardown tests",
+      "status": "open",
+      "covers": [
+        "AC-03-c3"
+      ],
+      "files": [
+        "tests/e2e/tools/test_installed_clients.py"
+      ],
+      "note": "Supplied status retained; installer suite passed, but no separate task-completion determination made.",
+      "planStep": {
+        "id": "safety",
+        "title": "Fail closed when a live result cannot be trusted"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Supplied status retained; installer suite passed, but no separate task-completion determination made."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run offline per-client evidence redaction and checksum tests",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/test_runner.py"
+      ],
+      "note": "Prior completed status retained; runner suite passed.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Publish and independently validate protected-run evidence"
+      },
+      "started_at": "2026-10-18T01:41:52.350Z",
+      "finished_at": "2026-10-18T01:41:52.350Z",
+      "run_id": "orch:d93a03bf-a34a-56cd-8217-98f6dfae7f71",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; runner suite passed."
+    },
+    {
+      "id": "AC-03-c4",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Deny paid installed-client setup without authoritative admission",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/runner.py"
+      ],
+      "note": "Prior completed status retained; production admission logic was not changed.",
+      "planStep": {
+        "id": "safety",
+        "title": "Fail closed when a live result cannot be trusted"
+      },
+      "started_at": "2026-10-18T01:55:21.700Z",
+      "finished_at": "2026-10-18T01:55:21.700Z",
+      "run_id": "orch:d93a03bf-a34a-56cd-8217-98f6dfae7f71",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; production admission logic was not changed."
+    },
+    {
+      "id": "AC-03-t7",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run CI and non-CI pre-dispatch rejection tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c4"
+      ],
+      "files": [
+        "tests/e2e/tools/test_runner.py"
+      ],
+      "note": "Prior completed status retained; runner suite passed.",
+      "planStep": {
+        "id": "safety",
+        "title": "Fail closed when a live result cannot be trusted"
+      },
+      "started_at": "2026-10-18T01:55:21.700Z",
+      "finished_at": "2026-10-18T01:55:21.700Z",
+      "run_id": "orch:d93a03bf-a34a-56cd-8217-98f6dfae7f71",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; runner suite passed."
+    },
+    {
+      "id": "AC-04-c2",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Verify exact authorization cases, decisions and binding digest on readback",
+      "status": "open",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/evidence_reader.py"
+      ],
+      "note": "Supplied status retained; completion was not reassessed in this bounded repair.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Publish and independently validate protected-run evidence"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Supplied status retained; completion was not reassessed in this bounded repair."
+    },
+    {
+      "id": "AC-04-t4",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Reject missing, duplicate, foreign or altered authorization evidence",
+      "status": "open",
+      "covers": [
+        "AC-04-c2"
+      ],
+      "files": [
+        "tests/e2e/tools/test_evidence_reader.py"
+      ],
+      "note": "Supplied status retained; no separate task-completion determination made.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Publish and independently validate protected-run evidence"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Supplied status retained; no separate task-completion determination made."
+    },
+    {
+      "id": "R3",
+      "kind": "test",
+      "criterion": "Preserve assigned-base scenario and recovery-identity behavior",
+      "title": "Resolve the prepared merge and verify combined scenario and recovery tests",
+      "status": "done",
+      "covers": [
+        "AC-02-t2"
+      ],
+      "files": [
+        "tests/e2e/tools/test_runner.py",
+        "tests/e2e/tools/test_installed_clients.py"
+      ],
+      "note": "Mechanical repair: retained both scenario families and 121 rows; bound the synthetic operation to its Crew run and verified foreign/missing-binding denial. Relevant suites pass with the disclosed source-pin adjustment. Staged only; publication and exact-head CI belong to the controller.",
+      "planStep": {
+        "id": "repair-base",
+        "title": "Preserve both scenario families and recovery isolation when integrating the base"
+      },
+      "started_at": "2026-10-18T08:31:04.275Z",
+      "finished_at": "2026-10-18T08:31:04.275Z",
+      "run_id": "af7b2df5-501e-5ace-8c90-bdc3e36d57c9",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair: retained both scenario families and 121 rows; bound the synthetic operation to its Crew run and verified foreign/missing-binding denial. Relevant suites pass with the disclosed source-pin adjustment. Staged only; publication and exact-head CI belong to the controller."
+    }
+  ]
+}
