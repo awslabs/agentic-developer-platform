@@ -42,8 +42,9 @@ async def primary_team_for_workspace(db: AsyncSession, user: User, org_id: str) 
     return team
 
 
-async def login_user(db: AsyncSession, subject: str) -> User | None:
-    return (await db.execute(select(User).where(or_(User.cognito_sub == subject, User.id == subject)))).scalar_one_or_none()
+async def login_user(db: AsyncSession, subject: str, *, refresh: bool = False) -> User | None:
+    query = select(User).where(or_(User.cognito_sub == subject, User.id == subject)).execution_options(populate_existing=refresh)
+    return (await db.execute(query)).scalar_one_or_none()
 
 
 async def linked_user_ids(db: AsyncSession, user: User, *, username: str = "") -> set[str]:
@@ -120,14 +121,19 @@ async def person_user_ids(db: AsyncSession, user: User, *, username: str = "") -
 
 
 async def memberships_for_login(
-    db: AsyncSession, subject: str, *, username: str = ""
+    db: AsyncSession, subject: str, *, username: str = "", refresh: bool = False
 ) -> tuple[User | None, dict[str, tuple[User, TenantMembership | None]]]:
-    user = await login_user(db, subject)
+    user = await login_user(db, subject, refresh=refresh)
     if user is None:
         return None, {}
     ids = await linked_user_ids(db, user, username=username)
     rows = (
-        await db.execute(select(User, TenantMembership).join(TenantMembership, TenantMembership.user_id == User.id).where(User.id.in_(ids)))
+        await db.execute(
+            select(User, TenantMembership)
+            .join(TenantMembership, TenantMembership.user_id == User.id)
+            .where(User.id.in_(ids))
+            .execution_options(populate_existing=refresh)
+        )
     ).all()
     by_org: dict[str, tuple[User, TenantMembership | None]] = {}
     revoked_orgs = {membership.tenant_id for member, membership in rows if membership.revoked_at is not None}
@@ -154,7 +160,8 @@ async def memberships_for_login(
     return user, by_org
 
 
-async def workspace_user(db: AsyncSession, subject: str, org_id: str, *, username: str = "") -> User | None:
+async def workspace_user(db: AsyncSession, subject: str, org_id: str, *, username: str = "", refresh: bool = False) -> User | None:
+    """Resolve workspace membership; authority revalidation can request fresh ORM rows."""
     # Keep the common single-org/FK lookup to one query on model-call paths.
     revoked = (
         select(TenantMembership.id)
@@ -165,10 +172,16 @@ async def workspace_user(db: AsyncSession, subject: str, org_id: str, *, usernam
         )
         .exists()
     )
-    local = (await db.execute(select(User, revoked).where(User.org_id == org_id, or_(User.cognito_sub == subject, User.id == subject)))).one_or_none()
+    local = (
+        await db.execute(
+            select(User, revoked)
+            .where(User.org_id == org_id, or_(User.cognito_sub == subject, User.id == subject))
+            .execution_options(populate_existing=refresh)
+        )
+    ).one_or_none()
     if local is not None:
         return None if local[1] else local[0]
-    _, memberships = await memberships_for_login(db, subject, username=username)
+    _, memberships = await memberships_for_login(db, subject, username=username, refresh=refresh)
     pair = memberships.get(org_id)
     return pair[0] if pair else None
 

@@ -368,7 +368,7 @@ async def receipt_plan(session, plan, data, *, node_id=None, _lookups=None):
 
 async def receipt_amendment_change(session, plan, document, data):
     """Check the proposed hop as well as the receipt's already accepted lineage."""
-    reason = receipt_authority_change(plan.plan_document, document)
+    reason = await resolved_receipt_authority_change(session, plan.plan_document, document)
     if reason is not None:
         return reason
     version = data.get("plan_version")
@@ -409,6 +409,24 @@ def receipt_authority_change(before, after):
         return "policy_authority_changed"
     except (KeyError, ValueError, TypeError, AttributeError):
         return "policy_unverifiable"
+
+
+async def resolved_receipt_authority_change(session, before, after):
+    """Resolve only a principal spelling change, with fresh workspace proof."""
+    reason = receipt_authority_change(before, after)
+    if reason != "policy_authority_changed":
+        return reason
+    from .policy_identity import same_human_principal
+
+    original, current = before["execution_policy"], after["execution_policy"]
+    # Compare all remaining authority before consulting identity. This local
+    # comparison copy is never stored or used as a policy/receipt hash input.
+    comparison = {**after, "execution_policy": {**current, "principal_id": original.get("principal_id")}}
+    if receipt_authority_change(before, comparison) is not None:
+        return reason
+    if await same_human_principal(session, org_id=before["org_id"], recorded_id=original.get("principal_id"), current_id=current.get("principal_id")):
+        return None
+    return reason
 
 
 async def _supplement_ancestor(session, plan, version, *, _lookups=None):
@@ -472,7 +490,7 @@ async def _supplement_ancestor(session, plan, version, *, _lookups=None):
                 or after.get("org_id") != plan.org_id
                 or base.plan_hash != (accepted_document_hash(before) if _lookups is None else _lookups.accepted_hash(base))
                 or plan.plan_hash != (accepted_document_hash(after) if _lookups is None else _lookups.accepted_hash(plan))
-                or receipt_authority_change(before, after) is not None
+                or await resolved_receipt_authority_change(session, before, after) is not None
             ):
                 return None
         except (ValueError, TypeError, KeyError, AttributeError):

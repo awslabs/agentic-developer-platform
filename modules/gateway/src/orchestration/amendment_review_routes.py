@@ -909,7 +909,15 @@ async def propose_amendment(
             },
         )
 
-    resolution = resolve_placement(base=LoopProposal(**in_force.plan_document), request=body.placement)
+    base = LoopProposal(**in_force.plan_document)
+    if base.execution_policy is not None:
+        # Only this gateway-owned accepted document may shed its old stamp.
+        # A new human acceptance will supply its own authenticated principal;
+        # edit/accept still reject stamped fields supplied by clients.
+        from .execution_policy import _STAMPED_FIELDS
+
+        base = base.model_copy(update={"execution_policy": base.execution_policy.model_copy(update=dict.fromkeys(_STAMPED_FIELDS))})
+    resolution = resolve_placement(base=base, request=body.placement)
     if not resolution.resolved:
         # 422 with the blockers, and nothing written. The blockers name what a human must
         # decide — which of two anchors, or a prerequisite that does not exist yet.

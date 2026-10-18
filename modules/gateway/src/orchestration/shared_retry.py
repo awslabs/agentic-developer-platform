@@ -17,6 +17,7 @@ from sqlalchemy import select
 from .continuation import digest
 from .execution_policy import ExecutionPolicy, policy_hash, stamp_policy
 from .models import OrchestrationDecision
+from .policy_identity import same_human_principal
 from .state import ActorKind
 
 CONTRACT = "shared-retry-increase/v1"
@@ -122,7 +123,7 @@ async def effective_shared_retry(session, plan, policy, *, display_lineage=None)
         or data.get("original_policy_hash") != original.policy_hash
         or original.policy_hash != policy_hash(original)
         or policy.policy_hash != policy_hash(policy)
-        or data.get("principal_id") != policy.principal_id
+        or not await same_human_principal(session, org_id=plan.org_id, recorded_id=data.get("principal_id"), current_id=policy.principal_id)
     ):
         raise RetryIncreaseError("retry_receipt_unverifiable")
     if marker is None and not await policy_owner_matches(session, decision.actor_id, policy):
