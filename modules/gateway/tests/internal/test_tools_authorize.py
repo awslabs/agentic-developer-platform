@@ -109,7 +109,7 @@ def decision_api(monkeypatch):
 @pytest.mark.parametrize(
     "tool,provider,scopes,expected",
     [
-        ("github___get_user", "github", ["read:user"], ["read:user"]),
+        ("github___get_user", "github", ["read:user"], None),
         ("jira___get_issue", "atlassian", ["read:jira-work"], ["read:jira-work"]),
         ("slack___get_user", "slack", ["users:read"], ["users:read"]),
         ("slack___post_message", "slack", ["users:read"], None),
@@ -125,6 +125,7 @@ def test_decision_uses_only_owned_connection_scopes(decision_api, monkeypatch, t
     monkeypatch.setattr(routes, "get_settings", lambda: SimpleNamespace(oauth_workload_name="adp-tools-dev-oauth-user"))
     user = db.scalar.return_value
     credential = SimpleNamespace(
+        id="connection-alice",
         org_id="tenant-one",
         user_id=HUMAN,
         team_id=None,
@@ -140,13 +141,79 @@ def test_decision_uses_only_owned_connection_scopes(decision_api, monkeypatch, t
     assert reply.status_code == (200 if allowed_scopes else 403)
     if allowed_scopes:
         assert reply.json()["connection_scopes"] == expected
+        assert reply.json()["connection_id"] == "connection-alice"
         budget.assert_awaited_once()
         assert budget.call_args.kwargs["reserve"] is True
     else:
-        assert reply.json()["detail"] == "scope_not_granted"
+        assert reply.json()["detail"] == ("GitHub connection unqualified" if tool == "github___get_user" else "scope_not_granted")
         budget.assert_not_awaited()
         client.app.state.tool_activity_recorder.assert_not_called()
-    assert db.scalar.await_count == 2
+    assert db.scalar.await_count == (1 if tool == "github___get_user" else 2)
+
+
+def test_vendor_decision_never_selects_another_owners_connection(decision_api, monkeypatch):
+    client, _, _, policy, budget, db = decision_api
+    policy["allowed_tools"].append("github.get_user")
+    policy["consented_tools"].append("github.get_user")
+    policy["tool_max_cost_usd"]["github.get_user"] = "0.05"
+    monkeypatch.setattr(routes, "get_settings", lambda: SimpleNamespace(oauth_workload_name="adp-tools-dev-oauth-user"))
+    user = db.scalar.return_value
+    credential = SimpleNamespace(
+        id="connection-bob",
+        org_id="tenant-one",
+        user_id="user-bob",
+        team_id=None,
+        domain_app_id=None,
+        agent_consent=True,
+        secret_arn="agentcore-identity:adp-tools-dev-oauth-user:github",
+        scopes={"oauth_scopes": ["read:user"]},
+        expires_at=None,
+    )
+    db.scalar.side_effect = [user, credential]
+    reply = client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "tool": "github___get_user"}, headers=HEADERS)
+    assert reply.status_code == 403
+    assert reply.json()["detail"] == "GitHub connection unqualified"
+    budget.assert_not_awaited()
+    client.app.state.tool_activity_recorder.assert_not_called()
+
+
+def test_github_decision_signs_current_owned_provider_observation(decision_api, monkeypatch):
+    from src.internal import github_oauth
+
+    client, _, _, policy, budget, db = decision_api
+    policy["allowed_tools"].append("github.get_user")
+    policy["consented_tools"].append("github.get_user")
+    policy["tool_max_cost_usd"]["github.get_user"] = "0.05"
+    monkeypatch.setenv("ADP_TOOLS_GITHUB_MEDIATOR_ENABLED", "true")
+    monkeypatch.setattr(routes, "get_settings", lambda: SimpleNamespace(oauth_workload_name="adp-tools-dev-oauth-user"))
+    binding = {"connection_id": "owned-id", "revision": "revision-one", "account_id": "213"}
+    selected = AsyncMock(return_value=(object(), object(), binding))
+    monkeypatch.setattr(github_oauth, "selected_github_connection", selected)
+    context = SimpleNamespace(account_type="human", auth_source="jwt", org_id="tenant-one", user_id=HUMAN)
+    user = SimpleNamespace(id=HUMAN, team_id="team-one", user_kind="human", is_shadow=False)
+    monkeypatch.setattr(routes, "authenticate_human", AsyncMock(return_value=(context, user, "team-one")))
+    credential = SimpleNamespace(
+        id="owned-id",
+        org_id="tenant-one",
+        user_id=HUMAN,
+        team_id=None,
+        domain_app_id=None,
+        agent_consent=True,
+        secret_arn="agentcore-identity:adp-tools-dev-oauth-user:github",
+        scopes={"oauth_scopes": ["read:user"]},
+        expires_at=None,
+    )
+    db.scalar.side_effect = [credential]
+    result = client.post(
+        "/internal/v1/tools/authorize",
+        json={"schema_version": "1.0", "tool": "github___get_user"},
+        headers={"x-adp-user-authorization": "Bearer synthetic-owner-jwt"},
+    )
+    assert result.status_code == 200, result.text
+    assert result.json()["connection_id"] == "owned-id"
+    assert result.json()["github_connection"] == binding
+    selected.assert_awaited_once_with(db, user_id=HUMAN, tenant_id="tenant-one")
+    budget.assert_awaited_once()
 
 
 def test_disconnected_or_other_user_connection_never_grants_scope(decision_api, monkeypatch):

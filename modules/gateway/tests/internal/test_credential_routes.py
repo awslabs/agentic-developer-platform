@@ -25,7 +25,7 @@ from sqlalchemy.pool import StaticPool
 from src.internal.auth_deps import verify_internal_or_irsa
 from src.internal.credential_binding import GatewayCredentialAuthority
 from src.internal.credential_injector import sanitize_proxy_response
-from src.internal.credential_routes import get_secrets_manager, router
+from src.internal.credential_routes import _identity_access_token, get_secrets_manager, router
 from src.shared.database import get_db
 from src.shared.models.audit import AuditLog
 from src.shared.models.base import Base
@@ -34,6 +34,47 @@ from src.shared.models.vault import UserCredential
 
 TEST_DB_URL = "sqlite+aiosqlite:///:memory:"
 _VALID_KEY = "test-internal-api-key"
+
+
+@pytest.mark.asyncio
+async def test_identity_token_exchange_requires_current_owned_consent(monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from src.internal import credential_routes
+
+    monkeypatch.setattr(credential_routes, "get_settings", lambda: SimpleNamespace(oauth_workload_name="adp-tools-dev-oauth-user"))
+    owner = SimpleNamespace(id="user-alice", org_id="org-acme")
+    pointer = SimpleNamespace(
+        user_id=owner.id,
+        org_id=owner.org_id,
+        service="github",
+        credential_type="oauth_token",
+        agent_consent=True,
+        expires_at=None,
+        scopes={"oauth_scopes": ["read:user"]},
+        secret_arn="agentcore-identity:adp-tools-dev-oauth-user:github",
+    )
+    identity = MagicMock()
+    identity.get_workload_access_token_for_user_id.return_value = {"workloadAccessToken": "private-workload-token"}
+    identity.get_resource_oauth2_token.return_value = {"accessToken": "private-owner-token"}
+    assert await _identity_access_token(pointer, owner, identity) == "private-owner-token"
+    identity.get_workload_access_token_for_user_id.assert_called_once_with(workloadName="adp-tools-dev-oauth-user", userId=owner.id)
+    assert identity.get_resource_oauth2_token.call_args.kwargs["scopes"] == ["read:user"]
+    for change in (
+        {"user_id": "user-bob"},
+        {"org_id": "org-other"},
+        {"agent_consent": False},
+        {"expires_at": datetime.now(UTC) - timedelta(seconds=1)},
+        {"scopes": {"oauth_scopes": ["repo"]}},
+    ):
+        rejected = SimpleNamespace(**(pointer.__dict__ | change))
+        identity.reset_mock()
+        with pytest.raises(HTTPException) as exc:
+            await _identity_access_token(rejected, owner, identity)
+        assert exc.value.status_code == 403
+        assert exc.value.detail == {"error": "not_connected"}
+        identity.get_workload_access_token_for_user_id.assert_not_called()
+        identity.get_resource_oauth2_token.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -560,3 +601,33 @@ async def test_disconnected_github_connection_cannot_mint_new_token(db):
     assert response.status_code == 403, response.text
     assert response.json()["detail"]["error"] == "not_connected"
     mock_identity.get_resource_oauth2_token.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_identity_refresh_rejects_incomplete_or_failed_exchange_without_token(monkeypatch):
+    from src.internal import credential_routes
+
+    monkeypatch.setattr(credential_routes, "get_settings", lambda: SimpleNamespace(oauth_workload_name="adp-tools-dev-oauth-user"))
+    owner = SimpleNamespace(id="user-alice", org_id="org-acme")
+    pointer = SimpleNamespace(
+        user_id=owner.id,
+        org_id=owner.org_id,
+        service="github",
+        credential_type="oauth_token",
+        agent_consent=True,
+        expires_at=None,
+        scopes={"oauth_scopes": ["read:user"]},
+        secret_arn="agentcore-identity:adp-tools-dev-oauth-user:github",
+    )
+    identity = MagicMock()
+    identity.get_workload_access_token_for_user_id.return_value = {"workloadAccessToken": "private-workload-token"}
+    for response, status, error in (
+        ({"sessionStatus": "IN_PROGRESS", "accessToken": "do-not-use"}, 403, "not_connected"),
+        ({"sessionStatus": "FAILED", "accessToken": "do-not-use"}, 502, "identity_unavailable"),
+        ({"accessToken": "private token"}, 403, "not_connected"),
+    ):
+        identity.get_resource_oauth2_token.return_value = response
+        with pytest.raises(HTTPException) as refused:
+            await _identity_access_token(pointer, owner, identity)
+        assert refused.value.status_code == status and refused.value.detail == {"error": error}
+        assert "do-not-use" not in str(refused.value)

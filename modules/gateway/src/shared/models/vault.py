@@ -475,5 +475,30 @@ class OAuthConnectionAttempt(Base, TenantMixin):
     user_id: Mapped[str] = mapped_column(String(255), nullable=False)
     provider: Mapped[str] = mapped_column(String(20), nullable=False)
     session_uri: Mapped[str] = mapped_column(String(2048), nullable=False)
+    requested_scopes: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class OAuthConnectionBinding(Base, TenantMixin):
+    """Observed provider identity for an exact owner-owned credential revision."""
+
+    __tablename__ = "oauth_connection_bindings"
+
+    credential_id: Mapped[str] = mapped_column(String(36), ForeignKey("user_credentials.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    provider: Mapped[str] = mapped_column(String(20), nullable=False)
+    revision: Mapped[str] = mapped_column(String(36), nullable=False)
+    credential_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    provider_account_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    observed_scopes: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    verified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class OAuthToolReceipt(Base):
+    """Durable one-use identity-bound vendor dispatch receipt."""
+
+    __tablename__ = "oauth_tool_receipts"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

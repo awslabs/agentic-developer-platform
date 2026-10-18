@@ -632,11 +632,13 @@ def test_vendor_decision_scopes_are_in_signed_tool_claims(monkeypatch):
     monkeypatch.setattr(server.httpx, "AsyncClient", Client)
     decision = FakeGateway().decision({"authorization": BEARER["Authorization"]})
     decision["connection_scopes"] = ["read:jira-work"]
+    decision["connection_id"] = "connection-alice"
     result = asyncio.run(server.AgentCoreClient().invoke("jira___get_issue", {"issueIdOrKey": "TEST-123"},
                                                          server.Decision.model_validate(decision)))
     assert result["result"]["issue"]["key"] == "TEST-123"
     assert signed[0]["tool"] == "jira___get_issue"
     assert signed[0]["connection_scopes"] == ["read:jira-work"]
+    assert signed[0]["connection_id"] == "connection-alice"
 
 
 @pytest.mark.parametrize("tool", [

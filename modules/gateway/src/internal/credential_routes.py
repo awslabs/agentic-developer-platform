@@ -220,17 +220,22 @@ async def _identity_access_token(cred: UserCredential, user: User, client) -> st
     expected = PROVIDER_SCOPES.get(provider)
     settings = get_settings()
     workload_name = settings.oauth_workload_name
+    requested_scopes = cred.scopes.get("oauth_scopes") if isinstance(cred.scopes, dict) else None
     if (
         expected is None
         or cred.user_id != user.id
         or cred.org_id != user.org_id
         or cred.service != expected[0]
         or cred.credential_type != "oauth_token"
+        or cred.agent_consent is not True
+        or cred.expires_at is not None
+        and cred.expires_at.replace(tzinfo=UTC) <= datetime.now(UTC)
         or cred.scopes != {"oauth_scopes": expected[1]}
         or not workload_name.endswith("-oauth-user")
         or cred.secret_arn != f"agentcore-identity:{workload_name}:{provider}"
     ):
         raise HTTPException(status_code=403, detail={"error": "not_connected"})
+    scope_snapshot = tuple(requested_scopes)
     try:
         workload = await asyncio.to_thread(
             client.get_workload_access_token_for_user_id,
@@ -241,13 +246,17 @@ async def _identity_access_token(cred: UserCredential, user: User, client) -> st
             client.get_resource_oauth2_token,
             workloadIdentityToken=workload["workloadAccessToken"],
             resourceCredentialProviderName=f"{workload_name.removesuffix('-oauth-user')}-{provider}-user",
-            scopes=expected[1],
+            scopes=list(scope_snapshot),
             oauth2Flow="USER_FEDERATION",
         )
     except Exception:
         raise HTTPException(status_code=502, detail={"error": "identity_unavailable"}) from None
+    if result.get("sessionStatus") == "FAILED":
+        raise HTTPException(status_code=502, detail={"error": "identity_unavailable"})
+    if result.get("sessionStatus") == "IN_PROGRESS":
+        raise HTTPException(status_code=403, detail={"error": "not_connected"})
     token = result.get("accessToken")
-    if not token:
+    if not isinstance(token, str) or not token or len(token) > 16384 or any(char.isspace() for char in token):
         raise HTTPException(status_code=403, detail={"error": "not_connected"})
     return token
 

@@ -226,8 +226,18 @@ variable "oauth_return_url" {
   type        = string
   default     = ""
   validation {
-    condition     = var.oauth_return_url == "" || can(regex("^https://[A-Za-z0-9.-]+/auth/connections/oauth/return$", var.oauth_return_url))
+    condition     = var.oauth_return_url == "" || can(regex("^https://[A-Za-z0-9.-]+/(api/)?auth/connections/oauth/return$", var.oauth_return_url))
     error_message = "OAuth return URL must be a browser-accessible HTTPS gateway return route without query or fragment."
+  }
+}
+
+variable "github_mediator_endpoint" {
+  description = "Protected IAM private-edge endpoint for the owner-bound GitHub user read; empty disables its gateway target."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.github_mediator_endpoint == "" || can(regex("^https://[A-Za-z0-9-]+\\.execute-api\\.[a-z0-9-]+\\.amazonaws\\.com/[A-Za-z0-9_-]+/internal/v1/tools/github/mcp$", var.github_mediator_endpoint))
+    error_message = "GitHub mediator must use the exact private IAM edge route."
   }
 }
 

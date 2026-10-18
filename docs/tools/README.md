@@ -369,6 +369,26 @@ credentials are capped at 900 seconds, but the installed Identity OAuth API
 cannot request or report a provider-token lifetime. Do not treat disconnect as
 vendor token destruction, assume an issued provider token expires within 15
 minutes, or use this PR as evidence of live availability.
+For the private GitHub path, `private_assertion_max_seconds: 30` describes the maximum
+lifetime of an already signed ADP call assertion, not the provider token. Every new
+private call rechecks the current connection, so an assertion cannot authorize a
+new call after disconnect; an in-flight call may already have reached the provider.
+`provider_access_token_expires_at: null` means the provider-token lifetime is unknown.
+`provider_token_revocation: not_attempted` and `revocation_complete: false` also
+appear in the disconnect audit. This is deliberate, not a claim that vendor tokens
+were already invalid. In the installed AgentCore models, the runtime supports
+retrieving a user OAuth token and completing consent but has no user-token deletion;
+the control-plane `DeleteOauth2CredentialProvider` deletes the shared provider,
+not one user's credential. GitHub's [app-token deletion API](https://docs.github.com/en/rest/apps/oauth-applications#delete-an-app-token)
+requires the OAuth app client credentials, which Identity holds in protected
+configuration and does not delegate to the gateway. Slack's [auth.revoke](https://docs.slack.dev/reference/methods/auth.revoke/)
+can target an access token but cannot demonstrate deletion of the refresh grant
+held by Identity. No Atlassian per-user revocation endpoint or authorized
+application credentials are configured for this gateway. Until an approved
+user-scoped provider deletion path and independent readback exist, disconnect
+does not call any vendor revoke endpoint and must not be described as complete
+revocation. Account-owner input is needed for protected app access and consent;
+the coordinator owns deployed provider evidence.
 The L4 evaluation owner must check consent, permitted Jira calls, expiry and
 denial on the *deployed* release, after the per-user revocation requirement is
 resolved. See the [connection design](architecture.md#8-third-party-connections--agentcore-identity-behind-the-vault).

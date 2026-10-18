@@ -1,0 +1,478 @@
+{
+  "version": 2,
+  "issue": 8074,
+  "updated_at": "2026-10-18T23:01:30.293Z",
+  "node_address": "adp-tools-access-repair-8063/epic-8063/connections/oauth",
+  "flow_id": "5b378bef-98e2-4130-8ace-30a44612e249",
+  "plan": [
+    {
+      "id": "identity",
+      "title": "Keep each connection and provider call tied to the consenting user",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "refresh",
+      "title": "Refresh only the connection and permissions the user granted",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "disconnect",
+      "title": "Stop new calls on disconnect and state exactly what gets revoked",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "live",
+      "title": "Prepare protected lifecycle checks and leave live acceptance with its owner",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "ci-repair",
+      "title": "Restore required CI while preserving connection behavior",
+      "status": "in_progress",
+      "taskIds": [
+        "CI-format",
+        "CI-route-auth"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Bind consent attempts to owner, session and requested scopes; route the callback correctly",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/auth/connections_routes.py"
+      ],
+      "note": "Existing implementation and prior consent/PostgreSQL migration verification retained.",
+      "planStep": {
+        "id": "identity",
+        "title": "Keep each connection and provider call tied to the consenting user"
+      },
+      "commits": [
+        "2e87b49"
+      ],
+      "started_at": "2026-10-18T15:57:31.941Z",
+      "finished_at": "2026-10-18T16:00:17.539Z",
+      "run_id": "orch:006fbce4-8694-57a1-b20a-38401eda444c",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation and prior consent/PostgreSQL migration verification retained."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire verified user-selected credentials into the shared provider target without a service-token fallback",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Default-off GitHub mediator preserved; related security tests passed again. Jira and Slack remain denied, not qualified.",
+      "planStep": {
+        "id": "identity",
+        "title": "Keep each connection and provider call tied to the consenting user"
+      },
+      "commits": [
+        "7aeed9a",
+        "b120113",
+        "25f2fb4",
+        "22a455c"
+      ],
+      "started_at": "2026-10-18T16:00:17.539Z",
+      "finished_at": "2026-10-18T16:18:37.618Z",
+      "run_id": "orch:006fbce4-8694-57a1-b20a-38401eda444c",
+      "attempt": 1,
+      "checkpoint_note": "Default-off GitHub mediator preserved; related security tests passed again. Jira and Slack remain denied, not qualified."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run two-owner integration and callback-route assertions with synthetic provider fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "tests/e2e/tools/test_oauth_integration.py"
+      ],
+      "note": "Prior synthetic integration verification retained; no live consent established.",
+      "planStep": {
+        "id": "identity",
+        "title": "Keep each connection and provider call tied to the consenting user"
+      },
+      "commits": [
+        "35370f3"
+      ],
+      "started_at": "2026-10-18T16:18:37.618Z",
+      "finished_at": "2026-10-18T16:18:37.618Z",
+      "run_id": "orch:006fbce4-8694-57a1-b20a-38401eda444c",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic integration verification retained; no live consent established."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject wrong state, return session, replay and another user's token without provider dispatch",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "tests/e2e/tools/test_oauth_integration.py"
+      ],
+      "note": "Prior callback and selector verification retained; mediator denial regressions passed again.",
+      "planStep": {
+        "id": "identity",
+        "title": "Keep each connection and provider call tied to the consenting user"
+      },
+      "commits": [
+        "6622220"
+      ],
+      "started_at": "2026-10-18T16:18:37.618Z",
+      "finished_at": "2026-10-18T16:20:28.781Z",
+      "run_id": "orch:006fbce4-8694-57a1-b20a-38401eda444c",
+      "attempt": 1,
+      "checkpoint_note": "Prior callback and selector verification retained; mediator denial regressions passed again."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Preserve owner and scope binding on token refresh and scope changes",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Implementation unchanged; related mediator tests passed again.",
+      "planStep": {
+        "id": "refresh",
+        "title": "Refresh only the connection and permissions the user granted"
+      },
+      "commits": [
+        "c1fcbf5"
+      ],
+      "started_at": "2026-10-18T16:20:28.781Z",
+      "finished_at": "2026-10-18T16:24:16.357Z",
+      "run_id": "orch:006fbce4-8694-57a1-b20a-38401eda444c",
+      "attempt": 1,
+      "checkpoint_note": "Implementation unchanged; related mediator tests passed again."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run expired-token and scope-change integration assertions with a deterministic clock",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/test_oauth_integration.py"
+      ],
+      "note": "Prior synthetic verification retained; actual vendor refresh remains unverified.",
+      "planStep": {
+        "id": "refresh",
+        "title": "Refresh only the connection and permissions the user granted"
+      },
+      "started_at": "2026-10-18T16:24:16.357Z",
+      "finished_at": "2026-10-18T16:24:16.357Z",
+      "run_id": "orch:006fbce4-8694-57a1-b20a-38401eda444c",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic verification retained; actual vendor refresh remains unverified."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject refresh failure or changed authority without leaking tokens or dispatching paid actions",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Focused mediator refresh-failure and changed-authority regressions passed again.",
+      "planStep": {
+        "id": "refresh",
+        "title": "Refresh only the connection and permissions the user granted"
+      },
+      "commits": [
+        "f3b86f3"
+      ],
+      "started_at": "2026-10-18T16:24:16.357Z",
+      "finished_at": "2026-10-18T16:25:59.665Z",
+      "run_id": "orch:006fbce4-8694-57a1-b20a-38401eda444c",
+      "attempt": 1,
+      "checkpoint_note": "Focused mediator refresh-failure and changed-authority regressions passed again."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Invalidate connection authority immediately on disconnect and bound any remaining capability",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Related mediator tests passed again. Private assertions remain bounded to 30 seconds; provider-token expiry remains unknown.",
+      "planStep": {
+        "id": "disconnect",
+        "title": "Stop new calls on disconnect and state exactly what gets revoked"
+      },
+      "commits": [
+        "a22142e"
+      ],
+      "started_at": "2026-10-18T16:25:59.665Z",
+      "finished_at": "2026-10-18T16:29:11.991Z",
+      "run_id": "orch:006fbce4-8694-57a1-b20a-38401eda444c",
+      "attempt": 1,
+      "checkpoint_note": "Related mediator tests passed again. Private assertions remain bounded to 30 seconds; provider-token expiry remains unknown."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Call supported provider revoke or delete APIs, and disclose unsupported token deletion",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Unsupported-deletion alternative preserved: no vendor revoke attempted, and response/audit report incomplete revocation.",
+      "planStep": {
+        "id": "disconnect",
+        "title": "Stop new calls on disconnect and state exactly what gets revoked"
+      },
+      "commits": [
+        "63c5fdc"
+      ],
+      "started_at": "2026-10-18T16:29:11.991Z",
+      "finished_at": "2026-10-18T16:32:47.545Z",
+      "run_id": "orch:006fbce4-8694-57a1-b20a-38401eda444c",
+      "attempt": 1,
+      "checkpoint_note": "Unsupported-deletion alternative preserved: no vendor revoke attempted, and response/audit report incomplete revocation."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run disconnect integration assertions against an independent token-store oracle",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "tests/e2e/tools/test_oauth_integration.py"
+      ],
+      "note": "Prior synthetic oracle verification retained, including the blocked result for a retained vendor token. Revocation is not claimed.",
+      "planStep": {
+        "id": "disconnect",
+        "title": "Stop new calls on disconnect and state exactly what gets revoked"
+      },
+      "started_at": "2026-10-18T16:32:47.545Z",
+      "finished_at": "2026-10-18T16:32:47.545Z",
+      "run_id": "orch:006fbce4-8694-57a1-b20a-38401eda444c",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic oracle verification retained, including the blocked result for a retained vendor token. Revocation is not claimed."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject stale or replayed calls after disconnect with zero new provider actions",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Stale-call and replay denial regressions passed again.",
+      "planStep": {
+        "id": "disconnect",
+        "title": "Stop new calls on disconnect and state exactly what gets revoked"
+      },
+      "started_at": "2026-10-18T16:29:11.991Z",
+      "finished_at": "2026-10-18T16:29:11.991Z",
+      "run_id": "orch:006fbce4-8694-57a1-b20a-38401eda444c",
+      "attempt": 1,
+      "checkpoint_note": "Stale-call and replay denial regressions passed again."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Integrate the protected lifecycle selector without embedding fixture identities or secrets",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/oauth_integration.py",
+        "tests/e2e/tools/runner.py"
+      ],
+      "note": "Unchanged; prior synthetic runner and client-matrix verification retained.",
+      "planStep": {
+        "id": "live",
+        "title": "Prepare protected lifecycle checks and leave live acceptance with its owner"
+      },
+      "commits": [
+        "e2f1394"
+      ],
+      "started_at": "2026-10-18T16:32:47.545Z",
+      "finished_at": "2026-10-18T16:36:59.438Z",
+      "run_id": "orch:006fbce4-8694-57a1-b20a-38401eda444c",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged; prior synthetic runner and client-matrix verification retained."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Validate the lifecycle selector locally with synthetic fixtures",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/test_oauth_integration.py",
+        "tests/e2e/tools/test_runner.py"
+      ],
+      "note": "Prior local synthetic verification retained; it does not establish deployed acceptance.",
+      "planStep": {
+        "id": "live",
+        "title": "Prepare protected lifecycle checks and leave live acceptance with its owner"
+      },
+      "started_at": "2026-10-18T16:36:59.438Z",
+      "finished_at": "2026-10-18T16:36:59.438Z",
+      "run_id": "orch:006fbce4-8694-57a1-b20a-38401eda444c",
+      "attempt": 1,
+      "checkpoint_note": "Prior local synthetic verification retained; it does not establish deployed acceptance."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run protected live identity, refresh and disconnect lifecycle after deployment",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/runner.py"
+      ],
+      "note": "Not run. Account owner supplies registered apps and consenting fixtures; coordinator/operations owns deployment and independent vendor verification. Deferred live acceptance does not block this merge decision.",
+      "planStep": {
+        "id": "live",
+        "title": "Prepare protected lifecycle checks and leave live acceptance with its owner"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Not run. Account owner supplies registered apps and consenting fixtures; coordinator/operations owns deployment and independent vendor verification. Deferred live acceptance does not block this merge decision."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify callback routing and immutable consent scopes with gateway and Terraform fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained. Terraform was not rerun for this authentication-inventory repair.",
+      "planStep": {
+        "id": "identity",
+        "title": "Keep each connection and provider call tied to the consenting user"
+      },
+      "started_at": "2026-10-18T16:00:17.539Z",
+      "finished_at": "2026-10-18T16:00:17.539Z",
+      "run_id": "orch:006fbce4-8694-57a1-b20a-38401eda444c",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Terraform was not rerun for this authentication-inventory repair."
+    },
+    {
+      "id": "CI-format",
+      "kind": "code",
+      "criterion": "Required current-head CI",
+      "title": "Restore the required gateway formatting check without changing behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/credential_routes.py",
+        "modules/gateway/src/internal/tools_authorize.py",
+        "modules/gateway/tests/auth/test_connections_routes.py",
+        "modules/gateway/tests/internal/test_credential_routes.py",
+        "modules/gateway/tests/internal/test_tools_authorize.py",
+        "modules/gateway/tests/internal/test_tools_github.py",
+        "modules/gateway/tests/internal/test_tools_knowledge.py"
+      ],
+      "note": "Supplied current-head CI confirms Lint passed at 83154d6. Both exact Ruff commands also pass with the latest local repair.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required CI while preserving connection behavior"
+      },
+      "started_at": "2026-10-18T22:35:04.441Z",
+      "finished_at": "2026-10-18T22:35:04.441Z",
+      "run_id": "e37befab-7166-5f55-a4ae-a4f48b1908e1",
+      "attempt": 1,
+      "checkpoint_note": "Supplied current-head CI confirms Lint passed at 83154d6. Both exact Ruff commands also pass with the latest local repair."
+    },
+    {
+      "id": "CI-route-auth",
+      "kind": "test",
+      "criterion": "AC-01 / Required current-head CI",
+      "title": "Classify private GitHub authentication and verify rejection before dispatch",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/auth/test_mounted_route_identity_coverage.py",
+        "modules/gateway/tests/internal/test_route_authority_manifest.py"
+      ],
+      "note": "Mechanical inventory repair after reviewing the existing transport guard. Added mounted-route denial coverage without changing application behavior. 132 focused tests pass; the 50 edited-suite tests also pass under CI's four-worker configuration.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required CI while preserving connection behavior"
+      },
+      "started_at": "2026-10-18T23:01:30.293Z",
+      "finished_at": "2026-10-18T23:01:30.293Z",
+      "run_id": "e37befab-7166-5f55-a4ae-a4f48b1908e1",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical inventory repair after reviewing the existing transport guard. Added mounted-route denial coverage without changing application behavior. 132 focused tests pass; the 50 edited-suite tests also pass under CI's four-worker configuration."
+    }
+  ]
+}

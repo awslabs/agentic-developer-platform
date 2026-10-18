@@ -67,12 +67,41 @@ run "gateway_uses_bootstrapped_authority" {
   assert {
     condition = (
       length(aws_bedrockagentcore_oauth2_credential_provider.user_connection) == 0 &&
+      length(aws_bedrockagentcore_gateway_target.github_user) == 0 &&
       length(aws_bedrockagentcore_workload_identity.oauth_user) == 0 &&
       output.oauth_workload_name == "" &&
       output.gateway_oauth == null
     )
     error_message = "Gateway releases without OAuth apps must not provision Identity providers or a workload."
   }
+}
+
+run "accept_public_oauth_return_url" {
+  command = plan
+  variables { oauth_return_url = "https://dashboard.example.invalid/api/auth/connections/oauth/return" }
+}
+
+run "accept_direct_gateway_oauth_return_url" {
+  command = plan
+  variables { oauth_return_url = "https://gateway.example.invalid/auth/connections/oauth/return" }
+}
+
+run "reject_query_oauth_return_url" {
+  command = plan
+  variables { oauth_return_url = "https://dashboard.example.invalid/api/auth/connections/oauth/return?state=untrusted" }
+  expect_failures = [var.oauth_return_url]
+}
+
+run "reject_other_oauth_return_url" {
+  command = plan
+  variables { oauth_return_url = "https://dashboard.example.invalid/api/api/auth/connections/oauth/return" }
+  expect_failures = [var.oauth_return_url]
+}
+
+run "reject_public_or_malformed_github_mediator" {
+  command = plan
+  variables { github_mediator_endpoint = "https://api.github.com/user" }
+  expect_failures = [var.github_mediator_endpoint]
 }
 
 run "reject_foreign_gateway_role" {

@@ -45,7 +45,7 @@ PATH = "/internal/v1/tools/knowledge/mcp"
 router = APIRouter(tags=["tools-knowledge"])
 
 
-def require_transport(request: Request) -> None:
+def require_transport(request: Request, *, namespace="knowledge") -> None:
     """The edge proof is mandatory; an asserted role header is never enough."""
     if any(len(request.headers.getlist(name)) != 1 for name in ("x-caller-identity", "x-adp-edge-provenance", "x-adp-knowledge-edge-provenance")):
         raise HTTPException(403, "knowledge transport refused")
@@ -56,13 +56,16 @@ def require_transport(request: Request) -> None:
     expected = os.environ.get("ADP_TOOLS_GATEWAY_ROLE_ARN", "")
     if not expected or parse_assumed_role_arn(caller or "") != expected:
         raise HTTPException(403, "knowledge transport refused")
-    if os.environ.get("ADP_TOOLS_KNOWLEDGE_MEDIATOR_ENABLED") != "true":
+    if namespace not in {"knowledge", "github"} or os.environ.get(f"ADP_TOOLS_{namespace.upper()}_MEDIATOR_ENABLED") != "true":
         raise HTTPException(503, "knowledge mediator unavailable")
 
 
-def current_binding(*, metadata_only=False) -> dict:
-    gateway_id = os.environ.get("ADP_TOOLS_KNOWLEDGE_GATEWAY_ID", "")
-    target_id = os.environ.get("ADP_TOOLS_KNOWLEDGE_TARGET_ID", "")
+def current_binding(*, metadata_only=False, namespace="knowledge") -> dict:
+    if namespace not in {"knowledge", "github"}:
+        raise ValueError("unsupported private target")
+    prefix = f"ADP_TOOLS_{namespace.upper()}"
+    gateway_id = os.environ.get(prefix + "_GATEWAY_ID", "")
+    target_id = os.environ.get(prefix + "_TARGET_ID", "")
     if not gateway_id or (not target_id and not metadata_only):
         raise ValueError("knowledge deployment unavailable")
     control = boto3.client("bedrock-agentcore-control", config=Config(connect_timeout=2, read_timeout=3, retries={"total_max_attempts": 1}))
@@ -74,14 +77,15 @@ def current_binding(*, metadata_only=False) -> dict:
             target["targetId"]
             for page in control.get_paginator("list_gateway_targets").paginate(gatewayIdentifier=gateway_id)
             for target in page["items"]
-            if target.get("name") == "knowledge"
+            if target.get("name") == namespace
         ]
         if len(matches) != 1:
             raise ValueError("knowledge bootstrap target unavailable")
         target_id = matches[0]
     target = control.get_gateway_target(gatewayIdentifier=gateway_id, targetId=target_id)
     if (
-        gateway.get("roleArn") != os.environ.get("ADP_TOOLS_GATEWAY_ROLE_ARN")
+        target.get("name") != namespace
+        or gateway.get("roleArn") != os.environ.get("ADP_TOOLS_GATEWAY_ROLE_ARN")
         or gateway.get("status") != "READY"
         or gateway.get("authorizerType") != "AWS_IAM"
         or not gateway.get("interceptorConfigurations")
@@ -112,7 +116,7 @@ def decode_response(response: Response, request_id) -> dict:
     return packet
 
 
-async def verify_facade(token: str, operation: str, arguments: dict, request_id: str) -> dict:
+async def verify_facade(token: str, operation: str, arguments: dict, request_id: str, *, namespace="knowledge") -> dict:
     if not isinstance(token, str) or not 0 < len(token) <= 16384:
         raise HTTPException(403, "knowledge assertion refused")
     try:
@@ -134,7 +138,8 @@ async def verify_facade(token: str, operation: str, arguments: dict, request_id:
             or not isinstance(principal, dict)
             or claims.get("caller_role_arn") != facade
             or claims.get("method") != "tools/call"
-            or claims.get("tool") != "knowledge___" + operation
+            or namespace not in {"knowledge", "github"}
+            or claims.get("tool") != namespace + "___" + operation
             or type(request_id) not in {str, int}
             or not str(request_id)
             or type(claims.get("rpc_id")) is not type(request_id)
@@ -249,10 +254,12 @@ async def locked_human_identity(principal):
         yield identity, db
 
 
-async def check_policy(claims, operation, db, runtime):
+async def check_policy(claims, operation, db, runtime, *, namespace="knowledge"):
     check_fresh(claims)
     principal = claims["principal"]
-    permission = "knowledge." + operation
+    if namespace not in {"knowledge", "github"}:
+        raise HTTPException(403, "unsupported private authority")
+    permission = namespace + "." + operation
     policy = await asyncio.to_thread(
         ToolsPolicyStore(table_name=runtime.store.table, client=runtime.store.client).get,
         tenant_id=principal["tenant_id"],

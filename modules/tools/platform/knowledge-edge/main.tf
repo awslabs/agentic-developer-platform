@@ -10,6 +10,14 @@ variable "enabled" {
   type    = bool
   default = false
 }
+variable "oauth_mediator_vendors" {
+  type    = set(string)
+  default = []
+  validation {
+    condition     = alltrue([for vendor in var.oauth_mediator_vendors : contains(["github", "atlassian", "slack"], vendor)])
+    error_message = "Only supported user OAuth vendors may use the private mediator edge."
+  }
+}
 variable "name_prefix" { type = string }
 variable "stage" { type = string }
 variable "region" { type = string }
@@ -35,7 +43,8 @@ resource "random_password" "private_provenance" {
 }
 
 locals {
-  route = "/internal/v1/tools/knowledge/mcp"
+  route  = "/internal/v1/tools/knowledge/mcp"
+  routes = concat([local.route], [for vendor in sort(tolist(var.oauth_mediator_vendors)) : "/internal/v1/tools/${vendor}/mcp"])
   specification = var.enabled ? jsonencode({
     swagger = "2.0"
     info    = { title = "Private ADP knowledge mediator", version = "1.0" }
@@ -44,7 +53,7 @@ locals {
       sigv4 = { type = "apiKey", name = "Authorization", in = "header", "x-amazon-apigateway-authtype" = "awsSigv4" }
     }
     paths = {
-      (local.route) = {
+      for route in local.routes : route => {
         post = {
           security                   = [{ sigv4 = [] }]
           "x-amazon-apigateway-auth" = { type = "AWS_IAM" }
@@ -55,7 +64,7 @@ locals {
             connectionType      = "VPC_LINK"
             connectionId        = var.gateway_vpc_link_id
             integrationTarget   = var.gateway_internal_alb_arn
-            uri                 = "http://${var.gateway_internal_alb_dns}${local.route}"
+            uri                 = "http://${var.gateway_internal_alb_dns}${route}"
             timeoutInMillis     = 29000
             passthroughBehavior = "when_no_match"
             requestParameters = {
@@ -109,7 +118,7 @@ resource "aws_api_gateway_rest_api_policy" "knowledge" {
       },
       {
         Effect   = "Allow", Principal = { AWS = var.gateway_role_arn }, Action = "execute-api:Invoke",
-        Resource = "${aws_api_gateway_rest_api.knowledge[0].execution_arn}/${var.stage}/POST${local.route}"
+        Resource = [for route in local.routes : "${aws_api_gateway_rest_api.knowledge[0].execution_arn}/${var.stage}/POST${route}"]
       }
     ]
   })
@@ -121,7 +130,7 @@ resource "aws_iam_role_policy" "invoke" {
   role  = element(reverse(split("/", var.gateway_role_arn)), 0)
   policy = jsonencode({ Version = "2012-10-17", Statement = [{
     Effect   = "Allow", Action = "execute-api:Invoke",
-    Resource = "${aws_api_gateway_rest_api.knowledge[0].execution_arn}/${var.stage}/POST${local.route}"
+    Resource = [for route in local.routes : "${aws_api_gateway_rest_api.knowledge[0].execution_arn}/${var.stage}/POST${route}"]
   }] })
 }
 
@@ -142,6 +151,12 @@ resource "aws_api_gateway_stage" "knowledge" {
 
 output "mediator_url" {
   value      = var.enabled ? "https://${aws_api_gateway_rest_api.knowledge[0].id}.execute-api.${var.region}.amazonaws.com/${var.stage}${local.route}" : ""
+  depends_on = [aws_api_gateway_stage.knowledge, aws_iam_role_policy.invoke, aws_vpc_endpoint_policy.knowledge]
+}
+output "oauth_mediator_urls" {
+  value = var.enabled ? {
+    for vendor in var.oauth_mediator_vendors : vendor => "https://${aws_api_gateway_rest_api.knowledge[0].id}.execute-api.${var.region}.amazonaws.com/${var.stage}/internal/v1/tools/${vendor}/mcp"
+  } : {}
   depends_on = [aws_api_gateway_stage.knowledge, aws_iam_role_policy.invoke, aws_vpc_endpoint_policy.knowledge]
 }
 output "private_edge_provenance" {

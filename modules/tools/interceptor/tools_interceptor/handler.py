@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import time
 
 from botocore.exceptions import BotoCoreError, ClientError
@@ -139,7 +140,7 @@ def _check_binding(claims, request, headers):
         if not isinstance(arguments["adp_assertion"], str) or arguments["adp_assertion"] != headers.get("x-adp-assertion"):
             return "tool_mismatch"
         arguments = {key: value for key, value in arguments.items() if key != "adp_assertion"}
-    if method == "tools/call" and tool.startswith("knowledge___") and (
+    if method == "tools/call" and tool.startswith(("knowledge___", "github___")) and (
         type(body.get("id")) not in {str, int} or not str(body["id"])
         or type(claims.get("rpc_id")) is not type(body["id"]) or claims["rpc_id"] != body["id"]
     ):
@@ -187,6 +188,18 @@ def handler(event, context):
                         or any(not isinstance(scope, str) for scope in scopes)
                         or VENDOR_TOOL_SCOPES[tool] not in scopes):
                     return _deny(request, "scope_not_granted")
+                if tool != "github___get_user":
+                    return _deny(request, "user_bound_target_unavailable")
+                binding = claims.get("github_connection")
+                if (
+                    not isinstance(binding, dict)
+                    or set(binding) != {"connection_id", "revision", "account_id", "scopes_sha256", "credential_sha256"}
+                    or binding["connection_id"] != claims.get("connection_id")
+                    or not re.fullmatch(r"[1-9][0-9]{0,18}", binding["account_id"])
+                    or any(not isinstance(binding[key], str) or not re.fullmatch(r"[a-f0-9]{64}", binding[key]) for key in ("scopes_sha256", "credential_sha256"))
+                    or any(not isinstance(binding[key], str) or not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", binding[key]) for key in ("connection_id", "revision"))
+                ):
+                    return _deny(request, "connection_binding_required")
         if response:
             gateway_response = mcp["gatewayResponse"]
             if gateway_response.get("isStreamingResponse") is True and gateway_response.get("body") is None:
@@ -233,7 +246,7 @@ def handler(event, context):
             _audit("response_allowed", receipt_id=claims["receipt_id"], method=claims.get("method"))
             return {"interceptorOutputVersion": "1.0", "mcp": {"transformedGatewayResponse": transformed}}
         body = request["body"]
-        if body.get("method") == "tools/call" and body["params"]["name"].split("___", 1)[0] in {"websearch", "code-interpreter", "browser", "knowledge"}:
+        if body.get("method") == "tools/call" and body["params"]["name"].split("___", 1)[0] in {"websearch", "code-interpreter", "browser", "knowledge", "github"}:
             arguments = body["params"]["arguments"]
             if "adp_assertion" in arguments:
                 return _deny(request, "tool_mismatch")

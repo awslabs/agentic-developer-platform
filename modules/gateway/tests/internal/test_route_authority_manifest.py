@@ -162,7 +162,7 @@ def test_named_inline_route_refuses_absent_independent_proof(path, handler, monk
         else MagicMock()
         for name in inspect.signature(endpoint).parameters
     }
-    if path == "/internal/v1/tools/knowledge/mcp":
+    if path in {"/internal/v1/tools/knowledge/mcp", "/internal/v1/tools/github/mcp"}:
         request.headers = Headers({})
         with pytest.raises(HTTPException) as error:
             asyncio.run(endpoint(**kwargs))
@@ -194,17 +194,23 @@ def test_named_inline_route_refuses_absent_independent_proof(path, handler, monk
         runtime.workloads.verify.assert_called_once_with("")
 
 
-def test_mounted_knowledge_requires_private_transport_before_reading_body(monkeypatch):
+@pytest.mark.parametrize(("namespace", "operation"), [("knowledge", "search"), ("github", "get_user")])
+def test_mounted_private_mediator_requires_transport_before_reading_body(monkeypatch, namespace, operation):
     monkeypatch.setenv("ADP_TOOLS_KNOWLEDGE_EDGE_PROVENANCE", "fixture-private-proof")
-    monkeypatch.setenv("ADP_TOOLS_KNOWLEDGE_MEDIATOR_ENABLED", "true")
-    packet = {"jsonrpc": "2.0", "id": "request-one", "method": "tools/call", "params": {"name": "search", "arguments": {"query": "foreign-sentinel"}}}
+    monkeypatch.setenv(f"ADP_TOOLS_{namespace.upper()}_MEDIATOR_ENABLED", "true")
+    packet = {
+        "jsonrpc": "2.0",
+        "id": "request-one",
+        "method": "tools/call",
+        "params": {"name": operation, "arguments": {"query": "foreign-sentinel"}},
+    }
     with (
-        patch("src.internal.tools_knowledge.bounded_body", new_callable=AsyncMock) as body,
+        patch(f"src.internal.tools_{namespace}.bounded_body", new_callable=AsyncMock) as body,
         patch("src.agentauth.routes.get_agent_runtime") as runtime,
     ):
         client = TestClient(create_app())
         for headers in ({}, {"x-caller-identity": "arn:aws:sts::123456789012:assumed-role/fixture-tools/forged"}):
-            response = client.post("/internal/v1/tools/knowledge/mcp", json=packet, headers=headers)
+            response = client.post(f"/internal/v1/tools/{namespace}/mcp", json=packet, headers=headers)
             assert response.status_code == 403 and "foreign-sentinel" not in response.text
     body.assert_not_awaited()
     runtime.assert_not_called()

@@ -16,7 +16,7 @@ from botocore.exceptions import ClientError
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from starlette.responses import JSONResponse
 
 from src.agentauth import routes as agent_routes
@@ -208,6 +208,24 @@ async def test_replay_store_failure_fails_closed_before_door(bridge, monkeypatch
     result = await bridge.client.post(mediator.PATH, json=packet(), headers=HEADERS)
     assert result.status_code == 503 and "replay store unavailable" in result.text
     assert not bridge.forwards and not bridge.deployed.writes
+
+
+@pytest.mark.asyncio
+async def test_github_private_assertion_has_its_own_signed_namespace(bridge, monkeypatch):
+    monkeypatch.setattr(mediator.time, "time", lambda: 1000)
+    token = assertion(
+        "get_user",
+        {},
+        tool="github___get_user",
+        rpc_id="request-one",
+        connection_id="00000000-0000-4000-8000-000000000001",
+    )
+    claims = await mediator.verify_facade(token, "get_user", {}, "request-one", namespace="github")
+    assert claims["tool"] == "github___get_user"
+    with pytest.raises(HTTPException):
+        await mediator.verify_facade(token, "get_user", {}, "request-one", namespace="knowledge")
+    with pytest.raises(HTTPException):
+        await mediator.verify_facade(token, "get_user", {}, "other-request", namespace="github")
 
 
 @pytest.mark.parametrize(

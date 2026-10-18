@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import FastAPI
@@ -17,7 +17,7 @@ from src.shared.database import get_db
 from src.shared.models.audit import AuditLog
 from src.shared.models.base import Base
 from src.shared.models.organization import Department, Organization, Team, User
-from src.shared.models.vault import OAuthConnectionAttempt, UserCredential
+from src.shared.models.vault import OAuthConnectionAttempt, OAuthConnectionBinding, UserCredential
 from src.shared.schemas.auth import TokenContext
 
 
@@ -86,10 +86,13 @@ async def test_jira_consent_creates_only_owner_pointer_after_callback(api, sessi
     params = identity.get_resource_oauth2_token.call_args.kwargs
     assert params["scopes"] == ["read:jira-work"]
     assert params["oauth2Flow"] == "USER_FEDERATION"
+    assert params["forceAuthentication"] is True
     assert params["resourceOauth2ReturnUrl"] == "https://example.com/api/auth/connections/oauth/return"
     assert params["resourceCredentialProviderName"] == "adp-tools-dev-atlassian-user"
     state = started.json()["state"]
     assert state == params["customState"]
+    attempt = (await session.execute(select(OAuthConnectionAttempt))).scalar_one()
+    assert attempt.requested_scopes == ["read:jira-work"]
     result = client.post("/auth/connections/oauth/return", json={"state": state, "session_uri": "opaque-session"})
     assert result.status_code == 201, result.text
     assert "token" not in result.text
@@ -99,6 +102,7 @@ async def test_jira_consent_creates_only_owner_pointer_after_callback(api, sessi
     assert rows[0].org_id == "org-acme" and rows[0].user_id == "user-alice"
     assert rows[0].service == "jira" and rows[0].provider == "agentcore-identity"
     assert rows[0].credential_type == "oauth_token" and rows[0].secret_arn.startswith("agentcore-identity:")
+    assert rows[0].scopes == {"oauth_scopes": ["read:jira-work"]}
     receipts = (await session.execute(select(AuditLog).where(AuditLog.event_type == "oauth_connection_created"))).scalars().all()
     assert len(receipts) == 1
     assert receipts[0].actor_id == "user-alice" and receipts[0].org_id == "org-acme"
@@ -124,6 +128,68 @@ async def test_callback_rejects_different_owner_and_wrong_session(api, session):
     app.dependency_overrides[get_current_user_context] = lambda: caller()
     assert client.post("/auth/connections/oauth/return", json={"state": state, "session_uri": "wrong-session"}).status_code == 403
     assert client.post("/auth/connections/oauth/return", json={"state": "unknown", "session_uri": "opaque-session"}).status_code == 403
+    identity.complete_resource_token_auth.assert_not_called()
+    assert (await session.execute(select(UserCredential))).scalars().all() == []
+
+
+@pytest.mark.asyncio
+async def test_callback_uses_requested_scope_snapshot_not_changed_defaults(api, session, monkeypatch):
+    client, _, identity = api
+    started = client.post("/auth/connections/oauth/github/start")
+    assert started.status_code == 200
+    scopes = connections_routes.PROVIDER_SCOPES["github"]
+    monkeypatch.setitem(connections_routes.PROVIDER_SCOPES, "github", (scopes[0], ["read:user", "repo"]))
+    result = client.post("/auth/connections/oauth/return", json={"state": started.json()["state"], "session_uri": "opaque-session"})
+    assert result.status_code == 201
+    credential = (await session.execute(select(UserCredential))).scalar_one()
+    assert credential.scopes == {"oauth_scopes": ["read:user"]}
+    assert identity.get_resource_oauth2_token.call_args.kwargs["scopes"] == ["read:user"]
+
+
+@pytest.mark.asyncio
+async def test_github_observation_is_bound_to_owner_and_removed_at_disconnect(api, session, monkeypatch):
+    from src.internal import credential_routes, github_oauth
+
+    monkeypatch.setenv("ADP_TOOLS_GITHUB_MEDIATOR_ENABLED", "true")
+    token_exchange = AsyncMock(return_value="synthetic-owner-token")
+    observe = AsyncMock(return_value=github_oauth.GithubObservation("213", ("read:user",), {"id": 213}))
+    monkeypatch.setattr(credential_routes, "_identity_access_token", token_exchange)
+    monkeypatch.setattr(github_oauth, "observe_github_user", observe)
+    client, _, _ = api
+    started = client.post("/auth/connections/oauth/github/start").json()
+    connected = client.post("/auth/connections/oauth/return", json={"state": started["state"], "session_uri": started["session_uri"]})
+    assert connected.status_code == 201, connected.text
+    binding = (await session.execute(select(OAuthConnectionBinding))).scalar_one()
+    assert binding.user_id == "user-alice" and binding.provider_account_id == "213"
+    assert binding.observed_scopes == ["read:user"] and binding.credential_id == connected.json()["id"]
+    token_exchange.assert_awaited_once()
+    assert token_exchange.call_args.args[0].user_id == token_exchange.call_args.args[1].id == "user-alice"
+    observe.assert_awaited_once_with("synthetic-owner-token")
+    assert "synthetic-owner-token" not in connected.text
+    disconnected = client.delete("/auth/connections/oauth/github")
+    assert disconnected.status_code == 200
+    assert disconnected.json() == {
+        "status": "disconnected",
+        "identity_token_revoked": False,
+        "provider_access_token_expires_at": None,
+        "private_assertion_max_seconds": 30,
+        "provider_token_revocation": "not_attempted",
+        "revocation_complete": False,
+    }
+    assert (await session.execute(select(OAuthConnectionBinding))).scalars().all() == []
+
+
+@pytest.mark.asyncio
+async def test_missing_or_invalid_scope_snapshot_requires_new_consent(api, session):
+    client, _, identity = api
+    started = client.post("/auth/connections/oauth/slack/start").json()
+    attempt = (await session.execute(select(OAuthConnectionAttempt))).scalar_one()
+    for snapshot in (None, ["users:read", "users:read"], ["bad scope"], []):
+        attempt.requested_scopes = snapshot
+        await session.commit()
+        response = client.post("/auth/connections/oauth/return", json={"state": started["state"], "session_uri": started["session_uri"]})
+        assert response.status_code == 403
+        assert response.json()["detail"]["error"] == "invalid_consent"
     identity.complete_resource_token_auth.assert_not_called()
     assert (await session.execute(select(UserCredential))).scalars().all() == []
 
@@ -179,11 +245,23 @@ async def test_disconnect_removes_only_owned_pointer_and_cancels_pending_consent
     assert (await session.execute(select(UserCredential).where(UserCredential.id == "oauth-alice"))).scalar_one_or_none()
     app.dependency_overrides[get_current_user_context] = lambda: caller()
     result = client.delete("/auth/connections/oauth/atlassian")
-    assert result.status_code == 200 and result.json() == {"status": "disconnected", "identity_token_revoked": False}
+    assert result.status_code == 200
+    assert result.json() == {
+        "status": "disconnected",
+        "identity_token_revoked": False,
+        "provider_access_token_expires_at": None,
+        "private_assertion_max_seconds": None,
+        "provider_token_revocation": "not_attempted",
+        "revocation_complete": False,
+    }
     assert (await session.execute(select(UserCredential))).scalars().all() == []
     receipts = (await session.execute(select(AuditLog).where(AuditLog.event_type == "oauth_connection_disconnected"))).scalars().all()
     assert len(receipts) == 1
     assert receipts[0].details["connection_id"] == "oauth-alice"
+    assert receipts[0].details["private_assertion_max_seconds"] is None
+    assert receipts[0].details["provider_token_revocation"] == "not_attempted"
+    assert receipts[0].details["revocation_complete"] is False
+    assert receipts[0].details["provider_access_token_expires_at"] is None
     assert receipts[0].actor_id == "user-alice" and receipts[0].details["user_id"] == "user-alice"
     assert client.delete("/auth/connections/oauth/atlassian").status_code == 200
     started = client.post("/auth/connections/oauth/atlassian/start")
@@ -242,3 +320,34 @@ def test_browser_return_redirects_to_settings_without_completing_consent(api, st
     failed = client.get("/auth/connections/oauth/return?error=access_denied", follow_redirects=False)
     assert failed.headers["location"] == "/settings/connections?oauth_consent=error"
     identity.complete_resource_token_auth.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fault", ("foreign_owner", "wrong_state", "wrong_session", "replayed_callback"))
+async def test_refused_callback_never_exchanges_or_observes_another_token(api, session, monkeypatch, fault):
+    from src.internal import credential_routes, github_oauth
+
+    monkeypatch.setenv("ADP_TOOLS_GITHUB_MEDIATOR_ENABLED", "true")
+    token_exchange = AsyncMock(return_value="synthetic-owner-token")
+    provider = AsyncMock(return_value=github_oauth.GithubObservation("213", ("read:user",), {"id": 213}))
+    monkeypatch.setattr(credential_routes, "_identity_access_token", token_exchange)
+    monkeypatch.setattr(github_oauth, "observe_github_user", provider)
+    client, app, identity = api
+    started = client.post("/auth/connections/oauth/github/start")
+    assert started.status_code == 200
+    attempt = started.json()
+    callback = {"state": attempt["state"], "session_uri": attempt["session_uri"]}
+    if fault == "foreign_owner":
+        app.dependency_overrides[get_current_user_context] = lambda: caller("user-bob")
+    elif fault == "wrong_state":
+        callback["state"] = "foreign-state"
+    elif fault == "wrong_session":
+        callback["session_uri"] = "foreign-session"
+    elif fault == "replayed_callback":
+        assert client.post("/auth/connections/oauth/return", json=callback).status_code == 201
+    before = (identity.complete_resource_token_auth.call_count, token_exchange.await_count, provider.await_count)
+    refused = client.post("/auth/connections/oauth/return", json=callback)
+    assert refused.status_code == 403
+    assert (identity.complete_resource_token_auth.call_count, token_exchange.await_count, provider.await_count) == before
+    assert provider.await_count == (1 if fault == "replayed_callback" else 0)
+    assert "synthetic-owner-token" not in refused.text

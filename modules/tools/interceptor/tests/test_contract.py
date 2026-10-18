@@ -54,7 +54,7 @@ def signed_event(fixture, *, claims_update=None, body_update=None, tenant="tenan
         "arguments_sha256": hashlib.sha256(_encoded(args)).hexdigest(),
         "receipt_id": "receipt-1", "issued_at": now - 1, "expires_at": now + 30,
     }
-    if method == "tools/call" and claims["tool"].startswith("knowledge___"):
+    if method == "tools/call" and claims["tool"].startswith(("knowledge___", "github___")):
         claims["rpc_id"] = body["id"]
     if claims_update:
         claims.update(claims_update)
@@ -399,18 +399,35 @@ def test_connected_jira_issue_is_forwarded_and_receipted(kms, monkeypatch):
                              },
                          }})
     request_result = handler(event, None)["mcp"]
-    assert "transformedGatewayResponse" not in request_result
-    forwarded = request_result["transformedGatewayRequest"]["body"]
-    assert forwarded["params"] == event["mcp"]["gatewayRequest"]["body"]["params"]
-    assert "adp_assertion" not in forwarded["params"]["arguments"]
+    assert "transformedGatewayRequest" not in request_result
+    assert request_result["transformedGatewayResponse"]["body"]["error"]["message"] == "user_bound_target_unavailable"
 
-    event["mcp"]["gatewayResponse"] = {"statusCode": 200, "body": {
-        "jsonrpc": "2.0", "id": 1, "result": {"issue": {"key": "TEST-123"}},
-    }}
-    response = handler(event, None)["mcp"]["transformedGatewayResponse"]
-    assert response["statusCode"] == 200
-    assert response["body"]["result"]["issue"] == {"key": "TEST-123"}
-    assert response["body"]["result"]["_meta"]["adp_receipt_id"] == "receipt-1"
+
+def test_github_requires_signed_observed_binding_before_private_dispatch(kms, monkeypatch):
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    binding = {
+        "connection_id": "00000000-0000-4000-8000-000000000001",
+        "revision": "00000000-0000-4000-8000-000000000002",
+        "account_id": "213",
+        "scopes_sha256": "a" * 64,
+        "credential_sha256": "b" * 64,
+    }
+    args = {}
+    event = signed_event(
+        "request.json", claims_update={
+            "connection_scopes": ["read:user"], "connection_id": binding["connection_id"],
+            "github_connection": binding,
+        }, body_update={"method": "tools/call", "params": {"name": "github___get_user", "arguments": args}},
+    )
+    forwarded = handler(event, None)["mcp"]["transformedGatewayRequest"]["body"]["params"]["arguments"]
+    assert set(forwarded) == {"adp_assertion"}
+    assert forwarded["adp_assertion"] == event["mcp"]["gatewayRequest"]["headers"]["x-adp-assertion"]
+    mismatched = signed_event(
+        "request.json", claims_update={
+            "connection_scopes": ["read:user"], "connection_id": "other-connection", "github_connection": binding,
+        }, body_update={"method": "tools/call", "params": {"name": "github___get_user", "arguments": {}}},
+    )
+    assert_denied(mismatched, "connection_binding_required")
 
 
 @pytest.mark.parametrize("tool,scopes,expected", [
@@ -428,11 +445,10 @@ def test_vendor_scope_is_checked_before_forwarding(kms, monkeypatch, tool, scope
     event = signed_event("request.json", claims_update={"connection_scopes": scopes},
                          body_update={"method": "tools/call", "params": {"name": tool, "arguments": {}}})
     result = handler(event, None)["mcp"]
-    if expected:
-        assert "transformedGatewayRequest" in result
-    else:
-        assert result["transformedGatewayResponse"]["body"]["error"]["message"] == "scope_not_granted"
-        assert "transformedGatewayRequest" not in result
+    assert result["transformedGatewayResponse"]["body"]["error"]["message"] == (
+        "user_bound_target_unavailable" if expected else "scope_not_granted"
+    )
+    assert "transformedGatewayRequest" not in result
 
 
 def test_forged_vendor_scopes_never_forward(kms, monkeypatch):

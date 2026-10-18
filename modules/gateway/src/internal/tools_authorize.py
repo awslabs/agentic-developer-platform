@@ -493,6 +493,18 @@ async def tools_authorize(
         return ceiling if budget.allowed else None
 
     connection_scopes = []
+    connection_id = None
+    github_connection = None
+    if os.environ.get("ADP_TOOLS_GITHUB_MEDIATOR_ENABLED") == "true" and bearer and (body.action == "list" or body.tool == "github___get_user"):
+        from src.internal.github_oauth import selected_github_connection
+
+        try:
+            _, _, github_connection = await selected_github_connection(db, user_id=human_id, tenant_id=tenant_id)
+        except HTTPException as exc:
+            if exc.status_code != 403:
+                raise
+    if body.action == "call" and body.tool.startswith("github___") and (body.tool != "github___get_user" or github_connection is None):
+        raise HTTPException(403, "GitHub connection unqualified")
     if (
         body.action == "call"
         and body.tool.split("___", 1)[0] in {"github", "jira", "slack"}
@@ -523,12 +535,16 @@ async def tools_authorize(
             and credential.team_id is None
             and credential.domain_app_id is None
             and credential.agent_consent is True
+            and isinstance(credential.id, str)
+            and credential.id
+            and (body.tool != "github___get_user" or github_connection is not None and credential.id == github_connection["connection_id"])
             and workload_name.endswith("-oauth-user")
             and credential.secret_arn == f"agentcore-identity:{workload_name}:{provider}"
             and credential.scopes == {"oauth_scopes": expected_scopes}
             and (credential.expires_at is None or credential.expires_at.replace(tzinfo=UTC) > datetime.now(UTC))
         ):
             connection_scopes = expected_scopes
+            connection_id = credential.id
         if required_scope not in connection_scopes:
             raise HTTPException(403, "scope_not_granted")
     if body.action == "list":
@@ -539,18 +555,24 @@ async def tools_authorize(
         # Replace stale policy snapshots and discover newly exposed operations;
         # eligible()/permitted() still enforce existing grants and consent.
         catalog = [
-            entry for entry in catalog if not isinstance(entry, dict) or not str(entry.get("name", "")).startswith(("knowledge___", "credentials___"))
+            entry
+            for entry in catalog
+            if not isinstance(entry, dict) or not str(entry.get("name", "")).startswith(("knowledge___", "credentials___", "github___"))
         ]
         catalog.extend(
             {"name": entry["name"].replace(".", "___", 1), "description": entry["description"], "inputSchema": entry["inputSchema"]}
             for entry in catalogue["tools"]
-            if entry.get("connector") in {"knowledge", "credentials"}
+            if entry.get("connector") in {"knowledge", "credentials", "github"}
         )
         try:
             tools = [ToolDescription.model_validate(entry) for entry in catalog]
         except ValidationError:
             raise HTTPException(503, "tool catalog unavailable") from None
-        listing = [tool.model_dump(by_alias=True) for tool in tools if await permitted(tool.name)]
+        listing = [
+            tool.model_dump(by_alias=True)
+            for tool in tools
+            if (not tool.name.startswith("github___") or github_connection is not None) and await permitted(tool.name)
+        ]
     else:
         estimated_cost = await permitted(body.tool)
         if not estimated_cost:
@@ -576,6 +598,8 @@ async def tools_authorize(
         "workload_id": workload_id,
         "run_expires_at": run_expires_at,
         "connection_scopes": connection_scopes,
+        "connection_id": connection_id,
+        "github_connection": github_connection if body.tool == "github___get_user" else None,
     }
     if body.action == "list":
         decision["tools"] = listing

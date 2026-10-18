@@ -43,13 +43,17 @@ def canonical(value):
 
 def target_binding(gateway_id: str, target: dict, gateway: dict, *, metadata_only=False) -> dict:
     """Require the reviewed private mediator, not an arbitrary dynamic URL."""
-    if os.environ.get("ADP_TOOLS_KNOWLEDGE_MEDIATOR_ENABLED") != "true":
+    namespace = target.get("name")
+    if namespace not in {"knowledge", "github"}:
+        raise ValueError("unsupported private target")
+    prefix = f"ADP_TOOLS_{namespace.upper()}"
+    if os.environ.get(prefix + "_MEDIATOR_ENABLED") != "true":
         raise ValueError("mediator disabled")
-    source = os.environ.get("ADP_TOOLS_KNOWLEDGE_SOURCE_REVISION", "")
-    endpoint = os.environ.get("ADP_TOOLS_KNOWLEDGE_MEDIATOR_URL", "")
+    source = os.environ.get(prefix + "_SOURCE_REVISION", "")
+    endpoint = os.environ.get(prefix + "_MEDIATOR_URL", "")
     parsed = urlsplit(endpoint)
     region = os.environ.get("AWS_REGION", "")
-    expected_id = os.environ.get("ADP_TOOLS_KNOWLEDGE_TARGET_ID", "")
+    expected_id = os.environ.get(prefix + "_TARGET_ID", "")
     allowed_states = {"READY", "CREATING", "UPDATING", "SYNCHRONIZING"} if metadata_only else {"READY"}
     mcp = target.get("targetConfiguration", {}).get("mcp", {}).get("mcpServer", {})
     if (
@@ -63,12 +67,12 @@ def target_binding(gateway_id: str, target: dict, gateway: dict, *, metadata_onl
         or parsed.query
         or parsed.fragment
         or parsed.port not in (None, 443)
-        or not re.fullmatch(r"/[A-Za-z0-9_-]+/internal/v1/tools/knowledge/mcp", parsed.path)
-        or gateway_id != os.environ.get("ADP_TOOLS_KNOWLEDGE_GATEWAY_ID")
+        or not re.fullmatch(rf"/[A-Za-z0-9_-]+/internal/v1/tools/{namespace}/mcp", parsed.path)
+        or gateway_id != os.environ.get(prefix + "_GATEWAY_ID")
         or not target.get("targetId")
         or (expected_id and target["targetId"] != expected_id)
         or (not metadata_only and not expected_id)
-        or target.get("name") != "knowledge"
+        or target.get("name") != namespace
         or target.get("status") not in allowed_states
         or mcp.get("endpoint") != endpoint
         or mcp.get("listingMode") != "DYNAMIC"
@@ -171,7 +175,7 @@ def publish_catalogue(*, binding: dict, tools: list, client, table_name: str, no
     tools = validate_tools(tools)
     record = {
         "version": "1",
-        "issuer": "adp-private-knowledge-mediator",
+        "issuer": "adp-private-" + binding["target_name"] + "-mediator",
         "binding": binding,
         "observed_at": now,
         "expires_at": now + TTL_SECONDS,
@@ -200,7 +204,7 @@ def read_catalogue(gateway_id: str, target: dict, gateway: dict) -> list | None:
         now = time.time()
         if (
             record.get("version") != "1"
-            or record.get("issuer") != "adp-private-knowledge-mediator"
+            or record.get("issuer") != "adp-private-" + binding["target_name"] + "-mediator"
             or record.get("binding") != binding
             or type(record.get("observed_at")) is not int
             or type(record.get("expires_at")) is not int

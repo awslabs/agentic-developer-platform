@@ -26,6 +26,7 @@ class OAuthProviderTests(unittest.TestCase):
         self.assertIn('toset(["github", "atlassian", "slack"])', source)
         self.assertIn('variable "oauth_provider_credentials_version"', source)
         self.assertIn('variable "oauth_return_url"', source)
+        self.assertIn('(api/)?auth/connections/oauth/return', source)
         workload = (INFRA / "oauth-providers.tf").read_text()
         self.assertIn('resource "aws_bedrockagentcore_workload_identity" "oauth_user"', workload)
         self.assertIn('allowed_resource_oauth2_return_urls = [var.oauth_return_url]', workload)
@@ -33,7 +34,7 @@ class OAuthProviderTests(unittest.TestCase):
 
     def test_vendor_targets_are_optional_and_use_identity_oauth(self):
         target = (INFRA / "main.tf").read_text().split('resource "aws_bedrockagentcore_gateway_target" "user_connections" {', 1)[1].split('\nresource ', 1)[0]
-        self.assertIn('for_each           = var.oauth_provider_secret_ids', target)
+        self.assertIn('vendor != "github"', target)
         self.assertIn('credential_provider_arn', target)
         self.assertIn('grant_type         = "AUTHORIZATION_CODE"', target)
         self.assertIn('scopes             = local.oauth_target_scopes[each.key]', target)
@@ -41,6 +42,10 @@ class OAuthProviderTests(unittest.TestCase):
         self.assertIn('var.assertion_signing_key_arn != ""', target)
         self.assertIn('open_api_schema {', target)
         self.assertIn('aws_bedrockagentcore_gateway_target.user_connections', (INFRA / "outputs.tf").read_text())
+        mediated = (INFRA / "main.tf").read_text().split('resource "aws_bedrockagentcore_gateway_target" "github_user" {', 1)[1].split('\nresource ', 1)[0]
+        self.assertIn('gateway_iam_role { service = "execute-api" }', mediated)
+        self.assertIn('endpoint     = var.github_mediator_endpoint', mediated)
+        self.assertIn('private_endpoint {', mediated)
         for name, operations in (("github", {"get_user"}), ("jira", {"get_issue"}), ("slack", {"get_user", "post_message"})):
             schema = (INFRA.parent / "schemas" / f"{name}.yaml").read_text()
             self.assertIn("openapi: 3.0.3", schema)
@@ -59,6 +64,12 @@ class OAuthProviderTests(unittest.TestCase):
         self.assertIn('data "aws_secretsmanager_secret" "gateway_oauth"', bootstrap)
         self.assertNotIn('secret_version', bootstrap)
         self.assertNotIn('secret_string', outputs + bootstrap)
+
+    def test_public_return_route_matches_gateway_configuration(self):
+        configmap = (INFRA.parents[2] / "gateway" / "k8s" / "configmap.yaml").read_text()
+        variables = (INFRA / "variables.tf").read_text()
+        self.assertIn('BG_OAUTH_RETURN_URL: "__GATEWAY_BASE_URL__/api/auth/connections/oauth/return"', configmap)
+        self.assertIn('(api/)?auth/connections/oauth/return', variables)
 
 if __name__ == "__main__":
     unittest.main()

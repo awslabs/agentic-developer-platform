@@ -68,7 +68,7 @@ data:
   # without auth headers.
   BG_GATEWAY_BASE_URL: "__GATEWAY_BASE_URL__"
   BG_OAUTH_WORKLOAD_NAME: "adp-tools-__ENVIRONMENT__-oauth-user"
-  BG_OAUTH_RETURN_URL: "__GATEWAY_BASE_URL__/auth/connections/oauth/return"
+  BG_OAUTH_RETURN_URL: "__GATEWAY_BASE_URL__/api/auth/connections/oauth/return"
 
   # S3 bucket + key where the CloudFormation template YAML lives.  The gateway
   # pre-signs a GET URL on this object each time a user clicks "Connect AWS

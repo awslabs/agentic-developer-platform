@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import os
+import re
 import secrets
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlparse
@@ -20,7 +22,7 @@ from src.shared.database import get_db
 from src.shared.identity.oauth_providers import PROVIDER_SCOPES
 from src.shared.models.audit import AuditLog
 from src.shared.models.base import new_uuid
-from src.shared.models.vault import OAuthConnectionAttempt, UserCredential
+from src.shared.models.vault import OAuthConnectionAttempt, OAuthConnectionBinding, UserCredential
 
 from .middleware import get_current_user_context
 from .vault_routes import _resolve_user_id_in_context
@@ -65,6 +67,17 @@ class CompleteConsent(BaseModel):
     session_uri: str
 
 
+def _scope_snapshot(value):
+    if (
+        not isinstance(value, list)
+        or not 0 < len(value) <= 32
+        or any(not isinstance(scope, str) or re.fullmatch(r"[\x21\x23-\x5B\x5D-\x7E]{1,128}", scope) is None for scope in value)
+        or len(set(value)) != len(value)
+    ):
+        return None
+    return list(value)
+
+
 @router.post("/{provider}/start")
 async def start_connection(
     provider: str,
@@ -76,7 +89,10 @@ async def start_connection(
     if provider not in PROVIDER_SCOPES:
         raise HTTPException(status_code=404, detail={"error": "unknown_provider"})
     workload_name, return_url = _identity_config()
-    service, scopes = PROVIDER_SCOPES[provider]
+    service, configured_scopes = PROVIDER_SCOPES[provider]
+    scopes = _scope_snapshot(configured_scopes)
+    if scopes is None:
+        raise HTTPException(status_code=503, detail={"error": "oauth_unavailable"})
     existing = await db.scalar(
         select(UserCredential.id).where(
             UserCredential.org_id == caller.org_id,
@@ -97,6 +113,7 @@ async def start_connection(
             resourceCredentialProviderName=provider_name,
             scopes=scopes,
             oauth2Flow="USER_FEDERATION",
+            forceAuthentication=True,
             resourceOauth2ReturnUrl=return_url,
             customState=state,
         )
@@ -111,6 +128,7 @@ async def start_connection(
             user_id=caller.user_id,
             provider=provider,
             session_uri=response["sessionUri"],
+            requested_scopes=scopes,
             expires_at=datetime.now(UTC) + timedelta(minutes=10),
         )
     )
@@ -149,7 +167,10 @@ async def complete_connection(
         or not secrets.compare_digest(attempt.session_uri, body.session_uri)
     ):
         raise HTTPException(status_code=403, detail={"error": "invalid_consent"})
-    service, scopes = PROVIDER_SCOPES[attempt.provider]
+    scopes = _scope_snapshot(attempt.requested_scopes)
+    if scopes is None or attempt.provider not in PROVIDER_SCOPES:
+        raise HTTPException(status_code=403, detail={"error": "invalid_consent"})
+    service, _ = PROVIDER_SCOPES[attempt.provider]
     existing = await db.scalar(
         select(UserCredential.id).where(
             UserCredential.org_id == caller.org_id,
@@ -179,6 +200,17 @@ async def complete_connection(
         agent_consent=True,
     )
     db.add(credential)
+    if attempt.provider == "github" and os.environ.get("ADP_TOOLS_GITHUB_MEDIATOR_ENABLED") == "true":
+        from src.internal.credential_routes import _identity_access_token
+        from src.internal.github_oauth import new_github_binding, observe_github_user
+        from src.shared.models.organization import User
+
+        owner = await db.scalar(select(User).where(User.id == caller.user_id, User.org_id == caller.org_id, User.user_kind == "human"))
+        if owner is None:
+            raise HTTPException(403, "current human required")
+        token = await _identity_access_token(credential, owner, identity)
+        observation = await observe_github_user(token)
+        db.add(new_github_binding(credential, observation))
     db.add(
         AuditLog(
             org_id=caller.org_id,
@@ -201,6 +233,13 @@ async def disconnect_connection(
     if provider not in PROVIDER_SCOPES:
         raise HTTPException(status_code=404, detail={"error": "unknown_provider"})
     service, _ = PROVIDER_SCOPES[provider]
+    capability = {
+        "identity_token_revoked": False,
+        "provider_token_revocation": "not_attempted",
+        "revocation_complete": False,
+        "provider_access_token_expires_at": None,
+        "private_assertion_max_seconds": 30 if provider == "github" else None,
+    }
     pointer = await db.scalar(
         select(UserCredential)
         .where(
@@ -219,6 +258,7 @@ async def disconnect_connection(
         )
     )
     if pointer:
+        await db.execute(delete(OAuthConnectionBinding).where(OAuthConnectionBinding.credential_id == pointer.id))
         await db.delete(pointer)
         db.add(
             AuditLog(
@@ -230,7 +270,7 @@ async def disconnect_connection(
                     "provider": provider,
                     "user_id": caller.user_id,
                     "connection_id": pointer.id,
-                    "identity_token_revoked": False,
+                    **capability,
                 },
             )
         )
@@ -244,4 +284,4 @@ async def disconnect_connection(
             )
         )
     await db.commit()
-    return {"status": "disconnected", "identity_token_revoked": False}
+    return {"status": "disconnected", **capability}
