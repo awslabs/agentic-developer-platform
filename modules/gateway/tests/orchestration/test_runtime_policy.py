@@ -306,10 +306,11 @@ async def broker_client(session, assignment, monkeypatch):
     session.add(ChannelTenantMap(provider="github", provider_scope_id="aws-e", org_id=ORG_A, installation_id=str(INSTALLATION_A)))
     await session.flush()
     caller = SimpleNamespace(tenant_id=ORG_A, invocation_id="worker", principal="worker#1")
+    journal = {}
     runtime = SimpleNamespace(
-        authenticate=lambda *_: (None, caller, None, assignment.grant),
+        authenticate=lambda *_: (SimpleNamespace(uid="worker-pod"), caller, None, assignment.grant),
         validate_flow=AsyncMock(),
-        store=SimpleNamespace(_read=lambda *_: assignment.execution),
+        store=SimpleNamespace(_read=lambda pk, sk: journal if pk == "PODTASK#worker-pod" and sk == "DELIVERY" else assignment.execution),
     )
 
     class SessionContext:
@@ -341,6 +342,7 @@ async def broker_client(session, assignment, monkeypatch):
             mint=mint,
             reviewer=reviewer,
             revoke=revoke,
+            journal=journal,
             body={"invocation_id": "worker", "installation_id": INSTALLATION_A, "repo_owner": "aws-e", "repo_name": "adp"},
         )
 
