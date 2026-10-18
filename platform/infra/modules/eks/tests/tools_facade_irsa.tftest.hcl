@@ -43,10 +43,12 @@ run "dedicated_invoke_only_role" {
   assert {
     condition = (
       jsondecode(aws_iam_role_policy.tools_facade_authorize[0].policy).Statement[0].Action == ["execute-api:Invoke"] &&
-      jsondecode(aws_iam_role_policy.tools_facade_authorize[0].policy).Statement[0].Resource == var.tools_internal_authorize_api_arn &&
-      aws_iam_role_policy.tools_facade_authorize[0].role == aws_iam_role.tools_facade_irsa.id
+      jsondecode(aws_iam_role_policy.tools_facade_authorize[0].policy).Statement[0].Resource == [var.tools_internal_authorize_api_arn, replace(var.tools_internal_authorize_api_arn, "/tools/authorize", "/tools/native-dispatch")] &&
+      aws_iam_role_policy.tools_facade_authorize[0].role == aws_iam_role.tools_facade_irsa.id &&
+      jsondecode(aws_iam_role_policy.tools_reconciler_native_cleanup[0].policy).Statement[0].Resource == replace(var.tools_internal_authorize_api_arn, "/tools/authorize", "/tools/native-cleanup") &&
+      aws_iam_role_policy.tools_reconciler_native_cleanup[0].role == aws_iam_role.tools_reconciler_irsa.id
     )
-    error_message = "The façade may invoke only the internal authorization API route."
+    error_message = "Facade dispatch and reconciler cleanup must use separate exact internal routes and roles."
   }
   override_data {
     target = data.aws_caller_identity.current

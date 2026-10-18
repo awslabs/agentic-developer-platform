@@ -854,12 +854,27 @@ class ProxyService(IProxyService):
                 try:
                     request_body = json.dumps(request.model_dump(exclude_none=True))
                     if context is not None:
+                        from src.agentauth.native_test_model import begin_native_model_dispatch
+
+                        await begin_native_model_dispatch(
+                            context,
+                            body=request_body.encode(),
+                            model=model_id,
+                            route="/v1/messages",
+                            request_id=pricing_capture.request_id if pricing_capture else None,
+                            client=client,
+                        )
                         context._budget_provider_started = True
                     response = await client.invoke_model(
                         modelId=model_id,
                         body=request_body,
                         contentType="application/json",
                         accept="application/json",
+                        **(
+                            {"_native_test_before_submit": context._native_test_handoff.before_submit}
+                            if context is not None and context._native_test_handoff is not None
+                            else {}
+                        ),
                     )
                 except Exception as exc:
                     if pricing_capture is not None:
@@ -922,12 +937,28 @@ class ProxyService(IProxyService):
             try:
                 request_body = json.dumps(request.model_dump(exclude_none=True))
                 if context is not None:
+                    from src.agentauth.native_test_model import begin_native_model_dispatch
+
+                    await begin_native_model_dispatch(
+                        context,
+                        body=request_body.encode(),
+                        model=model_id,
+                        route="/v1/messages",
+                        request_id=pricing_capture.request_id if pricing_capture else None,
+                        client=client,
+                        stream=True,
+                    )
                     context._budget_provider_started = True
                 response = await client.invoke_model_with_response_stream(
                     modelId=model_id,
                     body=request_body,
                     contentType="application/json",
                     accept="application/json",
+                    **(
+                        {"_native_test_before_submit": context._native_test_handoff.before_submit}
+                        if context is not None and context._native_test_handoff is not None
+                        else {}
+                    ),
                 )
             except Exception as exc:
                 if pricing_capture is not None:

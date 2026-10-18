@@ -34,6 +34,11 @@ from door.browse_backend import (
 ZOEKT_URL = "http://zoekt:6070"
 
 
+@pytest.fixture(autouse=True)
+def configured_backend_key(monkeypatch):
+    monkeypatch.setenv("ZOEKT_API_KEY", "offline-backend-key-" * 4)
+
+
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------

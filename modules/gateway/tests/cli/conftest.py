@@ -222,6 +222,7 @@ def adp_bin(cli_dir: Path, tmp_path: Path) -> Path:
         "bg-cognito-auth.sh",
         "bg-gateway-proxy.py",
         "adp_common.py",
+        "adp_native_test.py",
         # Issue #5413: `adp` resolves the selected deployment through this at
         # entry, so without it every command in an installed prefix fails.
         "adp_deployments.py",

@@ -18,6 +18,7 @@ import httpx
 
 from .acl import SearchHit
 from .tracing import get_tracer
+from .zoekt_transport import ZoektUnavailable, search_json
 
 log = logging.getLogger(__name__)
 
@@ -26,10 +27,6 @@ _search_tracer = get_tracer("knowledge-layer.door.search")
 # Default timeout for Zoekt API requests (seconds)
 DEFAULT_TIMEOUT = 10.0
 DEFAULT_LIMIT = 50
-
-
-class ZoektUnavailable(Exception):
-    """Search could not be completed; do not report an empty result."""
 
 
 class SearchBackend(Protocol):
@@ -111,29 +108,15 @@ class ZoektSearchBackend:
             repo_filter = _build_repo_filter(repo_ids)
             zoekt_query = f"({query}) r:{repo_filter}"
 
-        payload: dict[str, Any] = {"q": zoekt_query, "num": limit}
-
         with _search_tracer.start_as_current_span(
             "zoekt_search",
             attributes={"query": query[:100], "limit": limit},
         ):
             try:
-                async with httpx.AsyncClient(timeout=self._timeout) as client:
-                    resp = await client.post(
-                        f"{self._base_url}/api/search",
-                        json=payload,
-                        headers={"Authorization": f"Bearer {self._api_key}"},
-                    )
-                    resp.raise_for_status()
-                    data = resp.json()
-                    if not isinstance(data, dict) or not isinstance(data.get("Result", data.get("result")), dict):
-                        raise ZoektUnavailable()
-            except httpx.TimeoutException:
-                log.warning("zoekt search timed out after %.1fs", self._timeout)
-                raise ZoektUnavailable() from None
-            except httpx.HTTPStatusError as e:
-                log.warning("zoekt returned HTTP %d", e.response.status_code)
-                raise ZoektUnavailable() from None
+                data = await search_json(
+                    self._base_url, zoekt_query, limit=limit,
+                    timeout=self._timeout, api_key=self._api_key,
+                )
             except Exception:
                 log.warning("zoekt search failed")
                 raise ZoektUnavailable() from None

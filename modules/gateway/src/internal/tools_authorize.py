@@ -6,7 +6,7 @@ import os
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Literal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
+from starlette.responses import JSONResponse
 
 from src.activity.service import ActivityService
 from src.agentauth.adapter import CREDENTIAL_HEADER
@@ -22,9 +23,12 @@ from src.agentauth.bootstrap import BootstrapRefusedError
 from src.agentauth.chat_data_routes import contract_errors
 from src.agentauth.chat_tools import authenticate_crew
 from src.agentauth.execution import ExecutionStateError
+from src.agentauth.native_test_enrollment import CAPABILITY_HEADER, OPERATION_HEADER, NativeTestStore
+from src.agentauth.native_test_runtime import NativeTestRuntime
 from src.agentauth.routes import get_agent_runtime, require_agent_transport
 from src.agentauth.run_credential import CredentialError
 from src.agentauth.store import AuthorityStoreError
+from src.agentauth.test_run_admission_store import AdmissionRefusedError, canonical
 from src.agentauth.workload import WORKLOAD_HEADER, WorkloadRefusedError
 from src.auth.agent_registry import parse_assumed_role_arn
 from src.auth.caller_provenance import verified_caller_identity
@@ -59,13 +63,29 @@ class ToolsAuthorizationBody(BaseModel):
     action: Literal["call", "list", "recover", "close"] = "call"
     tool: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]{0,63}___[a-z][a-z0-9_]{0,63}$")
     arguments: dict = Field(default_factory=dict)
+    request_id: UUID | None = None
+    execution_id: UUID | None = None
+    ttl_seconds: int | None = Field(default=None, strict=True, ge=1, le=900)
 
     @model_validator(mode="after")
     def require_operation(self):
         if (
             (self.action == "call" and self.tool is None)
             or (self.action == "list" and (self.tool or self.arguments))
-            or (self.action in ("recover", "close") and (self.tool is None or self.arguments))
+            or (self.action == "close" and (self.tool is None or self.arguments))
+            or (
+                self.action == "recover"
+                and (
+                    self.tool is None
+                    or self.arguments
+                    and not (
+                        self.tool == "code_interpreter___execute"
+                        and self.request_id is not None
+                        and self.execution_id is not None
+                        and self.ttl_seconds is None
+                    )
+                )
+            )
         ):
             raise ValueError("invalid tools operation")
         return self
@@ -131,6 +151,146 @@ async def authenticate_human(request: Request, db: AsyncSession):
         raise HTTPException(403, "tool authority refused") from None
 
 
+async def require_ordinary_tool_identity(request, *, human_id, subject_id, aliases=(), permit_native=False, operation_body=None, tenant_id=None):
+    """Resolve designation only to an explicitly composed native adapter.
+
+    Read the protected registry even when native headers are absent. Recovery
+    and close can perform paid work too. A policy ceiling, model capability or
+    JSON allow receipt cannot authorize any designated lifecycle effect.
+    """
+    try:
+        runtime = getattr(request.app.state, "native_test_runtime", None)
+        if type(runtime) is not NativeTestRuntime or type(runtime.store) is not NativeTestStore:
+            raise AdmissionRefusedError("native_test_registry_unavailable")
+        if not isinstance(subject_id, str) or not subject_id:
+            raise AdmissionRefusedError("native_test_subject_unavailable")
+        designated = []
+        for subject in sorted({subject_id, human_id, *aliases}):
+            if await run_in_threadpool(runtime.store.designation, subject) is not None:
+                designated.append(subject)
+        if designated:
+            from src.agentauth.native_test_facade_admission import NativeFacadeAdmission
+
+            if (
+                not permit_native
+                or designated != [subject_id]
+                or type(runtime.tool_admission) is not NativeFacadeAdmission
+                or runtime.tool_admission.enrollment is not runtime.enrollment
+                or runtime.enrollment.store is not runtime.store
+            ):
+                raise AdmissionRefusedError("native_test_all_in_tool_dispatch_unavailable")
+            return runtime.tool_admission
+        scoped = any(name in request.headers for name in (CAPABILITY_HEADER, OPERATION_HEADER))
+        if scoped:
+            from src.agentauth.native_test_facade_admission import NativeFacadeAdmission
+            from src.agentauth.native_test_interpreter_runtime import NativeInterpreterRuntime
+
+            if (
+                not permit_native
+                or type(runtime.tool_admission) is not NativeFacadeAdmission
+                or runtime.tool_admission.enrollment is not runtime.enrollment
+                or runtime.enrollment.store is not runtime.store
+                or type(runtime.enrollment._effect_runtime) is not NativeInterpreterRuntime
+            ):
+                raise AdmissionRefusedError("native_operator_dispatch_unavailable")
+            runtime.require_enrollment()
+            return runtime.tool_admission
+        if operation_body is not None and tenant_id:
+            # These permanent original claims precede provider dispatch. Scope
+            # header omission cannot change the funding of an existing UUID.
+            from src.agentauth.test_run_admission_store import digest
+
+            if operation_body.request_id is not None:
+                key = runtime.store.key(tenant_id, "REQUEST", digest({"user_id": human_id, "request_id": str(operation_body.request_id)}))
+                if await run_in_threadpool(runtime.store.document, key, "native_test_interpreter_request_v1") is not None:
+                    raise AdmissionRefusedError("native_operator_original_funding_required")
+            if operation_body.execution_id is not None:
+                key = runtime.store.key(tenant_id, "EXECUTION_OWNER", str(operation_body.execution_id))
+                if await run_in_threadpool(runtime.store.document, key, "native_test_interpreter_execution_v1") is not None:
+                    raise AdmissionRefusedError("native_operator_original_funding_required")
+        if any(name in request.headers for name in (CAPABILITY_HEADER, OPERATION_HEADER)):
+            raise AdmissionRefusedError("native_test_designation_refused")
+    except Exception as exc:
+        reason = str(exc) if isinstance(exc, AdmissionRefusedError) else "native_test_registry_unavailable"
+        raise HTTPException(403, reason, headers={"Cache-Control": "no-store"}) from None
+
+
+def native_headers(request):
+    values = []
+    for name in (CAPABILITY_HEADER, OPERATION_HEADER):
+        headers = request.headers.getlist(name)
+        if len(headers) != 1 or not headers[0]:
+            raise HTTPException(403, "native_test_facade_identity_refused", headers={"Cache-Control": "no-store"})
+        values.append(headers[0])
+    return values
+
+
+class NativeDispatchBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    call: ToolsAuthorizationBody
+    proof: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$", repr=False)
+
+
+class NativeReconcileBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    tenant_id: str = Field(min_length=1, max_length=255)
+    run_id: str = Field(min_length=36, max_length=36)
+    operation_id: str = Field(min_length=36, max_length=36)
+    execution_id: str = Field(min_length=36, max_length=36)
+    tool: Literal["websearch___search", "browser___start", "code_interpreter___start"]
+
+
+@router.post("/tools/native-cleanup")
+@contract_errors
+async def native_reconcile_cleanup(body: NativeReconcileBody, request: Request):
+    from src.agentauth.native_test_lifecycle import NativeTestLifecycle
+
+    role = os.environ.get("ADP_TOOLS_RECONCILER_ROLE_ARN", "")
+    verified = parse_assumed_role_arn(verified_caller_identity(request, settings=get_settings()) or "")
+    runtime = getattr(request.app.state, "native_test_runtime", None)
+    if (
+        not role
+        or role != verified
+        or type(runtime) is not NativeTestRuntime
+        or type(runtime.tool_lifecycle) is not NativeTestLifecycle
+        or runtime.tool_lifecycle.enrollment is not runtime.enrollment
+    ):
+        raise HTTPException(403, "native_test_cleanup_identity_refused", headers={"Cache-Control": "no-store"})
+    try:
+        reply = await runtime.tool_lifecycle.reconcile_cleanup(**body.model_dump())
+    except AdmissionRefusedError as exc:
+        raise HTTPException(403, str(exc), headers={"Cache-Control": "no-store"}) from None
+    return JSONResponse(reply, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
+
+
+@router.post("/tools/native-dispatch")
+@contract_errors
+async def native_dispatch(body: NativeDispatchBody, request: Request, db: AsyncSession = Depends(get_db)):
+    require_facade(request)
+    context, user, _ = await authenticate_human(request, db)
+    adapter = await require_ordinary_tool_identity(
+        request,
+        human_id=user.id,
+        subject_id=context._authenticated_subject_id or context.user_id,
+        aliases=(context.user_id,),
+        permit_native=True,
+    )
+    if adapter is None:
+        raise HTTPException(403, "native_test_facade_identity_refused")
+    credential, operation = native_headers(request)
+    try:
+        reply = await adapter.dispatch(
+            context=context,
+            credential=credential,
+            operation_id=operation,
+            body=canonical(body.call.model_dump(mode="json")).encode(),
+            proof=body.proof,
+        )
+    except AdmissionRefusedError as exc:
+        raise HTTPException(403, str(exc), headers={"Cache-Control": "no-store"}) from None
+    return JSONResponse(reply, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
+
+
 @router.post("/tools/authorize")
 @contract_errors
 async def tools_authorize(
@@ -172,6 +332,42 @@ async def tools_authorize(
         if user is None or user.user_kind != "human" or user.is_shadow or not user.team_id:
             raise HTTPException(403, "tool authority refused")
         team_id = user.team_id
+
+    async def check_native_designation(*, permit_native=False):
+        subject = (getattr(context, "_authenticated_subject_id", None) or context.user_id) if bearer else getattr(user, "cognito_sub", None)
+        aliases = (context.user_id,) if bearer else ()
+        return await require_ordinary_tool_identity(
+            request, human_id=human_id, subject_id=subject, aliases=aliases, permit_native=permit_native, operation_body=body, tenant_id=tenant_id
+        )
+
+    native = await check_native_designation(permit_native=bearer)
+    if native is not None:
+        credential, operation = native_headers(request)
+        if body.action == "close":
+            from src.agentauth.native_test_lifecycle import NativeTestLifecycle
+
+            lifecycle = getattr(request.app.state.native_test_runtime, "tool_lifecycle", None)
+            if type(lifecycle) is not NativeTestLifecycle or lifecycle.enrollment is not native.enrollment or body.execution_id is None:
+                raise HTTPException(403, "native_test_lifecycle_unavailable", headers={"Cache-Control": "no-store"})
+            try:
+                reply = await lifecycle.authorize_cleanup(
+                    context=context, credential=credential, operation_id=operation, execution_id=str(body.execution_id), tool=body.tool
+                )
+            except AdmissionRefusedError as exc:
+                raise HTTPException(403, str(exc), headers={"Cache-Control": "no-store"}) from None
+            return JSONResponse(reply, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
+        if body.action not in {"call", "list", "recover"}:
+            raise HTTPException(403, "native_test_facade_action_unavailable", headers={"Cache-Control": "no-store"})
+        try:
+            rate = await get_rate_limit_service(request).consume_tool_rate_limit(context, body.tool or "websearch___search")
+            if not rate.allowed:
+                raise HTTPException(429, "tool_rate_limit_exceeded", headers={"Retry-After": str(max(1, rate.retry_after_seconds or 1))})
+            reply = await native.prepare(
+                context=context, credential=credential, operation_id=operation, body=canonical(body.model_dump(mode="json")).encode()
+            )
+        except AdmissionRefusedError as exc:
+            raise HTTPException(403, str(exc), headers={"Cache-Control": "no-store"}) from None
+        return JSONResponse(reply, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
     if body.action in ("recover", "close"):
         if bearer:
             refreshed, owner, refreshed_team = await authenticate_human(request, db)
@@ -179,6 +375,7 @@ async def tools_authorize(
                 raise HTTPException(403, "tool authority refused")
         elif (await authenticate_crew(request) if crew else await authenticate_workload(request, runtime)) != context:
             raise HTTPException(404, "unknown_run")
+        await check_native_designation()
         return {
             "schema_version": "1.0",
             "allowed": True,
@@ -354,6 +551,7 @@ async def tools_authorize(
             raise HTTPException(403, "tool authority refused")
     elif (await authenticate_crew(request) if crew else await authenticate_workload(request, runtime)) != context:
         raise HTTPException(404, "unknown_run")
+    await check_native_designation()
     decision = {
         "schema_version": "1.0",
         "allowed": True,
@@ -393,4 +591,7 @@ async def tools_authorize(
             )
         except (ClientError, BotoCoreError):
             raise HTTPException(503, "tool activity unavailable") from None
+        # Activity persistence is awaited and may overlap a new designation.
+        # Read again as the last awaited work before returning an allow receipt.
+        await check_native_designation()
     return decision

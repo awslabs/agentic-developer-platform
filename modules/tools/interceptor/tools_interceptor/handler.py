@@ -8,6 +8,7 @@ import os
 import time
 
 from botocore.exceptions import BotoCoreError, ClientError
+from botocore.config import Config
 
 LOGGER = logging.getLogger(__name__)
 # Lambda's root logger defaults to WARNING; the allow/deny lines below are the only
@@ -102,7 +103,7 @@ def _verify_assertion(headers, now, response=False):
         raise ValueError("Expired assertion")
     import boto3
 
-    verified = boto3.client("kms").verify(
+    verified = boto3.client("kms", config=Config(connect_timeout=2, read_timeout=3, retries={"total_max_attempts": 1})).verify(
         KeyId=key_arn, Message=_encoded(claims), MessageType="RAW",
         Signature=signature, SigningAlgorithm="RSASSA_PSS_SHA_256",
     )

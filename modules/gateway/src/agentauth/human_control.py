@@ -21,6 +21,7 @@ class HumanControlSession:
     user_id: str
     tenant_id: str
     expires_at: datetime
+    token_record_id: str = ""
 
 
 async def require_live_human_membership(db: AsyncSession, *, user_id: str, tenant_id: str) -> None:
@@ -40,7 +41,9 @@ async def authorize_human_session(context: TokenContext, db: AsyncSession, *, no
         raise BootstrapRefusedError("direct human session required")
     user_id = await resolve_canonical_user_id(db, context.user_id, org_id=context.org_id)
     await require_live_human_membership(db, user_id=user_id, tenant_id=context.org_id)
-    return HumanControlSession(user_id=user_id, tenant_id=context.org_id, expires_at=context.expires_at)
+    return HumanControlSession(
+        user_id=user_id, tenant_id=context.org_id, expires_at=context.expires_at, token_record_id=context._authenticated_token_record_id
+    )
 
 
 def _protected_human_owner(store, *, tenant_id: str, run_id: str, generation: int, now: datetime) -> str:

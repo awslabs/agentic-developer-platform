@@ -23,7 +23,8 @@ class GatewayInterpreter:
         self.identifier = os.environ.get("ADP_CODE_INTERPRETER_ID", "")
         if not self.table:
             raise HTTPException(503, "Interpreter unavailable")
-        self.client = client or boto3.client("dynamodb", region_name=os.environ["AWS_REGION"])
+        self.client = client or boto3.client("dynamodb", region_name=os.environ["AWS_REGION"], config=Config(
+            connect_timeout=2, read_timeout=3, retries={"total_max_attempts": 1}))
         self.provider = provider
 
     def _provider(self):
@@ -91,13 +92,57 @@ class GatewayInterpreter:
         row = self._read(claims, arguments["execution_id"], "CODE_SESSION")
         if not row or row.get("session_handle", {}).get("S") != arguments["session_id"]:
             raise HTTPException(404, "Interpreter session not found")
+        self._native_session(row, claims)
         return row
+
+    @staticmethod
+    def _native_effect(session, arguments, claims, operation):
+        if "native_interpreter" not in session:
+            return
+        binding = claims.get("native_interpreter", {})
+        if (binding.get("kind") != "effect" or binding.get("tool") != "code_interpreter___" + operation
+                or binding.get("request_id") != arguments["request_id"]):
+            raise HTTPException(403, "Original native Interpreter effect required")
+
+    @staticmethod
+    def _native_session(row, claims):
+        binding = claims.get("native_interpreter")
+        original = row.get("native_interpreter", {}).get("S")
+        if original is None and binding is None:
+            return None
+        try:
+            original = json.loads(original)
+            if (not isinstance(binding, dict) or type(binding.get("version")) is not int or binding["version"] != 1
+                    or not isinstance(binding.get("run_id"), str) or not binding["run_id"]
+                    or binding.get("run_id") != original["run_id"] or binding["run_id"] != claims.get("run_id")
+                    or binding.get("execution_id") != row["execution_id"]["S"]
+                    or not isinstance(binding.get("operation_id"), str) or not binding["operation_id"]):
+                raise ValueError
+            if binding.get("kind") == "effect":
+                if (binding.get("reservation_id") != claims.get("receipt_id")
+                        or any(binding.get(field) != original[field] for field in
+                               ("session_deadline_at", "cleanup_deadline_at", "cleanup_attempts"))):
+                    raise ValueError
+            elif binding.get("kind") == "cleanup":
+                if (binding.get("original_operation_id") != original["operation_id"]
+                        or binding.get("reservation_id") != original["reservation_id"]
+                        or claims.get("receipt_id") != original["reservation_id"]
+                        or type(binding.get("attempt")) is not int or not 1 <= binding["attempt"] <= original["cleanup_attempts"]
+                        or type(binding.get("dispatch_deadline_at")) not in (int, float)
+                        or not time.time() < binding["dispatch_deadline_at"] <= original["cleanup_deadline_at"]):
+                    raise ValueError
+            else:
+                raise ValueError
+            return original
+        except (ValueError, TypeError, KeyError):
+            raise HTTPException(403, "Original native Interpreter binding required") from None
 
     def start(self, arguments, claims, revalidate):
         execution_id, request_id = arguments["execution_id"], arguments["request_id"]
         key = self._key(claims, execution_id, "CODE_SESSION")
         prior = self._read(claims, execution_id, "CODE_SESSION")
         if prior:
+            self._native_session(prior, claims)
             if prior.get("request_id", {}).get("S") != request_id:
                 raise HTTPException(409, "Interpreter session already claimed")
             return self._receipt(prior)
@@ -116,6 +161,24 @@ class GatewayInterpreter:
                "provider_identifier": {"S": self.identifier},
                "state": {"S": "unknown"}, "deadline_at": {"N": str(deadline)},
                "cleanup_partition": {"S": "due"}, "next_cleanup_at": {"N": str(deadline)}}
+        native = claims.get("native_interpreter")
+        if native is None and str(claims.get("workload_id", "")).startswith("native-test-"):
+            raise HTTPException(403, "Original native Interpreter start required")
+        if native is not None:
+            if (not isinstance(native, dict) or native.get("kind") != "effect"
+                    or native.get("tool") != "code_interpreter___start" or native.get("request_id") != request_id
+                    or native.get("reservation_id") != claims["receipt_id"]
+                    or type(native.get("session_deadline_at")) is not int or native["session_deadline_at"] != deadline
+                    or not now < deadline <= now + 300 or native.get("cleanup_attempts") != 2
+                    or type(native.get("cleanup_deadline_at")) is not int
+                    or not deadline <= native["cleanup_deadline_at"] <= now + 600):
+                raise HTTPException(403, "Original native Interpreter start required")
+            row["native_interpreter"] = {"S": _json(native).decode()}
+            self._native_session(row, claims)
+            # The facade's original funded cleanup/reconciler owns this root.
+            # Never enroll it in the provider's independent unbounded worker.
+            del row["cleanup_partition"]
+            del row["next_cleanup_at"]
         if not self._put(key, row):
             prior = self._read(claims, execution_id, "CODE_SESSION")
             if not prior:
@@ -181,6 +244,7 @@ class GatewayInterpreter:
 
     def execute(self, arguments, claims, revalidate):
         session = self._session(arguments, claims)
+        self._native_effect(session, arguments, claims, "execute")
         execution_id, request_id = arguments["execution_id"], arguments["request_id"]
         digest = hashlib.sha256(_json({"session_id": arguments["session_id"],
                                        "code": arguments["code"], "language": arguments["language"]})).hexdigest()
@@ -215,7 +279,8 @@ class GatewayInterpreter:
             try:
                 interpreter = CodeInterpreter(None, None, self.identifier, provider=self._provider())
                 result = interpreter.safe_result(interpreter.invoke(session["provider_id"]["S"],
-                    "startCommandExecution", {"command": "python -c " + shlex.quote(arguments["code"])}))
+                    "startCommandExecution", {"command": "python -c " + shlex.quote(arguments["code"])},
+                    native="native_interpreter" in session))
                 provider_id = result["taskId"]
                 if not isinstance(provider_id, str) or not 0 < len(provider_id) <= 256:
                     raise ValueError("Missing provider task")
@@ -230,16 +295,23 @@ class GatewayInterpreter:
 
     def result(self, arguments, claims):
         session = self._session(arguments, claims)
+        self._native_effect(session, arguments, claims, "result")
         row = self._read(claims, arguments["execution_id"], "CODE_OP#" + arguments["request_id"])
         if (not row or row.get("session_handle", {}).get("S") != arguments["session_id"]
                 or row.get("provider_task_id", {}).get("S") != arguments["provider_id"]):
             raise HTTPException(404, "Interpreter operation not found")
         if row["state"]["S"] in {"confirmed", "failed"} or "provider_id" not in session:
             return self._receipt(row)
+        if "native_interpreter" in session and not self._put(
+                self._key(claims, arguments["execution_id"], "CODE_NATIVE_POLL#" + arguments["request_id"]),
+                {"operation_id": {"S": claims["native_interpreter"]["operation_id"]}, "state": {"S": "claimed"}}):
+            # Managed redelivery and a lost claim acknowledgement cannot poll
+            # again. An unresolved first observation retains the original hold.
+            return self._receipt(row)
         try:
             interpreter = CodeInterpreter(None, None, self.identifier, provider=self._provider())
             data = interpreter.safe_result(interpreter.invoke(session["provider_id"]["S"],
-                "getTask", {"taskId": row["provider_task_id"]["S"]}))
+                "getTask", {"taskId": row["provider_task_id"]["S"]}, native="native_interpreter" in session))
             data.pop("taskId", None)
             if "taskStatus" in data:
                 data["status"] = data.pop("taskStatus")
@@ -270,6 +342,7 @@ class GatewayInterpreter:
         if not isinstance(arguments.get("path"), str) or not PATH.fullmatch(arguments["path"]):
             raise HTTPException(422, "Invalid interpreter path")
         session = self._session(arguments, claims)
+        self._native_effect(session, arguments, claims, "file")
         execution_id, request_id = arguments["execution_id"], arguments["request_id"]
         digest = hashlib.sha256(_json({"session_id": arguments["session_id"],
                                        "path": arguments["path"]})).hexdigest()
@@ -312,7 +385,7 @@ class GatewayInterpreter:
             try:
                 interpreter = CodeInterpreter(None, None, self.identifier, provider=self._provider())
                 found = interpreter.safe_result(interpreter.invoke(session["provider_id"]["S"],
-                    "executeCommand", {"command": "python -c " + shlex.quote(code)}))
+                    "executeCommand", {"command": "python -c " + shlex.quote(code)}, native="native_interpreter" in session))
                 output = found.get("stdout", found.get("content"))
                 if isinstance(output, list) and len(output) == 1 and output[0].get("type") == "text":
                     output = output[0].get("text")
@@ -403,6 +476,15 @@ class GatewayInterpreter:
     def close(self, arguments, claims, revalidate, expected_arguments=None):
         execution_id = arguments["execution_id"]
         session = self._session(arguments, claims)
+        if "native_interpreter" in session:
+            binding = claims["native_interpreter"]
+            if binding.get("kind") != "cleanup":
+                raise HTTPException(403, "Original native cleanup required")
+            if session.get("cleanup_state", {}).get("S") == "closed":
+                return {**self._receipt(session), "status": "confirmed"}
+            if not self._put(self._key(claims, execution_id, "CODE_NATIVE_CLEANUP#" + str(binding["attempt"])),
+                             {"operation_id": {"S": binding["operation_id"]}, "state": {"S": "claimed"}}):
+                return {**self._receipt(session), "status": "pending", "termination_confirmed": False}
         key = self._key(claims, execution_id, "CODE_SESSION")
         if session.get("cleanup_state", {}).get("S") == "closed":
             return self._stop_fenced(key, session)
@@ -410,17 +492,19 @@ class GatewayInterpreter:
             raise HTTPException(403, "Interpreter authority changed")
         if "cleanup_state" not in session:
             try:
+                native = "native_interpreter" in session
                 self.client.update_item(TableName=self.table, Key=key,
-                    UpdateExpression="SET cleanup_state = :closing, cleanup_partition = :due, next_cleanup_at = :now",
+                    UpdateExpression=("SET cleanup_state = :closing" if native else
+                                      "SET cleanup_state = :closing, cleanup_partition = :due, next_cleanup_at = :now"),
                     ConditionExpression="attribute_not_exists(cleanup_state)",
-                    ExpressionAttributeValues={":closing": {"S": "closing"}, ":due": {"S": "due"},
-                                               ":now": {"N": str(int(time.time()))}})
+                    ExpressionAttributeValues={":closing": {"S": "closing"}, **({} if native else {
+                        ":due": {"S": "due"}, ":now": {"N": str(int(time.time()))}})})
             except (BotoCoreError, ClientError):
                 session = self._read(claims, execution_id, "CODE_SESSION")
                 if "cleanup_state" not in session:
                     raise HTTPException(503, "Interpreter close outcome unavailable") from None
         session = self._read(claims, execution_id, "CODE_SESSION")
-        if "cleanup_partition" not in session:
+        if "cleanup_partition" not in session and "native_interpreter" not in session:
             try:
                 self.client.update_item(TableName=self.table, Key=key,
                     UpdateExpression="SET cleanup_partition = :due, next_cleanup_at = :now",
@@ -466,13 +550,14 @@ class GatewayInterpreterReconciler:
             except (BotoCoreError, ClientError):
                 raise HTTPException(503, "Interpreter cleanup unavailable") from None
             for candidate in page["Items"]:
-                if candidate["arrived_at"]["S"] != "CODE_SESSION":
+                if candidate["arrived_at"]["S"] != "CODE_SESSION" or "native_interpreter" in candidate:
                     continue
                 key = {field: candidate[field] for field in ("event_id", "arrived_at")}
                 try:
                     client.update_item(TableName=self.interpreter.table, Key=key,
                         UpdateExpression="SET cleanup_state = :closing, next_cleanup_at = :retry",
                         ConditionExpression=("cleanup_partition = :due AND next_cleanup_at <= :now "
+                                             "AND attribute_not_exists(native_interpreter) "
                                              "AND (attribute_not_exists(cleanup_state) OR cleanup_state = :closing)"),
                         ExpressionAttributeValues={":due": {"S": "due"}, ":now": {"N": str(now)},
                             ":closing": {"S": "closing"}, ":retry": {"N": str(now + 60)}})
@@ -483,7 +568,7 @@ class GatewayInterpreterReconciler:
                 except BotoCoreError:
                     raise HTTPException(503, "Interpreter cleanup unavailable") from None
                 session = client.get_item(TableName=self.interpreter.table, Key=key, ConsistentRead=True).get("Item")
-                if not session:
+                if not session or "native_interpreter" in session:
                     continue
                 if "provider_id" not in session and int(session["deadline_at"]["N"]) + 120 <= now:
                     try:

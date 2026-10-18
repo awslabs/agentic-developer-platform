@@ -97,6 +97,11 @@ class Provider(AgentCoreClient):
     async def invoke(self, tool, arguments, decision):
         claims = {"principal": decision.principal.model_dump(exclude={"root_human_id"}),
                   "receipt_id": decision.receipt_id}
+        if getattr(decision, "_native_interpreter", None) is not None:
+            claims.update(native_interpreter=decision._native_interpreter, run_id=decision.run_id,
+                          workload_id=decision.workload_id, run_expires_at=decision.run_expires_at)
+            if decision.execution_deadline_at is not None:
+                claims["execution_deadline_at"] = decision.execution_deadline_at
         operation = tool.split("___", 1)[1]
         def revalidate():
             return claims, arguments
@@ -167,7 +172,10 @@ def gateway(monkeypatch, request):
                 claims = json.loads(base64.urlsafe_b64decode(headers["x-adp-assertion"] + "=="))["claims"]
                 decision = Decision.model_validate({"schema_version": "1.0", "allowed": True,
                     "receipt_id": claims["receipt_id"],
-                    "principal": {**claims["principal"], "root_human_id": claims["root_human_id"]}})
+                    "principal": {**claims["principal"], "root_human_id": claims["root_human_id"]},
+                    **{name: claims[name] for name in ("run_id", "workload_id", "run_expires_at", "execution_deadline_at")
+                       if name in claims}})
+                decision._native_interpreter = claims.get("native_interpreter")
                 tool = packet["params"]["name"].replace("code-interpreter___", "code_interpreter___")
                 payload = (await lambda_invoke(tool, packet["params"]["arguments"], decision))["result"]
                 wrapped = {"content": [{"type": "text", "text": json.dumps(payload)}]}

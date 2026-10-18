@@ -44,6 +44,8 @@ spec:
                   value: __TOOLS_RECONCILER_IRSA_ROLE_ARN__
                 - name: ADP_TOOLS_RECONCILER_KEY_ARN
                   value: __TOOLS_RECONCILER_SIGNING_KEY_ARN__
+                - name: ADP_TOOLS_NATIVE_CLEANUP_URL
+                  value: __TOOLS_NATIVE_CLEANUP_URL__
                 - name: ADP_TOOLS_CLEANUP_BATCH_SIZE
                   value: "50"
               resources:

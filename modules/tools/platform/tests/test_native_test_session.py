@@ -358,3 +358,34 @@ def test_redirect_always_refuses():
         native.NoRedirects().redirect_request(
             None, None, 302, "redirect", {}, "https://other.example.invalid"
         )
+
+
+def test_export_installed_transport_uses_original_authoritative_setup_status(inputs, tmp_path):
+    reference, env = inputs
+    exchange = exchange_response()
+    wire = Wire([{"value": "github.oidc.signature"}, exchange, {
+        "run_id": reference["run_id"], "run_started_at": int(datetime.now(UTC).timestamp()), "funding_status": "held", "cap_usd": "20",
+    }])
+    session = native.NativeSession.exchange(env, opener=wire)
+    path = session.export_client_transport(tmp_path / "client.json", calls=[{"tool": "knowledge___search", "arguments_sha256": "a" * 64, "max_requests": 1}], models=[], max_discoveries=1)
+    value = json.loads(path.read_text())
+    assert value["reference"] == {key: val for key, val in reference.items() if key != "version"}
+    assert value["capability"] == exchange["capability"] and value["access_token"] == "fixture.access.signature"
+    assert path.stat().st_mode & 0o077 == 0 and session.status_reads == 1
+    assert len(wire.requests) == 3
+
+
+@pytest.mark.parametrize("fault", ["unknown_funding", "foreign_run", "expired"])
+def test_export_cannot_convert_unknown_or_foreign_status_into_client_authority(inputs, tmp_path, fault):
+    reference, env = inputs
+    status = {"run_id": reference["run_id"], "run_started_at": int(datetime.now(UTC).timestamp()), "funding_status": "held", "cap_usd": "20"}
+    if fault == "unknown_funding":
+        status["funding_status"] = "unknown"
+    elif fault == "foreign_run":
+        status["run_id"] = str(uuid4())
+    else:
+        status["run_started_at"] -= 301
+    session = native.NativeSession.exchange(env, opener=Wire([{"value": "github.oidc.signature"}, exchange_response(), status]))
+    with pytest.raises(native.AdmissionUnavailable):
+        session.export_client_transport(tmp_path / "client.json", calls=[{"tool": "knowledge___search", "arguments_sha256": "a" * 64, "max_requests": 1}], models=[], max_discoveries=1)
+    assert not (tmp_path / "client.json").exists()

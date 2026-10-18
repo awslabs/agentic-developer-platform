@@ -256,12 +256,20 @@ def native_events(client, output, operation):
     return json.loads(arguments) if isinstance(arguments, str) else arguments, call.get("result")
 
 
-def native_call(client, installed, environ, operation, arguments, *, model, timeout, bounds, owned=None):
+def native_call(client, installed, environ, operation, arguments, *, model, timeout, bounds, owned=None, native_launch=None):
     if client not in {"claude-code", "codex"}:
         raise ValueError("unknown native client")
     if not isinstance(model, str) or not re.fullmatch(r"[a-zA-Z0-9._:/-]+", model):
         raise ValueError("pinned native model required")
     launcher = [str(installed), "claude" if client == "claude-code" else "codex"]
+    if native_launch is not None:
+        from tests.e2e.tools.native_client_transport import NativeClientLaunch
+
+        if (type(native_launch) is not NativeClientLaunch or native_launch.client != client or
+                native_launch.installed != str(installed) or native_launch.model != model or
+                native_launch.transport_file != environ.get("ADP_NATIVE_TEST_TRANSPORT_FILE")):
+            raise ValueError("native client launch differs from its original session")
+        launcher = list(native_launch.command)
     prompt = ("Invoke exactly the adp-tools MCP operation " + operation + " once using this JSON as arguments: "
               + json.dumps(arguments, separators=(",", ":")) + ". Do not invoke any other tool.")
     if len(prompt.encode()) > bounds["max_request_bytes"]:

@@ -15,13 +15,21 @@ import httpx
 from adp_tools.search_input import SearchInput
 from botocore.auth import SigV4Auth
 from botocore.awsrequest import AWSRequest
+from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError
 
 from tools_facade.credential_results import PRIVATE_DELIVERY_REQUIRED, PRIVATE_DELIVERY_TOOLS, require_generic_tool
 from tools_facade.encoding import canonical
+from tools_facade.native_admission import (
+    NativeAdmission,
+    NativeCleanupAdmission,
+    NativeCleanupHandoff,
+    NativeFacadeHandoff,
+    NativeInterpreterRecoveryHandoff,
+)
 
 
 def signed_headers(url, body, service, region, extra_headers=None):
@@ -38,6 +46,7 @@ def signed_headers(url, body, service, region, extra_headers=None):
 TOOL_NAME_PATTERN = r"^[a-z][a-z0-9_]{0,63}___[a-z][a-z0-9_]{0,63}$"
 
 INTERPRETER_START = "code_interpreter___start"
+INTERPRETER_CLOSE = "code_interpreter___close"
 INTERPRETER_FIELDS = {
     "start": set(),
     "execute": {"session_id", "code", "language"},
@@ -123,6 +132,9 @@ class Decision(BaseModel):
     workload_id: str | None = None
     run_expires_at: int | None = None
     execution_deadline_at: int | None = None
+    native_admission: NativeAdmission | None = Field(default=None, repr=False, exclude=True)
+    native_cleanup: NativeCleanupAdmission | None = Field(default=None, repr=False, exclude=True)
+    _native_handoff: object = PrivateAttr(default=None)
 
 
 class ToolDescription(BaseModel):
@@ -144,18 +156,48 @@ class GatewayAuthorizer:
     async def authorize(self, tool, arguments, headers):
         return await self._request({"schema_version": "1.0", "tool": tool, "arguments": arguments}, headers)
 
-    async def recover(self, tool, headers):
-        return await self._request({"schema_version": "1.0", "action": "recover", "tool": tool}, headers)
+    async def authorize_call(self, call, headers, *, closing=False):
+        # Preserve the original public identity and complete payload for the
+        # gateway's quote boundary. An allow receipt is not dispatch authority.
+        payload = {"schema_version": "1.0", **call.model_dump(mode="json")}
+        if closing:
+            payload.update(action="close", arguments={})
+            if call.tool == INTERPRETER_CLOSE and headers.get("x-adp-native-test-capability"):
+                payload["tool"] = INTERPRETER_START
+        return await self._request(payload, headers)
 
-    async def close(self, tool, headers):
-        return await self._request({"schema_version": "1.0", "action": "close", "tool": tool}, headers)
+    async def recover(self, tool, headers, *, call=None, execution_id=None, request_id=None):
+        payload = {"schema_version": "1.0", "action": "recover", "tool": tool}
+        if call is not None and tool == "code_interpreter___execute" and call.execution_id is not None:
+            payload.update(call.model_dump(mode="json"))
+        else:
+            if call is not None:
+                execution_id, request_id = call.execution_id, call.request_id
+            payload.update({key: str(value) for key, value in {
+                "execution_id": execution_id, "request_id": request_id}.items() if value is not None})
+        return await self._request(payload, headers)
 
-    async def _request(self, payload, headers):
+    async def close(self, tool, headers, execution_id=None):
+        payload = {"schema_version": "1.0", "action": "close", "tool": tool,
+                   **({"execution_id": str(execution_id)} if execution_id is not None else {})}
+        return await self._request(payload, headers)
+
+    async def dispatch_native(self, payload, proof, headers):
+        return await self._request({"call": payload, "proof": proof}, headers, dispatch=True)
+
+    async def _request(self, payload, headers, *, dispatch=False):
         url = os.environ["ADP_TOOLS_INTERNAL_AUTH_URL"]
+        if dispatch:
+            if not url.endswith("/tools/authorize"):
+                raise ValueError("Invalid native dispatch URL")
+            url = url.removesuffix("/tools/authorize") + "/tools/native-dispatch"
         body = canonical(payload)
         proofs = {}
         for name in ("x-adp-run-credential", "x-adp-workload-token", "x-adp-chat-capability",
-                     "x-adp-chat-run-id", "x-adp-chat-session-id", "x-agent-runid"):
+                     "x-adp-chat-run-id", "x-adp-chat-session-id", "x-agent-runid",
+                     "x-adp-native-test-capability", "x-adp-native-test-operation"):
+            if hasattr(headers, "getlist") and len(headers.getlist(name)) > 1:
+                raise HTTPException(403, "ambiguous tool authority")
             if headers.get(name):
                 proofs[name] = headers[name]
         if headers.get("authorization"):
@@ -226,7 +268,7 @@ class AgentCoreClient:
 
     async def discover(self, decision, *, require_search=True):
         tools, seen, names, cursor = [], set(), set(), None
-        for _ in range(5):
+        for _ in range(1 if decision.native_admission is not None else 5):
             response = await self._request("tools/list", "tools/list", {"cursor": cursor} if cursor else {}, decision)
             result = response.get("result")
             if ("error" in response or not isinstance(result, dict) or not isinstance(result.get("tools"), list)
@@ -280,8 +322,25 @@ class AgentCoreClient:
             claims["rpc_id"] = packet["id"]
         if method == "tools/call" and gateway_tool in {"browser___start", "code-interpreter___start"}:
             claims["execution_deadline_at"] = getattr(decision, "execution_deadline_at", None)
+        native = decision._native_handoff
+        if decision.native_admission is not None and type(native) not in {
+            NativeFacadeHandoff, NativeInterpreterRecoveryHandoff,
+        }:
+            raise ValueError("Native tool handoff required")
+        if decision.native_cleanup is not None and type(native) is not NativeCleanupHandoff:
+            raise ValueError("Native cleanup handoff required")
+        if native is not None:
+            if len(body) > 65536:
+                raise ValueError("Oversized native AgentCore request")
+            native.before_sign(method, gateway_tool, arguments, decision)
+            if method == "tools/call" and gateway_tool.startswith("knowledge___"):
+                claims["native_test"] = native.knowledge_binding()
+            if method == "tools/call" and gateway_tool.startswith("code-interpreter___"):
+                claims["native_interpreter"] = native.interpreter_binding()
+        kms = boto3.client("kms", region_name=region, config=Config(
+            connect_timeout=2, read_timeout=3, retries={"total_max_attempts": 1}))
         signature = await asyncio.to_thread(
-            boto3.client("kms", region_name=region).sign,
+            kms.sign,
             KeyId=os.environ["ADP_TOOLS_ASSERTION_KEY_ARN"], Message=canonical(claims),
             MessageType="RAW", SigningAlgorithm="RSASSA_PSS_SHA_256",
         )
@@ -293,7 +352,30 @@ class AgentCoreClient:
         headers["x-adp-assertion"] = base64.urlsafe_b64encode(canonical(envelope)).decode().rstrip("=")
         headers["x-adp-tenant"] = decision.principal.tenant_id
         async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=30) as client:
-            response = await client.post(endpoint, content=body, headers=headers)
+            if native is None:
+                response = await client.post(endpoint, content=body, headers=headers)
+            else:
+                native.before_send()
+                # Bound the streamed application body. This is not evidence of
+                # a total-wire transfer bound; the protected tariff must supply it.
+                try:
+                    # HTTPX's read timeout resets between chunks. Keep one total
+                    # local wait bound even when the provider keeps trickling.
+                    async with asyncio.timeout(30):
+                        async with client.stream("POST", endpoint, content=body, headers=headers) as stream:
+                            stream.raise_for_status()
+                            raw = bytearray()
+                            async for chunk in stream.aiter_bytes():
+                                if len(raw) + len(chunk) > 262144:
+                                    raise ValueError("Oversized AgentCore response")
+                                raw.extend(chunk)
+                            response = httpx.Response(stream.status_code, content=bytes(raw),
+                                                      headers={"Content-Type": stream.headers.get("content-type", "")},
+                                                      request=stream.request)
+                except TimeoutError:
+                    # Preserve existing unknown/no-retry handling. Cancellation
+                    # of our wait does not prove cancellation of provider work.
+                    raise httpx.ReadTimeout("Native AgentCore response deadline exceeded") from None
         response.raise_for_status()
         if len(response.content) > 262144:
             raise ValueError("Oversized AgentCore response")
@@ -314,7 +396,7 @@ class AgentCoreClient:
 
 
 def create_app(*, gateway=None, agentcore=None):
-    from tools_facade.executions import ExecutionStore
+    from tools_facade.executions import STATELESS_READ_TOOLS, ExecutionStore
 
     app = FastAPI()
     authorizer = gateway or GatewayAuthorizer()
@@ -354,7 +436,16 @@ def create_app(*, gateway=None, agentcore=None):
     async def list_tools(request: Request, live: bool = False):
         require_identity(request)
         try:
-            listing = ToolListing.model_validate(await authorizer.list_tools(request.headers))
+            authorized = await authorizer.list_tools(request.headers)
+            if isinstance(authorizer, GatewayAuthorizer) and "native_status" in authorized:
+                return JSONResponse(status_code=202, content=authorized, headers={"Cache-Control": "no-store"})
+            listing = ToolListing.model_validate(authorized)
+            if listing.native_admission is not None:
+                if not isinstance(authorizer, GatewayAuthorizer) or not isinstance(provider, AgentCoreClient):
+                    raise ValueError("Native discovery runtime required")
+                listing._native_handoff = NativeFacadeHandoff(gateway=authorizer, admission=listing.native_admission,
+                    call=None, headers=request.headers, decision=listing)
+                await listing._native_handoff.begin()
         except HTTPException:
             raise
         except (httpx.HTTPError, ValidationError, ValueError, KeyError) as exc:
@@ -417,7 +508,15 @@ def create_app(*, gateway=None, agentcore=None):
         if tool is not None and tool != body.tool:
             raise HTTPException(400, "tool mismatch")
         require_identity(request)
-        if body.tool.startswith("knowledge___"):
+        native_requested = bool(request.headers.get("x-adp-native-test-capability"))
+        if (native_requested != bool(request.headers.get("x-adp-native-test-operation")) or
+                native_requested and (not isinstance(authorizer, GatewayAuthorizer) or
+                                      not isinstance(provider, AgentCoreClient))):
+            raise HTTPException(403, "native tool authority refused")
+        if body.tool.startswith("knowledge___") and not native_requested:
+            # Native discovery is an explicit, separately admitted request. Its
+            # call must not spend the same operation on an implicit tools/list.
+            # The native authorizer still rechecks the exact fresh catalogue.
             await list_tools(request)
         expected_gateway = request.headers.get("x-adp-expected-gateway-sha256")
         if expected_gateway and expected_gateway != hashlib.sha256(
@@ -427,9 +526,34 @@ def create_app(*, gateway=None, agentcore=None):
         try:
             closing = (body.tool in {"code_interpreter___close", "browser___close"}
                        and isinstance(provider, AgentCoreClient))
-            decision = Decision.model_validate(await (
-                authorizer.close(body.tool, request.headers) if closing else
-                authorizer.authorize(body.tool, body.arguments, request.headers)))
+            if isinstance(authorizer, GatewayAuthorizer):
+                authorized = await authorizer.authorize_call(body, request.headers, closing=closing)
+            else:
+                authorized = await (authorizer.close(body.tool, request.headers) if closing else
+                                    authorizer.authorize(body.tool, body.arguments, request.headers))
+            if isinstance(authorizer, GatewayAuthorizer) and "native_status" in authorized:
+                return JSONResponse(status_code=202, content=authorized,
+                                    headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
+            decision = Decision.model_validate(authorized)
+            native_interpreter_close = (
+                native_requested and closing and body.tool == INTERPRETER_CLOSE
+                and decision.native_cleanup is not None and decision.native_admission is None
+            )
+            if native_requested and decision.native_admission is None and not native_interpreter_close:
+                raise HTTPException(403, "native tool authority refused")
+            if decision.native_cleanup is not None:
+                if not native_interpreter_close or body.execution_id is None:
+                    raise HTTPException(403, "native tool authority refused")
+                decision._native_handoff = NativeCleanupHandoff(
+                    admission=decision.native_cleanup, decision=decision, execution_id=body.execution_id,
+                    tool=INTERPRETER_START, headers=request.headers)
+            if decision.native_admission is not None:
+                if not isinstance(authorizer, GatewayAuthorizer) or not isinstance(provider, AgentCoreClient):
+                    raise ValueError("Native tool runtime required")
+                decision._native_handoff = NativeFacadeHandoff(
+                    gateway=authorizer, admission=decision.native_admission, call=body,
+                    headers=request.headers, decision=decision)
+                await decision._native_handoff.begin()
         except HTTPException:
             raise
         except (httpx.HTTPError, ValidationError, ValueError, KeyError) as exc:
@@ -459,23 +583,37 @@ def create_app(*, gateway=None, agentcore=None):
                     (interpreter_operation != "start" and body.execution_id is None)):
                 raise HTTPException(422, "invalid interpreter arguments")
             if interpreter_operation == "start" and body.execution_id is None:
-                try:
-                    listing = ToolListing.model_validate(await authorizer.list_tools(request.headers))
-                except (httpx.HTTPError, ValidationError, ValueError, KeyError) as exc:
-                    raise HTTPException(503, "tool authority unavailable") from exc
-                if (not listing.allowed or listing.principal != decision.principal or
-                        listing.run_id != decision.run_id or listing.workload_id != decision.workload_id or
-                        listing.run_expires_at != decision.run_expires_at):
-                    raise HTTPException(403, "tool authority refused")
-                frozen_grants = sorted({entry.name for entry in listing.tools
-                                        if entry.name.startswith("code_interpreter___") and
-                                        entry.name.split("___", 1)[1] in INTERPRETER_FIELDS})
+                if decision.native_admission is not None:
+                    frozen_grants = [name for name in decision.native_admission.frozen_grants
+                                     if name.startswith("code_interpreter___")]
+                else:
+                    try:
+                        listing = ToolListing.model_validate(await authorizer.list_tools(request.headers))
+                    except (httpx.HTTPError, ValidationError, ValueError, KeyError) as exc:
+                        raise HTTPException(503, "tool authority unavailable") from exc
+                    if (not listing.allowed or listing.principal != decision.principal or
+                            listing.run_id != decision.run_id or listing.workload_id != decision.workload_id or
+                            listing.run_expires_at != decision.run_expires_at):
+                        raise HTTPException(403, "tool authority refused")
+                    frozen_grants = sorted({entry.name for entry in listing.tools
+                                            if entry.name.startswith("code_interpreter___") and
+                                            entry.name.split("___", 1)[1] in INTERPRETER_FIELDS})
                 if INTERPRETER_START not in frozen_grants:
                     raise HTTPException(403, "tool authority refused")
             if interpreter_operation == "result":
                 await asyncio.to_thread(executions.lookup, body.execution_id, body.request_id,
                                         "code_interpreter___execute", decision)
             if interpreter_operation == "close":
+                if native_interpreter_close:
+                    operation_key, operation, created = await asyncio.to_thread(
+                        executions.claim_native_cleanup, body.execution_id, body.request_id,
+                        body.arguments, decision)
+                    if created:
+                        current = await close_owned_execution(body.execution_id, INTERPRETER_START, decision)
+                        operation = await confirm_native_close(operation_key, operation, current, decision)
+                    receipt = await operation_receipt(operation, body.tool, decision)
+                    return JSONResponse(status_code=200 if receipt["status"] == "confirmed" else 202,
+                                        content=receipt, headers={"Cache-Control": "no-store"})
                 try:
                     prior = await asyncio.to_thread(executions.lookup, body.execution_id, body.request_id,
                                                     body.tool, decision)
@@ -500,17 +638,21 @@ def create_app(*, gateway=None, agentcore=None):
                     (browser_operation != "start" and body.execution_id is None)):
                 raise HTTPException(422, "invalid browser arguments")
             if browser_operation == "start" and body.execution_id is None:
-                try:
-                    listing = ToolListing.model_validate(await authorizer.list_tools(request.headers))
-                except (httpx.HTTPError, ValidationError, ValueError, KeyError) as exc:
-                    raise HTTPException(503, "tool authority unavailable") from exc
-                if (not listing.allowed or listing.principal != decision.principal or
-                        listing.run_id != decision.run_id or listing.workload_id != decision.workload_id or
-                        listing.run_expires_at != decision.run_expires_at):
-                    raise HTTPException(403, "tool authority refused")
-                frozen_grants = sorted({entry.name for entry in listing.tools
-                                        if entry.name.startswith("browser___") and
-                                        entry.name.split("___", 1)[1] in BROWSER_FIELDS})
+                if decision.native_admission is not None:
+                    frozen_grants = [name for name in decision.native_admission.frozen_grants
+                                     if name.startswith("browser___")]
+                else:
+                    try:
+                        listing = ToolListing.model_validate(await authorizer.list_tools(request.headers))
+                    except (httpx.HTTPError, ValidationError, ValueError, KeyError) as exc:
+                        raise HTTPException(503, "tool authority unavailable") from exc
+                    if (not listing.allowed or listing.principal != decision.principal or
+                            listing.run_id != decision.run_id or listing.workload_id != decision.workload_id or
+                            listing.run_expires_at != decision.run_expires_at):
+                        raise HTTPException(403, "tool authority refused")
+                    frozen_grants = sorted({entry.name for entry in listing.tools
+                                            if entry.name.startswith("browser___") and
+                                            entry.name.split("___", 1)[1] in BROWSER_FIELDS})
                 if BROWSER_START not in frozen_grants:
                     raise HTTPException(403, "tool authority refused")
             if browser_operation == "close":
@@ -532,6 +674,11 @@ def create_app(*, gateway=None, agentcore=None):
             frozen_grants, body.ttl_seconds,
         )
         if not created:
+            if decision.native_admission is not None:
+                # A repeated public operation cannot trigger paid recovery with
+                # the call's already-consumed single-send allowance.
+                return JSONResponse(status_code=202, content=executions.receipt(operation),
+                                    headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
             operation = await recover_search_result(UUID(operation["operation_execution_id"]["S"]), body.request_id,
                                                     body.tool, decision, operation)
             operation = await recover_interpreter_result(UUID(operation["operation_execution_id"]["S"]),
@@ -673,10 +820,22 @@ def create_app(*, gateway=None, agentcore=None):
             return JSONResponse(status_code=202, content=receipt, headers={"Retry-After": str(seconds)})
         return JSONResponse(status_code=202, content=receipt)
 
-    async def recover(request, tool):
+    async def recover(request, tool, body=None, *, execution_id=None, request_id=None):
         require_identity(request)
+        native_requested = bool(request.headers.get("x-adp-native-test-capability"))
+        if (native_requested != bool(request.headers.get("x-adp-native-test-operation"))
+                or native_requested and (body is None or body.tool != "code_interpreter___execute"
+                    or not isinstance(authorizer, GatewayAuthorizer) or not isinstance(provider, AgentCoreClient))):
+            raise HTTPException(403, "native recovery authority refused")
         try:
-            decision = Decision.model_validate(await authorizer.recover(tool, request.headers))
+            reply = (await authorizer.recover(tool, request.headers, call=body,
+                         execution_id=execution_id, request_id=request_id)
+                     if isinstance(authorizer, GatewayAuthorizer) else await authorizer.recover(tool, request.headers))
+            if native_requested and "native_status" in reply:
+                raise HTTPException(409, "original native recovery already attempted")
+            decision = Decision.model_validate(reply)
+            if native_requested and (decision.native_admission is None or decision.native_cleanup is not None):
+                raise HTTPException(403, "native recovery authority refused")
         except HTTPException:
             raise
         except (httpx.HTTPError, ValidationError, ValueError, KeyError) as exc:
@@ -695,7 +854,18 @@ def create_app(*, gateway=None, agentcore=None):
                               tool: str = Query(pattern=TOOL_NAME_PATTERN)):
         require_identity(request)
         try:
-            decision = Decision.model_validate(await authorizer.close(tool, request.headers))
+            authorized = await (
+                authorizer.close(tool, request.headers, execution_id) if isinstance(authorizer, GatewayAuthorizer)
+                else authorizer.close(tool, request.headers))
+            if isinstance(authorizer, GatewayAuthorizer) and "native_status" in authorized:
+                return JSONResponse(status_code=202, content=authorized, headers={"Cache-Control": "no-store"})
+            decision = Decision.model_validate(authorized)
+            if decision.native_cleanup is not None:
+                if not isinstance(authorizer, GatewayAuthorizer) or not isinstance(provider, AgentCoreClient):
+                    raise ValueError("Native cleanup runtime required")
+                decision._native_handoff = NativeCleanupHandoff(
+                    admission=decision.native_cleanup, decision=decision, execution_id=execution_id,
+                    tool=tool, headers=request.headers)
         except HTTPException:
             raise
         except (httpx.HTTPError, ValidationError, ValueError, KeyError) as exc:
@@ -706,9 +876,14 @@ def create_app(*, gateway=None, agentcore=None):
             decision.run_id and decision.workload_id and decision.run_expires_at
         ):
             raise HTTPException(503, "tool authority unavailable")
+        receipt = await close_owned_execution(execution_id, tool, decision)
+        return JSONResponse(status_code=200 if receipt["cleanup_status"] == "confirmed" else 202, content=receipt)
+
+    async def close_owned_execution(execution_id, tool, decision):
+        """Direct and lifecycle close share the original execution handoff."""
         receipt = await asyncio.to_thread(executions.close, execution_id, tool, decision)
         root_tool = await asyncio.to_thread(executions.root_tool, execution_id, tool, decision)
-        if receipt["cleanup_status"] != "confirmed" and root_tool == "websearch___search":
+        if receipt["cleanup_status"] != "confirmed" and root_tool in STATELESS_READ_TOOLS:
             if await asyncio.to_thread(executions.stateless_ready, execution_id):
                 receipt = await asyncio.to_thread(executions.confirm_closed, execution_id, root_tool, decision)
         if (root_tool in {INTERPRETER_START, BROWSER_START} and isinstance(provider, AgentCoreClient)
@@ -725,7 +900,21 @@ def create_app(*, gateway=None, agentcore=None):
             except (httpx.HTTPError, BotoCoreError, ClientError, HTTPException,
                     ValueError, KeyError, RuntimeError, AttributeError):
                 pass
-        return JSONResponse(status_code=200 if receipt["cleanup_status"] == "confirmed" else 202, content=receipt)
+        return receipt
+
+    async def confirm_native_close(operation_key, operation, current, decision):
+        if current["cleanup_status"] != "confirmed" or operation["status"]["S"] == "confirmed":
+            return operation
+        result = {"jsonrpc": "2.0", "result": {
+            "result": {**current, "status": "confirmed", "termination_confirmed": True,
+                       "session_id": operation["cleanup_session_id"]["S"],
+                       "request_id": operation["request_id"]["S"]},
+            "receipt_id": operation["receipt_id"]["S"], "user_id": decision.principal.user_id,
+            "tenant_id": decision.principal.tenant_id}}
+        try:
+            return await asyncio.to_thread(executions.confirmed, operation_key, result)
+        except HTTPException:
+            return operation
 
     async def recover_search_result(execution_id, request_id, tool, decision, operation):
         if (tool != "websearch___search" or not isinstance(provider, AgentCoreClient)
@@ -767,11 +956,17 @@ def create_app(*, gateway=None, agentcore=None):
         try:
             if closing:
                 current = await asyncio.to_thread(executions.close, execution_id, INTERPRETER_START, decision)
+                if "native_cleanup_operation_id" in operation:
+                    # Status never consumes a new cleanup send. A separate
+                    # original cleanup attempt/reconciler may have proved it.
+                    return await confirm_native_close(operation["execution_id"]["S"], operation, current, decision)
                 if current["cleanup_status"] == "confirmed" and operation["status"]["S"] == "confirmed":
                     return operation
             found = await provider.invoke("code_interpreter___execution_close" if closing else
                 "code_interpreter___operation_get", {"execution_id": str(execution_id)} if closing else
                 {"execution_id": str(execution_id), "request_id": str(request_id)}, decision)
+            if type(decision._native_handoff) is NativeInterpreterRecoveryHandoff:
+                decision._native_handoff.observe_original(found)
             receipt = found.get("result", {}).get("result", {})
             if tool in {"code_interpreter___execute", "code_interpreter___result"} and (
                     receipt.get("status") == "pending" and receipt.get("provider_id") and receipt.get("session_id")):
@@ -859,10 +1054,18 @@ def create_app(*, gateway=None, agentcore=None):
     @app.post("/api/agent/tools/operations/recover")
     @app.post("/agent/tools/operations/recover")
     async def operation_recover(body: ToolCall, request: Request):
-        decision = await recover(request, body.tool)
+        decision = await recover(request, body.tool, body)
         operation = await asyncio.to_thread(executions.recover_request, body.request_id, body.tool,
             body.arguments, decision, body.ttl_seconds, body.execution_id)
         execution_id = UUID(operation["operation_execution_id"]["S"])
+        if decision.native_admission is not None:
+            try:
+                decision._native_handoff = NativeInterpreterRecoveryHandoff(
+                    operation=operation, gateway=authorizer, admission=decision.native_admission,
+                    call=body, headers=request.headers, decision=decision)
+                await decision._native_handoff.begin()
+            except (ValueError, KeyError, httpx.HTTPError):
+                raise HTTPException(503, "native recovery dispatch unavailable") from None
         operation = await recover_search_result(execution_id, body.request_id, body.tool, decision, operation)
         operation = await recover_interpreter_result(execution_id, body.request_id, body.tool, decision, operation)
         operation = await recover_browser_result(execution_id, body.request_id, body.tool, decision, operation)
@@ -872,7 +1075,7 @@ def create_app(*, gateway=None, agentcore=None):
     @app.get("/agent/tools/executions/{execution_id}/operations/{request_id}")
     async def operation_get(execution_id: UUID, request_id: UUID, request: Request,
                             tool: str = Query(pattern=TOOL_NAME_PATTERN)):
-        decision = await recover(request, tool)
+        decision = await recover(request, tool, execution_id=execution_id, request_id=request_id)
         operation = await asyncio.to_thread(executions.lookup, execution_id, request_id, tool, decision)
         operation = await recover_search_result(execution_id, request_id, tool, decision, operation)
         operation = await recover_interpreter_result(execution_id, request_id, tool, decision, operation)
@@ -884,7 +1087,7 @@ def create_app(*, gateway=None, agentcore=None):
     async def artifact_read(execution_id: UUID, request_id: UUID, request: Request,
                             tool: str = Query(pattern=TOOL_NAME_PATTERN), offset: int = Query(default=0, ge=0),
                             length: int = Query(default=8192, ge=1, le=8192)):
-        decision = await recover(request, tool)
+        decision = await recover(request, tool, execution_id=execution_id, request_id=request_id)
         operation = await asyncio.to_thread(executions.lookup, execution_id, request_id, tool, decision)
         operation = await recover_search_result(execution_id, request_id, tool, decision, operation)
         operation = await recover_interpreter_result(execution_id, request_id, tool, decision, operation)

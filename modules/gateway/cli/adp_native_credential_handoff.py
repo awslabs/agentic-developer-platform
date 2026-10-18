@@ -91,6 +91,7 @@ def native_only():
     if any(
         key in os.environ
         for key in (
+            "ADP_NATIVE_TEST_TRANSPORT_FILE",
             "ADP_CREW_TOOLS_URL",
             "ADP_CREW_TOOLS_TOKEN",
             "ADP_CREW_RUN_ID",

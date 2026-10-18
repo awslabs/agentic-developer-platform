@@ -10,6 +10,7 @@ import time
 
 import boto3
 from adp_tools.contracts import UUID4
+from botocore.config import Config
 from fastapi import HTTPException
 
 from agentcore_tools.code_interpreter import PATH
@@ -76,7 +77,8 @@ def verified_call(event, context, expected_tool):
                 or not isinstance(claims.get("receipt_id"), str) or not claims["receipt_id"]
                 or not hmac.compare_digest(claims["arguments_sha256"], hashlib.sha256(_encoded(arguments)).hexdigest())):
             raise ValueError("Authority binding differs")
-        verified = boto3.client("kms", region_name=os.environ["AWS_REGION"]).verify(
+        verified = boto3.client("kms", region_name=os.environ["AWS_REGION"], config=Config(
+            connect_timeout=2, read_timeout=3, retries={"total_max_attempts": 1})).verify(
             KeyId=cleanup_key if cleanup else os.environ["ADP_TOOLS_ASSERTION_KEY_ARN"], Message=_encoded(claims),
             MessageType="RAW", Signature=signature, SigningAlgorithm="RSASSA_PSS_SHA_256",
         )

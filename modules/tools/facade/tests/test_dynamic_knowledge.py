@@ -13,6 +13,22 @@ KNOWLEDGE = {"name": "knowledge___search", "description": "Knowledge", "inputSch
 HEADERS = {"Authorization": "Bearer fixture-human-token"}
 
 
+@pytest.mark.parametrize("headers", [
+    {"x-adp-native-test-capability": "untrusted"},
+    {"x-adp-native-test-operation": "untrusted"},
+    {"x-adp-native-test-capability": "untrusted", "x-adp-native-test-operation": "untrusted"},
+])
+def test_asserted_native_headers_do_not_bypass_the_native_authorizer(headers):
+    authority = Authority()
+    client = TestClient(create_app(gateway=authority, agentcore=SimpleNamespace()))
+    response = client.post("/agent/tools/call", headers={**HEADERS, **headers}, json={
+        "tool": "knowledge___search", "arguments": {"query": "private"},
+        "request_id": "00000000-0000-4000-8000-000000000001",
+    })
+    assert response.status_code == 403
+    assert authority.calls == []
+
+
 class Authority:
     def __init__(self):
         self.ready = False

@@ -9,6 +9,7 @@ import re
 import boto3
 import requests
 from adp_tools.contracts import UUID4
+from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import HTTPException
 
@@ -21,7 +22,8 @@ def _json(value):
 
 class GatewaySearch:
     def __init__(self, client=None):
-        self.client = client or boto3.client("dynamodb", region_name=os.environ["AWS_REGION"])
+        self.client = client or boto3.client("dynamodb", region_name=os.environ["AWS_REGION"], config=Config(
+            connect_timeout=2, read_timeout=3, retries={"total_max_attempts": 1}))
         self.table = os.environ.get("ADP_TOOLS_TABLE", "")
         if not self.table:
             raise HTTPException(503, "Search operation store unavailable")

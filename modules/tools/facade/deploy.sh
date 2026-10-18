@@ -117,6 +117,7 @@ for manifest in serviceaccount reconciler-serviceaccount service deployment reco
       -e "s|__TOOLS_ACCOUNT_ID__|${account}|g" \
       -e "s|__TOOLS_ENVIRONMENT__|${environment}|g" \
       -e "s|__TOOLS_INTERNAL_AUTH_URL__|${auth_url}|g" \
+      -e "s|__TOOLS_NATIVE_CLEANUP_URL__|${auth_base}/internal/v1/tools/native-cleanup|g" \
       -e "s|__TOOLS_AGENTCORE_URL__|${gateway_url}|g" \
       -e "s|__TOOLS_ASSERTION_KEY_ARN__|${assertion_key}|g" \
       -e "s|__TOOLS_EXECUTION_TABLE__|${execution_table}|g" \

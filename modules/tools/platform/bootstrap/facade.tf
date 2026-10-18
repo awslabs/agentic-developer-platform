@@ -66,7 +66,10 @@ resource "aws_iam_role_policy" "facade" {
       # The façade authorises every human tool call through the ADP gateway's
       # internal plane (API Gateway, IAM auth). Without this grant every call is
       # refused before the gateway sees it.
-      { Sid = "InvokeGatewayToolsAuthorize", Effect = "Allow", Action = "execute-api:Invoke", Resource = "${var.gateway_internal_api_execution_arn}/POST/internal/v1/tools/authorize" },
+      { Sid = "InvokeGatewayToolsAuthorize", Effect = "Allow", Action = "execute-api:Invoke", Resource = [
+        "${var.gateway_internal_api_execution_arn}/POST/internal/v1/tools/authorize",
+        "${var.gateway_internal_api_execution_arn}/POST/internal/v1/tools/native-dispatch",
+      ] },
       { Sid = "SignPrincipalAssertions", Effect = "Allow", Action = "kms:Sign", Resource = aws_kms_key.assertion[0].arn },
       { Sid = "OwnExecutionRecords", Effect = "Allow", Action = [
         "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:Query", "dynamodb:Scan",

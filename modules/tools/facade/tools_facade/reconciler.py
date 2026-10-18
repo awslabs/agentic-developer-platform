@@ -6,12 +6,15 @@ import json
 import os
 import re
 import time
+from uuid import uuid4
 
 import boto3
+import httpx
 from botocore.config import Config
 
 from tools_facade.encoding import canonical
-from tools_facade.executions import ExecutionStore
+from tools_facade.executions import STATELESS_READ_TOOLS, ExecutionStore
+from tools_facade.native_admission import NativeCleanupHandoff
 
 
 class CleanupDeadline(Exception):
@@ -59,7 +62,35 @@ class _WindowClient:
         return call
 
 
-def stop_provider(item, *, window=None):
+def native_cleanup_handoff(item):
+    """Claim original gateway funding once; no fixture credential is installed."""
+    from tools_facade.server import Decision, signed_headers
+
+    endpoint = os.environ.get("ADP_TOOLS_NATIVE_CLEANUP_URL", "")
+    if not endpoint.startswith("https://") or not endpoint.endswith("/internal/v1/tools/native-cleanup"):
+        raise ValueError("Native cleanup authority unavailable")
+    operation = str(uuid4())
+    payload = {"tenant_id": item["tenant_id"]["S"], "run_id": item["native_test_run_id"]["S"],
+               "operation_id": operation, "execution_id": item["execution_id"]["S"], "tool": item["tool"]["S"]}
+    body = canonical(payload)
+    headers = signed_headers(endpoint, body, "execute-api", os.environ["AWS_REGION"])
+    with httpx.Client(trust_env=False, follow_redirects=False, timeout=httpx.Timeout(5, connect=2)) as client:
+        response = client.post(endpoint, content=body, headers=headers)
+    response.raise_for_status()
+    decision = Decision.model_validate(response.json())
+    if (not decision.allowed or decision.native_cleanup is None
+            or decision.native_cleanup.reservation_id != item["native_test_reservation_id"]["S"]
+            or decision.principal.user_id != item["owner_id"]["S"]
+            or decision.principal.root_human_id != item["owner_id"]["S"]
+            or decision.principal.tenant_id != item["tenant_id"]["S"]
+            or decision.principal.team_id != item["team_id"]["S"]):
+        raise ValueError("Native cleanup owner changed")
+    return NativeCleanupHandoff(admission=decision.native_cleanup, decision=decision,
+        execution_id=item["execution_id"]["S"], tool=item["tool"]["S"],
+        headers={"x-adp-native-test-operation": operation})
+
+
+def stop_provider(item, *, window=None, native_handoff=None):
     root = item["tool"]["S"]
     if root not in {"browser___start", "code_interpreter___start"} or item["state"]["S"] != "closing":
         raise ValueError("Unsupported cleanup family")
@@ -94,12 +125,21 @@ def stop_provider(item, *, window=None):
               "method": "tools/call", "tool": tool,
               "arguments_sha256": hashlib.sha256(canonical(arguments)).hexdigest(),
               "issued_at": now, "expires_at": now + 30}
+    if item.get("native_test_run_id"):
+        if type(native_handoff) is not NativeCleanupHandoff:
+            raise ValueError("Native cleanup funding required")
+        native_handoff.before_sign("tools/call", tool, arguments, native_handoff.decision)
+        claims["receipt_id"] = native_handoff.admission.reservation_id
+        if root == "code_interpreter___start":
+            claims["native_interpreter"] = native_handoff.interpreter_binding()
     window = window or CleanupWindow()
     signature = window.client("kms").sign(
         KeyId=key, Message=canonical(claims), MessageType="RAW", SigningAlgorithm="RSASSA_PSS_SHA_256")
     assertion = base64.urlsafe_b64encode(canonical({"claims": claims,
         "signature": base64.urlsafe_b64encode(signature["Signature"]).decode().rstrip("=")})).decode().rstrip("=")
     context = base64.b64encode(canonical({"custom": {"bedrockAgentCoreToolName": tool}})).decode()
+    if native_handoff is not None:
+        native_handoff.before_send()
     reply = window.client("lambda").invoke(
         FunctionName=function, InvocationType="RequestResponse", ClientContext=context,
         Payload=canonical({**arguments, "adp_assertion": assertion}))
@@ -115,7 +155,7 @@ def stop_provider(item, *, window=None):
     return result["result"]
 
 
-def run_once(store=None, *, max_records=50, stop_provider=None, window=None):
+def run_once(store=None, *, max_records=50, stop_provider=None, window=None, native_authorizer=None):
     if type(max_records) is not int or not 1 <= max_records <= 50:
         raise ValueError("cleanup batch must contain 1 to 50 records")
     window = window or CleanupWindow()
@@ -146,13 +186,25 @@ def run_once(store=None, *, max_records=50, stop_provider=None, window=None):
             else:
                 resumed = store.resume_cleanup(item)
                 if resumed and state != "active":
-                    if resumed.get("tool", {}).get("S") == "websearch___search":
+                    native = None
+                    if resumed.get("native_test_run_id"):
+                        try:
+                            native = (native_authorizer or native_cleanup_handoff)(resumed)
+                            if type(native) is not NativeCleanupHandoff:
+                                raise ValueError("Native cleanup funding required")
+                            native.require_fresh()
+                        except Exception:
+                            store.cleanup_outcome(resumed, "native_funding_unavailable")
+                            summary["processed"] += 1
+                            continue
+                    if resumed.get("tool", {}).get("S") in STATELESS_READ_TOOLS:
                         store.confirm_due_search(resumed)
                     elif stop_provider is None:
                         store.cleanup_outcome(resumed, "provider_unavailable")
                     else:
                         try:
-                            evidence = stop_provider(resumed)
+                            evidence = (stop_provider(resumed, native_handoff=native) if native is not None
+                                        else stop_provider(resumed))
                         except CleanupDeadline:
                             raise
                         except Exception:
@@ -172,7 +224,7 @@ def run_once(store=None, *, max_records=50, stop_provider=None, window=None):
 def main():
     window = CleanupWindow()
     result = run_once(max_records=int(os.environ.get("ADP_TOOLS_CLEANUP_BATCH_SIZE", "50")),
-                      stop_provider=lambda item: stop_provider(item, window=window), window=window)
+                      stop_provider=lambda item, **kwargs: stop_provider(item, window=window, **kwargs), window=window)
     print(json.dumps(result, sort_keys=True))
 
 

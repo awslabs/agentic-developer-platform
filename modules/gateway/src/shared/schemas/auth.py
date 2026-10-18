@@ -156,7 +156,18 @@ class TokenContext(BaseModel):
     # degraded registry lookup all reserve no run/chain target and so release
     # none, reconciling exactly as they did before this issue.
     _run_scope_reservations: "list[ReservationTarget]" = PrivateAttr(default_factory=list)
+    # Raw subject from signature-verified Cognito claims, before service-client
+    # aliasing. Native designation checks must not lose it when user_id differs.
+    _authenticated_subject_id: str = PrivateAttr(default="")
+    # Set only by validated legacy token authentication; never from caller claims.
+    _authenticated_token_record_id: str = PrivateAttr(default="")
     _budget_admission_targets: "list[ReservationTarget] | None" = PrivateAttr(default=None)
+    # Server-composed #8078 middleware supplies this in-process single-use handoff.
+    # Capability/header data cannot populate it through TokenContext parsing.
+    _native_test_handoff: object | None = PrivateAttr(default=None)
+    _native_test_dispatch_deadline: float | None = PrivateAttr(default=None)
+    # Server-owned paid-effect quote verifier. Never parsed from HTTP/JSON.
+    _native_test_effect_quote_guard: object | None = PrivateAttr(default=None)
     # Set after protected pod/grant verification, or authenticated shared-run
     # assignment and accepted policy verification in the model middleware.
     # Neither model parsing nor headers can supply a pydantic private attribute.

@@ -379,7 +379,15 @@ def test_browser_lifecycle_live_refuses_before_start_or_fixture_lookup(tmp_path,
 
 def test_browser_lifecycle_live_requires_authoritative_admission_before_private_driver(tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "verify_gateway", lambda _: None)
-    monkeypatch.setattr(runner, "validate_fixture", lambda fixture, *, client_name: {"reserved_usd": 1})
+    priced_clients = []
+
+    def priced_fixture(fixture, *, client_name):
+        assert fixture == {}
+        assert client_name in {"cli", "claude-code", "codex"}
+        priced_clients.append(client_name)
+        return {"reserved_usd": 1}
+
+    monkeypatch.setattr(runner, "validate_fixture", priced_fixture)
     monkeypatch.setattr(runner, "client_runtime_window", lambda *args, **kwargs:
                         pytest.fail("release window must not open before admission"))
     success = runner.evaluate("SCN-8071-04", tmp_path, "https://example.invalid", SHA,
@@ -392,6 +400,7 @@ def test_browser_lifecycle_live_requires_authoritative_admission_before_private_
                               release_source_revision=SHA, release_account="fictional", client_refresh_file="private",
                               recovery_root="private", client_fixture={"browser_lifecycle": {}})
     rows = json.loads((tmp_path / "evidence.json").read_text())["scenarios"]
+    assert sorted(priced_clients) == ["claude-code", "cli", "codex"]
     assert not success and len(rows) == 3
     assert all(row["status"] == "blocked" and "admission unavailable" in row["reason"] and
                row["cleanup"]["status"] == "not-run" for row in rows)

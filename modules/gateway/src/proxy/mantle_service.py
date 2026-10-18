@@ -459,6 +459,18 @@ class MantlePassthroughService:
         headers = self._headers(body, routed)
         client = self._client()
         try:
+            from src.agentauth.native_test_model import begin_native_model_dispatch
+
+            await begin_native_model_dispatch(
+                context,
+                body=body,
+                model=model,
+                route=MANTLE_RESPONSES_PATH,
+                request_id=request_id,
+                client=client,
+            )
+            if context._native_test_handoff is not None:
+                context._native_test_handoff.before_submit()
             context._budget_provider_started = True
             resp = await client.post(routed.upstream_url, content=body, headers=headers)
             status_code = resp.status_code
@@ -522,6 +534,19 @@ class MantlePassthroughService:
         # status, and guarantees the failure is logged (#3897).
         try:
             upstream_request = client.build_request("POST", routed.upstream_url, content=body, headers=headers, timeout=self._stream_timeout)
+            from src.agentauth.native_test_model import begin_native_model_dispatch
+
+            await begin_native_model_dispatch(
+                context,
+                body=body,
+                model=model,
+                route=MANTLE_RESPONSES_PATH,
+                request_id=request_id,
+                client=client,
+                stream=True,
+            )
+            if context._native_test_handoff is not None:
+                context._native_test_handoff.before_submit()
             context._budget_provider_started = True
             resp = await client.send(upstream_request, stream=True)
         except asyncio.CancelledError:

@@ -1122,9 +1122,7 @@ class BudgetEnforcementService:
         # (503 + Retry-After) rather than a 402, because no cap was exceeded —
         # the bound is merely unconfirmed, and a retry requotes.
         if policy_target is not None:
-            from src.orchestration.provider_quotes import confirm_quote_spendable
-
-            refusal = await confirm_quote_spendable(context._policy_quote)
+            refusal = await self._confirm_policy_quote(context)
             if refusal is not None:
                 logger.warning(
                     "Denying policy model request: quote no longer spendable at the reservation boundary "
@@ -1147,6 +1145,7 @@ class BudgetEnforcementService:
                     target = replace(target, ttl_seconds=max(1, int((expiry - now).total_seconds()) + 1))
                 retained_targets.append(target)
             reservation_targets = retained_targets
+        reservation_targets = self._retained_reservation_targets(context, reservation_targets)
         context._budget_admission_targets = list(reservation_targets)
         reservation_denial = await self._reserve_or_degrade(
             request_id,
@@ -1158,6 +1157,15 @@ class BudgetEnforcementService:
             return reservation_denial
 
         return EnforcementResult(allowed=True, warnings=all_warnings)
+
+    def _retained_reservation_targets(self, context, targets):
+        return targets
+
+    async def _confirm_policy_quote(self, context):
+        """Recheck server quote provenance immediately before atomic reservation."""
+        from src.orchestration.provider_quotes import confirm_quote_spendable
+
+        return await confirm_quote_spendable(context._policy_quote)
 
     async def _observe_without_enforcement(self, session, context, binding, request_id):
         """Usage writers still run. Maintain accumulators without spending gates."""

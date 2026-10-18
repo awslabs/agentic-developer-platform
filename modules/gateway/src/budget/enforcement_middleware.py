@@ -95,6 +95,24 @@ class BudgetEnforcementMiddleware:
             await self.app(scope, receive, send)
             return
 
+        if token_context._native_test_handoff is not None:
+            from src.agentauth.native_test_model import native_handoff
+
+            handoff = native_handoff(token_context)
+            handoff.require_context(token_context, state.get("request_id"))
+            # The native primitive already reserved all hierarchy + test scopes
+            # atomically. Generic admission/zero cleanup would lose that scope.
+            await self.app(scope, receive, send)
+            return
+
+        if any(name.lower() in {b"x-adp-native-test-capability", b"x-adp-native-test-operation"} for name, _ in scope.get("headers", [])):
+            from starlette.responses import JSONResponse
+
+            # An asserted test scope without the adopted native middleware may
+            # never silently enter ordinary paid admission.
+            await JSONResponse({"error": "mandatory_native_test_enforcement_unavailable", "retryable": False}, status_code=403)(scope, receive, send)
+            return
+
         if state.get("request_started_at") is not None:
             token_context._budget_request_timestamp = state["request_started_at"]
 

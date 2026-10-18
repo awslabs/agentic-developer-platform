@@ -232,6 +232,7 @@ def redact_numeric_value(value: Any, path: tuple[str, ...]) -> tuple[str, str, s
 SENSITIVE_HEADERS = {
     "authorization",
     "x-adp-report-credential",
+    "x-adp-native-test-capability",
     "x-api-key",
     "cookie",
     "set-cookie",

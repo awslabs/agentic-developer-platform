@@ -15,6 +15,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from src.agentauth.bootstrap import BootstrapRefusedError
 from src.agentauth.execution import ExecutionStateError
+from src.agentauth.native_test_enrollment import NativeTestStore
+from src.agentauth.native_test_runtime import NativeTestRuntime
 from src.agentauth.run_credential import CredentialError
 from src.budget import enforcement_service
 from src.budget.config import BudgetConfig
@@ -57,6 +59,7 @@ def decision_api(monkeypatch):
                 user_kind="human",
                 is_shadow=False,
                 team_id="team-one",
+                cognito_sub="login-subject",
             )
         )
     )
@@ -87,6 +90,9 @@ def decision_api(monkeypatch):
     recorder = Mock()
     monkeypatch.setattr(routes, "ActivityService", lambda **kwargs: SimpleNamespace(record_tool_call=recorder))
     app = FastAPI()
+    native_store = NativeTestStore(table_name="native-test-authority", client=object())
+    native_store.designation = Mock(return_value=None)
+    app.state.native_test_runtime = NativeTestRuntime(app, native_store)
     app.state.tool_activity_recorder = recorder
     app.include_router(routes.router, prefix="/internal/v1")
 
@@ -682,7 +688,7 @@ async def test_production_route_denies_team_x_and_allows_other_team(decision_api
     client.app.dependency_overrides[get_db] = database
     try:
         async with sessions() as db:
-            db.add(User(id=HUMAN, org_id="tenant-one", team_id="team-x", email="owner@example.invalid"))
+            db.add(User(id=HUMAN, org_id="tenant-one", team_id="team-x", email="owner@example.invalid", cognito_sub="login-subject"))
             db.add_all(
                 [
                     ToolEntitlement(org_id="tenant-one", team_id="", tool_name="browser.start", enabled=True, max_cost_usd=Decimal("0.20")),

@@ -364,7 +364,7 @@ resource "aws_iam_role_policy" "tools_facade_authorize" {
     Statement = [{
       Effect   = "Allow"
       Action   = ["execute-api:Invoke"]
-      Resource = var.tools_internal_authorize_api_arn
+      Resource = [var.tools_internal_authorize_api_arn, replace(var.tools_internal_authorize_api_arn, "/tools/authorize", "/tools/native-dispatch")]
     }]
   })
   lifecycle {
@@ -428,6 +428,26 @@ resource "aws_iam_role_policy" "tools_reconciler" {
     precondition {
       condition     = var.tools_execution_table_arn == "arn:aws:dynamodb:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:table/adp-tools-${var.environment}-executions"
       error_message = "Only this environment's tools execution table may be reconciled."
+    }
+  }
+}
+
+resource "aws_iam_role_policy" "tools_reconciler_native_cleanup" {
+  count = var.tools_internal_authorize_api_arn != "" ? 1 : 0
+  name  = "${var.name_prefix}-policy-tools-reconciler-native-cleanup"
+  role  = aws_iam_role.tools_reconciler_irsa.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["execute-api:Invoke"]
+      Resource = replace(var.tools_internal_authorize_api_arn, "/tools/authorize", "/tools/native-cleanup")
+    }]
+  })
+  lifecycle {
+    precondition {
+      condition     = startswith(var.tools_internal_authorize_api_arn, "arn:aws:execute-api:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:")
+      error_message = "Only this environment's internal native cleanup route may be invoked."
     }
   }
 }

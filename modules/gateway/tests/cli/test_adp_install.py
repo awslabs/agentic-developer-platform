@@ -42,6 +42,7 @@ INSTALLED_FILES = [
     "bg-cognito-auth.sh",
     "bg-gateway-proxy.py",
     "adp_common.py",
+    "adp_native_test.py",
     "adp-admin.py",
     "adp-bedrock.py",
     "adp-aws.py",

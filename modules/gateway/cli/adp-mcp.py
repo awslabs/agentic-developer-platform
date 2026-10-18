@@ -14,11 +14,12 @@ import sys
 import tempfile
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 from uuid import UUID, uuid4
 
 import adp_native_credential_handoff as native_handoff
 from adp_common import _jwt_claims, authenticated_scope
+from adp_native_test import NativeTransport, NativeTransportError
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -41,6 +42,14 @@ class GatewayHTTPError(ToolError):
 
 
 def gateway_context():
+    try:
+        native = NativeTransport.configured()
+        if native is not None:
+            if any(os.environ.get(key) for key in ("ADP_CREW_TOOLS_URL", "ADP_RUN_CREDENTIAL_FILE", "SIGV4_PROXY_TARGET")):
+                raise NativeTransportError("Native and worker transports cannot be combined")
+            return native.context()
+    except (ValueError, OSError) as exc:
+        raise ToolError("Original native transport is unavailable; inspect the original run") from exc
     if "ADP_CREW_TOOLS_URL" in os.environ:
         url = os.environ["ADP_CREW_TOOLS_URL"]
         token = os.environ.get("ADP_CREW_TOOLS_TOKEN", "")
@@ -97,15 +106,35 @@ def gateway_request(path, body=None, *, context=None):
     headers = dict(context["headers"])
     if body is not None:
         headers["Content-Type"] = "application/json"
-    request = Request(url, data=json.dumps(body).encode() if body is not None else None, headers=headers)
+    native, attempt = None, None
     try:
-        with build_opener(NoRedirect).open(request, timeout=30) as response:
+        data = json.dumps(body).encode() if body is not None else None
+        native = NativeTransport.configured()
+        if native is not None:
+            if context["binding"] != native.context()["binding"]:
+                raise NativeTransportError("Original native transport changed")
+            attempt = native.begin("POST" if data is not None else "GET", url, data)
+            data = attempt.body
+            headers.update(attempt.headers)
+        request = Request(url, data=data, headers=headers)
+        opener = build_opener(ProxyHandler({}), NoRedirect) if attempt is not None else build_opener(NoRedirect)
+        with opener.open(request, timeout=30) as response:
+            if attempt is not None:
+                content = response.read(attempt.maximum + 1)
+                attempt.complete(response.status, content)
+                return json.loads(content)
             return json.load(response)
     except HTTPError as exc:
+        if native is not None:
+            raise ToolError("Original native operation is unresolved; inspect its existing journal") from None
         if exc.code == 401:
             raise ToolError("Session expired; run adp login") from exc
         raise GatewayHTTPError(exc.code) from exc
+    except NativeTransportError as exc:
+        raise ToolError("Original native operation is unresolved or refused; inspect its existing journal") from exc
     except (URLError, OSError, ValueError) as exc:
+        if native is not None:
+            raise ToolError("Original native operation is unresolved; inspect its existing journal") from None
         raise ToolError("Gateway tools unavailable; retry or check adp status") from exc
 
 
@@ -269,6 +298,10 @@ def submit_operation(record, *, recover=False):
         context = gateway_context()
         binding = context["binding"]
         reading_receipt = recover and bool(record.get("execution_id"))
+        native = NativeTransport.configured()
+        if native is not None and native.value["version"] == 2:
+            # The operator status step quotes the full retained execute payload.
+            reading_receipt = False
         if not binding or (recover and record.get("binding") != binding):
             return operation_result({"status": "rejected", "message":
                 "Original login, deployment or run binding is missing or changed; restore it before recovery. "

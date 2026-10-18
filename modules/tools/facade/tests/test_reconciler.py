@@ -85,6 +85,68 @@ def test_scheduled_worker_resumes_expired_search_on_later_pass():
     assert row(execution_id)["state"]["S"] == "closed"
 
 
+def native_row(*, deadline=1600, limit=2):
+    store = ExecutionStore(clock=lambda: 1000)
+    target = UUID(store.admit(None, "browser___start", decision()))
+    store.close(target, "browser___start", decision())
+    client = boto3.client("dynamodb", region_name="us-east-1")
+    client.update_item(TableName=TABLE, Key={"execution_id": {"S": str(target)}},
+        UpdateExpression="SET native_test_run_id = :run, native_test_reservation_id = :hold, "
+                         "native_cleanup_deadline_at = :deadline, native_cleanup_attempts_remaining = :limit",
+        ExpressionAttributeValues={":run": {"S": str(uuid4())}, ":hold": {"S": "original-held-reservation"},
+                                   ":deadline": {"N": str(deadline)}, ":limit": {"N": str(limit)}})
+    return target
+
+
+def native_handoff(item, *, now=1001):
+    from tools_facade.native_admission import NativeCleanupAdmission, NativeCleanupHandoff
+    from tools_facade.server import Decision
+
+    operation_id = str(uuid4())
+    response = Decision(schema_version="1.0", allowed=True, receipt_id=item["native_test_reservation_id"]["S"],
+        principal={"user_id": "person-one", "root_human_id": "person-one",
+                   "tenant_id": "tenant-one", "team_id": "team-one"},
+        run_id=item["native_test_run_id"]["S"], workload_id="native-test-offline", run_expires_at=1600)
+    admission = NativeCleanupAdmission(run_id=response.run_id, operation_id=operation_id,
+        original_operation_id=str(uuid4()), execution_id=item["execution_id"]["S"], reservation_id=response.receipt_id,
+        attempt=int(item["cleanup_attempts"]["N"]), status="dispatch_started", started_at=float(now),
+        dispatch_deadline_at=1510.0, replay=False)
+    return NativeCleanupHandoff(admission=admission, decision=response, execution_id=item["execution_id"]["S"],
+        tool=item["tool"]["S"], headers={"x-adp-native-test-operation": operation_id}, clock=lambda: now)
+
+
+def test_native_automatic_cleanup_stops_after_original_finite_attempts_without_forging_completion():
+    target, calls = native_row(), []
+
+    def failed(item, *, native_handoff):
+        native_handoff.require_fresh()
+        calls.append(item["execution_id"]["S"])
+        raise TimeoutError("offline unknown provider outcome")
+
+    for now in (1001, 1061, 1181, 1500, 1700):
+        run_once(ExecutionStore(clock=lambda: now), stop_provider=failed,
+                 native_authorizer=lambda item: native_handoff(item, now=now))
+    saved = row(target)
+    assert calls == [str(target), str(target)]
+    assert saved["cleanup_attempts"]["N"] == "2"
+    assert saved["state"]["S"] == "closing" and saved["cleanup_status"]["S"] == "unknown"
+    assert "cleanup_partition" not in saved and "cleanup_evidence" not in saved
+    assert saved["native_test_reservation_id"]["S"] == "original-held-reservation"
+
+
+def test_native_automatic_cleanup_requires_gateway_funding_and_obeys_original_horizon():
+    target, calls = native_row(deadline=1090), []
+    run_once(ExecutionStore(clock=lambda: 1001), stop_provider=calls.append,
+             native_authorizer=lambda item: (_ for _ in ()).throw(AssertionError("past-horizon authorization")))
+    assert calls == [] and "cleanup_partition" not in row(target)
+    target = native_row()
+    for now in (1001, 1061, 1181):
+        run_once(ExecutionStore(clock=lambda: now), stop_provider=calls.append,
+                 native_authorizer=lambda item: None)
+    assert calls == [] and row(target)["cleanup_status"]["S"] == "unknown"
+    assert "cleanup_partition" not in row(target)
+
+
 def test_scheduled_worker_does_not_confirm_unknown_search_sibling():
     store = ExecutionStore(clock=lambda: 1000)
     execution_id, authority = confirmed_search(store)

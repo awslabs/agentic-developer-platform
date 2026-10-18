@@ -88,7 +88,7 @@ ABANDONED_PENDING_GRACE_SECONDS = 300
 # Check EVERY key's headroom before incrementing ANY of them.
 #
 # KEYS  = one reservation hash per (entity, period) budget being enforced
-# ARGV = [request_id, amount, now, headroom_1, ttl_1, initialized_1, ...]
+# ARGV = [request_id, amount, now, headroom_1, ttl_1, initialized_1, retained_1, ...]
 #
 # Each hash maps request_id -> "<amount>:<deadline>". Storing the deadline
 # per-field (rather than relying on the key TTL) is what makes an abandoned
@@ -117,14 +117,23 @@ local now = tonumber(ARGV[3])
 -- trusted usage. Read those markers atomically with the cap check. They only
 -- classify a DENIAL as transient; they never reduce the admitted denominator.
 local pending_requests = {}
+local retained_targets = {}
 for i = 1, #KEYS do
     -- An off-mode request has no upper bound. ON cannot count it as zero,
     -- even for a legacy run or organization budget without a strict anchor.
     local fields = redis.call('HKEYS', KEYS[i])
+    local retained = {}
     for j = 1, #fields do
         if string.sub(fields[j], 1, 10) == 'unbounded:' then return {-2, i} end
+        if string.sub(fields[j], 1, 9) == 'retained:' then
+            local id = string.sub(fields[j], 10)
+            local value = redis.call('HGET', KEYS[i], id)
+            if not value or id == request_id then return {-1, i} end
+            retained[id] = true
+        end
     end
-    if ARGV[3 + (i * 3)] == '1' then
+    retained_targets[i] = retained
+    if ARGV[2 + (i * 4)] == '1' then
         -- The anchor marks an initialized meter; its deadline is bookkeeping,
         -- not an expiry (the hash TTL governs the meter's lifetime).
         local anchor = redis.call('HGET', KEYS[i], '__initialized__')
@@ -162,7 +171,7 @@ end
 -- temporary contention at another level of the same hierarchy.
 local waiting_index = 0
 for i = 1, #KEYS do
-    local headroom = tonumber(ARGV[1 + (i * 3)])
+    local headroom = tonumber(ARGV[i * 4])
     local in_flight, awaiting_usage, settled = 0, 0, 0
     local entries = redis.call('HGETALL', KEYS[i])
     for j = 1, #entries, 2 do
@@ -172,7 +181,7 @@ for i = 1, #KEYS do
         local entry_deadline = tonumber(string.sub(value, sep + 1))
         -- A retry replaces its own reservation; expired non-policy entries
         -- retain their existing TTL semantics.
-        if field ~= request_id and entry_deadline > now then
+        if field ~= request_id and (entry_deadline > now or retained_targets[i][field]) then
             in_flight = in_flight + entry_amount
             if pending_requests[field] then
                 awaiting_usage = awaiting_usage + entry_amount
@@ -193,8 +202,9 @@ if waiting_index > 0 then return {0, waiting_index, 1} end
 
 -- Pass 2: every budget had room, so commit to all of them.
 for i = 1, #KEYS do
-    local ttl = tonumber(ARGV[2 + (i * 3)])
-    local strict = ARGV[3 + (i * 3)] == '1'
+    local ttl = tonumber(ARGV[1 + (i * 4)])
+    local strict = ARGV[2 + (i * 4)] == '1'
+    local retain = ARGV[3 + (i * 4)] == '1'
     local deadline = now + ttl
     -- Prune expired fields opportunistically so the hash cannot grow without
     -- bound under sustained traffic on a long period (e.g. monthly).
@@ -203,7 +213,11 @@ for i = 1, #KEYS do
         local value = entries[j + 1]
         local sep = string.find(value, ':')
         -- The anchor is never pruned: its deadline is bookkeeping, not an expiry.
-        if entries[j] ~= '__initialized__' and tonumber(string.sub(value, sep + 1)) <= now then
+        local field = entries[j]
+        local retained_id = string.match(field, '^retained:(.+)$') or string.match(field, '^pending:(.+)$')
+        if field ~= '__initialized__' and not retained_targets[i][field]
+            and not (retained_id and retained_targets[i][retained_id])
+            and tonumber(string.sub(value, sep + 1)) <= now then
             redis.call('HDEL', KEYS[i], entries[j])
         end
     end
@@ -211,7 +225,14 @@ for i = 1, #KEYS do
     if strict then
         redis.call('HSET', KEYS[i], 'pending:' .. request_id, '0:' .. (now + 3660))  -- PENDING_MARKER_SECONDS
     end
-    if redis.call('TTL', KEYS[i]) < ttl then redis.call('EXPIRE', KEYS[i], ttl) end
+    if retain then
+        redis.call('HSET', KEYS[i], 'retained:' .. request_id, '0:' .. deadline)
+    end
+    if retain or next(retained_targets[i]) then
+        redis.call('PERSIST', KEYS[i])
+    elseif redis.call('TTL', KEYS[i]) < ttl then
+        redis.call('EXPIRE', KEYS[i], ttl)
+    end
 end
 
 return {1, 0}
@@ -250,7 +271,7 @@ local adjusted = 0
 
 for i = 1, #KEYS do
     local existing = redis.call('HGET', KEYS[i], request_id)
-    if existing then
+    if existing and redis.call('HEXISTS', KEYS[i], 'retained:' .. request_id) == 0 then
         local sep = string.find(existing, ':')
         if tonumber(string.sub(existing, sep + 1)) > now then
             local ttl = tonumber(ARGV[3 + i])
@@ -258,7 +279,11 @@ for i = 1, #KEYS do
             redis.call('HDEL', KEYS[i], 'pending:' .. request_id)
             redis.call('HDEL', KEYS[i], 'bounded:' .. request_id)
             redis.call('HDEL', KEYS[i], 'unbounded:' .. request_id)
-            if redis.call('TTL', KEYS[i]) < ttl then redis.call('EXPIRE', KEYS[i], ttl) end
+            local retained = false
+            for _, field in ipairs(redis.call('HKEYS', KEYS[i])) do
+                if string.sub(field, 1, 9) == 'retained:' then retained = true end
+            end
+            if not retained and redis.call('TTL', KEYS[i]) < ttl then redis.call('EXPIRE', KEYS[i], ttl) end
             adjusted = adjusted + 1
         else
             redis.call('HDEL', KEYS[i], request_id)
@@ -299,6 +324,10 @@ class ReservationTarget:
     # Accepted-policy accumulators are initialized once before any work runs.
     # Loss of that anchor or an unresolved provider receipt is unknown usage.
     require_initialization: bool = False
+    # All-in native obligations cannot restore headroom by elapsed time or an
+    # ordinary partial-usage finalizer. A trusted complete settlement must own
+    # their eventual reduction. The immutable marker is written by reserve Lua.
+    retain_until_settlement: bool = False
 
     def key(self) -> str:
         """Redis key for this budget's in-flight reservations.
@@ -424,12 +453,13 @@ class ReservationStore:
 
         now = self._clock()
 
-        # Interleaved (headroom, ttl, initialization requirement) per target.
+        # Interleaved (headroom, ttl, initialization, retained hold) per target.
         per_target_args: list[str | int] = []
         for target in targets:
             per_target_args.append(str(target.headroom_usd))
             per_target_args.append(self._ttl_for(target))
             per_target_args.append("1" if target.require_initialization else "0")
+            per_target_args.append("1" if target.retain_until_settlement else "0")
 
         try:
             client = await self._get_client()
@@ -475,16 +505,25 @@ class ReservationStore:
         local now = tonumber(ARGV[2])
         for i = 1, #KEYS do
             local ttl = tonumber(ARGV[2 + i])
+            if redis.call('HEXISTS', KEYS[i], 'retained:' .. ARGV[1]) == 1 then return 0 end
+        end
+        for i = 1, #KEYS do
+            local ttl = tonumber(ARGV[2 + i])
             redis.call('HSET', KEYS[i], ARGV[1], '0:' .. (now + ttl))
             redis.call('HSET', KEYS[i], 'unbounded:' .. ARGV[1], '0:' .. now)
-            if redis.call('TTL', KEYS[i]) < ttl then redis.call('EXPIRE', KEYS[i], ttl) end
+            local retained = false
+            for _, field in ipairs(redis.call('HKEYS', KEYS[i])) do
+                if string.sub(field, 1, 9) == 'retained:' then retained = true end
+            end
+            if not retained and redis.call('TTL', KEYS[i]) < ttl then redis.call('EXPIRE', KEYS[i], ttl) end
         end
         return 1
         """
         try:
             client = await self._get_client()
-            await client.eval(script, len(targets), *[t.key() for t in targets], request_id, self._clock(), *[self._ttl_for(t) for t in targets])
-            return True
+            return bool(
+                await client.eval(script, len(targets), *[t.key() for t in targets], request_id, self._clock(), *[self._ttl_for(t) for t in targets])
+            )
         except Exception:
             logger.warning("Budget observation unavailable while enforcement is off")
             return False
@@ -502,7 +541,7 @@ class ReservationStore:
             entries = await (await self._get_client()).hgetall(target.key())
             now = self._clock()
             if existing_scope:
-                markers = ("pending:", "bounded:", "unbounded:")
+                markers = ("pending:", "bounded:", "unbounded:", "retained:")
                 charges = {field for field in entries if field != "__initialized__" and not field.startswith(markers)}
                 if not charges or any(field.startswith("unbounded:") for field in entries):
                     return None
@@ -521,7 +560,7 @@ class ReservationStore:
                     # The anchor's deadline is bookkeeping, not an expiry: the hash TTL
                     # governs the meter's lifetime (mirrors the Lua gate).
                     return None
-            unsettled = {field.split(":", 1)[1] for field in entries if field.startswith("pending:")}
+            unsettled = {field.split(":", 1)[1] for field in entries if field.startswith(("pending:", "retained:"))}
             total = Decimal(0)
             pending = False
             for field, value in entries.items():
@@ -593,6 +632,7 @@ class ReservationStore:
         local key, id, now = KEYS[1], ARGV[1], tonumber(ARGV[3])
         local anchor = redis.call('HGET', key, '__initialized__')
         local value = redis.call('HGET', key, id)
+        if redis.call('HEXISTS', key, 'retained:' .. id) == 1 then return 0 end
         if not anchor or not value or redis.call('HEXISTS', key, 'unbounded:' .. id) == 1 then return 0 end
         local a, d = string.match(anchor, '^([^:]+):([^:]+)$')
         local amount, deadline = string.match(value, '^([^:]+):([^:]+)$')
@@ -651,6 +691,7 @@ class ReservationStore:
         local anchor = redis.call('HGET', key, '__initialized__')
         local entry = redis.call('HGET', key, id)
         local marker = redis.call('HGET', key, 'pending:' .. id)
+        if redis.call('HEXISTS', key, 'retained:' .. id) == 1 then return 0 end
         if not anchor or not entry or not marker or redis.call('HEXISTS', key, 'unbounded:' .. id) == 1 then return 0 end
         local a, d = string.match(anchor, '^([^:]+):([^:]+)$')
         if tonumber(a) ~= 0 or not tonumber(d) then return 0 end

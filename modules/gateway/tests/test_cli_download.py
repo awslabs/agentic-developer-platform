@@ -48,6 +48,7 @@ SERVEABLE = [
     (HELPER_SCRIPT, "text/x-shellscript"),
     (PROXY_SCRIPT, "text/x-python"),
     ("adp-flow.py", "text/x-python"),
+    ("adp_native_test.py", "text/x-python"),
     (COMMAND_MANIFEST, "application/json"),
 ]
 ARTIFACT_NAMES = [name for name, _ in SERVEABLE]
@@ -113,6 +114,7 @@ class TestCliScriptDownload:
             HELPER_SCRIPT,
             PROXY_SCRIPT,
             "adp-mcp.py",
+            "adp_native_test.py",
             "adp_common.py",
             "adp-native-credentials.py",
             "adp_private_credentials.py",

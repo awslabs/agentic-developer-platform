@@ -79,7 +79,8 @@ def test_native_events_match_real_tool_call_to_its_result():
 
 
 @pytest.mark.parametrize("client", ("claude-code", "codex"))
-def test_native_process_is_a_client_executable_not_the_mcp_shim(monkeypatch, client):
+@pytest.mark.parametrize("original_transport", (False, True))
+def test_native_process_is_a_client_executable_not_the_mcp_shim(monkeypatch, client, original_transport):
     result = [{"type": "text", "text": json.dumps(RECEIPT)}]
     event = ({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "call-1",
               "name": "mcp__adp-tools__" + OPERATION, "input": {"query": "test"}}]}} if client == "claude-code" else
@@ -106,10 +107,21 @@ def test_native_process_is_a_client_executable_not_the_mcp_shim(monkeypatch, cli
         return subprocess.CompletedProcess(command, 0, "\n".join(json.dumps(item) for item in output).encode(), b"")
 
     monkeypatch.setattr(client_matrix, "run_bounded", execute)
-    evidence = client_matrix.native_call(client, "/isolated/adp", {"HOME": "/isolated"}, OPERATION,
-                                          {"query": "test"}, model="pinned-model", timeout=10, bounds=matrix_fixture()["all_in_quote"])
+    environ, launch = {"HOME": "/isolated"}, None
+    if original_transport:
+        from tests.e2e.tools.native_client_transport import NativeClientLaunch
+
+        environ["ADP_NATIVE_TEST_TRANSPORT_FILE"] = "/private/original.json"
+        launch = NativeClientLaunch(client, "/isolated/adp", "/private/original.json", "pinned-model",
+                                    ("claude" if client == "claude-code" else "codex",))
+    evidence = client_matrix.native_call(client, "/isolated/adp", environ, OPERATION,
+                                          {"query": "test"}, model="pinned-model", timeout=10,
+                                          bounds=matrix_fixture()["all_in_quote"], native_launch=launch)
     assert commands[0] == ["claude" if client == "claude-code" else "codex", "--version"]
-    assert commands[1][:2] == ["/isolated/adp", "claude" if client == "claude-code" else "codex"]
+    if original_transport:
+        assert commands[1][0] == launch.command[0]
+    else:
+        assert commands[1][:2] == ["/isolated/adp", "claude" if client == "claude-code" else "codex"]
     if client == "codex":
         assert "--ephemeral" in commands[1]
     assert "test" not in " ".join(commands[1]) and b"test" in execute_input[0]

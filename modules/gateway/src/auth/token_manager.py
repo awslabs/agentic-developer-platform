@@ -180,7 +180,7 @@ class TokenManager:
                 raise TokenValidationError("Token is invalid, revoked, or expired")
 
             # Create and return token context
-            return TokenContext(
+            context = TokenContext(
                 user_id=token_claims.sub,
                 org_id=token_claims.org_id,
                 team_id=token_claims.team_id,
@@ -189,6 +189,9 @@ class TokenManager:
                 is_admin=token_claims.is_admin,
                 expires_at=datetime.fromtimestamp(token_claims.exp, UTC),
             )
+
+            context._authenticated_token_record_id = db_token.id
+            return context
 
         except jwt.ExpiredSignatureError:
             logger.warning("Token has expired")

@@ -34,7 +34,29 @@ from tests.orchestration.test_review_cycle import ORG, REPO, cycle, pg_server, p
 pytestmark = pytest.mark.parametrize("cycle", [{"missing_handoff": True, "node_attempt": 3, "max_attempts": 3}], indirect=True)
 
 
+def freeze_recovery_clock(monkeypatch, *, at=None):
+    from src.orchestration import released_reviewer_recovery, retained_work_recovery
+
+    # Routine recovery scenarios must not cross an absolute preview window merely
+    # because CI reaches a quarter hour. Keep the clock inside the current window;
+    # explicit expiry/renewal tests still advance the patched clock themselves.
+    window = retained_work_recovery.WINDOW_SECONDS
+    if at is None:
+        at = datetime.fromtimestamp((int(datetime.now(UTC).timestamp()) // window) * window + window // 2, UTC)
+    moment = [at]
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return moment[0].astimezone(tz) if tz is not None else moment[0].replace(tzinfo=None)
+
+    monkeypatch.setattr(retained_work_recovery, "datetime", Clock)
+    monkeypatch.setattr(released_reviewer_recovery, "datetime", Clock)
+    return moment
+
+
 async def failed_work(ctx, monkeypatch, *, source_dispatch_actor="system:orchestration-dispatch"):
+    freeze_recovery_clock(monkeypatch)
     # Existing financial meters are read through a narrow offline fixture. The
     # production budget guard itself is exercised separately below.
     monkeypatch.setattr(
@@ -318,6 +340,52 @@ async def test_acceptance_is_not_a_permanent_dispatch_bypass(cycle, monkeypatch,
         monkeypatch.setattr(retained_work_recovery, "require_budget", AsyncMock(side_effect=CycleBlockedError("retained_budget_exhausted")))
     assert (await tick(cycle)).effects_attempted == 0
     assert not cycle.calls and (await state(cycle))[2].attempts == 3
+
+
+async def test_preview_window_boundary_requires_a_fresh_snapshot(cycle, monkeypatch):
+    from src.orchestration import retained_work_recovery
+
+    request, _ = await failed_work(cycle, monkeypatch)
+    window = retained_work_recovery.WINDOW_SECONDS
+    boundary = datetime.fromtimestamp((int(datetime.now(UTC).timestamp()) // window + 1) * window, UTC)
+    moment = freeze_recovery_clock(monkeypatch, at=boundary - timedelta(milliseconds=250))
+    before = await call(cycle, request)
+    request.expected_snapshot = before["snapshot"]
+
+    moment[0] = boundary + timedelta(milliseconds=250)
+    with pytest.raises(CycleBlockedError) as error:
+        await call(cycle, request, accept=True)
+    assert error.value.reason == "recovery_preview_changed"
+    after = await call(cycle, request)
+    assert {key for key in before.keys() | after.keys() if before.get(key) != after.get(key)} == {"expires_at", "snapshot"}
+    _, claim, node, _ = await state(cycle)
+    assert claim.state == "released" and claim.generation == 5 and node.attempts == 3
+    assert not cycle.calls
+
+
+async def test_expiry_after_provision_never_publishes_the_accepted_recovery(cycle, monkeypatch):
+    from src.orchestration import retained_work_recovery
+
+    request, _ = await failed_work(cycle, monkeypatch)
+    window = retained_work_recovery.WINDOW_SECONDS
+    boundary = datetime.fromtimestamp((int(datetime.now(UTC).timestamp()) // window + 1) * window, UTC)
+    moment = freeze_recovery_clock(monkeypatch, at=boundary - timedelta(milliseconds=250))
+    request.expected_snapshot = (await call(cycle, request))["snapshot"]
+    await call(cycle, request, accept=True)
+    cycle.identity = replace(cycle.identity, claim_generation=6)
+    provision = cycle.service.provision
+
+    def provision_then_expire(*args, **kwargs):
+        result = provision(*args, **kwargs)
+        moment[0] = boundary + timedelta(milliseconds=250)
+        return result
+
+    monkeypatch.setattr(cycle.service, "provision", provision_then_expire)
+    result = await tick(cycle)
+    assert result.effects_attempted == 1 and result.effects_succeeded == 0
+    _, claim, node, actions = await state(cycle)
+    assert len(actions) == 1 and actions[0].status == "unknown"
+    assert claim.generation == 6 and node.attempts == 3 and not cycle.calls
 
 
 async def test_provider_head_change_after_provision_never_publishes(cycle, monkeypatch):

@@ -310,6 +310,29 @@ def test_authorizer_sends_bearer_separately_from_sigv4_without_proof_spoofing(mo
     ]
 
 
+def test_authorizer_preserves_public_operation_payload_and_native_proofs(monkeypatch):
+    calls = internal_plane(monkeypatch, decision={"schema_version": "1.0", "allowed": True})
+    call = server.ToolCall.model_validate({**CALL, "ttl_seconds": 300})
+    headers = {"authorization": "Bearer laptop-access-token",
+               "x-adp-native-test-capability": "opaque-native-capability",
+               "x-adp-native-test-operation": CALL["request_id"]}
+    asyncio.run(GatewayAuthorizer().authorize_call(call, headers))
+    assert calls[0][0] == {"schema_version": "1.0", **call.model_dump(mode="json")}
+    assert calls[0][1]["x-adp-native-test-capability"] == headers["x-adp-native-test-capability"]
+    assert calls[0][1]["x-adp-native-test-operation"] == CALL["request_id"]
+
+
+@pytest.mark.parametrize("name", ["x-adp-native-test-capability", "x-adp-native-test-operation"])
+def test_authorizer_refuses_duplicate_native_headers_before_http(monkeypatch, name):
+    from starlette.datastructures import Headers
+    calls = internal_plane(monkeypatch)
+    headers = Headers(raw=[(name.encode(), b"one"), (name.encode(), b"two")])
+    with pytest.raises(HTTPException) as refused:
+        asyncio.run(GatewayAuthorizer().list_tools(headers))
+    assert refused.value.status_code == 403
+    assert calls == []
+
+
 @pytest.mark.parametrize("action", ["recover", "close"])
 def test_ownership_actions_use_internal_authorization_plane_without_forwarding_mutation(monkeypatch, action):
     decision = FakeGateway().decision({"authorization": "Bearer laptop-access-token"})
@@ -341,7 +364,7 @@ def test_real_facade_authorizer_calls_versioned_plane_before_provider(monkeypatc
     provider = FakeAgentCore()
     response = TestClient(create_app(agentcore=provider)).post("/agent/tools/call", json=CALL, headers=BEARER)
     assert response.status_code == 200 and response.json()["receipt_id"] == "gateway-receipt"
-    assert calls[0][0] == {"schema_version": "1.0", "tool": TOOL["name"], "arguments": CALL["arguments"]}
+    assert calls[0][0] == {"schema_version": "1.0", **CALL, "execution_id": None, "ttl_seconds": None}
     assert calls[0][1]["x-adp-user-authorization"] == "Bearer laptop-access-token"
     assert len(provider.calls) == 1
 
@@ -394,7 +417,7 @@ def test_interpreter_public_name_maps_to_gateway_name_in_signed_request(monkeypa
     monkeypatch.setenv("ADP_TOOLS_FACADE_ROLE_ARN", "arn:aws:iam::123456789012:role/example-facade")
     monkeypatch.setenv("ADP_TOOLS_ASSERTION_KEY_ARN", "arn:aws:kms:us-east-1:123456789012:key/example")
     monkeypatch.setenv("AWS_REGION", "us-east-1")
-    monkeypatch.setattr(server.boto3, "client", lambda service, region_name: SimpleNamespace(
+    monkeypatch.setattr(server.boto3, "client", lambda service, region_name, config: SimpleNamespace(
         sign=lambda **kwargs: {"Signature": b"synthetic-signature"},
     ))
     monkeypatch.setattr(server, "signed_headers", lambda *args: {})
@@ -439,7 +462,7 @@ def test_knowledge_signs_exact_authorized_request_id(monkeypatch):
         signed.append(json.loads(kwargs["Message"]))
         return {"Signature": b"fixture-signature"}
 
-    monkeypatch.setattr(server.boto3, "client", lambda service, region_name: SimpleNamespace(sign=sign))
+    monkeypatch.setattr(server.boto3, "client", lambda service, region_name, **kwargs: SimpleNamespace(sign=sign))
     monkeypatch.setattr(server, "signed_headers", lambda *args: {})
 
     class Client:
@@ -475,9 +498,14 @@ def test_broker_request_carries_only_signed_human_identity(monkeypatch, tool, ar
     monkeypatch.setenv("ADP_TOOLS_FACADE_ROLE_ARN", "arn:aws:iam::123456789012:role/example-facade")
     monkeypatch.setenv("ADP_TOOLS_ASSERTION_KEY_ARN", "arn:aws:kms:us-east-1:123456789012:key/example")
     monkeypatch.setenv("AWS_REGION", "us-east-1")
-    monkeypatch.setattr(server.boto3, "client", lambda service, region_name: SimpleNamespace(
-        sign=lambda **kwargs: {"Signature": b"synthetic-signature"}
-    ))
+
+    def kms_client(service, region_name, config):
+        assert service == "kms" and region_name == "us-east-1"
+        assert config.connect_timeout == 2 and config.read_timeout == 3
+        assert config.retries == {"total_max_attempts": 1}
+        return SimpleNamespace(sign=lambda **kwargs: {"Signature": b"synthetic-signature"})
+
+    monkeypatch.setattr(server.boto3, "client", kms_client)
 
     def sign_gateway(endpoint, body, service, region):
         assert service == "bedrock-agentcore" and region == "us-east-1"
@@ -580,7 +608,7 @@ def test_vendor_decision_scopes_are_in_signed_tool_claims(monkeypatch):
         signed.append(json.loads(kwargs["Message"]))
         return {"Signature": b"synthetic-signature"}
 
-    monkeypatch.setattr(server.boto3, "client", lambda service, region_name: SimpleNamespace(sign=sign))
+    monkeypatch.setattr(server.boto3, "client", lambda service, region_name, config: SimpleNamespace(sign=sign))
     monkeypatch.setattr(server, "signed_headers", lambda *args: {})
 
     class Client:

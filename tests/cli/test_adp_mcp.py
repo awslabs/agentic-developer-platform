@@ -154,6 +154,7 @@ def client(tmp_path):
     cli_dir.mkdir()
     shutil.copy(SHIM, cli_dir / "adp-mcp.py")
     shutil.copy(SHIM.parent / "adp_common.py", cli_dir / "adp_common.py")
+    shutil.copy(SHIM.parent / "adp_native_test.py", cli_dir / "adp_native_test.py")
     shutil.copy(SHIM.parent / "adp_native_credential_handoff.py", cli_dir / "adp_native_credential_handoff.py")
     adp = cli_dir / "adp"
     adp.write_text("#!/bin/sh\nprintf 'example-token\\n'\n")
@@ -283,7 +284,7 @@ def setup_cli(tmp_path):
     installed = tmp_path / "installed"
     installed.mkdir()
     for name in ("adp", "adp_deployments.py", "bg-gateway-proxy.py", "bg-cognito-auth.sh", "adp-mcp.py", "adp_common.py",
-                 "adp_native_credential_handoff.py"):
+                 "adp_native_test.py", "adp_native_credential_handoff.py"):
         shutil.copy(cli_dir / name, installed / name)
     auth = home / ".bedrock-gateway"
     auth.mkdir()

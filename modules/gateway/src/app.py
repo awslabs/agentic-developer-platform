@@ -441,7 +441,7 @@ def create_app() -> FastAPI:
 
     # Issue #131: Add enforcement middleware
     # Middleware order is important - they execute in reverse order of addition:
-    # Request → Identity → Auth → Approval → ModelIdentity → Budget → RateLimit → Logging → Handler
+    # Request → Identity → Auth → Approval → NativeTest → ModelIdentity → Budget → RateLimit → Logging → Handler
     # Registration is reversed: identity is added last to wrap admission.
     #
     # Note: Auth middleware sets request.state.token_context which enforcement middleware depends on
@@ -456,6 +456,12 @@ def create_app() -> FastAPI:
     # Execute after token-context authentication and before budget resolution.
     # Protected workers cannot fall back to a caller-selected run capability.
     app.add_middleware(AgentModelIdentityMiddleware)
+
+    # A consistent designation read precedes every paid model admission. Deploy
+    # the protected registry binding before adopting this mandatory boundary.
+    from src.agentauth.native_test_runtime import install_native_test_runtime
+
+    install_native_test_runtime(app)
 
     # Issue #4144: approval (org-assignment) enforcement. Added AFTER budget/rate-limit
     # and BEFORE TokenContextMiddleware, so at runtime it executes after token_context is

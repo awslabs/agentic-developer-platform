@@ -694,7 +694,7 @@ def _cognito_claims_to_context(claims: CognitoTokenClaims) -> TokenContext:
     if account_type == "service" and not claims.username:
         user_id = claims.client_id or claims.sub
 
-    return TokenContext(
+    context = TokenContext(
         user_id=user_id,
         org_id=claims.org_id or "",
         team_id=claims.team_id or "",
@@ -704,6 +704,8 @@ def _cognito_claims_to_context(claims: CognitoTokenClaims) -> TokenContext:
         is_admin=is_admin,
         expires_at=datetime.fromtimestamp(claims.exp, UTC),
     )
+    context._authenticated_subject_id = claims.sub
+    return context
 
 
 async def get_cognito_user_context(

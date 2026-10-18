@@ -16,9 +16,8 @@ import logging
 import re
 from typing import Any
 
-import httpx
-
 from .acl import SearchHit, canonicalize_key, is_shared_content_path, _normalize_repo_name, _build_allowed_lookup, _repo_is_allowed
+from .zoekt_transport import search_json
 
 log = logging.getLogger(__name__)
 
@@ -647,17 +646,7 @@ async def _list_zoekt_files(
         query = f"r:{repo_filter} f:."
 
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.post(
-                f"{zoekt_url}/api/search",
-                json={"q": query, "num": 500},
-            )
-            if resp.status_code != 200:
-                log.warning(
-                    "Zoekt browse returned HTTP %d for repo %s", resp.status_code, repo_name
-                )
-                return []
-            data = resp.json()
+        data = await search_json(zoekt_url, query, limit=500)
     except Exception:
         log.warning("Zoekt browse failed for %s/%s", repo_name, path_prefix, exc_info=True)
         return []
@@ -749,20 +738,7 @@ async def _read_zoekt_file(
     query = f"r:{repo_filter} f:^{escaped_path}$"
 
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.post(
-                f"{zoekt_url}/api/search",
-                json={"q": query, "num": 5, "opts": {"Whole": True}},
-            )
-            if resp.status_code != 200:
-                log.warning(
-                    "Zoekt read returned HTTP %d for %s/%s",
-                    resp.status_code,
-                    repo_name,
-                    file_path,
-                )
-                return []
-            data = resp.json()
+        data = await search_json(zoekt_url, query, limit=5, whole=True)
     except Exception:
         log.warning("Zoekt read failed for %s/%s", repo_name, file_path, exc_info=True)
         return []

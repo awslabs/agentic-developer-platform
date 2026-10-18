@@ -329,6 +329,27 @@ def test_worker_and_crew_contexts_never_access_native_host(fixture, monkeypatch,
     assert not calls(fixture, "/requests")
 
 
+@pytest.mark.parametrize("transport_file", ["", "/fixture/native-transport.json", "invalid-native-transport"])
+@pytest.mark.parametrize("tool", sorted(handoff.PRIVATE_TOOLS))
+def test_native_test_transport_never_uses_private_host_authority(fixture, monkeypatch, transport_file, tool):
+    monkeypatch.setenv("ADP_NATIVE_TEST_TRANSPORT_FILE", transport_file)
+    monkeypatch.setattr(common, "gateway_url", lambda: pytest.fail("native transport fell back to laptop gateway"))
+    monkeypatch.setattr(common, "access_token", lambda: pytest.fail("native transport fell back to laptop login"))
+    monkeypatch.setattr(handoff, "rpc", lambda *args, **kwargs: pytest.fail("native transport reached private host IPC"))
+    # Discovery is supplied by the selected transport; private names must never
+    # be added from another producer, even if a facade inventory includes them.
+    monkeypatch.setattr(mcp, "gateway_request", lambda *_: {"tools": [{"name": name, "inputSchema": {}} for name in handoff.PRIVATE_TOOLS]})
+    rows = mcp.handle({"method": "tools/list"})["tools"]
+    assert not handoff.PRIVATE_TOOLS & {row["name"] for row in rows}
+    monkeypatch.setattr(mcp, "gateway_request", lambda *args, **kwargs: pytest.fail("private operation used generic transport"))
+    first = payload(invoke(tool, {"service": "test"}))
+    assert first["status"] == "unknown" and first["code"] == "native_private_host_required"
+    for action in ("adp___operation_retry", "adp___operation_status", "adp___execution_close"):
+        result = payload(invoke(action, {"operation_ref": first["operation_ref"]}))
+        assert result["status"] == "unknown" and result["code"] == "native_private_host_required"
+    assert not (fixture.directory / "calls.jsonl").exists()
+
+
 def test_discovery_filters_facade_and_only_advertises_ready_native_profiles(fixture, monkeypatch):
     monkeypatch.setattr(mcp, "gateway_request", lambda *_: {"tools": [{"name": name, "inputSchema": {}} for name in handoff.PRIVATE_TOOLS]})
     assert not handoff.PRIVATE_TOOLS & {row["name"] for row in mcp.handle({"method": "tools/list"})["tools"]}
@@ -488,7 +509,7 @@ def test_installed_stdio_mcp_uses_real_local_handoff_and_recovers(fixture, monke
     monkeypatch.setattr(handoff, "socket_path", DEFAULT_SOCKET_PATH)
     installed = tmp_path / "installed"
     installed.mkdir()
-    for name in ("adp-mcp.py", "adp_common.py", "adp_deployments.py", "adp_native_credential_handoff.py"):
+    for name in ("adp-mcp.py", "adp_common.py", "adp_deployments.py", "adp_native_test.py", "adp_native_credential_handoff.py"):
         shutil.copy2(CLI / name, installed / name)
     (installed / "bg-cognito-auth.sh").write_text("#!/bin/sh\nprintf '%s\\n' '" + token() + "'\n")
     home = tmp_path / "native-user-home"

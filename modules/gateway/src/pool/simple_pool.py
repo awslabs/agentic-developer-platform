@@ -90,10 +90,24 @@ class AsyncBedrockClient:
         self._invoke_client = boto3.client("bedrock-runtime", region_name=region, config=invoke_config, **creds)
         self._streaming_client = boto3.client("bedrock-runtime", region_name=region, config=streaming_config, **creds)
 
-    async def invoke_model(self, **kwargs) -> dict:
+    async def invoke_model(self, *, _native_test_before_submit=None, **kwargs) -> dict:
+        if _native_test_before_submit is not None:
+
+            def submit():
+                _native_test_before_submit()
+                return self._invoke_client.invoke_model(**kwargs)
+
+            return await asyncio.to_thread(submit)
         return await asyncio.to_thread(self._invoke_client.invoke_model, **kwargs)
 
-    async def invoke_model_with_response_stream(self, **kwargs) -> dict:
+    async def invoke_model_with_response_stream(self, *, _native_test_before_submit=None, **kwargs) -> dict:
+        if _native_test_before_submit is not None:
+
+            def submit():
+                _native_test_before_submit()
+                return self._streaming_client.invoke_model_with_response_stream(**kwargs)
+
+            return await asyncio.to_thread(submit)
         return await asyncio.to_thread(self._streaming_client.invoke_model_with_response_stream, **kwargs)
 
     async def count_tokens(self, **kwargs) -> dict:

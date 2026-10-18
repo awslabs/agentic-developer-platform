@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 
 import boto3
 import httpx
+from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, HTTPException, Request
 from sqlalchemy import select
@@ -64,7 +65,7 @@ def current_binding(*, metadata_only=False) -> dict:
     target_id = os.environ.get("ADP_TOOLS_KNOWLEDGE_TARGET_ID", "")
     if not gateway_id or (not target_id and not metadata_only):
         raise ValueError("knowledge deployment unavailable")
-    control = boto3.client("bedrock-agentcore-control")
+    control = boto3.client("bedrock-agentcore-control", config=Config(connect_timeout=2, read_timeout=3, retries={"total_max_attempts": 1}))
     gateway = control.get_gateway(gatewayIdentifier=gateway_id)
     if not target_id:
         # Creation assigns the ID before AgentCore fetches the schema. Only
@@ -143,12 +144,22 @@ async def verify_facade(token: str, operation: str, arguments: dict, request_id:
             or claims.get("root_human_id") != principal["user_id"]
             or not isinstance(claims.get("receipt_id"), str)
             or not 0 < len(claims["receipt_id"]) <= 256
-            or any(claims.get(field) is not None for field in ("run_id", "workload_id", "run_expires_at"))
         ):
             raise ValueError("unbound knowledge authority")
+        native = claims.get("native_test")
+        if native is None:
+            if any(claims.get(field) is not None for field in ("run_id", "workload_id", "run_expires_at")):
+                raise ValueError("unbound knowledge authority")
+        elif (
+            type(native) is not dict
+            or set(native) != {"operation_id", "execution_id", "request_id", "request_sha256"}
+            or not all(isinstance(claims.get(field), str) and claims[field] for field in ("run_id", "workload_id"))
+            or type(claims.get("run_expires_at")) is not int
+        ):
+            raise ValueError("unbound native knowledge authority")
         check_fresh(claims)
         valid = await asyncio.to_thread(
-            boto3.client("kms").verify,
+            boto3.client("kms", config=Config(connect_timeout=2, read_timeout=3, retries={"total_max_attempts": 1})).verify,
             KeyId=key,
             Message=canonical(claims),
             MessageType="RAW",
@@ -388,7 +399,23 @@ async def _serve(request: Request, packet: dict, runtime):
     async with locked_human_identity(claims["principal"]) as (identity, db):
         await check_policy(claims, operation, db, runtime)
         check_fresh(claims)
-        await claim_request(claims, runtime)
+        native = None
+        if claims.get("native_test") is not None:
+            from src.agentauth.native_test_knowledge_dispatch import NativeKnowledgeDispatch
+            from src.agentauth.test_run_admission_store import AdmissionRefusedError
+
+            try:
+                native = await NativeKnowledgeDispatch.prepare(
+                    runtime=getattr(request.app.state, "native_test_runtime", None),
+                    claims=claims,
+                    operation=operation,
+                    arguments=arguments,
+                    binding=binding,
+                )
+            except AdmissionRefusedError:
+                raise HTTPException(403, "native knowledge authority refused") from None
+        else:
+            await claim_request(claims, runtime)
         body = canonical({"jsonrpc": "2.0", "id": request_id, "method": "tools/call", "params": {"name": operation, "arguments": arguments}})
         assertion = sign_door_identity(
             principal=claims["principal"]["user_id"],
@@ -399,7 +426,8 @@ async def _serve(request: Request, packet: dict, runtime):
             body=body,
             env=runtime.env,
         )
-        response = await forward_door(
+        forward = forward_door if native is None else native.forward
+        response = await forward(
             "POST",
             base + "/mcp/",
             {
@@ -430,6 +458,8 @@ async def _serve(request: Request, packet: dict, runtime):
         if await asyncio.to_thread(current_binding) != binding:
             raise ValueError("knowledge deployment changed")
         check_fresh(claims)
+        if native is not None:
+            await native.received(answer)
         return JSONResponse(answer, headers={"Cache-Control": "no-store"})
 
 
@@ -443,12 +473,15 @@ async def knowledge_mcp(request: Request):
             "x-adp-run-credential",
             "x-adp-workload-token",
             "x-adp-assertion",
+            "x-adp-native-test-capability",
+            "x-adp-native-test-operation",
         )
     ):
         # End-user authority has exactly one source: the bound assertion in
         # arguments. The original HTTP Authorization may still contain SigV4.
         raise HTTPException(400, "ambiguous knowledge request")
     from src.agentauth.routes import get_agent_runtime
+    from src.agentauth.test_run_admission_store import AdmissionRefusedError
 
     try:
         async with asyncio.timeout(25):
@@ -474,5 +507,6 @@ async def knowledge_mcp(request: Request):
         SQLAlchemyError,
         BotoCoreError,
         ClientError,
+        AdmissionRefusedError,
     ):
         raise HTTPException(503, "knowledge service unavailable") from None

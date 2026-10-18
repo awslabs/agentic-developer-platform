@@ -27,6 +27,8 @@ os.environ["BG_TOKEN_SECRET_KEY"] = "test-secret-key-do-not-use-in-production"
 os.environ["JWT_SECRET_KEY"] = "test-secret-key-do-not-use-in-production"
 
 from src.admin import tool_routes
+from src.agentauth.native_test_enrollment import FixtureDesignation, NativeTestStore
+from src.agentauth.native_test_runtime import NativeTestRuntime
 from src.agentauth.routes import get_agent_runtime
 from src.auth import vault_routes
 from src.auth.dependencies import get_current_user
@@ -337,7 +339,7 @@ class IndependentObserver:
 
 @pytest.fixture
 def gateway_fixture(monkeypatch):
-    tenant, team, owner, admin = (str(uuid4()) for _ in range(4))
+    tenant, team, owner, admin, subject = (str(uuid4()) for _ in range(5))
     engine = create_async_engine("sqlite+aiosqlite:///:memory:", poolclass=StaticPool)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
 
@@ -349,7 +351,7 @@ def gateway_fixture(monkeypatch):
                                 settings={}, github_installation_ids=[], cognito_client_ids=[]))
             db.add(Department(id="dept-one", org_id=tenant, name="Local"))
             db.add(Team(id=team, org_id=tenant, department_id="dept-one", name="Local"))
-            db.add_all([User(id=owner, org_id=tenant, team_id=team, email="fresh@example.invalid"),
+            db.add_all([User(id=owner, org_id=tenant, team_id=team, cognito_sub=subject, email="fresh@example.invalid"),
                         User(id=admin, org_id=tenant, team_id=team, email="admin@example.invalid")])
             await db.commit()
 
@@ -400,6 +402,10 @@ def gateway_fixture(monkeypatch):
         recorder = Mock()
         monkeypatch.setattr(tools_authorize, "ActivityService", lambda **kwargs: SimpleNamespace(record_tool_call=recorder))
         app = FastAPI()
+        # Ordinary callers need a real negative designation read. The isolated
+        # registry shares this Moto table; no native capability is enrolled.
+        app.state.native_test_runtime = NativeTestRuntime(
+            app, NativeTestStore(table_name="authority", client=database))
         app.include_router(tool_routes.router)
         app.include_router(vault_routes.router)
         app.include_router(tools_authorize.router, prefix="/internal/v1")
@@ -422,6 +428,62 @@ def gateway_fixture(monkeypatch):
                 driver.catalogue = catalogue
                 yield driver, IndependentObserver(driver)
     asyncio.run(engine.dispose())
+
+
+@pytest.mark.parametrize("fault,reason", [
+    ("missing_registry", "native_test_registry_unavailable"),
+    ("unreadable_registry", "test_authority_unavailable"),
+    ("missing_subject", "native_test_subject_unavailable"),
+    ("designated_subject", "native_test_all_in_tool_dispatch_unavailable"),
+    ("revoked_subject", "native_test_all_in_tool_dispatch_unavailable"),
+    ("designated_human_alias", "native_test_all_in_tool_dispatch_unavailable"),
+])
+def test_access_fixture_preserves_native_designation_boundary(gateway_fixture, fault, reason):
+    driver, observer = gateway_fixture
+    attempt_id = str(uuid4())
+    for action in ("grant_tenant", "grant_team", "allow", "consent"):
+        assert driver.step(action, attempt_id=attempt_id)["status"] == 200
+    assert driver.step("discover", attempt_id=attempt_id) == {
+        "status": 200, "tools": list(access_integration.CORE_TOOLS)}
+    registry = driver.client.app.state.native_test_runtime
+
+    async def read_subject():
+        async with driver.sessions() as db:
+            user = await db.get(User, driver.owner)
+            subject = user.cognito_sub
+            if fault == "missing_subject":
+                user.cognito_sub = None
+                await db.commit()
+            return subject
+
+    subject = asyncio.run(read_subject())
+    assert subject and subject != driver.owner
+    if fault == "missing_registry":
+        driver.client.app.state.native_test_runtime = None
+    elif fault == "unreadable_registry":
+        registry.store.table = "missing-native-registry"
+    elif fault in {"designated_subject", "revoked_subject", "designated_human_alias"}:
+        designation = FixtureDesignation(
+            subject_id=driver.owner if fault == "designated_human_alias" else subject,
+            tenant_id=driver.tenant, user_id=driver.owner, team_id=driver.team,
+            department_id="dept-one", owner_id=driver.admin, deployment_id="offline-access",
+            revision=str(uuid4()), revocation_epoch=0,
+            state="revoked" if fault == "revoked_subject" else "active",
+        )
+        driver.database.put_item(TableName=registry.store.table, Item=registry.store.item(
+            registry.store.fixture_key(designation.subject_id), "native_test_fixture_v1", designation.model_dump()))
+    headers = {"x-adp-run-credential": "local", "x-adp-workload-token": "local"}
+    listing = driver.facade.get("/agent/tools", headers=headers)
+    call = driver.facade.post("/agent/tools/call", headers=headers, json={
+        "tool": "websearch___search", "arguments": {}, "request_id": str(uuid4()),
+    })
+    for response in (listing, call):
+        assert response.status_code == 403
+        assert response.json()["detail"] == reason
+    assert driver.provider.read_calls() == []
+    assert driver.recorder.call_count == 0
+    driver.cleanup_owned(attempt_id=attempt_id)
+    assert observer.verify_cleanup(attempt_id=attempt_id)
 
 
 def test_fresh_user_grants_consent_discovery_and_independent_cleanup(gateway_fixture):

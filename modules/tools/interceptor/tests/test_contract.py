@@ -31,7 +31,11 @@ def kms(monkeypatch):
 
     monkeypatch.setenv("ADP_TOOLS_ASSERTION_KEY_ARN", KEY_ARN)
     monkeypatch.setenv("ADP_TOOLS_FACADE_ROLE_ARN", ROLE)
-    monkeypatch.setattr(boto3, "client", lambda service: FakeKMS() if service == "kms" else None)
+    def client(service, *, config):
+        assert config.retries == {"total_max_attempts": 1}
+        return FakeKMS() if service == "kms" else None
+
+    monkeypatch.setattr(boto3, "client", client)
 
 
 def signed_event(fixture, *, claims_update=None, body_update=None, tenant="tenant-1", now=1000):

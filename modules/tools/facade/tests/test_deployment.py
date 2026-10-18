@@ -48,6 +48,7 @@ def test_deadline_worker_has_its_own_minute_schedule_and_identity():
     assert values["ADP_TOOLS_RECONCILER_ROLE_ARN"] == "__TOOLS_RECONCILER_IRSA_ROLE_ARN__"
     assert values["ADP_TOOLS_CLEANUP_LAMBDA_ARN"] == "__TOOLS_CLEANUP_LAMBDA_ARN__"
     assert values["ADP_TOOLS_CLEANUP_BATCH_SIZE"] == "50"
+    assert values["ADP_TOOLS_NATIVE_CLEANUP_URL"] == "__TOOLS_NATIVE_CLEANUP_URL__"
     eks = (ROOT / "platform/infra/modules/eks/main.tf").read_text()
     policy = eks.split('resource "aws_iam_role_policy" "tools_reconciler"', 1)[1].split("resource ", 1)[0]
     assert '"dynamodb:GetItem", "dynamodb:UpdateItem"' in policy

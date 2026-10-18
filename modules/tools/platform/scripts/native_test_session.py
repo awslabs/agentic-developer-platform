@@ -8,13 +8,14 @@ owner approval. No refresh-token or model-only fallback is supported.
 from __future__ import annotations
 
 import base64
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 import hashlib
 import hmac
 from http.client import HTTPException
 import json
 import os
+from pathlib import Path
 import re
 import stat
 from urllib.error import HTTPError, URLError
@@ -369,6 +370,44 @@ class NativeSession:
                 CAPABILITY_HEADER: self.capability,
             },
         )
+
+    def export_client_transport(self, path, *, calls, models, max_discoveries):
+        """Deliver this already exchanged original session to isolated clients.
+
+        Client request limits are local transport guards. They neither replace
+        protected server price contracts nor establish an aggregate reservation.
+        The status read uses the original finite setup allowance.
+        """
+        if (not isinstance(calls, list) or not calls or not isinstance(models, list) or
+                type(max_discoveries) is not int or not 1 <= max_discoveries <= 6):
+            raise AdmissionUnavailable("Explicit finite native client transport plan is required")
+        status = self.status()
+        started = status.get("run_started_at")
+        if (status.get("run_id") != self.reference.run_id or status.get("funding_status") != "held" or
+                status.get("cap_usd") != "20" or type(started) is not int or
+                not started <= datetime.now(UTC).timestamp() < started + 300):
+            raise AdmissionUnavailable("Original native setup funding is unconfirmed")
+        value = {
+            "version": 1, "reference": asdict(self.reference), "access_token": self.token, "capability": self.capability,
+            "started_at": started, "calls": calls, "models": models, "max_discoveries": max_discoveries,
+        }
+        encoded = canonical(value)
+        if len(encoded) > 65536:
+            raise AdmissionUnavailable("Native client transport plan is oversized")
+        target = Path(path)
+        try:
+            metadata = target.parent.lstat()
+            if (not target.is_absolute() or not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != os.getuid() or
+                    metadata.st_mode & 0o077):
+                raise ValueError
+            descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(descriptor, "wb") as output:
+                output.write(encoded)
+                output.flush()
+                os.fsync(output.fileno())
+        except (OSError, ValueError):
+            raise AdmissionUnavailable("Private original native client transport cannot be created") from None
+        return target
 
     def request(
         self, method, path, *, payload=None, gateway_url=None, operation_id=None

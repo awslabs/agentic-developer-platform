@@ -199,12 +199,17 @@ class TestUpdate:
 
     def test_update_then_rollback_restores_the_old_version(self, installed) -> None:
         bin_dir, home = installed
+        native_helper = bin_dir / "adp_native_test.py"
+        old_native_helper = native_helper.read_bytes() + b"\n# Offline previous native helper revision\n"
+        native_helper.write_bytes(old_native_helper)
         assert _run_adp(bin_dir, home, ["update"]).returncode == 0
+        assert native_helper.read_bytes() != old_native_helper
 
         result = _run_adp(bin_dir, home, ["update", "--rollback"])
 
         assert result.returncode == 0, result.stderr
         assert 'ADP_VERSION="1.0.0"' in (bin_dir / "adp").read_text()
+        assert native_helper.read_bytes() == old_native_helper
         assert _run_adp(bin_dir, home, ["version"]).returncode == 0, "rolled-back CLI must run"
 
     def test_amendment_helper_updates_and_rolls_back_as_an_executable_command(self, installed, upstream):
