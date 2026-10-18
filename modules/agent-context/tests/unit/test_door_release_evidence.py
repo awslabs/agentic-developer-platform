@@ -150,7 +150,7 @@ def test_workflow_guards_engine_dispatch_and_publishes_evidence_to_s3():
         if step.get("uses") == "./.github/actions/trusted-deployment"
     )
     assert deploy["steps"].index(source_guard) < deploy["steps"].index(authority)
-    assert "imageTag=$ADP_ENGINE_SOURCE" in steps["Deploy Context MCP Server (Door)"]["run"]
+    assert "imageTag=$ADP_DOOR_SOURCE" in steps["Deploy Context MCP Server (Door)"]["run"]
     # Evidence goes to the private S3 evidence bucket (#7829, transport #7624), not to
     # GitHub Actions artifacts whose org-wide storage quota blocked the door rollout.
     assert workflow["env"]["ADP_DEPLOYMENT_EVIDENCE_STORE"] == "s3-oidc-v1"
@@ -201,6 +201,9 @@ def test_dispatch_guard_accepts_complete_triplet_only(correlation, source, defin
         ADP_SOURCE=source,
         ADP_DEFINITION=definition,
         ACTUAL_DEFINITION=REVISION,
+        ADP_MANUAL_SOURCE="",
+        ADP_DEEPWIKI_ONLY="false",
+        ADP_INGESTION_ONLY="false",
     )
     result = subprocess.run(
         ["bash", "-e", "-c", guard], env=environment, capture_output=True, check=False
@@ -247,6 +250,7 @@ git() {
         os.environ,
         ADP_SOURCE=SOURCE,
         ADP_DEFINITION=REVISION,
+        ADP_EXPECTED_DEFINITION="",
         DEFAULT_BRANCH="main",
         GITHUB_SHA=REVISION,
         REFUSED_COMMAND=refused_command,
