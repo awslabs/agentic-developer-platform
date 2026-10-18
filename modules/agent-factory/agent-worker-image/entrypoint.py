@@ -3294,8 +3294,16 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
             review_only=review_delivery is not None, **review_options
         )
     else:
+        from lib.codex_failure import budget_stop_reason
+
+        # Native Codex developers do not run agent-worker.ts, so they never
+        # write its budget metadata. Select the spend-cap outcome BEFORE the
+        # first terminal write: protected authority cannot change failed into
+        # budget_stopped afterward, and failed would permit an engine retry.
+        budget_reason = budget_stop_reason(result) if runtime == "codex" else None
         exit_code = _handle_failure(
-            repo, issue, persona, message_id, arrived_at, result.returncode, check_run_url, failure_error=error, **review_options
+            repo, issue, persona, message_id, arrived_at, result.returncode, check_run_url,
+            failure_error=error, stop_reason=budget_reason, **review_options
         )
 
     # Finalize the Check Run (best-effort — must NOT affect pod exit code)
@@ -4951,17 +4959,25 @@ def _handle_failure(
     check_run_url: str = "",
     review_note: str = "",
     failure_error: str = "",
+    stop_reason: str | None = None,
 ) -> int:
-    """Step 12: Post failure comment, exit nonzero."""
-    summary = f"Agent `{persona}` failed with exit code {exit_code}."
-    _post_comment(repo, issue, message_id, "failed", _join_notes(summary, review_note), check_run_url)
-    update_invocation_status(
+    """Step 12: Record the selected terminal outcome once, and exit nonzero."""
+    status = "budget_stopped" if stop_reason else "failed"
+    summary = (
+        f"Agent `{persona}` stopped because its budget was exhausted; work is incomplete."
+        if stop_reason else f"Agent `{persona}` failed with exit code {exit_code}."
+    )
+    _post_comment(repo, issue, message_id, status, _join_notes(summary, review_note), check_run_url)
+    recorded = update_invocation_status(
         message_id,
         arrived_at,
-        "failed",
+        status,
         summary=summary,
         **({"error_message": failure_error} if failure_error else {}),
+        **({"stop_reason": stop_reason} if stop_reason else {}),
     )
+    if stop_reason and not recorded:
+        return AGENT_EXIT_RETRYABLE
     return exit_code
 
 

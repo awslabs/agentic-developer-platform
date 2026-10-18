@@ -4982,3 +4982,63 @@ def test_failed_story_report_is_recorded_before_the_terminal_failure():
     assert record_failed_operations_report(run_report, "not json", persona="operations", run_id="run-1") is False
     assert record_failed_operations_report(run_report, json.dumps({"report": "x" * 12001}), persona="operations", run_id="run-1") is False
     assert recorded == [json.loads(body)["report"]]
+
+
+@pytest.mark.parametrize("persona", ["agent-codex-developer", "agent-codex-architect"])
+@pytest.mark.parametrize("budget,recorded", [(True, True), (True, False), (False, True)])
+def test_native_codex_failure_selects_first_terminal_outcome(monkeypatch, tmp_path, persona, budget, recorded):
+    """Execute main with a real private diagnostic and mocked external effects.
+
+    A protected terminal writer cannot change failed into budget_stopped later.
+    Assert the complete write sequence, not a copied selection expression.
+    """
+    import entrypoint
+
+    message = (
+        'unexpected status 402 Payment Required: {"error":"budget_exceeded",'
+        '"details":{"scope":"chain","scope_cap_usd":150.0}}, '
+        'url: http://127.0.0.1:9090/openai/v1/responses, request id: fixture'
+        if budget else "SDK transport failed"
+    )
+    envelope = json.dumps({**SAMPLE_ENVELOPE, "persona": persona})
+    monkeypatch.setenv("QUEUE_URL", "https://sqs.us-east-1.amazonaws.com/123/test-queue")
+    monkeypatch.setattr(entrypoint, "_receive_one_message", lambda *_: (envelope, "receipt"))
+    monkeypatch.setattr(entrypoint, "VisibilityHeartbeat", MagicMock())
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    work_dir = tmp_path / "repo"
+    work_dir.mkdir()
+    monkeypatch.setattr(entrypoint, "WORK_DIR", work_dir)
+    monkeypatch.setattr(entrypoint, "PERSONAS_DIR", tmp_path / "personas")
+    monkeypatch.setattr(entrypoint, "SKILLS_DIR", tmp_path / "skills")
+    monkeypatch.setattr(entrypoint, "RESULT_METADATA_PATH", str(tmp_path / "no-claude-metadata.json"))
+    vault = MagicMock()
+    vault.return_value.get_secret.return_value = {"app_id": "123", "private_key": "fake-key"}
+    monkeypatch.setattr(entrypoint, "VaultClient", vault)
+    monkeypatch.setattr(entrypoint, "mint_installation_token", MagicMock(return_value="test-token"))
+    monkeypatch.setattr(entrypoint, "run_cmd", MagicMock(return_value=MagicMock(stdout="", stderr="", returncode=0)))
+    monkeypatch.setattr(entrypoint, "create_check_run", MagicMock(return_value={}))
+    monkeypatch.setattr(entrypoint, "_post_comment", MagicMock())
+    monkeypatch.setattr(entrypoint, "_upload_transcript_to_s3", MagicMock(return_value=None))
+    monkeypatch.setattr(entrypoint, "_delete_message", MagicMock())
+    status = MagicMock(return_value=recorded)
+    monkeypatch.setattr(entrypoint, "update_invocation_status", status)
+
+    def execute(command, **options):
+        if command[0] == "node":
+            assert command[1] == "/app/codex-reviewer/dist/developer-entry.js"
+            Path(options["env"]["ADP_FAILURE_REPORT_FILE"]).write_text(
+                json.dumps({"status": "agent_failed", "error": {"message": message}})
+            )
+            return MagicMock(returncode=1, stdout=None, stderr=None)
+        return _subprocess_side_effect_fresh_branch(command, **options)
+
+    monkeypatch.setattr(entrypoint.subprocess, "run", execute)
+    exit_code = entrypoint.main()
+    terminal = [call for call in status.call_args_list if call.args[2] in {"failed", "budget_stopped", "complete"}]
+    assert len(terminal) == 1
+    assert terminal[0].args[2] == ("budget_stopped" if budget else "failed")
+    assert terminal[0].kwargs.get("stop_reason") == ("chain_cap_exceeded" if budget else None)
+    assert message in terminal[0].kwargs["error_message"]
+    assert exit_code == (entrypoint.AGENT_EXIT_RETRYABLE if budget and not recorded else 1)
+    if budget and not recorded:
+        entrypoint._delete_message.assert_not_called()

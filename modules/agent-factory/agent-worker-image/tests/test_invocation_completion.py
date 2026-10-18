@@ -758,7 +758,9 @@ def test_native_reviewer_budget_stop_is_recorded_before_queue_ack(worker, monkey
     monkeypatch.setattr(entrypoint.run_report, "enabled", lambda: False)
     monkeypatch.setattr(review_cycle_input, "checkout_cycle_input", lambda *args, **kwargs: ("story", "a" * 40))
     monkeypatch.setattr("lib.agent_process.run_agent", lambda *args, **kwargs: MagicMock(
-        returncode=1, stdout=json.dumps({"status": "review_failed", "error": {"message": "402 budget_exceeded"}}), stderr="",
+        returncode=1, stdout=json.dumps({"status": "review_failed", "error": {
+            "message": 'unexpected status 402 Payment Required: {"error":"budget_exceeded","details":{"scope":"chain","scope_cap_usd":150.0}}',
+        }}), stderr="",
     ))
     terminal = []
     original = entrypoint.update_invocation_status
@@ -770,7 +772,7 @@ def test_native_reviewer_budget_stop_is_recorded_before_queue_ack(worker, monkey
         return original(*args, **kwargs)
     monkeypatch.setattr(entrypoint, "update_invocation_status", status)
     assert entrypoint.main() == (1 if persisted else entrypoint.AGENT_EXIT_RETRYABLE)
-    assert len(terminal) == 1 and terminal[0]["stop_reason"] == "budget_cap_exceeded"
+    assert len(terminal) == 1 and terminal[0]["stop_reason"] == "chain_cap_exceeded"
     assert "incomplete" in terminal[0]["summary"]
     if persisted:
         ack.assert_called_once()
