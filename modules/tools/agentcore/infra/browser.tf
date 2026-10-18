@@ -68,7 +68,7 @@ resource "aws_iam_role_policy" "browser_service" {
   role  = aws_iam_role.browser_service[0].id
   policy = jsonencode({ Version = "2012-10-17", Statement = concat([
     { Effect = "Allow", Action = "execute-api:Invoke", Resource = sort(tolist(var.authority_invoke_arns)) },
-    { Effect = "Allow", Action = ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"], Resource = aws_dynamodb_table.browser[0].arn },
+    { Effect = "Allow", Action = ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:ConditionCheckItem"], Resource = aws_dynamodb_table.browser[0].arn },
     { Effect = "Allow", Action = "dynamodb:Query", Resource = "${aws_dynamodb_table.browser[0].arn}/index/cleanup-due" },
     { Effect = "Allow", Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage"], Resource = aws_sqs_queue.browser[0].arn },
     { Effect = "Allow", Action = ["bedrock-agentcore:StartBrowserSession", "bedrock-agentcore:GetBrowserSession", "bedrock-agentcore:ListBrowserSessions", "bedrock-agentcore:StopBrowserSession", "bedrock-agentcore:ConnectBrowserAutomationStream"], Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = var.aws_region } } }
