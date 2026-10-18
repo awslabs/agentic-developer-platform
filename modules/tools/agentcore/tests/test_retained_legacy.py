@@ -28,6 +28,8 @@ COUNTED = (
 WORKER = ("browser_worker", "code_interpreter_worker", "websearch_worker")
 ADDRESSES = [f"{name}[0]" for name in COUNTED] + [
     f'aws_iam_role_policy.{name}[{json.dumps(ROLE)}]' for name in WORKER]
+API_ADDRESSES = [address for address in ADDRESSES if address.startswith("aws_api_gateway_")]
+LIVE_ADDRESSES = [address for address in ADDRESSES if address not in API_ADDRESSES]
 
 
 def snapshot():
@@ -46,6 +48,104 @@ def snapshot():
                 for address in ADDRESSES]}}},
             "resource_changes": [{"address": address, "change": {"actions": ["no-op"]}}
                                  for address in ADDRESSES]}
+
+
+def retired_snapshot():
+    fixture = snapshot()
+    fixture["variables"]["retain_legacy_api_routes"] = {"value": False}
+    resources = fixture["prior_state"]["values"]["root_module"]["resources"]
+    fixture["resource_drift"] = []
+    for entry in resources:
+        address = entry["address"]
+        if address not in API_ADDRESSES:
+            continue
+        route = address.split(".", 1)[1].split("[", 1)[0]
+        before = {**entry["values"], "id": f"fictional-{address}",
+                  "path_part": route.replace("_", "-"), "http_method": "POST",
+                  "resource_id": f"fictional-aws_api_gateway_resource.{route}[0]"}
+        fixture["resource_drift"].append({"address": address, "change": {
+            "actions": ["delete"], "before": before, "after": None}})
+    fixture["prior_state"]["values"]["root_module"]["resources"] = [
+        entry for entry in resources if entry["address"] in LIVE_ADDRESSES]
+    fixture["resource_changes"] = [
+        entry for entry in fixture["resource_changes"] if entry["address"] in LIVE_ADDRESSES]
+    return fixture
+
+
+def test_explicit_retirement_accepts_only_absent_api_routes_and_preserves_ten_live_resources():
+    fixture = retired_snapshot()
+    assert len(API_ADDRESSES) == 9
+    assert len(LIVE_ADDRESSES) == 10
+    verify(fixture)
+    fixture["resource_drift"] = []
+    verify(fixture)  # Subsequent releases after the state owner records absence.
+    fixture["variables"]["retain_legacy_api_routes"] = {"value": True}
+    with pytest.raises(ValueError, match="all existing historical state addresses"):
+        verify(fixture)
+
+
+def test_retirement_refuses_live_routes_even_with_noop_operations():
+    fixture = snapshot()
+    fixture["variables"]["retain_legacy_api_routes"] = {"value": False}
+    with pytest.raises(ValueError, match="all existing historical state addresses"):
+        verify(fixture)
+
+
+@pytest.mark.parametrize("value", [None, "false", 0, []])
+def test_retirement_switch_requires_boolean(value):
+    fixture = retired_snapshot()
+    fixture["variables"]["retain_legacy_api_routes"]["value"] = value
+    with pytest.raises(ValueError, match="explicit boolean"):
+        verify(fixture)
+
+
+@pytest.mark.parametrize("corruption", [
+    lambda data: data["resource_drift"].pop(),
+    lambda data: data["resource_drift"].append(copy.deepcopy(data["resource_drift"][0])),
+    lambda data: data["resource_drift"][0]["change"].update(actions=["update"]),
+    lambda data: data["resource_drift"][0]["change"].update(actions=["delete", "create"]),
+    lambda data: data["resource_drift"][0]["change"].update(after={"id": "still-present"}),
+    lambda data: data["resource_drift"][0]["change"].pop("after"),
+    lambda data: data["resource_drift"][0]["change"]["before"].update(id=""),
+    lambda data: data["resource_drift"][0]["change"]["before"].update(rest_api_id="another-api"),
+    lambda data: data["resource_drift"][0]["change"]["before"].update(parent_id="another-parent"),
+    lambda data: data["resource_drift"][0]["change"]["before"].update(path_part="another-path"),
+    lambda data: data["resource_drift"][1]["change"]["before"].update(resource_id="another-resource"),
+    lambda data: data["resource_drift"][2]["change"]["before"].update(resource_id="another-resource"),
+    lambda data: data["resource_drift"][1]["change"]["before"].update(http_method="ANY"),
+    lambda data: data["resource_drift"].append({"address": "aws_dynamodb_table.operations[0]",
+                                              "change": {"actions": ["delete"], "after": None}}),
+    lambda data: data["resource_drift"].append(None),
+    lambda data: data["variables"]["worker_role_arns"].update(value=[]),
+    lambda data: data["variables"]["worker_role_arns"].update(value=["arn:aws:iam::123456789012:role/other"]),
+])
+def test_retirement_rejects_partial_wrong_identity_or_unrelated_drift(corruption):
+    fixture = retired_snapshot()
+    corruption(fixture)
+    with pytest.raises(ValueError, match="Coordinator"):
+        verify(fixture)
+
+
+@pytest.mark.parametrize("address", API_ADDRESSES)
+@pytest.mark.parametrize("actions", [["create"], ["update"], ["delete"], ["delete", "create"], ["no-op"]])
+def test_retirement_rejects_any_planned_api_route_operation(address, actions):
+    fixture = retired_snapshot()
+    fixture["resource_changes"].append({"address": address, "change": {"actions": actions}})
+    with pytest.raises(ValueError, match="no planned resource operation"):
+        verify(fixture)
+
+
+@pytest.mark.parametrize("address", LIVE_ADDRESSES)
+def test_retirement_preserves_each_live_resource_and_rejects_its_drift(address):
+    fixture = retired_snapshot()
+    fixture["resource_drift"].append({"address": address, "change": {"actions": ["delete"], "after": None}})
+    with pytest.raises(ValueError, match="no unrelated drift"):
+        verify(fixture)
+    fixture = retired_snapshot()
+    resources = fixture["prior_state"]["values"]["root_module"]["resources"]
+    resources[:] = [entry for entry in resources if entry["address"] != address]
+    with pytest.raises(ValueError, match="all existing historical state addresses"):
+        verify(fixture)
 
 
 def test_all_nineteen_existing_state_addresses_are_owned_without_mutation():

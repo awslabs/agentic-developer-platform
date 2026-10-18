@@ -16,10 +16,47 @@ COUNTED = {
     "aws_api_gateway_integration.websearch", "aws_lambda_permission.websearch",
 }
 POLICIES = {"browser_worker", "code_interpreter_worker", "websearch_worker"}
+API_COUNTED = {
+    f"aws_api_gateway_{kind}.{route}"
+    for kind in ("resource", "method", "integration")
+    for route in ("browser", "code_interpreter", "websearch")
+}
+API_ADDRESSES = {f"{name}[0]" for name in API_COUNTED}
+
+
+def verify_retired_api_drift(drift, bindings):
+    """Accept only the complete refresh removal of already-absent API routes."""
+    if not drift:
+        return  # The state owner already recorded the reviewed retirement.
+    if (len(drift) != len(API_ADDRESSES)
+            or {entry.get("address") for entry in drift} != API_ADDRESSES):
+        raise ValueError("Coordinator: API retirement requires exactly nine absent-route refresh records and no unrelated drift")
+    previous = {}
+    for entry in drift:
+        change = entry.get("change", {})
+        before = change.get("before")
+        if (change.get("actions") != ["delete"] or "after" not in change or change["after"] is not None
+                or not isinstance(before, dict) or not isinstance(before.get("id"), str) or not before["id"]):
+            raise ValueError("Coordinator: API retirement requires provider-confirmed absence of known historical IDs")
+        if before.get("rest_api_id") != bindings["rest_api_id"]["value"]:
+            raise ValueError("Coordinator: retired route refresh differs from the private REST API")
+        previous[entry["address"]] = before
+    for route in ("browser", "code_interpreter", "websearch"):
+        resource = previous[f"aws_api_gateway_resource.{route}[0]"]
+        if (resource.get("parent_id") != bindings["tools_parent_resource_id"]["value"]
+                or resource.get("path_part") != route.replace("_", "-")):
+            raise ValueError("Coordinator: retired route refresh differs from the historical parent or path")
+        for kind in ("method", "integration"):
+            before = previous[f"aws_api_gateway_{kind}.{route}[0]"]
+            if before.get("resource_id") != resource["id"] or before.get("http_method") != "POST":
+                raise ValueError("Coordinator: retired route refresh differs from the historical method or integration")
 
 
 def verify(plan):
     enabled = plan.get("variables", {}).get("retain_legacy_routes", {}).get("value") is True
+    retain_api = plan.get("variables", {}).get("retain_legacy_api_routes", {}).get("value", True)
+    if not isinstance(retain_api, bool):
+        raise ValueError("Coordinator: API route retention must be an explicit boolean")
     roles = plan.get("variables", {}).get("worker_role_arns", {}).get("value", [])
     if not isinstance(roles, list) or not all(isinstance(role, str) and role.startswith("arn:aws:iam::")
                                                 for role in roles):
@@ -27,6 +64,8 @@ def verify(plan):
     expected = {f"{name}[0]" for name in COUNTED}
     expected.update(f'aws_iam_role_policy.{policy}[{json.dumps(role)}]'
                     for policy in POLICIES for role in roles)
+    if not retain_api:
+        expected -= API_ADDRESSES
     resources = plan.get("prior_state", {}).get("values", {}).get("root_module", {}).get("resources", [])
     existing = {entry.get("address") for entry in resources if isinstance(entry, dict)}
     historical = {address for address in existing if isinstance(address, str)
@@ -58,14 +97,16 @@ def verify(plan):
     elif historical:
         raise ValueError("Coordinator: bind and review the existing shared-state retention inputs before release")
     drift = plan.get("resource_drift", [])
-    if not isinstance(drift, list):
+    if not isinstance(drift, list) or not all(isinstance(entry, dict) for entry in drift):
         raise ValueError("Coordinator: retained resource drift must be independently reconciled")
+    if enabled and not retain_api:
+        verify_retired_api_drift(drift, bindings)
     for entry in drift:
-        if not isinstance(entry, dict):
-            raise ValueError("Coordinator: retained resource drift must be independently reconciled")
         if entry.get("address") in expected:
             raise ValueError("Coordinator: retained resource drift, including routing, authorization or trust, requires independent reconciliation")
     for change in plan.get("resource_changes", []):
+        if enabled and not retain_api and isinstance(change, dict) and change.get("address") in API_ADDRESSES:
+            raise ValueError("Coordinator: already-retired API routes must have no planned resource operation")
         if not isinstance(change, dict) or change.get("address") not in expected:
             continue
         actions = change.get("change", {}).get("actions", [])

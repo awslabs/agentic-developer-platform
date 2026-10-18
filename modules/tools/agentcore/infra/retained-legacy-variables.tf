@@ -4,6 +4,12 @@ variable "retain_legacy_routes" {
   default     = false
 }
 
+variable "retain_legacy_api_routes" {
+  description = "Keep historical API resources when retaining legacy state. Disable only after independently verifying all three obsolete API routes are already absent; never use this to delete live routes."
+  type        = bool
+  default     = true
+}
+
 variable "tools_parent_resource_id" {
   description = "Existing REST tools parent identity for retained routes, supplied privately."
   type        = string

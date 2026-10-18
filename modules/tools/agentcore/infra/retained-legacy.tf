@@ -1,13 +1,15 @@
 locals {
-  retained_browser  = var.retain_legacy_routes && local.browser_active == 1 ? 1 : 0
-  retained_shared   = var.retain_legacy_routes ? local.active : 0
-  browser_route     = "${var.api_execution_arn}/${var.stage_name}/POST/tools/browser"
-  interpreter_route = "${var.api_execution_arn}/${var.stage_name}/POST/tools/code-interpreter"
-  websearch_route   = "${var.api_execution_arn}/${var.stage_name}/POST/tools/websearch"
+  retained_browser     = var.retain_legacy_routes && local.browser_active == 1 ? 1 : 0
+  retained_shared      = var.retain_legacy_routes ? local.active : 0
+  retained_browser_api = var.retain_legacy_api_routes ? local.retained_browser : 0
+  retained_shared_api  = var.retain_legacy_api_routes ? local.retained_shared : 0
+  browser_route        = "${var.api_execution_arn}/${var.stage_name}/POST/tools/browser"
+  interpreter_route    = "${var.api_execution_arn}/${var.stage_name}/POST/tools/code-interpreter"
+  websearch_route      = "${var.api_execution_arn}/${var.stage_name}/POST/tools/websearch"
 }
 
 resource "aws_api_gateway_resource" "browser" {
-  count       = local.retained_browser
+  count       = local.retained_browser_api
   rest_api_id = var.rest_api_id
   parent_id   = var.tools_parent_resource_id
   path_part   = "browser"
@@ -17,7 +19,7 @@ resource "aws_api_gateway_resource" "browser" {
   }
 }
 resource "aws_api_gateway_method" "browser" {
-  count         = local.retained_browser
+  count         = local.retained_browser_api
   rest_api_id   = var.rest_api_id
   resource_id   = aws_api_gateway_resource.browser[0].id
   http_method   = "POST"
@@ -28,7 +30,7 @@ resource "aws_api_gateway_method" "browser" {
   }
 }
 resource "aws_api_gateway_integration" "browser" {
-  count                   = local.retained_browser
+  count                   = local.retained_browser_api
   rest_api_id             = var.rest_api_id
   resource_id             = aws_api_gateway_resource.browser[0].id
   http_method             = "POST"
@@ -105,7 +107,7 @@ resource "aws_lambda_function" "browser" {
 }
 
 resource "aws_api_gateway_resource" "code_interpreter" {
-  count       = local.retained_shared
+  count       = local.retained_shared_api
   rest_api_id = var.rest_api_id
   parent_id   = var.tools_parent_resource_id
   path_part   = "code-interpreter"
@@ -115,7 +117,7 @@ resource "aws_api_gateway_resource" "code_interpreter" {
   }
 }
 resource "aws_api_gateway_method" "code_interpreter" {
-  count         = local.retained_shared
+  count         = local.retained_shared_api
   rest_api_id   = var.rest_api_id
   resource_id   = aws_api_gateway_resource.code_interpreter[0].id
   http_method   = "POST"
@@ -126,7 +128,7 @@ resource "aws_api_gateway_method" "code_interpreter" {
   }
 }
 resource "aws_api_gateway_integration" "code_interpreter" {
-  count                   = local.retained_shared
+  count                   = local.retained_shared_api
   rest_api_id             = var.rest_api_id
   resource_id             = aws_api_gateway_resource.code_interpreter[0].id
   http_method             = "POST"
@@ -161,7 +163,7 @@ resource "aws_iam_role_policy" "code_interpreter_worker" {
 }
 
 resource "aws_api_gateway_resource" "websearch" {
-  count       = local.retained_shared
+  count       = local.retained_shared_api
   rest_api_id = var.rest_api_id
   parent_id   = var.tools_parent_resource_id
   path_part   = "websearch"
@@ -171,7 +173,7 @@ resource "aws_api_gateway_resource" "websearch" {
   }
 }
 resource "aws_api_gateway_method" "websearch" {
-  count         = local.retained_shared
+  count         = local.retained_shared_api
   rest_api_id   = var.rest_api_id
   resource_id   = aws_api_gateway_resource.websearch[0].id
   http_method   = "POST"
@@ -182,7 +184,7 @@ resource "aws_api_gateway_method" "websearch" {
   }
 }
 resource "aws_api_gateway_integration" "websearch" {
-  count                   = local.retained_shared
+  count                   = local.retained_shared_api
   rest_api_id             = var.rest_api_id
   resource_id             = aws_api_gateway_resource.websearch[0].id
   http_method             = "POST"
