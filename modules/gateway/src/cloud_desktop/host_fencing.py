@@ -74,5 +74,8 @@ async def fence_host(db, box, run_store=None):
     for device in pending:
         device.revoked_at = datetime.now(UTC)
         device.sealed_enrollment = None
-    if sessions or box.auth_readiness == "ready":
+    # A ``pending`` box has an enrollment mid-flight (consumed device, possibly an expired run);
+    # fencing it must retract that authority too, else a stopped/replaced box keeps ``pending`` and
+    # the controller can neither complete its stop (require_access_fenced) nor admit a replace.
+    if sessions or box.auth_readiness in ("ready", "pending"):
         box.auth_readiness = "fenced"

@@ -3403,3 +3403,59 @@ async def test_first_host_context_is_fresh_and_cannot_take_a_restore_grant(pendi
         assert stale.status_code == 409
         empty = await client.post("/agent/crew/host-restore/grant", headers={"X-Agent-RunId": run_id}, json={"checkpoint_id": None})
         assert empty.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_fence_host_fences_a_pending_box_with_no_live_session(database):
+    """A stalled enrollment leaves the box ``pending`` after its lease expires; fencing must retract it."""
+    from src.cloud_desktop.host_fencing import fence_host
+
+    async with database.begin() as db:
+        db.add(
+            DevBox(
+                id="pending-box",
+                user_id="alice",
+                org_id="one",
+                deployment_id="test-deployment",
+                template_id="t1",
+                template_revision="r1",
+                profile="crew",
+                machine_generation=1,
+                status="running",
+                desired_state="running",
+                observed_state="running",
+                auth_readiness="pending",
+            )
+        )
+    async with database.begin() as db:
+        box = await db.get(DevBox, "pending-box")
+        await fence_host(db, box)
+    async with database() as db:
+        assert (await db.get(DevBox, "pending-box")).auth_readiness == "fenced"
+
+
+@pytest.mark.asyncio
+async def test_controller_stop_fence_unblocks_a_pending_box(pending_host):
+    """The controller's serve-built fence lets reconcile_state stop a pending box the scheduler never pre-fenced."""
+    import functools
+
+    from controller import worker
+    from controller.fencing import require_access_fenced
+
+    factory, run_store, run_id = pending_host
+    async with factory.begin() as db:
+        session = await db.scalar(select(DevBoxAccessSession))
+        session.terminated_at = datetime.now(UTC)
+    fence = functools.partial(worker._host_access_fence, factory, run_store)
+    async with factory() as db:
+        box = await db.get(DevBox, "host-box")
+    assert box.auth_readiness == "pending"
+    assert await require_access_fenced(box, "stop", fence) is None
+    async with factory() as db:
+        assert (await db.get(DevBox, "host-box")).auth_readiness == "fenced"
+    # No fence callback (host registry absent) still refuses, so a box is never stopped unfenced.
+    async with factory.begin() as db:
+        (await db.get(DevBox, "host-box")).auth_readiness = "pending"
+    async with factory() as db:
+        box = await db.get(DevBox, "host-box")
+    assert await require_access_fenced(box, "stop", None) == "identity_fence_required"
