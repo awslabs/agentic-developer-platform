@@ -176,6 +176,51 @@ managed resource gateway and its network interfaces before deleting the old
 security groups. Their attachment is owned by AgentCore outside this module;
 removing the edge module first can leave the apply blocked by an attached group.
 
+### Dedicated capacity when existing private subnets are full
+
+`modules/tools/platform/knowledge-capacity` is a separate, opt-in owner for two
+dedicated IPv4 `/24` subnets in an existing VPC. It requires two distinct
+availability zone IDs, disables public address assignment and creates one
+explicit route table with only AWS's local VPC routes. The subnets have no
+Kubernetes discovery tags; inherited provider defaults with Kubernetes or
+Karpenter discovery prefixes are refused. It creates no endpoint, security
+group, workload, target or new VPC. The default `enabled=false` performs no
+cloud reads and creates nothing.
+
+The deployment coordinator authenticates the selected account, reads every
+existing subnet CIDR and the VPC's associated ranges, and confirms the two
+chosen ranges are free before preparing the saved plan. Keep these selections
+private. Each range must be a canonical `/24` within an associated VPC CIDR;
+AWS also refuses overlapping subnet creation. Check VPC DNS and the inherited
+network ACL permit the private endpoint path. No internet or NAT route is
+needed between a resource gateway and its execute-api interface endpoint in
+this VPC. Existing worker subnets and network interfaces remain with their
+original owners.
+
+Use a distinct protected state key, for example
+`tools/knowledge-capacity/<environment>.tfstate`, and an explicitly selected
+provider account/region without workload discovery default tags. This owner is
+not wired into automatic deployment. After source review and merge, review a
+saved capacity plan containing exactly two subnet creates, one route-table
+create and two association creates. Recheck CIDR availability before applying.
+Read back the subnet VPC/AZ/CIDR, public-IP settings, tags, remaining capacity
+and exact local-only route associations before handing its `managed_network`
+output to the edge owner.
+
+Complete that apply first, then copy the resolved VPC and subnet IDs into the
+private inputs for a separate edge plan. Passing unknown subnet IDs from a
+single combined apply cannot satisfy the edge's subnet data-source keys. During
+recovery, refresh the existing edge state and retain any proof, security groups
+and rules already created; the next saved edge plan must not replace them or
+change bootstrap/platform state. Validate its endpoint, policies and routing
+before activating a target. Source/mock checks do not establish live capacity
+or tool acceptance.
+
+Teardown follows consumer order: withdraw the target, allow AgentCore to release
+its resource gateway interfaces, remove the edge's endpoint, then remove this
+capacity owner. Never reclaim capacity by deleting active workload interfaces
+or by moving an existing subnet between owners.
+
 ## Remaining admission and live acceptance
 
 Read-only code search, structural understanding, impact, browse and secure reads

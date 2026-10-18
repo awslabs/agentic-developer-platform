@@ -7,6 +7,7 @@ on:
       - 'modules/tools/platform/schemas/**'
       - 'modules/tools/platform/bootstrap/**'
       - 'modules/tools/platform/knowledge-edge/**'
+      - 'modules/tools/platform/knowledge-capacity/**'
       - 'modules/tools/platform/scripts/**'
       - 'modules/tools/platform/tests/**'
       - '.github/workflows/tools-platform-ci.yml'
@@ -77,6 +78,14 @@ jobs:
           terraform test -no-color
       - name: Validate the private Knowledge edge and optional network
         working-directory: modules/tools/platform/knowledge-edge
+        run: |
+          set -euo pipefail
+          terraform fmt -check -recursive
+          terraform init -backend=false -lockfile=readonly -input=false
+          terraform validate -no-color
+          terraform test -no-color
+      - name: Validate dormant dedicated Knowledge subnet capacity
+        working-directory: modules/tools/platform/knowledge-capacity
         run: |
           set -euo pipefail
           terraform fmt -check -recursive
