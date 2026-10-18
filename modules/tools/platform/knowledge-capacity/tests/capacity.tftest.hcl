@@ -1,7 +1,6 @@
 mock_provider "aws" {
   mock_data "aws_vpc" {
     defaults = {
-      state = "available"
       cidr_block_associations = [{
         association_id = "vpc-cidr-assoc-00000000000000001"
         cidr_block     = "172.20.0.0/16"
@@ -155,7 +154,6 @@ run "refuse_unassociated_vpc_range" {
   override_data {
     target = data.aws_vpc.selected[0]
     values = {
-      state = "available"
       cidr_block_associations = [{
         association_id = "vpc-cidr-assoc-00000000000000001", cidr_block = "172.20.0.0/16", state = "associating"
       }]

@@ -46,6 +46,9 @@ variable "subnets" {
 data "aws_vpc" "selected" {
   count = var.enabled ? 1 : 0
   id    = var.vpc_id
+  # Select by status explicitly: the provider uses this as a lookup filter and
+  # does not populate it from the VPC response when the input is omitted.
+  state = "available"
 }
 
 data "aws_availability_zone" "selected" {
