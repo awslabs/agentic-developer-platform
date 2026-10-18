@@ -27,6 +27,8 @@ class Provider:
         self.fail_file = False
         self.refuse_file = False
         self.fail_stop = False
+        self.stopped = False
+        self.read_status = None
         self.file_bytes = b"42\n"
         self.outcome = {"taskStatus": "completed", "stdout": "42\n", "stderr": "", "exitCode": 0}
 
@@ -54,7 +56,12 @@ class Provider:
         self.calls.append(("stop", kwargs))
         if self.fail_stop:
             raise TimeoutError("stop response lost")
+        self.stopped = True
         return {}
+
+    def get_code_interpreter_session(self, **kwargs):
+        self.calls.append(("get_session", kwargs))
+        return {"status": self.read_status or ("TERMINATED" if self.stopped else "READY")}
 
 
 @pytest.fixture
@@ -231,7 +238,8 @@ def test_file_recovery_retains_bytes_hash_and_owned_close(interpreter):
     confirmed = restarted.close(close_args, CLAIMS, lambda: (CLAIMS, close_args))
     assert confirmed["status"] == "confirmed" and confirmed["termination_confirmed"] is True
     assert restarted.close(close_args, CLAIMS, lambda: (CLAIMS, close_args)) == confirmed
-    assert interpreter.provider.calls[-1][0] == "stop"
+    assert [name for name, _ in interpreter.provider.calls].count("stop") == 2
+    assert interpreter.provider.calls[-1][0] == "get_session"
     assert [name for name, _ in interpreter.provider.calls].count("stop") == 2
     assert restarted.artifact_read({"execution_id": EXECUTION_ID, "artifact_id": FILE_ID}, CLAIMS)["sha256"] == found["artifact"]["content_sha256"]
     with pytest.raises(HTTPException) as closed:
@@ -349,6 +357,44 @@ def test_close_fences_inflight_execution_before_owned_stop(interpreter):
     assert [name for name, _ in interpreter.provider.calls].count("stop") == 1
 
 
+def test_stop_acknowledgement_requires_independent_terminated_readback(interpreter):
+    started = interpreter.start(start_args(), CLAIMS, lambda: (CLAIMS, start_args()))
+    arguments = {"execution_id": EXECUTION_ID, "session_id": started["session_id"]}
+    interpreter.provider.read_status = "READY"
+    pending = interpreter.close(arguments, CLAIMS, lambda: (CLAIMS, arguments))
+    assert pending["status"] == "pending" and pending["termination_confirmed"] is False
+    assert interpreter._read(CLAIMS, EXECUTION_ID, "CODE_SESSION")["cleanup_state"]["S"] == "closing"
+    interpreter.provider.read_status = "TERMINATED"
+    confirmed = GatewayInterpreter(interpreter.client, interpreter.provider).execution_close(
+        {"execution_id": EXECUTION_ID}, CLAIMS, lambda: (CLAIMS, {"execution_id": EXECUTION_ID}))
+    assert confirmed["status"] == "confirmed" and confirmed["termination_confirmed"] is True
+
+
+def test_old_interpreter_closed_row_requires_provider_readback(interpreter):
+    started = interpreter.start(start_args(), CLAIMS, lambda: (CLAIMS, start_args()))
+    key = interpreter._key(CLAIMS, EXECUTION_ID, "CODE_SESSION")
+    interpreter.client.update_item(TableName=interpreter.table, Key=key,
+        UpdateExpression="SET cleanup_state = :closed",
+        ExpressionAttributeValues={":closed": {"S": "closed"}})
+    arguments = {"execution_id": EXECUTION_ID, "session_id": started["session_id"]}
+    interpreter.provider.read_status = "READY"
+    pending = interpreter.close(arguments, CLAIMS, lambda: (CLAIMS, arguments))
+    assert pending["status"] == "pending" and pending["termination_confirmed"] is False
+    interpreter.provider.read_status = "TERMINATED"
+    confirmed = interpreter.execution_close({"execution_id": EXECUTION_ID}, CLAIMS,
+        lambda: (CLAIMS, {"execution_id": EXECUTION_ID}))
+    assert confirmed["status"] == "confirmed" and confirmed["termination_confirmed"] is True
+
+
+def test_lost_stop_response_with_terminated_readback_is_confirmed(interpreter):
+    started = interpreter.start(start_args(), CLAIMS, lambda: (CLAIMS, start_args()))
+    arguments = {"execution_id": EXECUTION_ID, "session_id": started["session_id"]}
+    interpreter.provider.fail_stop = True
+    interpreter.provider.read_status = "TERMINATED"
+    result = interpreter.close(arguments, CLAIMS, lambda: (CLAIMS, arguments))
+    assert result["status"] == "confirmed" and result["termination_confirmed"] is True
+
+
 def test_ambiguous_start_remains_unconfirmed_on_independent_expiry(interpreter):
     interpreter.provider.fail_start = True
     started = interpreter.start(start_args(), CLAIMS, lambda: (CLAIMS, start_args()))
@@ -392,3 +438,43 @@ def test_scheduled_handler_runs_cleanup_without_a_gateway_assertion(monkeypatch)
     assert handler.lambda_handler({"action": "reconcile-code-interpreter"},
                                   SimpleNamespace(client_context=None)) == {"status": "ok"}
     assert observed == ["scheduled"]
+
+
+def test_admission_deadline_limits_delayed_provider_start(interpreter, monkeypatch):
+    from types import SimpleNamespace
+    from agentcore_tools import gateway_interpreter
+
+    current = int(time.time())
+    readings = iter((current + 10, current + 18))
+    monkeypatch.setattr(gateway_interpreter, "time", SimpleNamespace(time=lambda: next(readings)))
+    claims = {**CLAIMS, "execution_deadline_at": current + 70}
+    receipt = interpreter.start(start_args(), claims, lambda: (claims, start_args()))
+    assert receipt["status"] == "confirmed"
+    assert interpreter.provider.calls[0][1]["sessionTimeoutSeconds"] == 52
+    assert interpreter._read(claims, EXECUTION_ID, "CODE_SESSION")["deadline_at"]["N"] == str(current + 70)
+
+
+def test_expired_interpreter_start_never_calls_provider(interpreter, monkeypatch):
+    from types import SimpleNamespace
+    from agentcore_tools import gateway_interpreter
+
+    current = int(time.time())
+    monkeypatch.setattr(gateway_interpreter, "time", SimpleNamespace(time=lambda: current))
+    claims = {**CLAIMS, "execution_deadline_at": current}
+    with pytest.raises(HTTPException) as refused:
+        interpreter.start(start_args(), claims, lambda: (claims, start_args()))
+    assert refused.value.status_code == 403
+    assert interpreter.provider.calls == []
+
+
+def test_interpreter_delay_past_claimed_deadline_keeps_unknown_without_provider_start(interpreter, monkeypatch):
+    from types import SimpleNamespace
+    from agentcore_tools import gateway_interpreter
+
+    current = int(time.time())
+    readings = iter((current, current + 70))
+    monkeypatch.setattr(gateway_interpreter, "time", SimpleNamespace(time=lambda: next(readings)))
+    claims = {**CLAIMS, "execution_deadline_at": current + 60}
+    receipt = interpreter.start(start_args(), claims, lambda: (claims, start_args()))
+    assert receipt["status"] == "unknown"
+    assert interpreter.provider.calls == []

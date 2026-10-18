@@ -27,18 +27,18 @@ run "dedicated_invoke_only_role" {
       jsondecode(aws_iam_role.tools_reconciler_irsa.assume_role_policy).Statement[0].Condition.StringEquals["oidc.eks.us-east-1.amazonaws.com/id/EXAMPLE:sub"] == "system:serviceaccount:adp-gateway:tools-facade-reconciler" &&
       jsondecode(aws_iam_role_policy.tools_reconciler[0].policy).Statement[0].Action == ["dynamodb:Query"] &&
       jsondecode(aws_iam_role_policy.tools_reconciler[0].policy).Statement[0].Resource == "${var.tools_execution_table_arn}/index/cleanup-due" &&
-      jsondecode(aws_iam_role_policy.tools_reconciler[0].policy).Statement[1].Action == ["dynamodb:UpdateItem"] &&
+      jsondecode(aws_iam_role_policy.tools_reconciler[0].policy).Statement[1].Action == ["dynamodb:GetItem", "dynamodb:UpdateItem", "dynamodb:Scan"] &&
       jsondecode(aws_iam_role_policy.tools_reconciler[0].policy).Statement[1].Resource == var.tools_execution_table_arn
     )
-    error_message = "The deadline worker can only query due executions and update the owned execution table."
+    error_message = "The deadline worker may query the due index and read, scan or update only the execution table."
   }
   assert {
     condition = (
-      jsondecode(aws_iam_role_policy.tools_facade_executions[0].policy).Statement[0].Action == ["dynamodb:ConditionCheckItem", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"] &&
+      jsondecode(aws_iam_role_policy.tools_facade_executions[0].policy).Statement[0].Action == ["dynamodb:ConditionCheckItem", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Scan"] &&
       jsondecode(aws_iam_role_policy.tools_facade_executions[0].policy).Statement[0].Resource == var.tools_execution_table_arn &&
       aws_iam_role_policy.tools_facade_executions[0].role == aws_iam_role.tools_facade_irsa.id
     )
-    error_message = "The façade needs condition checks, reads, puts and updates for claim and dispatch transactions, scoped to the exact execution table."
+    error_message = "The façade may claim, read, scan and update only the execution table; historical cleanup requires the scan."
   }
   assert {
     condition = (

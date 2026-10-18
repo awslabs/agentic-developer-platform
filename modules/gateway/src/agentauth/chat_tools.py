@@ -19,7 +19,7 @@ router = APIRouter()
 FACADE_URL = "http://tools-facade.adp-gateway.svc/agent/tools"
 UUID_PATH = r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}"
 READ_PATH = re.compile(rf"/tools(?:/executions/{UUID_PATH}/operations/{UUID_PATH}(?:/artifacts/result)?)?\Z")
-WRITE_PATH = re.compile(rf"/tools/(?:call|executions/{UUID_PATH}/close)\Z")
+WRITE_PATH = re.compile(rf"/tools/(?:call|operations/recover|executions/{UUID_PATH}/close)\Z")
 CREW_HEADERS = ("x-adp-chat-capability", "x-adp-chat-run-id", "x-adp-chat-session-id", "x-agent-runid")
 
 

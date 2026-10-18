@@ -98,6 +98,7 @@ class ToolCall(BaseModel):
     arguments: dict = Field(default_factory=dict)
     execution_id: UUID | None = None
     request_id: UUID
+    ttl_seconds: int | None = Field(default=None, strict=True, ge=1, le=900)
 
 
 class Principal(BaseModel):
@@ -118,6 +119,7 @@ class Decision(BaseModel):
     run_id: str | None = None
     workload_id: str | None = None
     run_expires_at: int | None = None
+    execution_deadline_at: int | None = None
 
 
 class ToolDescription(BaseModel):
@@ -270,6 +272,8 @@ class AgentCoreClient:
             "arguments_sha256": hashlib.sha256(canonical(arguments)).hexdigest(),
             "issued_at": now, "expires_at": now + 30,
         }
+        if method == "tools/call" and gateway_tool in {"browser___start", "code-interpreter___start"}:
+            claims["execution_deadline_at"] = getattr(decision, "execution_deadline_at", None)
         signature = await asyncio.to_thread(
             boto3.client("kms", region_name=region).sign,
             KeyId=os.environ["ADP_TOOLS_ASSERTION_KEY_ARN"], Message=canonical(claims),
@@ -406,6 +410,8 @@ def create_app(*, gateway=None, agentcore=None):
             decision.run_id and decision.workload_id and decision.run_expires_at
         ):
             raise HTTPException(503, "tool authority unavailable")
+        if body.ttl_seconds is not None and body.tool not in {INTERPRETER_START, BROWSER_START}:
+            raise HTTPException(422, "session lifetime is available only on initial start")
         if body.tool == "websearch___search" and isinstance(provider, AgentCoreClient) and (
             set(body.arguments) != {"query"} or not isinstance(body.arguments["query"], str)
         ):
@@ -447,7 +453,7 @@ def create_app(*, gateway=None, agentcore=None):
                         raise HTTPException(409, "request id payload conflict")
                     prior = await recover_interpreter_result(body.execution_id, body.request_id,
                                                              body.tool, decision, prior)
-                    receipt = executions.receipt(prior)
+                    receipt = await operation_receipt(prior, body.tool, decision)
                     return JSONResponse(status_code=200 if receipt["status"] == "confirmed" else 202, content=receipt)
         browser_operation = None
         if isinstance(provider, AgentCoreClient) and body.tool.startswith("browser___"):
@@ -485,11 +491,11 @@ def create_app(*, gateway=None, agentcore=None):
                         raise HTTPException(409, "request id payload conflict")
                     prior = await recover_browser_result(body.execution_id, body.request_id,
                                                          body.tool, decision, prior)
-                    receipt = executions.receipt(prior)
+                    receipt = await operation_receipt(prior, body.tool, decision)
                     return JSONResponse(status_code=200 if receipt["status"] == "confirmed" else 202, content=receipt)
         operation_key, operation, created = await asyncio.to_thread(
             executions.claim, body.execution_id, body.request_id, body.tool, body.arguments, decision,
-            frozen_grants,
+            frozen_grants, body.ttl_seconds,
         )
         if not created:
             operation = await recover_search_result(UUID(operation["operation_execution_id"]["S"]), body.request_id,
@@ -498,8 +504,11 @@ def create_app(*, gateway=None, agentcore=None):
                                                         body.request_id, body.tool, decision, operation)
             operation = await recover_browser_result(UUID(operation["operation_execution_id"]["S"]),
                                                     body.request_id, body.tool, decision, operation)
-            receipt = executions.receipt(operation)
+            receipt = await operation_receipt(operation, body.tool, decision)
             return JSONResponse(status_code=200 if receipt["status"] == "confirmed" else 202, content=receipt)
+        if body.tool in {INTERPRETER_START, BROWSER_START}:
+            decision = decision.model_copy(update={"execution_deadline_at": int(
+                operation["execution_deadline_at"]["N"])})
         await asyncio.to_thread(executions.dispatched, operation_key)
         operation["status"] = {"S": "unknown"}
         try:
@@ -567,11 +576,24 @@ def create_app(*, gateway=None, agentcore=None):
         except HTTPException:
             return JSONResponse(status_code=202, content=executions.receipt(operation))
         if interpreter_operation == "close":
-            await asyncio.to_thread(executions.confirm_closed, body.execution_id, INTERPRETER_START, decision)
+            await asyncio.to_thread(executions.confirm_closed, body.execution_id, INTERPRETER_START, decision,
+                                    search_result)
         if browser_operation == "close":
-            await asyncio.to_thread(executions.confirm_closed, body.execution_id, BROWSER_START, decision)
-        return {**executions.receipt(confirmed),
-                **({"gateway_url_sha256": expected_gateway} if expected_gateway else {})}
+            await recover_browser_result(body.execution_id, body.request_id, body.tool, decision, confirmed)
+        receipt = {**await operation_receipt(confirmed, body.tool, decision),
+                   **({"gateway_url_sha256": expected_gateway} if expected_gateway else {})}
+        return JSONResponse(status_code=200 if receipt["status"] == "confirmed" else 202, content=receipt)
+
+    async def operation_receipt(operation, tool, decision):
+        receipt = executions.receipt(operation)
+        if tool in {"code_interpreter___close", "browser___close"} and receipt["status"] == "confirmed":
+            current = await asyncio.to_thread(executions.close, UUID(receipt["execution_id"]),
+                                             tool.replace("___close", "___start"), decision)
+            if current["cleanup_status"] != "confirmed":
+                # Keep the original operation evidence, but never report a
+                # successful close while the execution lacks terminal proof.
+                receipt = {**receipt, "status": "unknown", "cleanup_status": "unknown"}
+        return receipt
 
     async def recover(request, tool):
         require_identity(request)
@@ -607,15 +629,21 @@ def create_app(*, gateway=None, agentcore=None):
         ):
             raise HTTPException(503, "tool authority unavailable")
         receipt = await asyncio.to_thread(executions.close, execution_id, tool, decision)
-        if (tool == INTERPRETER_START and isinstance(provider, AgentCoreClient) and
-                receipt["cleanup_status"] != "confirmed"):
+        root_tool = await asyncio.to_thread(executions.root_tool, execution_id, tool, decision)
+        if receipt["cleanup_status"] != "confirmed" and root_tool == "websearch___search":
+            if await asyncio.to_thread(executions.stateless_ready, execution_id):
+                receipt = await asyncio.to_thread(executions.confirm_closed, execution_id, root_tool, decision)
+        if (root_tool in {INTERPRETER_START, BROWSER_START} and isinstance(provider, AgentCoreClient)
+                and receipt["cleanup_status"] != "confirmed"):
             try:
-                found = await provider.invoke("code_interpreter___execution_close",
+                found = await provider.invoke(root_tool.replace("___start", "___execution_close"),
                     {"execution_id": str(execution_id)}, decision)
                 closed = found.get("result", {}).get("result", {})
                 if (closed.get("execution_id") == str(execution_id) and
-                        closed.get("termination_confirmed") is True and closed.get("status") == "confirmed"):
-                    receipt = await asyncio.to_thread(executions.confirm_closed, execution_id, tool, decision)
+                        closed.get("termination_confirmed") is True and closed.get("status") == "confirmed"
+                        and (root_tool != BROWSER_START or closed.get("provider_status") == "TERMINATED")):
+                    receipt = await asyncio.to_thread(executions.confirm_closed, execution_id, root_tool, decision,
+                                                      closed)
             except (httpx.HTTPError, BotoCoreError, ClientError, HTTPException,
                     ValueError, KeyError, RuntimeError, AttributeError):
                 pass
@@ -646,13 +674,16 @@ def create_app(*, gateway=None, agentcore=None):
             return await asyncio.to_thread(executions.lookup, execution_id, request_id, tool, decision)
 
     async def recover_interpreter_result(execution_id, request_id, tool, decision, operation):
+        closing = tool == "code_interpreter___close"
         if (not tool.startswith("code_interpreter___") or not isinstance(provider, AgentCoreClient) or
-                operation["status"]["S"] != "unknown"):
+                operation["status"]["S"] != "unknown" and not
+                (closing and operation["status"]["S"] == "confirmed")):
             return operation
         try:
-            closing = tool == "code_interpreter___close"
             if closing:
-                await asyncio.to_thread(executions.close, execution_id, INTERPRETER_START, decision)
+                current = await asyncio.to_thread(executions.close, execution_id, INTERPRETER_START, decision)
+                if current["cleanup_status"] == "confirmed" and operation["status"]["S"] == "confirmed":
+                    return operation
             found = await provider.invoke("code_interpreter___execution_close" if closing else
                 "code_interpreter___operation_get", {"execution_id": str(execution_id)} if closing else
                 {"execution_id": str(execution_id), "request_id": str(request_id)}, decision)
@@ -677,9 +708,12 @@ def create_app(*, gateway=None, agentcore=None):
                     receipt.get("status") not in {"confirmed", "failed"}):
                 return operation
             if closing:
-                closed = await asyncio.to_thread(executions.confirm_closed, execution_id, INTERPRETER_START, decision)
+                closed = await asyncio.to_thread(executions.confirm_closed, execution_id, INTERPRETER_START, decision,
+                                                 receipt)
                 if closed["cleanup_status"] != "confirmed":
                     return operation
+            if operation["status"]["S"] == "confirmed":
+                return operation
             original = {"jsonrpc": "2.0", "id": "recovered", "result": {
                 "result": receipt, "receipt_id": receipt.get("receipt_id"),
                 "user_id": decision.principal.user_id, "tenant_id": decision.principal.tenant_id,
@@ -692,10 +726,16 @@ def create_app(*, gateway=None, agentcore=None):
             return await asyncio.to_thread(executions.lookup, execution_id, request_id, tool, decision)
 
     async def recover_browser_result(execution_id, request_id, tool, decision, operation):
+        closing = tool == "browser___close"
         if (not tool.startswith("browser___") or not isinstance(provider, AgentCoreClient) or
-                operation["status"]["S"] != "unknown"):
+                operation["status"]["S"] != "unknown" and not
+                (closing and operation["status"]["S"] == "confirmed")):
             return operation
         try:
+            if closing:
+                current = await asyncio.to_thread(executions.close, execution_id, BROWSER_START, decision)
+                if current["cleanup_status"] == "confirmed" and operation["status"]["S"] == "confirmed":
+                    return operation
             found = await provider.invoke("browser___operation_get",
                 {"execution_id": str(execution_id), "request_id": str(request_id)}, decision)
             receipt = found.get("result", {}).get("result", {})
@@ -710,9 +750,16 @@ def create_app(*, gateway=None, agentcore=None):
                       receipt["result"].get("termination_confirmed") is not True))):
                 return operation
             if tool == "browser___close":
-                closed = await asyncio.to_thread(executions.confirm_closed, execution_id, BROWSER_START, decision)
+                await asyncio.to_thread(executions.close, execution_id, BROWSER_START, decision)
+                found_close = await provider.invoke("browser___execution_close", {"execution_id": str(execution_id)},
+                                                    decision)
+                verified_close = found_close.get("result", {}).get("result", {})
+                closed = await asyncio.to_thread(executions.confirm_closed, execution_id, BROWSER_START, decision,
+                                                 verified_close)
                 if closed["cleanup_status"] != "confirmed":
                     return operation
+            if operation["status"]["S"] == "confirmed":
+                return operation
             original = {"jsonrpc": "2.0", "id": "recovered", "result": {
                 "result": receipt, "receipt_id": receipt["receipt_id"],
                 "user_id": decision.principal.user_id, "tenant_id": decision.principal.tenant_id,
@@ -724,6 +771,18 @@ def create_app(*, gateway=None, agentcore=None):
                 ValueError, KeyError, RuntimeError, AttributeError):
             return await asyncio.to_thread(executions.lookup, execution_id, request_id, tool, decision)
 
+    @app.post("/api/agent/tools/operations/recover")
+    @app.post("/agent/tools/operations/recover")
+    async def operation_recover(body: ToolCall, request: Request):
+        decision = await recover(request, body.tool)
+        operation = await asyncio.to_thread(executions.recover_request, body.request_id, body.tool,
+            body.arguments, decision, body.ttl_seconds, body.execution_id)
+        execution_id = UUID(operation["operation_execution_id"]["S"])
+        operation = await recover_search_result(execution_id, body.request_id, body.tool, decision, operation)
+        operation = await recover_interpreter_result(execution_id, body.request_id, body.tool, decision, operation)
+        operation = await recover_browser_result(execution_id, body.request_id, body.tool, decision, operation)
+        return await operation_receipt(operation, body.tool, decision)
+
     @app.get("/api/agent/tools/executions/{execution_id}/operations/{request_id}")
     @app.get("/agent/tools/executions/{execution_id}/operations/{request_id}")
     async def operation_get(execution_id: UUID, request_id: UUID, request: Request,
@@ -733,7 +792,7 @@ def create_app(*, gateway=None, agentcore=None):
         operation = await recover_search_result(execution_id, request_id, tool, decision, operation)
         operation = await recover_interpreter_result(execution_id, request_id, tool, decision, operation)
         operation = await recover_browser_result(execution_id, request_id, tool, decision, operation)
-        return executions.receipt(operation)
+        return await operation_receipt(operation, tool, decision)
 
     @app.get("/api/agent/tools/executions/{execution_id}/operations/{request_id}/artifacts/result")
     @app.get("/agent/tools/executions/{execution_id}/operations/{request_id}/artifacts/result")

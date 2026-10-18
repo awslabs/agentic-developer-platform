@@ -222,6 +222,9 @@ def test_discovery_omits_provider_recovery_but_keeps_public_tools_and_local_help
     for tool in listing:
         if tool["name"] in public_names:
             assert not {"execution_id", "request_id", "adp_assertion"} & set(tool["inputSchema"]["properties"])
+        if tool["name"] in {"browser___start", "code_interpreter___start"}:
+            assert tool["inputSchema"]["properties"]["ttl_seconds"] == {
+                "type": "integer", "minimum": 1, "maximum": 900}
     for tool in connector_tools:
         assert tool in listing
     assert provider.calls == 0
@@ -330,3 +333,114 @@ def test_changed_retry_payload_conflicts_without_dispatch(shim_client, changed):
     assert json.loads(rejected["content"][0]["text"])["status"] == "rejected"
     assert shim.load_operation(CALL["request_id"])["status"] == "unknown"
     assert provider.calls == 1 and len(transport.requests) == 1
+
+
+def test_five_helpers_recover_original_lost_reply_and_keep_artifact_and_close(shim_client):
+    import base64
+    import hashlib
+
+    shim, _, provider, transport, _ = shim_client
+    first, missing = call(shim)
+    reference = missing["operation_ref"]
+    assert first["isError"] and missing["status"] == "unknown" and provider.calls == 1
+    listed = shim.handle({"method": "tools/call", "params": {
+        "name": "adp___operations_list", "arguments": {}}})
+    operations = json.loads(listed["content"][0]["text"])["operations"]
+    assert len(operations) == 1 and operations[0]["operation_ref"] == reference
+    before = len(transport.requests)
+    pending = shim.handle({"method": "tools/call", "params": {
+        "name": "adp___operation_status", "arguments": {"operation_ref": reference}}})
+    assert json.loads(pending["content"][0]["text"])["status"] == "unknown"
+    assert len(transport.requests) == before
+
+    retried = shim.handle({"method": "tools/call", "params": {
+        "name": "adp___operation_retry", "arguments": {"operation_ref": reference,
+            "tool": CALL["tool"], "arguments": CALL["arguments"]}}})
+    assert not retried["isError"] and provider.calls == 1
+    assert json.loads(transport.requests[0].data) == json.loads(transport.requests[1].data)
+    status = shim.handle({"method": "tools/call", "params": {
+        "name": "adp___operation_status", "arguments": {"operation_ref": reference}}})
+    receipt = json.loads(status["content"][0]["text"])
+    assert receipt["status"] == "confirmed" and receipt["operation_ref"] == reference
+    data = bytearray()
+    total = None
+    while total is None or len(data) < total:
+        artifact = shim.handle({"method": "tools/call", "params": {
+            "name": "adp___artifact_read", "arguments": {"operation_ref": reference,
+                "offset": len(data), "length": 8192}}})
+        packet = json.loads(artifact["content"][0]["text"])
+        assert packet["operation_ref"] == reference and packet["offset"] == len(data)
+        total = packet["total_length"]
+        data.extend(base64.b64decode(packet["data_base64"], validate=True))
+    assert len(data) == total and hashlib.sha256(data).hexdigest() == packet["sha256"]
+    closed = shim.handle({"method": "tools/call", "params": {
+        "name": "adp___execution_close", "arguments": {"operation_ref": reference}}})
+    closed_receipt = json.loads(closed["content"][0]["text"])
+    assert not closed["isError"] and closed_receipt["cleanup_status"] == "confirmed"
+    assert provider.calls == 1 and shim.load_operation(reference)["request_id"] == reference
+    after = shim.handle({"method": "tools/call", "params": {
+        "name": "adp___operation_status", "arguments": {"operation_ref": reference}}})
+    assert json.loads(after["content"][0]["text"])["result"] == receipt["result"]
+
+
+def test_recovery_helpers_refuse_foreign_binding_before_artifact_or_close(shim_client):
+    shim, identity, provider, transport, _ = shim_client
+    call(shim)
+    reference = CALL["request_id"]
+    identity["sub"] = "another-owner"
+    listed = shim.handle({"method": "tools/call", "params": {
+        "name": "adp___operations_list", "arguments": {}}})
+    assert json.loads(listed["content"][0]["text"])["operations"] == []
+    for tool in ("adp___operation_retry", "adp___operation_status",
+                 "adp___artifact_read", "adp___execution_close"):
+        refused = shim.handle({"method": "tools/call", "params": {
+            "name": tool, "arguments": {"operation_ref": reference}}})
+        assert refused["isError"]
+        assert json.loads(refused["content"][0]["text"])["status"] == "rejected"
+    assert provider.calls == 1 and len(transport.requests) == 1
+
+
+@pytest.mark.parametrize("tool,arguments", [
+    ("browser___start", {"url": "https://example.org", "ttl_seconds": 300}),
+    ("code_interpreter___start", {"ttl_seconds": 300}),
+])
+def test_start_lifetime_survives_lost_reply_and_original_id_retry(shim_client, monkeypatch, tool, arguments):
+    shim, _, _, _, _ = shim_client
+    original_id = CALL["request_id"]
+    monkeypatch.setattr(shim, "uuid4", lambda: shim.UUID(original_id))
+    posted = []
+
+    def gateway_request(path, body=None, *, context=None):
+        assert path == ("/agent/tools/call" if not posted else "/agent/tools/operations/recover")
+        posted.append(body)
+        if len(posted) == 1:
+            raise shim.ToolError("response lost after gateway accepted original operation")
+        return {"status": "confirmed", "result_status": "success", "execution_id": CALL["request_id"],
+                "request_id": original_id, "result": {"session_id": "original-session"}}
+
+    monkeypatch.setattr(shim, "gateway_request", gateway_request)
+    first = shim.handle({"method": "tools/call", "params": {"name": tool, "arguments": arguments}})
+    assert first["isError"] and len(posted) == 1
+    saved = shim.load_operation(original_id)
+    assert saved["client_arguments"] == arguments and saved["ttl_seconds"] == 300
+    assert "ttl_seconds" not in saved["arguments"]
+    changed = shim.handle({"method": "tools/call", "params": {"name": "adp___operation_retry",
+        "arguments": {"operation_ref": original_id, "tool": tool,
+                      "arguments": {**arguments, "ttl_seconds": 301}}}})
+    assert changed["isError"] and len(posted) == 1
+    assert json.loads(changed["content"][0]["text"])["status"] == "rejected"
+    repeated = shim.handle({"method": "tools/call", "params": {"name": tool, "arguments": arguments}})
+    assert not repeated["isError"] and posted[0] == posted[1]
+    assert posted[0]["ttl_seconds"] == 300 and posted[0]["request_id"] == original_id
+    assert posted[0]["arguments"] == {key: value for key, value in arguments.items() if key != "ttl_seconds"}
+    assert shim.load_operation(original_id)["session_id"] == "original-session"
+
+
+@pytest.mark.parametrize("lifetime", [0, 901, True, "300", 1.5])
+def test_cli_rejects_unsupported_start_lifetime_before_saving(shim_client, lifetime):
+    shim, _, provider, transport, _ = shim_client
+    with pytest.raises(shim.ToolError):
+        shim.handle({"method": "tools/call", "params": {"name": "browser___start",
+            "arguments": {"url": "https://example.org", "ttl_seconds": lifetime}}})
+    assert provider.calls == 0 and transport.requests == []
+    assert shim.recent_operations() == []

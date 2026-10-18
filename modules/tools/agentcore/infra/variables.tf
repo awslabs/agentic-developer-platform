@@ -223,3 +223,23 @@ variable "tools_facade_role_arn" {
     error_message = "Use the dedicated tools facade role in the confirmed account."
   }
 }
+
+variable "tools_reconciler_key_arn" {
+  description = "Separate cleanup-only assertion verification key from the protected tools bootstrap."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.tools_reconciler_key_arn == "" || can(regex("^arn:aws:kms:${var.aws_region}:${var.aws_account_id}:key/[A-Za-z0-9-]+$", var.tools_reconciler_key_arn))
+    error_message = "Use the cleanup-only assertion key in the confirmed account and region."
+  }
+}
+
+variable "tools_reconciler_role_arn" {
+  description = "Dedicated cleanup-only signer role, paired with the reconciler key."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.tools_reconciler_role_arn == "" || can(regex("^arn:aws:iam::${var.aws_account_id}:role/adp-(dev|prod)-role-tools-reconciler$", var.tools_reconciler_role_arn))
+    error_message = "Use only the dedicated tools cleanup role in this account."
+  }
+}

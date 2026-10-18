@@ -99,6 +99,27 @@ run "release_profile_is_resource_scoped" {
     )
     error_message = "IAM/KMS mutation and writes to other repositories/functions/gateways must remain denied."
   }
+  assert {
+    condition = (
+      toset(local.tools_ssm_release) == toset([for name in [
+        "gateway-id", "gateway-arn", "gateway-url", "kms-key-arn", "caller-role-arn",
+        "target-role-arn", "targets", "assertion-signing-key-arn", "execution-table-name",
+        "shared-tools-lambda-arn", "release",
+      ] : "arn:aws:ssm:us-east-1:123456789012:parameter/adp/test/tools/${name}"]) &&
+      toset(local.tools_ssm_read) == toset(concat(local.tools_ssm_release, [
+        "arn:aws:ssm:us-east-1:123456789012:parameter/adp/test/tools/reconciler-signing-key-arn",
+        "arn:aws:ssm:us-east-1:123456789012:parameter/adp/test/gateway/internal-plane-alb-dns",
+        "arn:aws:ssm:us-east-1:123456789012:parameter/adp/test/gateway/apigw-invoke-url",
+      ])) &&
+      toset(one([for statement in jsondecode(aws_iam_role_policy.tools_deployment[0].policy).Statement : statement if statement.Sid == "ReadReleaseInputs"]).Resource) == toset(local.tools_ssm_read_only) &&
+      toset(one([for statement in jsondecode(aws_iam_role_policy.tools_deployment[0].policy).Statement : statement if statement.Sid == "PublishReleaseContext"]).Resource) == toset(local.tools_ssm_release) &&
+      toset(one([for statement in jsondecode(aws_iam_policy.tools_deployment_resource_ceiling[0].policy).Statement : statement if statement.Sid == "DenyOtherParameterReads"]).NotResource) == toset(local.tools_ssm_read) &&
+      toset(one([for statement in jsondecode(aws_iam_policy.tools_deployment_resource_ceiling[0].policy).Statement : statement if statement.Sid == "DenyOtherParameterWrites"]).Resource) == toset(local.tools_ssm_read_only) &&
+      !contains(local.tools_ssm_release, "arn:aws:ssm:us-east-1:123456789012:parameter/adp/test/tools/reconciler-signing-key-arn") &&
+      !contains(local.tools_ssm_read, "arn:aws:ssm:us-east-1:123456789012:parameter/adp/prod/tools/shared-tools-lambda-arn")
+    )
+    error_message = "Only exact selected-environment tools parameters may be read or written; the cleanup key is read-only and other environments are denied."
+  }
 }
 
 run "evaluation_gateway_image_read_does_not_allow_other_reads_or_writes" {

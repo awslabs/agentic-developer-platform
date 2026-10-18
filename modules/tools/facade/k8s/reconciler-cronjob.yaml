@@ -34,6 +34,18 @@ spec:
                   value: __AWS_REGION__
                 - name: ADP_TOOLS_EXECUTION_TABLE
                   value: __TOOLS_EXECUTION_TABLE__
+                - name: ADP_TOOLS_ACCOUNT_ID
+                  value: __TOOLS_ACCOUNT_ID__
+                - name: ADP_TOOLS_ENVIRONMENT
+                  value: __TOOLS_ENVIRONMENT__
+                - name: ADP_TOOLS_CLEANUP_LAMBDA_ARN
+                  value: __TOOLS_CLEANUP_LAMBDA_ARN__
+                - name: ADP_TOOLS_RECONCILER_ROLE_ARN
+                  value: __TOOLS_RECONCILER_IRSA_ROLE_ARN__
+                - name: ADP_TOOLS_RECONCILER_KEY_ARN
+                  value: __TOOLS_RECONCILER_SIGNING_KEY_ARN__
+                - name: ADP_TOOLS_CLEANUP_BATCH_SIZE
+                  value: "50"
               resources:
                 requests:
                   cpu: 50m

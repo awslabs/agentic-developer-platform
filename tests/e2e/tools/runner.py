@@ -26,6 +26,7 @@ from modules.tools.scripts.release_scope import operator_sequence
 from modules.tools.scripts.release_window import verify_window
 from tests.e2e.tools.access_integration import access_ac01, access_ac02, access_ac03
 from tests.e2e.tools.access_scenarios import ACCESS_LIVE_FIXTURE, access_verdict, run_access_fixture
+from tests.e2e.tools.cleanup_integration import cleanup_ac01, cleanup_ac02, cleanup_ac03, cleanup_ac04
 from tests.e2e.tools.release_observer import from_environment as release_observer_from_environment, private_json
 from tests.e2e.tools.scenarios import (
     BASE_STORIES,
@@ -63,6 +64,10 @@ SCENARIOS = tuple(
     Scenario("SCN-8065-02", ("AC-02",), "access_ac02"),
     Scenario("SCN-8065-03", ("AC-03",), "access_ac03"),
     Scenario("SCN-8065-04", ("AC-04",), "access_live"),
+    Scenario("SCN-8066-01", ("AC-01",), "cleanup_ac01"),
+    Scenario("SCN-8066-02", ("AC-02",), "cleanup_ac02"),
+    Scenario("SCN-8066-03", ("AC-03",), "cleanup_ac03"),
+    Scenario("SCN-8066-04", ("AC-04",), "cleanup_ac04"),
     Scenario("SCN-8068-01", ("AC-01",), "release_ac01"),
     Scenario("SCN-8068-02", ("AC-02",), "release_ac02"),
     Scenario("SCN-8068-03", ("AC-03",), "release_ac03"),
@@ -486,7 +491,8 @@ def write_results(directory, report):
 def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, facade_image, *, command,
              scenarios=SCENARIOS, client_factory=MCPClient, fault_driver_factory=None,
              provider_observer=None, access_driver_factory=None, access_observer=None,
-             integration_driver_factory=None, integration_observer=None, live=False,
+             integration_driver_factory=None, integration_observer=None,
+             cleanup_driver_factory=None, cleanup_observer=None, live=False,
              contract_fixture=None, pinned_client_factory=None, release_manifest=None, release_observer=None,
              release_source_revision=None, release_account=None):
     if not IMAGE.fullmatch(facade_image) or not IMAGE.fullmatch(gateway_image) or not REVISION.fullmatch(gateway_revision):
@@ -514,6 +520,10 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
         selected_cells = [(case, client_name, tool) for case in selected for client_name, tool in
                           ([(client_name, "contract") for client_name in CLIENTS] if case.action == "contract_ac04"
                            else [("cli", "contract")] if case.action in {"contract_ac01", "contract_ac02", "contract_ac03"}
+                           else [("cli", tool) for tool in ("search", "interpreter", "browser")]
+                                if case.action in {"cleanup_ac01", "cleanup_ac02"}
+                           else [("cli", "search")]
+                                if case.action in {"cleanup_ac03", "cleanup_ac04"}
                            else [("cli", "gateway")] if case.action == "access_live"
                            else [("operator", "release")] if case.action in {"release_ac01", "release_ac02", "release_ac03", "release_ac04"}
                            else matrix_cells(case.identifier))]
@@ -582,6 +592,21 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
                             row.update(selector(driver, integration_observer))
                         except FixtureUnavailable:
                             row["reason"] = "isolated access fixture and independent observer unavailable"
+                        continue
+                    if case.action in {"cleanup_ac01", "cleanup_ac02", "cleanup_ac03", "cleanup_ac04"}:
+                        row["cleanup"] = {"status": "not-run"}
+                        row["evidence_scope"] = "repository-integration"
+                        if live:
+                            row["status"] = "blocked"
+                            row["reason"] = "isolated cleanup fixture cannot establish deployed acceptance"
+                            continue
+                        try:
+                            driver = cleanup_driver_factory(case, client_name, tool) if cleanup_driver_factory else None
+                            selector = {"cleanup_ac01": cleanup_ac01, "cleanup_ac02": cleanup_ac02,
+                                        "cleanup_ac03": cleanup_ac03, "cleanup_ac04": cleanup_ac04}[case.action]
+                            row.update(selector(driver, cleanup_observer, tool))
+                        except FixtureUnavailable:
+                            row["reason"] = "isolated cleanup fixture and independent observer unavailable"
                         continue
                     if case.action == "access_live":
                         row["fixture"] = {"scope": "run-owned-isolated", "max_sessions": 1,

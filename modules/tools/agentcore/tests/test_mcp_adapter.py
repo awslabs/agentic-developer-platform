@@ -42,8 +42,51 @@ def gateway_event(*, principal=None, query="example", root="user-one", tool="web
         "arguments_sha256": hashlib.sha256(encoded(args)).hexdigest(),
         "issued_at": int(time.time()) - 1, "expires_at": int(time.time()) + 30,
     }
+    if tool in {"browser___start", "code-interpreter___start"}:
+        claims["execution_deadline_at"] = int(time.time()) + 300
     signature = hmac.digest(SIGNATURE, encoded(claims), "sha256")
     return {**args, "adp_assertion": token(encoded({"claims": claims, "signature": token(signature)}))}
+
+
+def test_cleanup_assertion_uses_separate_key_and_only_admits_provider_close(monkeypatch):
+    worker_role = "arn:aws:iam::123456789012:role/adp-dev-role-tools-reconciler"
+    worker_key = "arn:aws:kms:us-east-1:123456789012:key/cleanup-only"
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    monkeypatch.setenv("ADP_TOOLS_FACADE_ROLE_ARN", ROLE)
+    monkeypatch.setenv("ADP_TOOLS_ASSERTION_KEY_ARN", KEY)
+    monkeypatch.setenv("ADP_TOOLS_RECONCILER_ROLE_ARN", worker_role)
+    monkeypatch.setenv("ADP_TOOLS_RECONCILER_KEY_ARN", worker_key)
+    verified_keys = []
+
+    class KMS:
+        def verify(self, **kwargs):
+            verified_keys.append(kwargs["KeyId"])
+            return {"SignatureValid": kwargs["KeyId"] == worker_key and hmac.compare_digest(
+                kwargs["Signature"], hmac.digest(SIGNATURE, kwargs["Message"], "sha256"))}
+
+    monkeypatch.setattr(mcp_adapter.boto3, "client", lambda service, **kwargs: KMS())
+
+    def call(tool, role=worker_role):
+        event = gateway_event(tool=tool, arguments={"execution_id": EXECUTION_ID})
+        envelope = json.loads(base64.urlsafe_b64decode(event["adp_assertion"] + "=="))
+        claims = envelope["claims"]
+        claims.update({"caller_role_arn": role, "cleanup_reconcile": True,
+                       "run_id": "original-run", "workload_id": "original-worker", "run_expires_at": None})
+        event["adp_assertion"] = token(encoded({"claims": claims,
+            "signature": token(hmac.digest(SIGNATURE, encoded(claims), "sha256"))}))
+        context = SimpleNamespace(client_context=SimpleNamespace(custom={"bedrockAgentCoreToolName": tool}))
+        return event, context
+
+    event, context = call("browser___execution_close")
+    claims, arguments = mcp_adapter.verified_call(event, context, "browser___execution_close")
+    assert arguments == {"execution_id": EXECUTION_ID} and claims["run_id"] == "original-run"
+    assert verified_keys == [worker_key]
+    for tool, role in (("browser___start", worker_role),
+                       ("browser___execution_close", ROLE), ("websearch___search", worker_role)):
+        event, context = call(tool, role)
+        with pytest.raises(HTTPException) as denied:
+            mcp_adapter.verified_call(event, context, tool)
+        assert denied.value.status_code == 403
 
 
 @pytest.fixture
@@ -378,6 +421,7 @@ def test_signed_interpreter_file_artifact_and_confirmed_close(gateway, monkeypat
     class Provider:
         def __init__(self):
             self.calls = []
+            self.stopped = False
 
         def start_code_interpreter_session(self, **kwargs):
             self.calls.append("start")
@@ -392,7 +436,11 @@ def test_signed_interpreter_file_artifact_and_confirmed_close(gateway, monkeypat
         def stop_code_interpreter_session(self, **kwargs):
             assert kwargs["sessionId"] == "private-session"
             self.calls.append("stop")
+            self.stopped = True
             return {}
+
+        def get_code_interpreter_session(self, **kwargs):
+            return {"status": "TERMINATED" if self.stopped else "READY"}
 
     provider = Provider()
     monkeypatch.setattr(GatewayInterpreter, "_provider", lambda self: provider)
@@ -447,3 +495,28 @@ def test_browser_consumer_reverifies_signed_queue_payload(gateway):
     with pytest.raises(HTTPException) as untrusted:
         reauthorize_gateway({**envelope, "assertion": "untrusted"})
     assert untrusted.value.status_code == 403
+
+
+@pytest.mark.parametrize("tool", ["browser___start", "code-interpreter___start"])
+def test_signed_start_deadline_cannot_be_extended_or_reused_after_expiry(gateway, tool):
+    context, calls = gateway
+    context.client_context.custom["bedrockAgentCoreToolName"] = tool
+    arguments = {"execution_id": EXECUTION_ID, "request_id": REQUEST_ID}
+    if tool == "browser___start":
+        arguments["url"] = "https://example.com"
+    event = gateway_event(tool=tool, arguments=arguments)
+    claims, payload = mcp_adapter.verified_call(event, context, tool)
+    assert claims["execution_deadline_at"] > int(time.time()) and payload == arguments
+    envelope = json.loads(base64.urlsafe_b64decode(event["adp_assertion"] + "=="))
+    for value, resign in ((claims["execution_deadline_at"] + 1, False),
+                          (int(time.time()) - 1, True),
+                          (claims["issued_at"] + 901, True), ("300", True)):
+        forged_claims = {**claims, "execution_deadline_at": value}
+        signature = (hmac.digest(SIGNATURE, encoded(forged_claims), "sha256") if resign else
+                     base64.urlsafe_b64decode(envelope["signature"] + "=="))
+        forged = {**event, "adp_assertion": token(encoded({"claims": forged_claims,
+                "signature": token(signature)}))}
+        with pytest.raises(HTTPException) as refused:
+            mcp_adapter.verified_call(forged, context, tool)
+        assert refused.value.status_code == 403
+    assert calls == []

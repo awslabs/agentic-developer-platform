@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from tools_facade.executions import ADMISSION_KEY, ExecutionStore
-from tools_facade.server import create_app
+from tools_facade.server import Decision, create_app
 
 CALL = {"tool": "websearch___search", "arguments": {"query": "example"},
         "request_id": "00000000-0000-4000-8000-000000000099"}
@@ -86,7 +86,7 @@ def test_rollback_pause_keeps_recovery_artifacts_close_and_cleanup_after_restart
     assert base64.b64decode(artifact.json()["data_base64"]) == data[:8192]
     close = client.post(f'/agent/tools/executions/{first["execution_id"]}/close',
         params={"tool": CALL["tool"]}, headers=refreshed)
-    assert close.status_code == 202 and close.json()["cleanup_status"] == "unknown"
+    assert close.status_code == 200 and close.json()["cleanup_status"] == "confirmed"
     ExecutionStore(clock=lambda: 4102444801).fence_due()
     assert client.get(path, params={"tool": CALL["tool"]}, headers=refreshed).json() == first
     assert client.get(path + "/artifacts/result", params={"tool": CALL["tool"]}, headers=refreshed).status_code == 200
@@ -226,9 +226,9 @@ def test_refreshed_owner_closes_after_policy_revocation_without_provider_replay(
     second = TestClient(create_app(gateway=gateway, agentcore=provider)).post(
         path, params={"tool": CALL["tool"]}, headers=refreshed,
     )
-    assert first.status_code == second.status_code == 202
+    assert first.status_code == second.status_code == 200
     assert first.json() == second.json() == {
-        "execution_id": original["execution_id"], "state": "closing", "cleanup_status": "unknown",
+        "execution_id": original["execution_id"], "state": "closed", "cleanup_status": "confirmed",
     }
     assert client.get(operation_path(original), params={"tool": CALL["tool"]}, headers=refreshed).json() == original
     gateway.policy_revoked = False
@@ -237,6 +237,29 @@ def test_refreshed_owner_closes_after_policy_revocation_without_provider_replay(
     assert later.status_code == 403 and provider.calls == 1
     gateway.owner = "person-two"
     assert client.post(path, params={"tool": CALL["tool"]}, headers=refreshed).status_code == 404
+    assert provider.calls == 1
+
+
+def test_search_close_preserves_unknown_sibling_and_original_artifact():
+    gateway, provider = Gateway(), Provider()
+    client = TestClient(create_app(gateway=gateway, agentcore=provider))
+    first = client.post("/agent/tools/call", json=CALL, headers=HEADERS).json()
+    decision = Decision.model_validate({"schema_version": "1.0", "allowed": True,
+        "receipt_id": "original-gateway-receipt", "principal": {"user_id": gateway.owner,
+            "root_human_id": gateway.owner, "tenant_id": gateway.tenant, "team_id": "team-one"}})
+    store = ExecutionStore()
+    sibling, _, _ = store.claim(UUID(first["execution_id"]),
+        UUID("00000000-0000-4000-8000-000000000088"), CALL["tool"], {"query": "second"}, decision)
+    store.dispatched(sibling)
+    path = f'/agent/tools/executions/{first["execution_id"]}/close'
+    pending = client.post(path, params={"tool": CALL["tool"]}, headers=HEADERS)
+    assert pending.status_code == 202 and pending.json()["cleanup_status"] == "unknown"
+    assert TestClient(create_app(gateway=gateway, agentcore=provider)).post(
+        path, params={"tool": CALL["tool"]}, headers=HEADERS).status_code == 202
+    original = operation_path(first)
+    assert client.get(original, params={"tool": CALL["tool"]}, headers=HEADERS).json() == first
+    assert client.get(original + "/artifacts/result", params={"tool": CALL["tool"]},
+                      headers=HEADERS).status_code == 200
     assert provider.calls == 1
 
 
@@ -251,7 +274,7 @@ def test_close_requires_verified_identity_and_original_run_binding():
     gateway.run = "run-one"
     assert client.post(path, params={"tool": CALL["tool"]}).status_code == 403
     response = client.post(path, params={"tool": CALL["tool"]}, headers=HEADERS)
-    assert response.status_code == 202 and response.json()["cleanup_status"] == "unknown"
+    assert response.status_code == 200 and response.json()["cleanup_status"] == "confirmed"
     assert provider.calls == 1
 
 
@@ -273,3 +296,81 @@ def test_closed_execution_keeps_receipt_and_invalid_ranges_do_not_disclose_bytes
         assert response.status_code == status
         assert "data_base64" not in response.json()
     assert provider.calls == 1 and str(UUID(first["execution_id"])) == first["execution_id"]
+
+
+@pytest.mark.parametrize("run", [None, "run-one"])
+def test_revoked_owner_recovers_after_restart_without_weakening_identity_fences(run):
+    gateway, provider = Gateway(), Provider()
+    gateway.run = run
+    client = TestClient(create_app(gateway=gateway, agentcore=provider))
+    first = client.post("/agent/tools/call", json=CALL, headers=HEADERS).json()
+    operation = operation_path(first)
+    close = f'/agent/tools/executions/{first["execution_id"]}/close'
+    artifact = operation + "/artifacts/result"
+    gateway.policy_revoked = True
+    refreshed = {"Authorization": "Bearer refreshed"}
+    additional = client.post("/agent/tools/call", json={**CALL,
+        "execution_id": first["execution_id"], "request_id": "00000000-0000-4000-8000-000000000098"},
+        headers=refreshed)
+    assert additional.status_code == 403 and provider.calls == 1
+
+    restarted = TestClient(create_app(gateway=gateway, agentcore=provider))
+    original = {"owner": gateway.owner, "tenant": gateway.tenant, "run": gateway.run}
+    for attribute, foreign in (("owner", "person-two"), ("tenant", "tenant-two"),
+                               ("run", "run-two")):
+        setattr(gateway, attribute, foreign)
+        for endpoint in (operation, artifact):
+            response = restarted.get(endpoint, params={"tool": CALL["tool"]}, headers=refreshed)
+            assert response.status_code == 404 and "data_base64" not in response.json()
+        refused = restarted.post(close, params={"tool": CALL["tool"]}, headers=refreshed)
+        assert refused.status_code == 404 and "result" not in refused.json()
+        setattr(gateway, attribute, original[attribute])
+    row = boto3.client("dynamodb", region_name="us-east-1").get_item(
+        TableName="adp-tools-dev-executions", Key={"execution_id": {"S": first["execution_id"]}},
+        ConsistentRead=True)["Item"]
+    assert row["state"]["S"] == "active" and provider.calls == 1
+
+    assert restarted.get(operation, params={"tool": CALL["tool"]}, headers=refreshed).json() == first
+    owned_artifact = restarted.get(artifact, params={"tool": CALL["tool"]}, headers=refreshed)
+    assert owned_artifact.status_code == 200
+    assert owned_artifact.json()["sha256"] == hashlib.sha256(json.dumps(first["result"]).encode()).hexdigest()
+    stopped = restarted.post(close, params={"tool": CALL["tool"]}, headers=refreshed)
+    assert stopped.status_code == 200 and stopped.json()["cleanup_status"] == "confirmed"
+    assert restarted.get(operation, params={"tool": CALL["tool"]}, headers=refreshed).json() == first
+    assert provider.calls == 1
+
+
+def test_revoked_owner_artifact_remains_hash_verified_and_bounded_after_cleanup():
+    gateway, provider = Gateway(), Provider()
+    client = TestClient(create_app(gateway=gateway, agentcore=provider))
+    saved = client.post("/agent/tools/call", json=CALL, headers=HEADERS).json()
+    artifact = operation_path(saved) + "/artifacts/result"
+    gateway.policy_revoked = True
+    refreshed = {"Authorization": "Bearer refreshed"}
+    close = client.post(f'/agent/tools/executions/{saved["execution_id"]}/close',
+                        params={"tool": CALL["tool"]}, headers=refreshed)
+    assert close.status_code == 200 and close.json()["cleanup_status"] == "confirmed"
+    restarted = TestClient(create_app(gateway=gateway, agentcore=provider))
+    content = json.dumps(saved["result"]).encode("utf-8")
+    chunks = []
+    for offset in range(0, len(content), 8192):
+        response = restarted.get(artifact, params={"tool": CALL["tool"], "offset": offset}, headers=refreshed)
+        assert response.status_code == 200
+        record = response.json()
+        assert record["offset"] == offset and 0 < record["length"] <= 8192
+        assert record["total_length"] == len(content)
+        assert record["sha256"] == hashlib.sha256(content).hexdigest()
+        chunks.append(base64.b64decode(record["data_base64"]))
+    assert b"".join(chunks) == content and provider.calls == 1
+
+    missing = restarted.get(artifact, params={"tool": CALL["tool"], "offset": len(content)},
+                            headers=refreshed)
+    assert missing.status_code == 416 and "data_base64" not in missing.json()
+    gateway.tenant = "another-tenant"
+    foreign = restarted.get(artifact, params={"tool": CALL["tool"]}, headers=refreshed)
+    assert foreign.status_code == 404 and "data_base64" not in foreign.json()
+    row = boto3.client("dynamodb", region_name="us-east-1").get_item(
+        TableName="adp-tools-dev-executions", Key={"execution_id": {"S": saved["execution_id"]}},
+        ConsistentRead=True)["Item"]
+    assert row["owner_id"]["S"] == "person-one" and row["tenant_id"]["S"] == "tenant-one"
+    assert row["state"]["S"] == "closed" and provider.calls == 1

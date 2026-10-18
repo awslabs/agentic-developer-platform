@@ -78,11 +78,23 @@ gateway_url=$(param "/adp/${environment}/tools/gateway-url")
 assertion_key=$(param "/adp/${environment}/tools/assertion-signing-key-arn")
 execution_table=$(param "/adp/${environment}/tools/execution-table-name")
 facade_role=$(param "/adp/${environment}/tools/caller-role-arn")
+reconciler_key=$(param "/adp/${environment}/tools/reconciler-signing-key-arn")
+cleanup_lambda=$(param "/adp/${environment}/tools/shared-tools-lambda-arn")
+reconciler_role="arn:aws:iam::${account}:role/adp-${environment}-role-tools-reconciler"
 auth_base=$(param "/adp/${environment}/gateway/apigw-invoke-url")
 [[ "$gateway_url" =~ ^https://[a-z0-9.-]+\.gateway\.bedrock-agentcore\.${region}\.amazonaws\.com/mcp$ ]] || { echo 'Unexpected gateway URL' >&2; exit 1; }
 [[ "$assertion_key" =~ ^arn:aws:kms:${region}:${account}:key/[0-9a-f-]+$ ]] || { echo 'Missing assertion signing key' >&2; exit 1; }
 [[ "$execution_table" =~ ^adp-tools-${environment}-executions$ ]] || { echo 'Unexpected execution table' >&2; exit 1; }
 [[ "$facade_role" == "arn:aws:iam::${account}:role/adp-${environment}-role-tools-facade" ]] || { echo 'Unexpected façade role' >&2; exit 1; }
+[[ "$reconciler_key" =~ ^arn:aws:kms:${region}:${account}:key/[0-9a-f-]+$ &&
+   "$cleanup_lambda" == "arn:aws:lambda:${region}:${account}:function:adp-${environment}-shared-tools-shared" &&
+   "$reconciler_role" != "$facade_role" ]] || { echo 'Cleanup identity or provider binding unavailable' >&2; exit 1; }
+provider_configuration=$(aws lambda get-function-configuration --function-name "$cleanup_lambda" --region "$region" --output json)
+jq -e --arg key "$reconciler_key" --arg role "$reconciler_role" '
+  .State == "Active" and .LastUpdateStatus == "Successful" and
+  .Environment.Variables.ADP_TOOLS_RECONCILER_KEY_ARN == $key and
+  .Environment.Variables.ADP_TOOLS_RECONCILER_ROLE_ARN == $role
+' <<< "$provider_configuration" >/dev/null || { echo 'Cleanup provider release is not ready' >&2; exit 1; }
 [[ "$auth_base" =~ ^https://[a-z0-9]+\.execute-api\.${region}\.amazonaws\.com/[a-z0-9]+$ ]] || { echo 'Unexpected gateway invoke URL' >&2; exit 1; }
 auth_url="${auth_base}/internal/v1/tools/authorize"
 
@@ -91,7 +103,11 @@ for manifest in serviceaccount reconciler-serviceaccount service deployment reco
   sed -e "s|REPLACE_WITH_TOOLS_FACADE_IMAGE|${image}|g" \
       -e "s|__AWS_REGION__|${region}|g" \
       -e "s|__TOOLS_FACADE_IRSA_ROLE_ARN__|${facade_role}|g" \
-      -e "s|__TOOLS_RECONCILER_IRSA_ROLE_ARN__|${facade_role}|g" \
+      -e "s|__TOOLS_RECONCILER_IRSA_ROLE_ARN__|${reconciler_role}|g" \
+      -e "s|__TOOLS_RECONCILER_SIGNING_KEY_ARN__|${reconciler_key}|g" \
+      -e "s|__TOOLS_CLEANUP_LAMBDA_ARN__|${cleanup_lambda}|g" \
+      -e "s|__TOOLS_ACCOUNT_ID__|${account}|g" \
+      -e "s|__TOOLS_ENVIRONMENT__|${environment}|g" \
       -e "s|__TOOLS_INTERNAL_AUTH_URL__|${auth_url}|g" \
       -e "s|__TOOLS_AGENTCORE_URL__|${gateway_url}|g" \
       -e "s|__TOOLS_ASSERTION_KEY_ARN__|${assertion_key}|g" \

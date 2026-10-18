@@ -56,9 +56,9 @@ resource "aws_iam_role_policy" "service" {
     { Effect = "Allow", Action = ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:TransactWriteItems"], Resource = aws_dynamodb_table.operations[0].arn },
     { Effect = "Allow", Action = "dynamodb:Query", Resource = "${aws_dynamodb_table.operations[0].arn}/index/cleanup-due" }
     ], [for permission in [
-      { Effect = "Allow", Action = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:TransactWriteItems", "dynamodb:ConditionCheckItem"], Resource = try(aws_dynamodb_table.browser[0].arn, "") },
+      { Effect = "Allow", Action = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:TransactWriteItems", "dynamodb:ConditionCheckItem"], Resource = try(aws_dynamodb_table.browser[0].arn, "") },
       { Effect = "Allow", Action = "sqs:SendMessage", Resource = try(aws_sqs_queue.browser[0].arn, "") }
-  ] : permission if local.browser_active == 1], var.tools_assertion_key_arn == "" ? [] : [{ Effect = "Allow", Action = "kms:Verify", Resource = var.tools_assertion_key_arn }], length(var.subnet_ids) == 0 ? [] : [{ Effect = "Allow", Action = ["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DescribeSubnets", "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"], Resource = "*" }]) })
+  ] : permission if local.browser_active == 1], var.browser_gateway_ready ? [{ Effect = "Allow", Action = ["bedrock-agentcore:GetBrowserSession", "bedrock-agentcore:StopBrowserSession"], Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = var.aws_region } } }] : [], var.tools_assertion_key_arn == "" ? [] : [{ Effect = "Allow", Action = "kms:Verify", Resource = var.tools_assertion_key_arn }], var.tools_reconciler_key_arn == "" ? [] : [{ Effect = "Allow", Action = "kms:Verify", Resource = var.tools_reconciler_key_arn }], length(var.subnet_ids) == 0 ? [] : [{ Effect = "Allow", Action = ["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DescribeSubnets", "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"], Resource = "*" }]) })
 }
 resource "aws_security_group" "service" {
   count       = var.enabled && var.vpc_id != "" ? 1 : 0
@@ -89,6 +89,8 @@ resource "aws_lambda_function" "service" {
       ADP_TOOLS_TABLE                 = aws_dynamodb_table.operations[0].name
       ADP_TOOLS_ASSERTION_KEY_ARN     = var.tools_assertion_key_arn
       ADP_TOOLS_FACADE_ROLE_ARN       = var.tools_facade_role_arn
+      ADP_TOOLS_RECONCILER_ROLE_ARN   = var.tools_reconciler_role_arn
+      ADP_TOOLS_RECONCILER_KEY_ARN    = var.tools_reconciler_key_arn
       ADP_TASK_AUTHORITY_ENDPOINT     = var.authority_endpoint
       ADP_GATEWAY_BROWSER_READY       = tostring(var.browser_gateway_ready)
       ADP_TASK_BROWSER_HTTP_ENABLED   = tostring(var.browser_admission_enabled)
@@ -112,8 +114,8 @@ resource "aws_lambda_function" "service" {
   }
   lifecycle {
     precondition {
-      condition     = (var.tools_assertion_key_arn == "") == (var.tools_facade_role_arn == "")
-      error_message = "Configure the gateway assertion key and facade signer together."
+      condition     = (var.tools_assertion_key_arn == "") == (var.tools_facade_role_arn == "") && (var.tools_reconciler_key_arn == "") == (var.tools_reconciler_role_arn == "")
+      error_message = "Configure each tools assertion key with its distinct signer role."
     }
     precondition {
       condition     = !var.browser_gateway_ready || (local.browser_active == 1 && var.browser_admission_enabled && var.tools_assertion_key_arn != "" && var.tools_facade_role_arn != "")

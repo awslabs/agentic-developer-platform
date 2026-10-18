@@ -66,6 +66,7 @@ class Provider(AgentCoreClient):
         self.lose_file = False
         self.lose_close = False
         self.fail_stop = False
+        self.stopped = False
 
     def start_code_interpreter_session(self, **kwargs):
         self.calls.append("start")
@@ -83,7 +84,11 @@ class Provider(AgentCoreClient):
         self.calls.append("stop")
         if self.fail_stop:
             raise TimeoutError("provider stop response lost")
+        self.stopped = True
         return {}
+
+    def get_code_interpreter_session(self, **kwargs):
+        return {"status": "TERMINATED" if self.stopped else "READY"}
 
     async def invoke(self, tool, arguments, decision):
         claims = {"principal": decision.principal.model_dump(exclude={"root_human_id"}),
@@ -240,6 +245,10 @@ def test_facade_interpreter_restart_recovery_file_and_provider_close(gateway):
     closed = post(restarted, CLOSE, {"session_id": handle}, "00000000-0000-4000-8000-000000000014", execution_id)
     assert closed.status_code == 200 and closed.json()["status"] == "confirmed"
     assert provider.calls.count("stop") == 1
+    root = boto3.client("dynamodb", region_name="us-east-1").get_item(TableName="facade-executions",
+        Key={"execution_id": {"S": execution_id}}, ConsistentRead=True)["Item"]
+    assert root["state"]["S"] == "closed" and root["cleanup_status"]["S"] == "confirmed"
+    assert root["cleanup_evidence"]["S"] == "provider_terminated"
     retry = restarted.post(f"/agent/tools/executions/{execution_id}/close", params={"tool": START}, headers=HEADERS)
     assert retry.status_code == 200 and retry.json()["cleanup_status"] == "confirmed"
     assert provider.calls.count("stop") == 1
@@ -248,6 +257,72 @@ def test_facade_interpreter_restart_recovery_file_and_provider_close(gateway):
     assert post(restarted, EXECUTE, {"session_id": handle, "language": "python", "code": "print(42)"},
                 "00000000-0000-4000-8000-000000000015", execution_id).status_code == 404
     assert provider.calls.count("startCommandExecution") == 1
+
+
+def test_confirmed_ordinary_interpreter_close_repairs_root_after_restart(gateway):
+    authority, provider = gateway
+    client = TestClient(create_app(gateway=authority, agentcore=provider))
+    started = post(client, START, {}, START_ID).json()
+    identifier = started["execution_id"]
+    handle = started["result"]["result"]["result"]["session_id"]
+    closed = post(client, CLOSE, {"session_id": handle}, FILE_ID, identifier).json()
+    db = boto3.client("dynamodb", region_name="us-east-1")
+    db.update_item(TableName="facade-executions", Key={"execution_id": {"S": identifier}},
+        UpdateExpression="SET #state = :closing, cleanup_status = :unknown REMOVE cleanup_evidence",
+        ExpressionAttributeNames={"#state": "state"},
+        ExpressionAttributeValues={":closing": {"S": "closing"}, ":unknown": {"S": "unknown"}})
+    restarted = TestClient(create_app(gateway=authority, agentcore=provider))
+    assert post(restarted, CLOSE, {"session_id": handle}, FILE_ID, identifier).json() == closed
+    root = db.get_item(TableName="facade-executions", Key={"execution_id": {"S": identifier}},
+                       ConsistentRead=True)["Item"]
+    assert root["state"]["S"] == "closed" and root["cleanup_evidence"]["S"] == "provider_terminated"
+    assert provider.calls == ["start", "stop"]
+
+
+@pytest.mark.parametrize("read_failure", [False, True])
+def test_legacy_facade_and_interpreter_terminal_flags_require_new_proof(gateway, monkeypatch, read_failure):
+    authority, provider = gateway
+    client = TestClient(create_app(gateway=authority, agentcore=provider))
+    started = post(client, START, {}, START_ID).json()
+    identifier = started["execution_id"]
+    db = boto3.client("dynamodb", region_name="us-east-1")
+    key = {"execution_id": {"S": identifier}}
+    db.update_item(TableName="facade-executions", Key=key,
+        UpdateExpression="SET #state = :closed, cleanup_status = :confirmed REMOVE cleanup_partition, next_cleanup_at",
+        ExpressionAttributeNames={"#state": "state"},
+        ExpressionAttributeValues={":closed": {"S": "closed"}, ":confirmed": {"S": "confirmed"}})
+    before = db.get_item(TableName="facade-executions", Key=key, ConsistentRead=True)["Item"]
+    claims = {"principal": {"tenant_id": "tenant-one", "user_id": "user-one", "team_id": "team-one"}}
+    db.update_item(TableName="interpreter-ops", Key=provider.store._key(claims, identifier, "CODE_SESSION"),
+        UpdateExpression="SET cleanup_state = :closed REMOVE cleanup_partition, next_cleanup_at",
+        ExpressionAttributeValues={":closed": {"S": "closed"}})
+    path = f"/agent/tools/executions/{identifier}/close"
+    authority.owner = "foreign"
+    assert client.post(path, params={"tool": START}, headers=HEADERS).status_code == 404
+    assert db.get_item(TableName="facade-executions", Key=key, ConsistentRead=True)["Item"] == before
+    authority.owner = "user-one"
+    original_get = provider.get_code_interpreter_session
+    # A Stop acknowledgement must not make a still-READY Get terminal.
+    monkeypatch.setattr(provider, "get_code_interpreter_session", lambda **kwargs: {"status": "READY"})
+    if read_failure:
+        def fail(**kwargs):
+            raise TimeoutError("provider read unavailable")
+        monkeypatch.setattr(provider, "get_code_interpreter_session", fail)
+    pending = client.post(path, params={"tool": START}, headers=HEADERS)
+    assert pending.status_code == 202 and pending.json()["cleanup_status"] == "unknown"
+    root = db.get_item(TableName="facade-executions", Key=key, ConsistentRead=True)["Item"]
+    assert root["state"]["S"] == "closing" and root["cleanup_partition"]["S"] == "due"
+    for field in ("generation", "deadline_at", "accepted_operations", "unresolved_operations", "frozen_grants"):
+        assert root[field] == before[field]
+    assert "cleanup_evidence" not in root
+    assert provider.calls == (["start"] if read_failure else ["start", "stop"])
+    monkeypatch.setattr(provider, "get_code_interpreter_session", original_get)
+    provider.stopped = True
+    proved = client.post(path, params={"tool": START}, headers=HEADERS)
+    assert proved.status_code == 200 and proved.json()["cleanup_status"] == "confirmed"
+    assert db.get_item(TableName="facade-executions", Key=key)["Item"]["cleanup_evidence"]["S"] == "provider_terminated"
+    monkeypatch.setattr(provider, "get_code_interpreter_session", lambda **kwargs: pytest.fail("proved root reread provider"))
+    assert client.post(path, params={"tool": START}, headers=HEADERS).status_code == 200
 
 
 def test_frozen_interpreter_grant_and_live_revocation_refuse_new_work(gateway):
@@ -396,3 +471,19 @@ def test_revoked_execution_grant_still_allows_owned_close(gateway):
     authority.owner = "foreign"
     assert post(client, CLOSE, {"session_id": handle},
                 "00000000-0000-4000-8000-000000000020", start["execution_id"]).status_code == 404
+
+
+def test_generic_close_accepts_owned_execute_reference(gateway):
+    authority, provider = gateway
+    client = TestClient(create_app(gateway=authority, agentcore=provider))
+    started = post(client, START, {}, START_ID).json()
+    handle = started["result"]["result"]["result"]["session_id"]
+    executed = post(client, EXECUTE, {"session_id": handle, "language": "python",
+        "code": "print(42)"}, EXECUTE_ID, started["execution_id"]).json()
+    assert client.get(path(executed), params={"tool": EXECUTE}, headers=HEADERS).json()["status"] == "confirmed"
+    close_path = f'/agent/tools/executions/{started["execution_id"]}/close'
+    closed = client.post(close_path, params={"tool": EXECUTE}, headers=HEADERS)
+    assert closed.status_code == 200 and closed.json()["cleanup_status"] == "confirmed"
+    assert provider.calls.count("stop") == 1
+    authority.owner = "foreign"
+    assert client.post(close_path, params={"tool": EXECUTE}, headers=HEADERS).status_code == 404

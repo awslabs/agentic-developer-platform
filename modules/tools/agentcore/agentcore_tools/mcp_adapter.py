@@ -41,8 +41,19 @@ def verified_call(event, context, expected_tool):
         now = int(time.time())
         principal = claims["principal"]
         arguments = {key: value for key, value in event.items() if key != "adp_assertion"}
+        cleanup = claims.get("cleanup_reconcile") is True
+        starting = tool in {"browser___start", "code-interpreter___start"}
+        cleanup_role = os.environ.get("ADP_TOOLS_RECONCILER_ROLE_ARN")
+        cleanup_key = os.environ.get("ADP_TOOLS_RECONCILER_KEY_ARN")
+        if claims.get("cleanup_reconcile") not in (None, True) or (
+            cleanup and (not cleanup_role or not cleanup_key or
+                         claims.get("caller_role_arn") != cleanup_role or
+                         tool not in {"browser___execution_close", "code-interpreter___execution_close"})
+        ):
+            raise ValueError("Untrusted cleanup assertion")
         if (type(issued) is not int or type(expires) is not int or not issued <= now < expires
-                or expires - issued > 60 or claims.get("caller_role_arn") != os.environ["ADP_TOOLS_FACADE_ROLE_ARN"]
+                or expires - issued > 60 or (not cleanup and
+                    claims.get("caller_role_arn") != os.environ["ADP_TOOLS_FACADE_ROLE_ARN"])
                 or claims.get("method") != "tools/call" or claims.get("tool") != tool
                 or not isinstance(principal, dict)
                 or not all(isinstance(principal.get(key), str) and principal[key]
@@ -52,13 +63,21 @@ def verified_call(event, context, expected_tool):
                 or (claims.get("run_id") is not None and (
                     not isinstance(claims["run_id"], str) or not claims["run_id"]
                     or not isinstance(claims["workload_id"], str) or not claims["workload_id"]
-                    or type(claims.get("run_expires_at")) is not int or claims["run_expires_at"] <= now))
+                    or (not cleanup and (type(claims.get("run_expires_at")) is not int or
+                                         claims["run_expires_at"] <= now))))
+                or (cleanup and (claims.get("run_expires_at") is not None or
+                                 set(arguments) != {"execution_id"}))
+                or (starting and (type(claims.get("execution_deadline_at")) is not int or
+                    not now < claims["execution_deadline_at"] <= issued + 900 or
+                    (claims.get("run_expires_at") is not None and
+                     claims["execution_deadline_at"] > claims["run_expires_at"])))
+                or (not starting and "execution_deadline_at" in claims)
                 or principal["user_id"] != claims.get("root_human_id")
                 or not isinstance(claims.get("receipt_id"), str) or not claims["receipt_id"]
                 or not hmac.compare_digest(claims["arguments_sha256"], hashlib.sha256(_encoded(arguments)).hexdigest())):
             raise ValueError("Authority binding differs")
         verified = boto3.client("kms", region_name=os.environ["AWS_REGION"]).verify(
-            KeyId=os.environ["ADP_TOOLS_ASSERTION_KEY_ARN"], Message=_encoded(claims),
+            KeyId=cleanup_key if cleanup else os.environ["ADP_TOOLS_ASSERTION_KEY_ARN"], Message=_encoded(claims),
             MessageType="RAW", Signature=signature, SigningAlgorithm="RSASSA_PSS_SHA_256",
         )
         if verified.get("SignatureValid") is not True:
@@ -141,6 +160,8 @@ def dispatch_stateful(target, operation, arguments, claims, revalidate, assertio
             return browser.submit(operation, arguments, claims, revalidate, assertion)
         if operation in {"operation_get", "artifact_read"}:
             return getattr(browser, operation)(arguments, claims)
+        if operation == "execution_close":
+            return browser.execution_close(arguments, claims, revalidate)
         raise HTTPException(503, "Browser cleanup unavailable")
     if target != "code-interpreter":
         raise HTTPException(503, "Stateful gateway provider unavailable")

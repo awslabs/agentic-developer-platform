@@ -203,4 +203,3 @@ it('boxState settles only on matching status, observed and desired state', () =>
   expect(boxState({ status: 'failed', observed_state: 'unknown', desired_state: 'running' })).toBe('failed');
   expect(boxState({ status: 'released', observed_state: 'unknown', desired_state: 'released' })).toBe('released');
 });
-

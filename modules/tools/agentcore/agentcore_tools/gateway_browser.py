@@ -42,6 +42,44 @@ class GatewayBrowser:
     def _read(self, partition, sort_key):
         return self.table.get_item(Key=self._key(partition, sort_key), ConsistentRead=True).get("Item")
 
+    def _transact(self, writes):
+        transaction = []
+        for entry in writes:
+            for action, details in entry.items():
+                typed = dict(details)
+                for field in ("Item", "Key", "ExpressionAttributeValues"):
+                    if field in typed:
+                        typed[field] = serialize(typed[field])
+                transaction.append({action: typed})
+        boto3.client("dynamodb", region_name=os.environ["AWS_REGION"]).transact_write_items(
+            TransactItems=transaction)
+
+    def _recover_start_identity(self, partition, session):
+        """Recover a returned identity if closing raced its SESSION write."""
+        if session.get("provider_id") or not session.get("start_id"):
+            return session
+        start = self._read(partition, "OP#" + session["start_id"])
+        if (not start or start.get("operation") != "start" or
+                start.get("execution_id") != session["execution_id"] or
+                start.get("request_id") != session["start_id"] or
+                start.get("generation") != session["generation"] or
+                start.get("provider_deadline_at") != session["deadline_at"] or
+                start.get("provider_dispatch") != "sent" or
+                not isinstance(start.get("provider_id"), str) or not start["provider_id"] or
+                not isinstance(start.get("provider_token"), str) or not start["provider_token"]):
+            return session
+        self.table.update_item(Key=self._key(partition, "SESSION"),
+            UpdateExpression="SET provider_id = :provider, provider_token = :token",
+            ConditionExpression=("#state = :closing AND execution_id = :execution AND start_id = :start "
+                                 "AND generation = :generation AND deadline_at = :deadline "
+                                 "AND attribute_not_exists(provider_id)"),
+            ExpressionAttributeNames={"#state": "state"},
+            ExpressionAttributeValues={":closing": "closing", ":execution": session["execution_id"],
+                ":start": session["start_id"], ":generation": session["generation"],
+                ":deadline": session["deadline_at"],
+                ":provider": start["provider_id"], ":token": start["provider_token"]})
+        return self._read(partition, "SESSION")
+
     @staticmethod
     def _digest(operation, arguments, claims):
         return hashlib.sha256(_json([operation, arguments, claims["principal"],
@@ -77,6 +115,81 @@ class GatewayBrowser:
         return {"artifact_id": arguments["artifact_id"], "content_type": "application/json",
                 "offset": offset, "length": len(chunk), "total_length": len(content),
                 "sha256": artifact["sha256"], "data_base64": base64.b64encode(chunk).decode()}
+
+    def execution_close(self, arguments, claims, revalidate):
+        if revalidate() != (claims, arguments, "browser", "execution_close"):
+            raise HTTPException(403, "Browser authority changed")
+        execution_id = arguments["execution_id"]
+        partition = self._partition(claims, execution_id)
+        key = self._key(partition, "SESSION")
+        try:
+            session = self._read(partition, "SESSION")
+            if not session or session.get("execution_id") != execution_id:
+                raise HTTPException(404, "Browser session unavailable")
+            if session["state"] in {"active", "starting"}:
+                try:
+                    self.table.update_item(Key=key,
+                        UpdateExpression="SET #state = :closing, next_cleanup_at = :now",
+                        ConditionExpression="#state = :previous AND generation = :generation",
+                        ExpressionAttributeNames={"#state": "state"},
+                        ExpressionAttributeValues={":closing": "closing", ":previous": session["state"],
+                                                   ":generation": session["generation"],
+                                                   ":now": int(self.clock())})
+                except ClientError as exc:
+                    if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                        raise
+                session = self._read(partition, "SESSION")
+            if session["state"] == "closing" and not session.get("provider_id"):
+                try:
+                    session = self._recover_start_identity(partition, session)
+                except ClientError as exc:
+                    if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                        raise
+                    session = self._read(partition, "SESSION")
+            pending = {"execution_id": execution_id, "status": "pending", "termination_confirmed": False}
+            if (session["state"] not in {"closing", "closed"} or
+                    not isinstance(session.get("provider_id"), str)):
+                return pending
+            from agentcore_tools.browser_runtime.isolated_browser import stop_session
+            try:
+                terminated = stop_session(session["provider_id"])
+            except (ClientError, BotoCoreError, ValueError, RuntimeError, TimeoutError):
+                return pending
+            if not terminated:
+                return pending
+            if session["state"] == "closed":
+                if session.get("cleanup_status") != "confirmed":
+                    try:
+                        self.table.update_item(Key=key,
+                            UpdateExpression="SET cleanup_status = :confirmed REMOVE cleanup_partition, next_cleanup_at",
+                            ConditionExpression="#state = :closed AND provider_id = :provider",
+                            ExpressionAttributeNames={"#state": "state"},
+                            ExpressionAttributeValues={":closed": "closed", ":provider": session["provider_id"],
+                                                       ":confirmed": "confirmed"})
+                    except ClientError as exc:
+                        if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                            raise
+                        return pending
+                return {"execution_id": execution_id, "status": "confirmed",
+                        "termination_confirmed": True, "provider_status": "TERMINATED"}
+            try:
+                self.table.update_item(Key=key,
+                    UpdateExpression="SET #state = :closed, cleanup_status = :confirmed "
+                                     "REMOVE cleanup_partition, next_cleanup_at",
+                    ConditionExpression="#state = :closing AND provider_id = :provider",
+                    ExpressionAttributeNames={"#state": "state"},
+                    ExpressionAttributeValues={":closed": "closed", ":closing": "closing",
+                                               ":confirmed": "confirmed", ":provider": session["provider_id"]})
+            except ClientError as exc:
+                if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                    raise
+                current = self._read(partition, "SESSION")
+                if current.get("state") != "closed" or current.get("cleanup_status") != "confirmed":
+                    return pending
+            return {"execution_id": execution_id, "status": "confirmed",
+                    "termination_confirmed": True, "provider_status": "TERMINATED"}
+        except (ClientError, BotoCoreError):
+            raise HTTPException(503, "Browser cleanup unavailable") from None
 
     def submit(self, operation, arguments, claims, revalidate, assertion):
         if operation not in {"start", "step", "inspect", "close"} or revalidate() != (
@@ -122,9 +235,13 @@ class GatewayBrowser:
                         "Item": {**self._key(partition, "ALIAS#" + action_digest), "request_id": request_id},
                         "ConditionExpression": "attribute_not_exists(event_id)"}})
                 if operation == "start":
-                    deadline = min(now + 900, claims.get("run_expires_at") or now + 900)
+                    requested = claims.get("execution_deadline_at", now + 900)
+                    if type(requested) is not int or requested > now + 900:
+                        raise HTTPException(403, "Browser authority expired")
+                    deadline = min(requested, claims.get("run_expires_at") or now + 900)
                     if deadline <= now:
                         raise HTTPException(403, "Browser authority expired")
+                    row["execution_deadline_at"] = deadline
                     writes.append({"Put": {"TableName": self.table.name,
                                            "Item": {**self._key(partition, "SESSION"),
                                                     "execution_id": execution_id, "start_id": request_id,
@@ -144,17 +261,8 @@ class GatewayBrowser:
                                                       **({":view": arguments["view_id"]}
                                                          if operation in {"step", "inspect"} else {})},
                     }})
-                transaction = []
-                for entry in writes:
-                    for action, details in entry.items():
-                        typed = dict(details)
-                        for field in ("Item", "Key", "ExpressionAttributeValues"):
-                            if field in typed:
-                                typed[field] = serialize(typed[field])
-                        transaction.append({action: typed})
                 try:
-                    boto3.client("dynamodb", region_name=os.environ["AWS_REGION"]).transact_write_items(
-                        TransactItems=transaction)
+                    self._transact(writes)
                 except ClientError as exc:
                     if exc.response.get("Error", {}).get("Code") == "TransactionCanceledException":
                         alias = self._read(partition, "ALIAS#" + action_digest)
@@ -191,12 +299,17 @@ class GatewayBrowserConsumer:
         key = self.browser._key(partition, "OP#" + request_id)
         row = self.browser._read(partition, key["arrived_at"])
         if (not row or row["state"] != "queued" or row["operation"] != operation or
+                row.get("execution_id") != arguments["execution_id"] or row.get("request_id") != request_id or
                 row["digest"] != envelope["digest"] or row["generation"] != envelope["generation"] or
                 row["digest"] != self.browser._digest(operation, arguments, claims)):
             return
         session = self.browser._read(partition, "SESSION")
         if (not session or session["generation"] != row["generation"] or
+                session.get("execution_id") != arguments["execution_id"] or
                 session["deadline_at"] <= int(self.browser.clock()) or
+                (operation == "start" and (session["state"] != "starting" or
+                                           session.get("start_id") != request_id or
+                                           row.get("execution_deadline_at") != session["deadline_at"])) or
                 (operation != "start" and (session["state"] != "active" or
                     session["session_id"] != arguments["session_id"])) or
                 (operation in {"step", "inspect"} and session["view_id"] != arguments["view_id"])):
@@ -218,13 +331,28 @@ class GatewayBrowserConsumer:
                 ExpressionAttributeValues={":failed": "failed", ":queued": "queued"})
             return
         try:
-            self.browser.table.update_item(Key=key, UpdateExpression="SET #state = :running",
-                ConditionExpression="#state = :queued AND digest = :digest AND generation = :generation",
-                ExpressionAttributeNames={"#state": "state"},
-                ExpressionAttributeValues={":running": "running", ":queued": "queued",
-                                           ":digest": row["digest"], ":generation": row["generation"]})
+            update = {"TableName": self.browser.table.name, "Key": key,
+                "UpdateExpression": "SET #state = :running",
+                "ConditionExpression": ("#state = :queued AND digest = :digest AND generation = :generation "
+                                        "AND execution_id = :execution AND request_id = :request"),
+                "ExpressionAttributeNames": {"#state": "state"},
+                "ExpressionAttributeValues": {":running": "running", ":queued": "queued",
+                                              ":digest": row["digest"], ":generation": row["generation"],
+                                              ":execution": arguments["execution_id"], ":request": request_id}}
+            writes = [{"Update": update}]
+            if operation == "start":
+                writes.append({"ConditionCheck": {
+                    "TableName": self.browser.table.name, "Key": self.browser._key(partition, "SESSION"),
+                    "ConditionExpression": ("#state = :starting AND start_id = :start AND execution_id = :execution "
+                                            "AND generation = :generation AND deadline_at = :deadline "
+                                            "AND deadline_at > :now"),
+                    "ExpressionAttributeNames": {"#state": "state"},
+                    "ExpressionAttributeValues": {":starting": "starting", ":start": request_id,
+                        ":execution": arguments["execution_id"], ":generation": row["generation"],
+                        ":deadline": session["deadline_at"], ":now": int(self.browser.clock())}}})
+            self.browser._transact(writes)
         except ClientError as exc:
-            if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            if exc.response.get("Error", {}).get("Code") == "TransactionCanceledException":
                 return
             raise
         try:
@@ -250,11 +378,14 @@ class GatewayBrowserConsumer:
                     raise ValueError("Browser session unavailable")
                 self.browser.table.update_item(Key=self.browser._key(partition, "SESSION"),
                     UpdateExpression="SET #state = :active, session_id = :session, view_id = :view",
-                    ConditionExpression="#state = :starting AND generation = :generation",
+                    ConditionExpression=("#state = :starting AND generation = :generation AND start_id = :start "
+                                         "AND execution_id = :execution AND deadline_at = :deadline AND deadline_at > :now"),
                     ExpressionAttributeNames={"#state": "state"},
                     ExpressionAttributeValues={":active": "active", ":starting": "starting",
                         ":session": result["session_id"], ":view": result["view_id"],
-                        ":generation": row["generation"]})
+                        ":generation": row["generation"], ":start": request_id,
+                        ":execution": arguments["execution_id"], ":deadline": session["deadline_at"],
+                        ":now": int(self.browser.clock())})
             elif operation == "step":
                 self.browser.table.update_item(Key=self.browser._key(partition, "SESSION"),
                     UpdateExpression="SET view_id = :new, generation = :next",
@@ -299,17 +430,69 @@ class GatewayBrowserProvider:
         if not session:
             raise HTTPException(404, "Browser session unavailable")
         if operation == "start":
-            packet = self.request("start", {"url": arguments["url"]})
+            start_id = arguments["request_id"]
+            start = self.browser._read(partition, "OP#" + start_id)
+            digest = self.browser._digest(operation, arguments, claims)
+            if (not start or start.get("operation") != "start" or start.get("digest") != digest or
+                    start.get("execution_id") != arguments["execution_id"] or start.get("request_id") != start_id or
+                    start.get("generation") != session["generation"] or
+                    start.get("execution_deadline_at") != session["deadline_at"] or
+                    session.get("execution_id") != arguments["execution_id"] or
+                    session.get("start_id") != start_id):
+                raise HTTPException(404, "Browser start unavailable")
+            # The dispatch marker and lifecycle check share one transaction. A
+            # close before this point wins; a close after it owns an in-flight
+            # start whose returned identity must still be retained.
+            self.browser._transact([
+                {"Update": {"TableName": self.browser.table.name,
+                    "Key": self.browser._key(partition, "OP#" + start_id),
+                    "UpdateExpression": "SET provider_dispatch = :sent, provider_deadline_at = :deadline",
+                    "ConditionExpression": ("#state = :running AND digest = :digest AND generation = :generation "
+                                            "AND request_id = :start AND execution_id = :execution "
+                                            "AND execution_deadline_at = :deadline "
+                                            "AND attribute_not_exists(provider_dispatch)"),
+                    "ExpressionAttributeNames": {"#state": "state"},
+                    "ExpressionAttributeValues": {":running": "running", ":digest": digest,
+                        ":generation": session["generation"], ":sent": "sent",
+                        ":deadline": session["deadline_at"], ":start": start_id,
+                        ":execution": arguments["execution_id"]}}},
+                {"ConditionCheck": {"TableName": self.browser.table.name,
+                    "Key": self.browser._key(partition, "SESSION"),
+                    "ConditionExpression": ("#state = :starting AND start_id = :start AND execution_id = :execution "
+                                            "AND generation = :generation AND deadline_at = :deadline "
+                                            "AND deadline_at > :now"),
+                    "ExpressionAttributeNames": {"#state": "state"},
+                    "ExpressionAttributeValues": {":starting": "starting", ":start": start_id,
+                        ":execution": arguments["execution_id"], ":generation": session["generation"],
+                        ":deadline": session["deadline_at"], ":now": int(self.browser.clock())}}},
+            ])
+            packet = self.request("start", {"url": arguments["url"], "deadline_at": int(session["deadline_at"])})
             token = packet.pop("session_token")
             provider_id = packet.get("manifest", {}).get("session_id", "")
             if not isinstance(token, str) or not token or not isinstance(provider_id, str) or not provider_id:
                 raise ValueError("Browser provider identity unavailable")
-            self.browser.table.update_item(Key=self.browser._key(partition, "SESSION"),
-                UpdateExpression="SET provider_token = :token, provider_id = :provider",
-                ConditionExpression="#state = :starting AND generation = :generation",
-                ExpressionAttributeNames={"#state": "state"},
-                ExpressionAttributeValues={":starting": "starting", ":generation": session["generation"],
-                                           ":token": token, ":provider": provider_id})
+            persistence_error = None
+            # Keep a second, immutable start-owned copy so cleanup can recover
+            # even when a conditional SESSION write or its response is lost.
+            for sort_key, condition, values in (
+                ("OP#" + start_id, "#state = :running AND provider_dispatch = :sent AND digest = :digest",
+                 {":running": "running", ":sent": "sent", ":digest": digest}),
+                ("SESSION", "(#state = :starting OR #state = :closing) AND start_id = :start "
+                 "AND deadline_at = :deadline AND (attribute_not_exists(provider_id) OR provider_id = :provider)",
+                 {":starting": "starting", ":closing": "closing", ":start": start_id,
+                  ":deadline": session["deadline_at"]}),
+            ):
+                try:
+                    self.browser.table.update_item(Key=self.browser._key(partition, sort_key),
+                        UpdateExpression="SET provider_token = :token, provider_id = :provider",
+                        ConditionExpression=condition + " AND generation = :generation AND execution_id = :execution",
+                        ExpressionAttributeNames={"#state": "state"},
+                        ExpressionAttributeValues={**values, ":generation": session["generation"],
+                            ":execution": arguments["execution_id"], ":token": token, ":provider": provider_id})
+                except (ClientError, BotoCoreError) as exc:
+                    persistence_error = exc
+            if persistence_error:
+                raise persistence_error
             handle = hashlib.sha256(_json([partition, session["start_id"]])).hexdigest()
         else:
             if session.get("session_id") != arguments["session_id"] or not session.get("provider_token"):
@@ -375,6 +558,10 @@ class GatewayBrowserReconciler:
                     continue
                 raise
             session = self.browser._read(candidate["event_id"], "SESSION")
+            try:
+                session = self.browser._recover_start_identity(candidate["event_id"], session)
+            except (ClientError, BotoCoreError):
+                continue
             if not session.get("provider_token"):
                 continue
             try:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from types import SimpleNamespace
 
 from agentcore_tools.browser_runtime.browser_guard import DEFAULT_REGION, GuardedBrowserSession
@@ -50,6 +51,7 @@ def open_native_browser(
     context_options=None,
     read_only=False,
     navigation_check=None,
+    deadline_at=None,
 ):
     """Start an ephemeral AWS-managed browser with native networking.
 
@@ -64,11 +66,16 @@ def open_native_browser(
         from bedrock_agentcore.tools.browser_client import BrowserClient
 
         client_factory = BrowserClient
+    if deadline_at is not None and deadline_at <= int(time.time()):
+        raise ValueError("Browser authority expired")
     client = client_factory(region=region)
     browser = context = page = None
     session_id = None
     try:
-        session_id = client.start(session_timeout_seconds=LEASE_SECONDS)
+        remaining = LEASE_SECONDS if deadline_at is None else int(deadline_at - time.time())
+        if remaining <= 0:
+            raise ValueError("Browser authority expired")
+        session_id = client.start(session_timeout_seconds=min(LEASE_SECONDS, remaining))
         ws_url, headers = client.generate_ws_headers()
         browser = playwright.chromium.connect_over_cdp(
             ws_url, headers=headers, timeout=STARTUP_SECONDS * 1000

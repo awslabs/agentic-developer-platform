@@ -1,0 +1,929 @@
+{
+  "version": 2,
+  "issue": 8066,
+  "updated_at": "2026-10-18T06:50:15.251Z",
+  "node_address": "adp-tools-access-repair-8063/epic-8063/foundation/cleanup",
+  "flow_id": "5b378bef-98e2-4130-8ace-30a44612e249",
+  "plan": [
+    {
+      "id": "close-safely",
+      "title": "Confirm closure only when accepted work has finished",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-c3",
+        "AC-01-t3",
+        "AC-01-t4",
+        "AC-01-t5",
+        "AC-01-t6",
+        "AC-01-c4",
+        "AC-01-t7"
+      ],
+      "completed": 12,
+      "total": 12
+    },
+    {
+      "id": "retry-cleanup",
+      "title": "Retry interrupted cleanup until its result is proved",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c2",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4",
+        "AC-02-t5",
+        "AC-02-c3",
+        "AC-02-t6",
+        "AC-02-c4",
+        "AC-02-t7"
+      ],
+      "completed": 12,
+      "total": 12
+    },
+    {
+      "id": "protect-recovery",
+      "title": "Preserve owner recovery without exposing another owner's data",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4",
+        "AC-03-t5"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "recover-lifecycle",
+      "title": "Recover original work through all five helpers within safe session bounds",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c2",
+        "AC-04-c-wire",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3",
+        "AC-04-t4"
+      ],
+      "completed": 6,
+      "total": 7
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Record admission-fenced operation completion evidence for safe stateless closure, including existing executions",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; implementation preserved unchanged.",
+      "planStep": {
+        "id": "close-safely",
+        "title": "Confirm closure only when accepted work has finished"
+      },
+      "commits": [
+        "5fba1b2"
+      ],
+      "started_at": "2026-10-17T22:31:50.504Z",
+      "finished_at": "2026-10-17T22:35:03.188Z",
+      "run_id": "orch:323d32f3-233b-5ac6-b03c-fcbf3e68f9a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; implementation preserved unchanged."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Resolve stateful execution families and prove browser/interpreter termination before closure",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion and regression evidence retained; not re-reviewed in this CI-only batch.",
+      "planStep": {
+        "id": "close-safely",
+        "title": "Confirm closure only when accepted work has finished"
+      },
+      "commits": [
+        "e9fd45c"
+      ],
+      "started_at": "2026-10-17T22:35:03.188Z",
+      "finished_at": "2026-10-17T22:40:38.289Z",
+      "run_id": "orch:323d32f3-233b-5ac6-b03c-fcbf3e68f9a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and regression evidence retained; not re-reviewed in this CI-only batch."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect generic execution close to browser and interpreter provider cleanup",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion and integration evidence retained; implementation unchanged.",
+      "planStep": {
+        "id": "close-safely",
+        "title": "Confirm closure only when accepted work has finished"
+      },
+      "commits": [
+        "1a22bbf"
+      ],
+      "started_at": "2026-10-17T22:40:38.289Z",
+      "finished_at": "2026-10-17T22:47:30.518Z",
+      "run_id": "orch:323d32f3-233b-5ac6-b03c-fcbf3e68f9a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and integration evidence retained; implementation unchanged."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run isolated facade and provider unit tests for stateless and stateful close",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior-batch passing results retained; not rerun here.",
+      "planStep": {
+        "id": "close-safely",
+        "title": "Confirm closure only when accepted work has finished"
+      },
+      "commits": [
+        "0e270c7"
+      ],
+      "started_at": "2026-10-17T22:47:30.518Z",
+      "finished_at": "2026-10-17T22:50:50.877Z",
+      "run_id": "orch:323d32f3-233b-5ac6-b03c-fcbf3e68f9a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior-batch passing results retained; not rerun here."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject confirmation while an accepted operation or provider termination is unknown",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Prior-batch passing results retained; not rerun here.",
+      "planStep": {
+        "id": "close-safely",
+        "title": "Confirm closure only when accepted work has finished"
+      },
+      "started_at": "2026-10-17T22:47:30.518Z",
+      "finished_at": "2026-10-17T22:47:30.518Z",
+      "run_id": "orch:323d32f3-233b-5ac6-b03c-fcbf3e68f9a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior-batch passing results retained; not rerun here."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Resume closing records in an independently scheduled, bounded cleanup worker",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion and regression evidence retained; implementation unchanged.",
+      "planStep": {
+        "id": "retry-cleanup",
+        "title": "Retry interrupted cleanup until its result is proved"
+      },
+      "commits": [
+        "baaad0e"
+      ],
+      "started_at": "2026-10-17T22:50:50.877Z",
+      "finished_at": "2026-10-17T22:54:00.921Z",
+      "run_id": "orch:323d32f3-233b-5ac6-b03c-fcbf3e68f9a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and regression evidence retained; implementation unchanged."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Persist cleanup attempts, retry deadlines and terminal evidence across restarts",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion and regression evidence retained; implementation unchanged.",
+      "planStep": {
+        "id": "retry-cleanup",
+        "title": "Retry interrupted cleanup until its result is proved"
+      },
+      "commits": [
+        "a4c515d"
+      ],
+      "started_at": "2026-10-17T22:54:00.921Z",
+      "finished_at": "2026-10-17T22:57:55.487Z",
+      "run_id": "orch:323d32f3-233b-5ac6-b03c-fcbf3e68f9a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and regression evidence retained; implementation unchanged."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Deploy the independent worker with bounded configuration and least-privilege provider/table access",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior configuration-only completion retained. No deployment performed.",
+      "planStep": {
+        "id": "retry-cleanup",
+        "title": "Retry interrupted cleanup until its result is proved"
+      },
+      "commits": [
+        "2739964"
+      ],
+      "started_at": "2026-10-17T22:57:55.487Z",
+      "finished_at": "2026-10-17T23:10:54.532Z",
+      "run_id": "orch:323d32f3-233b-5ac6-b03c-fcbf3e68f9a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior configuration-only completion retained. No deployment performed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run isolated scheduled-cleanup integration tests with client death, expiry and restart",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c2",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior synthetic SCN-8066-02 results retained; not rerun here.",
+      "planStep": {
+        "id": "retry-cleanup",
+        "title": "Retry interrupted cleanup until its result is proved"
+      },
+      "commits": [
+        "b4cfcc6"
+      ],
+      "started_at": "2026-10-17T23:10:54.532Z",
+      "finished_at": "2026-10-17T23:14:55.719Z",
+      "run_id": "orch:323d32f3-233b-5ac6-b03c-fcbf3e68f9a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic SCN-8066-02 results retained; not rerun here."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Keep failed or unknown cleanup pending and retry without redispatching paid work",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "Prior-batch passing results retained; not rerun here.",
+      "planStep": {
+        "id": "retry-cleanup",
+        "title": "Retry interrupted cleanup until its result is proved"
+      },
+      "commits": [
+        "f74b97a"
+      ],
+      "started_at": "2026-10-17T23:14:55.719Z",
+      "finished_at": "2026-10-17T23:16:57.069Z",
+      "run_id": "orch:323d32f3-233b-5ac6-b03c-fcbf3e68f9a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior-batch passing results retained; not rerun here."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Check worker configuration and least-privilege deployment assertions",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior Python deployment results retained; no live identity tested.",
+      "planStep": {
+        "id": "retry-cleanup",
+        "title": "Retry interrupted cleanup until its result is proved"
+      },
+      "started_at": "2026-10-17T23:10:54.532Z",
+      "finished_at": "2026-10-17T23:10:54.532Z",
+      "run_id": "orch:323d32f3-233b-5ac6-b03c-fcbf3e68f9a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior Python deployment results retained; no live identity tested."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Allow original-owner recovery after tool revocation while denying foreign tenant, user and run access",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion and identity-boundary evidence retained; implementation unchanged.",
+      "planStep": {
+        "id": "protect-recovery",
+        "title": "Preserve owner recovery without exposing another owner's data"
+      },
+      "commits": [
+        "1a798c4"
+      ],
+      "started_at": "2026-10-17T23:16:57.069Z",
+      "finished_at": "2026-10-17T23:19:14.600Z",
+      "run_id": "orch:323d32f3-233b-5ac6-b03c-fcbf3e68f9a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and identity-boundary evidence retained; implementation unchanged."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Preserve bounded artifact access and ownership during permission changes and cleanup",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion and artifact recovery evidence retained; implementation unchanged.",
+      "planStep": {
+        "id": "protect-recovery",
+        "title": "Preserve owner recovery without exposing another owner's data"
+      },
+      "commits": [
+        "6bf32e9"
+      ],
+      "started_at": "2026-10-17T23:19:14.600Z",
+      "finished_at": "2026-10-17T23:20:51.410Z",
+      "run_id": "orch:323d32f3-233b-5ac6-b03c-fcbf3e68f9a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and artifact recovery evidence retained; implementation unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run owner-recovery and artifact hash/range integration checks",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Prior synthetic SCN-8066-03 results retained; not rerun here.",
+      "planStep": {
+        "id": "protect-recovery",
+        "title": "Preserve owner recovery without exposing another owner's data"
+      },
+      "commits": [
+        "29ae0c7"
+      ],
+      "started_at": "2026-10-17T23:20:51.410Z",
+      "finished_at": "2026-10-17T23:23:37.045Z",
+      "run_id": "orch:323d32f3-233b-5ac6-b03c-fcbf3e68f9a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic SCN-8066-03 results retained; not rerun here."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Deny foreign user, tenant or run access to artifacts and close",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Prior-batch passing results retained; not rerun here.",
+      "planStep": {
+        "id": "protect-recovery",
+        "title": "Preserve owner recovery without exposing another owner's data"
+      },
+      "commits": [
+        "4345fa4"
+      ],
+      "started_at": "2026-10-17T23:23:37.045Z",
+      "finished_at": "2026-10-17T23:25:09.505Z",
+      "run_id": "orch:323d32f3-233b-5ac6-b03c-fcbf3e68f9a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior-batch passing results retained; not rerun here."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject invalid artifact ranges while retaining revoked-owner cleanup",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Prior-batch passing results retained; not rerun here.",
+      "planStep": {
+        "id": "protect-recovery",
+        "title": "Preserve owner recovery without exposing another owner's data"
+      },
+      "commits": [
+        "366e43d"
+      ],
+      "started_at": "2026-10-17T23:25:09.505Z",
+      "finished_at": "2026-10-17T23:26:37.268Z",
+      "run_id": "orch:323d32f3-233b-5ac6-b03c-fcbf3e68f9a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior-batch passing results retained; not rerun here."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Enforce an immutable requested session lifetime and signed provider deadline",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion and deadline regression evidence retained; implementation unchanged.",
+      "planStep": {
+        "id": "recover-lifecycle",
+        "title": "Recover original work through all five helpers within safe session bounds"
+      },
+      "commits": [
+        "ec49ec6"
+      ],
+      "started_at": "2026-10-17T23:26:37.268Z",
+      "finished_at": "2026-10-17T23:37:57.860Z",
+      "run_id": "orch:323d32f3-233b-5ac6-b03c-fcbf3e68f9a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and deadline regression evidence retained; implementation unchanged."
+    },
+    {
+      "id": "AC-04-c2",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Keep all five installed MCP helpers on the saved execution without replaying unknown dispatch",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion and local recovery evidence retained. Deployed acceptance remains pending.",
+      "planStep": {
+        "id": "recover-lifecycle",
+        "title": "Recover original work through all five helpers within safe session bounds"
+      },
+      "commits": [
+        "79b4f49"
+      ],
+      "started_at": "2026-10-17T23:37:57.860Z",
+      "finished_at": "2026-10-17T23:41:58.180Z",
+      "run_id": "orch:323d32f3-233b-5ac6-b03c-fcbf3e68f9a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and local recovery evidence retained. Deployed acceptance remains pending."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Register the qualified cleanup lifecycle selector in the shared scenario runner",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion and runner evidence retained; implementation unchanged.",
+      "planStep": {
+        "id": "recover-lifecycle",
+        "title": "Recover original work through all five helpers within safe session bounds"
+      },
+      "commits": [
+        "05f4ed6"
+      ],
+      "started_at": "2026-10-17T23:41:58.180Z",
+      "finished_at": "2026-10-17T23:45:06.855Z",
+      "run_id": "orch:323d32f3-233b-5ac6-b03c-fcbf3e68f9a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and runner evidence retained; implementation unchanged."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run isolated facade/provider/CLI unit tests for five-helper lost-reply recovery",
+      "status": "done",
+      "covers": [
+        "AC-04-c2",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Prior synthetic SCN-8066-04 and unit-test results retained; not rerun here.",
+      "planStep": {
+        "id": "recover-lifecycle",
+        "title": "Recover original work through all five helpers within safe session bounds"
+      },
+      "started_at": "2026-10-17T23:45:06.855Z",
+      "finished_at": "2026-10-17T23:45:06.855Z",
+      "run_id": "orch:323d32f3-233b-5ac6-b03c-fcbf3e68f9a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic SCN-8066-04 and unit-test results retained; not rerun here."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Reject deadline tampering, TTL mismatch and expired delayed starts in unit tests",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Prior-batch passing results retained; not rerun here.",
+      "planStep": {
+        "id": "recover-lifecycle",
+        "title": "Recover original work through all five helpers within safe session bounds"
+      },
+      "started_at": "2026-10-17T23:37:57.860Z",
+      "finished_at": "2026-10-17T23:37:57.860Z",
+      "run_id": "orch:323d32f3-233b-5ac6-b03c-fcbf3e68f9a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior-batch passing results retained; not rerun here."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run bounded deployed five-helper lifecycle with independent provider readback",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c2",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Not run. Coordinator/developer own post-deploy acceptance with authorized private fixtures and independent provider readback. This does not block code-review merge.",
+      "planStep": {
+        "id": "recover-lifecycle",
+        "title": "Recover original work through all five helpers within safe session bounds"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Not run. Coordinator/developer own post-deploy acceptance with authorized private fixtures and independent provider readback. This does not block code-review merge."
+    },
+    {
+      "id": "AC-01-c3",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Reconcile historical execution operations without assuming a single result proves completion",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; implementation preserved unchanged.",
+      "planStep": {
+        "id": "close-safely",
+        "title": "Confirm closure only when accepted work has finished"
+      },
+      "commits": [
+        "8dcf3ad"
+      ],
+      "started_at": "2026-10-17T23:45:06.855Z",
+      "finished_at": "2026-10-17T23:49:36.930Z",
+      "run_id": "orch:323d32f3-233b-5ac6-b03c-fcbf3e68f9a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; implementation preserved unchanged."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run facade unit tests for atomic operation evidence and legacy fail-closed behavior",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior-batch passing results retained; not rerun here.",
+      "planStep": {
+        "id": "close-safely",
+        "title": "Confirm closure only when accepted work has finished"
+      },
+      "started_at": "2026-10-17T22:35:03.188Z",
+      "finished_at": "2026-10-17T22:35:03.188Z",
+      "run_id": "orch:323d32f3-233b-5ac6-b03c-fcbf3e68f9a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior-batch passing results retained; not rerun here."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Prove bounded historical reconciliation cannot hide an unknown operation",
+      "status": "done",
+      "covers": [
+        "AC-01-c3"
+      ],
+      "files": [],
+      "note": "Prior-batch passing results retained; not rerun here.",
+      "planStep": {
+        "id": "close-safely",
+        "title": "Confirm closure only when accepted work has finished"
+      },
+      "started_at": "2026-10-17T23:49:36.930Z",
+      "finished_at": "2026-10-17T23:49:36.930Z",
+      "run_id": "orch:323d32f3-233b-5ac6-b03c-fcbf3e68f9a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior-batch passing results retained; not rerun here."
+    },
+    {
+      "id": "AC-01-t5",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run provider-readback and owned child-reference unit and integration tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Prior synthetic readback results retained; not rerun here.",
+      "planStep": {
+        "id": "close-safely",
+        "title": "Confirm closure only when accepted work has finished"
+      },
+      "started_at": "2026-10-17T22:40:38.289Z",
+      "finished_at": "2026-10-17T22:40:38.289Z",
+      "run_id": "orch:323d32f3-233b-5ac6-b03c-fcbf3e68f9a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic readback results retained; not rerun here."
+    },
+    {
+      "id": "AC-01-t6",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run generic-close integration tests for saved browser and interpreter references",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior-batch passing results retained; not rerun here.",
+      "planStep": {
+        "id": "close-safely",
+        "title": "Confirm closure only when accepted work has finished"
+      },
+      "started_at": "2026-10-17T22:47:30.518Z",
+      "finished_at": "2026-10-17T22:47:30.518Z",
+      "run_id": "orch:323d32f3-233b-5ac6-b03c-fcbf3e68f9a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior-batch passing results retained; not rerun here."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run focused bounded-worker restart, expiry and uncertainty tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior-batch passing results retained; not rerun here.",
+      "planStep": {
+        "id": "retry-cleanup",
+        "title": "Retry interrupted cleanup until its result is proved"
+      },
+      "started_at": "2026-10-17T22:54:00.921Z",
+      "finished_at": "2026-10-17T22:54:00.921Z",
+      "run_id": "orch:323d32f3-233b-5ac6-b03c-fcbf3e68f9a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior-batch passing results retained; not rerun here."
+    },
+    {
+      "id": "AC-02-t5",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run facade tests for persisted attempts, backoff, terminal proof and legacy index repair",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "Prior-batch passing results retained; not rerun here.",
+      "planStep": {
+        "id": "retry-cleanup",
+        "title": "Retry interrupted cleanup until its result is proved"
+      },
+      "started_at": "2026-10-17T22:57:55.487Z",
+      "finished_at": "2026-10-17T22:57:55.487Z",
+      "run_id": "orch:323d32f3-233b-5ac6-b03c-fcbf3e68f9a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior-batch passing results retained; not rerun here."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify revoked-owner recovery and foreign identity fences with facade emulator tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior-batch passing results retained; not rerun here.",
+      "planStep": {
+        "id": "protect-recovery",
+        "title": "Preserve owner recovery without exposing another owner's data"
+      },
+      "started_at": "2026-10-17T23:19:14.600Z",
+      "finished_at": "2026-10-17T23:19:14.600Z",
+      "run_id": "orch:323d32f3-233b-5ac6-b03c-fcbf3e68f9a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior-batch passing results retained; not rerun here."
+    },
+    {
+      "id": "AC-03-t5",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify bounded owned artifact chunks and end-of-artifact rejection after cleanup",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Prior-batch passing results retained; not rerun here.",
+      "planStep": {
+        "id": "protect-recovery",
+        "title": "Preserve owner recovery without exposing another owner's data"
+      },
+      "started_at": "2026-10-17T23:20:51.410Z",
+      "finished_at": "2026-10-17T23:20:51.410Z",
+      "run_id": "orch:323d32f3-233b-5ac6-b03c-fcbf3e68f9a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior-batch passing results retained; not rerun here."
+    },
+    {
+      "id": "AC-04-t4",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run focused local five-helper lost-reply, TTL and binding tests",
+      "status": "done",
+      "covers": [
+        "AC-04-c2"
+      ],
+      "files": [],
+      "note": "Prior-batch passing results retained; not rerun here.",
+      "planStep": {
+        "id": "recover-lifecycle",
+        "title": "Recover original work through all five helpers within safe session bounds"
+      },
+      "started_at": "2026-10-17T23:41:58.180Z",
+      "finished_at": "2026-10-17T23:41:58.180Z",
+      "run_id": "orch:323d32f3-233b-5ac6-b03c-fcbf3e68f9a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior-batch passing results retained; not rerun here."
+    },
+    {
+      "id": "AC-01-c4",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Grant the deployed façade role table-only access for historical operation scans",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation status retained; no infrastructure apply or live identity verification performed.",
+      "planStep": {
+        "id": "close-safely",
+        "title": "Confirm closure only when accepted work has finished"
+      },
+      "commits": [
+        "af75b20"
+      ],
+      "started_at": "2026-10-17T23:56:48.872Z",
+      "finished_at": "2026-10-17T23:56:48.872Z",
+      "run_id": "orch:323d32f3-233b-5ac6-b03c-fcbf3e68f9a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation status retained; no infrastructure apply or live identity verification performed."
+    },
+    {
+      "id": "AC-01-t7",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify exact table-only scan access in façade and reconciler role policies",
+      "status": "done",
+      "covers": [
+        "AC-01-c3",
+        "AC-01-c4"
+      ],
+      "files": [],
+      "note": "Prior evidence retained; deployment and Terraform mock checks not rerun here.",
+      "planStep": {
+        "id": "close-safely",
+        "title": "Confirm closure only when accepted work has finished"
+      },
+      "started_at": "2026-10-17T23:56:48.872Z",
+      "finished_at": "2026-10-17T23:56:48.872Z",
+      "run_id": "orch:323d32f3-233b-5ac6-b03c-fcbf3e68f9a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior evidence retained; deployment and Terraform mock checks not rerun here."
+    },
+    {
+      "id": "AC-02-c3",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Permit only the exact protected cleanup release parameters in the tools deployment policy",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; policy implementation unchanged.",
+      "planStep": {
+        "id": "retry-cleanup",
+        "title": "Retry interrupted cleanup until its result is proved"
+      },
+      "commits": [
+        "57076df"
+      ],
+      "started_at": "2026-10-17T23:56:48.872Z",
+      "finished_at": "2026-10-17T23:56:48.872Z",
+      "run_id": "orch:323d32f3-233b-5ac6-b03c-fcbf3e68f9a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; policy implementation unchanged."
+    },
+    {
+      "id": "AC-02-t6",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Assert selected-environment SSM read and write scopes and cross-environment denial",
+      "status": "done",
+      "covers": [
+        "AC-02-c3"
+      ],
+      "files": [],
+      "note": "Prior completion retained; scoped Terraform and automation policy suites not rerun.",
+      "planStep": {
+        "id": "retry-cleanup",
+        "title": "Retry interrupted cleanup until its result is proved"
+      },
+      "started_at": "2026-10-17T23:56:48.872Z",
+      "finished_at": "2026-10-17T23:56:48.872Z",
+      "run_id": "orch:323d32f3-233b-5ac6-b03c-fcbf3e68f9a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; scoped Terraform and automation policy suites not rerun."
+    },
+    {
+      "id": "AC-02-c4",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Require coordinator-supplied protected cleanup key and role before shared release planning",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; implementation unchanged.",
+      "planStep": {
+        "id": "retry-cleanup",
+        "title": "Retry interrupted cleanup until its result is proved"
+      },
+      "commits": [
+        "8a399f2"
+      ],
+      "started_at": "2026-10-17T23:56:48.872Z",
+      "finished_at": "2026-10-17T23:56:48.872Z",
+      "run_id": "orch:323d32f3-233b-5ac6-b03c-fcbf3e68f9a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; implementation unchanged."
+    },
+    {
+      "id": "AC-02-t7",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject missing, duplicate and cross-target protected cleanup bindings",
+      "status": "done",
+      "covers": [
+        "AC-02-c4"
+      ],
+      "files": [],
+      "note": "Prior AgentCore passing results retained; not rerun here.",
+      "planStep": {
+        "id": "retry-cleanup",
+        "title": "Retry interrupted cleanup until its result is proved"
+      },
+      "started_at": "2026-10-17T23:56:48.872Z",
+      "finished_at": "2026-10-17T23:56:48.872Z",
+      "run_id": "orch:323d32f3-233b-5ac6-b03c-fcbf3e68f9a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior AgentCore passing results retained; not rerun here."
+    }
+  ]
+}

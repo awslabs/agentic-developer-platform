@@ -93,6 +93,8 @@ def gateway(monkeypatch):
         monkeypatch.setenv("BROWSER_OPERATIONS_TABLE", browser_table.name)
         monkeypatch.setenv("ADP_TOOLS_EXECUTION_TABLE", "facade-executions")
         monkeypatch.setenv("ADP_GATEWAY_BROWSER_READY", "true")
+        monkeypatch.setattr("agentcore_tools.browser_runtime.isolated_browser.stop_session",
+                            lambda provider_id: provider_id == "private-provider")
         calls = []
 
         def request(operation, arguments):
@@ -158,6 +160,9 @@ def test_facade_fifo_browser_restart_evidence_and_owned_close(gateway):
     closed = recover(restarted, close.json(), CLOSE)
     assert closed.status_code == 200 and closed.json()["status"] == "confirmed"
     assert closed.json()["result"]["result"]["result"]["result"]["termination_confirmed"] is True
+    root = boto3.client("dynamodb", region_name="us-east-1").get_item(TableName="facade-executions",
+        Key={"execution_id": {"S": start.json()["execution_id"]}}, ConsistentRead=True)["Item"]
+    assert root["state"]["S"] == "closed" and root["cleanup_evidence"]["S"] == "provider_terminated"
     assert calls == ["start", "step", "close"]
     authority.owner = "foreign"
     assert recover(restarted, step.json(), STEP).status_code == 404
@@ -332,3 +337,125 @@ def test_revoked_browser_action_grant_still_allows_owned_close(gateway):
     authority.owner = "foreign"
     assert post(client, CLOSE, {"session_id": handle},
                 "00000000-0000-4000-8000-000000000208", execution_id).status_code == 404
+
+
+def test_generic_browser_close_uses_saved_provider_and_child_reference(gateway, monkeypatch):
+    from agentcore_tools.browser_runtime import isolated_browser
+
+    authority, browser, queue, consumer, calls = gateway
+    client = TestClient(create_app(gateway=authority, agentcore=Provider()))
+    started = post(client, START, {"url": "https://example.com"}, FIRST)
+    consume(queue, consumer)
+    execution_id = started.json()["execution_id"]
+    handle = recover(client, started.json(), START).json()["result"]["result"]["result"]["result"]["session_id"]
+    stepped = post(client, STEP, {"session_id": handle, "view_id": "view-one", "action": "screenshot"},
+                   SECOND, execution_id)
+    consume(queue, consumer)
+    assert recover(client, stepped.json(), STEP).json()["status"] == "confirmed"
+    observed = []
+    terminated = False
+
+    def stop(session_id):
+        observed.append(session_id)
+        return terminated
+
+    monkeypatch.setattr(isolated_browser, "stop_session", stop)
+    path = f"/agent/tools/executions/{execution_id}/close"
+    pending = client.post(path, params={"tool": STEP}, headers=HEADERS)
+    assert pending.status_code == 202 and pending.json()["cleanup_status"] == "unknown"
+    assert browser._read(browser._partition({"principal": {"tenant_id": "tenant-one", "team_id": "team-one",
+        "user_id": "user-one"}}, execution_id), "SESSION")["state"] == "closing"
+    terminated = True
+    confirmed = TestClient(create_app(gateway=authority, agentcore=Provider())).post(
+        path, params={"tool": STEP}, headers=HEADERS)
+    assert confirmed.status_code == 200 and confirmed.json()["cleanup_status"] == "confirmed"
+    assert observed == ["private-provider", "private-provider"]
+    assert calls == ["start", "step"]
+    assert recover(client, stepped.json(), STEP).json()["status"] == "confirmed"
+    authority.owner = "foreign"
+    assert client.post(path, params={"tool": STEP}, headers=HEADERS).status_code == 404
+
+
+def test_legacy_browser_closed_receipt_requires_fresh_provider_readback(gateway, monkeypatch):
+    from agentcore_tools.browser_runtime import isolated_browser
+
+    authority, browser, queue, consumer, calls = gateway
+    client = TestClient(create_app(gateway=authority, agentcore=Provider()))
+    started = post(client, START, {"url": "https://example.com"}, FIRST)
+    consume(queue, consumer)
+    execution_id = started.json()["execution_id"]
+    claims = {"principal": {"tenant_id": "tenant-one", "team_id": "team-one", "user_id": "user-one"}}
+    key = browser._key(browser._partition(claims, execution_id), "SESSION")
+    browser.table.update_item(Key=key,
+        UpdateExpression="SET #state = :closed, cleanup_status = :confirmed",
+        ExpressionAttributeNames={"#state": "state"},
+        ExpressionAttributeValues={":closed": "closed", ":confirmed": "confirmed"})
+    db = boto3.client("dynamodb", region_name="us-east-1")
+    root_key = {"execution_id": {"S": execution_id}}
+    db.update_item(TableName="facade-executions", Key=root_key,
+        UpdateExpression="SET #state = :closed, cleanup_status = :confirmed REMOVE cleanup_partition, next_cleanup_at",
+        ExpressionAttributeNames={"#state": "state"},
+        ExpressionAttributeValues={":closed": {"S": "closed"}, ":confirmed": {"S": "confirmed"}})
+    terminated = False
+    monkeypatch.setattr(isolated_browser, "stop_session", lambda session_id: terminated)
+    path = f"/agent/tools/executions/{execution_id}/close"
+    pending = client.post(path, params={"tool": START}, headers=HEADERS)
+    assert pending.status_code == 202 and pending.json()["cleanup_status"] == "unknown"
+    pending_root = db.get_item(TableName="facade-executions", Key=root_key, ConsistentRead=True)["Item"]
+    assert pending_root["state"]["S"] == "closing" and pending_root["cleanup_partition"]["S"] == "due"
+    assert "cleanup_evidence" not in pending_root
+    terminated = True
+    confirmed = client.post(path, params={"tool": START}, headers=HEADERS)
+    assert confirmed.status_code == 200 and confirmed.json()["cleanup_status"] == "confirmed"
+    assert db.get_item(TableName="facade-executions", Key=root_key)["Item"]["cleanup_evidence"]["S"] == "provider_terminated"
+    assert calls == ["start"]
+
+
+@pytest.mark.parametrize("initially_terminated", [True, False])
+def test_ordinary_browser_close_requires_independent_proof_and_repairs_confirmed_retry(
+        gateway, monkeypatch, initially_terminated):
+    authority, browser, queue, consumer, calls = gateway
+
+    class ImmediateProvider(Provider):
+        async def invoke(self, tool, arguments, decision):
+            result = await super().invoke(tool, arguments, decision)
+            if tool == CLOSE:
+                consume(queue, consumer)
+                return await super().invoke("browser___operation_get", {
+                    "execution_id": arguments["execution_id"], "request_id": arguments["request_id"]}, decision)
+            return result
+
+    terminated = initially_terminated
+    checked = []
+
+    def stop(provider_id):
+        checked.append(provider_id)
+        return terminated
+
+    monkeypatch.setattr("agentcore_tools.browser_runtime.isolated_browser.stop_session", stop)
+    client = TestClient(create_app(gateway=authority, agentcore=ImmediateProvider()))
+    started = post(client, START, {"url": "https://example.com"}, FIRST).json()
+    consume(queue, consumer)
+    handle = recover(client, started, START).json()["result"]["result"]["result"]["result"]["session_id"]
+    identifier = started["execution_id"]
+    closed = post(client, CLOSE, {"session_id": handle}, THIRD, identifier)
+    assert closed.status_code == (200 if initially_terminated else 202)
+    assert closed.json()["status"] == ("confirmed" if initially_terminated else "unknown")
+    db = boto3.client("dynamodb", region_name="us-east-1")
+    key = {"execution_id": {"S": identifier}}
+    root = db.get_item(TableName="facade-executions", Key=key, ConsistentRead=True)["Item"]
+    assert root["state"]["S"] == ("closed" if initially_terminated else "closing")
+    assert checked == ["private-provider"] and calls == ["start", "close"]
+    # Simulate an older confirmed ordinary receipt whose root was never proved.
+    db.update_item(TableName="facade-executions", Key=key,
+        UpdateExpression="SET #state = :closing, cleanup_status = :unknown REMOVE cleanup_evidence",
+        ExpressionAttributeNames={"#state": "state"},
+        ExpressionAttributeValues={":closing": {"S": "closing"}, ":unknown": {"S": "unknown"}})
+    terminated = True
+    restarted = TestClient(create_app(gateway=authority, agentcore=Provider()))
+    retry = post(restarted, CLOSE, {"session_id": handle}, THIRD, identifier)
+    assert retry.status_code == 200 and retry.json()["status"] == "confirmed"
+    assert retry.json()["result"] == closed.json()["result"]
+    root = db.get_item(TableName="facade-executions", Key=key, ConsistentRead=True)["Item"]
+    assert root["state"]["S"] == "closed" and root["cleanup_evidence"]["S"] == "provider_terminated"
+    assert checked == ["private-provider", "private-provider"] and calls == ["start", "close"]

@@ -82,12 +82,14 @@ async def test_relay_cannot_escape_the_tools_routes(bound, relay, path):
     assert not relay
 
 
+@pytest.mark.parametrize("recover", [False, True])
 @pytest.mark.parametrize("change", ["user", "tenant", "pod", "session", "lease", "revoked"])
-async def test_foreign_or_stale_binding_cannot_reach_facade(bound, relay, change):
+async def test_foreign_or_stale_binding_cannot_reach_facade(bound, relay, change, recover):
+    route = {"method": "POST", "path": "/tools/operations/recover", "body": {}} if recover else {}
     if change == "pod":
         bound.state["pod"] = replace(bound.state["pod"], uid="other-pod")
     elif change == "session":
-        assert (await request_tools(bound, session_id="session-other")).status_code == 404
+        assert (await request_tools(bound, session_id="session-other", **route)).status_code == 404
         assert not relay
         return
     elif change == "revoked":
@@ -101,7 +103,7 @@ async def test_foreign_or_stale_binding_cannot_reach_facade(bound, relay, change
             ExpressionAttributeNames={"#field": field},
             ExpressionAttributeValues={":value": value},
         )
-    response = await request_tools(bound)
+    response = await request_tools(bound, **route)
     assert response.status_code == 404, response.text
     assert not relay
 
@@ -161,3 +163,53 @@ async def test_ambiguous_tool_response_is_not_retried(bound, relay, monkeypatch)
     assert response.status_code == 200
     assert response.json()["status"] == 502
     assert len(attempts) == 1
+
+
+async def test_owned_recovery_relay_keeps_payload_and_proofs_after_new_work_revocation(bound, relay, decision_api):
+    api, worker, policy_read, policy, budget, _ = decision_api
+    policy["consented_tools"] = []
+    assert api.post("/internal/v1/tools/authorize", headers=proofs(bound), json=BODY).status_code == 403
+    policy_read.reset_mock()
+    budget.reset_mock()
+    payload = {
+        "tool": "browser___start",
+        "arguments": {"url": "https://example.org"},
+        "request_id": "00000000-0000-4000-8000-000000000099",
+        "ttl_seconds": 2,
+    }
+    response = await request_tools(bound, method="POST", path="/tools/operations/recover", body=payload)
+    assert response.status_code == 200 and response.json()["status"] == 200
+    assert len(relay) == 1
+    forwarded = relay[0]
+    assert str(forwarded.url) == chat_tools.FACADE_URL + "/operations/recover"
+    assert json.loads(forwarded.content) == payload
+    assert all(forwarded.headers[name] == value for name, value in proofs(bound).items())
+    assert "authorization" not in forwarded.headers and "x-adp-run-credential" not in forwarded.headers
+    # The facade's existing recovery callback rechecks the same Crew authority,
+    # bypassing only new-work consent and budget admission.
+    recovered = api.post(
+        "/internal/v1/tools/authorize", headers=dict(forwarded.headers), json={"schema_version": "1.0", "action": "recover", "tool": payload["tool"]}
+    )
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()["run_id"] == bound.run_id
+    assert recovered.json()["workload_id"] == bound.state["pod"].uid
+    assert recovered.json()["principal"]["user_id"] == "human"
+    policy_read.assert_not_called()
+    budget.assert_not_awaited()
+    worker.authenticate.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "method,path",
+    [
+        ("GET", "/tools/operations/recover"),
+        ("POST", "/tools/operations/recover/other"),
+        ("POST", "/tools/operations/recover/"),
+        ("POST", "/tools/operations/%72ecover"),
+        ("POST", "/tools/operations/../recover"),
+        ("POST", "https://attacker.invalid/tools/operations/recover"),
+    ],
+)
+async def test_request_recovery_route_cannot_expand_chat_bridge(bound, relay, method, path):
+    response = await request_tools(bound, method=method, path=path)
+    assert response.status_code == 400 and not relay

@@ -180,6 +180,7 @@ else:
             "gateway_id": {"value": "example"},
             "assertion_signing_key_arn": {"value": "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"},
             "execution_table_name": {"value": "adp-tools-dev-executions"},
+            "shared_tools_lambda_arn": {"value": "arn:aws:lambda:us-east-1:123456789012:function:adp-dev-shared-tools-shared"},
             "gateway_arn": {"value": GATEWAY_ARN},
             "gateway_url": {"value": URL},
             "kms_key_arn": {"value": KEY_ARN},
@@ -332,9 +333,10 @@ else:
         self.assertEqual(release["interceptor_code_sha256"], self.env["FAKE_INTERCEPTOR_SHA"])
         self.assertEqual((self.directory / "alias-count").read_text().strip(), "4")
         writes = self.aws_log.read_text()
-        self.assertEqual(writes.count("ssm put-parameter"), 9)
+        self.assertEqual(writes.count("ssm put-parameter"), 10)
         self.assertIn("--name /adp/dev/tools/assertion-signing-key-arn --value arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002", writes)
         self.assertIn("--name /adp/dev/tools/execution-table-name --value adp-tools-dev-executions", writes)
+        self.assertIn("--name /adp/dev/tools/shared-tools-lambda-arn --value arn:aws:lambda:us-east-1:123456789012:function:adp-dev-shared-tools-shared", writes)
         self.assertIn("--name /adp/dev/tools/gateway-id --value example", writes)
         self.assertIn(f"--name /adp/dev/tools/gateway-url --value {URL}", writes)
         self.assertIn(f"--name /adp/dev/tools/gateway-arn --value {GATEWAY_ARN}", writes)

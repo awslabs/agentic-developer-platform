@@ -46,6 +46,25 @@ describe('chat data transport', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('relays explicit original-request recovery with the same Crew binding and payload', async () => {
+    const crewRunId = '00000000-0000-4000-8000-000000000001';
+    const crew = new ChatDataClient({ baseUrl: 'https://gateway.example.test', workloadToken, crewRunId });
+    const original = { tool: 'browser___start', arguments: { url: 'https://example.org' },
+      request_id: '00000000-0000-4000-8000-000000000099', ttl_seconds: 2 };
+    fetchMock.mockResolvedValueOnce(json({ ...binding, session_mode: 'persistent' }))
+      .mockResolvedValueOnce(json({ status: 200, body: { status: 'confirmed', request_id: original.request_id } }));
+    await expect(crew.requestTools('POST', '/tools/operations/recover', original)).resolves.toEqual({
+      status: 200, body: { status: 'confirmed', request_id: original.request_id },
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1]).toEqual(['https://gateway.example.test/v1/chat/data/tools', expect.objectContaining({
+      headers: expect.objectContaining({ Authorization: `Bearer ${binding.capability}`,
+        'X-Adp-Workload-Token': 'synthetic.workload.token', 'x-agent-runid': crewRunId }),
+      body: JSON.stringify({ run_id: 'run-a', session_id: 'session-a', method: 'POST',
+        path: '/tools/operations/recover', body: original }),
+    })]);
+  });
+
   it('refuses qualification when bootstrap did not select it, regardless of supplied approval', async () => {
     fetchMock.mockResolvedValueOnce(json(binding));
     await expect(client.qualificationRequest('pending')).rejects.toMatchObject({ code: 'scope_mismatch' });

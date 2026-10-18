@@ -63,14 +63,19 @@ run "gateway_search_verification_grant" {
       "arn:aws:execute-api:us-east-1:123456789012:abc123/dev/POST/internal/v1/agent/task/tool-authorize",
       "arn:aws:execute-api:us-east-1:123456789012:abc123/dev/POST/internal/v1/agent/task/artifact"
     ]
-    tools_assertion_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000001"
-    tools_facade_role_arn   = "arn:aws:iam::123456789012:role/adp-dev-role-tools-facade"
+    tools_assertion_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000001"
+    tools_facade_role_arn     = "arn:aws:iam::123456789012:role/adp-dev-role-tools-facade"
+    tools_reconciler_key_arn  = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000003"
+    tools_reconciler_role_arn = "arn:aws:iam::123456789012:role/adp-dev-role-tools-reconciler"
   }
   assert {
     condition = (
       aws_lambda_function.service[0].environment[0].variables.ADP_TOOLS_ASSERTION_KEY_ARN == var.tools_assertion_key_arn &&
       aws_lambda_function.service[0].environment[0].variables.ADP_TOOLS_FACADE_ROLE_ARN == var.tools_facade_role_arn &&
+      aws_lambda_function.service[0].environment[0].variables.ADP_TOOLS_RECONCILER_KEY_ARN == var.tools_reconciler_key_arn &&
+      aws_lambda_function.service[0].environment[0].variables.ADP_TOOLS_RECONCILER_ROLE_ARN == var.tools_reconciler_role_arn &&
       length([for statement in jsondecode(aws_iam_role_policy.service[0].policy).Statement : statement if statement.Action == "kms:Verify" && statement.Resource == var.tools_assertion_key_arn]) == 1 &&
+      length([for statement in jsondecode(aws_iam_role_policy.service[0].policy).Statement : statement if statement.Action == "kms:Verify" && statement.Resource == var.tools_reconciler_key_arn]) == 1 &&
       length([for statement in jsondecode(aws_iam_role_policy.service[0].policy).Statement : statement if statement.Action == "kms:Sign"]) == 0
     )
     error_message = "Gateway search may verify only the published signing key, never sign assertions."

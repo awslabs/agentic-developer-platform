@@ -25,9 +25,14 @@ def values(path):
     return entries
 
 
-def target_variables(path):
+def target_variables(path, *, environment=None):
     entries = {}
-    for name in ("aws_account_id", "aws_region"):
+    names = ("aws_account_id", "aws_region")
+    if environment is not None:
+        if environment not in {"dev", "prod"}:
+            raise ValueError("Select the protected tools environment")
+        names += ("tools_reconciler_key_arn", "tools_reconciler_role_arn")
+    for name in names:
         matches = re.findall(rf'(?m)^\s*{name}\s*=\s*"([^"\r\n]+)"\s*$', Path(path).read_text())
         if len(matches) != 1:
             raise ValueError("Protected variables require one confirmed account and region")
@@ -35,9 +40,9 @@ def target_variables(path):
     return entries
 
 
-def validate(backend, tfvars, *, bucket, state_key, account, region, lock_table=""):
+def validate(backend, tfvars, *, bucket, state_key, account, region, lock_table="", environment=None):
     backend_values = values(backend)
-    variables = target_variables(tfvars)
+    variables = target_variables(tfvars, environment=environment)
     if not re.fullmatch(r"[a-z0-9.-]{3,63}", bucket) or not re.fullmatch(r"[a-zA-Z0-9_./-]+", state_key):
         raise ValueError("Coordinator must bind the approved existing state identity")
     if ".." in state_key or "/tools/agentcore/" not in f"/{state_key}" or not state_key.endswith(".tfstate"):
@@ -58,12 +63,19 @@ def validate(backend, tfvars, *, bucket, state_key, account, region, lock_table=
         raise ValueError("Protected DynamoDB lock table differs from approved binding")
     if variables.get("aws_account_id") != account or variables.get("aws_region") != region:
         raise ValueError("Protected Terraform variables do not match the confirmed target")
+    if environment is not None:
+        key = variables["tools_reconciler_key_arn"]
+        role = variables["tools_reconciler_role_arn"]
+        if (not re.fullmatch(rf"arn:aws:kms:{re.escape(region)}:{account}:key/[A-Za-z0-9-]+", key) or
+                role != f"arn:aws:iam::{account}:role/adp-{environment}-role-tools-reconciler"):
+            raise ValueError("Protected cleanup bindings do not match the confirmed environment")
 
 
 if __name__ == "__main__":
     try:
         validate(sys.argv[1], sys.argv[2], bucket=os.environ["STATE_BUCKET"],
                  state_key=os.environ["STATE_KEY"], account=os.environ["EXPECTED_AWS_ACCOUNT_ID"],
-                 region=os.environ["AWS_REGION"], lock_table=os.environ.get("STATE_LOCK_TABLE", ""))
+                 region=os.environ["AWS_REGION"], lock_table=os.environ.get("STATE_LOCK_TABLE", ""),
+                 environment=os.environ["TARGET_ENVIRONMENT"])
     except (IndexError, KeyError, ValueError) as exc:
         raise SystemExit(str(exc)) from None

@@ -14,6 +14,10 @@ output "gateway_arn" {
   value = aws_bedrockagentcore_gateway.tools.gateway_arn
 }
 
+output "shared_tools_lambda_arn" {
+  value = length(data.aws_lambda_function.shared_tools) > 0 ? data.aws_lambda_function.shared_tools[0].arn : ""
+}
+
 output "target_role_arn" {
   value = var.gateway_role_arn
 }

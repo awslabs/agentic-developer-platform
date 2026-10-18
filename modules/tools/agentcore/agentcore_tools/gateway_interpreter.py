@@ -103,7 +103,10 @@ class GatewayInterpreter:
             return self._receipt(prior)
         handle = hashlib.sha256(_json([key["event_id"]["S"], request_id])).hexdigest()
         now = int(time.time())
-        deadline = min(now + 900, claims.get("run_expires_at") or now + 900)
+        requested = claims.get("execution_deadline_at", now + 900)
+        if type(requested) is not int or requested > now + 900:
+            raise HTTPException(403, "Interpreter authority expired")
+        deadline = min(requested, claims.get("run_expires_at") or now + 900)
         if not self.identifier:
             raise HTTPException(503, "Interpreter unavailable")
         if deadline <= now:
@@ -125,9 +128,12 @@ class GatewayInterpreter:
         if self._read(claims, execution_id, "CODE_SESSION").get("cleanup_state"):
             return self._receipt(self._read(claims, execution_id, "CODE_SESSION"))
         try:
+            remaining = int(deadline - time.time())
+            if remaining <= 0:
+                raise HTTPException(403, "Interpreter authority expired")
             response = self._provider().start_code_interpreter_session(
                 codeInterpreterIdentifier=self.identifier, clientToken=handle, name="adp-" + handle,
-                sessionTimeoutSeconds=max(1, deadline - int(time.time())))
+                sessionTimeoutSeconds=remaining)
             provider_id = response["sessionId"]
             if not isinstance(provider_id, str) or not 0 < len(provider_id) <= 256:
                 raise ValueError("Missing provider session")
@@ -340,20 +346,35 @@ class GatewayInterpreter:
                 "data_base64": base64.b64encode(chunk).decode()}
 
     def _stop_fenced(self, key, session):
+        pending = {**self._receipt(session), "status": "pending", "cleanup_status": "pending",
+                   "termination_confirmed": False}
         if "active_mutation" in session and int(session["deadline_at"]["N"]) > time.time():
-            return {**self._receipt(session), "status": "pending"}
+            return pending
         if "provider_id" not in session:
-            return {**self._receipt(session), "status": "pending"}
+            return pending
+        provider_identifier = session.get("provider_identifier", {}).get("S", self.identifier)
+        provider_id = session["provider_id"]["S"]
         try:
-            self._provider().stop_code_interpreter_session(
-                codeInterpreterIdentifier=session.get("provider_identifier", {}).get("S", self.identifier),
-                sessionId=session["provider_id"]["S"],
-                clientToken=hashlib.sha256((session["session_handle"]["S"] + ":stop").encode()).hexdigest())
-        except ClientError as error:
-            if error.response.get("Error", {}).get("Code") != "ResourceNotFoundException":
-                return {**self._receipt(session), "status": "pending"}
-        except (BotoCoreError, TimeoutError):
-            return {**self._receipt(session), "status": "pending"}
+            observed = self._provider().get_code_interpreter_session(
+                codeInterpreterIdentifier=provider_identifier, sessionId=provider_id)
+        except (ClientError, BotoCoreError, TimeoutError):
+            return pending
+        if observed.get("status") != "TERMINATED":
+            try:
+                self._provider().stop_code_interpreter_session(
+                    codeInterpreterIdentifier=provider_identifier, sessionId=provider_id,
+                    clientToken=hashlib.sha256((session["session_handle"]["S"] + ":stop").encode()).hexdigest())
+            except (ClientError, BotoCoreError, TimeoutError):
+                pass
+            try:
+                observed = self._provider().get_code_interpreter_session(
+                    codeInterpreterIdentifier=provider_identifier, sessionId=provider_id)
+            except (ClientError, BotoCoreError, TimeoutError):
+                return pending
+            if observed.get("status") != "TERMINATED":
+                return pending
+        if session.get("cleanup_state", {}).get("S") == "closed":
+            return {**self._receipt(session), "status": "confirmed"}
         try:
             self.client.update_item(TableName=self.table, Key=key,
                 UpdateExpression="SET cleanup_state = :closed REMOVE cleanup_partition, next_cleanup_at",
@@ -361,7 +382,7 @@ class GatewayInterpreter:
                 ExpressionAttributeValues={":closed": {"S": "closed"}, ":closing": {"S": "closing"},
                                            ":provider": session["provider_id"]})
         except (BotoCoreError, ClientError):
-            return {**self._receipt(session), "status": "pending"}
+            return pending
         session = self.client.get_item(TableName=self.table, Key=key, ConsistentRead=True)["Item"]
         return {**self._receipt(session), "status": "confirmed"}
 
@@ -370,7 +391,7 @@ class GatewayInterpreter:
         session = self._session(arguments, claims)
         key = self._key(claims, execution_id, "CODE_SESSION")
         if session.get("cleanup_state", {}).get("S") == "closed":
-            return {**self._receipt(session), "status": "confirmed"}
+            return self._stop_fenced(key, session)
         if revalidate() != (claims, expected_arguments or arguments):
             raise HTTPException(403, "Interpreter authority changed")
         if "cleanup_state" not in session:

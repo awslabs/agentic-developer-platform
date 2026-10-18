@@ -164,9 +164,19 @@ case "$1 $2" in
       */tools/assertion-signing-key-arn*) echo arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000001 ;;
       */tools/execution-table-name*) echo adp-tools-dev-executions ;;
       */tools/caller-role-arn*) echo arn:aws:iam::123456789012:role/adp-dev-role-tools-facade ;;
+      */tools/reconciler-signing-key-arn*)
+        [[ "${FAKE_MISSING_CLEANUP_KEY:-}" != 1 ]] || exit 2
+        echo arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000003 ;;
+      */tools/shared-tools-lambda-arn*) echo arn:aws:lambda:us-east-1:123456789012:function:adp-dev-shared-tools-shared ;;
       */gateway/apigw-invoke-url*) echo https://abc123.execute-api.us-east-1.amazonaws.com/dev ;;
       *) exit 2 ;;
     esac ;;
+  'lambda get-function-configuration')
+    if [[ "${FAKE_PROVIDER_UNREADY:-}" == 1 ]]; then
+      echo '{"State":"Pending"}'
+    else
+      echo '{"State":"Active","LastUpdateStatus":"Successful","Environment":{"Variables":{"ADP_TOOLS_RECONCILER_KEY_ARN":"arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000003","ADP_TOOLS_RECONCILER_ROLE_ARN":"arn:aws:iam::123456789012:role/adp-dev-role-tools-reconciler"}}}'
+    fi ;;
   *) exit 2 ;;
 esac
 ''',
@@ -235,6 +245,13 @@ def test_existing_facade_rolls_to_immutable_digest(facade_release_harness):
     assert "aws s3" not in commands
     assert "aws codebuild" not in commands
     assert "@sha256:" + "a" * 64 in result.stdout
+
+
+@pytest.mark.parametrize("missing", ["FAKE_MISSING_CLEANUP_KEY", "FAKE_PROVIDER_UNREADY"])
+def test_cleanup_prerequisites_refuse_facade_release_before_apply(facade_release_harness, missing):
+    result, commands = facade_release_harness(**{missing: "1"})
+    assert result.returncode != 0
+    assert "kubectl apply" not in commands
 
 
 def test_deployment_context_only_publishes_after_digest_readback():

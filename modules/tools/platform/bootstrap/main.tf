@@ -131,6 +131,52 @@ resource "aws_kms_key" "assertion" {
   }
 }
 
+resource "aws_kms_key" "reconciler" {
+  count                    = local.facade_enabled ? 1 : 0
+  description              = "Tools cleanup-only assertion signing (${var.environment})"
+  key_usage                = "SIGN_VERIFY"
+  customer_master_key_spec = "RSA_2048"
+  deletion_window_in_days  = 30
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = concat([
+      {
+        Sid       = "AccountManagement", Effect = "Allow"
+        Principal = { AWS = "arn:aws:iam::${var.aws_account_id}:root" }
+        Action    = ["kms:Create*", "kms:Describe*", "kms:Enable*", "kms:List*", "kms:Put*", "kms:Update*", "kms:Revoke*", "kms:Disable*", "kms:Get*", "kms:Delete*", "kms:ScheduleKeyDeletion", "kms:CancelKeyDeletion"]
+        Resource  = "*"
+      },
+      {
+        Sid       = "SignFromReconcilerOnly", Effect = "Allow"
+        Principal = { AWS = "arn:aws:iam::${var.aws_account_id}:role/adp-${var.environment}-role-tools-reconciler" }
+        Action    = "kms:Sign", Resource = "*"
+      }
+      ], var.interceptor_lambda_arn != "" ? [{
+        Sid       = "VerifyFromSharedToolsOnly", Effect = "Allow"
+        Principal = { AWS = data.aws_lambda_function.shared_tools[0].role }
+        Action    = "kms:Verify", Resource = "*"
+    }] : [])
+  })
+  lifecycle { prevent_destroy = true }
+}
+
+resource "aws_ssm_parameter" "reconciler_signing_key" {
+  count = local.facade_enabled ? 1 : 0
+  name  = "/adp/${var.environment}/tools/reconciler-signing-key-arn"
+  type  = "String"
+  value = aws_kms_key.reconciler[0].arn
+}
+
+resource "aws_iam_role_policy" "reconciler_provider" {
+  count = local.facade_enabled ? 1 : 0
+  name  = "adp-tools-cleanup-only-provider"
+  role  = "adp-${var.environment}-role-tools-reconciler"
+  policy = jsonencode({ Version = "2012-10-17", Statement = [
+    { Effect = "Allow", Action = "kms:Sign", Resource = aws_kms_key.reconciler[0].arn },
+    { Effect = "Allow", Action = "lambda:InvokeFunction", Resource = "arn:aws:lambda:${var.aws_region}:${var.aws_account_id}:function:${local.shared_tools_function_name}" }
+  ] })
+}
+
 resource "aws_kms_alias" "gateway" {
   name          = "alias/${var.kms_key_alias != "" ? var.kms_key_alias : "adp-tools-${var.environment}"}"
   target_key_id = aws_kms_key.gateway.key_id

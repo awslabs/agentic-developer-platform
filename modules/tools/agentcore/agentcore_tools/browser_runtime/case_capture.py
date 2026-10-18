@@ -187,6 +187,7 @@ def recorded_browser(request: dict, playwright, *, opener=None):
         else:
             dropped[kind] += 1
 
+    deadline_options = ({"deadline_at": request["deadline_at"]} if "deadline_at" in request else {})
     session = opener(
         request["url"],
         playwright,
@@ -198,6 +199,7 @@ def recorded_browser(request: dict, playwright, *, opener=None):
         },
         read_only=True,
         navigation_check=request.get("_navigation_check"),
+        **deadline_options,
     )
 
     def on_response(response):

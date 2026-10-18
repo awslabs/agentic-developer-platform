@@ -207,6 +207,7 @@ def test_repair_registry_keeps_both_story_families_and_local_acceptance_mapping(
     expected_actions = {
         8064: ("contract_ac01", "contract_ac02", "contract_ac03", "contract_ac04"),
         8065: ("access_ac01", "access_ac02", "access_ac03", "access_live"),
+        8066: ("cleanup_ac01", "cleanup_ac02", "cleanup_ac03", "cleanup_ac04"),
         8068: ("release_ac01", "release_ac02", "release_ac03", "release_ac04"),
     }
     expected = {f"SCN-{issue}-{number:02}": (issue, number, action)
@@ -225,7 +226,7 @@ def test_repair_registry_keeps_both_story_families_and_local_acceptance_mapping(
     assert not success and report["live_attestation"] is False
     assert set(report["selected_scenario_ids"]) == set(expected)
     rows = report["scenarios"]
-    assert len(rows) == 14
+    assert len(rows) == 22
     assert {row["scenario_id"] for row in rows} == set(expected)
     for row in rows:
         issue, number, _ = expected[row["scenario_id"]]
@@ -261,7 +262,7 @@ def test_live_repair_selection_retains_every_id_and_requires_separate_bounded_ac
     assert not success and not report["scenarios"]
     assert set(report["selected_scenario_ids"]) == {
         f"SCN-{issue}-{number:02}" for issue in (8064, 8065) for number in range(1, 5)
-    } | {"SCN-8068-01", "SCN-8068-02", "SCN-8068-03", "SCN-8068-04"}
+    } | {"SCN-8066-01", "SCN-8066-02", "SCN-8066-03", "SCN-8066-04", "SCN-8068-01", "SCN-8068-02", "SCN-8068-03", "SCN-8068-04"}
     assert "SCN-8065-04 must run alone" in report["selection_error"]
     assert "qualification must enumerate every repair case" in report["selection_error"]
 

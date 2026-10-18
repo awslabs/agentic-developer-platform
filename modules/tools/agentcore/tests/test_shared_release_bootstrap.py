@@ -28,6 +28,30 @@ def test_protected_bindings_reuse_exact_state_and_target(tmp_path):
         validate(backend, tfvars, **settings)
 
 
+def test_protected_cleanup_bindings_are_exact_and_not_optional(tmp_path):
+    backend = tmp_path / "backend.hcl"
+    tfvars = tmp_path / "private.tfvars"
+    backend.write_text('bucket = "example-state"\nkey = "approved/tools/agentcore/current.tfstate"\nregion = "us-east-1"\nuse_lockfile = true\n')
+    base = 'aws_account_id = "123456789012"\naws_region = "us-east-1"\n'
+    key = 'tools_reconciler_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000000"\n'
+    role = 'tools_reconciler_role_arn = "arn:aws:iam::123456789012:role/adp-dev-role-tools-reconciler"\n'
+    settings = dict(bucket="example-state", state_key="approved/tools/agentcore/current.tfstate",
+                    account="123456789012", region="us-east-1", environment="dev")
+    tfvars.write_text(base + key + role)
+    validate(backend, tfvars, **settings)
+    for invalid in (base, base + key, base + role, base + key + role + key,
+                    base + key.replace("123456789012", "999999999999") + role,
+                    base + key.replace("us-east-1", "us-west-2") + role,
+                    base + key.replace("key/", "alias/") + role,
+                    base + key + role.replace("adp-dev-", "adp-prod-")):
+        tfvars.write_text(invalid)
+        with pytest.raises(ValueError):
+            validate(backend, tfvars, **settings)
+    tfvars.write_text(base + key + role)
+    with pytest.raises(ValueError):
+        validate(backend, tfvars, **{**settings, "environment": "staging"})
+
+
 def test_workflow_requires_separate_protected_role_and_private_config():
     workflow = yaml.load((ROOT / ".github/workflows/shared-agentcore-tools-deploy.yml").read_text(),
                          Loader=yaml.BaseLoader)
@@ -41,6 +65,11 @@ def test_workflow_requires_separate_protected_role_and_private_config():
     assert any(step.get("with", {}).get("role_arn") == "${{ vars.ADP_SHARED_TOOLS_DEPLOY_ROLE_ARN }}" for step in steps)
     assert any("ADP_SHARED_TOOLS_BACKEND_HCL" in str(step) and "ADP_SHARED_TOOLS_TFVARS_HCL" in str(step)
                for step in steps)
+    materialize = next(step for step in steps if step.get("name") == "Materialize protected existing state and reviewed variables")
+    assert materialize["env"]["TARGET_ENVIRONMENT"] == "${{ inputs.target_environment }}"
+    assert "validate_private_config.py" in materialize["run"]
+    assert "ADP_TOOLS_ENVIRONMENT" not in str(workflow)
+    assert "ssm:GetParameter" not in (ROOT / "platform/automation-infra/shared-tools-deployment.tf").read_text()
     assert workflow["on"]["workflow_dispatch"]["inputs"]["mode"]["default"] == "plan"
 
 

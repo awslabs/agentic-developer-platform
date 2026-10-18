@@ -110,21 +110,49 @@ class ExecutionStore:
             "deadline_at": {"N": str(deadline)}, "retention_ttl": {"N": str(deadline + 30 * 86400)},
             "generation": {"N": "1"}, "state": {"S": "active"},
             "cleanup_partition": {"S": "due"}, "next_cleanup_at": {"N": str(deadline)},
+            "operation_tracking": {"S": "1"}, "accepted_operations": {"N": "0"},
+            "unresolved_operations": {"N": "0"},
         }
 
     def claim(self, execution_id: UUID | None, request_id: UUID, tool: str, arguments: dict, decision,
-              frozen_grants=None):
+              frozen_grants=None, ttl_seconds=None):
         now = int(self.clock())
         owner = decision.principal
         operation_key = f"OP#{owner.tenant_id}#{owner.user_id}#{tool}#{request_id}"
-        digest = hashlib.sha256(canonical(arguments)).hexdigest()
+        if ttl_seconds is not None and (type(ttl_seconds) is not int or not 1 <= ttl_seconds <= 900 or
+                                        tool not in {"browser___start", "code_interpreter___start"}):
+            raise HTTPException(422, "invalid session lifetime")
+        digest = hashlib.sha256(canonical(
+            {"arguments": arguments, "ttl_seconds": ttl_seconds} if ttl_seconds is not None else arguments
+        )).hexdigest()
+        if ttl_seconds is not None and execution_id is not None:
+            self.admit(execution_id, tool, decision)
+            try:
+                existing = self._client().get_item(TableName=self._table(),
+                    Key={"execution_id": {"S": operation_key}}, ConsistentRead=True).get("Item", {})
+            except (ClientError, BotoCoreError):
+                raise HTTPException(503, "tool execution store unavailable") from None
+            if not existing:
+                raise HTTPException(422, "session lifetime cannot be changed")
+            if existing.get("operation_execution_id", {}).get("S") != str(execution_id):
+                raise HTTPException(404, "not found")
+            if existing.get("request_digest", {}).get("S") != digest:
+                raise HTTPException(409, "request id payload conflict")
+            return operation_key, existing, False
         identifier = str(execution_id or uuid4())
         if execution_id is not None:
             self.admit(execution_id, tool, decision)
+            if tool in {"browser___start", "code_interpreter___start"}:
+                try:
+                    root = self._client().get_item(TableName=self._table(),
+                        Key={"execution_id": {"S": identifier}}, ConsistentRead=True)["Item"]
+                    deadline = int(root["deadline_at"]["N"])
+                except (ClientError, BotoCoreError, KeyError, ValueError):
+                    raise HTTPException(503, "tool execution store unavailable") from None
         else:
             if decision.run_id and (not decision.workload_id or not decision.run_expires_at):
                 raise HTTPException(503, "tool authority unavailable")
-            deadline = min(now + 900, decision.run_expires_at or now + 900)
+            deadline = min(now + (ttl_seconds or 900), decision.run_expires_at or now + 900)
             if deadline <= now:
                 raise HTTPException(403, "tool authority refused")
         operation = {
@@ -137,18 +165,25 @@ class ExecutionStore:
             "receipt_id": {"S": decision.receipt_id}, "status": {"S": "pending"},
             "dispatch_intent": {"S": "claimed"}, "retention_ttl": {"N": str(now + 31 * 86400)},
         }
+        if tool in {"browser___start", "code_interpreter___start"}:
+            operation["execution_deadline_at"] = {"N": str(deadline)}
         transaction = [self._admission_guard()]
         if execution_id is None:
+            execution_item = self._execution_item(identifier, tool, owner, operation["binding"]["S"],
+                                                  deadline, frozen_grants)
+            execution_item["accepted_operations"] = {"N": "1"}
+            execution_item["unresolved_operations"] = {"N": "1"}
             transaction.append({"Put": {"TableName": self._table(),
-                                        "Item": self._execution_item(identifier, tool, owner,
-                                            operation["binding"]["S"], deadline, frozen_grants),
+                                        "Item": execution_item,
                                         "ConditionExpression": "attribute_not_exists(execution_id)"}})
         else:
-            transaction.append({"ConditionCheck": {
+            transaction.append({"Update": {
                 "TableName": self._table(), "Key": {"execution_id": {"S": identifier}},
+                "UpdateExpression": "ADD accepted_operations :one, unresolved_operations :one",
                 "ConditionExpression": "#state = :active AND deadline_at > :now",
                 "ExpressionAttributeNames": {"#state": "state"},
-                "ExpressionAttributeValues": {":active": {"S": "active"}, ":now": {"N": str(now)}},
+                "ExpressionAttributeValues": {":active": {"S": "active"}, ":now": {"N": str(now)},
+                                              ":one": {"N": "1"}},
             }})
         transaction.append({"Put": {"TableName": self._table(), "Item": operation,
                                     "ConditionExpression": "attribute_not_exists(execution_id)"}})
@@ -225,6 +260,21 @@ class ExecutionStore:
         except BotoCoreError:
             raise HTTPException(503, "tool execution store unavailable") from None
 
+    def root_tool(self, execution_id: UUID, tool: str, decision):
+        owner = decision.principal
+        binding = f"run:{decision.run_id}:{decision.workload_id}" if decision.run_id else "human"
+        try:
+            item = self._client().get_item(TableName=self._table(),
+                Key={"execution_id": {"S": str(execution_id)}}, ConsistentRead=True).get("Item", {})
+        except (ClientError, BotoCoreError):
+            raise HTTPException(503, "tool execution store unavailable") from None
+        if any(item.get(field, {}).get("S") != value for field, value in (
+            ("schema_version", "1.0"), ("tenant_id", owner.tenant_id), ("owner_id", owner.user_id),
+            ("team_id", owner.team_id), ("binding", binding),
+        )) or not self._permits(item, tool):
+            raise HTTPException(404, "not found")
+        return item["tool"]["S"]
+
     def close(self, execution_id: UUID, tool: str, decision):
         owner = decision.principal
         binding = f"run:{decision.run_id}:{decision.workload_id}" if decision.run_id else "human"
@@ -238,69 +288,133 @@ class ExecutionStore:
             if any(item.get(field, {}).get("S") != value for field, value in (
                 ("schema_version", "1.0"), ("tenant_id", owner.tenant_id),
                 ("owner_id", owner.user_id), ("team_id", owner.team_id),
-                ("binding", binding), ("tool", tool),
+                ("binding", binding),
             )) or not self._permits(item, tool):
                 raise HTTPException(404, "not found")
             return item
 
         try:
             item = read_owned()
-            if item.get("state", {}).get("S") == "active":
+            for _ in range(3):
+                state = item.get("state", {}).get("S")
+                if state != "active" and (state != "closed" or self.cleanup_proved(item)):
+                    break
                 now = int(self.clock())
+                proof_condition = ""
+                proof_values = {}
+                if state == "closed":
+                    # A pre-proof terminal flag is not evidence. Fence the exact
+                    # owned row again, without changing its results or counters.
+                    for field in ("cleanup_evidence", "cleanup_status"):
+                        if field in item:
+                            proof_condition += f" AND {field} = :{field}"
+                            proof_values[f":{field}"] = item[field]
+                        else:
+                            proof_condition += f" AND attribute_not_exists({field})"
                 try:
                     item = self._client().update_item(
                         TableName=self._table(), Key=key,
-                        UpdateExpression="SET #state = :closing, cleanup_status = :unknown, next_cleanup_at = :now",
-                        ConditionExpression=("#state = :active AND schema_version = :version "
+                        UpdateExpression=("SET #state = :closing, cleanup_status = :unknown, "
+                                          "cleanup_partition = :due, next_cleanup_at = :now"),
+                        ConditionExpression=("#state = :previous AND schema_version = :version "
                             "AND tenant_id = :tenant AND owner_id = :owner AND team_id = :team "
-                            "AND binding = :binding AND tool = :tool AND frozen_grants = :grants"),
+                            "AND binding = :binding AND tool = :tool AND frozen_grants = :grants"
+                            + proof_condition),
                         ExpressionAttributeNames={"#state": "state"},
                         ExpressionAttributeValues={
-                            ":active": {"S": "active"}, ":closing": {"S": "closing"},
+                            ":previous": {"S": state}, ":closing": {"S": "closing"},
                             ":unknown": {"S": "unknown"}, ":now": {"N": str(now)},
+                            ":due": {"S": "due"},
                             ":version": {"S": "1.0"}, ":tenant": {"S": owner.tenant_id},
                             ":owner": {"S": owner.user_id}, ":team": {"S": owner.team_id},
-                            ":binding": {"S": binding}, ":tool": {"S": tool},
-                            ":grants": item["frozen_grants"],
+                            ":binding": {"S": binding}, ":tool": item["tool"],
+                            ":grants": item["frozen_grants"], **proof_values,
                         }, ReturnValues="ALL_NEW",
                     )["Attributes"]
                 except ClientError as exc:
                     if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
                         raise
                     item = read_owned()
-                    if item.get("state", {}).get("S") == "active":
-                        raise HTTPException(503, "tool execution store unavailable") from None
+            if item.get("state", {}).get("S") == "active":
+                raise HTTPException(503, "tool execution store unavailable")
             return {
                 "execution_id": str(execution_id), "state": item["state"]["S"],
-                "cleanup_status": item.get("cleanup_status", {}).get("S", "unknown"),
+                "cleanup_status": "confirmed" if self.cleanup_proved(item) else "unknown",
             }
         except (ClientError, BotoCoreError, KeyError):
             raise HTTPException(503, "tool execution store unavailable") from None
 
-    def confirm_closed(self, execution_id: UUID, tool: str, decision):
+    def confirm_closed(self, execution_id: UUID, tool: str, decision, provider_evidence=None):
         current = self.close(execution_id, tool, decision)
         if current["cleanup_status"] == "confirmed":
             return current
         owner = decision.principal
         binding = f"run:{decision.run_id}:{decision.workload_id}" if decision.run_id else "human"
         try:
+            item = self._client().get_item(TableName=self._table(),
+                Key={"execution_id": {"S": str(execution_id)}}, ConsistentRead=True)["Item"]
+            root_tool = item["tool"]["S"]
+            if root_tool == "websearch___search":
+                evidence = "all_operations_settled"
+                if item.get("operation_tracking", {}).get("S") == "1":
+                    proof_condition = (" AND operation_tracking = :tracked AND accepted_operations > :zero "
+                                       "AND unresolved_operations = :zero")
+                elif self._legacy_search_settled(item):
+                    evidence = "historical_operations_settled"
+                    proof_condition = " AND attribute_not_exists(operation_tracking)"
+                else:
+                    return current
+            elif self.termination_proved(item, provider_evidence):
+                evidence = "provider_terminated"
+                proof_condition = ""
+            else:
+                return current
+            values = {":closing": {"S": "closing"}, ":closed": {"S": "closed"},
+                ":confirmed": {"S": "confirmed"}, ":version": {"S": "1.0"},
+                ":tenant": {"S": owner.tenant_id}, ":owner": {"S": owner.user_id},
+                ":team": {"S": owner.team_id}, ":binding": {"S": binding},
+                ":tool": item["tool"], ":evidence": {"S": evidence},
+                ":now": {"N": str(int(self.clock()))}, ":zero": {"N": "0"}, ":one": {"N": "1"}}
+            if ":tracked" in proof_condition:
+                values.update({":tracked": {"S": "1"}, ":zero": {"N": "0"}})
             row = self._client().update_item(
                 TableName=self._table(), Key={"execution_id": {"S": str(execution_id)}},
-                UpdateExpression="SET #state = :closed, cleanup_status = :confirmed",
+                UpdateExpression=("SET #state = :closed, cleanup_status = :confirmed, "
+                                  "cleanup_last_outcome = :confirmed, cleanup_evidence = :evidence, "
+                                  "cleanup_confirmed_at = :now, cleanup_last_attempt_at = :now, "
+                                  "cleanup_attempts = if_not_exists(cleanup_attempts, :zero) + :one "
+                                  "REMOVE cleanup_partition, next_cleanup_at"),
                 ConditionExpression=("#state = :closing AND schema_version = :version AND tenant_id = :tenant "
                                      "AND owner_id = :owner AND team_id = :team AND binding = :binding "
-                                     "AND tool = :tool"),
+                                     "AND tool = :tool" + proof_condition),
                 ExpressionAttributeNames={"#state": "state"},
-                ExpressionAttributeValues={":closing": {"S": "closing"}, ":closed": {"S": "closed"},
-                    ":confirmed": {"S": "confirmed"}, ":version": {"S": "1.0"},
-                    ":tenant": {"S": owner.tenant_id}, ":owner": {"S": owner.user_id},
-                    ":team": {"S": owner.team_id}, ":binding": {"S": binding}, ":tool": {"S": tool}},
+                ExpressionAttributeValues=values,
                 ReturnValues="ALL_NEW",
             )["Attributes"]
         except (ClientError, BotoCoreError):
             return self.close(execution_id, tool, decision)
         return {"execution_id": str(execution_id), "state": row["state"]["S"],
                 "cleanup_status": row["cleanup_status"]["S"]}
+
+    @staticmethod
+    def cleanup_proved(item):
+        root = item.get("tool", {}).get("S")
+        evidence = item.get("cleanup_evidence", {}).get("S")
+        return (item.get("state", {}).get("S") == "closed" and
+                item.get("cleanup_status", {}).get("S") == "confirmed" and
+                ((root == "websearch___search" and evidence in
+                  {"all_operations_settled", "historical_operations_settled"}) or
+                 (root in {"browser___start", "code_interpreter___start"} and
+                  evidence == "provider_terminated")))
+
+    @staticmethod
+    def termination_proved(item, evidence):
+        root = item.get("tool", {}).get("S")
+        return (root in {"browser___start", "code_interpreter___start"} and
+                isinstance(evidence, dict) and
+                evidence.get("execution_id") == item["execution_id"]["S"] and
+                evidence.get("status") == "confirmed" and evidence.get("termination_confirmed") is True and
+                (root != "browser___start" or evidence.get("provider_status") == "TERMINATED"))
 
     def fence_due(self):
         now = int(self.clock())
@@ -342,21 +456,257 @@ class ExecutionStore:
             if not key:
                 return
 
+    def due_cleanup(self, max_records: int = 50):
+        if not 1 <= max_records <= 50:
+            raise ValueError("cleanup batch must contain 1 to 50 records")
+        now = int(self.clock())
+        try:
+            return self._client().query(
+                TableName=self._table(), IndexName="cleanup-due",
+                KeyConditionExpression="cleanup_partition = :due AND next_cleanup_at <= :now",
+                ExpressionAttributeValues={":due": {"S": "due"}, ":now": {"N": str(now)}},
+                Limit=max_records,
+            )["Items"]
+        except (ClientError, BotoCoreError):
+            raise HTTPException(503, "tool execution store unavailable") from None
+
+    def repair_terminal_due(self, item):
+        evidence = item.get("cleanup_evidence", {}).get("S")
+        proved = self.cleanup_proved(item)
+        now = int(self.clock())
+        if proved:
+            expression = "REMOVE cleanup_partition, next_cleanup_at"
+            condition = "#state = :closed AND cleanup_status = :confirmed AND cleanup_evidence = :proof"
+            values = {":closed": {"S": "closed"}, ":confirmed": {"S": "confirmed"},
+                      ":proof": {"S": evidence}}
+        else:
+            expression = "SET #state = :closing, cleanup_status = :unknown, next_cleanup_at = :retry"
+            condition = "#state = :closed AND "
+            condition += "cleanup_evidence = :bad" if evidence else "attribute_not_exists(cleanup_evidence)"
+            values = {":closed": {"S": "closed"}, ":closing": {"S": "closing"},
+                      ":unknown": {"S": "unknown"}, ":retry": {"N": str(now + 60)}}
+            if evidence:
+                values[":bad"] = {"S": evidence}
+        values[":now"] = {"N": str(now)}
+        # Do not let a stale scheduler snapshot refence a row that an owned
+        # direct close has already proved, or a different immutable identity.
+        for field in ("schema_version", "tenant_id", "owner_id", "team_id", "binding", "tool",
+                      "frozen_grants", "generation", *(("cleanup_status",) if not proved else ())):
+            if field in item:
+                condition += f" AND {field} = :saved_{field}"
+                values[f":saved_{field}"] = item[field]
+            else:
+                condition += f" AND attribute_not_exists({field})"
+        try:
+            self._client().update_item(
+                TableName=self._table(), Key={"execution_id": item["execution_id"]},
+                UpdateExpression=expression,
+                ConditionExpression=condition + " AND next_cleanup_at <= :now",
+                ExpressionAttributeNames={"#state": "state"}, ExpressionAttributeValues=values,
+            )
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                raise HTTPException(503, "tool execution store unavailable") from None
+        except BotoCoreError:
+            raise HTTPException(503, "tool execution store unavailable") from None
+
+    def resume_cleanup(self, item):
+        now = int(self.clock())
+        state = item.get("state", {}).get("S")
+        if state not in {"active", "closing"}:
+            return None
+        prior = int(item.get("cleanup_attempts", {}).get("N", "0"))
+        expression = ("SET next_cleanup_at = :retry, cleanup_last_attempt_at = :now, "
+                      "cleanup_last_outcome = :unknown, "
+                      "cleanup_attempts = if_not_exists(cleanup_attempts, :zero) + :one")
+        condition = "#state = :closing AND next_cleanup_at <= :now AND "
+        condition += ("cleanup_attempts = :prior" if "cleanup_attempts" in item
+                      else "attribute_not_exists(cleanup_attempts)")
+        values = {":closing": {"S": "closing"}, ":now": {"N": str(now)},
+                  ":retry": {"N": str(now + min(60 * 2 ** min(prior, 1), 120))},
+                  ":unknown": {"S": "unknown"}, ":one": {"N": "1"}, ":zero": {"N": "0"}}
+        if "cleanup_attempts" in item:
+            values[":prior"] = {"N": str(prior)}
+        if state == "active":
+            expression = "SET #state = :closing, cleanup_status = :unknown, next_cleanup_at = :retry"
+            condition = "#state = :active AND deadline_at <= :now AND next_cleanup_at <= :now"
+            values = {":active": {"S": "active"}, ":closing": {"S": "closing"},
+                      ":unknown": {"S": "unknown"}, ":now": {"N": str(now)},
+                      ":retry": {"N": str(now + 60)}}
+        try:
+            return self._client().update_item(
+                TableName=self._table(), Key={"execution_id": item["execution_id"]},
+                UpdateExpression=expression, ConditionExpression=condition,
+                ExpressionAttributeNames={"#state": "state"}, ExpressionAttributeValues=values,
+                ReturnValues="ALL_NEW",
+            )["Attributes"]
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                return None
+            raise HTTPException(503, "tool execution store unavailable") from None
+        except BotoCoreError:
+            raise HTTPException(503, "tool execution store unavailable") from None
+
+    def cleanup_outcome(self, item, outcome):
+        try:
+            self._client().update_item(
+                TableName=self._table(), Key={"execution_id": item["execution_id"]},
+                UpdateExpression="SET cleanup_last_outcome = :outcome",
+                ConditionExpression="#state = :closing AND cleanup_attempts = :attempt",
+                ExpressionAttributeNames={"#state": "state"},
+                ExpressionAttributeValues={":closing": {"S": "closing"},
+                    ":attempt": item["cleanup_attempts"], ":outcome": {"S": outcome}},
+            )
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                raise HTTPException(503, "tool execution store unavailable") from None
+        except BotoCoreError:
+            raise HTTPException(503, "tool execution store unavailable") from None
+
+    def confirm_due_provider(self, item, evidence):
+        if not self.termination_proved(item, evidence):
+            return False
+        try:
+            self._client().update_item(
+                TableName=self._table(), Key={"execution_id": item["execution_id"]},
+                UpdateExpression=("SET #state = :closed, cleanup_status = :confirmed, "
+                                  "cleanup_last_outcome = :confirmed, cleanup_evidence = :evidence, "
+                                  "cleanup_confirmed_at = :now REMOVE cleanup_partition, next_cleanup_at"),
+                ConditionExpression="#state = :closing AND tool = :tool AND cleanup_attempts = :attempt",
+                ExpressionAttributeNames={"#state": "state"},
+                ExpressionAttributeValues={":closing": {"S": "closing"}, ":closed": {"S": "closed"},
+                    ":confirmed": {"S": "confirmed"}, ":evidence": {"S": "provider_terminated"},
+                    ":now": {"N": str(int(self.clock()))}, ":tool": item["tool"],
+                    ":attempt": item["cleanup_attempts"]},
+            )
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                return False
+            raise HTTPException(503, "tool execution store unavailable") from None
+        except BotoCoreError:
+            raise HTTPException(503, "tool execution store unavailable") from None
+        return True
+
+    def confirm_due_search(self, item):
+        tracked = item.get("operation_tracking", {}).get("S") == "1"
+        if not tracked and not self._legacy_search_settled(item):
+            return False
+        proof = ("operation_tracking = :tracked AND accepted_operations > :zero "
+                 "AND unresolved_operations = :zero" if tracked else
+                 "attribute_not_exists(operation_tracking)")
+        evidence = "all_operations_settled" if tracked else "historical_operations_settled"
+        try:
+            self._client().update_item(
+                TableName=self._table(), Key={"execution_id": item["execution_id"]},
+                UpdateExpression=("SET #state = :closed, cleanup_status = :confirmed, "
+                                  "cleanup_last_outcome = :confirmed, cleanup_evidence = :evidence, "
+                                  "cleanup_confirmed_at = :now "
+                                  "REMOVE cleanup_partition, next_cleanup_at"),
+                ConditionExpression=f"#state = :closing AND tool = :search AND {proof}",
+                ExpressionAttributeNames={"#state": "state"},
+                ExpressionAttributeValues={":closing": {"S": "closing"}, ":closed": {"S": "closed"},
+                    ":confirmed": {"S": "confirmed"}, ":search": {"S": "websearch___search"},
+                    ":evidence": {"S": evidence}, ":now": {"N": str(int(self.clock()))},
+                    **({":tracked": {"S": "1"}, ":zero": {"N": "0"}} if tracked else {})},
+            )
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                return False
+            raise HTTPException(503, "tool execution store unavailable") from None
+        except BotoCoreError:
+            raise HTTPException(503, "tool execution store unavailable") from None
+        return True
+
+    def _legacy_search_settled(self, item):
+        now = int(self.clock())
+        try:
+            retention = int(item["retention_ttl"]["N"])
+        except (KeyError, ValueError, TypeError):
+            return False
+        if (item.get("state", {}).get("S") != "closing" or
+                item.get("tool", {}).get("S") != "websearch___search" or
+                "operation_tracking" in item or retention <= now):
+            return False
+        identifier = item["execution_id"]["S"]
+        cursor = None
+        found = 0
+        seen = set()
+        for _ in range(10):
+            options = {"TableName": self._table(), "ConsistentRead": True, "Limit": 100,
+                       "FilterExpression": "operation_execution_id = :execution",
+                       "ExpressionAttributeValues": {":execution": {"S": identifier}}}
+            if cursor:
+                options["ExclusiveStartKey"] = cursor
+            try:
+                page = self._client().scan(**options)
+            except (ClientError, BotoCoreError):
+                raise HTTPException(503, "tool execution store unavailable") from None
+            for operation in page.get("Items", []):
+                try:
+                    if (operation["execution_id"]["S"] in seen or
+                            any(operation[field]["S"] != item[field]["S"] for field in
+                                ("schema_version", "tenant_id", "owner_id", "team_id", "binding", "tool")) or
+                            operation["status"]["S"] != "confirmed" or
+                            operation["result_status"]["S"] != "success" or
+                            operation["dispatch_intent"]["S"] != "dispatched" or
+                            "result_json" not in operation or
+                            int(operation["retention_ttl"]["N"]) <= retention):
+                        return False
+                    seen.add(operation["execution_id"]["S"])
+                except (KeyError, ValueError, TypeError):
+                    return False
+                found += 1
+            cursor = page.get("LastEvaluatedKey")
+            if not cursor:
+                return found > 0
+        return False
+
+    def stateless_ready(self, execution_id: UUID):
+        try:
+            item = self._client().get_item(TableName=self._table(),
+                Key={"execution_id": {"S": str(execution_id)}}, ConsistentRead=True).get("Item", {})
+        except (ClientError, BotoCoreError):
+            raise HTTPException(503, "tool execution store unavailable") from None
+        if item.get("operation_tracking", {}).get("S") != "1":
+            return self._legacy_search_settled(item)
+        return (item.get("tool", {}).get("S") == "websearch___search" and
+                int(item.get("accepted_operations", {}).get("N", "0")) > 0 and
+                item.get("unresolved_operations", {}).get("N") == "0")
+
     def confirmed(self, operation_key: str, result):
         tool_result = result.get("result")
         failed = "error" in result or (isinstance(tool_result, dict) and tool_result.get("isError") is True)
         outcome = "error" if failed else "success"
         try:
-            reply = self._client().update_item(TableName=self._table(), Key={"execution_id": {"S": operation_key}},
-                UpdateExpression="SET #status = :confirmed, result_status = :outcome, result_json = :result",
-                ConditionExpression="#status = :unknown AND dispatch_intent = :dispatched",
-                ExpressionAttributeNames={"#status": "status"},
-                ExpressionAttributeValues={":confirmed": {"S": "confirmed"}, ":unknown": {"S": "unknown"},
-                                           ":dispatched": {"S": "dispatched"}, ":outcome": {"S": outcome},
-                                           ":result": {"S": json.dumps(result)}}, ReturnValues="ALL_NEW")
-        except (ClientError, BotoCoreError):
+            client = self._client()
+            operation = client.get_item(TableName=self._table(),
+                Key={"execution_id": {"S": operation_key}}, ConsistentRead=True).get("Item", {})
+            identifier = operation["operation_execution_id"]["S"]
+            execution = client.get_item(TableName=self._table(),
+                Key={"execution_id": {"S": identifier}}, ConsistentRead=True).get("Item", {})
+            update = {"TableName": self._table(), "Key": {"execution_id": {"S": operation_key}},
+                "UpdateExpression": "SET #status = :confirmed, result_status = :outcome, result_json = :result",
+                "ConditionExpression": "#status = :unknown AND dispatch_intent = :dispatched",
+                "ExpressionAttributeNames": {"#status": "status"},
+                "ExpressionAttributeValues": {":confirmed": {"S": "confirmed"}, ":unknown": {"S": "unknown"},
+                                              ":dispatched": {"S": "dispatched"}, ":outcome": {"S": outcome},
+                                              ":result": {"S": json.dumps(result)}}}
+            if outcome == "success" and execution.get("operation_tracking", {}).get("S") == "1":
+                client.transact_write_items(TransactItems=[
+                    {"Update": update},
+                    {"Update": {"TableName": self._table(), "Key": {"execution_id": {"S": identifier}},
+                        "UpdateExpression": "ADD unresolved_operations :minus_one",
+                        "ConditionExpression": "operation_tracking = :tracked AND unresolved_operations > :zero",
+                        "ExpressionAttributeValues": {":minus_one": {"N": "-1"}, ":tracked": {"S": "1"},
+                                                      ":zero": {"N": "0"}}}},
+                ])
+                reply = client.get_item(TableName=self._table(), Key={"execution_id": {"S": operation_key}},
+                                        ConsistentRead=True)["Item"]
+            else:
+                reply = client.update_item(**update, ReturnValues="ALL_NEW")["Attributes"]
+        except (ClientError, BotoCoreError, KeyError):
             raise HTTPException(503, "tool execution store unavailable") from None
-        return reply["Attributes"]
+        return reply
 
     def lookup(self, execution_id: UUID, request_id: UUID, tool: str, decision):
         owner = decision.principal
@@ -380,7 +730,31 @@ class ExecutionStore:
             )) or any(execution.get(field, {}).get("S") != value for field, value in (
                 ("schema_version", "1.0"), ("tenant_id", owner.tenant_id), ("owner_id", owner.user_id),
                 ("team_id", owner.team_id), ("binding", binding),
-            )) or not self._permits(execution, tool)):
+            )) or not self._permits(execution, tool) or
+                int(operation.get("retention_ttl", {}).get("N", "0")) <= int(self.clock()) or
+                int(execution.get("retention_ttl", {}).get("N", "0")) <= int(self.clock())):
+            raise HTTPException(404, "not found")
+        return operation
+
+    def recover_request(self, request_id: UUID, tool: str, arguments: dict, decision,
+                        ttl_seconds=None, execution_id=None):
+        """Resolve only a retained original; this path cannot claim or dispatch."""
+        owner = decision.principal
+        key = f"OP#{owner.tenant_id}#{owner.user_id}#{tool}#{request_id}"
+        try:
+            operation = self._client().get_item(TableName=self._table(),
+                Key={"execution_id": {"S": key}}, ConsistentRead=True).get("Item", {})
+            identifier = UUID(operation["operation_execution_id"]["S"])
+        except (ClientError, BotoCoreError):
+            raise HTTPException(503, "tool execution store unavailable") from None
+        except (KeyError, ValueError, TypeError):
+            raise HTTPException(404, "not found") from None
+        operation = self.lookup(identifier, request_id, tool, decision)
+        digest = hashlib.sha256(canonical(
+            {"arguments": arguments, "ttl_seconds": ttl_seconds} if ttl_seconds is not None else arguments
+        )).hexdigest()
+        if (operation.get("request_digest", {}).get("S") != digest or
+                execution_id is not None and str(identifier) != str(execution_id)):
             raise HTTPException(404, "not found")
         return operation
 
@@ -389,7 +763,7 @@ class ExecutionStore:
         if operation.get("status", {}).get("S") != "confirmed" or "result_json" not in operation:
             raise HTTPException(404, "not found")
         data = operation["result_json"]["S"].encode("utf-8")
-        if offset > len(data) or length < 1 or length > 8192:
+        if offset >= len(data) or length < 1 or length > 8192:
             raise HTTPException(416, "invalid artifact range")
         chunk = data[offset:offset + length]
         return {

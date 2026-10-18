@@ -383,7 +383,7 @@ resource "aws_iam_role_policy" "tools_facade_executions" {
     Version = "2012-10-17"
     Statement = [{
       Effect   = "Allow"
-      Action   = ["dynamodb:ConditionCheckItem", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"]
+      Action   = ["dynamodb:ConditionCheckItem", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Scan"]
       Resource = var.tools_execution_table_arn
     }]
   })
@@ -421,7 +421,7 @@ resource "aws_iam_role_policy" "tools_reconciler" {
     Version = "2012-10-17"
     Statement = [
       { Effect = "Allow", Action = ["dynamodb:Query"], Resource = "${var.tools_execution_table_arn}/index/cleanup-due" },
-      { Effect = "Allow", Action = ["dynamodb:UpdateItem"], Resource = var.tools_execution_table_arn }
+      { Effect = "Allow", Action = ["dynamodb:GetItem", "dynamodb:UpdateItem", "dynamodb:Scan"], Resource = var.tools_execution_table_arn }
     ]
   })
   lifecycle {

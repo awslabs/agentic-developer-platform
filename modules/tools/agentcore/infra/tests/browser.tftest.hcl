@@ -60,7 +60,7 @@ run "browser_consumer_is_scoped_without_direct_route" {
   assert {
     condition = anytrue([for statement in jsondecode(aws_iam_role_policy.service[0].policy).Statement :
       statement.Resource == aws_dynamodb_table.browser[0].arn &&
-      try(toset(statement.Action) == toset(["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:TransactWriteItems", "dynamodb:ConditionCheckItem"]), false)
+      try(toset(statement.Action) == toset(["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:TransactWriteItems", "dynamodb:ConditionCheckItem"]), false)
     ])
     error_message = "Browser transactions require condition checks scoped only to the browser operations table."
   }

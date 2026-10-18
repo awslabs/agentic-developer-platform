@@ -223,11 +223,13 @@ def test_lease_end_at_internal_plane_refuses_next_call_without_forwarding(monkey
     assert len(provider.calls) == 1
 
 
-def test_crew_proofs_are_signed_for_authorization_and_receipts_remain_owner_bound(monkeypatch):
+@pytest.mark.parametrize("recovery_path", ["/agent/tools/operations/recover", "/api/agent/tools/operations/recover"])
+def test_crew_proofs_are_signed_for_authorization_and_receipts_remain_owner_bound(monkeypatch, recovery_path):
     headers = {"x-adp-chat-capability": "crew-capability", "x-adp-chat-run-id": "session-run",
                "x-adp-chat-session-id": "session-one", "x-agent-runid": "crew-run", "x-adp-workload-token": "crew-pod"}
     monkeypatch.setenv("ADP_TOOLS_INTERNAL_AUTH_URL", "https://api.example.invalid/internal/v1/tools/authorize")
     signed_proofs = []
+    revoked = False
 
     def sign(url, body, service, region, extra_headers):
         signed_proofs.append(extra_headers)
@@ -240,6 +242,9 @@ def test_crew_proofs_are_signed_for_authorization_and_receipts_remain_owner_boun
     def authorize(request):
         assert request.headers["authorization"] == "AWS4-HMAC-SHA256 synthetic"
         assert "x-adp-user-authorization" not in request.headers
+        action = json.loads(request.content).get("action", "call")
+        if revoked and action == "call":
+            return httpx.Response(403, json={"detail": "tool_not_consented"})
         decision = {"schema_version": "1.0", "allowed": True, "receipt_id": "crew-receipt",
                     "run_id": "crew-run", "workload_id": "crew-pod", "run_expires_at": 4102444800,
                     "principal": {"user_id": owner, "root_human_id": owner,
@@ -261,8 +266,14 @@ def test_crew_proofs_are_signed_for_authorization_and_receipts_remain_owner_boun
     execution_id = first.json()["execution_id"]
     path = f"/agent/tools/executions/{execution_id}/operations/{CALL['request_id']}?tool=websearch___search"
     assert client.get(path, headers=headers).status_code == 200
+    revoked = True
+    assert client.post("/agent/tools/call", headers=headers, json=CALL).status_code == 403
+    recovered = client.post(recovery_path, headers=headers, json=CALL)
+    assert recovered.status_code == 200 and recovered.json() == first.json()
     owner = "person-two"
     assert client.get(path, headers=headers).status_code == 404
+    assert client.post(recovery_path, headers=headers, json=CALL).status_code == 404
+    revoked = False
     response = client.post("/agent/tools/call", headers=headers, json={**CALL, "execution_id": execution_id})
     assert response.status_code == 404
     count = len(signed_proofs)

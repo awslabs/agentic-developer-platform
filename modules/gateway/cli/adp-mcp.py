@@ -131,12 +131,12 @@ LOCAL_TOOLS = [{**tool, "inputSchema": {**tool["inputSchema"], "additionalProper
 
 TOOL_ARGUMENTS = {
     "websearch___search": ({"query"}, set()),
-    "code_interpreter___start": (set(), set()),
+    "code_interpreter___start": (set(), {"ttl_seconds"}),
     "code_interpreter___execute": ({"execution_ref", "session_id", "code", "language"}, set()),
     "code_interpreter___result": ({"execution_ref", "session_id", "provider_id"}, set()),
     "code_interpreter___file": ({"execution_ref", "session_id", "path"}, set()),
     "code_interpreter___close": ({"execution_ref", "session_id"}, set()),
-    "browser___start": ({"url"}, set()),
+    "browser___start": ({"url"}, {"ttl_seconds"}),
     "browser___step": ({"execution_ref", "session_id", "view_id", "action"},
                        {"candidate_id", "url", "seconds"}),
     "browser___inspect": ({"execution_ref", "session_id", "view_id"}, set()),
@@ -155,9 +155,15 @@ def validate_arguments(tool, arguments):
     required, optional = fields
     if required - arguments.keys() or arguments.keys() - required - optional:
         raise ToolError("Arguments do not match the advertised client schema")
-    if any((type(value) is not int if name == "seconds" else not isinstance(value, str) or not value)
-           for name, value in arguments.items()):
-        raise ToolError("Arguments do not match the advertised client schema")
+    for name, value in arguments.items():
+        if name == "ttl_seconds":
+            valid = type(value) is int and 1 <= value <= 900
+        elif name == "seconds":
+            valid = type(value) is int
+        else:
+            valid = isinstance(value, str) and bool(value)
+        if not valid:
+            raise ToolError("Arguments do not match the advertised client schema")
 
 
 def validate_local_arguments(tool, arguments):
@@ -274,14 +280,17 @@ def submit_operation(record, *, recover=False):
                 f"/agent/tools/executions/{execution_id}/operations/{record['request_id']}?{query}", context=context
             )
         else:
-            receipt = gateway_request("/agent/tools/call", {
+            receipt = gateway_request("/agent/tools/operations/recover" if recover else "/agent/tools/call", {
                 "tool": record["tool"], "arguments": record["arguments"],
                 "execution_id": record.get("execution_id"), "request_id": record["request_id"],
+                **({"ttl_seconds": record["ttl_seconds"]} if "ttl_seconds" in record else {}),
             }, context=context)
         if not isinstance(receipt, dict):
             raise ToolError("Gateway returned an invalid operation receipt")
     except ToolError as exc:
-        status = "rejected" if isinstance(exc, GatewayHTTPError) and exc.status in {400, 403, 404, 409, 422} else "unknown"
+        # A failed read cannot prove that the uncertain original never dispatched.
+        status = ("rejected" if not recover and isinstance(exc, GatewayHTTPError)
+                  and exc.status in {400, 403, 404, 409, 422} else "unknown")
         record["status"] = status
         store_operation(record)
         return operation_result({"status": status, "message": str(exc)}, record["request_id"])
@@ -303,7 +312,7 @@ def submit_operation(record, *, recover=False):
     return operation_result(receipt, record["request_id"])
 
 
-def recent_operations():
+def recent_operations(binding=None):
     records = []
     for filename in sorted(os.listdir(operation_directory())):
         if not filename.endswith(".json"):
@@ -311,6 +320,8 @@ def recent_operations():
         try:
             record = load_operation(filename.removesuffix(".json"))
         except ToolError:
+            continue
+        if binding is not None and record.get("binding") != binding:
             continue
         records.append({"operation_ref": record["request_id"], "request_id": record["request_id"],
                         "tool": record["tool"],
@@ -343,6 +354,13 @@ def stateful_binding(tool, arguments):
 def lifecycle_call(name, arguments):
     record = load_operation(arguments.get("operation_ref", arguments.get("request_id")))
     request_id = record["request_id"]
+    try:
+        binding = gateway_context()["binding"]
+    except ToolError as exc:
+        return operation_result({"status": "unknown", "message": str(exc)}, request_id)
+    if record.get("binding") != binding:
+        return operation_result({"status": "rejected", "message":
+            "Original login, deployment or run binding is missing or changed; restore it before recovery."}, request_id)
     execution_id = record.get("execution_id")
     if not execution_id:
         return operation_result({"status": "unknown", "message": (
@@ -395,7 +413,14 @@ def handle(message):
         return {}
     if method == "tools/list":
         listing = gateway_request("/agent/tools")
-        return {"tools": listing["tools"] + LOCAL_TOOLS}
+        tools = []
+        for tool in listing["tools"]:
+            if tool["name"] in {"browser___start", "code_interpreter___start"}:
+                schema = tool["inputSchema"]
+                tool = {**tool, "inputSchema": {**schema, "properties": {**schema.get("properties", {}),
+                    "ttl_seconds": {"type": "integer", "minimum": 1, "maximum": 900}}}}
+            tools.append(tool)
+        return {"tools": tools + LOCAL_TOOLS}
     if method == "tools/call":
         params = message.get("params") or {}
         if (not isinstance(params, dict) or not isinstance(params.get("name"), str)
@@ -407,7 +432,7 @@ def handle(message):
         if tool.startswith("adp___"):
             validate_local_arguments(tool, arguments)
         if tool == "adp___operations_list":
-            return {"content": [{"type": "text", "text": json.dumps({"operations": recent_operations()})}]}
+            return {"content": [{"type": "text", "text": json.dumps({"operations": recent_operations(gateway_context()["binding"])})}]}
         if tool == "adp___operation_retry":
             record = load_operation(arguments.get("operation_ref", arguments.get("request_id")))
             if "tool" in arguments and (arguments["tool"] != record["tool"] or
@@ -420,9 +445,12 @@ def handle(message):
         validate_arguments(tool, arguments)
         provider_arguments, execution_id = stateful_binding(tool, arguments)
         request_id = str(uuid4())
-        record = {"request_id": request_id, "tool": tool, "arguments": provider_arguments,
-                  "client_arguments": arguments, "status": "pending",
-                  "caller_execution_id": execution_id}
+        lifetime = arguments.get("ttl_seconds") if tool in {"browser___start", "code_interpreter___start"} else None
+        record = {"request_id": request_id, "tool": tool,
+                  "arguments": {key: value for key, value in provider_arguments.items() if key != "ttl_seconds"},
+                  "client_arguments": arguments, "status": "pending", "caller_execution_id": execution_id}
+        if lifetime is not None:
+            record["ttl_seconds"] = lifetime
         if execution_id:
             record["execution_id"] = execution_id
         try:
@@ -431,7 +459,7 @@ def handle(message):
             previous = load_operation(request_id)
             execution_conflict = (record["caller_execution_id"] != previous.get("caller_execution_id")
                                   and record["caller_execution_id"] != previous.get("execution_id"))
-            if previous["tool"] != tool or previous["arguments"] != arguments or execution_conflict:
+            if previous["tool"] != tool or previous.get("client_arguments", previous["arguments"]) != arguments or execution_conflict:
                 return operation_result({"status": "rejected", "message": "Request ID conflicts with stored tool or input"}, request_id)
             return submit_operation(previous, recover=True)
         return submit_operation(record)

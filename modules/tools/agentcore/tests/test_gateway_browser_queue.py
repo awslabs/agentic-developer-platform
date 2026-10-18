@@ -295,3 +295,215 @@ def test_ambiguous_browser_start_stays_unknown_when_cleanup_cannot_identify_prov
     assert session["state"] == "closing" and "cleanup_status" not in session
     assert restarted.operation_get({"execution_id": EXECUTION, "request_id": START_ID}, claims)["status"] == "unknown"
     assert calls == []
+
+
+def test_browser_provider_receives_original_bounded_deadline(browser):
+    claims = {**CLAIMS, "execution_deadline_at": 1200}
+    assert submit(browser, "start", START, claims)["status"] == "pending"
+    session = browser._read(browser._partition(claims, EXECUTION), "SESSION")
+    assert session["deadline_at"] == 1200
+    seen = []
+
+    def request(operation, payload):
+        json.dumps(payload)
+        assert type(payload["deadline_at"]) is int
+        seen.append((operation, payload))
+        return {"session_token": "private-token", "manifest": {"session_id": "private-provider"},
+                "view_id": "view-one", "observations": []}
+
+    GatewayBrowserConsumer(browser, lambda envelope: envelope["claims"],
+                           GatewayBrowserProvider(browser, request=request)).consume(receive(browser))
+    result = browser.operation_get({"execution_id": EXECUTION, "request_id": START_ID}, claims)
+    assert result["status"] == "confirmed"
+    assert seen == [("start", {"url": START["url"], "deadline_at": 1200})]
+
+
+@pytest.mark.parametrize("deadline", [999, 1901, "1200", True])
+def test_browser_refuses_expired_or_unbounded_deadline_without_provider(browser, deadline):
+    claims = {**CLAIMS, "execution_deadline_at": deadline}
+    with pytest.raises(HTTPException) as denied:
+        submit(browser, "start", START, claims)
+    assert denied.value.status_code == 403
+    assert browser._read(browser._partition(claims, EXECUTION), "SESSION") is None
+
+
+def test_browser_queue_delay_past_signed_deadline_does_not_dispatch(browser):
+    claims = {**CLAIMS, "execution_deadline_at": 1050}
+    submit(browser, "start", START, claims)
+    message = receive(browser)
+    browser.clock = lambda: 1050
+    dispatched = []
+    GatewayBrowserConsumer(browser, lambda envelope: envelope["claims"],
+                           lambda *args: dispatched.append(args)).consume(message)
+    assert dispatched == []
+    partition = browser._partition(claims, EXECUTION)
+    assert browser._read(partition, "OP#" + START_ID)["state"] == "failed"
+
+
+def close_execution(browser):
+    arguments = {"execution_id": EXECUTION}
+    return browser.execution_close(arguments, CLAIMS,
+        lambda: (CLAIMS, arguments, "browser", "execution_close"))
+
+
+@pytest.mark.parametrize("timing", ["before_consumer", "during_authorization", "before_provider"])
+def test_close_fences_queued_and_admitted_start_before_dispatch(browser, timing):
+    submit(browser, "start", START)
+    message = receive(browser)
+    starts = []
+    provider = GatewayBrowserProvider(browser, request=lambda *args: starts.append(args))
+
+    def authorize(envelope):
+        if timing == "during_authorization":
+            assert close_execution(browser)["status"] == "pending"
+        return envelope["claims"]
+
+    def dispatch(*args):
+        if timing == "before_provider":
+            assert close_execution(browser)["status"] == "pending"
+        return provider(*args)
+
+    if timing == "before_consumer":
+        assert close_execution(browser)["status"] == "pending"
+    consumer = GatewayBrowserConsumer(browser, authorize, dispatch)
+    consumer.consume(message)
+    consumer.consume(message)
+    assert starts == []
+    session = browser._read(browser._partition(CLAIMS, EXECUTION), "SESSION")
+    assert session["state"] == "closing" and "provider_id" not in session
+    assert session["start_id"] == START_ID and session["generation"] == 1 and session["deadline_at"] == 1900
+
+
+@pytest.mark.parametrize("failed_copy", [None, "SESSION", "OP#" + START_ID, "both"])
+def test_inflight_start_retains_identity_for_close_without_reactivation(browser, monkeypatch, failed_copy):
+    from botocore.exceptions import ClientError
+    from agentcore_tools.browser_runtime import isolated_browser
+
+    submit(browser, "start", START)
+    message = receive(browser)
+    starts, stopped = [], []
+    terminated = False
+    original = browser.table.update_item
+
+    def update(**kwargs):
+        if (kwargs["UpdateExpression"].startswith("SET provider_token") and
+                failed_copy in {"both", kwargs["Key"]["arrived_at"]}):
+            raise ClientError({"Error": {"Code": "ConditionalCheckFailedException"}}, "UpdateItem")
+        return original(**kwargs)
+
+    monkeypatch.setattr(browser.table, "update_item", update)
+
+    def request(operation, arguments):
+        starts.append((operation, arguments))
+        assert close_execution(browser)["status"] == "pending"
+        return {"session_token": "owned-token", "manifest": {"session_id": "provider-one"},
+                "view_id": "view-one", "observations": []}
+
+    def stop(provider_id):
+        stopped.append(provider_id)
+        return terminated
+
+    monkeypatch.setattr(isolated_browser, "stop_session", stop)
+    consumer = GatewayBrowserConsumer(browser, lambda envelope: envelope["claims"],
+                                     GatewayBrowserProvider(browser, request=request))
+    consumer.consume(message)
+    consumer.consume(message)
+    partition = browser._partition(CLAIMS, EXECUTION)
+    assert len(starts) == 1 and starts[0][1]["deadline_at"] == 1900
+    assert browser._read(partition, "OP#" + START_ID)["state"] == "unknown"
+    assert browser._read(partition, "SESSION")["state"] == "closing"
+    assert close_execution(browser)["status"] == "pending"
+    if failed_copy == "both":
+        assert stopped == []
+        assert "provider_id" not in browser._read(partition, "SESSION")
+        return
+    session = browser._read(partition, "SESSION")
+    assert session["provider_id"] == "provider-one" and session["provider_token"] == "owned-token"
+    assert session["start_id"] == START_ID and session["generation"] == 1 and session["deadline_at"] == 1900
+    assert stopped == ["provider-one"]
+    terminated = True
+    restarted = GatewayBrowser(table=browser.table, queue=browser.queue, clock=browser.clock)
+    assert close_execution(restarted)["termination_confirmed"] is True
+    closed = browser._read(partition, "SESSION")
+    assert closed["state"] == "closed" and closed["cleanup_status"] == "confirmed"
+    assert stopped == ["provider-one", "provider-one"] and len(starts) == 1
+
+
+@pytest.mark.parametrize("field,value", [("start_id", "different"), ("generation", 2),
+                                         ("execution_id", "different"), ("deadline_at", 1000),
+                                         ("deadline_at", 2000)])
+def test_start_boundary_refuses_changed_original_identity(browser, field, value):
+    submit(browser, "start", START)
+    starts = []
+    provider = GatewayBrowserProvider(browser, request=lambda *args: starts.append(args))
+
+    def dispatch(*args):
+        browser.table.update_item(Key=browser._key(browser._partition(CLAIMS, EXECUTION), "SESSION"),
+            UpdateExpression="SET #field = :value", ExpressionAttributeNames={"#field": field},
+            ExpressionAttributeValues={":value": value})
+        return provider(*args)
+
+    GatewayBrowserConsumer(browser, lambda envelope: envelope["claims"], dispatch).consume(receive(browser))
+    assert starts == []
+
+
+def test_racing_browser_close_requires_independent_get_of_retained_provider(browser, monkeypatch):
+    submit(browser, "start", START)
+    starts, reads, stops = [], [], []
+    terminated = False
+    client = boto3.client
+
+    class Control:
+        def get_browser_session(self, **kwargs):
+            reads.append(kwargs)
+            return {"status": "TERMINATED" if terminated else "READY"}
+
+        def stop_browser_session(self, **kwargs):
+            stops.append(kwargs)
+            return {}
+
+    monkeypatch.setattr(boto3, "client", lambda service, **kwargs:
+                        Control() if service == "bedrock-agentcore" else client(service, **kwargs))
+
+    def request(operation, arguments):
+        starts.append(operation)
+        close_execution(browser)
+        return {"session_token": "owned-token", "manifest": {"session_id": "provider-one"},
+                "view_id": "view-one", "observations": []}
+
+    GatewayBrowserConsumer(browser, lambda envelope: envelope["claims"],
+                           GatewayBrowserProvider(browser, request=request)).consume(receive(browser))
+    assert close_execution(browser)["status"] == "pending"
+    assert len(reads) == 2 and len(stops) == 1
+    assert all(item == {"browserIdentifier": "aws.browser.v1", "sessionId": "provider-one"}
+               for item in reads + stops)
+    terminated = True
+    assert close_execution(browser)["provider_status"] == "TERMINATED"
+    assert len(reads) == 3 and len(stops) == 1 and starts == ["start"]
+
+
+def test_provider_start_cannot_reuse_original_under_foreign_owner(browser):
+    submit(browser, "start", START)
+    starts = []
+    provider = GatewayBrowserProvider(browser, request=lambda *args: starts.append(args))
+    foreign = {**CLAIMS, "principal": {**CLAIMS["principal"], "user_id": "foreign"}}
+    with pytest.raises(HTTPException) as missing:
+        provider("start", START, foreign)
+    assert missing.value.status_code == 404 and starts == []
+
+
+@pytest.mark.parametrize("field,value", [("request_id", "different"), ("execution_id", "different"),
+                                         ("generation", 2), ("execution_deadline_at", 2000)])
+def test_provider_boundary_refuses_changed_original_operation(browser, field, value):
+    submit(browser, "start", START)
+    starts = []
+    provider = GatewayBrowserProvider(browser, request=lambda *args: starts.append(args))
+
+    def dispatch(*args):
+        browser.table.update_item(Key=browser._key(browser._partition(CLAIMS, EXECUTION), "OP#" + START_ID),
+            UpdateExpression="SET #field = :value", ExpressionAttributeNames={"#field": field},
+            ExpressionAttributeValues={":value": value})
+        return provider(*args)
+
+    GatewayBrowserConsumer(browser, lambda envelope: envelope["claims"], dispatch).consume(receive(browser))
+    assert starts == []

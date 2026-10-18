@@ -71,6 +71,7 @@ jobs:
           STATE_LOCK_TABLE: ${{ vars.ADP_SHARED_TOOLS_LOCK_TABLE }}
           EXPECTED_AWS_ACCOUNT_ID: ${{ inputs.expected_account_id }}
           AWS_REGION: ${{ inputs.aws_region }}
+          TARGET_ENVIRONMENT: ${{ inputs.target_environment }}
         run: |
           set -euo pipefail
           umask 077

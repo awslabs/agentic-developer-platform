@@ -323,4 +323,3 @@ describe('action matrix — buttons derive from status + observed_state', () => 
     expect(posted).not.toContain('start');
   });
 });
-

@@ -88,14 +88,14 @@ test.each(['protected', 'shared', 'protected-responses', 'protected-tools'])('%s
     const responses = mode === 'protected-responses';
     const tools = mode === 'protected-tools';
     const bytes = responses ? Buffer.from('{"model":"openai.gpt-6-sol","input":"hello"}') : Buffer.from('{  "literal": "a\\nb", "messages": [] }');
-    const request = (requestedPath = tools ? '/tools/call' : responses ? '/openai/v1/responses' : '/v1/messages') => new Promise<number>((resolve, reject) => {
+    const request = (requestedPath = tools ? '/tools/call' : responses ? '/openai/v1/responses' : '/v1/messages', payload = bytes) => new Promise<number>((resolve, reject) => {
       const req = http.request({ hostname: '127.0.0.1', port, path: requestedPath, method: 'POST', headers: {
-        'content-type': 'application/json', 'content-length': bytes.length,
+        'content-type': 'application/json', 'content-length': payload.length,
         'x-adp-run-credential': 'forged', 'x-adp-workload-token': 'forged', 'x-agent-runid': 'forged',
         'x-adp-report-credential': 'forged-report',
       } }, res => { res.resume(); res.on('end', () => resolve(res.statusCode!)); });
       req.on('error', reject);
-      req.end(bytes);
+      req.end(payload);
     });
     const firstStatus = await request();
     if (firstStatus !== 200) throw new Error(`Proxy returned ${firstStatus}: ${proxyErrors}`);
@@ -136,16 +136,24 @@ test.each(['protected', 'shared', 'protected-responses', 'protected-tools'])('%s
       expect(captures[3].path).toBe('/api/agent/tools?live=true');
       expect(captures[3].headers['x-adp-run-credential']).toBe('refreshed-credential');
       expect(captures[3].headers['x-adp-workload-token']).toBe('current-pod');
+      const original = Buffer.from(JSON.stringify({ tool: 'browser___start', arguments: { url: 'https://example.org' },
+        request_id: '00000000-0000-4000-8000-000000000099', ttl_seconds: 2 }));
+      expect(await request('/tools/operations/recover', original)).toBe(200);
+      expect(captures[4].path).toBe('/api/agent/tools/operations/recover');
+      expect(captures[4].body.equals(original)).toBe(true);
+      expect(captures[4].headers['x-adp-run-credential']).toBe('refreshed-credential');
+      expect(captures[4].headers['x-adp-workload-token']).toBe('current-pod');
+      expect(captures[4].headers['x-agent-runid']).toBe('protected-run');
     } else {
       expect(await request('/tools/call')).toBe(404);
     }
-    expect(captures).toHaveLength(tools ? 4 : 2);
+    expect(captures).toHaveLength(tools ? 5 : 2);
     expect(await request('/tools/../internal/v1/agent')).toBe(404);
     expect(await request('/tools/%2e%2e/internal')).toBe(404);
-    expect(captures).toHaveLength(tools ? 4 : 2);
+    expect(captures).toHaveLength(tools ? 5 : 2);
     fs.unlinkSync(credential);
     expect(await request()).toBe(502);
-    expect(captures).toHaveLength(tools ? 4 : 2);
+    expect(captures).toHaveLength(tools ? 5 : 2);
   } finally {
     if (proxy && proxy.exitCode === null) {
       const exited = new Promise<void>(resolve => proxy!.once('exit', () => resolve()));

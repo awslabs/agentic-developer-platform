@@ -43,9 +43,7 @@ resource "aws_iam_role" "facade" {
       Principal = { Federated = var.eks_oidc_provider_arn }
       Condition = { StringEquals = {
         "${local.facade_issuer}:aud" = "sts.amazonaws.com"
-        # The façade and its execution reconciler are one component with one
-        # table; the reconciler service account shares the runtime role.
-        "${local.facade_issuer}:sub" = ["system:serviceaccount:adp-gateway:tools-facade", "system:serviceaccount:adp-gateway:tools-facade-reconciler"]
+        "${local.facade_issuer}:sub" = "system:serviceaccount:adp-gateway:tools-facade"
       } }
     }]
   })
@@ -71,7 +69,7 @@ resource "aws_iam_role_policy" "facade" {
       { Sid = "InvokeGatewayToolsAuthorize", Effect = "Allow", Action = "execute-api:Invoke", Resource = "${var.gateway_internal_api_execution_arn}/POST/internal/v1/tools/authorize" },
       { Sid = "SignPrincipalAssertions", Effect = "Allow", Action = "kms:Sign", Resource = aws_kms_key.assertion[0].arn },
       { Sid = "OwnExecutionRecords", Effect = "Allow", Action = [
-        "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:Query",
+        "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:Query", "dynamodb:Scan",
         "dynamodb:ConditionCheckItem", "dynamodb:TransactWriteItems", "dynamodb:TransactGetItems",
       ], Resource = [aws_dynamodb_table.executions.arn, "${aws_dynamodb_table.executions.arn}/index/*"] },
     ]

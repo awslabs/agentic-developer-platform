@@ -64,9 +64,11 @@ locals {
   tools_build_source  = "${local.tools_state_bucket}/codebuild/src/adp-tools-${var.environment}-facade-build/*"
   tools_ssm_release = [for key in [
     "gateway-id", "gateway-arn", "gateway-url", "kms-key-arn", "caller-role-arn",
-    "target-role-arn", "targets", "assertion-signing-key-arn", "execution-table-name", "release",
+    "target-role-arn", "targets", "assertion-signing-key-arn", "execution-table-name",
+    "shared-tools-lambda-arn", "release",
   ] : "arn:aws:ssm:${var.aws_region}:${local.tools_account}:parameter/adp/${var.environment}/tools/${key}"]
   tools_ssm_read_only = [
+    "arn:aws:ssm:${var.aws_region}:${local.tools_account}:parameter/adp/${var.environment}/tools/reconciler-signing-key-arn",
     "arn:aws:ssm:${var.aws_region}:${local.tools_account}:parameter/adp/${var.environment}/gateway/internal-plane-alb-dns",
     "arn:aws:ssm:${var.aws_region}:${local.tools_account}:parameter/adp/${var.environment}/gateway/apigw-invoke-url",
   ]

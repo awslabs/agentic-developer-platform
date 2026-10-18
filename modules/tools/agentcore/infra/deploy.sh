@@ -18,6 +18,13 @@ case "$mode" in
     vars_file=$(realpath "$3")
     plan_file=$(realpath -m "$4")
     image_vars=("-var=aws_account_id=$expected_account" "-var=aws_region=$target_region")
+    if [[ -n "${ADP_TOOLS_ENVIRONMENT:-}" ]]; then
+      [[ "$ADP_TOOLS_ENVIRONMENT" =~ ^(dev|prod)$ ]] || { echo 'Invalid tools environment' >&2; exit 2; }
+      worker_key=$(aws ssm get-parameter --name "/adp/${ADP_TOOLS_ENVIRONMENT}/tools/reconciler-signing-key-arn" --region "$target_region" --query Parameter.Value --output text)
+      [[ "$worker_key" =~ ^arn:aws:kms:${target_region}:${expected_account}:key/[a-fA-F0-9-]+$ ]] || { echo 'Missing cleanup-only signing key; apply the scoped tools bootstrap first' >&2; exit 2; }
+      image_vars+=("-var=tools_reconciler_key_arn=$worker_key"
+                   "-var=tools_reconciler_role_arn=arn:aws:iam::${expected_account}:role/adp-${ADP_TOOLS_ENVIRONMENT}-role-tools-reconciler")
+    fi
     for variable in image_uri browser_service_image; do
       env_name="TF_VAR_$variable"
       if [[ -n "${!env_name:-}" ]]; then

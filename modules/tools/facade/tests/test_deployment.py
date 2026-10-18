@@ -40,6 +40,30 @@ def test_deadline_worker_has_its_own_minute_schedule_and_identity():
     assert pod["containers"][0]["command"] == ["python", "-m", "tools_facade.reconciler"]
     facade_image = manifest("deployment.yaml")["spec"]["template"]["spec"]["containers"][0]["image"]
     assert pod["containers"][0]["image"] == facade_image
+    values = {entry["name"]: entry["value"] for entry in pod["containers"][0]["env"]}
+    assert values["ADP_TOOLS_RECONCILER_KEY_ARN"] == "__TOOLS_RECONCILER_SIGNING_KEY_ARN__"
+    assert values["ADP_TOOLS_RECONCILER_ROLE_ARN"] == "__TOOLS_RECONCILER_IRSA_ROLE_ARN__"
+    assert values["ADP_TOOLS_CLEANUP_LAMBDA_ARN"] == "__TOOLS_CLEANUP_LAMBDA_ARN__"
+    assert values["ADP_TOOLS_CLEANUP_BATCH_SIZE"] == "50"
+    eks = (ROOT / "platform/infra/modules/eks/main.tf").read_text()
+    policy = eks.split('resource "aws_iam_role_policy" "tools_reconciler"', 1)[1].split("resource ", 1)[0]
+    assert '"dynamodb:GetItem", "dynamodb:UpdateItem"' in policy
+    assert 'Resource = var.tools_execution_table_arn' in policy
+    assert '"dynamodb:Scan"' in policy
+    facade_policy = (ROOT / "modules/tools/platform/bootstrap/facade.tf").read_text()
+    assert '"dynamodb:Scan"' in facade_policy
+    assert "bedrock-agentcore:InvokeGateway" not in policy
+    bootstrap = (ROOT / "modules/tools/platform/bootstrap/main.tf").read_text()
+    scoped = bootstrap.split('resource "aws_iam_role_policy" "reconciler_provider"', 1)[1].split("resource ", 1)[0]
+    assert 'Action = "kms:Sign", Resource = aws_kms_key.reconciler[0].arn' in scoped
+    assert 'Action = "lambda:InvokeFunction"' in scoped
+    assert 'Action = "kms:Sign", Resource = aws_kms_key.assertion[0].arn' not in scoped
+    assert '"${local.facade_issuer}:sub" = "system:serviceaccount:adp-gateway:tools-facade"' in (
+        ROOT / "modules/tools/platform/bootstrap/facade.tf").read_text()
+    release = (ROOT / "modules/tools/facade/deploy.sh").read_text()
+    assert 'aws lambda get-function-configuration --function-name "$cleanup_lambda"' in release
+    assert '.Environment.Variables.ADP_TOOLS_RECONCILER_KEY_ARN == $key' in release
+    assert 's|__TOOLS_RECONCILER_IRSA_ROLE_ARN__|${reconciler_role}|' in release
 
 
 def test_edge_and_sigv4_agent_routes_preserve_facade_paths():

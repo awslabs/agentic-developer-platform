@@ -45,6 +45,24 @@ Do not use these steps on prod: prod remains dispatch-only with a human reviewer
    unsuspending it. The release Role can read/patch only these named objects;
    it cannot create anything or edit another workload, Role, Secret or token.
 
+The cleanup CronJob selects up to 50 due records per minute. Its 45-second
+processing window leaves five seconds before Kubernetes terminates the job.
+Scheduled DynamoDB, KMS and Lambda clients use explicit connect/read timeouts
+and one SDK attempt; socket settings do not bound DNS, credential discovery or
+the complete lifetime of a streaming response. The job deadline remains the
+final process bound. Before claiming a provider cleanup, the worker reserves
+time for signing, invocation and durable outcome storage. It can still finish
+cheap records when another provider call no longer fits.
+
+Deferred work retains its due record without adding a cleanup attempt. A lost
+provider response retains the original execution, unknown outcome and scheduled
+retry, including when the remaining window prevents another database write.
+The summary reports selected, processed and deferred records plus deadline
+exhaustion; processed does not mean provider termination was confirmed. Verify
+the actual backlog, successful scheduled runs and provider termination evidence
+after deployment. A larger batch improves throughput but does not guarantee a
+600-second reconciliation deadline under arbitrary backlog or provider outages.
+
 ## Protected GitHub configuration
 
 The repository environment owner creates or verifies `adp-tools-deploy-dev` in

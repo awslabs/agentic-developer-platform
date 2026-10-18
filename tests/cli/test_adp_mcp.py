@@ -74,6 +74,13 @@ class Gateway(BaseHTTPRequestHandler):
                     type(self).drop_response = False
                     self.connection.shutdown(socket.SHUT_RDWR)
                     return
+        elif self.path in {"/api/agent/tools/operations/recover", "/tools/operations/recover"}:
+            call = self.requests[-1][2]
+            existing = self.receipts.get(call["request_id"])
+            if not existing or existing["arguments"] != call["arguments"]:
+                self.send_error(404)
+                return
+            body = existing["receipt"]
         elif self.path.startswith("/api/agent/tools/executions/") and "/close?" in self.path:
             body = {"execution_id": urlsplit(self.path).path.split("/")[-2],
                     "state": self.close_state, "cleanup_status": self.cleanup_status}
@@ -322,7 +329,7 @@ def test_mid_session_uses_fresh_token_for_each_request(client, tmp_path):
         'count=$((count + 1))\nprintf "%s" "$count" > "$HOME/token-count"\n'
         'if [ "$count" -eq 1 ]; then printf "old-token\\n"; else printf "refreshed-token\\n"; fi\n'
     )
-    messages = invoke(packet("tools/list", 1), packet("tools/call", 2, {"name": "websearch___search"}))
+    messages = invoke(packet("tools/list", 1), packet("tools/call", 2, {"name": "websearch___search", "arguments": {"query": "example"}}))
     assert all("result" in message for message in messages)
     assert [request[1]["Authorization"] for request in Gateway.requests] == [
         "Bearer old-token", "Bearer refreshed-token"]
@@ -334,7 +341,7 @@ def test_dead_refresh_token_returns_login_error_without_replaying_call(client, t
         '#!/bin/sh\nif [ -f "$HOME/token-used" ]; then exit 1; fi\n'
         'touch "$HOME/token-used"\nprintf "first-token\\n"\n'
     )
-    result = invoke(packet("tools/list", 1), packet("tools/call", 2, {"name": "websearch___search"}))
+    result = invoke(packet("tools/list", 1), packet("tools/call", 2, {"name": "websearch___search", "arguments": {"query": "example"}}))
     assert result[0]["result"]["tools"]
     assert result[1]["result"]["isError"]
     error_text = json.loads(result[1]["result"]["content"][0]["text"])
@@ -498,7 +505,7 @@ def test_lost_reply_restarts_without_automatic_replay(client):
 
     recovered = invoke(packet("tools/call", 8, {"name": "adp___operations_list"}))[0]
     operations = json.loads(recovered["result"]["content"][0]["text"])["operations"]
-    assert operations == [{"request_id": request_id, "tool": "websearch___search",
+    assert operations == [{"operation_ref": request_id, "request_id": request_id, "tool": "websearch___search",
                            "execution_id": None, "status": "unknown"}]
     assert len(Gateway.requests) == 1
     retry = invoke(packet("tools/call", 9, {"name": "adp___operation_retry",
@@ -508,6 +515,7 @@ def test_lost_reply_restarts_without_automatic_replay(client):
     assert receipt["operation_ref"] == request_id
     assert Gateway.provider_calls == 1
     assert [entry[2]["request_id"] for entry in Gateway.requests] == [request_id, request_id]
+    assert Gateway.requests[-1][0] == "/api/agent/tools/operations/recover"
     saved = json.loads((Path(env["BG_CONFIG_DIR"]) / "tool-operations" / f"{request_id}.json").read_text())
     assert saved["status"] == "confirmed"
     assert saved["execution_id"] == receipt["execution_id"]
@@ -515,14 +523,12 @@ def test_lost_reply_restarts_without_automatic_replay(client):
 
 def test_changed_input_with_original_request_id_conflicts_without_dispatch(client):
     invoke, _, _ = client
-    request_id = str(uuid4())
-    first = packet("tools/call", 1, {"name": "websearch___search", "arguments": {"query": "original"},
-                                     "request_id": request_id})
-    changed = packet("tools/call", 2, {"name": "websearch___search", "arguments": {"query": "changed"},
-                                       "request_id": request_id})
-    result = invoke(first, changed)
-    assert not result[0]["result"]["isError"]
-    refusal = json.loads(result[1]["result"]["content"][0]["text"])
+    first = invoke(packet("tools/call", 1, {"name": "websearch___search", "arguments": {"query": "original"}}))[0]
+    assert not first["result"]["isError"]
+    request_id = json.loads(first["result"]["content"][0]["text"])["operation_ref"]
+    changed = packet("tools/call", 2, {"name": "adp___operation_retry", "arguments": {
+        "operation_ref": request_id, "tool": "websearch___search", "arguments": {"query": "changed"}}})
+    refusal = json.loads(invoke(changed)[0]["result"]["content"][0]["text"])
     assert refusal["status"] == "rejected"
     assert refusal["operation_ref"] == request_id
     assert Gateway.provider_calls == 1
@@ -531,12 +537,12 @@ def test_changed_input_with_original_request_id_conflicts_without_dispatch(clien
 
 def test_explicit_same_payload_retry_keeps_original_execution(client):
     invoke, _, _ = client
-    request_id = str(uuid4())
-    first = packet("tools/call", 1, {"name": "websearch___search", "arguments": {"query": "original"},
-                                     "request_id": request_id})
-    result = invoke(first, packet("tools/call", 2, {"name": "adp___operation_retry",
-                                                   "arguments": {"request_id": request_id}}))
-    receipts = [json.loads(response["result"]["content"][0]["text"]) for response in result]
+    first = invoke(packet("tools/call", 1, {"name": "websearch___search", "arguments": {"query": "original"}}))[0]
+    receipt = json.loads(first["result"]["content"][0]["text"])
+    request_id = receipt["operation_ref"]
+    retry = invoke(packet("tools/call", 2, {"name": "adp___operation_retry", "arguments": {
+        "operation_ref": request_id, "tool": "websearch___search", "arguments": {"query": "original"}}}))[0]
+    receipts = [receipt, json.loads(retry["result"]["content"][0]["text"])]
     assert receipts[0]["request_id"] == receipts[1]["request_id"] == request_id
     assert receipts[0]["execution_id"] == receipts[1]["execution_id"]
     assert Gateway.provider_calls == 1
@@ -556,7 +562,7 @@ def test_operation_list_excludes_saved_tool_inputs(client):
 
 def test_offline_cli_recovers_reference_even_without_gateway(client, tmp_path):
     invoke, env, _ = client
-    call = invoke(packet("tools/call", 1, {"name": "websearch___search"}))[0]
+    call = invoke(packet("tools/call", 1, {"name": "websearch___search", "arguments": {"query": "example"}}))[0]
     request_id = json.loads(call["result"]["content"][0]["text"])["operation_ref"]
     (tmp_path / "bin/adp").write_text("#!/bin/sh\nexit 1\n")
     result = subprocess.run([sys.executable, str(tmp_path / "bin/adp-mcp.py"), "operations"],
@@ -588,7 +594,7 @@ def test_owned_status_artifact_and_idempotent_close_after_token_refresh(client, 
     token_command.write_text('#!/bin/sh\ncount=$(cat "$HOME/token-count" 2>/dev/null || printf 0)\n'
                              'count=$((count + 1))\nprintf "%s" "$count" > "$HOME/token-count"\n'
                              f'if [ "$count" -eq 1 ]; then echo {original}; else echo {refreshed}; fi\n')
-    initial = invoke(packet("tools/call", 1, {"name": "websearch___search"}))[0]["result"]
+    initial = invoke(packet("tools/call", 1, {"name": "websearch___search", "arguments": {"query": "example"}}))[0]["result"]
     request_id = json.loads(initial["content"][0]["text"])["operation_ref"]
     assert not initial["isError"]
     calls = [packet("tools/call", index, {"name": tool, "arguments": {"request_id": request_id}})
@@ -616,7 +622,7 @@ def test_foreign_owner_denied_and_unknown_or_failed_outcome_is_not_success(clien
     invoke, _, _ = client
     original = fake_token(sub="person-one", iss="https://login.example.invalid", iat=1)
     (tmp_path / "bin/adp").write_text(f'#!/bin/sh\necho {original}\n')
-    first = invoke(packet("tools/call", 1, {"name": "websearch___search"}))[0]["result"]
+    first = invoke(packet("tools/call", 1, {"name": "websearch___search", "arguments": {"query": "example"}}))[0]["result"]
     request_id = json.loads(first["content"][0]["text"])["operation_ref"]
     status = packet("tools/call", 2, {"name": "adp___operation_status", "arguments": {"request_id": request_id}})
     artifact = packet("tools/call", 3, {"name": "adp___artifact_read", "arguments": {"request_id": request_id}})
@@ -642,7 +648,7 @@ def test_foreign_owner_denied_and_unknown_or_failed_outcome_is_not_success(clien
 
 def test_chunked_result_has_full_digest_and_rejects_invalid_range(client):
     invoke, _, _ = client
-    first = invoke(packet("tools/call", 1, {"name": "websearch___search"}))[0]["result"]
+    first = invoke(packet("tools/call", 1, {"name": "websearch___search", "arguments": {"query": "example"}}))[0]["result"]
     request_id = json.loads(first["content"][0]["text"])["operation_ref"]
     Gateway.receipts[request_id]["receipt"]["result"] = {"payload": "x" * 8200}
     content = bytearray()
@@ -668,7 +674,7 @@ def test_chunked_result_has_full_digest_and_rejects_invalid_range(client):
 def test_read_only_recovery_with_lost_execution_id_never_dispatches(client):
     invoke, _, _ = client
     Gateway.drop_response = True
-    initial = invoke(packet("tools/call", 1, {"name": "websearch___search"}))[0]["result"]
+    initial = invoke(packet("tools/call", 1, {"name": "websearch___search", "arguments": {"query": "example"}}))[0]["result"]
     request_id = json.loads(initial["content"][0]["text"])["operation_ref"]
     for name in ("adp___operation_status", "adp___artifact_read", "adp___execution_close"):
         result = invoke(packet("tools/call", 2, {"name": name, "arguments": {"request_id": request_id}}))[0]["result"]
@@ -711,17 +717,18 @@ def test_installed_mcp_proxy_needs_no_laptop_configuration(client, tmp_path):
 
 def test_identical_call_after_restart_reads_learned_execution(client):
     invoke, _, _ = client
-    params = {"name": "websearch___search", "arguments": {"query": "once"}, "request_id": str(uuid4())}
+    params = {"name": "websearch___search", "arguments": {"query": "once"}}
     first = invoke(packet("tools/call", 1, params))[0]["result"]
-    second = invoke(packet("tools/call", 2, params))[0]["result"]
+    reference = json.loads(first["content"][0]["text"])["operation_ref"]
+    second = invoke(packet("tools/call", 2, {"name": "adp___operation_retry", "arguments": {
+        "operation_ref": reference, "tool": "websearch___search", "arguments": params["arguments"]}}))[0]["result"]
     assert not first["isError"] and not second["isError"]
     assert json.loads(first["content"][0]["text"]) == json.loads(second["content"][0]["text"])
     assert Gateway.provider_calls == 1
     assert Gateway.requests[-1][0].startswith("/api/agent/tools/executions/")
     assert Gateway.requests[-1][2] is None
-    conflicting = invoke(packet("tools/call", 3, {**params, "execution_id": str(uuid4())}))[0]["result"]
-    assert conflicting["isError"]
-    assert json.loads(conflicting["content"][0]["text"])["status"] == "rejected"
+    conflicting = invoke(packet("tools/call", 3, {**params, "execution_id": str(uuid4())}))[0]
+    assert "error" in conflicting
     assert len(Gateway.requests) == 2
 
 
@@ -734,7 +741,7 @@ def test_proxy_lost_reply_retry_keeps_original_run(client, tmp_path, changed):
     env.update(SIGV4_PROXY_TARGET="https://gateway.example.invalid/agent", SIGV4_PROXY_PORT=str(server.server_port),
                ADP_RUN_CREDENTIAL_FILE=str(credential))
     Gateway.drop_response = True
-    first = invoke(packet("tools/call", 1, {"name": "websearch___search"}))[0]["result"]
+    first = invoke(packet("tools/call", 1, {"name": "websearch___search", "arguments": {"query": "example"}}))[0]["result"]
     receipt = json.loads(first["content"][0]["text"])
     assert receipt["status"] == "unknown" and Gateway.provider_calls == 1
     retry = packet("tools/call", 2, {"name": "adp___operation_retry", "arguments": {"request_id": receipt["operation_ref"]}})
@@ -752,17 +759,13 @@ def test_proxy_lost_reply_retry_keeps_original_run(client, tmp_path, changed):
 def test_record_without_saved_binding_never_resubmits(client, lost_reply):
     invoke, env, _ = client
     Gateway.drop_response = lost_reply
-    first = invoke(packet("tools/call", 1, {"name": "websearch___search"}))[0]["result"]
+    first = invoke(packet("tools/call", 1, {"name": "websearch___search", "arguments": {"query": "example"}}))[0]["result"]
     request_id = json.loads(first["content"][0]["text"])["operation_ref"]
     path = Path(env["BG_CONFIG_DIR"]) / "tool-operations" / f"{request_id}.json"
     record = json.loads(path.read_text())
     del record["binding"]
     path.write_text(json.dumps(record))
     result = invoke(packet("tools/call", 2, {"name": "adp___operation_retry", "arguments": {"request_id": request_id}}))[0]["result"]
-    if lost_reply:
-        assert result["isError"] and json.loads(result["content"][0]["text"])["status"] == "rejected"
-        assert len(Gateway.requests) == 1
-    else:
-        assert not result["isError"] and len(Gateway.requests) == 2
-        assert Gateway.requests[-1][2] is None
+    assert result["isError"] and json.loads(result["content"][0]["text"])["status"] == "rejected"
+    assert len(Gateway.requests) == 1
     assert Gateway.provider_calls == 1
