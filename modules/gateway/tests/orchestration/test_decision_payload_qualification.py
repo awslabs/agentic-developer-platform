@@ -46,6 +46,7 @@ def parser_connection(request):
             cursor.execute(f'SET search_path="{schema}",pg_catalog')
             cursor.execute("SET statement_timeout = '10s'")
             cursor.execute(SQL.read_text())
+            cursor.execute(SQL.with_name("decision_repository_projection.sql").read_text())
         yield connection
     finally:
         connection.rollback()
@@ -103,6 +104,51 @@ def sql_flags(parser_connection):
 def test_postgres_decision_predicate_independent_cases(sql_flags, reason, expected):
     assert legacy_flags(reason) == expected
     assert sql_flags(reason) == expected
+
+
+@pytest.mark.parametrize(
+    "actor, actor_kind, payload, expected",
+    [
+        ("system:repository-evaluation", "service", '{"action":"repository_evaluation_blocked"}', 9),
+        ("system:repository-evaluation", "service", '{"contract":"repository-evaluation-refusal/v1","scope":{}}', 9),
+        ("system:repository-evaluation", "service", "[]", None),
+        ("system:repository-evaluation", "service", "malformed", None),
+        ("system:repository-evaluation", "human", "{}", None),
+        ("other", "service", "{}", None),
+    ],
+)
+def test_repository_refusal_category_matches_sqlite_and_preserves_v1(parser_connection, actor, actor_kind, payload, expected):
+    from src.orchestration.decision_sqlite import category
+
+    assert category("transition_rejected", actor, actor_kind, None, payload) == expected
+    with parser_connection, parser_connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT adp_decision_category_v1('transition_rejected', %s, %s, NULL, %s), "
+            "adp_decision_category_v2('transition_rejected', %s, %s, NULL, %s)",
+            (actor, actor_kind, payload, actor, actor_kind, payload),
+        )
+        assert cursor.fetchone() == (None, expected)
+
+
+@pytest.mark.parametrize(
+    "actor, actor_kind, expected",
+    [
+        ("system:repository-evaluation", "service", 10),
+        ("system:repository-evaluation", "human", 3),
+        ("other", "service", 3),
+    ],
+)
+def test_repository_result_has_its_own_bounded_category(parser_connection, actor, actor_kind, expected):
+    from src.orchestration.decision_sqlite import category
+
+    payload = '{"action":"repository_evaluation"}'
+    assert category("result_observed", actor, actor_kind, payload, None) == expected
+    with parser_connection, parser_connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT adp_decision_category_v1('result_observed', %s, %s, %s, NULL), adp_decision_category_v2('result_observed', %s, %s, %s, NULL)",
+            (actor, actor_kind, payload, actor, actor_kind, payload),
+        )
+        assert cursor.fetchone() == (3, expected)
 
 
 def test_postgres_decision_predicate_python_boundaries(sql_flags):

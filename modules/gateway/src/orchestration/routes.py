@@ -1717,11 +1717,19 @@ async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow
     observed_at: dict[str, tuple[int, str]] = {}
     admission_refusals: dict[str, dict] = {}
     evaluation_waits: dict[str, dict] = {}
+    repository_refusals: dict[str, object] = {}
+    repository_observations: dict[str, object] = {}
     developer_retries: dict[str, dict] = {}
     from .admission_diagnostics import ACTOR as ADMISSION_ACTOR
     from .admission_diagnostics import CONTRACT as ADMISSION_CONTRACT
+    from .repository_evaluation_diagnostics import ACTOR as REPOSITORY_ACTOR
+    from .repository_evaluation_diagnostics import current_diagnostic
 
     for decision in decisions:
+        if decision.kind == "transition_rejected" and decision.actor_id == REPOSITORY_ACTOR and decision.actor_kind == "service":
+            repository_refusals[decision.node_id] = decision
+        if decision.kind == "result_observed" and decision.actor_id == REPOSITORY_ACTOR and decision.actor_kind == "service":
+            repository_observations[decision.node_id] = decision
         if decision.kind == "developer_retry_checked" and decision.actor_id == "system:developer-recovery" and decision.actor_kind == "service":
             try:
                 retry = json.loads(decision.reason or "{}")
@@ -1885,6 +1893,7 @@ async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow
                     policy_hash=policy_inputs.policy.policy_hash if policy_inputs.policy else None,
                     admission_refusal=admission_refusals.get(node.id),
                     evaluation_wait=evaluation_waits.get(node.id),
+                    repository_refusal=await current_diagnostic(db, node, repository_refusals.get(node.id), repository_observations.get(node.id)),
                     developer_retry=developer_retries.get(node.id),
                     observed_at=observed_at[node.id][1] if node.id in observed_at and observed_at[node.id][0] == node.attempts else None,
                 ),

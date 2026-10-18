@@ -7,8 +7,8 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 
 
-def migration():
-    path = Path(__file__).parents[2] / "alembic/versions/104_decision_display_projection.py"
+def migration(revision="107_repository_eval_display"):
+    path = Path(__file__).parents[2] / f"alembic/versions/{revision}.py"
     spec = importlib.util.spec_from_file_location("decision_migration", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -18,4 +18,5 @@ def migration():
 def apply_migration(connection):
     context = MigrationContext.configure(connection)
     with Operations.context(context), context.begin_transaction():
+        migration("104_decision_display_projection").upgrade()
         migration().upgrade()

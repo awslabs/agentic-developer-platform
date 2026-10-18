@@ -149,7 +149,10 @@ export function NodeChip({ node, blockedBy = [], dependencies, dependencyWaveTit
           {node.kind === 'eval' && evaluationHold && node.delivery_progress && (
             <div className="mt-1 text-sm text-orange-900 dark:text-orange-200" data-testid={`node-eval-progress-${node.node_ref}`}>
               <p>{node.delivery_progress.detail}</p>
+              {node.delivery_progress.actor !== 'none' && <p>Responsible: {node.delivery_progress.actor.replace(/-/g, ' ')}</p>}
+              {node.delivery_progress.required_input && <p>Required input: {node.delivery_progress.required_input}</p>}
               {node.delivery_progress.next_action && <p>{node.delivery_progress.next_action}</p>}
+              {node.delivery_progress.observed_at && <p>Evidence recorded: <time dateTime={node.delivery_progress.observed_at}>{new Date(node.delivery_progress.observed_at).toLocaleString()}</time></p>}
               {node.delivery_progress.next_check_at && <p>Next check {new Date(node.delivery_progress.next_check_at).toLocaleString()}</p>}
             </div>
           )}

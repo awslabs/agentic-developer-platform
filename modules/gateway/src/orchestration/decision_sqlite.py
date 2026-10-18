@@ -18,7 +18,7 @@ def payload_flags(reason):
     )
 
 
-def category(kind, actor_id, actor_kind, reason, rejection_reason):
+def category_v1(kind, actor_id, actor_kind, reason, rejection_reason):
     if kind in {"node_stalled", "node_halted"}:
         return 1
     if kind in {"gate_approved", "gate_rejected"}:
@@ -43,6 +43,22 @@ def category(kind, actor_id, actor_kind, reason, rejection_reason):
     return None
 
 
+def category(kind, actor_id, actor_kind, reason, rejection_reason):
+    if kind == "result_observed" and actor_id == "system:repository-evaluation" and actor_kind == "service" and payload_flags(reason) & 1:
+        return 10
+    previous = category_v1(kind, actor_id, actor_kind, reason, rejection_reason)
+    if previous is not None:
+        return previous
+    if (
+        kind == "transition_rejected"
+        and actor_id == "system:repository-evaluation"
+        and actor_kind == "service"
+        and payload_flags(rejection_reason) & 1
+    ):
+        return 9
+    return None
+
+
 def clearer(kind, actor_id, actor_kind):
     if kind == "node_dispatched":
         return 1
@@ -52,10 +68,11 @@ def clearer(kind, actor_id, actor_kind):
 
 
 def register(connection):
-    if connection.info.get("adp_decision_predicates_v1"):
+    if connection.info.get("adp_decision_predicates_v2"):
         return
     dbapi_connection = connection.connection.dbapi_connection
     dbapi_connection.create_function("adp_decision_payload_flags_v1", 1, payload_flags, deterministic=True)
-    dbapi_connection.create_function("adp_decision_category_v1", 5, category, deterministic=True)
+    dbapi_connection.create_function("adp_decision_category_v1", 5, category_v1, deterministic=True)
+    dbapi_connection.create_function("adp_decision_category_v2", 5, category, deterministic=True)
     dbapi_connection.create_function("adp_decision_clearer_v1", 3, clearer, deterministic=True)
-    connection.info["adp_decision_predicates_v1"] = True
+    connection.info["adp_decision_predicates_v2"] = True

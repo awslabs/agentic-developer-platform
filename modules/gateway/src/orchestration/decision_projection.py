@@ -8,7 +8,7 @@ from datetime import datetime
 
 from sqlalchemy import text
 
-CATEGORY = "adp_decision_category_v1(kind, actor_id, actor_kind, reason, rejection_reason)"
+CATEGORY = "adp_decision_category_v2(kind, actor_id, actor_kind, reason, rejection_reason)"
 CLEARER = "adp_decision_clearer_v1(kind, actor_id, actor_kind)"
 OBSERVATION = "kind = 'result_observed' AND (adp_decision_payload_flags_v1(reason) & 4) = 4"
 COLUMNS = "id, node_id, kind, actor_id, actor_kind, reason, rejection_reason, created_at"
@@ -27,7 +27,7 @@ class DisplayDecision:
 
 
 def projection_sql(*, dispatch_only: bool = False, dialect: str = "postgresql") -> str:
-    categories = "(2)" if dispatch_only else ", ".join(f"({category})" for category in range(1, 9))
+    categories = "(2)" if dispatch_only else ", ".join(f"({category})" for category in range(1, 11))
     common = "org_id = :org_id AND flow_id = :flow_id AND node_id = selected.node_id"
     selectors = [("categories", f"{CATEGORY} = category.value AND {CATEGORY} IS NOT NULL")]
     if not dispatch_only:

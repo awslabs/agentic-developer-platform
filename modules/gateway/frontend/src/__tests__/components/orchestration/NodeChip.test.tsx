@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { NodeChip } from '@/components/orchestration/NodeChip';
 import type { GraphNode, StoryRun } from '@/types/orchestration';
 import evaluationRefusal from '../../fixtures/evaluation-refusal-node.json';
+import repositoryRefusal from '../../fixtures/repository-evaluation-refusal-node.json';
 
 const story: GraphNode = {
   id: 'story-1', epic_ref: 'epic-a', wave_ref: 'wave-1', node_ref: 'u1',
@@ -371,6 +372,24 @@ describe('actionable delivery status', () => {
 
 
 describe('evaluation exception', () => {
+  it('renders repository refusal owner, required input and recorded time, then clears on current graph refresh', () => {
+    const graphNode: GraphNode = { ...story, ...repositoryRefusal, kind: 'eval', state: 'ready', display_state: 'stalled' };
+    const view = render(card(graphNode));
+    const diagnostic = screen.getByTestId('node-eval-progress-u1');
+    expect(screen.getByTestId('node-reason-u1')).toHaveTextContent('Evidence needed');
+    expect(diagnostic).toHaveTextContent('Responsible: flow owner');
+    expect(diagnostic).toHaveTextContent(repositoryRefusal.delivery_progress.required_input);
+    expect(diagnostic).toHaveTextContent(repositoryRefusal.delivery_progress.next_action);
+    expect(diagnostic.querySelector('time')?.getAttribute('datetime')).toBe(repositoryRefusal.delivery_progress.observed_at);
+    view.rerender(card({ ...graphNode, display_state: 'queued', delivery_progress: {
+      stage: 'ready', actor: 'engine', detail: 'Evaluation is ready for the next engine check.',
+      automation: 'not_started', blockers: [], blocker: null,
+    } }));
+    expect(screen.queryByTestId('node-eval-progress-u1')).not.toBeInTheDocument();
+    expect(screen.queryByText('Evidence needed')).not.toBeInTheDocument();
+    expect(screen.getByText('Ready for evaluation')).toBeVisible();
+  });
+
   it('renders the graph API admission refusal contract as an actionable evaluation node', () => {
     const graphNode: GraphNode = { ...story, ...evaluationRefusal, kind: 'eval', state: 'ready', display_state: 'stalled' };
     render(card(graphNode));

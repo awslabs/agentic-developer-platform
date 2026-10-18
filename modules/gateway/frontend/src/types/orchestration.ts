@@ -207,6 +207,7 @@ export interface StoryExecution {
 }
 
 export interface DeliveryProgress {
+  required_input?: string | null;
   stage: string;
   actor: string;
   detail: string;

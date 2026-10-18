@@ -36,11 +36,11 @@ from .models import (
 )
 from .pr_bindings import active_binding_for_node, binding_scope_matches
 from .repository_evaluation_contract import Contract, DeploymentSourceReceipt, Digest, Name, PullReceipt, WorkflowReceipt, canonical, harness_digest
+from .repository_evaluation_diagnostics import ACTOR, evaluation_scope, scoped_refusal
 from .repository_evaluation_provider import RepositoryEvidenceProvider, require
 from .review_cycle import CycleBlockedError
 from .state import ActorKind, NodeState, transition
 
-ACTOR = "system:repository-evaluation"
 logger = logging.getLogger(__name__)
 OBSERVATION_TIMEOUT_SECONDS = 15
 
@@ -358,7 +358,9 @@ async def authorize(session, node, plan, spec, binding, provider, *, exclude_cur
     return (attached[0].id if attached is not None else None), policy.policy_hash
 
 
-async def record(session, node, payload, *, rejection=False, before=None):
+async def record(session, node, payload, *, rejection=False, before=None, refusal_scope=None):
+    if rejection:
+        payload = scoped_refusal(payload, refusal_scope)
     text = canonical(payload)
     require(len(text) <= 512 * 1024, "receipt_size_limit")
     # A repeated blocker still advances the observation cursor so the next tick
@@ -368,8 +370,10 @@ async def record(session, node, payload, *, rejection=False, before=None):
         select(OrchestrationDecision)
         .where(
             OrchestrationDecision.org_id == node.org_id,
+            OrchestrationDecision.flow_id == node.flow_id,
             OrchestrationDecision.node_id == node.id,
             OrchestrationDecision.actor_id == ACTOR,
+            OrchestrationDecision.actor_kind == "service",
         )
         .order_by(OrchestrationDecision.created_at.desc(), OrchestrationDecision.id.desc())
         .limit(1)
@@ -455,6 +459,7 @@ async def block_on_required_inputs(session, node):
             next_action="Satisfy the named prerequisites under the accepted plan before retrying this evaluation.",
         ),
         rejection=True,
+        refusal_scope=await evaluation_scope(session, node),
     )
     return True
 
@@ -476,6 +481,9 @@ async def _observe_within_budget(session, node, accepted, *, provider=None):
     settlement = None
     expected_plan = plan.id, plan.version, plan.plan_hash
     expected_attempt = node.attempts
+    # Capture before provider I/O. Refusal after an amendment must retain the
+    # scope that was actually observed, not acquire the replacement's identity.
+    refusal_scope = await evaluation_scope(session, node, accepted=accepted)
     try:
         require(node.state == "ready", "node_not_ready")
         flow = await session.get(OrchestrationFlow, node.flow_id)
@@ -583,6 +591,7 @@ async def _observe_within_budget(session, node, accepted, *, provider=None):
                 next_action="Recheck authenticated repository evidence on the next engine tick.",
             ),
             rejection=True,
+            refusal_scope=refusal_scope,
         )
         return True
 

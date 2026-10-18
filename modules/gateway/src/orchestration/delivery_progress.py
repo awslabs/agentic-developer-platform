@@ -18,6 +18,7 @@ class DeliveryProgress(BaseModel):
     blocker: str | None = None
     blockers: list[str] = Field(default_factory=list)
     next_action: str | None = None
+    required_input: str | None = None
     scheduled_action: str | None = None
     next_check_at: str | None = None
     observed_at: str | None = None
@@ -269,6 +270,7 @@ def node_progress(
     policy_hash=None,
     admission_refusal=None,
     evaluation_wait=None,
+    repository_refusal=None,
     developer_retry=None,
     observed_at=None,
 ) -> DeliveryProgress | None:
@@ -293,6 +295,23 @@ def node_progress(
             admission = _admission_progress(node, plan_version, policy_hash, admission_refusal)
             if admission is not None:
                 return admission
+            if repository_refusal is not None:
+                from .repository_evaluation_diagnostics import DETAILS
+
+                code = repository_refusal.get("code")
+                if code in DETAILS:
+                    owner, detail, required_input, action = DETAILS[code]
+                    return DeliveryProgress(
+                        stage="evidence_wait",
+                        actor=owner,
+                        blocker=code,
+                        blockers=[code],
+                        detail=detail,
+                        required_input=required_input,
+                        next_action=action,
+                        automation="blocked",
+                        observed_at=repository_refusal.get("observed_at"),
+                    )
             if (
                 isinstance(evaluation_wait, dict)
                 and type(evaluation_wait.get("attempt")) is int

@@ -124,6 +124,29 @@ rechecks current policy, plan, predecessor states, and bindings before passing
 the graph node and releasing successors. Missing or failed evidence keeps the
 evaluation ready with its blocker for the next tick.
 
+The flow graph projects a current `repository-evaluation-refusal/v1` as an
+`evidence_wait` progress entry while retaining the real node state. Its safe
+diagnostic includes the responsible `actor`, `required_input`, `next_action` and
+`observed_at`; raw provider prose remains in the audit ledger. The refusal binds
+the tenant, flow, node, attempt, current accepted plan ID/version/hash,
+specification hash and validated acceptance-overlay ID. A replacement overlay,
+changed scope or passed node removes the old diagnostic immediately. Historical
+unscoped refusals require a fresh observer check before they can be displayed.
+Identical scoped refusals remain deduplicated, so `observed_at` is the first
+recorded occurrence of the retained refusal, not a claim about the latest tick.
+A newer typed repository receipt for the same scope supersedes an older refusal.
+If its mandatory criteria failed, progress names that failure and its evidence
+producer action instead of retaining a resolved connection or timeout error.
+Malformed, wrong-actor or mismatched receipts cannot clear a current refusal.
+
+Migration `107_repository_eval_display` adds a V2 classification function and
+concurrent index, leaving the existing V1 function/index intact for rolling
+readers and rollback. Apply the migration before serving the new graph reader.
+It depends on `105_flow_cost_covering`; any independently prepared migration
+branch must be reconciled at integration. Graph selection adds at most one
+repository refusal and one repository result per selected node and never loads
+its full audit history.
+
 Repository receipts always state `live_attestation: false`. They do not establish
 deployment readiness or the new CLI uplift's complete live acceptance. The older
 CLI E01–E17 report and its `full_acceptance` flag cannot prove newly added story

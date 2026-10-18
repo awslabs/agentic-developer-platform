@@ -139,7 +139,7 @@ async def test_graph_never_reads_full_ledger(session, app_with_router, monkeypat
         plans = {}
         for indexed in (True, False):
             if not indexed:
-                for name in migration().INDEXES:
+                for name in {**migration("104_decision_display_projection").INDEXES, **migration().INDEXES}:
                     await session.execute(text(f'DROP INDEX "{name}"'))
             await session.execute(text("ANALYZE orchestration_decisions"))
             plan = (await session.execute(text("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + projection_sql()), parameters)).scalar_one()
@@ -164,7 +164,7 @@ async def test_graph_never_reads_full_ledger(session, app_with_router, monkeypat
         return decisions
 
     def trace(_connection, _cursor, statement, _parameters, _context, _many):
-        if "adp_decision_category_v1" in statement:
+        if "adp_decision_category_v2" in statement:
             statements.append(statement)
 
     async def forbidden_ledger(*args, **kwargs):
@@ -253,6 +253,8 @@ async def test_all_categories_bound_each_node(session, node_count):
         ("evaluation_evidence_wait", "{}", "system:orchestration-tick", "service", None),
         ("evaluation_evidence_ready", "broken", "system:orchestration-tick", "service", None),
         ("developer_retry_checked", "{}", "system:developer-recovery", "service", None),
+        ("transition_rejected", None, "system:repository-evaluation", "service", '{"action":"repository_evaluation_blocked"}'),
+        ("result_observed", '{"action":"repository_evaluation"}', "system:repository-evaluation", "service", None),
     ]
     await session.execute(
         insert(OrchestrationDecision),
@@ -275,10 +277,10 @@ async def test_all_categories_bound_each_node(session, node_count):
         ],
     )
     selected = await OrchestrationRepository(session).display_decisions(org_id=flow.org_id, flow_id=flow.id, node_ids=[node.id for node in nodes])
-    assert len(selected) == 11 * node_count
+    assert len(selected) == 13 * node_count
     for node_number, node in enumerate(nodes):
         assert {row.id for row in selected if row.node_id == node.id} == {
-            f"{node_number:016d}-{event_number:016d}" for event_number in range(12) if event_number != 7
+            f"{node_number:016d}-{event_number:016d}" for event_number in range(14) if event_number != 7
         }
 
 
