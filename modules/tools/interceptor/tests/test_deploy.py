@@ -170,8 +170,17 @@ def test_publish_verifies_digest_and_alias_before_receipt(tmp_path):
 @pytest.mark.parametrize("deny_create_alias", [False, True])
 def test_first_release_obeys_scoped_policy_action_ceiling(tmp_path, deny_create_alias):
     source = (ROOT / "platform/automation-infra/tools-deployment.tf").read_text()
-    assert "tools_actions = distinct(flatten([for statement in local.tools_resource_grants : statement.Action]))" in source
-    assert 'Sid = "DenyOtherAPIs", Effect = "Deny", NotAction = local.tools_actions, Resource = "*"' in source
+    # Terraform mock tests check both rendered ceilings with Knowledge off/on.
+    # Keep this subprocess stub tied to the actual interceptor grant and both
+    # ceilings, while allowing the separately tested optional action set.
+    expression = re.search(r"^\s*tools_actions\s*=\s*(.+)$", source, re.M).group(1)
+    compact = re.sub(r"\s+", "", expression)
+    assert "flatten([forstatementinlocal.tools_resource_grants:statement.Action])" in compact
+    assert "local.tools_knowledge_actions" in compact
+    assert len(re.findall(
+        r'Sid\s*=\s*"DenyOtherAPIs",\s*Effect\s*=\s*"Deny",\s*'
+        r'NotAction\s*=\s*local\.tools_actions,\s*Resource\s*=\s*"\*"', source
+    )) == 2
     grant = re.search(r'Sid = "InterceptorCode", Effect = "Allow", Action = \[(.*?)\]', source, re.S)
     actions = re.findall(r'"(lambda:[A-Za-z]+)"', grant.group(1))
     if deny_create_alias:

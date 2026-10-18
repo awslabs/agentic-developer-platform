@@ -12,6 +12,8 @@ from pathlib import Path
 
 import yaml
 
+from modules.tools.platform.tests.release_plan_fixtures import BINDING, SELECTORS, existing_target_changes, gateway_change, knowledge_change
+
 
 ROOT = Path(__file__).resolve().parents[4]
 SCRIPT = ROOT / "modules/tools/deploy.sh"
@@ -74,7 +76,12 @@ case "$1 $2" in
     [[ ${#target_ids[@]} -eq 1 ]] || { echo 'targetIdList must contain exactly one item' >&2; exit 2; }
     [[ "${FAKE_SYNC_REJECT:-}" != true && "${FAKE_SYNC_REJECT_TARGET:-}" != "${target_ids[0]}" ]] || exit 1
     printf '{"targets":[]}\\n' ;;
-  'bedrock-agentcore-control list-gateway-targets') printf '{"items":[{"targetId":"search-target"},{"targetId":"code-target"},{"targetId":"browser-target"}]}\\n' ;;
+  'bedrock-agentcore-control list-gateway-targets')
+    if [[ "${FAKE_KNOWLEDGE_TARGET:-}" == true ]]; then
+      printf '{"items":[{"targetId":"search-target"},{"targetId":"code-target"},{"targetId":"browser-target"},{"targetId":"knowledge-target"}]}\\n'
+    else
+      printf '{"items":[{"targetId":"search-target"},{"targetId":"code-target"},{"targetId":"browser-target"}]}\\n'
+    fi ;;
   'bedrock-agentcore-control get-gateway-target')
     while [[ $# -gt 0 ]]; do if [[ "$1" == --target-id ]]; then target_id=$2; break; fi; shift; done
     if [[ "${FAKE_TARGET_TYPE:-}" == lambda ]]; then
@@ -138,10 +145,7 @@ else:
         }))
         self.plan = self.directory / "plan.json"
         self.plan.write_text(json.dumps({
-            "resource_changes": [{
-                "type": "aws_bedrockagentcore_gateway", "address": "aws_bedrockagentcore_gateway.tools",
-                "change": {"actions": ["update"]},
-            }],
+            "resource_changes": [gateway_change(["update"]), *existing_target_changes()],
         }))
         archive = self.directory / "interceptor.zip"
         runpy.run_path(str(ROOT / "modules/tools/interceptor/package.py"))["build"](archive)
@@ -161,6 +165,7 @@ else:
             "ADP_TOOLS_STATE_BUCKET": "state.example.invalid",
             "ADP_TOOLS_DEPLOY_ROLE_ARN": ROLE,
             "ADP_TOOLS_TFVARS_JSON": json.dumps({"aws_account_id": ACCOUNT, "tools_facade_role_arn": FACADE_ROLE, "interceptor_lambda_arn": INTERCEPTOR_ARN, "interceptor_execution_role_arn": INTERCEPTOR_ROLE, "assertion_signing_key_arn": ASSERTION_KEY}),
+            "ADP_TOOLS_RELEASE_SELECTORS_JSON": json.dumps(SELECTORS),
             "ADP_TOOLS_RELEASE_DIR": str(self.release_dir),
             "ADP_TOOLS_SMOKE_GATEWAY_URL": "https://facade.example.invalid",
             "ADP_TOOLS_SMOKE_EVIDENCE_DIR": str(self.directory / "native-evidence"),
@@ -361,7 +366,7 @@ else:
 
     def test_output_only_plan_is_applied_to_persist_state(self):
         self.plan.write_text(json.dumps({
-            "resource_changes": [],
+            "resource_changes": [gateway_change(), *existing_target_changes()],
             "output_changes": {
                 "shared_tools_lambda_arn": {
                     "actions": ["create"], "before": None,
@@ -382,10 +387,7 @@ else:
 
     def test_unchanged_outputs_and_resources_do_not_apply(self):
         self.plan.write_text(json.dumps({
-            "resource_changes": [{
-                "type": "aws_bedrockagentcore_gateway", "address": "aws_bedrockagentcore_gateway.tools",
-                "change": {"actions": ["no-op"]},
-            }],
+            "resource_changes": [gateway_change(), *existing_target_changes()],
             "output_changes": {"gateway_url": {"actions": ["no-op"], "before": URL, "after": URL}},
         }))
         result = self.invoke()
@@ -395,7 +397,7 @@ else:
 
     def test_output_only_plan_still_requires_smoke_preflight_before_apply(self):
         self.plan.write_text(json.dumps({
-            "resource_changes": [],
+            "resource_changes": [gateway_change(), *existing_target_changes()],
             "output_changes": {"shared_tools_lambda_arn": {"actions": ["create"]}},
         }))
         self.env.pop("ADP_TOOLS_SMOKE_NATIVE_LOGIN_FILE")
@@ -488,6 +490,23 @@ else:
                 self.assertIn("bootstrap-owned or destructive", result.stderr)
                 self.assertNotIn(" apply ", self.tf_log.read_text())
                 self.tf_log.write_text("")
+
+    def test_first_knowledge_create_requires_protected_binding_before_apply(self):
+        self.plan.write_text(json.dumps({"resource_changes": [gateway_change(), *existing_target_changes(), knowledge_change()]}))
+        result = self.invoke()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("protected Knowledge creation binding", result.stderr)
+        self.assertNotIn(" apply ", self.tf_log.read_text())
+        self.env["ADP_TOOLS_KNOWLEDGE_CREATE_JSON"] = json.dumps(BINDING)
+        self.env["FAKE_KNOWLEDGE_TARGET"] = "true"
+        outputs = json.loads(self.outputs.read_text())
+        outputs["target_ids"]["value"]["knowledge"] = "knowledge-target"
+        self.outputs.write_text(json.dumps(outputs))
+        result = self.invoke()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(" apply ", self.tf_log.read_text())
+        self.assertIn("--target-id-list knowledge-target", self.aws_log.read_text())
+        self.assertEqual(json.loads((self.release_dir / "release.json").read_text())["native_smoke"]["cleanup_status"], "confirmed")
     def test_stage_selection_and_resume_use_target_bound_state(self):
         state = self.directory / "deploy-state.json"
         self.env["ADP_TOOLS_DEPLOY_STATE_FILE"] = str(state)
@@ -537,7 +556,7 @@ else:
 
     def test_no_change_plan_does_not_reapply_infrastructure(self):
         self.env["ADP_TOOLS_DEPLOY_STATE_FILE"] = str(self.directory / "deploy-state.json")
-        self.plan.write_text(json.dumps({"resource_changes": []}))
+        self.plan.write_text(json.dumps({"resource_changes": [gateway_change(), *existing_target_changes()]}))
         result = subprocess.run(["bash", str(SCRIPT), "--infra"], env=self.env,
                                 cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)

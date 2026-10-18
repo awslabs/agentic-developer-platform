@@ -126,6 +126,18 @@ jobs:
           test "$(git rev-parse HEAD)" = "$ADP_SELECTED_SOURCE"
           git fetch --no-tags origin "$GITHUB_SHA"
           git merge-base --is-ancestor HEAD FETCH_HEAD
+      - name: Pin target mutation guard to the protected workflow revision
+        env:
+          ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+        run: |
+          set -euo pipefail
+          # Selecting an older main ancestor must not resurrect its weaker plan
+          # validator after first-enable permissions have been granted.
+          [[ "$ADP_WORKFLOW_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          for file in modules/tools/deploy.sh modules/tools/platform/scripts/release_plan.py; do
+            git show "$ADP_WORKFLOW_REVISION:$file" | cmp - "$file"
+          done
+
       # Only bounded private input delivery uses existing runner IRSA before deployment OIDC.
       - name: Receive original owner approval and explicit native fixture
         env:
@@ -149,6 +161,8 @@ jobs:
           ADP_TOOLS_STATE_BUCKET: ${{ vars.ADP_TOOLS_STATE_BUCKET }}
           ADP_TOOLS_DEPLOY_ROLE_ARN: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
           ADP_TOOLS_TFVARS_JSON: ${{ secrets.ADP_TOOLS_DEPLOY_TFVARS_JSON }}
+          ADP_TOOLS_RELEASE_SELECTORS_JSON: ${{ secrets.ADP_TOOLS_RELEASE_SELECTORS_JSON }}
+          ADP_TOOLS_KNOWLEDGE_CREATE_JSON: ${{ vars.ADP_TOOLS_KNOWLEDGE_CREATE_JSON || '' }}
           ADP_TOOLS_RELEASE_DIR: ${{ runner.temp }}/adp-release-tools-platform
           ADP_TOOLS_SMOKE_GATEWAY_URL: ${{ vars.ADP_TOOLS_EVAL_GATEWAY_URL }}
           ADP_CORRELATION: ${{ inputs.adp_correlation }}
@@ -260,6 +274,7 @@ jobs:
           ADP_TOOLS_STATE_BUCKET: ${{ vars.ADP_TOOLS_STATE_BUCKET }}
           ADP_TOOLS_DEPLOY_ROLE_ARN: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
           ADP_TOOLS_TFVARS_JSON: ${{ secrets.ADP_TOOLS_DEPLOY_TFVARS_JSON }}
+          ADP_TOOLS_RELEASE_SELECTORS_JSON: ${{ secrets.ADP_TOOLS_RELEASE_SELECTORS_JSON }}
           ADP_SOURCE_REVISION: ${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}
           ADP_DEFINITION_REVISION: ${{ github.workflow_sha }}
         run: bash modules/tools/deploy.sh --infra --targets

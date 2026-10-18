@@ -87,3 +87,12 @@ is restricted to those secrets through Secrets Manager; the key policy must also
 permit IAM-authorized use. `gateway_oauth = null` grants none of these permissions
 and performs no secret lookup. Mock-provider tests cover this policy contract,
 not live OAuth credential retrieval.
+## Private gateway network role
+
+The account-wide AgentCore Gateway network service-linked role is an optional
+foundation resource, owned by `enable_gateway_network_service_linked_role=true`.
+It is independent of target enablement and retained with `prevent_destroy`.
+Identify an existing owner before importing an already-created role; never own
+the shared role from two environment states. The release role keeps its IAM
+mutation denial. Follow [Knowledge first enablement](../../../../docs/tools/knowledge-first-enable.md)
+for the separate network grants and protected saved-plan binding.

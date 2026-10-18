@@ -119,15 +119,8 @@ terraform -chdir="$infra_dir" plan -input=false -no-color "${plan_options[@]}" \
   -var="aws_region=$region" -out="$workdir/platform.tfplan" || plan_status=$?
 if [[ "$plan_status" -eq 0 || ( "$mode" == drift && "$plan_status" -eq 2 ) ]]; then
   terraform -chdir="$infra_dir" show -json "$workdir/platform.tfplan" > "$workdir/platform-plan.json"
-  jq -e '
-    (.resource_changes | type == "array") and
-    all(.resource_changes[] | select(.change.actions != ["no-op"]);
-      (.change.actions | index("delete") | not) and
-      ((.type == "aws_bedrockagentcore_gateway" and .address == "aws_bedrockagentcore_gateway.tools" and .change.actions == ["update"]) or
-       (.type == "aws_bedrockagentcore_gateway_target" and
-        (.address | test("^aws_bedrockagentcore_gateway_target\\.(tools|credentials|knowledge)(\\[.*\\])?$"))) or
-       (.type == "aws_bedrockagentcore_resource_policy" and .address == "aws_bedrockagentcore_resource_policy.gateway")))
-  ' "$workdir/platform-plan.json" >/dev/null || {
+  python3 "$(dirname "$0")/platform/scripts/release_plan.py" "$workdir/platform-plan.json" \
+    --account "$expected_account" --region "$region" --environment "$environment" || {
     echo 'Tools release plan changes bootstrap-owned or destructive resources; reconcile state ownership before release' >&2
     exit 2
   }
