@@ -192,6 +192,31 @@ async def test_alias_rechecks_account_classification_after_prior_read(session, v
     assert not await same_human_principal(session, org_id=ORG_A, recorded_id="cognito-sub-owner", current_id=person.id)
 
 
+@pytest.mark.parametrize("changed", ["membership", "login-subject", "identity-link"])
+async def test_org_placement_alias_rechecks_cached_fallback_authority(session, changed):
+    from src.orchestration.policy_identity import same_human_principal
+    from src.shared.models.vault import UserIdentity
+
+    person = await owner(session, cognito_sub=None)
+    login = User(id="login-row", org_id=ORG_B, cognito_sub="original-login", team_id="team", email=person.email)
+    membership = TenantMembership(user_id=login.id, tenant_id=ORG_A)
+    link = UserIdentity(
+        user_id=person.id, org_id=ORG_A, team_id="team", provider="cognito", provider_user_id="original-login", verification_method="org_placement"
+    )
+    session.add_all([login, membership, link, TenantMembership(user_id=person.id, tenant_id=ORG_A)])
+    await session.commit()
+    assert await same_human_principal(session, org_id=ORG_A, recorded_id=login.id, current_id=person.id)
+    if changed == "membership":
+        statement = update(TenantMembership).where(TenantMembership.id == membership.id).values(revoked_at=datetime.now(UTC))
+    elif changed == "login-subject":
+        statement = update(User).where(User.id == login.id).values(cognito_sub="replacement-login")
+    else:
+        statement = update(UserIdentity).where(UserIdentity.id == link.id).values(verification_method="manual")
+    await session.execute(statement.execution_options(synchronize_session=False))
+    assert membership.revoked_at is None and login.cognito_sub == "original-login" and link.verification_method == "org_placement"
+    assert not await same_human_principal(session, org_id=ORG_A, recorded_id=login.id, current_id=person.id)
+
+
 @pytest.mark.parametrize("field", ["policy_id", "policy_hash", "principal_id"])
 async def test_client_stamp_is_still_refused(session, field):
     from src.orchestration.amend import AmendmentContext, amend_plan
