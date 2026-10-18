@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import json
+import shlex
 from types import SimpleNamespace
 from uuid import UUID
 
@@ -67,6 +68,7 @@ class Provider(AgentCoreClient):
         self.lose_close = False
         self.fail_stop = False
         self.stopped = False
+        self.commands = []
 
     def start_code_interpreter_session(self, **kwargs):
         self.calls.append("start")
@@ -74,6 +76,8 @@ class Provider(AgentCoreClient):
 
     def invoke_code_interpreter(self, **kwargs):
         self.calls.append(kwargs["name"])
+        if kwargs["name"] == "startCommandExecution":
+            self.commands.append(shlex.split(kwargs["arguments"]["command"])[2])
         response = {"startCommandExecution": {"taskId": "private-task"},
                     "getTask": {"taskStatus": "completed", "stdout": "42\n", "stderr": "", "exitCode": 0},
                     "executeCommand": {"stdout": json.dumps({"encoding": "base64",
@@ -188,6 +192,40 @@ def path(receipt):
     return f'/agent/tools/executions/{receipt["execution_id"]}/operations/{receipt["request_id"]}'
 
 
+def test_public_interpreter_lifecycle_returns_exact_file_bytes(gateway):
+    authority, provider = gateway
+    client = TestClient(create_app(gateway=authority, agentcore=provider))
+    started = post(client, START, {}, START_ID)
+    assert started.status_code == 200
+    execution_id = started.json()["execution_id"]
+    session_id = started.json()["result"]["result"]["result"]["session_id"]
+    code = "from pathlib import Path; print(6*7); Path('/tmp/sample.txt').write_bytes(b'42\\n')"
+    executed = post(client, EXECUTE, {"session_id": session_id, "language": "python", "code": code},
+                    EXECUTE_ID, execution_id)
+    assert executed.status_code == 202
+    assert provider.commands == [code]
+    submitted = provider.store.operation_get({"execution_id": execution_id, "request_id": EXECUTE_ID},
+        {"principal": {"user_id": authority.owner, "tenant_id": "tenant-one", "team_id": "team-one"}})
+    result = post(client, RESULT, {"session_id": session_id, "provider_id": submitted["provider_id"]},
+                  EXECUTE_ID, execution_id)
+    assert result.status_code == 200
+    outcome = result.json()["result"]["result"]["result"]["result"]
+    assert outcome["stdout"].strip() == "42" and outcome["exitCode"] == 0
+    file = post(client, FILE, {"session_id": session_id, "path": "/tmp/sample.txt"}, FILE_ID, execution_id)
+    assert file.status_code == 200
+    artifact = file.json()["result"]["result"]["result"]["artifact"]
+    assert artifact["content_sha256"] == hashlib.sha256(b"42\n").hexdigest()
+    read = client.get(path(file.json()) + "/artifacts/result", params={"tool": FILE}, headers=HEADERS)
+    assert read.status_code == 200
+    assert read.json()["content_type"] == "application/octet-stream"
+    assert base64.b64decode(read.json()["data_base64"]) == b"42\n"
+    closed = post(client, CLOSE, {"session_id": session_id},
+                  "00000000-0000-4000-8000-000000000014", execution_id)
+    assert closed.status_code == 200 and closed.json()["status"] == "confirmed"
+    assert closed.json()["result"]["result"]["result"]["termination_confirmed"] is True
+    assert provider.get_code_interpreter_session()["status"] == "TERMINATED"
+
+
 @pytest.mark.parametrize("lose_response", [False, True])
 def test_explicit_execute_refusal_recovers_without_provider_task(gateway, monkeypatch, lose_response):
     authority, provider = gateway
@@ -240,8 +278,8 @@ def test_facade_interpreter_restart_recovery_file_and_provider_close(gateway):
     assert evidence["content_sha256"] == hashlib.sha256(b"42\n").hexdigest()
     authority.grants.remove(FILE)
     artifact = restarted.get(path(file.json()) + "/artifacts/result", params={"tool": FILE}, headers=HEADERS)
-    assert artifact.status_code == 200 and evidence["content_sha256"] in base64.b64decode(
-        artifact.json()["data_base64"]).decode()
+    assert artifact.status_code == 200 and base64.b64decode(artifact.json()["data_base64"]) == b"42\n"
+    assert artifact.json()["sha256"] == evidence["content_sha256"]
     closed = post(restarted, CLOSE, {"session_id": handle}, "00000000-0000-4000-8000-000000000014", execution_id)
     assert closed.status_code == 200 and closed.json()["status"] == "confirmed"
     assert provider.calls.count("stop") == 1
@@ -249,6 +287,9 @@ def test_facade_interpreter_restart_recovery_file_and_provider_close(gateway):
         Key={"execution_id": {"S": execution_id}}, ConsistentRead=True)["Item"]
     assert root["state"]["S"] == "closed" and root["cleanup_status"]["S"] == "confirmed"
     assert root["cleanup_evidence"]["S"] == "provider_terminated"
+    assert provider.get_code_interpreter_session()["status"] == "TERMINATED"
+    after = restarted.get(path(file.json()) + "/artifacts/result", params={"tool": FILE}, headers=HEADERS)
+    assert after.status_code == 200 and base64.b64decode(after.json()["data_base64"]) == b"42\n"
     retry = restarted.post(f"/agent/tools/executions/{execution_id}/close", params={"tool": START}, headers=HEADERS)
     assert retry.status_code == 200 and retry.json()["cleanup_status"] == "confirmed"
     assert provider.calls.count("stop") == 1
@@ -411,6 +452,37 @@ def test_client_cannot_supply_different_signed_interpreter_identity(gateway):
     reply = post(client, START, {"execution_id": "00000000-0000-4000-8000-000000000088"}, START_ID)
     assert reply.status_code == 422 and provider.calls == []
     assert authority.calls == [(START, {"execution_id": "00000000-0000-4000-8000-000000000088"})]
+
+
+def test_nonzero_provider_exit_is_visible_as_failed_tool_result(gateway, monkeypatch):
+    authority, provider = gateway
+    client = TestClient(create_app(gateway=authority, agentcore=provider))
+    started = post(client, START, {}, START_ID).json()
+    handle = started["result"]["result"]["result"]["session_id"]
+    submitted = post(client, EXECUTE, {"session_id": handle, "language": "python", "code": "raise SystemExit(2)"},
+                     EXECUTE_ID, started["execution_id"])
+    assert submitted.status_code == 202
+    provider_id = provider.store.operation_get({"execution_id": started["execution_id"], "request_id": EXECUTE_ID},
+        {"principal": {"user_id": authority.owner, "tenant_id": "tenant-one", "team_id": "team-one"}})["provider_id"]
+    original = provider.invoke_code_interpreter
+
+    def failed_execution(**kwargs):
+        if kwargs["name"] == "getTask":
+            provider.calls.append("getTask")
+            return {"stream": iter([{"result": {"structuredContent": {
+                "taskStatus": "completed", "stdout": "", "stderr": "failed", "exitCode": 2}}}])}
+        return original(**kwargs)
+
+    monkeypatch.setattr(provider, "invoke_code_interpreter", failed_execution)
+    result = post(client, RESULT, {"session_id": handle, "provider_id": provider_id},
+                  EXECUTE_ID, started["execution_id"])
+    assert result.status_code == 200 and result.json()["result_status"] == "error"
+    receipt = result.json()["result"]["result"]["result"]
+    assert receipt["status"] == "failed"
+    assert receipt["result"]["exitCode"] == 2 and receipt["result"]["stderr"] == "failed"
+    count = provider.calls.count("getTask")
+    assert client.get(path(submitted.json()), params={"tool": EXECUTE}, headers=HEADERS).status_code == 200
+    assert provider.calls.count("getTask") == count
 
 
 def test_result_poll_uses_original_execute_identity_without_rerunning_code(gateway):

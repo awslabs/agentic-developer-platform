@@ -763,11 +763,23 @@ class ExecutionStore:
         if operation.get("status", {}).get("S") != "confirmed" or "result_json" not in operation:
             raise HTTPException(404, "not found")
         data = operation["result_json"]["S"].encode("utf-8")
+        content_type = "application/json"
+        if operation.get("tool", {}).get("S") == "code_interpreter___file":
+            try:
+                receipt = json.loads(data)["result"]["result"]
+                artifact = receipt["artifact"]
+                data = base64.b64decode(receipt["result"]["data_base64"], validate=True)
+                if (artifact["byte_length"] != len(data) or
+                        artifact["content_sha256"] != hashlib.sha256(data).hexdigest()):
+                    raise ValueError("file artifact mismatch")
+                content_type = artifact["content_type"]
+            except (KeyError, ValueError, TypeError, AttributeError):
+                raise HTTPException(503, "Interpreter artifact unavailable") from None
         if offset >= len(data) or length < 1 or length > 8192:
             raise HTTPException(416, "invalid artifact range")
         chunk = data[offset:offset + length]
         return {
-            "artifact_id": "result", "content_type": "application/json", "offset": offset,
+            "artifact_id": "result", "content_type": content_type, "offset": offset,
             "length": len(chunk), "total_length": len(data), "sha256": hashlib.sha256(data).hexdigest(),
             "data_base64": base64.b64encode(chunk).decode("ascii"),
         }

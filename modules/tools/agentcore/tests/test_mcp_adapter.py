@@ -160,6 +160,28 @@ def test_foreign_principal_and_tool_identity_are_refused(gateway):
     assert handler.lambda_handler(wrong_tool, context)["isError"] is True
     assert calls == []
 
+def test_expired_interpreter_grant_is_refused_before_provider_or_kms(gateway, monkeypatch):
+    context, provider_calls = gateway
+    context.client_context.custom["bedrockAgentCoreToolName"] = "code-interpreter___file"
+    event = gateway_event(tool="code-interpreter___file", arguments={
+        "execution_id": EXECUTION_ID, "request_id": REQUEST_ID,
+        "session_id": "a" * 64, "path": "/tmp/output.txt"})
+    envelope = json.loads(base64.urlsafe_b64decode(event["adp_assertion"] + "=="))
+    claims = envelope["claims"]
+    claims.update({"run_id": "run-one", "workload_id": "workload-one",
+                   "run_expires_at": int(time.time()) - 1})
+    signature = hmac.digest(SIGNATURE, encoded(claims), "sha256")
+    event["adp_assertion"] = token(encoded({"claims": claims, "signature": token(signature)}))
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("expired grant reached KMS or provider")
+
+    monkeypatch.setattr(mcp_adapter.boto3, "client", unexpected)
+    with pytest.raises(HTTPException) as denied:
+        mcp_adapter.verified_stateful(event, context)
+    assert denied.value.status_code == 403 and provider_calls == []
+
+
 SESSION_ID = "a" * 64
 
 

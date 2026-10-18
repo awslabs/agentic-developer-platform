@@ -13,7 +13,7 @@ from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import HTTPException
 
-from agentcore_tools.code_interpreter import CodeInterpreter, ProviderExecutionRefused
+from agentcore_tools.code_interpreter import CodeInterpreter, PATH, ProviderExecutionRefused
 from agentcore_tools.gateway_search import _json
 
 
@@ -144,7 +144,7 @@ class GatewayInterpreter:
         return self._receipt(self._read(claims, execution_id, "CODE_SESSION"))
 
     @contextmanager
-    def _mutation(self, key, request_id):
+    def _mutation(self, key, request_id, operation_key=None):
         try:
             self.client.update_item(TableName=self.table, Key=key,
                 UpdateExpression="SET active_mutation = :request",
@@ -162,13 +162,22 @@ class GatewayInterpreter:
         try:
             yield True
         finally:
-            try:
-                self.client.update_item(TableName=self.table, Key=key,
-                    UpdateExpression="REMOVE active_mutation",
-                    ConditionExpression="active_mutation = :request",
-                    ExpressionAttributeValues={":request": {"S": request_id}})
-            except (BotoCoreError, ClientError):
-                pass
+            release = operation_key is None
+            if operation_key is not None:
+                try:
+                    operation = self.client.get_item(TableName=self.table, Key=operation_key,
+                        ConsistentRead=True).get("Item", {})
+                    release = operation.get("state", {}).get("S") in {"pending", "confirmed", "failed"}
+                except (BotoCoreError, ClientError):
+                    pass
+            if release:
+                try:
+                    self.client.update_item(TableName=self.table, Key=key,
+                        UpdateExpression="REMOVE active_mutation",
+                        ConditionExpression="active_mutation = :request",
+                        ExpressionAttributeValues={":request": {"S": request_id}})
+                except (BotoCoreError, ClientError):
+                    pass
 
     def execute(self, arguments, claims, revalidate):
         session = self._session(arguments, claims)
@@ -196,7 +205,7 @@ class GatewayInterpreter:
             return self._receipt(prior)
         if revalidate() != (claims, arguments):
             raise HTTPException(403, "Interpreter authority changed")
-        with self._mutation(self._key(claims, execution_id, "CODE_SESSION"), request_id) as acquired:
+        with self._mutation(self._key(claims, execution_id, "CODE_SESSION"), request_id, key) as acquired:
             if not acquired:
                 return self._receipt(self._read(claims, execution_id, "CODE_OP#" + request_id))
             if revalidate() != (claims, arguments):
@@ -225,7 +234,7 @@ class GatewayInterpreter:
         if (not row or row.get("session_handle", {}).get("S") != arguments["session_id"]
                 or row.get("provider_task_id", {}).get("S") != arguments["provider_id"]):
             raise HTTPException(404, "Interpreter operation not found")
-        if row["state"]["S"] == "confirmed" or "provider_id" not in session:
+        if row["state"]["S"] in {"confirmed", "failed"} or "provider_id" not in session:
             return self._receipt(row)
         try:
             interpreter = CodeInterpreter(None, None, self.identifier, provider=self._provider())
@@ -236,11 +245,14 @@ class GatewayInterpreter:
                 data["status"] = data.pop("taskStatus")
             if data.get("status") not in {"completed", "failed", "cancelled"}:
                 return self._receipt(row)
+            if data["status"] == "completed" and type(data.get("exitCode")) is int and data["exitCode"] != 0:
+                data["status"] = "failed"
             content = _json(data)
             if len(content) > 24000:
                 raise ValueError("Interpreter result exceeds bound")
+            state = "confirmed" if data["status"] == "completed" else "failed"
             self._update(self._key(claims, arguments["execution_id"], "CODE_OP#" + arguments["request_id"]),
-                {"result_json": {"S": content.decode()}, "state": {"S": "confirmed"}},
+                {"result_json": {"S": content.decode()}, "state": {"S": state}},
                 "attribute_not_exists(result_json)")
         except (BotoCoreError, ClientError, ValueError, HTTPException, KeyError, TimeoutError):
             pass
@@ -255,6 +267,8 @@ class GatewayInterpreter:
         return self._receipt(row)
 
     def file(self, arguments, claims, revalidate):
+        if not isinstance(arguments.get("path"), str) or not PATH.fullmatch(arguments["path"]):
+            raise HTTPException(422, "Invalid interpreter path")
         session = self._session(arguments, claims)
         execution_id, request_id = arguments["execution_id"], arguments["request_id"]
         digest = hashlib.sha256(_json({"session_id": arguments["session_id"],

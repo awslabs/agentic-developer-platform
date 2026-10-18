@@ -3,6 +3,10 @@
 import base64
 import hashlib
 import json
+import os
+import shlex
+import subprocess
+import tempfile
 import time
 
 import boto3
@@ -186,6 +190,42 @@ def test_ambiguous_execute_cannot_be_retried_to_obtain_new_provider_id(interpret
     assert [name for name, _ in interpreter.provider.calls] == ["start", "startCommandExecution"]
 
 
+def test_uncertain_execute_fences_new_ids_until_scheduled_provider_termination(interpreter):
+    now = int(time.time())
+    claims = {**CLAIMS, "execution_deadline_at": now + 300}
+    started = interpreter.start(start_args(), claims, lambda: (claims, start_args()))
+    file_request = {"execution_id": EXECUTION_ID, "request_id": "00000000-0000-4000-8000-000000000050",
+                    "session_id": started["session_id"], "path": "/tmp/result.txt"}
+    saved = interpreter.file(file_request, claims, lambda: (claims, file_request))
+    assert saved["artifact"]["content_sha256"] == hashlib.sha256(b"42\n").hexdigest()
+    interpreter.provider.fail_execution = True
+    arguments = execute_args(started["session_id"])
+    lost = interpreter.execute(arguments, claims, lambda: (claims, arguments))
+    assert lost["status"] == "unknown"
+    interpreter.provider.fail_execution = False
+    restarted = GatewayInterpreter(interpreter.client, interpreter.provider)
+    retry = {**arguments, "request_id": "00000000-0000-4000-8000-000000000051"}
+    assert restarted.execute(retry, claims, lambda: (claims, retry))["status"] == "unknown"
+    assert [name for name, _ in interpreter.provider.calls].count("startCommandExecution") == 1
+    session_key = interpreter._key(claims, EXECUTION_ID, "CODE_SESSION")
+    assert interpreter._read(claims, EXECUTION_ID, "CODE_SESSION")["active_mutation"]["S"] == EXECUTE_ID
+    interpreter.client.update_item(TableName=interpreter.table, Key=session_key,
+        UpdateExpression="SET deadline_at = :past, next_cleanup_at = :past",
+        ExpressionAttributeValues={":past": {"N": str(now - 300)}})
+    GatewayInterpreterReconciler(restarted, clock=lambda: now).run_once()
+    assert interpreter.provider.get_code_interpreter_session()["status"] == "TERMINATED"
+    closed = interpreter.operation_get({"execution_id": EXECUTION_ID, "request_id": START_ID}, claims)
+    assert closed["termination_confirmed"] is True
+    owned = restarted.artifact_read({"execution_id": EXECUTION_ID,
+                                    "artifact_id": file_request["request_id"]}, claims)
+    assert base64.b64decode(owned["data_base64"]) == b"42\n"
+    foreign = {**claims, "principal": {**CLAIMS["principal"], "user_id": "other"}}
+    with pytest.raises(HTTPException) as refused:
+        restarted.artifact_read({"execution_id": EXECUTION_ID, "artifact_id": file_request["request_id"]}, foreign)
+    assert refused.value.status_code == 404
+    assert [name for name, _ in interpreter.provider.calls].count("startCommandExecution") == 1
+
+
 def test_provider_failure_remains_truthful(interpreter):
     start = interpreter.start(start_args(), CLAIMS, lambda: (CLAIMS, start_args()))
     args = execute_args(start["session_id"])
@@ -193,9 +233,26 @@ def test_provider_failure_remains_truthful(interpreter):
     interpreter.provider.outcome = {"taskStatus": "failed", "stdout": "", "stderr": "bad code", "exitCode": 1}
     result = interpreter.result({"execution_id": EXECUTION_ID, "request_id": EXECUTE_ID,
         "session_id": start["session_id"], "provider_id": submitted["provider_id"]}, CLAIMS)
+    assert result["status"] == "failed"
     assert result["result"] == {"status": "failed", "stdout": "", "stderr": "bad code", "exitCode": 1}
     interpreter.provider.outcome = {"taskStatus": "completed"}
     assert interpreter.operation_get({"execution_id": EXECUTION_ID, "request_id": EXECUTE_ID}, CLAIMS) == result
+
+
+@pytest.mark.parametrize("provider_status", ["completed", "failed", "cancelled"])
+def test_nonzero_execution_stays_failed_without_duplicate_provider_poll(interpreter, provider_status):
+    started = interpreter.start(start_args(), CLAIMS, lambda: (CLAIMS, start_args()))
+    arguments = execute_args(started["session_id"])
+    submitted = interpreter.execute(arguments, CLAIMS, lambda: (CLAIMS, arguments))
+    interpreter.provider.outcome = {"taskStatus": provider_status, "stdout": "", "stderr": "bad code", "exitCode": 2}
+    poll = {"execution_id": EXECUTION_ID, "request_id": EXECUTE_ID,
+            "session_id": started["session_id"], "provider_id": submitted["provider_id"]}
+    result = interpreter.result(poll, CLAIMS)
+    assert result["status"] == "failed"
+    assert result["result"]["exitCode"] == 2 and result["result"]["stderr"] == "bad code"
+    calls = list(interpreter.provider.calls)
+    assert GatewayInterpreter(interpreter.client, interpreter.provider).result(poll, CLAIMS) == result
+    assert interpreter.provider.calls == calls
 
 
 FILE_ID = "00000000-0000-4000-8000-000000000005"
@@ -204,6 +261,74 @@ FILE_ID = "00000000-0000-4000-8000-000000000005"
 def file_args(session_id, path="/tmp/example.txt"):
     return {"execution_id": EXECUTION_ID, "request_id": FILE_ID,
             "session_id": session_id, "path": path}
+
+
+@pytest.mark.parametrize("path", ["/tmp/../private", "/tmp/..", "/tmp/file/child", "relative.txt"])
+def test_traversal_rejected_before_provider_file_read(interpreter, path):
+    started = interpreter.start(start_args(), CLAIMS, lambda: (CLAIMS, start_args()))
+    before = list(interpreter.provider.calls)
+    arguments = file_args(started["session_id"], path)
+    with pytest.raises(HTTPException) as denied:
+        interpreter.file(arguments, CLAIMS, lambda: (CLAIMS, arguments))
+    assert denied.value.status_code == 422 and interpreter.provider.calls == before
+
+
+def test_foreign_handle_cannot_read_file(interpreter):
+    started = interpreter.start(start_args(), CLAIMS, lambda: (CLAIMS, start_args()))
+    before = list(interpreter.provider.calls)
+    arguments = file_args("f" * 64)
+    with pytest.raises(HTTPException) as denied:
+        interpreter.file(arguments, CLAIMS, lambda: (CLAIMS, arguments))
+    assert denied.value.status_code == 404 and interpreter.provider.calls == before
+    foreign = {**CLAIMS, "principal": {**CLAIMS["principal"], "user_id": "other"}}
+    arguments = file_args(started["session_id"])
+    with pytest.raises(HTTPException) as denied:
+        interpreter.file(arguments, foreign, lambda: (foreign, arguments))
+    assert denied.value.status_code == 404 and interpreter.provider.calls == before
+
+
+def test_symlink_file_refused_without_exposing_target(interpreter, monkeypatch):
+    started = interpreter.start(start_args(), CLAIMS, lambda: (CLAIMS, start_args()))
+    with tempfile.NamedTemporaryFile(dir="/tmp", prefix="adp-8070-private-") as target:
+        target.write(b"private fixture value")
+        target.flush()
+        descriptor, name = tempfile.mkstemp(dir="/tmp", prefix="adp-8070-link-")
+        os.close(descriptor)
+        os.unlink(name)
+        os.symlink(target.name, name)
+        original = interpreter.provider.invoke_code_interpreter
+
+        def invoke(**kwargs):
+            if kwargs["name"] != "executeCommand":
+                return original(**kwargs)
+            interpreter.provider.calls.append(("executeCommand", kwargs))
+            response = subprocess.run(shlex.split(kwargs["arguments"]["command"]),
+                                      capture_output=True, text=True, timeout=3, check=False)
+            assert response.returncode != 0
+            return {"stream": iter([{"result": {"isError": True}}])}
+
+        monkeypatch.setattr(interpreter.provider, "invoke_code_interpreter", invoke)
+        try:
+            arguments = file_args(started["session_id"], name)
+            refused = interpreter.file(arguments, CLAIMS, lambda: (CLAIMS, arguments))
+            assert refused["status"] == "failed" and "private fixture value" not in json.dumps(refused)
+            assert "artifact" not in refused
+        finally:
+            os.unlink(name)
+
+
+def test_expired_session_denies_new_execute_and_file_before_provider_access(interpreter):
+    started = interpreter.start(start_args(), CLAIMS, lambda: (CLAIMS, start_args()))
+    interpreter.client.update_item(TableName=interpreter.table,
+        Key=interpreter._key(CLAIMS, EXECUTION_ID, "CODE_SESSION"),
+        UpdateExpression="SET deadline_at = :past", ExpressionAttributeValues={":past": {"N": "1"}})
+    before = list(interpreter.provider.calls)
+    for operation, arguments in ((interpreter.execute, execute_args(started["session_id"])),
+                                (interpreter.file, file_args(started["session_id"]))):
+        with pytest.raises(HTTPException) as denied:
+            operation(arguments, CLAIMS, lambda: (CLAIMS, arguments))
+        assert denied.value.status_code == 409
+    assert interpreter.provider.calls == before
 
 
 def test_file_recovery_retains_bytes_hash_and_owned_close(interpreter):

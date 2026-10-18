@@ -1,0 +1,452 @@
+{
+  "version": 2,
+  "issue": 8070,
+  "updated_at": "2026-10-18T10:30:23.610Z",
+  "node_address": "adp-tools-access-repair-8063/epic-8063/core/interpreter",
+  "flow_id": "5b378bef-98e2-4130-8ace-30a44612e249",
+  "plan": [
+    {
+      "id": "lifecycle",
+      "title": "Complete an owned interpreter session and return the exact result and file",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "safety",
+      "title": "Prevent unauthorized file access and report execution failures faithfully",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "recovery",
+      "title": "Recover without repeating execution and verify provider cleanup",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "clients",
+      "title": "Qualify the complete lifecycle across supported laptop clients",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-c-wire"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "merge-repair",
+      "title": "Preserve interpreter and browser behavior in the combined revision",
+      "status": "done",
+      "taskIds": [
+        "merge-repair-t1"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Complete owned session, execution, result, file, and close behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/facade/tools_facade/executions.py"
+      ],
+      "note": "Prior completion retained; interpreter gateway/facade regression tests passed in this repair verification.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Complete an owned interpreter session and return the exact result and file"
+      },
+      "commits": [
+        "2bd9034"
+      ],
+      "started_at": "2026-10-18T09:48:43.347Z",
+      "finished_at": "2026-10-18T09:54:34.508Z",
+      "run_id": "orch:15efa938-de07-5e1e-a691-eb8066c5f431",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; interpreter gateway/facade regression tests passed in this repair verification."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect public client tools to the provider lifecycle",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/facade/tools_facade/executions.py",
+        "modules/tools/agentcore/tests/test_gateway_interpreter_facade.py"
+      ],
+      "note": "Prior completion retained; affected integration tests passed.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Complete an owned interpreter session and return the exact result and file"
+      },
+      "started_at": "2026-10-18T09:54:34.508Z",
+      "finished_at": "2026-10-18T09:54:34.508Z",
+      "run_id": "orch:15efa938-de07-5e1e-a691-eb8066c5f431",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; affected integration tests passed."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run SCN-8070-01 unit and local integration lifecycle checks with exact byte oracle",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/tools/agentcore/tests/test_gateway_interpreter_facade.py",
+        "tests/e2e/tools/runner.py",
+        "tests/e2e/tools/test_runner.py",
+        "tests/e2e/tools/test_interpreter_ac01.py"
+      ],
+      "note": "Lifecycle and exact-byte tests passed in the 306-test verification run.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Complete an owned interpreter session and return the exact result and file"
+      },
+      "commits": [
+        "ccff47b"
+      ],
+      "started_at": "2026-10-18T09:54:34.508Z",
+      "finished_at": "2026-10-18T09:54:34.508Z",
+      "run_id": "orch:15efa938-de07-5e1e-a691-eb8066c5f431",
+      "attempt": 1,
+      "checkpoint_note": "Lifecycle and exact-byte tests passed in the 306-test verification run."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reject foreign, unsafe-path, and expired access while reporting nonzero exits",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/agentcore/agentcore_tools/gateway_interpreter.py"
+      ],
+      "note": "Prior completion retained; relevant denial and failure-reporting regressions passed.",
+      "planStep": {
+        "id": "safety",
+        "title": "Prevent unauthorized file access and report execution failures faithfully"
+      },
+      "commits": [
+        "6dcefb8"
+      ],
+      "started_at": "2026-10-18T09:54:34.508Z",
+      "finished_at": "2026-10-18T09:57:31.217Z",
+      "run_id": "orch:15efa938-de07-5e1e-a691-eb8066c5f431",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; relevant denial and failure-reporting regressions passed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run SCN-8070-02 unit tests for nonzero execution and owned access",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/tools/agentcore/tests/test_gateway_interpreter.py",
+        "modules/tools/agentcore/tests/test_gateway_interpreter_facade.py",
+        "tests/e2e/tools/runner.py",
+        "tests/e2e/tools/test_interpreter_ac02.py"
+      ],
+      "note": "Relevant gateway, facade, and scenario tests passed.",
+      "planStep": {
+        "id": "safety",
+        "title": "Prevent unauthorized file access and report execution failures faithfully"
+      },
+      "commits": [
+        "cf7b1b1"
+      ],
+      "started_at": "2026-10-18T09:57:31.217Z",
+      "finished_at": "2026-10-18T09:57:31.217Z",
+      "run_id": "orch:15efa938-de07-5e1e-a691-eb8066c5f431",
+      "attempt": 1,
+      "checkpoint_note": "Relevant gateway, facade, and scenario tests passed."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run negative unit cases for foreign handles, traversal, and symlink escape",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/tools/agentcore/tests/test_gateway_interpreter.py"
+      ],
+      "note": "Foreign-owner, traversal, and symlink rejection tests passed.",
+      "planStep": {
+        "id": "safety",
+        "title": "Prevent unauthorized file access and report execution failures faithfully"
+      },
+      "started_at": "2026-10-18T09:57:31.217Z",
+      "finished_at": "2026-10-18T09:57:31.217Z",
+      "run_id": "orch:15efa938-de07-5e1e-a691-eb8066c5f431",
+      "attempt": 1,
+      "checkpoint_note": "Foreign-owner, traversal, and symlink rejection tests passed."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run negative unit case for expired grant before provider access",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/tools/agentcore/tests/test_mcp_adapter.py",
+        "modules/tools/agentcore/tests/test_gateway_interpreter.py"
+      ],
+      "note": "Expired grant and session denial tests passed.",
+      "planStep": {
+        "id": "safety",
+        "title": "Prevent unauthorized file access and report execution failures faithfully"
+      },
+      "started_at": "2026-10-18T09:57:31.217Z",
+      "finished_at": "2026-10-18T09:57:31.217Z",
+      "run_id": "orch:15efa938-de07-5e1e-a691-eb8066c5f431",
+      "attempt": 1,
+      "checkpoint_note": "Expired grant and session denial tests passed."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Recover uncertain executions without replay and independently confirm termination",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/agentcore/agentcore_tools/gateway_interpreter.py"
+      ],
+      "note": "Prior completion retained; uncertain-execution fencing and provider termination regressions passed.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover without repeating execution and verify provider cleanup"
+      },
+      "commits": [
+        "e0496f7"
+      ],
+      "started_at": "2026-10-18T09:57:31.217Z",
+      "finished_at": "2026-10-18T10:00:09.263Z",
+      "run_id": "orch:15efa938-de07-5e1e-a691-eb8066c5f431",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; uncertain-execution fencing and provider termination regressions passed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run SCN-8070-03 recovery and cleanup integration checks with provider counters",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/runner.py",
+        "tests/e2e/tools/test_interpreter_ac03.py",
+        "modules/tools/agentcore/tests/test_gateway_interpreter.py"
+      ],
+      "note": "Recovery scenario and scheduled cleanup tests passed.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover without repeating execution and verify provider cleanup"
+      },
+      "commits": [
+        "5569374"
+      ],
+      "started_at": "2026-10-18T10:00:09.263Z",
+      "finished_at": "2026-10-18T10:00:09.263Z",
+      "run_id": "orch:15efa938-de07-5e1e-a691-eb8066c5f431",
+      "attempt": 1,
+      "checkpoint_note": "Recovery scenario and scheduled cleanup tests passed."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run negative fault cases for lost execute reply and expired cleanup deadline",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/tools/agentcore/tests/test_gateway_interpreter.py",
+        "modules/tools/agentcore/tests/test_gateway_interpreter_facade.py",
+        "tests/e2e/tools/test_interpreter_ac03.py"
+      ],
+      "note": "Lost-reply, fencing, saved-artifact, and cleanup-deadline tests passed.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover without repeating execution and verify provider cleanup"
+      },
+      "started_at": "2026-10-18T10:00:09.263Z",
+      "finished_at": "2026-10-18T10:00:09.263Z",
+      "run_id": "orch:15efa938-de07-5e1e-a691-eb8066c5f431",
+      "attempt": 1,
+      "checkpoint_note": "Lost-reply, fencing, saved-artifact, and cleanup-deadline tests passed."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Expose the complete lifecycle through installed-client scenario selection",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/runner.py"
+      ],
+      "note": "Prior completion retained; interpreter and browser selectors coexist in the merged runner.",
+      "planStep": {
+        "id": "clients",
+        "title": "Qualify the complete lifecycle across supported laptop clients"
+      },
+      "commits": [
+        "c095e71"
+      ],
+      "started_at": "2026-10-18T10:00:09.263Z",
+      "finished_at": "2026-10-18T10:15:10.375Z",
+      "run_id": "orch:15efa938-de07-5e1e-a691-eb8066c5f431",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; interpreter and browser selectors coexist in the merged runner."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run SCN-8070-04 local runner tests for CLI, Claude Code, and Codex adapters",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [
+        "tests/e2e/tools/test_runner.py",
+        "tests/e2e/tools/test_interpreter_ac04.py",
+        "tests/e2e/tools/test_installed_clients.py"
+      ],
+      "note": "Local synthetic client-matrix and protected-entrypoint tests passed; no live qualification is claimed.",
+      "planStep": {
+        "id": "clients",
+        "title": "Qualify the complete lifecycle across supported laptop clients"
+      },
+      "commits": [
+        "bd7d99a",
+        "9b97dd9"
+      ],
+      "started_at": "2026-10-18T10:15:10.375Z",
+      "finished_at": "2026-10-18T10:15:10.375Z",
+      "run_id": "orch:15efa938-de07-5e1e-a691-eb8066c5f431",
+      "attempt": 1,
+      "checkpoint_note": "Local synthetic client-matrix and protected-entrypoint tests passed; no live qualification is claimed."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run protected live client matrix with private fixtures and provider readback",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [
+        "tests/e2e/tools/runner.py"
+      ],
+      "note": "Unchanged: coordinator/operations must provide authorized private bindings, fresh approved pricing, protected deployment, and independent provider termination evidence. No live target was accessed.",
+      "planStep": {
+        "id": "clients",
+        "title": "Qualify the complete lifecycle across supported laptop clients"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: coordinator/operations must provide authorized private bindings, fresh approved pricing, protected deployment, and independent provider termination evidence. No live target was accessed."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Connect protected interpreter fixtures to the live runner entrypoint",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/runner.py"
+      ],
+      "note": "Prior completion retained; designated-module and scenario-selection guard tests passed.",
+      "planStep": {
+        "id": "clients",
+        "title": "Qualify the complete lifecycle across supported laptop clients"
+      },
+      "commits": [
+        "00b5b2c"
+      ],
+      "started_at": "2026-10-18T10:15:10.375Z",
+      "finished_at": "2026-10-18T10:15:10.375Z",
+      "run_id": "orch:15efa938-de07-5e1e-a691-eb8066c5f431",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; designated-module and scenario-selection guard tests passed."
+    },
+    {
+      "id": "merge-repair-t1",
+      "kind": "test",
+      "criterion": "Preserve interpreter and current-base browser behavior through the prepared merge",
+      "title": "Resolve the scenario registry conflict and verify the combined matrix",
+      "status": "done",
+      "covers": [
+        "AC-01-t1",
+        "AC-02-t1",
+        "AC-03-t1",
+        "AC-04-t1"
+      ],
+      "files": [
+        "tests/e2e/tools/test_runner.py"
+      ],
+      "note": "Retained both scenario families and corrected the reproduced 133-versus-139 assertion failure. All 306 focused tests passed; runner lint and staged diff checks passed; no unmerged paths remain.",
+      "planStep": {
+        "id": "merge-repair",
+        "title": "Preserve interpreter and browser behavior in the combined revision"
+      },
+      "started_at": "2026-10-18T10:30:23.610Z",
+      "finished_at": "2026-10-18T10:30:23.610Z",
+      "run_id": "a3f07730-3511-55eb-b5dc-078e76b32fdc",
+      "attempt": 1,
+      "checkpoint_note": "Retained both scenario families and corrected the reproduced 133-versus-139 assertion failure. All 306 focused tests passed; runner lint and staged diff checks passed; no unmerged paths remain."
+    }
+  ]
+}

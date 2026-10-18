@@ -1,6 +1,7 @@
 """Protected tools evaluation via the installed stdio MCP client."""
 
 import argparse
+import base64
 import fnmatch
 import hashlib
 import importlib
@@ -29,6 +30,7 @@ from modules.tools.scripts.release_window import verify_manifest, verify_window
 from tests.e2e.tools.client_matrix import OPERATIONS, check_discovery, cli_call, import_session, native_call, prepare_owned, resolve_arguments, validate_fixture, verify_readback
 from tests.e2e.tools.installed_clients import installed_clients, configure_model_transport, resume_installed_clients
 from tests.e2e.tools.process_bounds import ProcessLimitError, run_bounded
+from tests.e2e.tools.pricing_envelope import reserve_all_in
 from tests.e2e.tools.access_integration import access_ac01, access_ac02, access_ac03
 from tests.e2e.tools.browser_integration import browser_ac01, browser_ac02, browser_ac03, browser_ac04
 from tests.e2e.tools.access_scenarios import ACCESS_LIVE_FIXTURE, access_verdict, run_access_fixture
@@ -82,6 +84,10 @@ SCENARIOS = tuple(
     Scenario("SCN-8068-02", ("AC-02",), "release_ac02"),
     Scenario("SCN-8068-03", ("AC-03",), "release_ac03"),
     Scenario("SCN-8068-04", ("AC-04",), "release_ac04"),
+    Scenario("SCN-8070-01", ("AC-01",), "interpreter_ac01"),
+    Scenario("SCN-8070-02", ("AC-02",), "interpreter_ac02"),
+    Scenario("SCN-8070-03", ("AC-03",), "interpreter_ac03"),
+    Scenario("SCN-8070-04", ("AC-04",), "interpreter_ac04"),
     Scenario("SCN-8069-01", ("AC-01",), "search_ac01"),
     Scenario("SCN-8069-02", ("AC-02",), "search_ac02"),
     Scenario("SCN-8069-03", ("AC-03",), "search_ac03"),
@@ -119,6 +125,17 @@ def private_access_bindings():
     except (ImportError, AttributeError):
         return None, None
 
+
+
+def private_interpreter_bindings():
+    module_name = os.environ.get("ADP_TOOLS_INTERPRETER_FIXTURE_MODULE", "")
+    if not re.fullmatch(r"tests\.e2e\.tools\.private_interpreter_[a-z0-9_]+", module_name):
+        return None, None, None
+    try:
+        module = importlib.import_module(module_name)
+        return module.client_fixture, module.provider_observer, module.pinned_client_factory
+    except (ImportError, AttributeError):
+        return None, None, None
 
 
 def private_release_bindings():
@@ -247,6 +264,204 @@ def contract_ac01(client, fixture):
             "execution_id": str(UUID(start["execution_id"])), "close_receipt_status": close["status"],
             "receipt_ids": [receipt.get("receipt_id") for receipt in (search, start, execute, close)],
             "cleanup": {"status": "not-verified", "provider_termination": None}}
+
+
+def interpreter_ac01(client, fixture, observer, *, ttl_seconds=300):
+    if (type(ttl_seconds) is not int or not 0 < ttl_seconds <= 300 or
+            not isinstance(fixture, dict) or fixture.get("path") != "/tmp/adp-8070-result.txt"
+            or not callable(getattr(observer, "provider_calls", None))
+            or not callable(getattr(observer, "session_status", None))):
+        raise FixtureUnavailable("isolated interpreter fixture and independent provider observer required")
+    expected = b"42\n"
+    code = "from pathlib import Path; print(6*7); Path('/tmp/adp-8070-result.txt').write_bytes(b'42\\n')"
+    before = observer.provider_calls()
+
+    def call(name, arguments):
+        response = client.request("tools/call", {"name": name, "arguments": arguments})
+        if len(response.get("content", [])) != 1:
+            raise ValueError("interpreter operation receipt is missing")
+        receipt = json.loads(response["content"][0]["text"])
+        for _ in range(4):
+            if receipt.get("status") == "confirmed" and not response.get("isError"):
+                return receipt
+            if receipt.get("status") not in {"pending", "unknown"} or not receipt.get("operation_ref"):
+                raise ValueError("interpreter operation did not confirm")
+            response = client.request("tools/call", {"name": "adp___operation_status", "arguments": {
+                "operation_ref": receipt["operation_ref"]}})
+            receipt = json.loads(response["content"][0]["text"])
+        raise ValueError("interpreter operation did not settle in bounded polling")
+
+    start = call("code_interpreter___start", {"ttl_seconds": ttl_seconds})
+    session = start["result"]["result"]["result"]
+    reference = start["operation_ref"]
+    binding = {"execution_ref": reference, "session_id": session["session_id"]}
+    try:
+        execute = call("code_interpreter___execute", {**binding, "language": "python", "code": code})
+        task = execute["result"]["result"]["result"]
+        result = call("code_interpreter___result", {**binding, "provider_id": task["provider_id"]})
+        outcome = result["result"]["result"]["result"]["result"]
+        if (outcome.get("stdout", "").strip() != "42" or outcome.get("exitCode") != 0
+                or result.get("execution_id") != start.get("execution_id")):
+            raise ValueError("interpreter stdout, exit code or owner binding differed")
+        file = call("code_interpreter___file", {**binding, "path": fixture["path"]})
+        reading = client.request("tools/call", {"name": "adp___artifact_read", "arguments": {
+            "operation_ref": file["operation_ref"]}})
+        if reading.get("isError") or len(reading.get("content", [])) != 1:
+            raise ValueError("interpreter file read failed")
+        chunk = json.loads(reading["content"][0]["text"])
+        data = base64.b64decode(chunk["data_base64"], validate=True)
+        if (data != expected or chunk.get("sha256") != hashlib.sha256(expected).hexdigest()
+                or file.get("execution_id") != start.get("execution_id")):
+            raise ValueError("interpreter file bytes or owner binding differed")
+        observation = {"execution_id": start["execution_id"], "result_ref": result["operation_ref"],
+                       "file_sha256": chunk["sha256"], "stdout": outcome["stdout"].strip(),
+                       "exitCode": outcome["exitCode"]}
+    finally:
+        closed = call("code_interpreter___close", binding)
+        if not closed["result"]["result"]["result"].get("termination_confirmed") or observer.session_status() != "TERMINATED":
+            raise ValueError("interpreter provider termination unconfirmed")
+    return {**observation, "provider_calls": observer.provider_calls() - before}
+
+
+def interpreter_ac02(driver, observer):
+    if (driver is None or getattr(driver, "isolated", None) is not True
+            or getattr(driver, "authorized", None) is not True
+            or not callable(getattr(observer, "provider_calls", None))
+            or not callable(getattr(observer, "session_status", None))
+            or not all(callable(getattr(driver, name, None)) for name in
+                       ("foreign", "traversal", "symlink", "expired", "nonzero", "cleanup"))):
+        raise FixtureUnavailable("isolated interpreter denial fixture and provider observer required")
+    before = observer.provider_calls()
+    try:
+        for method, status in (("foreign", 404), ("traversal", 422), ("expired", 403)):
+            found = getattr(driver, method)()
+            if found.get("status") != status or observer.provider_calls() != before:
+                raise ValueError("rejected interpreter operation reached provider")
+        link = driver.symlink()
+        if (link.get("status") != "failed" or link.get("artifact") is not None
+                or observer.provider_calls() - before != 1):
+            raise ValueError("symlink file escaped provider sandbox")
+        failed = driver.nonzero()
+        if (failed.get("status") != "failed" or failed.get("exitCode") != 2
+                or observer.provider_calls() - before != 3):
+            raise ValueError("nonzero interpreter execution misreported")
+        return {"denials": {"foreign": 404, "traversal": 422, "expired": 403},
+                "nonzero_exit": 2, "observed_provider_calls": 3}
+    finally:
+        driver.cleanup()
+        if observer.session_status() != "TERMINATED":
+            raise ValueError("interpreter cleanup unconfirmed")
+
+
+def interpreter_ac03(driver, observer):
+    if (driver is None or getattr(driver, "isolated", None) is not True
+            or getattr(driver, "authorized", None) is not True
+            or not callable(getattr(observer, "execute_calls", None))
+            or not callable(getattr(observer, "session_status", None))
+            or not all(callable(getattr(driver, name, None)) for name in
+                       ("lose_execute_reply", "recover_same_reference", "read_owned_file", "cleanup"))):
+        raise FixtureUnavailable("isolated interpreter recovery fixture and provider observer required")
+    before = observer.execute_calls()
+    try:
+        lost = driver.lose_execute_reply()
+        if (lost.get("status") != "unknown" or not lost.get("operation_ref")
+                or observer.execute_calls() - before != 1):
+            raise ValueError("uncertain interpreter execute was not saved once")
+        recovered = driver.recover_same_reference(lost["operation_ref"])
+        if (recovered.get("status") != "confirmed" or recovered.get("operation_ref") != lost["operation_ref"]
+                or recovered.get("stdout", "").strip() != "42" or recovered.get("exitCode") != 0
+                or observer.execute_calls() - before != 1):
+            raise ValueError("recovery replayed execute or lost the original result")
+        owned = driver.read_owned_file()
+        content = base64.b64decode(owned["data_base64"], validate=True)
+        if (content != b"42\n" or owned.get("sha256") != hashlib.sha256(content).hexdigest()
+                or observer.execute_calls() - before != 1):
+            raise ValueError("recovery lost the owner-readable artifact")
+        evidence = {"operation_ref": lost["operation_ref"], "file_sha256": owned["sha256"],
+                    "observed_execute_calls": 1}
+    finally:
+        cleanup = driver.cleanup()
+        if (cleanup.get("status") != "confirmed" or type(cleanup.get("elapsed_seconds")) not in (int, float)
+                or not 0 <= cleanup["elapsed_seconds"] <= 600 or observer.session_status() != "TERMINATED"):
+            raise ValueError("provider termination was not independently confirmed within 600 seconds")
+    return {**evidence, "cleanup_seconds": cleanup["elapsed_seconds"]}
+
+
+def validate_interpreter_ac04_fixture(client_name, fixture):
+    if (client_name not in CLIENTS or not isinstance(fixture, dict) or
+            set(fixture) != {"positive", "client_version", "pricing"} or
+            fixture["positive"] != {"path": "/tmp/adp-8070-result.txt"} or
+            not isinstance(fixture["client_version"], str) or not fixture["client_version"] or
+            not isinstance(fixture["pricing"], dict)):
+        raise FixtureUnavailable("bounded per-client interpreter fixture required")
+    pricing = fixture["pricing"]
+    if (pricing.get("authority_confirmed") is not True or
+            pricing.get("arguments") != fixture["positive"] or pricing.get("setup") != [] or
+            type(pricing.get("max_seconds")) is not int or
+            not 0 < pricing["max_seconds"] <= 300 or
+            (client_name != "cli" and (not isinstance(pricing.get("all_in_quote"), dict) or
+                                       pricing["all_in_quote"].get("max_model_requests", 0) < 6)) or
+            type(pricing.get("session_ttl_seconds")) is not int or
+            not 0 < pricing["session_ttl_seconds"] <= 300 or
+            type(pricing.get("cleanup_seconds")) is not int or
+            not 0 < pricing["cleanup_seconds"] <= 600 or
+            type(pricing.get("expected_provider_calls")) is not int or
+            not 5 <= pricing["expected_provider_calls"] <= 12 or
+            type(pricing.get("unit_cost_usd")) not in (int, float) or
+            not 0 < pricing["unit_cost_usd"] <= 20 or
+            type(pricing.get("max_cost_usd")) not in (int, float) or
+            not 0 < pricing["max_cost_usd"] <= 20 or
+            pricing["expected_provider_calls"] * pricing["unit_cost_usd"] > pricing["max_cost_usd"]):
+        raise FixtureUnavailable("priced and authorized interpreter session with 300/600-second limits required")
+    return reserve_all_in(pricing)
+
+
+def interpreter_ac04(client_name, fixture, adapter, observer):
+    reservation = validate_interpreter_ac04_fixture(client_name, fixture)
+    pricing = fixture["pricing"]
+    if (adapter is None or observer is None or
+            not callable(getattr(observer, "observe", None)) or
+            not callable(getattr(observer, "session_status", None)) or
+            not callable(getattr(observer, "provider_calls", None))):
+        raise FixtureUnavailable("pinned client and independent provider readback required")
+    with adapter as client:
+        started = time.monotonic()
+        if getattr(client, "version", None) != fixture["client_version"]:
+            raise ValueError("installed client version differs from pinned fixture")
+        listing = {tool["name"]: tool["inputSchema"] for tool in client.request("tools/list")["tools"]}
+        required = {"code_interpreter___start", "code_interpreter___execute", "code_interpreter___result",
+                    "code_interpreter___file", "code_interpreter___close", "adp___artifact_read"}
+        if not required <= listing.keys():
+            raise ValueError("installed client does not advertise the full interpreter lifecycle")
+        result = interpreter_ac01(client, fixture["positive"], observer,
+                                  ttl_seconds=pricing["session_ttl_seconds"])
+        if time.monotonic() - started > pricing["max_seconds"]:
+            raise ValueError("installed interpreter client exceeded the 300-second run bound")
+        if (str(UUID(result["execution_id"])) != result["execution_id"] or
+                str(UUID(result["result_ref"])) != result["result_ref"] or
+                not 5 <= result["provider_calls"] <= pricing["expected_provider_calls"]):
+            raise ValueError("interpreter reference or provider calls differ from priced fixture")
+        readback = observer.observe(execution_id=result["execution_id"],
+                                    timeout=pricing["cleanup_seconds"])
+        if (not isinstance(readback, dict) or readback.get("source") != "provider-control-plane" or
+                readback.get("execution_id") != result["execution_id"] or
+                readback.get("status") != "TERMINATED" or
+                readback.get("file_sha256") != result["file_sha256"] or
+                readback.get("stdout", "").strip() != "42" or readback.get("exitCode") != 0 or
+                readback.get("session_count") != 1 or
+                type(readback.get("session_ttl_seconds")) is not int or
+                not 0 < readback["session_ttl_seconds"] <= pricing["session_ttl_seconds"] or
+                type(readback.get("cleanup_elapsed_seconds")) not in (int, float) or
+                not 0 <= readback["cleanup_elapsed_seconds"] <= pricing["cleanup_seconds"] or
+                type(readback.get("provider_request_count")) is not int or
+                not 5 <= readback["provider_request_count"] <= pricing["expected_provider_calls"] or
+                type(readback.get("cost_usd")) not in (int, float) or
+                not 0 <= readback["cost_usd"] <= pricing["max_cost_usd"]):
+            raise ValueError("provider result, session, cost or termination readback differs from client evidence")
+    return {"client_version": fixture["client_version"], "result": result,
+            "provider_observation": readback, "estimated_all_in_usd": str(reservation["reserved_usd"]),
+            "pricing_source_revision": reservation["pricing_source_revision"],
+            "cleanup": {"status": "confirmed", "provider_termination": "TERMINATED"}}
 
 
 def search_ac01(client, fixture, observer):
@@ -939,9 +1154,9 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
                            else [(client_name, "evidence") for client_name in CLIENTS]
                            if case.action == "client_evidence"
                            else [(client_name, "search") for client_name in CLIENTS]
-                           if case.action == "search_ac04"
+                           if case.action in {"search_ac04", "interpreter_ac04"}
                            else [(client_name, "contract") for client_name in CLIENTS] if case.action == "contract_ac04"
-                           else [("cli", "contract")] if case.action in {"contract_ac01", "contract_ac02", "contract_ac03", "search_ac01", "search_ac02"}
+                           else [("cli", "contract")] if case.action in {"contract_ac01", "contract_ac02", "contract_ac03", "search_ac01", "search_ac02", "interpreter_ac01", "interpreter_ac02", "interpreter_ac03"}
                            else [("cli", tool) for tool in ("search", "interpreter", "browser")]
                                 if case.action in {"cleanup_ac01", "cleanup_ac02"}
                            else [("cli", "search")]
@@ -965,7 +1180,7 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
                 row["tags"].insert(1, "@story " + match[1])
         release_only = all(case.action in {"release_ac01", "release_ac02", "release_ac03", "release_ac04"} for case in selected)
         client_only = all(case.action in {"client_install", "client_matrix", "client_faults", "client_evidence",
-                                          "search_ac04"} for case in selected)
+                                          "search_ac04", "interpreter_ac04"} for case in selected)
         if not release_only:
             verify_gateway(gateway_url)
         reserved_cost_usd = 0
@@ -1208,6 +1423,35 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
                     if case.action == "client_evidence":
                         row["reason"] = "required installed-client fixture or protected evidence unavailable"
                         continue
+                    if case.action == "interpreter_ac04":
+                        row["evidence_scope"] = "deployed-target" if live else "repository-integration"
+                        row["cleanup"] = {"status": "not-run"}
+                        matrix = (client_fixture or {}).get("interpreter_matrix", {})
+                        fixture = matrix.get(client_name)
+                        if (fixture is None or provider_observer is None or pinned_client_factory is None or
+                                not all(callable(getattr(provider_observer, name, None)) for name in
+                                            ("observe", "session_status", "provider_calls")) or
+                                any(not isinstance(matrix.get(name), dict) or
+                                    matrix[name].get("positive") != fixture.get("positive") for name in CLIENTS)):
+                            row["reason"] = "matched priced client fixtures, pinned adapters and independent provider readback unavailable"
+                            continue
+                        try:
+                            reservation = validate_interpreter_ac04_fixture(client_name, fixture)
+                        except (FixtureUnavailable, ValueError):
+                            row["reason"] = "fresh priced and authorized interpreter fixture unavailable"
+                            continue
+                        if estimated_all_in + reservation["reserved_usd"] > Decimal("20"):
+                            row["status"] = "blocked"
+                            row["reason"] = "run-wide $20 cost bound exceeded"
+                            continue
+                        estimated_all_in += reservation["reserved_usd"]
+                        adapter = pinned_client_factory(client_name, fixture)
+                        row["observations"] = interpreter_ac04(
+                            client_name, fixture, adapter, provider_observer)
+                        row["client_version"] = row["observations"]["client_version"]
+                        row["cleanup"] = row["observations"]["cleanup"]
+                        row["status"], row["reason"] = "pass", "client bytes, result and provider termination verified"
+                        continue
                     if case.action == "search_ac04":
                         row["evidence_scope"] = "deployed-target" if live else "repository-integration"
                         row["cleanup"] = {"status": "not-run"}
@@ -1271,6 +1515,47 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
                         row["observations"] = contract_ac01(client, contract_fixture)
                         row["status"] = "blocked"
                         row["reason"] = "independent provider readback and cleanup unavailable"
+                        continue
+                    if case.action == "interpreter_ac01":
+                        row["evidence_scope"] = "repository-integration"
+                        if live:
+                            row["status"] = "blocked"
+                            row["reason"] = "local interpreter fixture cannot establish deployed acceptance"
+                            continue
+                        try:
+                            row["observations"] = interpreter_ac01(client, contract_fixture, integration_observer)
+                        except FixtureUnavailable as exc:
+                            row["reason"] = str(exc)
+                            continue
+                        row["status"], row["reason"] = "pass", "exact interpreter result, bytes and stop independently verified"
+                        continue
+                    if case.action == "interpreter_ac02":
+                        row["evidence_scope"] = "repository-integration"
+                        if live:
+                            row["status"] = "blocked"
+                            row["reason"] = "local denial fixture cannot establish deployed acceptance"
+                            continue
+                        try:
+                            driver = integration_driver_factory(case, client_name, tool) if integration_driver_factory else None
+                            row["observations"] = interpreter_ac02(driver, integration_observer)
+                        except FixtureUnavailable as exc:
+                            row["reason"] = str(exc)
+                            continue
+                        row["status"], row["reason"] = "pass", "denials and failed execution independently verified"
+                        continue
+                    if case.action == "interpreter_ac03":
+                        row["evidence_scope"] = "repository-integration"
+                        if live:
+                            row["status"] = "blocked"
+                            row["reason"] = "local recovery fixture cannot establish deployed acceptance"
+                            continue
+                        try:
+                            driver = integration_driver_factory(case, client_name, tool) if integration_driver_factory else None
+                            row["observations"] = interpreter_ac03(driver, integration_observer)
+                        except FixtureUnavailable as exc:
+                            row["reason"] = str(exc)
+                            continue
+                        row["status"], row["reason"] = "pass", "single execute, retained bytes and provider termination verified"
                         continue
                     if case.action == "search_ac01":
                         row["evidence_scope"] = "repository-integration"
@@ -1397,14 +1682,16 @@ def main(argv=None):
     live = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and os.environ.get("GITHUB_REF") == "refs/heads/main"
     access_driver_factory, access_observer = private_access_bindings() if live else (None, None)
     release_manifest, release_observer = private_release_bindings() if live else (None, None)
-    client_fixture = provider_observer = None
+    client_fixture = provider_observer = pinned_client_factory = None
+    if live and args.scenario_filter == "SCN-8070-04":
+        client_fixture, provider_observer, pinned_client_factory = private_interpreter_bindings()
     passed = evaluate(args.scenario_filter, args.output, args.gateway_url, args.gateway_revision,
                       args.gateway_image, args.facade_image, command=["modules/gateway/cli/adp", "mcp"],
                       access_driver_factory=access_driver_factory, access_observer=access_observer, live=live,
                       release_manifest=release_manifest, release_observer=release_observer,
                       release_source_revision=os.environ.get("SOURCE_REVISION"),
                       release_account=os.environ.get("EXPECTED_ACCOUNT"), client_fixture=client_fixture,
-                      provider_observer=provider_observer,
+                      provider_observer=provider_observer, pinned_client_factory=pinned_client_factory,
                       client_refresh_file=os.environ.get("ADP_TOOLS_REFRESH_FILE"), cell_filter=args.cell_filter,
                       recovery_root=os.environ.get("ADP_TOOLS_RECOVERY_ROOT"))
     return 0 if passed else 1
