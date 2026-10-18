@@ -98,6 +98,29 @@ def test_malformed_response_emits_two_bounded_records_without_dynamic_keys(kms, 
     assert all("private-response-key" not in message and "never-log-this-payload" not in message for message in messages)
 
 
+def test_json_escape_expansion_retains_digest_when_short_receipt_is_truncated(caplog):
+    receipt = "\x00" * 100
+    _audit("response_allowed", receipt_id=receipt, method="tools/call")
+    message = caplog.records[-1].getMessage()
+    record = json.loads(message)
+    assert len(message.encode("utf-8")) <= MAX_AUDIT_UTF8_BYTES
+    assert record["receipt_id"] != receipt
+    assert record["receipt_sha256"] == hashlib.sha256(receipt.encode()).hexdigest()
+    assert record["truncated"] is True
+
+
+def test_signed_call_without_arguments_never_logs_allow_before_refusal(kms, monkeypatch, caplog):
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    event = signed_event("request.json", body_update={
+        "method": "tools/call", "params": {"name": "code-interpreter___start"},
+    })
+    result = handler(event, None)
+    assert result["mcp"]["transformedGatewayResponse"]["statusCode"] == 403
+    messages = [record.getMessage() for record in caplog.records]
+    assert [json.loads(message)["event"] for message in messages] == ["refused_request", "denied"]
+    assert all(len(message.encode()) <= MAX_AUDIT_UTF8_BYTES for message in messages)
+
+
 @pytest.mark.parametrize("fixture", ["request.json", "response.json"])
 def test_documented_gateway_payload_denied_without_authority(fixture):
     event = json.loads((FIXTURES / fixture).read_text())

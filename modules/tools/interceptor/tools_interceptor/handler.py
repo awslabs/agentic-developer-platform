@@ -62,6 +62,8 @@ def _audit(event, **fields):
             raise ValueError("Audit schema exceeds its byte budget")
         key = max(candidates, key=lambda name: len(_encoded(record[name])))
         raw = record[key].encode("utf-8")
+        if key == "receipt_id" and "receipt_sha256" not in record:
+            record["receipt_sha256"] = hashlib.sha256(raw).hexdigest()
         record[key] = raw[:len(raw) // 2].decode("utf-8", errors="ignore")
         record["truncated"] = True
         encoded = _encoded(record)
@@ -229,13 +231,13 @@ def handler(event, context):
                     transformed[field] = gateway_response[field]
             _audit("response_allowed", receipt_id=claims["receipt_id"], method=claims.get("method"))
             return {"interceptorOutputVersion": "1.0", "mcp": {"transformedGatewayResponse": transformed}}
-        _audit("request_allowed", receipt_id=claims["receipt_id"])
         body = request["body"]
         if body.get("method") == "tools/call" and body["params"]["name"].split("___", 1)[0] in {"websearch", "code-interpreter", "browser", "knowledge"}:
             arguments = body["params"]["arguments"]
             if "adp_assertion" in arguments:
                 return _deny(request, "tool_mismatch")
             body = {**body, "params": {**body["params"], "arguments": {**arguments, "adp_assertion": headers["x-adp-assertion"]}}}
+        _audit("request_allowed", receipt_id=claims["receipt_id"])
         return {"interceptorOutputVersion": "1.0", "mcp": {
             "transformedGatewayRequest": {"body": body}
         }}
