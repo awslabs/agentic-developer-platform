@@ -4,14 +4,12 @@
 
 import hashlib
 import json
-import os
 import subprocess
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
-from uuid import uuid4
 
 import httpx
 import pytest
@@ -558,25 +556,20 @@ async def _assert_concurrent_amendment(engine, monkeypatch, *, separate_sqlite=F
 
 
 @pytest.fixture
-async def postgres_session(request):
-    url = os.environ.get("ADP_TEST_POSTGRES_URL")
-    if not url:
-        url = to_async_url(request.getfixturevalue("pg_url"))
-    if not url.startswith("postgresql+asyncpg://"):
-        pytest.fail("ADP_TEST_POSTGRES_URL must select an isolated asyncpg PostgreSQL fixture")
-    schema = f"adp_7772_{uuid4().hex}"
-    engine = create_async_engine(url, connect_args={"server_settings": {"search_path": schema}})
+async def postgres_session(pg_url):
+    # Migration 107 validates the public-schema index it owns. Isolate at the
+    # database boundary, as the other projection fixtures do, so this executes
+    # the actual migration without weakening its ownership checks. pg_url also
+    # supports external test servers through BG_TEST_POSTGRES_URI.
+    engine = create_async_engine(to_async_url(pg_url))
     try:
         async with engine.connect() as connection:
-            await connection.execute(text(f'CREATE SCHEMA "{schema}"'))
             await connection.run_sync(Base.metadata.create_all)
             await connection.commit()
             await connection.run_sync(apply_migration)
         async with async_sessionmaker(engine, expire_on_commit=False)() as db:
             yield db
     finally:
-        async with engine.begin() as connection:
-            await connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
         await engine.dispose()
 
 
