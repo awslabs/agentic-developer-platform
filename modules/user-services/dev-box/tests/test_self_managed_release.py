@@ -34,6 +34,7 @@ def outputs(**context_overrides):
         "kms_key_arn": "arn:aws:kms:us-east-1:000000000000:key/00000000-0000-0000-0000-000000000000",
         "dashboard_enabled": False,
         "run_table_arn": "arn:aws:dynamodb:us-east-1:000000000000:table/adp-dev-webhook-events",
+        "run_table_kms_key_arn": "",
         "gateway_execute_arn": "",
         "crew_profile_revision": "",
         "crew_model_id": "",
@@ -49,6 +50,7 @@ def test_manifest_matches_the_workflow_shape_and_is_deterministic():
     assert manifest["component"] == "dev-box" and manifest["controller_status"] == "absent"
     assert manifest["source_revision"] == manifest["definition_revision"] == SOURCE
     assert manifest["run_table_arn"].endswith("adp-dev-webhook-events")
+    assert "run_table_kms_key_arn" not in manifest, "an AWS-owned key leaves no field (and no digest change)"
     assert "gateway_execute_arn" not in manifest and "crew_model_id" not in manifest
     assert "self-managed" not in json.dumps(manifest), "the connection label enters only as a digest"
     assert len(manifest["manifest_sha256"]) == 64
@@ -65,8 +67,23 @@ def test_pinned_crew_profile_carries_the_gateway_route_and_dashboard():
     assert manifest["crew_profile_revision"] == "crew-r1" and manifest["dashboard_enabled"] is True
 
 
+def test_customer_kms_run_registry_records_the_key_the_foundation_granted():
+    key = "arn:aws:kms:us-east-1:000000000000:key/11111111-2222-3333-4444-555555555555"
+    manifest = MODULE.build_manifest(outputs(run_table_kms_key_arn=key), source_revision=SOURCE, infra_sha256="d" * 64, module_sha256="e" * 64)
+    assert manifest["run_table_kms_key_arn"] == key
+    plain = MODULE.build_manifest(outputs(), source_revision=SOURCE, infra_sha256="d" * 64, module_sha256="e" * 64)
+    assert plain["manifest_sha256"] != manifest["manifest_sha256"]
+    # The foundation output may predate the field (release_context without the key).
+    legacy = outputs()
+    del legacy["release_context"]["value"]["run_table_kms_key_arn"]
+    assert MODULE.build_manifest(legacy, source_revision=SOURCE, infra_sha256="d" * 64, module_sha256="e" * 64) == plain
+
+
 @pytest.mark.parametrize("overrides,message", [
     ({"image_revision": ""}, "image_revision is empty"),
+    ({"run_table_kms_key_arn": "arn:aws:kms:us-east-1:999999999999:key/11111111-2222-3333-4444-555555555555"}, "invalid run registry key"),
+    ({"run_table_arn": "", "run_table_kms_key_arn": "arn:aws:kms:us-east-1:000000000000:key/11111111-2222-3333-4444-555555555555"},
+     "run registry key requires the approved run table"),
     ({"image_id": "not-an-ami"}, "invalid image"),
     ({"controller_principal_arn": "someone"}, "invalid controller principal"),
     ({"workspace_disk_gb": 101}, "invalid workspace disk size"),

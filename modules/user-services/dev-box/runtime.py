@@ -198,17 +198,37 @@ def _iam(manifest: dict, outputs: dict, iam) -> None:
     if run_table_arn:
         require(_output(outputs, "run_table_arn") == run_table_arn, "run registry output mismatch")
         run_policy = iam.get_role_policy(RoleName=controller, PolicyName="owner-bound-host-runs")["PolicyDocument"]
+        run_statements = run_policy.get("Statement")
+        require(isinstance(run_statements, list) and bool(run_statements), "controller run registry scope mismatch")
         require(
-            run_policy.get("Statement")
-            == [
-                {
-                    "Effect": "Allow",
-                    "Action": ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:GetItem", "dynamodb:Query", "dynamodb:DeleteItem"],
-                    "Resource": run_table_arn,
-                }
-            ],
+            run_statements[0]
+            == {
+                "Effect": "Allow",
+                "Action": ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:GetItem", "dynamodb:Query", "dynamodb:DeleteItem"],
+                "Resource": run_table_arn,
+            },
             "controller run registry scope mismatch",
         )
+        # A registry encrypted with a customer KMS key (#8139) adds exactly one KMS statement,
+        # usable through DynamoDB only, and only when the manifest names that key. A KMS grant
+        # the manifest does not name, or a named key without its grant, fails closed; the
+        # action order is the one infra/main.tf (aws_iam_role_policy.controller_run_registry) emits.
+        run_table_key = manifest.get("run_table_kms_key_arn")
+        expected_key_statements = (
+            [
+                {
+                    "Effect": "Allow",
+                    "Action": ["kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey", "kms:DescribeKey"],
+                    "Resource": run_table_key,
+                    "Condition": {"StringEquals": {"kms:ViaService": f"dynamodb.{manifest['region']}.amazonaws.com"}},
+                }
+            ]
+            if run_table_key
+            else []
+        )
+        require(run_statements[1:] == expected_key_statements, "controller run registry key scope mismatch")
+    else:
+        require(not manifest.get("run_table_kms_key_arn"), "run registry key requires run registry")
     lifecycle = iam.get_role_policy(RoleName=controller, PolicyName="owned-host-lifecycle")["PolicyDocument"]
     statements = lifecycle.get("Statement", [])
     require(isinstance(statements, list) and len(statements) == len(LIFECYCLE_ACTIONS), "controller policy count mismatch")

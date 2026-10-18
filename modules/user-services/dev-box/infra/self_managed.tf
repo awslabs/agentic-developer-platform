@@ -230,6 +230,7 @@ locals {
     kms_key_arn                    = var.kms_key_arn
     dashboard_enabled              = local.dashboard_enabled
     run_table_arn                  = var.run_table_arn
+    run_table_kms_key_arn          = var.run_table_kms_key_arn
     gateway_execute_arn            = local.gateway_execute_arn
     crew_profile_revision          = var.crew_profile_revision
     crew_model_id                  = var.crew_model_id

@@ -80,8 +80,11 @@ def dispatch_from_outputs(outputs: dict, *, source_revision: str, infra_sha256: 
         raise ValueError("release_context.image_revision is empty; the image build publishes /adp/<env>/dev-box/image-revision")
     # Terraform applies the gateway route and dashboard only with a pinned Crew
     # profile (self_managed.tf); the manifest carries the same effective values so
-    # runtime.py's IAM and ingress checks describe what is live.
-    for key in ("run_table_arn", "gateway_execute_arn", "crew_profile_revision", "crew_model_id"):
+    # runtime.py's IAM and ingress checks describe what is live. The run registry's
+    # customer KMS key (#8139) is resolved by deploy-dev-box.sh from the table's SSE
+    # settings and applied as run_table_kms_key_arn; carrying it here lets runtime.py
+    # accept exactly the KMS grant Terraform wrote and nothing more.
+    for key in ("run_table_arn", "run_table_kms_key_arn", "gateway_execute_arn", "crew_profile_revision", "crew_model_id"):
         if context.get(key):
             dispatch[key] = context[key]
     # Crew bootstrap (#8055): user-data mode pins the bundle the guest installs at first

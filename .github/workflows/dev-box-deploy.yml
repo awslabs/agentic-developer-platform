@@ -110,6 +110,7 @@ jobs:
           export DEV_BOX_INFRA_SHA256="$(sha256sum modules/user-services/dev-box/infra/main.tf | cut -d' ' -f1)"
           export DEV_BOX_MODULE_SHA256="$(sha256sum dev-box-module.tar.gz | cut -d' ' -f1)"
           export DEV_BOX_RUN_TABLE_ARN="${{ vars.ADP_DEV_BOX_RUN_TABLE_ARN }}"
+          export DEV_BOX_RUN_TABLE_KMS_KEY_ARN="${{ vars.ADP_DEV_BOX_RUN_TABLE_KMS_KEY_ARN }}"
           export DEV_BOX_GATEWAY_EXECUTE_ARN="${{ vars.ADP_DEV_BOX_GATEWAY_EXECUTE_ARN }}"
           python modules/user-services/dev-box/release.py --from-env \
             --actual-source "$(git rev-parse HEAD)" \

@@ -473,7 +473,18 @@ def test_guest_policy_rejects_broad_api_or_direct_bedrock_grants(provider):
             RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)
 
 
-def enable_host_policies(provider, *, gateway=True):
+RUN_TABLE_KEY = f"arn:aws:kms:us-east-1:{ACCOUNT}:key/11111111-2222-3333-4444-555555555555"
+# Exactly what infra/main.tf (aws_iam_role_policy.controller_run_registry) emits for a
+# run registry encrypted with a customer KMS key (#8139).
+RUN_TABLE_KEY_STATEMENT = {
+    "Effect": "Allow",
+    "Action": ["kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey", "kms:DescribeKey"],
+    "Resource": RUN_TABLE_KEY,
+    "Condition": {"StringEquals": {"kms:ViaService": "dynamodb.us-east-1.amazonaws.com"}},
+}
+
+
+def enable_host_policies(provider, *, gateway=True, run_table_key=False):
     table = "arn:aws:dynamodb:us-east-1:000000000000:table/example-runs"
     provider.manifest["run_table_arn"] = table
     provider.outputs["run_table_arn"] = {"value": table}
@@ -486,6 +497,9 @@ def enable_host_policies(provider, *, gateway=True):
             }
         ]
     }
+    if run_table_key:
+        provider.manifest["run_table_kms_key_arn"] = RUN_TABLE_KEY
+        provider.iam.policies["owner-bound-host-runs"]["Statement"].append(dict(RUN_TABLE_KEY_STATEMENT))
     if gateway:
         provider.manifest["gateway_execute_arn"] = "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev"
         provider.iam.policies["approved-model-route-only"] = {
@@ -512,6 +526,78 @@ def test_host_release_records_and_verifies_exact_scoped_policies(provider, gatew
     receipt = RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)
     assert receipt["run_table_arn"] == provider.manifest["run_table_arn"]
     assert receipt["gateway_execute_arn"] == provider.manifest.get("gateway_execute_arn")
+
+
+@pytest.mark.parametrize("gateway", [False, True])
+def test_run_registry_key_release_accepts_exactly_the_dynamodb_scoped_kms_grant(provider, gateway):
+    enable_host_policies(provider, gateway=gateway, run_table_key=True)
+    receipt = RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)
+    assert receipt["run_table_arn"] == provider.manifest["run_table_arn"]
+    assert "run_table_kms_key_arn" not in receipt, "the receipt contract (gateway StrictEvidence) is unchanged"
+
+
+def test_run_registry_key_in_manifest_requires_its_kms_grant(provider):
+    enable_host_policies(provider, run_table_key=True)
+    provider.iam.policies["owner-bound-host-runs"]["Statement"].pop()
+    with pytest.raises(RUNTIME.VerificationError, match="controller run registry key scope mismatch"):
+        RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)
+
+
+def test_kms_grant_without_the_key_in_the_manifest_is_refused(provider):
+    enable_host_policies(provider)
+    provider.iam.policies["owner-bound-host-runs"]["Statement"].append(dict(RUN_TABLE_KEY_STATEMENT))
+    with pytest.raises(RUNTIME.VerificationError, match="controller run registry key scope mismatch"):
+        RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)
+
+
+@pytest.mark.parametrize(
+    "tamper",
+    ["other_key", "wildcard_key", "extra_action", "missing_action", "reordered_actions", "no_condition", "other_service",
+     "other_region", "duplicate_statement", "deny_effect"],
+)
+def test_run_registry_key_release_rejects_any_other_kms_grant(provider, tamper):
+    enable_host_policies(provider, run_table_key=True)
+    statements = provider.iam.policies["owner-bound-host-runs"]["Statement"]
+    key_statement = statements[1]
+    if tamper == "other_key":
+        key_statement["Resource"] = RUN_TABLE_KEY.replace("1111", "9999")
+    elif tamper == "wildcard_key":
+        key_statement["Resource"] = "*"
+    elif tamper == "extra_action":
+        key_statement["Action"] = key_statement["Action"] + ["kms:CreateGrant"]
+    elif tamper == "missing_action":
+        key_statement["Action"] = key_statement["Action"][:-1]
+    elif tamper == "reordered_actions":
+        key_statement["Action"] = list(reversed(key_statement["Action"]))
+    elif tamper == "no_condition":
+        del key_statement["Condition"]
+    elif tamper == "other_service":
+        key_statement["Condition"] = {"StringEquals": {"kms:ViaService": "ec2.us-east-1.amazonaws.com"}}
+    elif tamper == "other_region":
+        key_statement["Condition"] = {"StringEquals": {"kms:ViaService": "dynamodb.us-west-2.amazonaws.com"}}
+    elif tamper == "duplicate_statement":
+        statements.append(dict(RUN_TABLE_KEY_STATEMENT))
+    else:
+        key_statement["Effect"] = "Deny"
+    with pytest.raises(RUNTIME.VerificationError, match="controller run registry key scope mismatch"):
+        RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)
+
+
+def test_run_registry_key_without_a_run_registry_is_refused(provider):
+    provider.manifest["run_table_kms_key_arn"] = RUN_TABLE_KEY
+    sign(provider.manifest)
+    with pytest.raises(RUNTIME.VerificationError, match="run registry key requires run registry"):
+        RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)
+
+
+def test_run_registry_release_still_requires_the_dynamodb_statement_first(provider):
+    enable_host_policies(provider, run_table_key=True)
+    provider.iam.policies["owner-bound-host-runs"]["Statement"].reverse()
+    with pytest.raises(RUNTIME.VerificationError, match="controller run registry scope mismatch"):
+        RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)
+    provider.iam.policies["owner-bound-host-runs"]["Statement"] = []
+    with pytest.raises(RUNTIME.VerificationError, match="controller run registry scope mismatch"):
+        RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)
 
 
 @pytest.mark.parametrize("tamper", ["missing_put", "missing_update", "unsupported_action", "broad_table", "extra_policy", "global_ssm"])

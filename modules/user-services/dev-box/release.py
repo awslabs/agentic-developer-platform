@@ -23,7 +23,7 @@ def create_manifest(dispatch: dict, actual_source: str, actual_definition: str) 
         "private_subnet_id", "gateway_security_group_id", "ssm_endpoint_security_group_id", "controller_principal_arn",
         "deployment_id", "kms_key_arn", "dashboard_enabled",
     }
-    optional = {"run_table_arn", "gateway_execute_arn", "crew_profile_revision", "crew_model_id",
+    optional = {"run_table_arn", "run_table_kms_key_arn", "gateway_execute_arn", "crew_profile_revision", "crew_model_id",
                 "crew_bootstrap", "crew_bundle_s3_uri", "crew_bundle_sha256", "crew_source_revision"}
     if not required.issubset(dispatch) or set(dispatch) - (required | optional):
         raise ValueError("missing or unexpected release context")
@@ -123,6 +123,18 @@ def create_manifest(dispatch: dict, actual_source: str, actual_definition: str) 
             rf"arn:aws:dynamodb:{region}:{account}:table/[A-Za-z0-9_.-]+",
             "host run table",
         )
+    # A run registry encrypted with a customer KMS key (#8139): the controller's
+    # owner-bound-host-runs policy then carries a second, DynamoDB-only KMS statement,
+    # and runtime.py accepts that statement only when the manifest names the key.
+    run_table_kms_key_arn = dispatch.get("run_table_kms_key_arn", "")
+    if run_table_kms_key_arn:
+        if not run_table_arn:
+            raise ValueError("run registry key requires the approved run table")
+        manifest["run_table_kms_key_arn"] = _matches(
+            run_table_kms_key_arn,
+            rf"arn:aws:kms:{region}:{account}:key/[0-9a-f-]{{36}}",
+            "run registry key",
+        )
     gateway_arn = dispatch.get("gateway_execute_arn", "")
     if gateway_arn:
         if not run_table_arn:
@@ -158,7 +170,7 @@ def main() -> None:
               "customer_account_id", "environment", "region", "image_id", "image_revision",
               "template_revision", "instance_size", "workspace_disk_gb", "allowed_sizes", "max_disk_gb", "infra_sha256", "module_sha256", "private_subnet_id",
               "gateway_security_group_id", "ssm_endpoint_security_group_id", "controller_principal_arn",
-              "deployment_id", "kms_key_arn", "dashboard_enabled", "run_table_arn", "gateway_execute_arn", "crew_profile_revision", "crew_model_id",
+              "deployment_id", "kms_key_arn", "dashboard_enabled", "run_table_arn", "run_table_kms_key_arn", "gateway_execute_arn", "crew_profile_revision", "crew_model_id",
               "crew_bootstrap", "crew_bundle_s3_uri", "crew_bundle_sha256", "crew_source_revision")
     dispatch = ({field: os.environ.get("DEV_BOX_" + field.upper(), "") for field in fields}
                 if arguments.from_env else json.loads(arguments.dispatch.read_text()))

@@ -134,6 +134,31 @@ def test_host_run_table_is_opt_in_and_pinned_to_approved_account(dispatch):
         MODULE.create_manifest(dispatch, "a" * 40, "b" * 40)
 
 
+def test_run_registry_key_is_opt_in_and_pinned_to_the_registry_account(dispatch):
+    key = "arn:aws:kms:us-east-1:000000000000:key/11111111-2222-3333-4444-555555555555"
+    dispatch["run_table_kms_key_arn"] = key
+    with pytest.raises(ValueError, match="run registry key requires the approved run table"):
+        MODULE.create_manifest(dispatch, "a" * 40, "b" * 40)
+    dispatch["run_table_arn"] = "arn:aws:dynamodb:us-east-1:000000000000:table/example-host-runs"
+    manifest = MODULE.create_manifest(dispatch, "a" * 40, "b" * 40)
+    assert manifest["run_table_kms_key_arn"] == key
+    for candidate in (
+        "arn:aws:kms:us-east-1:999999999999:key/11111111-2222-3333-4444-555555555555",
+        "arn:aws:kms:us-west-2:000000000000:key/11111111-2222-3333-4444-555555555555",
+        "arn:aws:kms:us-east-1:000000000000:alias/example",
+        "arn:aws:kms:us-east-1:000000000000:key/*",
+        "11111111-2222-3333-4444-555555555555",
+    ):
+        dispatch["run_table_kms_key_arn"] = candidate
+        with pytest.raises(ValueError, match="invalid run registry key"):
+            MODULE.create_manifest(dispatch, "a" * 40, "b" * 40)
+    # The empty workflow variable (release.py --from-env) means an AWS-owned key: no field.
+    dispatch["run_table_kms_key_arn"] = ""
+    without_key = MODULE.create_manifest(dispatch, "a" * 40, "b" * 40)
+    assert "run_table_kms_key_arn" not in without_key
+    assert without_key["manifest_sha256"] != manifest["manifest_sha256"], "the key is part of the release identity"
+
+
 def test_guest_gateway_grant_requires_exact_selected_api_and_registry(dispatch):
     selected = "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev"
     dispatch["run_table_arn"] = "arn:aws:dynamodb:us-east-1:000000000000:table/example-runs"

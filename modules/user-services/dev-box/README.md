@@ -259,6 +259,12 @@ role to that table; the guest keeps its SSM-management role and only the
 narrow model-route invocation grant. The platform operator supplies the private
 `ADP_DEV_BOX_RUN_TABLE_ARN` deployment variable from the approved gateway
 registry before enabling this option; absence does not grant a fallback role.
+When that registry is encrypted with a customer KMS key, set
+`ADP_DEV_BOX_RUN_TABLE_KMS_KEY_ARN` to the exact key ARN (same account and region):
+the controller gets `kms:Decrypt/Encrypt/GenerateDataKey/DescribeKey` on it via
+DynamoDB only (#8139), the release manifest records it as `run_table_kms_key_arn`,
+and `runtime.py` accepts exactly that grant; the self-managed stage resolves the
+key from the table's SSE settings instead. Leave it empty for an AWS-owned key.
 Set `ADP_DEV_BOX_GATEWAY_EXECUTE_ARN` to the approved gateway API **and stage**
 execution ARN in that same account and region to permit signed guest calls.
 Set `ADP_DEV_BOX_GATEWAY_PRINCIPAL_ARN` to the exact gateway IRSA role ARN
