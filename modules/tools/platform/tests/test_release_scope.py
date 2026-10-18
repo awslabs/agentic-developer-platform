@@ -46,6 +46,33 @@ class ReleaseScopeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             release_scope(["modules/tools/platform/infra/../../secrets"])
 
+    def test_shared_source_selects_both_tools_consumers_once(self):
+        scope = release_scope([
+            "modules/tools/adp_tools/search_input.py",
+            "modules/tools/adp_tools/contracts.py",
+            "modules/tools/facade/tools_facade/server.py",
+            "modules/tools/agentcore/agentcore_tools/handler.py",
+        ])
+        self.assertEqual(scope, [
+            {"component": "shared Lambda and Browser", "workflow": "shared-agentcore-tools-deploy.yml",
+             "trigger": "dispatch apply"},
+            {"component": "facade and reconciler", "workflow": "tools-facade-deploy.yml", "trigger": "push apply"},
+        ])
+        # Selecting a source dependency must not turn provider publication into
+        # an automatic deployment or change the default reviewed-plan mode.
+        shared = workflow("shared-agentcore-tools-deploy.yml")["on"]
+        self.assertEqual(set(shared), {"workflow_dispatch"})
+        self.assertEqual(shared["workflow_dispatch"]["inputs"]["mode"]["default"], "plan")
+
+    def test_shared_metadata_selects_only_its_installed_facade_consumer(self):
+        self.assertEqual(release_scope(["modules/tools/pyproject.toml"]), [
+            {"component": "facade and reconciler", "workflow": "tools-facade-deploy.yml", "trigger": "push apply"},
+        ])
+        self.assertEqual(release_scope([
+            "modules/tools/pyproject.toml.backup",
+            "modules/tools/adp_tools_backup/search_input.py",
+        ]), [])
+
 
 if __name__ == "__main__":
     unittest.main()
