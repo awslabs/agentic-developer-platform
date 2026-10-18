@@ -30,9 +30,13 @@ from src.shared.models.onboarding import TenantMembership
 
 from controller.cleanup import reconcile_release
 from controller.identity import (
-    reconcile_enrollment, reconcile_expired_host_key, reconcile_host_fingerprint, reconcile_host_key,
+    reconcile_enrollment,
+    reconcile_expired_host_key,
+    reconcile_host_fingerprint,
+    reconcile_host_key,
     reconcile_host_readiness,
-    reconcile_revoked_host_ingress, renew_host_run,
+    reconcile_revoked_host_ingress,
+    renew_host_run,
 )
 from controller.launch import LaunchTemplate, reconcile_setup
 from controller.state import reconcile_state
@@ -48,49 +52,90 @@ def aware(value):
 async def schedule_stops(session_factory, deployment_id, *, now=None, run_store=None):
     now = now or datetime.now(UTC)
     async with session_factory() as db:
-        box_ids = list((await db.scalars(select(DevBox.id).where(
-            DevBox.deployment_id == deployment_id, DevBox.desired_state == "running",
-            DevBox.status == "running",
-        ).order_by(DevBox.id))).all())
+        box_ids = list(
+            (
+                await db.scalars(
+                    select(DevBox.id)
+                    .where(
+                        DevBox.deployment_id == deployment_id,
+                        DevBox.desired_state == "running",
+                        DevBox.status == "running",
+                    )
+                    .order_by(DevBox.id)
+                )
+            ).all()
+        )
     scheduled = 0
     for box_id in box_ids:
         async with session_factory() as db:
-            box = await db.scalar(select(DevBox).where(DevBox.id == box_id).with_for_update())
+            box = await db.scalar(
+                select(DevBox).where(DevBox.id == box_id).with_for_update()
+            )
             if box is None or box.desired_state != "running" or box.status != "running":
                 await db.rollback()
                 continue
-            policy = await db.scalar(select(DevBoxPolicy).where(
-                DevBoxPolicy.org_id == box.org_id, DevBoxPolicy.deployment_id == deployment_id,
-            ))
+            policy = await db.scalar(
+                select(DevBoxPolicy).where(
+                    DevBoxPolicy.org_id == box.org_id,
+                    DevBoxPolicy.deployment_id == deployment_id,
+                )
+            )
             lease_end = aware(box.lease_expires_at)
-            if lease_end is None and policy and policy.max_lease_minutes and policy.max_lease_minutes > 0:
-                lease_end = aware(box.created_at) + timedelta(minutes=policy.max_lease_minutes)
+            if (
+                lease_end is None
+                and policy
+                and policy.max_lease_minutes
+                and policy.max_lease_minutes > 0
+            ):
+                lease_end = aware(box.created_at) + timedelta(
+                    minutes=policy.max_lease_minutes
+                )
             lease_expired = lease_end is not None and lease_end <= now
             developer_at = aware(box.last_activity_at or box.created_at)
             assistant_at = aware(box.assistant_activity_at or box.created_at)
             latest = max(developer_at, assistant_at)
-            idle = (policy is not None and policy.idle_stop_minutes is not None and policy.idle_stop_minutes > 0
-                    and developer_at + timedelta(minutes=policy.idle_stop_minutes) <= now
-                    and assistant_at + timedelta(minutes=policy.idle_stop_minutes) <= now
-                    and (box.assistant_busy_until_at is None or aware(box.assistant_busy_until_at) <= now))
+            idle = (
+                policy is not None
+                and policy.idle_stop_minutes is not None
+                and policy.idle_stop_minutes > 0
+                and developer_at + timedelta(minutes=policy.idle_stop_minutes) <= now
+                and assistant_at + timedelta(minutes=policy.idle_stop_minutes) <= now
+                and (
+                    box.assistant_busy_until_at is None
+                    or aware(box.assistant_busy_until_at) <= now
+                )
+            )
             if not lease_expired and not idle:
                 await db.rollback()
                 continue
-            active = await db.scalar(select(DevBoxOperation.id).where(
-                DevBoxOperation.box_id == box.id, DevBoxOperation.status.in_(("pending", "unknown")),
-            ))
+            active = await db.scalar(
+                select(DevBoxOperation.id).where(
+                    DevBoxOperation.box_id == box.id,
+                    DevBoxOperation.status.in_(("pending", "unknown")),
+                )
+            )
             if active:
                 await db.rollback()
                 continue
             cause = "max_lease" if lease_expired else "idle"
             operation_id = new_uuid()
             operation = DevBoxOperation(
-                id=operation_id, box_id=box.id, user_id=box.user_id, org_id=box.org_id,
-                deployment_id=box.deployment_id, machine_generation=box.machine_generation,
-                action="stop", status="pending", progress="admitted", actor_user_id=box.user_id,
+                id=operation_id,
+                box_id=box.id,
+                user_id=box.user_id,
+                org_id=box.org_id,
+                deployment_id=box.deployment_id,
+                machine_generation=box.machine_generation,
+                action="stop",
+                status="pending",
+                progress="admitted",
+                actor_user_id=box.user_id,
                 idempotency_key=f"auto-stop:{cause}:{box.machine_generation}:{int((lease_end if lease_expired else latest).timestamp())}",
-                request_digest=hashlib.sha256(f"{box.id}:{cause}:{latest}".encode()).hexdigest(),
-                provider_token=hashlib.sha256(operation_id.encode()).hexdigest(), created_at=now,
+                request_digest=hashlib.sha256(
+                    f"{box.id}:{cause}:{latest}".encode()
+                ).hexdigest(),
+                provider_token=hashlib.sha256(operation_id.encode()).hexdigest(),
+                created_at=now,
             )
             from src.cloud_desktop.host_fencing import fence_host
 
@@ -98,19 +143,35 @@ async def schedule_stops(session_factory, deployment_id, *, now=None, run_store=
             box.desired_state = "stopped"
             db.add(operation)
             await db.flush()
-            db.add(DevBoxEvent(
-                id=new_uuid(), box_id=box.id, user_id=box.user_id, org_id=box.org_id,
-                deployment_id=box.deployment_id, machine_generation=box.machine_generation,
-                operation_id=operation_id, event_type=f"{cause}_stop_admitted", created_at=now,
-            ))
-            if box.assistant_busy_until_at:
-                db.add(DevBoxEvent(
-                    id=new_uuid(), box_id=box.id, user_id=box.user_id, org_id=box.org_id,
-                    deployment_id=box.deployment_id, machine_generation=box.machine_generation,
+            db.add(
+                DevBoxEvent(
+                    id=new_uuid(),
+                    box_id=box.id,
+                    user_id=box.user_id,
+                    org_id=box.org_id,
+                    deployment_id=box.deployment_id,
+                    machine_generation=box.machine_generation,
                     operation_id=operation_id,
-                    event_type="assistant_busy_timeout" if aware(box.assistant_busy_until_at) <= now else "assistant_busy_interrupted",
+                    event_type=f"{cause}_stop_admitted",
                     created_at=now,
-                ))
+                )
+            )
+            if box.assistant_busy_until_at:
+                db.add(
+                    DevBoxEvent(
+                        id=new_uuid(),
+                        box_id=box.id,
+                        user_id=box.user_id,
+                        org_id=box.org_id,
+                        deployment_id=box.deployment_id,
+                        machine_generation=box.machine_generation,
+                        operation_id=operation_id,
+                        event_type="assistant_busy_timeout"
+                        if aware(box.assistant_busy_until_at) <= now
+                        else "assistant_busy_interrupted",
+                        created_at=now,
+                    )
+                )
             await db.commit()
             scheduled += 1
     return scheduled
@@ -142,11 +203,15 @@ def controller_clients(sts, manifest, outputs):
         ):
             raise ValueError("Controller run registry differs from approved release")
         guest_role_arn = outputs["guest_role_arn"]["value"]
-        if not guest_role_arn.startswith(f"arn:aws:iam::{account}:role/adp-dev-box-guest-"):
+        if not guest_role_arn.startswith(
+            f"arn:aws:iam::{account}:role/adp-dev-box-guest-"
+        ):
             raise ValueError("Controller guest role differs from approved release")
         store = CrewRunStore(
             session.resource("dynamodb").Table(run_table_arn.split(":table/", 1)[1]),
-            host_role_arn=guest_role_arn if manifest.get("gateway_execute_arn") else None,
+            host_role_arn=guest_role_arn
+            if manifest.get("gateway_execute_arn")
+            else None,
         )
         return session.client("ec2"), session.client("ssm"), store
     return session.client("ec2"), session.client("ssm")
@@ -173,8 +238,9 @@ def validate_release(manifest, outputs, deployment_id):
         raise ValueError("Controller template differs from deployed infrastructure")
     if manifest.get("dashboard_enabled") and not manifest.get("crew_profile_revision"):
         raise ValueError("Controller Crew profile is not pinned")
-    if manifest.get("gateway_execute_arn") and (not manifest.get("crew_profile_revision")
-                                               or not manifest.get("crew_model_id")):
+    if manifest.get("gateway_execute_arn") and (
+        not manifest.get("crew_profile_revision") or not manifest.get("crew_model_id")
+    ):
         raise ValueError("Controller Crew gateway bootstrap is not pinned")
     # Crew bootstrap mode (#8055): the manifest and the applied foundation must agree,
     # and a user-data release must pin the bundle digest and its source revision so the
@@ -183,11 +249,14 @@ def validate_release(manifest, outputs, deployment_id):
     if crew_bootstrap not in ("image", "user-data"):
         raise ValueError("Controller Crew bootstrap mode is unknown")
     if crew_bootstrap != outputs.get("crew_bootstrap", {}).get("value", "image"):
-        raise ValueError("Controller Crew bootstrap differs from deployed infrastructure")
+        raise ValueError(
+            "Controller Crew bootstrap differs from deployed infrastructure"
+        )
     if crew_bootstrap == "user-data" and (
-            not manifest.get("crew_profile_revision")
-            or not re.fullmatch(r"[0-9a-f]{64}", manifest.get("crew_bundle_sha256") or "")
-            or not re.fullmatch(r"[0-9a-f]{40}", manifest.get("crew_source_revision") or "")):
+        not manifest.get("crew_profile_revision")
+        or not re.fullmatch(r"[0-9a-f]{64}", manifest.get("crew_bundle_sha256") or "")
+        or not re.fullmatch(r"[0-9a-f]{40}", manifest.get("crew_source_revision") or "")
+    ):
         raise ValueError("Controller Crew user-data bootstrap is not pinned")
     return LaunchTemplate(
         template_id=outputs["launch_template_id"]["value"],
@@ -204,8 +273,12 @@ def validate_release(manifest, outputs, deployment_id):
         gateway_execute_arn=manifest.get("gateway_execute_arn"),
         crew_model_id=manifest.get("crew_model_id"),
         crew_bootstrap=crew_bootstrap,
-        crew_bundle_sha256=manifest.get("crew_bundle_sha256") if crew_bootstrap == "user-data" else None,
-        crew_source_revision=manifest.get("crew_source_revision") if crew_bootstrap == "user-data" else None,
+        crew_bundle_sha256=manifest.get("crew_bundle_sha256")
+        if crew_bootstrap == "user-data"
+        else None,
+        crew_source_revision=manifest.get("crew_source_revision")
+        if crew_bootstrap == "user-data"
+        else None,
     )
 
 
@@ -250,18 +323,29 @@ async def scan_once(
             )
         else:
             await reconcile_state(
-                session_factory, ec2, operation_id, worker_id, launch_template, fence=fence
+                session_factory,
+                ec2,
+                operation_id,
+                worker_id,
+                launch_template,
+                fence=fence,
             )
     await reconcile_usage(session_factory, ec2, deployment_id, launch_template)
     async with session_factory() as db:
-        await db.execute(update(DevBoxDevice).where(
-            DevBoxDevice.deployment_id == deployment_id,
-            DevBoxDevice.sealed_enrollment.is_not(None),
-            or_(DevBoxDevice.enrollment_expires_at.is_(None),
-                DevBoxDevice.enrollment_expires_at <= datetime.now(UTC),
-                DevBoxDevice.enrollment_consumed_at.is_not(None),
-                DevBoxDevice.revoked_at.is_not(None)),
-        ).values(sealed_enrollment=None))
+        await db.execute(
+            update(DevBoxDevice)
+            .where(
+                DevBoxDevice.deployment_id == deployment_id,
+                DevBoxDevice.sealed_enrollment.is_not(None),
+                or_(
+                    DevBoxDevice.enrollment_expires_at.is_(None),
+                    DevBoxDevice.enrollment_expires_at <= datetime.now(UTC),
+                    DevBoxDevice.enrollment_consumed_at.is_not(None),
+                    DevBoxDevice.revoked_at.is_not(None),
+                ),
+            )
+            .values(sealed_enrollment=None)
+        )
         await db.commit()
     if run_store is None:
         return len(operations)
@@ -294,12 +378,20 @@ async def scan_once(
                 .limit(32)
             )
         ).all()
-        crew_boxes = (await db.execute(select(DevBox.id, DevBox.org_id).where(
-            DevBox.deployment_id == deployment_id,
-            DevBox.profile == "crew", DevBox.auth_readiness == "ready",
-        ))).all()
-        revoked_crew_boxes = [box_id for box_id, org_id in crew_boxes
-                              if not await ec2_crew_allowed(db, org_id)]
+        crew_boxes = (
+            await db.execute(
+                select(DevBox.id, DevBox.org_id).where(
+                    DevBox.deployment_id == deployment_id,
+                    DevBox.profile == "crew",
+                    DevBox.auth_readiness == "ready",
+                )
+            )
+        ).all()
+        revoked_crew_boxes = [
+            box_id
+            for box_id, org_id in crew_boxes
+            if not await ec2_crew_allowed(db, org_id)
+        ]
     revoked_box_ids = list(dict.fromkeys([*revoked_boxes, *revoked_crew_boxes]))
     for box_id in revoked_box_ids:
         async with session_factory() as db:
@@ -321,72 +413,148 @@ async def scan_once(
                     DevBoxPolicy.deployment_id == box.deployment_id,
                 )
             )
-            if (revoked is not None or policy is None or not policy.enabled
-                    or (box.profile == "crew" and not await ec2_crew_allowed(db, box.org_id))):
+            if (
+                revoked is not None
+                or policy is None
+                or not policy.enabled
+                or (
+                    box.profile == "crew" and not await ec2_crew_allowed(db, box.org_id)
+                )
+            ):
                 await fence_host(db, box, run_store)
                 await db.commit()
     if launch_template and launch_template.profile_revision:
         async with session_factory() as db:
-            revoked_ingress_ids = list((await db.scalars(
-                select(DevBoxInstance.id).join(DevBox, DevBox.id == DevBoxInstance.box_id).join(
-                    DevBoxAccessSession,
-                    and_(DevBoxAccessSession.box_id == DevBox.id,
-                         DevBoxAccessSession.machine_generation == DevBox.machine_generation),
-                ).where(
-                    DevBox.deployment_id == deployment_id, DevBox.profile == "crew",
-                    DevBox.status == "running", DevBox.desired_state == "running",
-                    DevBox.auth_readiness == "fenced",
-                    DevBox.machine_generation == DevBoxInstance.machine_generation,
-                    DevBoxAccessSession.terminated_at.is_not(None),
-                    or_(DevBoxInstance.readiness_class.is_(None), DevBoxInstance.readiness_class != "host_fenced"),
-                ).distinct()
-            )).all())
+            revoked_ingress_ids = list(
+                (
+                    await db.scalars(
+                        select(DevBoxInstance.id)
+                        .join(DevBox, DevBox.id == DevBoxInstance.box_id)
+                        .join(
+                            DevBoxAccessSession,
+                            and_(
+                                DevBoxAccessSession.box_id == DevBox.id,
+                                DevBoxAccessSession.machine_generation
+                                == DevBox.machine_generation,
+                            ),
+                        )
+                        .where(
+                            DevBox.deployment_id == deployment_id,
+                            DevBox.profile == "crew",
+                            DevBox.status == "running",
+                            DevBox.desired_state == "running",
+                            DevBox.auth_readiness == "fenced",
+                            DevBox.machine_generation
+                            == DevBoxInstance.machine_generation,
+                            DevBoxAccessSession.terminated_at.is_not(None),
+                            or_(
+                                DevBoxInstance.readiness_class.is_(None),
+                                DevBoxInstance.readiness_class != "host_fenced",
+                            ),
+                        )
+                        .distinct()
+                    )
+                ).all()
+            )
         for instance_id in revoked_ingress_ids:
-            await reconcile_revoked_host_ingress(session_factory, ec2, ssm, run_store, instance_id,
-                                                 launch_template=launch_template)
+            await reconcile_revoked_host_ingress(
+                session_factory,
+                ec2,
+                ssm,
+                run_store,
+                instance_id,
+                launch_template=launch_template,
+            )
         async with session_factory() as db:
-            expired_host_ids = list((await db.scalars(
-                select(DevBoxInstance.id).join(DevBox, DevBox.id == DevBoxInstance.box_id).join(
-                    DevBoxAccessSession,
-                    and_(DevBoxAccessSession.box_id == DevBox.id,
-                         DevBoxAccessSession.machine_generation == DevBox.machine_generation),
-                ).where(
-                    DevBox.deployment_id == deployment_id, DevBox.profile == "crew",
-                    DevBox.status == "running", DevBox.desired_state == "running",
-                    DevBox.machine_generation == DevBoxInstance.machine_generation,
-                    DevBoxInstance.enrollment_public_key.is_not(None),
-                    or_(and_(DevBoxAccessSession.terminated_at.is_(None),
-                             DevBoxAccessSession.expires_at <= datetime.now(UTC)),
-                        DevBox.auth_readiness == "fenced"),
-                ).distinct().limit(8)
-            )).all())
+            expired_host_ids = list(
+                (
+                    await db.scalars(
+                        select(DevBoxInstance.id)
+                        .join(DevBox, DevBox.id == DevBoxInstance.box_id)
+                        .join(
+                            DevBoxAccessSession,
+                            and_(
+                                DevBoxAccessSession.box_id == DevBox.id,
+                                DevBoxAccessSession.machine_generation
+                                == DevBox.machine_generation,
+                            ),
+                        )
+                        .where(
+                            DevBox.deployment_id == deployment_id,
+                            DevBox.profile == "crew",
+                            DevBox.status == "running",
+                            DevBox.desired_state == "running",
+                            DevBox.machine_generation
+                            == DevBoxInstance.machine_generation,
+                            DevBoxInstance.enrollment_public_key.is_not(None),
+                            or_(
+                                and_(
+                                    DevBoxAccessSession.terminated_at.is_(None),
+                                    DevBoxAccessSession.expires_at <= datetime.now(UTC),
+                                ),
+                                DevBox.auth_readiness == "fenced",
+                            ),
+                        )
+                        .distinct()
+                        .limit(8)
+                    )
+                ).all()
+            )
         for instance_id in expired_host_ids:
-            await reconcile_expired_host_key(session_factory, ec2, ssm, run_store, instance_id,
-                                             launch_template=launch_template)
+            await reconcile_expired_host_key(
+                session_factory,
+                ec2,
+                ssm,
+                run_store,
+                instance_id,
+                launch_template=launch_template,
+            )
         async with session_factory() as db:
-            host_ids = list((await db.scalars(
-                select(DevBoxInstance.id).join(DevBox, DevBox.id == DevBoxInstance.box_id).where(
-                    DevBox.deployment_id == deployment_id,
-                    DevBox.profile == "crew",
-                    DevBox.status == "running",
-                    DevBox.desired_state == "running",
-                    DevBox.machine_generation == DevBoxInstance.machine_generation,
-                    DevBoxInstance.enrollment_public_key.is_(None),
-                ).limit(8)
-            )).all())
+            host_ids = list(
+                (
+                    await db.scalars(
+                        select(DevBoxInstance.id)
+                        .join(DevBox, DevBox.id == DevBoxInstance.box_id)
+                        .where(
+                            DevBox.deployment_id == deployment_id,
+                            DevBox.profile == "crew",
+                            DevBox.status == "running",
+                            DevBox.desired_state == "running",
+                            DevBox.machine_generation
+                            == DevBoxInstance.machine_generation,
+                            DevBoxInstance.enrollment_public_key.is_(None),
+                        )
+                        .limit(8)
+                    )
+                ).all()
+            )
         for instance_id in host_ids:
-            await reconcile_host_key(session_factory, ec2, ssm, instance_id, launch_template=launch_template)
+            await reconcile_host_key(
+                session_factory, ec2, ssm, instance_id, launch_template=launch_template
+            )
         async with session_factory() as db:
-            unpinned_ids = list((await db.scalars(
-                select(DevBoxInstance.id).join(DevBox, DevBox.id == DevBoxInstance.box_id).where(
-                    DevBox.deployment_id == deployment_id, DevBox.profile == "crew",
-                    DevBox.status == "running", DevBox.desired_state == "running",
-                    DevBox.machine_generation == DevBoxInstance.machine_generation,
-                    DevBoxInstance.certificate_fingerprint.is_(None),
-                ).limit(8)
-            )).all())
+            unpinned_ids = list(
+                (
+                    await db.scalars(
+                        select(DevBoxInstance.id)
+                        .join(DevBox, DevBox.id == DevBoxInstance.box_id)
+                        .where(
+                            DevBox.deployment_id == deployment_id,
+                            DevBox.profile == "crew",
+                            DevBox.status == "running",
+                            DevBox.desired_state == "running",
+                            DevBox.machine_generation
+                            == DevBoxInstance.machine_generation,
+                            DevBoxInstance.certificate_fingerprint.is_(None),
+                        )
+                        .limit(8)
+                    )
+                ).all()
+            )
         for instance_id in unpinned_ids:
-            await reconcile_host_fingerprint(session_factory, ec2, ssm, instance_id, launch_template=launch_template)
+            await reconcile_host_fingerprint(
+                session_factory, ec2, ssm, instance_id, launch_template=launch_template
+            )
     async with session_factory() as db:
         devices = list(
             (
@@ -404,20 +572,44 @@ async def scan_once(
         )
     for device_id in devices:
         if run_store.host_role_arn:
-            await reconcile_enrollment(session_factory, ec2, ssm, run_store, device_id, launch_template=launch_template)
+            await reconcile_enrollment(
+                session_factory,
+                ec2,
+                ssm,
+                run_store,
+                device_id,
+                launch_template=launch_template,
+            )
     if run_store.host_role_arn and launch_template and launch_template.profile_revision:
         async with session_factory() as db:
-            pending_ids = list((await db.scalars(
-                select(DevBoxInstance.id).join(DevBox, DevBox.id == DevBoxInstance.box_id).where(
-                    DevBox.deployment_id == deployment_id,
-                    DevBox.profile == "crew", DevBox.auth_readiness == "pending",
-                    DevBox.status == "running", DevBox.desired_state == "running",
-                    DevBox.machine_generation == DevBoxInstance.machine_generation,
-                    DevBoxInstance.certificate_fingerprint.is_not(None),
-                ).limit(8)
-            )).all())
+            pending_ids = list(
+                (
+                    await db.scalars(
+                        select(DevBoxInstance.id)
+                        .join(DevBox, DevBox.id == DevBoxInstance.box_id)
+                        .where(
+                            DevBox.deployment_id == deployment_id,
+                            DevBox.profile == "crew",
+                            DevBox.auth_readiness == "pending",
+                            DevBox.status == "running",
+                            DevBox.desired_state == "running",
+                            DevBox.machine_generation
+                            == DevBoxInstance.machine_generation,
+                            DevBoxInstance.certificate_fingerprint.is_not(None),
+                        )
+                        .limit(8)
+                    )
+                ).all()
+            )
         for instance_id in pending_ids:
-            await reconcile_host_readiness(session_factory, ec2, ssm, run_store, instance_id, launch_template=launch_template)
+            await reconcile_host_readiness(
+                session_factory,
+                ec2,
+                ssm,
+                run_store,
+                instance_id,
+                launch_template=launch_template,
+            )
     async with session_factory() as db:
         renewals = list(
             (
@@ -441,18 +633,40 @@ async def scan_once(
         )
     for access_session_id in renewals:
         if run_store.host_role_arn:
-            await renew_host_run(session_factory, ec2, ssm, run_store, access_session_id, launch_template=launch_template)
-    return len(operations) + len(revoked_box_ids) + (len(devices) + len(renewals) if run_store.host_role_arn else 0)
+            await renew_host_run(
+                session_factory,
+                ec2,
+                ssm,
+                run_store,
+                access_session_id,
+                launch_template=launch_template,
+            )
+    return (
+        len(operations)
+        + len(revoked_box_ids)
+        + (len(devices) + len(renewals) if run_store.host_role_arn else 0)
+    )
 
 
 async def serve(
-    session_factory, client_factory, deployment_id, launch_template, *, interval=10, fence=None
+    session_factory,
+    client_factory,
+    deployment_id,
+    launch_template,
+    *,
+    interval=10,
+    fence=None,
 ):
     worker_id = f"{socket.gethostname()}:{os.getpid()}"
-    refreshed_at = 0
+    # ``time.monotonic()`` counts from an arbitrary origin (node boot on Linux). On a node younger
+    # than the 40-minute refresh window ``monotonic() - 0 >= 2400`` was False on the very first
+    # tick, so the clients were never created and every tick died with UnboundLocalError on
+    # ``ec2`` (seen live 2026-10-18). Track "never refreshed" explicitly.
+    refreshed_at: float | None = None
+    ec2 = ssm = run_store = None
     while True:
         try:
-            if time.monotonic() - refreshed_at >= 2400:
+            if refreshed_at is None or time.monotonic() - refreshed_at >= 2400:
                 clients = client_factory()
                 ec2, ssm = clients[:2]
                 run_store = clients[2] if len(clients) == 3 else None
@@ -481,7 +695,9 @@ def main():
     arguments = parser.parse_args()
     if not logging.getLogger().handlers:
         # #8037: operators read per-tick operation outcomes from the controller pod log.
-        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+        logging.basicConfig(
+            level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s"
+        )
     manifest = json.loads(arguments.manifest.read_text())
     outputs = json.loads(arguments.outputs.read_text())
     deployment = os.environ["BG_DEV_BOX_DEPLOYMENT_ID"]
