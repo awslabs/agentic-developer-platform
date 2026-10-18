@@ -117,6 +117,49 @@ class GatewayBrowser:
                 "offset": offset, "length": len(chunk), "total_length": len(content),
                 "sha256": artifact["sha256"], "data_base64": base64.b64encode(chunk).decode()}
 
+    def _close_undispatched_start(self, partition, session):
+        """Prove no provider effect with the same atomic fence dispatch uses."""
+        if (session.get("state") not in {"closing", "closed"} or
+                "provider_id" in session or "provider_token" in session or not session.get("start_id")):
+            return False
+        start = self._read(partition, "OP#" + session["start_id"])
+        if (not start or start.get("operation") != "start" or
+                "provider_id" in start or "provider_token" in start or
+                start.get("request_id") != session["start_id"] or
+                start.get("execution_id") != session.get("execution_id") or
+                start.get("generation") != session.get("generation") or
+                start.get("execution_deadline_at") != session.get("deadline_at")):
+            return False
+        if start.get("provider_dispatch") == "cancelled":
+            return (session["state"] == "closed" and session.get("cleanup_status") == "confirmed" and
+                    session.get("cleanup_proof") == start.get("cleanup_proof") == "start_not_dispatched")
+        if "provider_dispatch" in start or session["state"] != "closing":
+            return False
+        binding = {":execution": session["execution_id"], ":start": session["start_id"],
+                   ":generation": session["generation"], ":deadline": session["deadline_at"],
+                   ":proof": "start_not_dispatched"}
+        self._transact([
+            {"Update": {"TableName": self.table.name, "Key": self._key(partition, "OP#" + session["start_id"]),
+                "UpdateExpression": "SET provider_dispatch = :cancelled, cleanup_proof = :proof",
+                "ConditionExpression": ("#operation = :operation AND #state IN (:queued, :running, :failed, :unknown) "
+                    "AND execution_id = :execution AND request_id = :start AND generation = :generation "
+                    "AND execution_deadline_at = :deadline AND attribute_not_exists(provider_dispatch) "
+                    "AND attribute_not_exists(provider_id) AND attribute_not_exists(provider_token)"),
+                "ExpressionAttributeNames": {"#operation": "operation", "#state": "state"},
+                "ExpressionAttributeValues": {**binding, ":cancelled": "cancelled", ":operation": "start",
+                    ":queued": "queued", ":running": "running", ":failed": "failed", ":unknown": "unknown"}}},
+            {"Update": {"TableName": self.table.name, "Key": self._key(partition, "SESSION"),
+                "UpdateExpression": ("SET #state = :closed, cleanup_status = :confirmed, cleanup_proof = :proof "
+                                     "REMOVE cleanup_partition, next_cleanup_at"),
+                "ConditionExpression": ("#state = :closing AND execution_id = :execution AND start_id = :start "
+                    "AND generation = :generation AND deadline_at = :deadline "
+                    "AND attribute_not_exists(provider_id) AND attribute_not_exists(provider_token)"),
+                "ExpressionAttributeNames": {"#state": "state"},
+                "ExpressionAttributeValues": {**binding, ":closing": "closing", ":closed": "closed",
+                                              ":confirmed": "confirmed"}}},
+        ])
+        return True
+
     def execution_close(self, arguments, claims, revalidate):
         if revalidate() != (claims, arguments, "browser", "execution_close"):
             raise HTTPException(403, "Browser authority changed")
@@ -147,6 +190,10 @@ class GatewayBrowser:
                     if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
                         raise
                     session = self._read(partition, "SESSION")
+            if self._close_undispatched_start(partition, session):
+                return {"execution_id": execution_id, "status": "confirmed",
+                        "termination_confirmed": True, "provider_status": "NOT_STARTED",
+                        "cleanup_proof": "start_not_dispatched"}
             pending = {"execution_id": execution_id, "status": "pending", "termination_confirmed": False}
             if (session["state"] not in {"closing", "closed"} or
                     not isinstance(session.get("provider_id"), str)):
@@ -578,6 +625,8 @@ class GatewayBrowserReconciler:
                 raise
             session = self.browser._read(candidate["event_id"], "SESSION")
             try:
+                if self.browser._close_undispatched_start(candidate["event_id"], session):
+                    continue
                 session = self.browser._recover_start_identity(candidate["event_id"], session)
             except (ClientError, BotoCoreError):
                 continue

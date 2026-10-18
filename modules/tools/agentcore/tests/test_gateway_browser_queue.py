@@ -384,10 +384,11 @@ def test_ambiguous_browser_start_stays_unknown_when_cleanup_cannot_identify_prov
     cleanup_index(browser)
     claims = {**CLAIMS, "run_expires_at": 1002}
     submit(browser, "start", START, claims)
-    def lose_start(operation, arguments, owner):
+    def lose_start(operation, arguments):
         raise RuntimeError("response lost")
 
-    GatewayBrowserConsumer(browser, lambda envelope: envelope["claims"], lose_start).consume(receive(browser))
+    GatewayBrowserConsumer(browser, lambda envelope: envelope["claims"],
+                           GatewayBrowserProvider(browser, request=lose_start)).consume(receive(browser))
     restarted = GatewayBrowser(table=browser.table, queue=browser.queue, clock=lambda: 1003)
     calls = []
     GatewayBrowserReconciler(restarted, lambda operation, arguments: calls.append(operation)).run_once()
@@ -455,23 +456,137 @@ def test_close_fences_queued_and_admitted_start_before_dispatch(browser, timing)
 
     def authorize(envelope):
         if timing == "during_authorization":
-            assert close_execution(browser)["status"] == "pending"
+            assert close_execution(browser)["status"] == "confirmed"
         return envelope["claims"]
 
     def dispatch(*args):
         if timing == "before_provider":
-            assert close_execution(browser)["status"] == "pending"
+            assert close_execution(browser)["status"] == "confirmed"
         return provider(*args)
 
     if timing == "before_consumer":
-        assert close_execution(browser)["status"] == "pending"
+        assert close_execution(browser)["status"] == "confirmed"
     consumer = GatewayBrowserConsumer(browser, authorize, dispatch)
     consumer.consume(message)
     consumer.consume(message)
     assert starts == []
     session = browser._read(browser._partition(CLAIMS, EXECUTION), "SESSION")
-    assert session["state"] == "closing" and "provider_id" not in session
+    assert session["state"] == "closed" and "provider_id" not in session
+    assert session["cleanup_status"] == "confirmed" and session["cleanup_proof"] == "start_not_dispatched"
+    assert close_execution(browser)["provider_status"] == "NOT_STARTED"
     assert session["start_id"] == START_ID and session["generation"] == 1 and session["deadline_at"] == 1900
+
+
+@pytest.mark.parametrize("field,value", [("operation", "step"), ("request_id", "different"),
+    ("execution_id", "different"), ("generation", 2), ("execution_deadline_at", 2000),
+    ("provider_dispatch", "sent"), ("provider_dispatch", "cancelled"),
+    ("provider_id", "provider-one"), ("provider_token", "private-token"), (None, None)])
+def test_cleanup_without_provider_identity_requires_matching_undispatched_start(browser, field, value):
+    submit(browser, "start", START)
+    partition = browser._partition(CLAIMS, EXECUTION)
+    key = browser._key(partition, "OP#" + START_ID)
+    if field is None:
+        browser.table.delete_item(Key=key)
+    else:
+        browser.table.update_item(Key=key, UpdateExpression="SET #field = :value",
+            ExpressionAttributeNames={"#field": field}, ExpressionAttributeValues={":value": value})
+    assert close_execution(browser)["status"] == "pending"
+    session = browser._read(partition, "SESSION")
+    assert session["state"] == "closing" and "cleanup_proof" not in session
+
+
+def test_dispatch_winning_close_race_cannot_be_cancelled(browser, monkeypatch):
+    submit(browser, "start", START)
+    message = receive(browser)
+    partition = browser._partition(CLAIMS, EXECUTION)
+    update = browser.table.update_item
+    calls = []
+
+    def lose_response(operation, arguments):
+        calls.append(operation)
+        raise RuntimeError("provider response lost")
+
+    consumer = GatewayBrowserConsumer(browser, lambda envelope: envelope["claims"],
+                                     GatewayBrowserProvider(browser, request=lose_response))
+
+    def race(**kwargs):
+        if kwargs["UpdateExpression"] == "SET #state = :closing, next_cleanup_at = :now":
+            consumer.consume(message)
+        return update(**kwargs)
+
+    monkeypatch.setattr(browser.table, "update_item", race)
+    assert close_execution(browser)["status"] == "pending"
+    assert calls == ["start"]
+    assert browser._read(partition, "OP#" + START_ID)["provider_dispatch"] == "sent"
+    session = browser._read(partition, "SESSION")
+    assert session["state"] == "closing" and "cleanup_proof" not in session
+
+
+def test_cleanup_transaction_refuses_changed_binding_after_read(browser, monkeypatch):
+    submit(browser, "start", START)
+    partition = browser._partition(CLAIMS, EXECUTION)
+    transact = browser._transact
+
+    def race(writes):
+        browser.table.update_item(Key=browser._key(partition, "OP#" + START_ID),
+            UpdateExpression="SET generation = :new", ExpressionAttributeValues={":new": 2})
+        return transact(writes)
+
+    monkeypatch.setattr(browser, "_transact", race)
+    with pytest.raises(HTTPException) as unavailable:
+        close_execution(browser)
+    assert unavailable.value.status_code == 503
+    assert close_execution(browser)["status"] == "pending"
+    session = browser._read(partition, "SESSION")
+    assert session["state"] == "closing" and "cleanup_proof" not in session
+    assert "provider_dispatch" not in browser._read(partition, "OP#" + START_ID)
+
+
+def test_cleanup_recovers_original_proof_after_lost_transaction_ack(browser, monkeypatch):
+    from botocore.exceptions import EndpointConnectionError
+
+    submit(browser, "start", START)
+    transact = browser._transact
+
+    def lose_ack(writes):
+        transact(writes)
+        raise EndpointConnectionError(endpoint_url="https://dynamodb.test")
+
+    monkeypatch.setattr(browser, "_transact", lose_ack)
+    with pytest.raises(HTTPException) as unavailable:
+        close_execution(browser)
+    assert unavailable.value.status_code == 503
+    restarted = GatewayBrowser(table=browser.table, queue=browser.queue, clock=browser.clock)
+    assert close_execution(restarted)["provider_status"] == "NOT_STARTED"
+    calls = []
+    GatewayBrowserConsumer(restarted, lambda envelope: envelope["claims"],
+        GatewayBrowserProvider(restarted, request=lambda *args: calls.append(args))).consume(receive(browser))
+    assert calls == []
+    assert close_execution(restarted)["termination_confirmed"] is True
+
+
+@pytest.mark.parametrize("consume_first", [False, True])
+def test_reconciler_proves_cleanup_for_expired_undispatched_start(browser, consume_first):
+    from agentcore_tools.gateway_browser import GatewayBrowserReconciler
+
+    cleanup_index(browser)
+    claims = {**CLAIMS, "run_expires_at": 1002}
+    submit(browser, "start", START, claims)
+    browser.clock = lambda: 1003
+    calls = []
+    if consume_first:
+        GatewayBrowserConsumer(browser, lambda envelope: envelope["claims"],
+            GatewayBrowserProvider(browser, request=lambda *args: calls.append(args))).consume(receive(browser))
+    reconciler = GatewayBrowserReconciler(browser, lambda *args: calls.append(args))
+    reconciler.run_once()
+    reconciler.run_once()
+    partition = browser._partition(claims, EXECUTION)
+    session = browser._read(partition, "SESSION")
+    assert session["state"] == "closed" and session["cleanup_status"] == "confirmed"
+    assert session["cleanup_proof"] == "start_not_dispatched"
+    assert "next_cleanup_at" not in session and "cleanup_partition" not in session
+    assert browser._read(partition, "OP#" + START_ID)["provider_dispatch"] == "cancelled"
+    assert calls == []
 
 
 @pytest.mark.parametrize("failed_copy", [None, "SESSION", "OP#" + START_ID, "both"])
