@@ -143,7 +143,7 @@ def verified_stateful(event, context):
             if operation == "step":
                 payload["view_id"] = arguments["view_id"]
             validate_url_payload(browser_operation, payload)
-            if operation == "start":
+            if operation == "start" or (operation == "step" and arguments["action"] == "navigate"):
                 checked_url(arguments["url"])
         return claims, arguments, target, operation
     except (ValueError, TypeError, KeyError, AttributeError, IndexError):

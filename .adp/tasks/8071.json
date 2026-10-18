@@ -1,0 +1,555 @@
+{
+  "version": 2,
+  "issue": 8071,
+  "updated_at": "2026-10-18T09:49:22.863Z",
+  "node_address": "adp-tools-access-repair-8063/epic-8063/core/browser",
+  "flow_id": "5b378bef-98e2-4130-8ace-30a44612e249",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Navigate and inspect a permitted page through the ordinary browser tool",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "MERGE-8071-c1"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P2",
+      "title": "Refuse stale and unauthorized browser actions without side effects",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4",
+        "AC-02-t5",
+        "CI-8071-t1"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "P3",
+      "title": "Recover safely and confirm browser cleanup independently",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P4",
+      "title": "Make installed-client lifecycle evidence reproducible after release",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Bind browser navigation to the inspected session and view",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Browser implementation preserved; relevant integration tests pass on the reconciled tree.",
+      "planStep": {
+        "id": "P1",
+        "title": "Navigate and inspect a permitted page through the ordinary browser tool"
+      },
+      "commits": [
+        "1687cea"
+      ],
+      "started_at": "2026-10-18T08:43:09.183Z",
+      "finished_at": "2026-10-18T08:46:18.395Z",
+      "run_id": "orch:f70acb9e-add1-5493-817f-4cd14b6249e9",
+      "attempt": 1,
+      "checkpoint_note": "Browser implementation preserved; relevant integration tests pass on the reconciled tree."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect the normal MCP schema to the browser consumer and receipts",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/browser_integration.py",
+        "tests/e2e/tools/runner.py"
+      ],
+      "note": "Browser receipts and selectors preserved alongside the incoming Search scenarios; runner and facade tests pass.",
+      "planStep": {
+        "id": "P1",
+        "title": "Navigate and inspect a permitted page through the ordinary browser tool"
+      },
+      "commits": [
+        "e62fb04",
+        "dced80e",
+        "db5168a"
+      ],
+      "started_at": "2026-10-18T08:46:18.395Z",
+      "finished_at": "2026-10-18T08:46:18.395Z",
+      "run_id": "orch:f70acb9e-add1-5493-817f-4cd14b6249e9",
+      "attempt": 1,
+      "checkpoint_note": "Browser receipts and selectors preserved alongside the incoming Search scenarios; runner and facade tests pass."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run inert-fixture browser integration for start, inspect, link and changed view",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Synthetic Browser integration tests pass on the reconciled tree; not live-provider evidence.",
+      "planStep": {
+        "id": "P1",
+        "title": "Navigate and inspect a permitted page through the ordinary browser tool"
+      },
+      "commits": [
+        "85bea09"
+      ],
+      "started_at": "2026-10-18T08:46:18.395Z",
+      "finished_at": "2026-10-18T08:46:18.395Z",
+      "run_id": "orch:f70acb9e-add1-5493-817f-4cd14b6249e9",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic Browser integration tests pass on the reconciled tree; not live-provider evidence."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reject invalid browser actions before network or mutation effects",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Production Browser guards and previous native-fixture repair preserved. Relevant regressions pass; native DNS connections remain unpinned.",
+      "planStep": {
+        "id": "P2",
+        "title": "Refuse stale and unauthorized browser actions without side effects"
+      },
+      "commits": [
+        "e77f5e2",
+        "da61682"
+      ],
+      "started_at": "2026-10-18T08:46:18.395Z",
+      "finished_at": "2026-10-18T08:48:45.939Z",
+      "run_id": "orch:f70acb9e-add1-5493-817f-4cd14b6249e9",
+      "attempt": 1,
+      "checkpoint_note": "Production Browser guards and previous native-fixture repair preserved. Relevant regressions pass; native DNS connections remain unpinned."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run browser integration denial tests with independent effect counters",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "SCN-8071-02 synthetic provider and queue counter checks pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Refuse stale and unauthorized browser actions without side effects"
+      },
+      "commits": [
+        "c60efe3"
+      ],
+      "started_at": "2026-10-18T08:48:45.939Z",
+      "finished_at": "2026-10-18T08:52:39.229Z",
+      "run_id": "orch:f70acb9e-add1-5493-817f-4cd14b6249e9",
+      "attempt": 1,
+      "checkpoint_note": "SCN-8071-02 synthetic provider and queue counter checks pass."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify stale-view actions are denied without browser navigation",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Focused stale-view denial tests pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Refuse stale and unauthorized browser actions without side effects"
+      },
+      "commits": [
+        "3e01f85"
+      ],
+      "started_at": "2026-10-18T08:52:39.229Z",
+      "finished_at": "2026-10-18T08:54:03.607Z",
+      "run_id": "orch:f70acb9e-add1-5493-817f-4cd14b6249e9",
+      "attempt": 1,
+      "checkpoint_note": "Focused stale-view denial tests pass."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify foreign-session candidates are denied without browser navigation",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Focused cross-session candidate denial tests pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Refuse stale and unauthorized browser actions without side effects"
+      },
+      "commits": [
+        "9989222"
+      ],
+      "started_at": "2026-10-18T08:54:03.607Z",
+      "finished_at": "2026-10-18T08:55:02.488Z",
+      "run_id": "orch:f70acb9e-add1-5493-817f-4cd14b6249e9",
+      "attempt": 1,
+      "checkpoint_note": "Focused cross-session candidate denial tests pass."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify prohibited destinations are denied without network requests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Destination-rejection regressions pass. Local fixture tests do not establish deployed network qualification.",
+      "planStep": {
+        "id": "P2",
+        "title": "Refuse stale and unauthorized browser actions without side effects"
+      },
+      "commits": [
+        "ace6f99"
+      ],
+      "started_at": "2026-10-18T08:48:45.939Z",
+      "finished_at": "2026-10-18T08:48:45.939Z",
+      "run_id": "orch:f70acb9e-add1-5493-817f-4cd14b6249e9",
+      "attempt": 1,
+      "checkpoint_note": "Destination-rejection regressions pass. Local fixture tests do not establish deployed network qualification."
+    },
+    {
+      "id": "AC-02-t5",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify revoked access is denied without browser actions",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Revocation, pagination and read-only inspection regression tests pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Refuse stale and unauthorized browser actions without side effects"
+      },
+      "commits": [
+        "24ee084"
+      ],
+      "started_at": "2026-10-18T08:55:02.488Z",
+      "finished_at": "2026-10-18T08:56:42.947Z",
+      "run_id": "orch:f70acb9e-add1-5493-817f-4cd14b6249e9",
+      "attempt": 1,
+      "checkpoint_note": "Revocation, pagination and read-only inspection regression tests pass."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Recover interrupted browser work and prove artifact and termination state",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Browser artifact and recovery behavior preserved alongside the incoming Search facade changes; relevant tests pass.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover safely and confirm browser cleanup independently"
+      },
+      "commits": [
+        "fc30d1b"
+      ],
+      "started_at": "2026-10-18T08:56:42.947Z",
+      "finished_at": "2026-10-18T08:59:29.755Z",
+      "run_id": "orch:f70acb9e-add1-5493-817f-4cd14b6249e9",
+      "attempt": 1,
+      "checkpoint_note": "Browser artifact and recovery behavior preserved alongside the incoming Search facade changes; relevant tests pass."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run fixture-backed browser recovery and close integration",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "SCN-8071-03 synthetic recovery, artifact and mock-termination checks pass.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover safely and confirm browser cleanup independently"
+      },
+      "commits": [
+        "d95f43b"
+      ],
+      "started_at": "2026-10-18T08:59:29.755Z",
+      "finished_at": "2026-10-18T09:00:51.499Z",
+      "run_id": "orch:f70acb9e-add1-5493-817f-4cd14b6249e9",
+      "attempt": 1,
+      "checkpoint_note": "SCN-8071-03 synthetic recovery, artifact and mock-termination checks pass."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify reply loss does not replay a browser action",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Reply-loss, redelivery and retry regression tests pass.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover safely and confirm browser cleanup independently"
+      },
+      "commits": [
+        "9d2ca04"
+      ],
+      "started_at": "2026-10-18T09:00:51.499Z",
+      "finished_at": "2026-10-18T09:01:58.578Z",
+      "run_id": "orch:f70acb9e-add1-5493-817f-4cd14b6249e9",
+      "attempt": 1,
+      "checkpoint_note": "Reply-loss, redelivery and retry regression tests pass."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify queued action and consumer restart preserve single execution",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Queue/restart single-execution tests pass; provider cleanup evidence remains mock-backed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover safely and confirm browser cleanup independently"
+      },
+      "commits": [
+        "3a956d1"
+      ],
+      "started_at": "2026-10-18T09:01:58.578Z",
+      "finished_at": "2026-10-18T09:04:14.383Z",
+      "run_id": "orch:f70acb9e-add1-5493-817f-4cd14b6249e9",
+      "attempt": 1,
+      "checkpoint_note": "Queue/restart single-execution tests pass; provider cleanup evidence remains mock-backed."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify artifact bytes and independently confirmed close before deadline",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Synthetic artifact integrity, owner isolation, lease and mock-cleanup tests pass.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover safely and confirm browser cleanup independently"
+      },
+      "commits": [
+        "d6ca40e"
+      ],
+      "started_at": "2026-10-18T08:59:29.755Z",
+      "finished_at": "2026-10-18T08:59:29.755Z",
+      "run_id": "orch:f70acb9e-add1-5493-817f-4cd14b6249e9",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic artifact integrity, owner isolation, lease and mock-cleanup tests pass."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Expose the complete browser lifecycle to installed-client test drivers",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/browser_integration.py",
+        "tests/e2e/tools/runner.py"
+      ],
+      "note": "All three Browser client cells retained during merge resolution; synthetic driver tests pass.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make installed-client lifecycle evidence reproducible after release"
+      },
+      "commits": [
+        "2891ac3"
+      ],
+      "started_at": "2026-10-18T09:04:14.383Z",
+      "finished_at": "2026-10-18T09:08:37.428Z",
+      "run_id": "orch:f70acb9e-add1-5493-817f-4cd14b6249e9",
+      "attempt": 1,
+      "checkpoint_note": "All three Browser client cells retained during merge resolution; synthetic driver tests pass."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run local CLI, Claude Code and Codex driver contract tests",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/test_browser_integration.py",
+        "tests/e2e/tools/test_runner.py"
+      ],
+      "note": "Synthetic Browser client-driver contract tests pass. No installed native client was launched.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make installed-client lifecycle evidence reproducible after release"
+      },
+      "commits": [
+        "94ad4ab"
+      ],
+      "started_at": "2026-10-18T09:08:37.428Z",
+      "finished_at": "2026-10-18T09:08:37.428Z",
+      "run_id": "orch:f70acb9e-add1-5493-817f-4cd14b6249e9",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic Browser client-driver contract tests pass. No installed native client was launched."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run pinned-release installed-client lifecycle and independent cleanup checks",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: coordinator and developer need protected release, authorized private fixtures, operation-keyed paid admission and independent installed-client/provider readback. No live run performed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make installed-client lifecycle evidence reproducible after release"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: coordinator and developer need protected release, authorized private fixtures, operation-keyed paid admission and independent installed-client/provider readback. No live run performed."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify the consumer launches Playwright and reaches an inert HTTPS fixture",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/tools/agentcore/tests/test_browser_package_runtime.py",
+        "tests/e2e/tools/test_browser_integration.py",
+        "tests/e2e/tools/test_runner.py"
+      ],
+      "note": "Real Chromium/CDP consumer test passes on the reconciled tree using isolated local browser dependencies. AWS provider remains injected.",
+      "planStep": {
+        "id": "P1",
+        "title": "Navigate and inspect a permitted page through the ordinary browser tool"
+      },
+      "commits": [
+        "22c1864"
+      ],
+      "started_at": "2026-10-18T09:08:37.428Z",
+      "finished_at": "2026-10-18T09:16:12.328Z",
+      "run_id": "orch:f70acb9e-add1-5493-817f-4cd14b6249e9",
+      "attempt": 1,
+      "checkpoint_note": "Real Chromium/CDP consumer test passes on the reconciled tree using isolated local browser dependencies. AWS provider remains injected."
+    },
+    {
+      "id": "CI-8071-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Restore native-browser fixture compatibility with destination and read-only guards",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-02-c1",
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/domain-apps/cyber/agent/skills/url-analysis/tests/fixtures/native_network.py",
+        "modules/domain-apps/cyber/agent/skills/url-analysis/tests/fixtures/native_process.py",
+        "modules/domain-apps/cyber/agent/skills/url-analysis/tests/test_native_browser.py"
+      ],
+      "note": "Repair at 7575b7a preserved byte-for-byte. Prior native-browser validation retained; this turn does not claim a new remote CI result.",
+      "planStep": {
+        "id": "P2",
+        "title": "Refuse stale and unauthorized browser actions without side effects"
+      },
+      "started_at": "2026-10-18T09:42:37.804Z",
+      "finished_at": "2026-10-18T09:42:37.804Z",
+      "run_id": "11e7c68e-208d-5266-a8c2-7c188d015e39",
+      "attempt": 1,
+      "checkpoint_note": "Repair at 7575b7a preserved byte-for-byte. Prior native-browser validation retained; this turn does not claim a new remote CI result."
+    },
+    {
+      "id": "MERGE-8071-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Preserve Search and Browser scenario coverage when updating the base",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire",
+        "AC-04-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/runner.py",
+        "tests/e2e/tools/test_runner.py"
+      ],
+      "note": "Resolved both conflicted files, retained both scenario families and client mappings, and corrected the combined registry expectation to 133 cells. All 310 focused tests pass; resolutions are staged and no unmerged entries remain.",
+      "planStep": {
+        "id": "P1",
+        "title": "Navigate and inspect a permitted page through the ordinary browser tool"
+      },
+      "started_at": "2026-10-18T09:49:22.863Z",
+      "finished_at": "2026-10-18T09:49:22.863Z",
+      "run_id": "11e7c68e-208d-5266-a8c2-7c188d015e39",
+      "attempt": 1,
+      "checkpoint_note": "Resolved both conflicted files, retained both scenario families and client mappings, and corrected the combined registry expectation to 133 cells. All 310 focused tests pass; resolutions are staged and no unmerged entries remain."
+    }
+  ]
+}

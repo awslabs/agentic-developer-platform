@@ -175,7 +175,7 @@ class BrowserInvestigation:
                         }
                     )
                     continue
-                ident = f"{kind}-{len(self.candidates) + 1:03d}"
+                ident = f"{kind}-{secrets.token_hex(12)}"
                 expected = {k: row[k] for k in ("href", "text", "download", "target")}
                 self.candidates[ident] = (kind, selector, row["index"], expected)
                 choices.append(

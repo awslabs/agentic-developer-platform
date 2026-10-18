@@ -140,6 +140,106 @@ def test_lost_consumer_response_does_not_repeat_uncertain_navigation(browser):
     assert browser._read(browser._partition(CLAIMS, EXECUTION), "SESSION")["view_id"] == "view-one"
 
 
+
+def test_lost_provider_navigation_reply_is_never_redispatched_after_restart(browser, monkeypatch):
+    calls = []
+
+    def request(operation, payload):
+        calls.append(operation)
+        if operation == "start":
+            return {"session_token": "private-token", "view_id": "view-one",
+                    "manifest": {"session_id": "private-provider"},
+                    "observations": [{"page_title": "Inert fixture"}]}
+        assert operation == "step" and payload["session_token"] == "private-token"
+        raise TimeoutError("provider reply lost after one navigation")
+
+    consumer = BrowserConsumer(browser.table, gateway_consumer=GatewayBrowserConsumer(browser,
+        lambda envelope: envelope["claims"], GatewayBrowserProvider(browser, request=request)))
+    submit(browser, "start", START)
+    consumer.consume(receive(browser))
+    opened = browser.operation_get({"execution_id": EXECUTION, "request_id": START_ID}, CLAIMS)
+    assert opened["status"] == "confirmed"
+    handle = opened["result"]["session_id"]
+    step = {**STEP, "session_id": handle, "action": "back"}
+    submit(browser, "step", step)
+    original_message = receive(browser)
+    consumer.consume(original_message)
+    assert calls == ["start", "step"]
+    restarted = GatewayBrowser(table=browser.table, queue=browser.queue, clock=lambda: 1000)
+    resumed_consumer = BrowserConsumer(browser.table, gateway_consumer=GatewayBrowserConsumer(restarted,
+        lambda envelope: envelope["claims"], GatewayBrowserProvider(restarted, request=request)))
+    resumed_consumer.consume(original_message)
+    resumed_consumer.consume(original_message)
+    original = restarted.operation_get({"execution_id": EXECUTION, "request_id": STEP_ID}, CLAIMS)
+    assert original["status"] == "unknown" and original["request_id"] == STEP_ID
+    assert submit(restarted, "step", step)["status"] == "unknown"
+    with pytest.raises(HTTPException) as repeat:
+        submit(restarted, "step", {**step, "request_id": "00000000-0000-4000-8000-000000000106"})
+    assert repeat.value.status_code == 409 and calls == ["start", "step"]
+    start_artifact = restarted.artifact_read({"execution_id": EXECUTION, "artifact_id": START_ID}, CLAIMS)
+    content = base64.b64decode(start_artifact["data_base64"])
+    assert hashlib.sha256(content).hexdigest() == opened["result"]["artifact"]["content_sha256"]
+    assert json.loads(content)["manifest"]["session_id"] == "private-provider"
+    terminated = []
+    monkeypatch.setattr("agentcore_tools.browser_runtime.isolated_browser.stop_session",
+                        lambda provider_id: terminated.append(provider_id) or provider_id == "private-provider")
+    binding = {"execution_id": EXECUTION}
+    close = restarted.execution_close(binding, CLAIMS,
+        lambda: (CLAIMS, binding, "browser", "execution_close"))
+    assert close["status"] == "confirmed" and close["termination_confirmed"] is True
+    assert close["provider_status"] == "TERMINATED" and terminated == ["private-provider"]
+    assert calls == ["start", "step"]
+
+
+def test_queued_step_survives_consumer_restart_without_replaying_provider_action(browser, monkeypatch):
+    calls = []
+
+    def request(operation, payload):
+        calls.append(operation)
+        if operation == "start":
+            return {"session_token": "private-token", "view_id": "view-one",
+                    "manifest": {"session_id": "private-provider"}}
+        assert operation == "step" and payload["session_token"] == "private-token"
+        assert payload["view_id"] == "view-one"
+        return {"view_id": "view-two", "observations": [{"text": "Linked page"}]}
+
+    initial = BrowserConsumer(browser.table, gateway_consumer=GatewayBrowserConsumer(browser,
+        lambda envelope: envelope["claims"], GatewayBrowserProvider(browser, request=request)))
+    submit(browser, "start", START)
+    initial.consume(receive(browser))
+    opened = browser.operation_get({"execution_id": EXECUTION, "request_id": START_ID}, CLAIMS)
+    assert opened["status"] == "confirmed" and calls == ["start"]
+    step = {**STEP, "session_id": opened["result"]["session_id"], "action": "back"}
+    pending = submit(browser, "step", step)
+    queued_message = receive(browser)
+    partition = browser._partition(CLAIMS, EXECUTION)
+    assert pending["status"] == "pending" and calls == ["start"]
+    assert browser._read(partition, "OP#" + STEP_ID)["state"] == "queued"
+
+    restarted = GatewayBrowser(table=browser.table, queue=browser.queue, clock=lambda: 1000)
+    resumed = BrowserConsumer(browser.table, gateway_consumer=GatewayBrowserConsumer(restarted,
+        lambda envelope: envelope["claims"], GatewayBrowserProvider(restarted, request=request)))
+    resumed.consume(queued_message)
+    another_restart = GatewayBrowser(table=browser.table, queue=browser.queue, clock=lambda: 1000)
+    redelivered = BrowserConsumer(browser.table, gateway_consumer=GatewayBrowserConsumer(another_restart,
+        lambda envelope: envelope["claims"], GatewayBrowserProvider(another_restart, request=request)))
+    redelivered.consume(queued_message)
+    receipt = another_restart.operation_get({"execution_id": EXECUTION, "request_id": STEP_ID}, CLAIMS)
+    assert receipt["status"] == "confirmed" and receipt["result"]["view_id"] == "view-two"
+    assert submit(another_restart, "step", step) == receipt
+    assert another_restart._read(partition, "SESSION")["generation"] == pending["generation"] + 1
+    assert calls == ["start", "step"]
+
+    stopped = []
+    monkeypatch.setattr("agentcore_tools.browser_runtime.isolated_browser.stop_session",
+                        lambda provider_id: stopped.append(provider_id) or True)
+    binding = {"execution_id": EXECUTION}
+    closed = another_restart.execution_close(binding, CLAIMS,
+        lambda: (CLAIMS, binding, "browser", "execution_close"))
+    assert closed["termination_confirmed"] is True and stopped == ["private-provider"]
+    assert calls == ["start", "step"]
+
+
 def test_stale_queued_view_is_rejected_without_second_action(browser):
     submit(browser, "start", START)
     consumer = GatewayBrowserConsumer(browser, lambda envelope: envelope["claims"],
