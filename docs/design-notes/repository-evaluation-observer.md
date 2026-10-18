@@ -48,6 +48,23 @@ declares the following evidence:
   requires the committed YAML to declare only `workflow_dispatch`; the actual
   run must always have that event. The observer dispatches no workflow.
 
+A required check may include an explicit GitHub Actions workflow selector:
+
+```json
+{"name":"verify","app_id":15368,"workflow":{"workflow_id":123,"workflow_path":".github/workflows/tools-ci.yml"}}
+```
+
+Use the repository's actual numeric workflow identity and reviewed path. Declare
+every intended workflow separately when jobs share a name. The observer resolves
+each check suite through GitHub's authenticated workflow-runs API, verifies the
+repository and exact source revision, and binds the check to one job in the
+current run attempt. It rechecks that run before recording workflow, suite, run,
+attempt and job identities in the check receipt. A failed namesake cannot be
+replaced by a successful check from another workflow. Legacy name/App selectors
+keep their existing serialized form and refuse multiple matches; adding a
+workflow selector requires explicit evaluation-contract acceptance. This does
+not reinterpret or waive historical failed checks.
+
 For an already-running shared-worker flow, use
 `POST /orchestration/flows/{flow_id}/evaluation/preview`, then the matching
 `/evaluation/accept`. Both require the existing human session and `PLAN_APPROVE`
