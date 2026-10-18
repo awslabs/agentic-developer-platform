@@ -367,13 +367,16 @@ run "lambda_environment_decryption_is_exact_and_both_action_ceilings_allow_it" {
   assert {
     condition = (
       data.aws_kms_key.tools_lambda_environment[0].key_id == "alias/aws/lambda" &&
-      one([for s in jsondecode(aws_iam_role_policy.tools_deployment[0].policy).Statement : s if s.Sid == "InterceptorEnvironmentRead"]) == {
-        Sid      = "InterceptorEnvironmentRead", Effect = "Allow", Action = ["kms:Decrypt"],
+      one([for s in jsondecode(aws_iam_role_policy.tools_deployment[0].policy).Statement : s if s.Sid == "ToolsEnvironmentRead"]) == {
+        Sid      = "ToolsEnvironmentRead", Effect = "Allow", Action = ["kms:Decrypt"],
         Resource = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000000",
         Condition = { StringEquals = {
-          "kms:ViaService"                               = "lambda.us-east-1.amazonaws.com",
-          "kms:CallerAccount"                            = "123456789012",
-          "kms:EncryptionContext:aws:lambda:FunctionArn" = "arn:aws:lambda:us-east-1:123456789012:function:adp-tools-test-interceptor"
+          "kms:ViaService"    = "lambda.us-east-1.amazonaws.com",
+          "kms:CallerAccount" = "123456789012",
+          "kms:EncryptionContext:aws:lambda:FunctionArn" = [
+            "arn:aws:lambda:us-east-1:123456789012:function:adp-tools-test-interceptor",
+            "arn:aws:lambda:us-east-1:123456789012:function:adp-test-shared-tools-shared",
+          ]
         } }
       } &&
       alltrue([for policy in [aws_iam_role_policy.tools_deployment[0].policy, aws_iam_role_policy.tools_deployment_ceiling[0].policy] :
@@ -394,7 +397,10 @@ run "lambda_environment_decryption_is_exact_and_both_action_ceilings_allow_it" {
       { key = local.tools_lambda_environment_key, service = "secretsmanager.us-east-1.amazonaws.com", function = local.tools_function, deny = true },
       { key = local.tools_lambda_environment_key, service = "lambda.us-west-2.amazonaws.com", function = local.tools_function, deny = true },
       { key = local.tools_lambda_environment_key, service = "lambda.us-east-1.amazonaws.com", function = "", deny = true },
-      { key = local.tools_lambda_environment_key, service = "lambda.us-east-1.amazonaws.com", function = local.tools_shared_function, deny = true },
+      { key = local.tools_lambda_environment_key, service = "lambda.us-east-1.amazonaws.com", function = local.tools_shared_function, deny = false },
+      { key = local.tools_lambda_environment_key, service = "", function = local.tools_shared_function, deny = true },
+      { key = local.tools_lambda_environment_key, service = "lambda.us-east-1.amazonaws.com", function = "${local.tools_shared_function}:12", deny = true },
+      { key = local.tools_lambda_environment_key, service = "lambda.us-east-1.amazonaws.com", function = "arn:aws:lambda:us-east-1:123456789012:function:other-function", deny = true },
       { key = local.tools_lambda_environment_key, service = "lambda.us-east-1.amazonaws.com", function = "${local.tools_function}:12", deny = true },
       { key = local.tools_lambda_environment_key, service = "lambda.us-east-1.amazonaws.com", function = "arn:aws:lambda:us-east-1:123456789012:function:adp-tools-prod-interceptor", deny = true },
       { key = local.tools_lambda_environment_key, service = "lambda.us-east-1.amazonaws.com", function = "arn:aws:lambda:us-east-1:000000000000:function:adp-tools-test-interceptor", deny = true },
@@ -406,12 +412,12 @@ run "lambda_environment_decryption_is_exact_and_both_action_ceilings_allow_it" {
           s.Effect == "Deny" && try(s.Action == "kms:Decrypt", false) &&
           try(input.key != s.NotResource, s.Resource == "*" || s.Resource == input.key) &&
           try(alltrue([for key, expected in s.Condition.StringNotEquals :
-            lookup({ "kms:ViaService" = input.service, "kms:EncryptionContext:aws:lambda:FunctionArn" = input.function }, key, "") != expected
+            !contains(flatten([expected]), lookup({ "kms:ViaService" = input.service, "kms:EncryptionContext:aws:lambda:FunctionArn" = input.function }, key, ""))
           ]), true)
         )
       ]) == input.deny
     ])
-    error_message = "AWS-managed key-policy access must not bypass the exact key, Lambda service, region/account or base interceptor encryption context."
+    error_message = "AWS-managed key-policy access must not bypass the exact key, Lambda service, region/account or exact interceptor/shared provider encryption contexts."
   }
   assert {
     condition = (

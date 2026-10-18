@@ -64,6 +64,9 @@ locals {
   tools_evidence_objects = "arn:aws:s3:::adp-${var.environment}-deployment-evidence-${local.tools_account}/deployment-evidence/v1/*"
   # Shared AgentCore tools Lambda (web search, code interpreter, browser): the release root only reads it to verify it trusts this gateway.
   tools_shared_function = "arn:aws:lambda:${var.aws_region}:${local.tools_account}:function:adp-${var.environment}-shared-tools-shared"
+  # Both protected release consumers inspect the shared provider environment:
+  # Terraform checks gateway trust; the façade checks cleanup readiness.
+  tools_environment_functions = [local.tools_function, local.tools_shared_function]
   tools_shared_function_writes = [
     "lambda:CreateFunction", "lambda:DeleteFunction", "lambda:UpdateFunctionCode", "lambda:UpdateFunctionConfiguration",
     "lambda:PublishVersion", "lambda:CreateAlias", "lambda:UpdateAlias", "lambda:DeleteAlias", "lambda:AddPermission",
@@ -107,11 +110,11 @@ locals {
       "lambda:GetFunction", "lambda:GetFunctionConfiguration", "lambda:UpdateFunctionCode", "lambda:PublishVersion",
       "lambda:GetAlias", "lambda:CreateAlias", "lambda:UpdateAlias", "lambda:ListVersionsByFunction",
     ], Resource = [local.tools_function, "${local.tools_function}:*"] },
-    { Sid = "InterceptorEnvironmentRead", Effect = "Allow", Action = ["kms:Decrypt"], Resource = local.tools_lambda_environment_key,
+    { Sid = "ToolsEnvironmentRead", Effect = "Allow", Action = ["kms:Decrypt"], Resource = local.tools_lambda_environment_key,
       Condition = { StringEquals = {
         "kms:ViaService"                               = "lambda.${var.aws_region}.amazonaws.com"
         "kms:CallerAccount"                            = local.tools_account
-        "kms:EncryptionContext:aws:lambda:FunctionArn" = local.tools_function
+        "kms:EncryptionContext:aws:lambda:FunctionArn" = local.tools_environment_functions
       } }
     },
     { Sid = "SharedToolsRead", Effect = "Allow", Action = [
@@ -137,7 +140,7 @@ locals {
     { Sid = "DenyNonLambdaEnvironmentDecrypt", Effect = "Deny", Action = "kms:Decrypt", Resource = "*",
     Condition = { StringNotEquals = { "kms:ViaService" = "lambda.${var.aws_region}.amazonaws.com" } } },
     { Sid = "DenyOtherFunctionEnvironments", Effect = "Deny", Action = "kms:Decrypt", Resource = "*",
-    Condition = { StringNotEquals = { "kms:EncryptionContext:aws:lambda:FunctionArn" = local.tools_function } } },
+    Condition = { StringNotEquals = { "kms:EncryptionContext:aws:lambda:FunctionArn" = local.tools_environment_functions } } },
   ]
 }
 

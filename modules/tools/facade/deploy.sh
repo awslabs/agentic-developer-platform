@@ -33,6 +33,41 @@ for object in deployment/tools-facade service/tools-facade \
   kubectl get "$object" -n "$namespace" -o name >/dev/null || { echo "Bootstrap must pre-create $object in $namespace" >&2; exit 2; }
 done
 
+# Runtime configuration comes from the platform bootstrap and the gateway.
+# The shared Lambda identity is fixed by the owning stack. Its SSM release output
+# is published by the later targets stage, so it cannot be a façade prerequisite.
+param() { aws ssm get-parameter --region "$region" --name "$1" --query Parameter.Value --output text; }
+gateway_url=$(param "/adp/${environment}/tools/gateway-url")
+assertion_key=$(param "/adp/${environment}/tools/assertion-signing-key-arn")
+execution_table=$(param "/adp/${environment}/tools/execution-table-name")
+facade_role=$(param "/adp/${environment}/tools/caller-role-arn")
+reconciler_key=$(param "/adp/${environment}/tools/reconciler-signing-key-arn")
+cleanup_lambda="arn:aws:lambda:${region}:${account}:function:adp-${environment}-shared-tools-shared"
+provider_role="arn:aws:iam::${account}:role/adp-${environment}-shared-tools-shared-lambda"
+reconciler_role="arn:aws:iam::${account}:role/adp-${environment}-role-tools-reconciler"
+auth_base=$(param "/adp/${environment}/gateway/apigw-invoke-url")
+[[ "$gateway_url" =~ ^https://[a-z0-9.-]+\.gateway\.bedrock-agentcore\.${region}\.amazonaws\.com/mcp$ ]] || { echo 'Unexpected gateway URL' >&2; exit 1; }
+[[ "$assertion_key" =~ ^arn:aws:kms:${region}:${account}:key/[0-9a-f-]+$ ]] || { echo 'Missing assertion signing key' >&2; exit 1; }
+[[ "$execution_table" =~ ^adp-tools-${environment}-executions$ ]] || { echo 'Unexpected execution table' >&2; exit 1; }
+[[ "$facade_role" == "arn:aws:iam::${account}:role/adp-${environment}-role-tools-facade" ]] || { echo 'Unexpected façade role' >&2; exit 1; }
+[[ "$reconciler_key" =~ ^arn:aws:kms:${region}:${account}:key/[0-9a-f-]+$ &&
+   "$reconciler_role" != "$facade_role" ]] || { echo 'Cleanup identity or provider binding unavailable' >&2; exit 1; }
+verify_cleanup_provider() {
+  provider_configuration=$(aws lambda get-function-configuration --function-name "$cleanup_lambda" --region "$region" --output json)
+  jq -e '.Environment.Error == null and (.Environment.Variables | type == "object")' \
+    <<< "$provider_configuration" >/dev/null || { echo 'Cleanup provider environment cannot be read; verify Lambda KMS decrypt authorization' >&2; exit 1; }
+  jq -e --arg function "$cleanup_lambda" --arg provider_role "$provider_role" \
+    --arg key "$reconciler_key" --arg role "$reconciler_role" '
+    .FunctionArn == $function and .Role == $provider_role and
+    .State == "Active" and .LastUpdateStatus == "Successful" and
+    .Environment.Variables.ADP_TOOLS_RECONCILER_KEY_ARN == $key and
+    .Environment.Variables.ADP_TOOLS_RECONCILER_ROLE_ARN == $role
+  ' <<< "$provider_configuration" >/dev/null || { echo 'Cleanup provider release is not ready' >&2; exit 1; }
+}
+verify_cleanup_provider
+[[ "$auth_base" =~ ^https://[a-z0-9]+\.execute-api\.${region}\.amazonaws\.com/[a-z0-9]+$ ]] || { echo 'Unexpected gateway invoke URL' >&2; exit 1; }
+auth_url="${auth_base}/internal/v1/tools/authorize"
+
 image_digest() {
   aws ecr describe-images --region "$region" --repository-name "$repository" \
     --image-ids "imageTag=$source_sha" --query 'imageDetails[0].imageDigest' --output text 2>/dev/null || true
@@ -71,33 +106,6 @@ else
   image="$registry/$repository@$digest"
 fi
 
-# Runtime configuration comes from the platform release and the gateway, never
-# from workflow inputs.
-param() { aws ssm get-parameter --region "$region" --name "$1" --query Parameter.Value --output text; }
-gateway_url=$(param "/adp/${environment}/tools/gateway-url")
-assertion_key=$(param "/adp/${environment}/tools/assertion-signing-key-arn")
-execution_table=$(param "/adp/${environment}/tools/execution-table-name")
-facade_role=$(param "/adp/${environment}/tools/caller-role-arn")
-reconciler_key=$(param "/adp/${environment}/tools/reconciler-signing-key-arn")
-cleanup_lambda=$(param "/adp/${environment}/tools/shared-tools-lambda-arn")
-reconciler_role="arn:aws:iam::${account}:role/adp-${environment}-role-tools-reconciler"
-auth_base=$(param "/adp/${environment}/gateway/apigw-invoke-url")
-[[ "$gateway_url" =~ ^https://[a-z0-9.-]+\.gateway\.bedrock-agentcore\.${region}\.amazonaws\.com/mcp$ ]] || { echo 'Unexpected gateway URL' >&2; exit 1; }
-[[ "$assertion_key" =~ ^arn:aws:kms:${region}:${account}:key/[0-9a-f-]+$ ]] || { echo 'Missing assertion signing key' >&2; exit 1; }
-[[ "$execution_table" =~ ^adp-tools-${environment}-executions$ ]] || { echo 'Unexpected execution table' >&2; exit 1; }
-[[ "$facade_role" == "arn:aws:iam::${account}:role/adp-${environment}-role-tools-facade" ]] || { echo 'Unexpected façade role' >&2; exit 1; }
-[[ "$reconciler_key" =~ ^arn:aws:kms:${region}:${account}:key/[0-9a-f-]+$ &&
-   "$cleanup_lambda" == "arn:aws:lambda:${region}:${account}:function:adp-${environment}-shared-tools-shared" &&
-   "$reconciler_role" != "$facade_role" ]] || { echo 'Cleanup identity or provider binding unavailable' >&2; exit 1; }
-provider_configuration=$(aws lambda get-function-configuration --function-name "$cleanup_lambda" --region "$region" --output json)
-jq -e --arg key "$reconciler_key" --arg role "$reconciler_role" '
-  .State == "Active" and .LastUpdateStatus == "Successful" and
-  .Environment.Variables.ADP_TOOLS_RECONCILER_KEY_ARN == $key and
-  .Environment.Variables.ADP_TOOLS_RECONCILER_ROLE_ARN == $role
-' <<< "$provider_configuration" >/dev/null || { echo 'Cleanup provider release is not ready' >&2; exit 1; }
-[[ "$auth_base" =~ ^https://[a-z0-9]+\.execute-api\.${region}\.amazonaws\.com/[a-z0-9]+$ ]] || { echo 'Unexpected gateway invoke URL' >&2; exit 1; }
-auth_url="${auth_base}/internal/v1/tools/authorize"
-
 mkdir -p "$workdir/k8s"
 for manifest in serviceaccount reconciler-serviceaccount service deployment reconciler-cronjob; do
   sed -e "s|REPLACE_WITH_TOOLS_FACADE_IMAGE|${image}|g" \
@@ -115,6 +123,8 @@ for manifest in serviceaccount reconciler-serviceaccount service deployment reco
       "$root/modules/tools/facade/k8s/${manifest}.yaml" > "$workdir/k8s/${manifest}.yaml"
   grep -q "__[A-Z_]*__\|REPLACE_WITH_" "$workdir/k8s/${manifest}.yaml" && { echo "Unrendered placeholder in ${manifest}.yaml" >&2; exit 1; }
 done
+# Recheck after a potentially long image build before changing the workload.
+verify_cleanup_provider
 kubectl apply -n "$namespace" -f "$workdir/k8s/"
 kubectl rollout status deployment/tools-facade -n "$namespace" --timeout=180s
 echo "Rolled tools façade to $image in $cluster/$namespace"

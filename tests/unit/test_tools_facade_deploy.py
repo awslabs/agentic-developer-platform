@@ -1,6 +1,7 @@
 """Release receipts are tied to the selected source and observed ECR image."""
 
 import importlib.util
+import json
 import os
 import subprocess
 import textwrap
@@ -144,6 +145,20 @@ def test_facade_release_requires_bootstrapped_named_objects_before_apply():
     ):
         assert named in script[script.rfind("for object in", 0, guard):guard]
 
+
+def provider_configuration():
+    return {
+        "FunctionArn": "arn:aws:lambda:us-east-1:123456789012:function:adp-dev-shared-tools-shared",
+        "Role": "arn:aws:iam::123456789012:role/adp-dev-shared-tools-shared-lambda",
+        "State": "Active",
+        "LastUpdateStatus": "Successful",
+        "Environment": {"Variables": {
+            "ADP_TOOLS_RECONCILER_KEY_ARN": "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000003",
+            "ADP_TOOLS_RECONCILER_ROLE_ARN": "arn:aws:iam::123456789012:role/adp-dev-role-tools-reconciler",
+        }},
+    }
+
+
 @pytest.fixture
 def facade_release_harness(tmp_path):
     command_dir = tmp_path / "bin"
@@ -167,15 +182,18 @@ case "$1 $2" in
       */tools/reconciler-signing-key-arn*)
         [[ "${FAKE_MISSING_CLEANUP_KEY:-}" != 1 ]] || exit 2
         echo arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000003 ;;
-      */tools/shared-tools-lambda-arn*) echo arn:aws:lambda:us-east-1:123456789012:function:adp-dev-shared-tools-shared ;;
+      */tools/shared-tools-lambda-arn*) exit 254 ;;
       */gateway/apigw-invoke-url*) echo https://abc123.execute-api.us-east-1.amazonaws.com/dev ;;
       *) exit 2 ;;
     esac ;;
   'lambda get-function-configuration')
     if [[ "${FAKE_PROVIDER_UNREADY:-}" == 1 ]]; then
       echo '{"State":"Pending"}'
+    elif [[ -f "$FAKE_PROVIDER_READ" && -n "${FAKE_PROVIDER_CONFIGURATION_AFTER_BUILD:-}" ]]; then
+      printf '%s\\n' "$FAKE_PROVIDER_CONFIGURATION_AFTER_BUILD"
     else
-      echo '{"State":"Active","LastUpdateStatus":"Successful","Environment":{"Variables":{"ADP_TOOLS_RECONCILER_KEY_ARN":"arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000003","ADP_TOOLS_RECONCILER_ROLE_ARN":"arn:aws:iam::123456789012:role/adp-dev-role-tools-reconciler"}}}'
+      touch "$FAKE_PROVIDER_READ"
+      printf '%s\\n' "$FAKE_PROVIDER_CONFIGURATION"
     fi ;;
   *) exit 2 ;;
 esac
@@ -185,6 +203,8 @@ printf 'kubectl %s\\n' "$*" >> "$FAKE_COMMAND_LOG"
 if [[ "$1" == get ]]; then
   [[ "$2" != "${FAKE_MISSING_K8S:-}" ]] || exit 1
   printf '%s\\n' "$2"
+elif [[ "$1" == apply ]]; then
+  cp -R "$5" "$FAKE_RENDERED_MANIFESTS"
 fi
 ''',
     }
@@ -198,6 +218,9 @@ fi
         "FAKE_COMMAND_LOG": str(command_log),
         "FAKE_SOURCE_SHA": source_sha,
         "FAKE_IMAGE_DIGEST": image_digest,
+        "FAKE_RENDERED_MANIFESTS": str(tmp_path / "rendered"),
+        "FAKE_PROVIDER_CONFIGURATION": json.dumps(provider_configuration()),
+        "FAKE_PROVIDER_READ": str(tmp_path / "provider-read"),
         "ADP_SOURCE_REVISION": source_sha,
         "ADP_TOOLS_ENVIRONMENT": "dev",
         "ADP_TOOLS_AWS_REGION": "us-east-1",
@@ -252,6 +275,73 @@ def test_cleanup_prerequisites_refuse_facade_release_before_apply(facade_release
     result, commands = facade_release_harness(**{missing: "1"})
     assert result.returncode != 0
     assert "kubectl apply" not in commands
+    assert "aws ecr" not in commands
+    assert "aws s3" not in commands
+    assert "aws codebuild" not in commands
+
+
+def test_facade_first_release_verifies_provider_without_later_targets_ssm_output(facade_release_harness, tmp_path):
+    result, commands = facade_release_harness()
+    assert result.returncode == 0, result.stderr
+    assert "/tools/shared-tools-lambda-arn" not in commands
+    assert "aws lambda get-function-configuration --function-name " + provider_configuration()["FunctionArn"] in commands
+    assert commands.index("aws lambda get-function-configuration") < commands.index("aws ecr describe-images")
+    assert commands.count("aws lambda get-function-configuration") == 2
+    assert commands.index("aws ecr describe-images") < commands.rindex("aws lambda get-function-configuration") < commands.index("kubectl apply")
+    job = yaml.safe_load((tmp_path / "rendered/reconciler-cronjob.yaml").read_text())
+    values = {item["name"]: item["value"] for item in job["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["env"]}
+    assert values["ADP_TOOLS_CLEANUP_LAMBDA_ARN"] == "arn:aws:lambda:us-east-1:123456789012:function:adp-dev-shared-tools-shared"
+
+
+def test_provider_change_during_image_work_refuses_apply(facade_release_harness):
+    configuration = provider_configuration() | {"LastUpdateStatus": "InProgress"}
+    result, commands = facade_release_harness(FAKE_PROVIDER_CONFIGURATION_AFTER_BUILD=json.dumps(configuration))
+    assert result.returncode != 0
+    assert "Cleanup provider release is not ready" in result.stderr
+    assert "aws ecr describe-images" in commands
+    assert commands.count("aws lambda get-function-configuration") == 2
+    assert "kubectl apply" not in commands
+
+
+@pytest.mark.parametrize("path,value", [
+    (("FunctionArn",), "arn:aws:lambda:us-east-1:123456789012:function:other"),
+    (("FunctionArn",), "arn:aws:lambda:us-east-1:000000000000:function:adp-dev-shared-tools-shared"),
+    (("Role",), "arn:aws:iam::123456789012:role/other"),
+    (("State",), "Pending"),
+    (("LastUpdateStatus",), "Failed"),
+    (("Environment", "Variables", "ADP_TOOLS_RECONCILER_KEY_ARN"), "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000004"),
+    (("Environment", "Variables", "ADP_TOOLS_RECONCILER_ROLE_ARN"), "arn:aws:iam::123456789012:role/adp-dev-role-tools-facade"),
+    (("Environment", "Variables", "ADP_TOOLS_RECONCILER_ROLE_ARN"), None),
+])
+def test_unverified_provider_never_builds_or_applies(facade_release_harness, path, value):
+    configuration = provider_configuration()
+    cursor = configuration
+    for key in path[:-1]:
+        cursor = cursor[key]
+    cursor[path[-1]] = value
+    result, commands = facade_release_harness(FAKE_PROVIDER_CONFIGURATION=json.dumps(configuration))
+    assert result.returncode != 0
+    assert "Cleanup provider release is not ready" in result.stderr
+    assert "kubectl apply" not in commands
+    assert "aws ecr" not in commands
+    assert "aws s3" not in commands
+    assert "aws codebuild" not in commands
+
+
+@pytest.mark.parametrize("environment", [None, {}, {"Variables": None}, {
+    "Error": {"ErrorCode": "KMSAccessDeniedException", "Message": "private-error-sentinel"},
+}])
+def test_unreadable_provider_environment_is_reported_without_details(facade_release_harness, environment):
+    configuration = provider_configuration() | {"Environment": environment}
+    result, commands = facade_release_harness(FAKE_PROVIDER_CONFIGURATION=json.dumps(configuration))
+    assert result.returncode != 0
+    assert "environment cannot be read" in result.stderr
+    assert "KMS decrypt authorization" in result.stderr
+    assert "private-error-sentinel" not in result.stdout + result.stderr
+    assert "kubectl apply" not in commands
+    assert "aws ecr" not in commands
+    assert "aws s3" not in commands
+    assert "aws codebuild" not in commands
 
 
 def test_deployment_context_only_publishes_after_digest_readback():
