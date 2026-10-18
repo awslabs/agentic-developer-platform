@@ -270,6 +270,7 @@ def submit_operation(record, *, recover=False):
             return operation_result({"status": "rejected", "message":
                 "Original login, deployment or run binding is missing or changed; restore it before recovery. "
                 "Do not submit this operation under a new ID."}, record["request_id"])
+        wire_request_id = bound_request_id(record, binding)
         if not recover:
             record["binding"] = binding
             store_operation(record)
@@ -277,12 +278,12 @@ def submit_operation(record, *, recover=False):
             execution_id = str(UUID(record["execution_id"]))
             query = urlencode({"tool": record["tool"]})
             receipt = gateway_request(
-                f"/agent/tools/executions/{execution_id}/operations/{record['request_id']}?{query}", context=context
+                f"/agent/tools/executions/{execution_id}/operations/{wire_request_id}?{query}", context=context
             )
         else:
             receipt = gateway_request("/agent/tools/operations/recover" if recover else "/agent/tools/call", {
                 "tool": record["tool"], "arguments": record["arguments"],
-                "execution_id": record.get("execution_id"), "request_id": record["request_id"],
+                "execution_id": record.get("execution_id"), "request_id": wire_request_id,
                 **({"ttl_seconds": record["ttl_seconds"]} if "ttl_seconds" in record else {}),
             }, context=context)
         if not isinstance(receipt, dict):
@@ -294,7 +295,7 @@ def submit_operation(record, *, recover=False):
         record["status"] = status
         store_operation(record)
         return operation_result({"status": status, "message": str(exc)}, record["request_id"])
-    if receipt.get("request_id") != record["request_id"]:
+    if receipt.get("request_id") != wire_request_id:
         record["status"] = "unknown"
         store_operation(record)
         return operation_result({"status": "unknown", "message": "Gateway returned a different operation reference"}, record["request_id"])
@@ -306,6 +307,16 @@ def submit_operation(record, *, recover=False):
             result = result.get("result")
         if isinstance(result, dict) and isinstance(result.get("session_id"), str):
             record["session_id"] = result["session_id"]
+    if record["tool"] == "code_interpreter___execute" and record["status"] == "confirmed":
+        record.pop("provider_id", None)
+        result = receipt.get("result")
+        for _ in range(4):
+            if not isinstance(result, dict) or "provider_id" in result:
+                break
+            result = result.get("result")
+        if (isinstance(result, dict) and result.get("session_id") == record["arguments"].get("session_id")
+                and isinstance(result.get("provider_id"), str) and result["provider_id"]):
+            record["provider_id"] = result["provider_id"]
     if "result_status" in receipt:
         record["result_status"] = receipt["result_status"]
     store_operation(record)
@@ -327,6 +338,30 @@ def recent_operations(binding=None):
                         "tool": record["tool"],
                         "execution_id": record.get("execution_id"), "status": record.get("status", "pending")})
     return records
+
+
+def result_execute_reference(arguments, execution_id, binding):
+    matches = []
+    for summary in recent_operations(binding):
+        if summary["tool"] != "code_interpreter___execute" or summary.get("execution_id") != execution_id:
+            continue
+        original = load_operation(summary["operation_ref"])
+        if (original.get("status") == "confirmed" and original.get("binding") == binding
+                and original.get("provider_id") == arguments.get("provider_id")
+                and original.get("arguments", {}).get("session_id") == arguments.get("session_id")):
+            matches.append(original["request_id"])
+    if len(matches) != 1:
+        raise ToolError("A unique confirmed execute receipt for this task is required; read the original operation status")
+    return matches[0]
+
+
+def bound_request_id(record, binding):
+    if record["tool"] != "code_interpreter___result":
+        return record["request_id"]
+    original = result_execute_reference(record["arguments"], record.get("execution_id"), binding)
+    if original != record.get("provider_request_id"):
+        raise ToolError("Original execute request binding is missing or changed; do not submit another result")
+    return original
 
 
 def stateful_binding(tool, arguments):
@@ -386,7 +421,8 @@ def lifecycle_call(name, arguments):
         if type(offset) is not int or offset < 0 or type(length) is not int or not 1 <= length <= 8192:
             raise ValueError("Artifact offset and length must be within the supported range")
         range_query = urlencode({"offset": offset, "length": length})
-        receipt = gateway_request(f"{path}/operations/{request_id}/artifacts/result?{query}&{range_query}")
+        wire_request_id = bound_request_id(record, binding)
+        receipt = gateway_request(f"{path}/operations/{wire_request_id}/artifacts/result?{query}&{range_query}")
         if not isinstance(receipt, dict) or receipt.get("artifact_id") != "result" or receipt.get("offset") != offset:
             raise ToolError("Gateway returned an invalid artifact chunk")
         try:
@@ -453,6 +489,11 @@ def handle(message):
             record["ttl_seconds"] = lifetime
         if execution_id:
             record["execution_id"] = execution_id
+        if tool == "code_interpreter___result":
+            # Provider result reads use the original execute key while the
+            # local result operation retains its separate recovery reference.
+            record["provider_request_id"] = result_execute_reference(
+                provider_arguments, execution_id, gateway_context()["binding"])
         try:
             store_operation(record, create=True)
         except ExistingOperationError:
