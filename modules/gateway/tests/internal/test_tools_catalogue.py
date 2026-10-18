@@ -92,3 +92,59 @@ def test_tool_catalogue_adds_first_party_platform_tools_and_distinguishes_unconf
     )
     with pytest.raises(HTTPException):
         tools_catalogue.tool_catalogue()
+
+
+@pytest.mark.parametrize(
+    "configuration",
+    [
+        {"mcpServer": {"endpoint": "https://private.example.invalid/mcp/"}},
+        {"mcpServer": {"endpoint": "https://private.example.invalid/mcp/", "tools": [{"name": "search"}]}},
+    ],
+)
+@pytest.mark.parametrize("with_core", [False, True])
+def test_unverified_dynamic_target_is_explicit_without_disabling_core_tools(monkeypatch, configuration, with_core):
+    """Control-plane READY/inline caller-shaped metadata is not MCP discovery."""
+    from types import SimpleNamespace
+
+    from src.internal import tools_catalogue
+
+    role = "arn:aws:iam::123456789012:role/fixture-tools"
+    monkeypatch.setenv("ADP_TOOLS_GATEWAY_ROLE_ARN", role)
+    listing = {
+        "list_gateways": [{"name": "adp-tools", "gatewayId": "fixture-gateway"}],
+        "list_gateway_targets": [{"targetId": "fixture-target", "status": "READY"}],
+    }
+    targets = {"fixture-target": {"name": "knowledge", "targetConfiguration": {"mcp": configuration}}}
+    if with_core:
+        listing["list_gateway_targets"].append({"targetId": "fixture-core", "status": "READY"})
+        targets["fixture-core"] = {
+            "name": "websearch",
+            "targetConfiguration": {
+                "mcp": {
+                    "lambda": {
+                        "toolSchema": {
+                            "inlinePayload": [
+                                {
+                                    "name": "search",
+                                    "description": "Search fixture",
+                                    "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}},
+                                },
+                            ]
+                        }
+                    }
+                }
+            },
+        }
+    control = SimpleNamespace(
+        get_paginator=lambda action: SimpleNamespace(paginate=lambda **kwargs: [{"items": listing[action]}]),
+        get_gateway=lambda **kwargs: {"roleArn": role},
+        get_gateway_target=lambda **kwargs: targets[kwargs["targetId"]],
+    )
+    monkeypatch.setattr(tools_catalogue.boto3, "client", lambda name: control)
+    result = tools_catalogue.gateway_catalogue()
+    assert [tool["name"] for tool in result["tools"]] == (["websearch.search"] if with_core else [])
+    knowledge = next(connector for connector in result["connectors"] if connector["name"] == "knowledge")
+    assert knowledge["discovery_status"] == "unavailable"
+    assert knowledge["discovery_reason"] == "dynamic_catalogue_provenance_unavailable"
+    if with_core:
+        assert result["tools"][0]["inputSchema"]["properties"] == {"query": {"type": "string"}}

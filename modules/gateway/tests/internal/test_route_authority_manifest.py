@@ -12,6 +12,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from fastapi.routing import APIRoute
+from fastapi.testclient import TestClient
+from starlette.datastructures import Headers
 
 from src.app import UNIT_MODULES, create_app
 from src.auth.vault_delivery import DeliveryRefusedError, revocation_state
@@ -160,6 +162,14 @@ def test_named_inline_route_refuses_absent_independent_proof(path, handler, monk
         else MagicMock()
         for name in inspect.signature(endpoint).parameters
     }
+    if path == "/internal/v1/tools/knowledge/mcp":
+        request.headers = Headers({})
+        with pytest.raises(HTTPException) as error:
+            asyncio.run(endpoint(**kwargs))
+        assert error.value.status_code == 403
+        request.body.assert_not_awaited()
+        assert not store.mock_calls
+        return
     if path.endswith("/model-policy-keys"):
         monkeypatch.delenv("AGENT_CONTROL_ENVELOPE_KEY_ID", raising=False)
         with pytest.raises(HTTPException) as error:
@@ -182,6 +192,22 @@ def test_named_inline_route_refuses_absent_independent_proof(path, handler, monk
     assert not store.mock_calls
     if path.endswith("chat/model-decision"):
         runtime.workloads.verify.assert_called_once_with("")
+
+
+def test_mounted_knowledge_requires_private_transport_before_reading_body(monkeypatch):
+    monkeypatch.setenv("ADP_TOOLS_KNOWLEDGE_EDGE_PROVENANCE", "fixture-private-proof")
+    monkeypatch.setenv("ADP_TOOLS_KNOWLEDGE_MEDIATOR_ENABLED", "true")
+    packet = {"jsonrpc": "2.0", "id": "request-one", "method": "tools/call", "params": {"name": "search", "arguments": {"query": "foreign-sentinel"}}}
+    with (
+        patch("src.internal.tools_knowledge.bounded_body", new_callable=AsyncMock) as body,
+        patch("src.agentauth.routes.get_agent_runtime") as runtime,
+    ):
+        client = TestClient(create_app())
+        for headers in ({}, {"x-caller-identity": "arn:aws:sts::123456789012:assumed-role/fixture-tools/forged"}):
+            response = client.post("/internal/v1/tools/knowledge/mcp", json=packet, headers=headers)
+            assert response.status_code == 403 and "foreign-sentinel" not in response.text
+    body.assert_not_awaited()
+    runtime.assert_not_called()
 
 
 @pytest.mark.parametrize("identity_guard", [helper_identity, restore_identity])

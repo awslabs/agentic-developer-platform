@@ -61,7 +61,7 @@ resource "aws_bedrockagentcore_gateway_target" "knowledge" {
   name               = "knowledge"
   gateway_identifier = aws_bedrockagentcore_gateway.tools.gateway_id
   credential_provider_configuration {
-    gateway_iam_role {}
+    gateway_iam_role { service = "execute-api" }
   }
   target_configuration {
     mcp {
@@ -84,6 +84,7 @@ resource "aws_bedrockagentcore_gateway_target" "knowledge" {
     precondition {
       condition = (
         var.interceptor_lambda_arn != "" &&
+        can(regex("^https://[A-Za-z0-9-]+\\.execute-api\\.[a-z0-9-]+\\.amazonaws\\.com/[A-Za-z0-9_-]+/internal/v1/tools/knowledge/mcp$", var.knowledge_door_endpoint)) &&
         can(regex("^[A-Za-z0-9.-]+$", var.knowledge_door_routing_domain)) &&
         var.knowledge_door_routing_domain != "" &&
         can(regex("^vpc-[a-f0-9]{8,17}$", var.knowledge_door_vpc_id)) &&

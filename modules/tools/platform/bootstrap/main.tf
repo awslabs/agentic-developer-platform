@@ -124,6 +124,14 @@ resource "aws_kms_key" "assertion" {
         Action    = "kms:Verify"
         Resource  = "*"
       }
+      ] : [], var.knowledge_door_endpoint != "" ? [
+      {
+        Sid       = "VerifyFromKnowledgeMediatorOnly"
+        Effect    = "Allow"
+        Principal = { AWS = var.knowledge_mediator_role_arn }
+        Action    = "kms:Verify"
+        Resource  = "*"
+      }
     ] : [])
   })
   lifecycle {

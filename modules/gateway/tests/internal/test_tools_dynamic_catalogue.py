@@ -1,0 +1,232 @@
+"""Synthetic control-plane fixtures prove provenance and metadata-only sync."""
+
+import copy
+import json
+import threading
+from types import SimpleNamespace
+
+import pytest
+from botocore.exceptions import ClientError
+
+from src.internal import tools_dynamic_catalogue as dynamic
+
+ROLE = "arn:aws:iam::123456789012:role/fixture-tools"
+GATEWAY_ID = "fixture-gateway"
+TARGET_ID = "fixture-target"
+ENDPOINT = "https://fixture.execute-api.us-east-1.amazonaws.com/dev/internal/v1/tools/knowledge/mcp"
+TOOLS = [
+    {
+        "name": "search",
+        "description": "Fixture search",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"query": {"type": "string"}},
+            "required": ["query"],
+        },
+    }
+]
+
+
+@pytest.fixture
+def deployed(monkeypatch):
+    for name, value in {
+        "ADP_TOOLS_KNOWLEDGE_MEDIATOR_ENABLED": "true",
+        "ADP_TOOLS_KNOWLEDGE_SOURCE_REVISION": "a" * 40,
+        "ADP_TOOLS_KNOWLEDGE_MEDIATOR_URL": ENDPOINT,
+        "ADP_TOOLS_KNOWLEDGE_GATEWAY_ID": GATEWAY_ID,
+        "ADP_TOOLS_KNOWLEDGE_TARGET_ID": TARGET_ID,
+        "ADP_TOOLS_GATEWAY_ROLE_ARN": ROLE,
+        "AWS_REGION": "us-east-1",
+        "AGENT_AUTHORITY_TABLE": "fixture-authority",
+    }.items():
+        monkeypatch.setenv(name, value)
+    gateway = {
+        "gatewayId": GATEWAY_ID,
+        "gatewayArn": "fixture-gateway-arn",
+        "roleArn": ROLE,
+        "status": "READY",
+        "authorizerType": "AWS_IAM",
+        "interceptorConfigurations": [{"fixture": "interceptor"}],
+        "updatedAt": "2026-01-01T00:00:00Z",
+    }
+    target = {
+        "targetId": TARGET_ID,
+        "gatewayArn": gateway["gatewayArn"],
+        "name": "knowledge",
+        "status": "READY",
+        "updatedAt": "2026-01-01T00:00:00Z",
+        "targetConfiguration": {"mcp": {"mcpServer": {"endpoint": ENDPOINT, "listingMode": "DYNAMIC"}}},
+        "privateEndpoint": {"managedVpcResource": {"vpcIdentifier": "vpc-00000000"}},
+        "credentialProviderConfigurations": [
+            {
+                "credentialProviderType": "GATEWAY_IAM_ROLE",
+                "credentialProvider": {
+                    "iamCredentialProvider": {"service": "execute-api"},
+                },
+            }
+        ],
+    }
+    writes = []
+    items = {}
+    lock = threading.Lock()
+
+    def key(values):
+        return values["pk"]["S"], values["sk"]["S"]
+
+    def put(**kwargs):
+        with lock:
+            if kwargs["Item"]["pk"]["S"].startswith("TOOLS_KNOWLEDGE_REPLAY#") and key(kwargs["Item"]) in items:
+                raise ClientError(
+                    {"Error": {"Code": "ConditionalCheckFailedException", "Message": "fixture replay"}},
+                    "PutItem",
+                )
+            writes.append(kwargs)
+            items[key(kwargs["Item"])] = copy.deepcopy(kwargs["Item"])
+
+    store = SimpleNamespace(put_item=put, get_item=lambda **kwargs: {"Item": items.get(key(kwargs["Key"]))})
+    control = SimpleNamespace(
+        get_gateway=lambda **kwargs: copy.deepcopy(gateway),
+        get_gateway_target=lambda **kwargs: copy.deepcopy(target),
+        get_paginator=lambda operation: SimpleNamespace(
+            paginate=lambda **kwargs: [
+                {
+                    "items": [
+                        {"name": "adp-tools", "gatewayId": GATEWAY_ID}
+                        if operation == "list_gateways"
+                        else {"name": "knowledge", "targetId": TARGET_ID, "status": target["status"]}
+                    ]
+                }
+            ]
+        ),
+    )
+    monkeypatch.setattr(dynamic.boto3, "client", lambda name, **kwargs: store if name == "dynamodb" else control)
+    monkeypatch.setattr(dynamic.time, "time", lambda: 1000)
+    return SimpleNamespace(gateway=gateway, target=target, store=store, control=control, writes=writes, items=items)
+
+
+def publish(deployed):
+    binding = dynamic.target_binding(GATEWAY_ID, deployed.target, deployed.gateway)
+    dynamic.publish_catalogue(binding=binding, tools=TOOLS, client=deployed.store, table_name="fixture-authority", now=1000)
+
+
+def test_only_fresh_authentic_producer_metadata_becomes_callable(deployed):
+    assert dynamic.read_catalogue(GATEWAY_ID, deployed.target, deployed.gateway) is None
+    publish(deployed)
+    assert dynamic.read_catalogue(GATEWAY_ID, deployed.target, deployed.gateway) == TOOLS
+    assert len(deployed.writes) == 1
+    item = deployed.writes[0]["Item"]
+    assert item["pk"]["S"].startswith("TOOLS_DYNAMIC_CATALOGUE#")
+    assert not any(field in item for field in ("allowed_tools", "consented_tools", "tool_max_cost_usd", "tenant_id", "owner_id"))
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["expired", "future", "source", "endpoint", "target", "target_update", "gateway_update", "gateway_config", "removed", "static", "hash", "issuer"],
+)
+def test_changed_or_stale_provenance_never_produces_tools(deployed, monkeypatch, change):
+    publish(deployed)
+    if change == "expired":
+        monkeypatch.setattr(dynamic.time, "time", lambda: 1060)
+    elif change == "future":
+        monkeypatch.setattr(dynamic.time, "time", lambda: 999)
+    elif change == "source":
+        monkeypatch.setenv("ADP_TOOLS_KNOWLEDGE_SOURCE_REVISION", "b" * 40)
+    elif change == "endpoint":
+        deployed.target["targetConfiguration"]["mcp"]["mcpServer"]["endpoint"] += "/changed"
+    elif change == "target":
+        deployed.target["targetId"] = "other-target"
+    elif change == "target_update":
+        deployed.target["updatedAt"] = "changed"
+    elif change == "gateway_update":
+        deployed.gateway["updatedAt"] = "changed"
+    elif change == "gateway_config":
+        deployed.gateway["interceptorConfigurations"] = [{"different": "interceptor"}]
+    elif change == "removed":
+        deployed.target["status"] = "DELETING"
+    elif change == "static":
+        deployed.target["targetConfiguration"]["mcp"]["mcpServer"]["listingMode"] = "DEFAULT"
+    else:
+        item = next(iter(deployed.items.values()))
+        document = json.loads(item["document"]["S"])
+        document["tools_sha256" if change == "hash" else "issuer"] = "forged"
+        item["document"]["S"] = json.dumps(document)
+    assert dynamic.read_catalogue(GATEWAY_ID, deployed.target, deployed.gateway) is None
+
+
+@pytest.mark.parametrize("status", ["CREATING", "UPDATING", "SYNCHRONIZING"])
+def test_bootstrap_has_no_callable_authority(deployed, monkeypatch, status):
+    deployed.target["status"] = status
+    monkeypatch.delenv("ADP_TOOLS_KNOWLEDGE_TARGET_ID")
+    binding = dynamic.target_binding(GATEWAY_ID, deployed.target, deployed.gateway, metadata_only=True)
+    assert binding["target_status"] == status
+    with pytest.raises(ValueError):
+        dynamic.target_binding(GATEWAY_ID, deployed.target, deployed.gateway)
+
+
+@pytest.mark.parametrize("change", ["duplicate", "authority", "foreign_name", "not_object", "oversized"])
+def test_malformed_metadata_cannot_be_published(deployed, change):
+    tools = copy.deepcopy(TOOLS)
+    if change == "duplicate":
+        tools *= 2
+    elif change == "authority":
+        tools[0]["inputSchema"]["properties"]["tenant_id"] = {"type": "string"}
+    elif change == "foreign_name":
+        tools[0]["name"] = "browser___start"
+    elif change == "not_object":
+        tools[0]["inputSchema"]["type"] = "string"
+    else:
+        tools[0]["description"] = "a" * dynamic.MAX_BYTES
+    with pytest.raises(ValueError):
+        dynamic.publish_catalogue(binding={}, tools=tools, client=deployed.store, table_name="fixture-authority")
+    assert deployed.writes == []
+
+
+def test_gateway_consumer_uses_producer_and_removes_stale_target(deployed):
+    from src.internal.tools_catalogue import gateway_catalogue
+
+    publish(deployed)
+    result = gateway_catalogue()
+    assert [entry["name"] for entry in result["tools"]] == ["knowledge.search"]
+    assert result["connectors"][0]["discovery_status"] == "ready"
+    deployed.target["status"] = "DELETING"
+    assert gateway_catalogue() == {"tools": [], "connectors": []}
+
+
+def test_removed_target_drops_stored_schema_without_hiding_engine(deployed, monkeypatch):
+    from src.internal.tools_catalogue import gateway_catalogue
+
+    publish(deployed)
+    original_paginator = deployed.control.get_paginator
+    original_target = deployed.control.get_gateway_target
+    present = [True]
+    core = {
+        "name": "websearch",
+        "targetConfiguration": {
+            "mcp": {
+                "lambda": {"toolSchema": {"inlinePayload": [{"name": "search", "description": "Engine search", "inputSchema": {"type": "object"}}]}}
+            }
+        },
+    }
+
+    def paginator(operation):
+        if operation != "list_gateway_targets":
+            return original_paginator(operation)
+        items = [{"targetId": "fixture-core", "status": "READY"}]
+        if present[0]:
+            items.append({"targetId": TARGET_ID, "status": "READY"})
+        return SimpleNamespace(paginate=lambda **kwargs: [{"items": items}])
+
+    def target(**kwargs):
+        if kwargs["targetId"] == "fixture-core":
+            return copy.deepcopy(core)
+        return original_target(**kwargs)
+
+    monkeypatch.setattr(deployed.control, "get_paginator", paginator)
+    monkeypatch.setattr(deployed.control, "get_gateway_target", target)
+    before = gateway_catalogue()
+    assert [tool["name"] for tool in before["tools"]] == ["knowledge.search", "websearch.search"]
+    assert next(connector for connector in before["connectors"] if connector["name"] == "knowledge")["discovery_status"] == "ready"
+
+    present[0] = False
+    after = gateway_catalogue()
+    assert [tool["name"] for tool in after["tools"]] == ["websearch.search"]

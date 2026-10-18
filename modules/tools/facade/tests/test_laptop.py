@@ -423,6 +423,44 @@ def test_interpreter_public_name_maps_to_gateway_name_in_signed_request(monkeypa
     assert server.gateway_tool_name("websearch___search") == "websearch___search"
 
 
+def test_knowledge_signs_exact_authorized_request_id(monkeypatch):
+    monkeypatch.setenv("ADP_TOOLS_AGENTCORE_URL", "https://tools.gateway.bedrock-agentcore.us-east-1.amazonaws.com/mcp")
+    monkeypatch.setenv("ADP_TOOLS_FACADE_ROLE_ARN", "arn:aws:iam::123456789012:role/example-facade")
+    monkeypatch.setenv("ADP_TOOLS_ASSERTION_KEY_ARN", "arn:aws:kms:us-east-1:123456789012:key/example")
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    signed = []
+
+    def sign(**kwargs):
+        signed.append(json.loads(kwargs["Message"]))
+        return {"Signature": b"fixture-signature"}
+
+    monkeypatch.setattr(server.boto3, "client", lambda service, region_name: SimpleNamespace(sign=sign))
+    monkeypatch.setattr(server, "signed_headers", lambda *args: {})
+
+    class Client:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, content, headers):
+            request = json.loads(content)
+            assert signed[0]["rpc_id"] == request["id"]
+            assert signed[0]["arguments_sha256"] == hashlib.sha256(server.canonical({"query": "fixture"})).hexdigest()
+            assert json.loads(base64.urlsafe_b64decode(headers["x-adp-assertion"] + "=="))["claims"] == signed[0]
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": request["id"], "result": {"content": []}},
+                                  request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(server.httpx, "AsyncClient", Client)
+    decision = server.Decision.model_validate(FakeGateway().decision({"authorization": BEARER["Authorization"]}))
+    asyncio.run(server.AgentCoreClient().invoke("knowledge___search", {"query": "fixture"}, decision))
+    assert signed[0]["principal"]["user_id"] == "person-one"
+
+
 def test_vendor_decision_scopes_are_in_signed_tool_claims(monkeypatch):
     monkeypatch.setenv("ADP_TOOLS_AGENTCORE_URL", "https://tools.gateway.bedrock-agentcore.us-east-1.amazonaws.com/mcp")
     monkeypatch.setenv("ADP_TOOLS_FACADE_ROLE_ARN", "arn:aws:iam::123456789012:role/example-facade")

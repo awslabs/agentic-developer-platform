@@ -50,6 +50,8 @@ def signed_event(fixture, *, claims_update=None, body_update=None, tenant="tenan
         "arguments_sha256": hashlib.sha256(_encoded(args)).hexdigest(),
         "receipt_id": "receipt-1", "issued_at": now - 1, "expires_at": now + 30,
     }
+    if method == "tools/call" and claims["tool"].startswith("knowledge___"):
+        claims["rpc_id"] = body["id"]
     if claims_update:
         claims.update(claims_update)
     envelope = {"claims": claims, "signature": _b64(hmac.digest(KEY, _encoded(claims), "sha256"))}
@@ -452,3 +454,38 @@ def test_streaming_envelope_without_body_passes_through(kms, monkeypatch):
     frame = handler(event, None)["mcp"]["transformedGatewayResponse"]
     assert set(frame) == {"body"}
     assert frame["body"]["result"]["_meta"]["adp_receipt_id"] == "receipt-1"
+
+
+def test_knowledge_transport_injects_only_verified_argument_assertion(kms, monkeypatch):
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    event = signed_event("request.json", body_update={"method": "tools/call", "params": {
+        "name": "knowledge___search", "arguments": {"query": "fixture-sentinel"},
+    }})
+    output = handler(event, None)["mcp"]["transformedGatewayRequest"]
+    assert set(output) == {"body"}
+    arguments = output["body"]["params"]["arguments"]
+    assert arguments == {"query": "fixture-sentinel", "adp_assertion": event["mcp"]["gatewayRequest"]["headers"]["x-adp-assertion"]}
+    event["mcp"]["gatewayRequest"]["body"]["params"]["arguments"]["adp_assertion"] = "caller-forged"
+    assert_denied(event, "tool_mismatch")
+
+
+def test_knowledge_rpc_id_is_bound_before_forwarding(kms, monkeypatch):
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    event = signed_event("request.json", body_update={"method": "tools/call", "params": {
+        "name": "knowledge___search", "arguments": {"query": "fixture-sentinel"},
+    }})
+    assert handler(event, None)["mcp"]["transformedGatewayRequest"]["body"]["id"] == 1
+    event["mcp"]["gatewayRequest"]["body"]["id"] = 2
+    assert_denied(event, "tool_mismatch")
+
+
+@pytest.mark.parametrize(
+    "signed_id,request_id",
+    [(1, True), (1, 1.0), (True, 1), (1.0, 1), ("1", 1), (1, "1")],
+)
+def test_knowledge_rpc_id_type_must_match_before_forwarding(kms, monkeypatch, signed_id, request_id):
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    event = signed_event("request.json", body_update={"method": "tools/call", "id": request_id, "params": {
+        "name": "knowledge___search", "arguments": {"query": "fixture-sentinel"},
+    }}, claims_update={"rpc_id": signed_id})
+    assert_denied(event, "tool_mismatch")

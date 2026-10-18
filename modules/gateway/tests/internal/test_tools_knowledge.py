@@ -1,0 +1,519 @@
+"""Offline private mediator wire tests use local RSA/Ed25519 test keys."""
+
+import asyncio
+import base64
+import hashlib
+import json
+import sys
+from contextlib import asynccontextmanager
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
+from botocore.exceptions import ClientError
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from fastapi import FastAPI
+from starlette.responses import JSONResponse
+
+from src.agentauth import routes as agent_routes
+from src.auth import caller_provenance
+from src.internal import tools_knowledge as mediator
+from tests.agentauth.test_knowledge_service import PUBLIC_KEYS, SIGNING_ENV
+from tests.internal.test_tools_dynamic_catalogue import ROLE, TOOLS, deployed  # noqa: F401
+
+FACADE = "arn:aws:iam::123456789012:role/fixture-facade"
+RSA = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+PSS = padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=hashes.SHA256().digest_size)
+OWNER = "00000000-0000-4000-8000-000000000001"
+PRINCIPAL = {"user_id": "fixture-human", "tenant_id": "fixture-tenant", "team_id": "fixture-team"}
+HEADERS = {
+    "x-caller-identity": ROLE.replace(":iam:", ":sts:").replace(":role/", ":assumed-role/") + "/agentcore",
+    "x-adp-edge-provenance": "fixture-edge-proof",
+    "x-adp-knowledge-edge-provenance": "fixture-private-proof",
+}
+
+
+def assertion(operation, arguments, **overrides):
+    claims = {
+        "caller_role_arn": FACADE,
+        "principal": PRINCIPAL,
+        "root_human_id": PRINCIPAL["user_id"],
+        "run_id": None,
+        "workload_id": None,
+        "run_expires_at": None,
+        "receipt_id": "fixture-receipt",
+        "issued_at": 999,
+        "expires_at": 1029,
+        "method": "tools/call",
+        "tool": "knowledge___" + operation,
+        "rpc_id": "request-one",
+        "arguments_sha256": hashlib.sha256(mediator.canonical(arguments)).hexdigest(),
+        **overrides,
+    }
+    signature = RSA.sign(mediator.canonical(claims), PSS, hashes.SHA256())
+
+    def b64(value):
+        return base64.urlsafe_b64encode(value).decode().rstrip("=")
+
+    return b64(mediator.canonical({"claims": claims, "signature": b64(signature)}))
+
+
+def packet(operation="search", arguments=None, **claims):
+    args = {"query": "own-sentinel"} if arguments is None else arguments
+    return {
+        "jsonrpc": "2.0",
+        "id": "request-one",
+        "method": "tools/call",
+        "params": {
+            "name": operation,
+            "arguments": {**args, "adp_assertion": assertion(operation, args, **claims)},
+        },
+    }
+
+
+@pytest.fixture
+async def bridge(deployed, monkeypatch):  # noqa: F811
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "agent-context"))
+    from door import auth
+
+    monkeypatch.setenv("ADP_TOOLS_FACADE_ROLE_ARN", FACADE)
+    monkeypatch.setenv("ADP_TOOLS_ASSERTION_KEY_ARN", "fixture-rsa-key")
+    monkeypatch.setenv("ADP_TOOLS_KNOWLEDGE_EDGE_PROVENANCE", "fixture-private-proof")
+    monkeypatch.setattr(
+        caller_provenance, "get_settings", lambda: SimpleNamespace(trust_apigw_headers=True, apigw_provenance_secret="fixture-edge-proof")
+    )
+    checks, forwards, identity_reads = [], [], []
+    original_client = mediator.boto3.client
+
+    def verify(**kwargs):
+        checks.append(kwargs)
+        assert kwargs["KeyId"] == "fixture-rsa-key"
+        assert kwargs["SigningAlgorithm"] == "RSASSA_PSS_SHA_256" and kwargs["MessageType"] == "RAW"
+        try:
+            RSA.public_key().verify(kwargs["Signature"], kwargs["Message"], PSS, hashes.SHA256())
+            return {"SignatureValid": True}
+        except InvalidSignature:
+            return {"SignatureValid": False}
+
+    monkeypatch.setattr(
+        mediator.boto3, "client", lambda name, **kwargs: SimpleNamespace(verify=verify) if name == "kms" else original_client(name, **kwargs)
+    )
+    runtime = SimpleNamespace(
+        env={"ADP_DOOR_SERVICE_URL": "http://context-mcp.agent-context.svc.cluster.local:5100", **SIGNING_ENV},
+        store=SimpleNamespace(table="fixture-authority", client=deployed.store),
+    )
+    monkeypatch.setattr(agent_routes, "get_agent_runtime", lambda: runtime)
+    policy = {
+        "status": "active",
+        "allowed_tools": ["knowledge.search"],
+        "consented_tools": ["knowledge.search"],
+        "tool_max_cost_usd": {"knowledge.search": "0.01"},
+    }
+    monkeypatch.setattr(mediator, "ToolsPolicyStore", lambda **kwargs: SimpleNamespace(get=lambda **kwargs: policy))
+    monkeypatch.setattr(mediator, "effective_entitlement", AsyncMock(return_value=(True, None)))
+
+    @asynccontextmanager
+    async def identity(principal):
+        identity_reads.append(principal)
+        yield {"x-owner-sub": OWNER, "x-github-login": "fixture-human"}, SimpleNamespace(expire_all=lambda: None)
+
+    monkeypatch.setattr(mediator, "locked_human_identity", identity)
+
+    async def forward(method, url, headers, body):
+        forwards.append((method, url, headers, body))
+        message = json.loads(body)
+        if "x-adp-door-catalogue" in headers:
+            auth.verify_catalogue(headers["x-adp-door-catalogue"], PUBLIC_KEYS, method=method, path="/mcp/", body=body)
+            result = {"tools": TOOLS}
+        else:
+            claims = auth.verify_identity(headers["x-adp-door-identity"], PUBLIC_KEYS, method=method, path="/mcp/", body=body)
+            assert claims["owner_sub"] == OWNER and claims["tenant_id"] == PRINCIPAL["tenant_id"]
+            assert claims["github_login"] == "fixture-human"
+            assert "adp_assertion" not in message["params"]["arguments"]
+            result = {"content": [{"type": "text", "text": "own-sentinel citation:fixture/repo:7"}]}
+        return JSONResponse({"jsonrpc": "2.0", "id": message["id"], "result": result})
+
+    monkeypatch.setattr(mediator, "forward_door", forward)
+    app = FastAPI()
+    app.include_router(mediator.router)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://gateway.test") as client:
+        yield SimpleNamespace(
+            client=client, deployed=deployed, runtime=runtime, policy=policy, forwards=forwards, checks=checks, identities=identity_reads
+        )
+
+
+async def test_real_edge_proof_and_signature_forward_only_current_owned_identity(bridge):
+    result = await bridge.client.post(
+        mediator.PATH, json=packet(), headers={**HEADERS, "x-owner-sub": "foreign", "x-github-login": "foreign", "x-tenant-id": "foreign"}
+    )
+    assert result.status_code == 200
+    assert result.json()["result"]["content"] == [{"type": "text", "text": "own-sentinel citation:fixture/repo:7"}]
+    assert "foreign-sentinel" not in result.text
+    assert bridge.identities == [PRINCIPAL] and len(bridge.checks) == 1 and len(bridge.forwards) == 1
+    assert set(bridge.forwards[0][2]) == {"x-adp-door-identity", "content-type", "accept"}
+
+
+async def test_valid_assertion_claims_once_and_denies_replay_before_door(bridge):
+    body = packet()
+    first = await bridge.client.post(mediator.PATH, json=body, headers=HEADERS)
+    assert first.status_code == 200 and "own-sentinel citation:fixture/repo:7" in first.text
+    record = bridge.deployed.writes[0]
+    assert record["ConditionExpression"] == "attribute_not_exists(pk)"
+    assert record["Item"]["pk"]["S"].startswith("TOOLS_KNOWLEDGE_REPLAY#")
+    assert "own-sentinel" not in json.dumps(record)
+    assert record["Item"]["knowledge_replay_ttl"] == {"N": "1089"}
+    second = await bridge.client.post(mediator.PATH, json=body, headers=HEADERS)
+    assert second.status_code == 403 and "already used" in second.text
+    assert len(bridge.forwards) == len(bridge.deployed.writes) == 1
+
+
+async def test_concurrent_replay_claims_only_one_request_before_retrieval(bridge):
+    body = packet()
+    responses = await asyncio.gather(*(bridge.client.post(mediator.PATH, json=body, headers=HEADERS) for _ in range(4)))
+    assert sorted(response.status_code for response in responses) == [200, 403, 403, 403]
+    assert len(bridge.checks) == 4
+    assert len(bridge.forwards) == len(bridge.deployed.writes) == 1
+    assert "own-sentinel citation:fixture/repo:7" in next(response.text for response in responses if response.status_code == 200)
+    assert all("own-sentinel" not in response.text for response in responses if response.status_code == 403)
+
+
+@pytest.mark.parametrize("change", ("forged_tenant", "expired", "not_yet_valid"))
+async def test_forged_or_stale_assertion_never_claims_or_retrieves(bridge, change):
+    body = packet()
+    arguments = body["params"]["arguments"]
+    if change == "forged_tenant":
+        token = arguments["adp_assertion"]
+        envelope = json.loads(base64.urlsafe_b64decode(token + "=" * (-len(token) % 4)))
+        envelope["claims"]["principal"]["tenant_id"] = "foreign-tenant"
+        arguments["adp_assertion"] = base64.urlsafe_b64encode(mediator.canonical(envelope)).decode().rstrip("=")
+    elif change == "expired":
+        arguments["adp_assertion"] = assertion("search", {"query": "own-sentinel"}, issued_at=960, expires_at=990)
+    else:
+        arguments["adp_assertion"] = assertion("search", {"query": "own-sentinel"}, issued_at=1001, expires_at=1031)
+    response = await bridge.client.post(mediator.PATH, json=body, headers=HEADERS)
+    assert response.status_code == 403 and "own-sentinel" not in response.text
+    assert len(bridge.checks) == (1 if change == "forged_tenant" else 0)
+    assert not bridge.forwards and not bridge.identities and not bridge.deployed.writes
+
+
+async def test_replay_store_failure_fails_closed_before_door(bridge, monkeypatch):
+    def unavailable(**kwargs):
+        raise ClientError({"Error": {"Code": "AccessDeniedException", "Message": "fixture"}}, "PutItem")
+
+    monkeypatch.setattr(bridge.runtime.store.client, "put_item", unavailable)
+    result = await bridge.client.post(mediator.PATH, json=packet(), headers=HEADERS)
+    assert result.status_code == 503 and "replay store unavailable" in result.text
+    assert not bridge.forwards and not bridge.deployed.writes
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {},
+        {"x-caller-identity": HEADERS["x-caller-identity"]},
+        {**HEADERS, "x-adp-edge-provenance": "forged"},
+        {**HEADERS, "x-adp-knowledge-edge-provenance": "forged"},
+        {**HEADERS, "x-caller-identity": "arn:aws:sts::123456789012:assumed-role/other/pod"},
+    ],
+)
+async def test_direct_or_wrong_role_cannot_mint_any_door_token(bridge, headers):
+    response = await bridge.client.post(mediator.PATH, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}, headers=headers)
+    assert response.status_code == 403
+    assert not bridge.forwards and not bridge.checks and not bridge.deployed.writes
+
+
+@pytest.mark.parametrize("change", ["tool", "arguments", "principal", "expired", "run", "signature"])
+async def test_unbound_facade_assertion_is_denied_before_identity_or_door(bridge, change):
+    body = packet()
+    args = body["params"]["arguments"]
+    if change == "tool":
+        body["params"]["name"] = "browse"
+    elif change == "arguments":
+        args["query"] = "foreign-sentinel"
+    elif change == "principal":
+        args["adp_assertion"] = assertion("search", {"query": "own-sentinel"}, root_human_id="other")
+    elif change == "expired":
+        args["adp_assertion"] = assertion("search", {"query": "own-sentinel"}, issued_at=960, expires_at=990)
+    elif change == "run":
+        args["adp_assertion"] = assertion("search", {"query": "own-sentinel"}, run_id="unverifiable-run")
+    else:
+        token = args["adp_assertion"]
+        envelope = json.loads(base64.urlsafe_b64decode(token + "=" * (-len(token) % 4)))
+        envelope["claims"]["principal"] = {**PRINCIPAL, "tenant_id": "foreign"}
+        args["adp_assertion"] = base64.urlsafe_b64encode(mediator.canonical(envelope)).decode().rstrip("=")
+    response = await bridge.client.post(mediator.PATH, json=body, headers=HEADERS)
+    assert response.status_code == 403
+    assert not bridge.forwards and not bridge.identities
+
+
+@pytest.mark.parametrize("change", ("different_id", "missing_binding"))
+async def test_signed_knowledge_request_id_must_match_before_any_identity_or_door_call(bridge, change):
+    body = packet()
+    if change == "different_id":
+        body["id"] = "different-request"
+    else:
+        body["params"]["arguments"]["adp_assertion"] = assertion("search", {"query": "own-sentinel"}, rpc_id=None)
+    response = await bridge.client.post(mediator.PATH, json=body, headers=HEADERS)
+    assert response.status_code == 403
+    assert not bridge.forwards and not bridge.identities and not bridge.checks
+
+
+@pytest.mark.parametrize(
+    "signed_id,request_id",
+    [(1, True), (1, 1.0), (True, 1), (1.0, 1), ("1", 1), (1, "1")],
+)
+async def test_signed_knowledge_request_id_type_must_match_before_retrieval(bridge, signed_id, request_id):
+    body = packet(rpc_id=signed_id)
+    body["id"] = request_id
+    response = await bridge.client.post(mediator.PATH, json=body, headers=HEADERS)
+    assert response.status_code == (400 if type(request_id) not in {str, int} else 403)
+    assert not bridge.forwards and not bridge.identities and not bridge.checks and not bridge.deployed.writes
+
+
+async def test_exact_integer_request_id_remains_callable(bridge):
+    body = packet(rpc_id=1)
+    body["id"] = 1
+    response = await bridge.client.post(mediator.PATH, json=body, headers=HEADERS)
+    assert response.status_code == 200
+    assert response.json()["result"]["content"] == [{"type": "text", "text": "own-sentinel citation:fixture/repo:7"}]
+    assert len(bridge.forwards) == len(bridge.identities) == len(bridge.deployed.writes) == 1
+
+
+@pytest.mark.parametrize("failure", ("http_error", "rpc_error", "tool_error", "backend_error", "empty_result", "missing_result"))
+async def test_private_backend_failure_cannot_be_reported_as_success(bridge, monkeypatch, failure):
+    async def unavailable(method, url, headers, body):
+        request_id = json.loads(body)["id"]
+        if failure == "http_error":
+            return JSONResponse(
+                {"jsonrpc": "2.0", "id": request_id, "result": {"content": [{"type": "text", "text": "false-success"}]}}, status_code=503
+            )
+        if failure == "rpc_error":
+            return JSONResponse({"jsonrpc": "2.0", "id": request_id, "error": {"code": -32001, "message": "private backend unavailable"}})
+        if failure == "empty_result":
+            return JSONResponse({"jsonrpc": "2.0", "id": request_id, "result": {"content": []}})
+        if failure == "missing_result":
+            return JSONResponse({"jsonrpc": "2.0", "id": request_id, "result": {}})
+        code = "knowledge_backend_unavailable" if failure == "backend_error" else "knowledge_index_not_ready"
+        detail = {"error": "Search unavailable" if failure == "backend_error" else "Index not ready", "code": code}
+        return JSONResponse(
+            {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "result": {"content": [{"type": "text", "text": json.dumps(detail)}]},
+            }
+        )
+
+    monkeypatch.setattr(mediator, "forward_door", unavailable)
+    response = await bridge.client.post(mediator.PATH, json=packet(), headers=HEADERS)
+    if failure in {"tool_error", "backend_error"}:
+        assert response.status_code == 200
+        assert response.json()["result"]["isError"] is True
+        assert ("knowledge_backend_unavailable" if failure == "backend_error" else "knowledge_index_not_ready") in response.text
+    else:
+        assert response.status_code == 503
+        assert "false-success" not in response.text and "private backend" not in response.text
+    assert len(bridge.identities) == 1
+
+
+@pytest.mark.parametrize(
+    "operation,args",
+    [("remember", {"session_id": "fixture"}), ("experience", {"action": "save"}), ("search", {"scope": "docs"}), ("search", {"scope": "memory"})],
+)
+async def test_missing_paid_or_write_admission_never_reaches_backend(bridge, operation, args):
+    response = await bridge.client.post(mediator.PATH, json=packet(operation, args), headers=HEADERS)
+    assert response.status_code == 200 and response.json()["result"]["isError"] is True
+    assert "knowledge_admission_unavailable" in response.text
+    assert not bridge.forwards and not bridge.identities
+
+
+@pytest.mark.parametrize(
+    "operation,arguments,admitted",
+    [
+        ("search", {"query": "own-sentinel", "scope": "code"}, True),
+        ("understand", {"target": "fixture/repo::Sentinel"}, True),
+        ("impact", {"target": "fixture/repo::Sentinel"}, True),
+        *[("browse", {"action": action, "uri": "/"}, True) for action in ("ls", "tree", "read", "info")],
+        *[("secure", {"action": action, "repo": "fixture/repo", "cve": "CVE-2026-1234"}, True) for action in ("identify", "plan", "verify")],
+        ("remember", {"session_id": "owned-session", "messages": []}, False),
+        *[
+            ("experience", {"action": action, "persona": "developer", "query": "own-sentinel"}, False)
+            for action in ("save", "recall", "list_syntheses")
+        ],
+    ],
+)
+async def test_each_released_verb_action_is_mediated_or_explicitly_not_ready(bridge, operation, arguments, admitted):
+    permission = "knowledge." + operation
+    bridge.policy["allowed_tools"].append(permission)
+    bridge.policy["consented_tools"].append(permission)
+    bridge.policy["tool_max_cost_usd"][permission] = "0.01"
+    response = await bridge.client.post(mediator.PATH, json=packet(operation, arguments), headers=HEADERS)
+    assert response.status_code == 200
+    assert response.json()["jsonrpc"] == "2.0"
+    if admitted:
+        assert response.json()["result"]["content"] == [{"type": "text", "text": "own-sentinel citation:fixture/repo:7"}]
+        assert len(bridge.forwards) == 1 and len(bridge.identities) == 1
+        forwarded = json.loads(bridge.forwards[0][3])
+        assert forwarded["params"] == {"name": operation, "arguments": arguments}
+        assert set(bridge.forwards[0][2]) == {"x-adp-door-identity", "content-type", "accept"}
+    else:
+        assert response.json()["result"]["isError"] is True
+        assert "knowledge_admission_unavailable" in response.text
+        assert not bridge.forwards and not bridge.identities
+
+
+@pytest.mark.parametrize("operation", ("remember", "experience"))
+async def test_unadmitted_actions_never_spend_or_write_without_durable_replay(bridge, operation):
+    arguments = (
+        {"session_id": "owned-session", "messages": []}
+        if operation == "remember"
+        else {"action": "save", "persona": "developer", "content": "private fixture"}
+    )
+    response = await bridge.client.post(mediator.PATH, json=packet(operation, arguments), headers=HEADERS)
+    assert response.status_code == 200 and response.json()["result"]["isError"] is True
+    assert not bridge.forwards and not bridge.identities and not bridge.deployed.writes
+
+
+async def test_metadata_publishes_actual_schema_without_human_or_policy_grant(bridge):
+    response = await bridge.client.post(mediator.PATH, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}, headers=HEADERS)
+    assert response.status_code == 200
+    assert response.json()["result"]["tools"][0]["name"] == "search"
+    assert "adp_assertion" in response.json()["result"]["tools"][0]["inputSchema"]["properties"]
+    assert not bridge.identities and not bridge.checks and len(bridge.deployed.writes) == 1
+    document = json.loads(bridge.deployed.writes[0]["Item"]["document"]["S"])
+    assert document["tools"] == TOOLS and "adp_assertion" not in json.dumps(document)
+
+
+async def test_seven_verb_native_listing_is_published_without_hidden_transport_argument(bridge, monkeypatch):
+    from door import auth
+
+    names = ("search", "understand", "impact", "browse", "remember", "experience", "secure")
+    native = [
+        {
+            "name": name,
+            "description": name,
+            "inputSchema": {
+                "type": "object",
+                "properties": ({"action": {"type": "string", "enum": ["ls", "tree", "read", "info"]}} if name == "browse" else {}),
+            },
+        }
+        for name in names
+    ]
+    assert {tool["name"] for tool in native} == {"search", "understand", "impact", "browse", "remember", "experience", "secure"}
+
+    async def forward(method, url, headers, body):
+        assert set(headers) == {"x-adp-door-catalogue", "content-type", "accept"}
+        auth.verify_catalogue(headers["x-adp-door-catalogue"], PUBLIC_KEYS, method=method, path="/mcp/", body=body)
+        packet = json.loads(body)
+        return JSONResponse({"jsonrpc": "2.0", "id": packet["id"], "result": {"tools": native}})
+
+    monkeypatch.setattr(mediator, "forward_door", forward)
+    response = await bridge.client.post(mediator.PATH, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}, headers=HEADERS)
+    assert response.status_code == 200
+    listed = response.json()["result"]["tools"]
+    assert {tool["name"] for tool in listed} == {tool["name"] for tool in native}
+    assert all("adp_assertion" in tool["inputSchema"]["properties"] for tool in listed)
+    assert listed[3]["inputSchema"]["properties"]["action"]["type"] == "string"
+    record = json.loads(bridge.deployed.writes[0]["Item"]["document"]["S"])
+    assert record["tools"] == native
+    assert "adp_assertion" not in json.dumps(record)
+    assert not bridge.identities and not bridge.checks
+
+
+@pytest.mark.parametrize("status", ["CREATING", "SYNCHRONIZING"])
+async def test_metadata_bootstrap_cannot_publish_callable_provenance(bridge, monkeypatch, status):
+    bridge.deployed.target["status"] = status
+    monkeypatch.delenv("ADP_TOOLS_KNOWLEDGE_TARGET_ID")
+    response = await bridge.client.post(mediator.PATH, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}, headers=HEADERS)
+    assert response.status_code == 200 and not bridge.deployed.writes
+    denied = await bridge.client.post(mediator.PATH, json=packet(), headers=HEADERS)
+    assert denied.status_code == 503 and not bridge.identities
+
+
+@pytest.mark.parametrize("change", ["consent", "entitlement", "expiry", "target"])
+async def test_revocation_during_query_discards_private_response(bridge, monkeypatch, change):
+    forward = mediator.forward_door
+
+    async def changed(*args):
+        response = await forward(*args)
+        if change == "consent":
+            bridge.policy["consented_tools"] = []
+        elif change == "entitlement":
+            mediator.effective_entitlement.return_value = (False, None)
+        elif change == "expiry":
+            monkeypatch.setattr(mediator.time, "time", lambda: 1030)
+        else:
+            bridge.deployed.target["updatedAt"] = "changed"
+        return response
+
+    monkeypatch.setattr(mediator, "forward_door", changed)
+    response = await bridge.client.post(mediator.PATH, json=packet(), headers=HEADERS)
+    assert response.status_code in {403, 503}
+    assert "own-sentinel" not in response.text and len(bridge.forwards) == 1
+
+
+@pytest.mark.parametrize("change", [None, "inactive", "revoked", "foreign_tenant", "foreign_team", "shadow", "worker", "bad_subject", "bad_login"])
+async def test_human_identity_is_derived_from_real_canonical_rows(tmp_path, monkeypatch, change):
+    from datetime import UTC, datetime
+
+    from fastapi import HTTPException
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from src.shared.models.onboarding import TenantMembership
+    from src.shared.models.organization import TeamMembership, User
+    from src.shared.models.vault import UserIdentity
+
+    engine = create_async_engine("sqlite+aiosqlite:///" + str(tmp_path / "identity.sqlite"))
+    tables = [User.__table__, TenantMembership.__table__, TeamMembership.__table__, UserIdentity.__table__]
+    async with engine.begin() as connection:
+        for table in tables:
+            await connection.run_sync(table.create)
+        user = {
+            "id": PRINCIPAL["user_id"],
+            "org_id": PRINCIPAL["tenant_id"],
+            "team_id": PRINCIPAL["team_id"],
+            "email": "fixture@example.test",
+            "user_kind": "worker" if change == "worker" else "human",
+            "is_shadow": change == "shadow",
+            "cognito_sub": "bad" if change == "bad_subject" else OWNER,
+        }
+        membership = {
+            "user_id": user["id"],
+            "tenant_id": user["org_id"],
+            "is_active": change != "inactive",
+            "revoked_at": datetime.now(UTC) if change == "revoked" else None,
+        }
+        team = {"user_id": user["id"], "org_id": user["org_id"], "team_id": "other" if change == "foreign_team" else user["team_id"]}
+        if change == "foreign_tenant":
+            membership["tenant_id"] = "foreign"
+        await connection.execute(User.__table__.insert().values(**user))
+        await connection.execute(TenantMembership.__table__.insert().values(**membership))
+        await connection.execute(TeamMembership.__table__.insert().values(**team))
+        await connection.execute(
+            UserIdentity.__table__.insert().values(
+                user_id=user["id"],
+                org_id=user["org_id"],
+                team_id=user["team_id"],
+                provider="github",
+                provider_user_id="fixture-gh",
+                provider_username="bad/name" if change == "bad_login" else "Fixture-Human",
+                verification_method="fixture-offline",
+                is_primary=True,
+            )
+        )
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    monkeypatch.setattr(mediator, "get_session_factory", lambda: factory)
+    try:
+        if change is None:
+            async with mediator.locked_human_identity(PRINCIPAL) as (identity, db):
+                assert identity == {"x-owner-sub": OWNER, "x-tenant-id": PRINCIPAL["tenant_id"], "x-github-login": "fixture-human"}
+        else:
+            with pytest.raises(HTTPException) as failure:
+                async with mediator.locked_human_identity(PRINCIPAL):
+                    pytest.fail("invalid canonical identity was admitted")
+            assert failure.value.status_code == 403
+    finally:
+        await engine.dispose()

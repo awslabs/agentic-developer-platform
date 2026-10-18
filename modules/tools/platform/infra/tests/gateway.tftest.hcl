@@ -130,3 +130,24 @@ run "reject_foreign_interceptor_alias" {
   }
   expect_failures = [var.interceptor_lambda_arn]
 }
+
+run "knowledge_requires_private_execute_api_mediator" {
+  command = plan
+  variables {
+    interceptor_lambda_arn            = "arn:aws:lambda:us-east-1:123456789012:function:adp-tools-dev-interceptor:live"
+    interceptor_execution_role_arn    = "arn:aws:iam::123456789012:role/adp-tools-dev-interceptor"
+    assertion_signing_key_arn         = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000001"
+    knowledge_door_endpoint           = "https://fixtureapi.execute-api.us-east-1.amazonaws.com/dev/internal/v1/tools/knowledge/mcp"
+    knowledge_door_vpc_id             = "vpc-00000000000000000"
+    knowledge_door_subnet_ids         = ["subnet-00000000000000001", "subnet-00000000000000002"]
+    knowledge_door_security_group_ids = ["sg-00000000000000000"]
+    knowledge_door_routing_domain     = "vpce-00000000000000000.execute-api.us-east-1.vpce.amazonaws.com"
+  }
+  assert {
+    condition = (
+      aws_bedrockagentcore_gateway_target.knowledge[0].credential_provider_configuration[0].gateway_iam_role[0].service == "execute-api" &&
+      aws_bedrockagentcore_gateway_target.knowledge[0].target_configuration[0].mcp[0].mcp_server[0].listing_mode == "DYNAMIC"
+    )
+    error_message = "Knowledge must use IAM-authenticated dynamic private mediation, not direct Door transport."
+  }
+}

@@ -916,3 +916,87 @@ def test_first_party_platform_tools_are_never_authorized_for_the_facade(decision
     listing = client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "action": "list"}, headers=HEADERS)
     assert listing.status_code == 200
     assert "platform___my_work_items" not in {tool["name"] for tool in listing.json()["tools"]}
+
+
+@pytest.mark.parametrize("granted,consented,ready", [(True, True, True), (False, True, True), (True, False, True), (True, True, False)])
+def test_dynamic_knowledge_metadata_refresh_never_changes_authority(decision_api, monkeypatch, granted, consented, ready):
+    import copy
+
+    client, _, read, policy, _, _ = decision_api
+    bearer_identity(monkeypatch)
+    stale = {"name": "knowledge___search", "description": "Stale", "inputSchema": {"type": "object", "properties": {"stale": {"type": "string"}}}}
+    core = {"name": "websearch___search", "description": "Search", "inputSchema": {"type": "object"}}
+    policy["catalog"] = [core, stale]
+    if granted:
+        policy["allowed_tools"].append("knowledge.search")
+    if consented:
+        policy["consented_tools"].append("knowledge.search")
+    policy["tool_max_cost_usd"]["knowledge.search"] = "0.01"
+    fresh = {
+        "name": "knowledge.search",
+        "connector": "knowledge",
+        "description": "Actual native schema",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"query": {"type": "string"}},
+            "required": ["query"],
+        },
+    }
+    monkeypatch.setattr(
+        routes,
+        "gateway_catalogue",
+        lambda: {
+            "tools": [{"name": "websearch.search"}, *([fresh] if ready else [])],
+            "connectors": [{"name": "knowledge", "dynamic": True, "discovery_status": "ready" if ready else "unavailable"}],
+        },
+    )
+    before = copy.deepcopy(policy)
+    response = client.post(
+        "/internal/v1/tools/authorize", json={"schema_version": "1.0", "action": "list"}, headers={"x-adp-user-authorization": "Bearer signed-login"}
+    )
+    assert response.status_code == 200
+    listing = response.json()["tools"]
+    assert listing[0] == core
+    assert len(listing) == (2 if granted and consented and ready else 1)
+    if len(listing) == 2:
+        assert listing[1] == {"name": "knowledge___search", "description": fresh["description"], "inputSchema": fresh["inputSchema"]}
+    assert response.json()["dynamic_catalogue_unavailable"] is (not ready)
+    assert policy == before
+
+
+def test_removed_knowledge_target_revokes_stale_discovery_and_call_without_engine_regression(decision_api, monkeypatch):
+    client, _, _, policy, budget, _ = decision_api
+    policy["allowed_tools"].append("knowledge.search")
+    policy["consented_tools"].append("knowledge.search")
+    policy["tool_max_cost_usd"]["knowledge.search"] = "0.01"
+    core = {"name": "websearch___search", "description": "Engine", "inputSchema": {"type": "object"}}
+    stale = {"name": "knowledge___search", "description": "Stale", "inputSchema": {"type": "object"}}
+    policy["catalog"] = [core, stale]
+    present = [True]
+
+    def catalogue():
+        tools = [{"name": "websearch.search"}]
+        connectors = [{"name": "websearch", "dynamic": False}]
+        if present[0]:
+            tools.append({"name": "knowledge.search", "connector": "knowledge", "description": "Fresh", "inputSchema": {"type": "object"}})
+            connectors.append({"name": "knowledge", "dynamic": True, "discovery_status": "ready"})
+        return {"tools": tools, "connectors": connectors}
+
+    monkeypatch.setattr(routes, "gateway_catalogue", catalogue)
+    list_body = {"schema_version": "1.0", "action": "list"}
+    before = client.post("/internal/v1/tools/authorize", json=list_body, headers=HEADERS)
+    assert before.status_code == 200
+    assert [tool["name"] for tool in before.json()["tools"]] == ["websearch___search", "knowledge___search"]
+
+    present[0] = False
+    after = client.post("/internal/v1/tools/authorize", json=list_body, headers=HEADERS)
+    assert after.status_code == 200
+    assert after.json()["tools"] == [core]
+    budget.reset_mock()
+    denied = client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "tool": "knowledge___search"}, headers=HEADERS)
+    assert denied.status_code == 403 and denied.json()["detail"] == "tool_undeployed"
+    budget.assert_not_awaited()
+    engine = client.post("/internal/v1/tools/authorize", json=BODY, headers=HEADERS)
+    assert engine.status_code == 200
+    budget.assert_awaited_once()
+    assert policy["allowed_tools"] == policy["consented_tools"] == ["websearch.search", "knowledge.search"]

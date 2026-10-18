@@ -1,0 +1,478 @@
+"""Private AgentCore MCP target; identity signing stays inside the Gateway.
+
+Disabled until its private edge, source binding and IAM configuration are
+reviewed. Human calls use current canonical authority; run-bound and paid/write
+operations remain closed until their separate authority contracts are available.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import json
+import os
+import re
+import secrets
+import time
+from contextlib import asynccontextmanager
+from decimal import Decimal, InvalidOperation
+from urllib.parse import urlsplit
+
+import boto3
+import httpx
+from botocore.exceptions import BotoCoreError, ClientError
+from fastapi import APIRouter, HTTPException, Request
+from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
+from starlette.responses import JSONResponse, Response
+
+from src.agentauth.door_identity import sign_door_catalogue, sign_door_identity
+from src.agentauth.envelope import EnvelopeError
+from src.agentauth.knowledge_service import bounded_body, door_config, forward_door
+from src.auth.agent_registry import parse_assumed_role_arn
+from src.auth.caller_provenance import verified_caller_identity
+from src.internal.tool_entitlements import effective_entitlement
+from src.internal.tools_dynamic_catalogue import canonical, publish_catalogue, target_binding, validate_tools
+from src.internal.tools_policy import ToolsPolicyStore
+from src.shared.database import get_session_factory
+from src.shared.models.onboarding import TenantMembership
+from src.shared.models.organization import TeamMembership, User
+from src.shared.models.vault import UserIdentity
+
+PATH = "/internal/v1/tools/knowledge/mcp"
+router = APIRouter(tags=["tools-knowledge"])
+
+
+def require_transport(request: Request) -> None:
+    """The edge proof is mandatory; an asserted role header is never enough."""
+    if any(len(request.headers.getlist(name)) != 1 for name in ("x-caller-identity", "x-adp-edge-provenance", "x-adp-knowledge-edge-provenance")):
+        raise HTTPException(403, "knowledge transport refused")
+    private_proof = os.environ.get("ADP_TOOLS_KNOWLEDGE_EDGE_PROVENANCE", "")
+    if not private_proof or not secrets.compare_digest(private_proof, request.headers["x-adp-knowledge-edge-provenance"]):
+        raise HTTPException(403, "knowledge transport refused")
+    caller = verified_caller_identity(request)
+    expected = os.environ.get("ADP_TOOLS_GATEWAY_ROLE_ARN", "")
+    if not expected or parse_assumed_role_arn(caller or "") != expected:
+        raise HTTPException(403, "knowledge transport refused")
+    if os.environ.get("ADP_TOOLS_KNOWLEDGE_MEDIATOR_ENABLED") != "true":
+        raise HTTPException(503, "knowledge mediator unavailable")
+
+
+def current_binding(*, metadata_only=False) -> dict:
+    gateway_id = os.environ.get("ADP_TOOLS_KNOWLEDGE_GATEWAY_ID", "")
+    target_id = os.environ.get("ADP_TOOLS_KNOWLEDGE_TARGET_ID", "")
+    if not gateway_id or (not target_id and not metadata_only):
+        raise ValueError("knowledge deployment unavailable")
+    control = boto3.client("bedrock-agentcore-control")
+    gateway = control.get_gateway(gatewayIdentifier=gateway_id)
+    if not target_id:
+        # Creation assigns the ID before AgentCore fetches the schema. Only
+        # metadata bootstrap may resolve that unique server-configured name.
+        matches = [
+            target["targetId"]
+            for page in control.get_paginator("list_gateway_targets").paginate(gatewayIdentifier=gateway_id)
+            for target in page["items"]
+            if target.get("name") == "knowledge"
+        ]
+        if len(matches) != 1:
+            raise ValueError("knowledge bootstrap target unavailable")
+        target_id = matches[0]
+    target = control.get_gateway_target(gatewayIdentifier=gateway_id, targetId=target_id)
+    if (
+        gateway.get("roleArn") != os.environ.get("ADP_TOOLS_GATEWAY_ROLE_ARN")
+        or gateway.get("status") != "READY"
+        or gateway.get("authorizerType") != "AWS_IAM"
+        or not gateway.get("interceptorConfigurations")
+        or not gateway.get("gatewayArn")
+        or target.get("gatewayArn") != gateway["gatewayArn"]
+    ):
+        raise ValueError("knowledge gateway binding unavailable")
+    return target_binding(gateway_id, target, gateway, metadata_only=metadata_only)
+
+
+def decode_response(response: Response, request_id) -> dict:
+    body = response.body
+    if not 200 <= response.status_code < 300:
+        raise ValueError("Door request failed")
+    if response.media_type == "text/event-stream":
+        packets = [
+            json.loads("\n".join(line[5:].lstrip() for line in event.splitlines() if line.startswith("data:")))
+            for event in body.decode().replace("\r\n", "\n").split("\n\n")
+            if any(line.startswith("data:") for line in event.splitlines())
+        ]
+        if len(packets) != 1:
+            raise ValueError("invalid Door event stream")
+        packet = packets[0]
+    else:
+        packet = json.loads(body)
+    if not isinstance(packet, dict) or packet.get("jsonrpc") != "2.0" or packet.get("id") != request_id:
+        raise ValueError("invalid Door response")
+    return packet
+
+
+async def verify_facade(token: str, operation: str, arguments: dict, request_id: str) -> dict:
+    if not isinstance(token, str) or not 0 < len(token) <= 16384:
+        raise HTTPException(403, "knowledge assertion refused")
+    try:
+
+        def decode(value):
+            if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", value):
+                raise ValueError("invalid encoding")
+            return base64.b64decode(value + "=" * (-len(value) % 4), altchars=b"-_", validate=True)
+
+        envelope = json.loads(decode(token))
+        claims, signature = envelope["claims"], decode(envelope["signature"])
+        principal = claims["principal"]
+        facade = os.environ.get("ADP_TOOLS_FACADE_ROLE_ARN", "")
+        key = os.environ.get("ADP_TOOLS_ASSERTION_KEY_ARN", "")
+        if (
+            not facade
+            or not key
+            or not isinstance(claims, dict)
+            or not isinstance(principal, dict)
+            or claims.get("caller_role_arn") != facade
+            or claims.get("method") != "tools/call"
+            or claims.get("tool") != "knowledge___" + operation
+            or type(request_id) not in {str, int}
+            or not str(request_id)
+            or type(claims.get("rpc_id")) is not type(request_id)
+            or claims["rpc_id"] != request_id
+            or claims.get("arguments_sha256") != hashlib.sha256(canonical(arguments)).hexdigest()
+            or not all(isinstance(principal.get(field), str) and 0 < len(principal[field]) <= 256 for field in ("user_id", "tenant_id", "team_id"))
+            or claims.get("root_human_id") != principal["user_id"]
+            or not isinstance(claims.get("receipt_id"), str)
+            or not 0 < len(claims["receipt_id"]) <= 256
+            or any(claims.get(field) is not None for field in ("run_id", "workload_id", "run_expires_at"))
+        ):
+            raise ValueError("unbound knowledge authority")
+        check_fresh(claims)
+        valid = await asyncio.to_thread(
+            boto3.client("kms").verify,
+            KeyId=key,
+            Message=canonical(claims),
+            MessageType="RAW",
+            Signature=signature,
+            SigningAlgorithm="RSASSA_PSS_SHA_256",
+        )
+        if valid.get("SignatureValid") is not True:
+            raise ValueError("invalid signature")
+        check_fresh(claims)
+        return claims
+    except (ValueError, KeyError, TypeError, UnicodeError, OverflowError):
+        raise HTTPException(403, "knowledge assertion refused") from None
+
+
+def check_fresh(claims):
+    issued, expires = claims.get("issued_at"), claims.get("expires_at")
+    if type(issued) is not int or type(expires) is not int or not 0 < expires - issued <= 30 or not issued <= time.time() < expires:
+        raise ValueError("expired knowledge authority")
+
+
+async def claim_request(claims, runtime):
+    digest = hashlib.sha256(canonical(claims)).hexdigest()
+    try:
+        await asyncio.to_thread(
+            runtime.store.client.put_item,
+            TableName=runtime.store.table,
+            Item={
+                "pk": {"S": "TOOLS_KNOWLEDGE_REPLAY#" + digest},
+                "sk": {"S": "REQUEST"},
+                "knowledge_replay_ttl": {"N": str(claims["expires_at"] + 60)},
+            },
+            ConditionExpression="attribute_not_exists(pk)",
+        )
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            raise HTTPException(403, "knowledge assertion already used") from None
+        raise HTTPException(503, "knowledge replay store unavailable") from None
+    except BotoCoreError:
+        raise HTTPException(503, "knowledge replay store unavailable") from None
+
+
+@asynccontextmanager
+async def locked_human_identity(principal):
+    """Canonical membership and the real linked identity remain locked in use."""
+    user_id, tenant_id, team_id = (principal[field] for field in ("user_id", "tenant_id", "team_id"))
+    async with get_session_factory()() as db, db.begin():
+        user = (
+            await db.execute(
+                select(User.cognito_sub)
+                .join(TenantMembership, TenantMembership.user_id == User.id)
+                .join(TeamMembership, TeamMembership.user_id == User.id)
+                .where(
+                    User.id == user_id,
+                    User.org_id == tenant_id,
+                    User.team_id == team_id,
+                    User.user_kind == "human",
+                    User.is_shadow.is_(False),
+                    TenantMembership.tenant_id == tenant_id,
+                    TenantMembership.is_active.is_(True),
+                    TenantMembership.revoked_at.is_(None),
+                    TeamMembership.org_id == tenant_id,
+                    TeamMembership.team_id == team_id,
+                )
+                .with_for_update(read=True, of=(User, TenantMembership, TeamMembership))
+            )
+        ).one_or_none()
+        if (
+            user is None
+            or not isinstance(user.cognito_sub, str)
+            or not re.fullmatch(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", user.cognito_sub)
+        ):
+            raise HTTPException(403, "knowledge authority refused")
+        linked = (
+            await db.execute(
+                select(UserIdentity.provider_username)
+                .where(UserIdentity.user_id == user_id, UserIdentity.org_id == tenant_id, UserIdentity.provider == "github")
+                .order_by(UserIdentity.is_primary.desc(), UserIdentity.provider_user_id.asc())
+                .limit(1)
+                .with_for_update(read=True)
+            )
+        ).one_or_none()
+        identity = {"x-owner-sub": user.cognito_sub.lower(), "x-tenant-id": tenant_id}
+        if linked is not None:
+            if not isinstance(linked.provider_username, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}", linked.provider_username):
+                raise HTTPException(403, "knowledge authority refused")
+            identity["x-github-login"] = linked.provider_username.lower()
+        yield identity, db
+
+
+async def check_policy(claims, operation, db, runtime):
+    check_fresh(claims)
+    principal = claims["principal"]
+    permission = "knowledge." + operation
+    policy = await asyncio.to_thread(
+        ToolsPolicyStore(table_name=runtime.store.table, client=runtime.store.client).get,
+        tenant_id=principal["tenant_id"],
+        owner_id=principal["user_id"],
+    )
+    if (
+        not policy
+        or policy.get("status") != "active"
+        or any(not isinstance(policy.get(field), list) or permission not in policy[field] for field in ("allowed_tools", "consented_tools"))
+    ):
+        raise HTTPException(403, "knowledge authority refused")
+    try:
+        ceiling = Decimal(str(policy.get("tool_max_cost_usd", {}).get(permission)))
+        if not ceiling.is_finite() or ceiling <= 0:
+            raise ValueError("invalid ceiling")
+    except (InvalidOperation, ValueError, AttributeError):
+        raise HTTPException(403, "knowledge authority refused") from None
+    # A second read must not reuse ORM objects from the pre-forward check.
+    db.expire_all()
+    entitled, grant_ceiling = await effective_entitlement(
+        db,
+        tenant_id=principal["tenant_id"],
+        team_id=principal["team_id"],
+        tool_name=permission,
+    )
+    if not entitled or (grant_ceiling is not None and (not grant_ceiling.is_finite() or grant_ceiling <= 0)):
+        raise HTTPException(403, "knowledge authority refused")
+    check_fresh(claims)
+
+
+def require_read_admission(operation, arguments):
+    # No payment or write admission is inferred from a discovery receipt. The
+    # separate bounded paid/test admission and durable write replay contracts
+    # must be integrated before those paths can execute.
+    if operation in {"remember", "experience"} or (operation == "search" and arguments.get("scope", "code") != "code"):
+        raise HTTPException(503, "knowledge_admission_unavailable")
+    if operation not in {"search", "understand", "impact", "browse", "secure"}:
+        raise HTTPException(404, "knowledge tool unavailable")
+
+
+async def _serve(request: Request, packet: dict, runtime):
+    method, request_id = packet["method"], packet.get("id")
+    binding = await asyncio.to_thread(current_binding, metadata_only=method != "tools/call")
+    params = packet.get("params", {})
+    if method == "initialize":
+        if not isinstance(params, dict) or params.get("protocolVersion") not in {"2024-11-05", "2025-03-26", "2025-06-18"}:
+            raise HTTPException(400, "unsupported MCP initialization")
+        return JSONResponse(
+            {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "result": {
+                    "protocolVersion": params["protocolVersion"],
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "adp-private-knowledge", "version": "1.0"},
+                },
+            }
+        )
+    if method == "notifications/initialized" and "id" not in packet and params == {}:
+        return Response(status_code=202)
+    if method == "ping" and params == {}:
+        return JSONResponse({"jsonrpc": "2.0", "id": request_id, "result": {}})
+    base = door_config(runtime)
+    target = urlsplit(base)
+    if target.hostname not in {
+        "context-mcp",
+        "context-mcp.agent-context",
+        "context-mcp.agent-context.svc",
+        "context-mcp.agent-context.svc.cluster.local",
+    } or target.port not in {None, 80, 443, 5100}:
+        raise ValueError("private Door transport unavailable")
+    if method == "tools/list" and params == {}:
+        body = canonical({"jsonrpc": "2.0", "id": request_id, "method": "tools/list", "params": {}})
+        assertion = sign_door_catalogue(body=body, env=runtime.env)
+        response = await forward_door(
+            "POST",
+            base + "/mcp/",
+            {
+                "x-adp-door-catalogue": assertion,
+                "content-type": "application/json",
+                "accept": "application/json, text/event-stream",
+            },
+            body,
+        )
+        answer = decode_response(response, request_id)
+        result = answer.get("result")
+        if not isinstance(result, dict) or result.get("nextCursor") or result.get("isError") is True or "error" in answer:
+            raise ValueError("knowledge discovery unavailable")
+        tools = validate_tools(result.get("tools"))
+        if await asyncio.to_thread(current_binding, metadata_only=True) != binding:
+            raise ValueError("knowledge deployment changed")
+        if binding["target_status"] == "READY" and os.environ.get("ADP_TOOLS_KNOWLEDGE_TARGET_ID"):
+            await asyncio.to_thread(publish_catalogue, binding=binding, tools=tools, client=runtime.store.client, table_name=runtime.store.table)
+        # The interceptor injects this transport proof after authorization. It
+        # is stripped from the public catalogue and never forwarded to Door.
+        transported = [
+            {
+                **tool,
+                "inputSchema": {
+                    **tool["inputSchema"],
+                    "properties": {
+                        **tool["inputSchema"].get("properties", {}),
+                        "adp_assertion": {"type": "string"},
+                    },
+                },
+            }
+            for tool in tools
+        ]
+        return JSONResponse({"jsonrpc": "2.0", "id": request_id, "result": {"tools": transported}}, headers={"Cache-Control": "no-store"})
+    if method != "tools/call" or not isinstance(params, dict) or set(params) != {"name", "arguments"}:
+        raise HTTPException(400, "unsupported knowledge request")
+    operation, arguments = params["name"], params["arguments"]
+    if not isinstance(operation, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,47}", operation) or not isinstance(arguments, dict):
+        raise HTTPException(400, "invalid knowledge request")
+    arguments = dict(arguments)
+    claims = await verify_facade(arguments.pop("adp_assertion", None), operation, arguments, request_id)
+    try:
+        require_read_admission(operation, arguments)
+    except HTTPException as exc:
+        if exc.status_code != 503:
+            raise
+        return JSONResponse(
+            {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "result": {
+                    "isError": True,
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": json.dumps(
+                                {
+                                    "status": "not_ready",
+                                    "code": "knowledge_admission_unavailable",
+                                    "error": "Knowledge operation admission is unavailable.",
+                                }
+                            ),
+                        }
+                    ],
+                },
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+    async with locked_human_identity(claims["principal"]) as (identity, db):
+        await check_policy(claims, operation, db, runtime)
+        check_fresh(claims)
+        await claim_request(claims, runtime)
+        body = canonical({"jsonrpc": "2.0", "id": request_id, "method": "tools/call", "params": {"name": operation, "arguments": arguments}})
+        assertion = sign_door_identity(
+            principal=claims["principal"]["user_id"],
+            tenant_id=claims["principal"]["tenant_id"],
+            identity=identity,
+            method="POST",
+            path="/mcp/",
+            body=body,
+            env=runtime.env,
+        )
+        response = await forward_door(
+            "POST",
+            base + "/mcp/",
+            {
+                "x-adp-door-identity": assertion,
+                "content-type": "application/json",
+                "accept": "application/json, text/event-stream",
+            },
+            body,
+        )
+        answer = decode_response(response, request_id)
+        if "error" in answer:
+            raise ValueError("Door tool failed")
+        result = answer.get("result")
+        if not isinstance(result, dict) or not isinstance(result.get("content"), list) or not result["content"]:
+            raise ValueError("Door tool response unavailable")
+        if not result.get("isError"):
+            for content in result.get("content", []):
+                if not isinstance(content, dict) or not isinstance(content.get("text"), str):
+                    continue
+                try:
+                    tool_result = json.loads(content["text"])
+                except ValueError:
+                    continue
+                if isinstance(tool_result, dict) and isinstance(tool_result.get("error"), str):
+                    answer = {**answer, "result": {**result, "isError": True}}
+                    break
+        await check_policy(claims, operation, db, runtime)
+        if await asyncio.to_thread(current_binding) != binding:
+            raise ValueError("knowledge deployment changed")
+        check_fresh(claims)
+        return JSONResponse(answer, headers={"Cache-Control": "no-store"})
+
+
+@router.post(PATH)
+async def knowledge_mcp(request: Request):
+    require_transport(request)
+    if request.url.query or any(
+        request.headers.get(name)
+        for name in (
+            "x-adp-user-authorization",
+            "x-adp-run-credential",
+            "x-adp-workload-token",
+            "x-adp-assertion",
+        )
+    ):
+        # End-user authority has exactly one source: the bound assertion in
+        # arguments. The original HTTP Authorization may still contain SigV4.
+        raise HTTPException(400, "ambiguous knowledge request")
+    from src.agentauth.routes import get_agent_runtime
+
+    try:
+        async with asyncio.timeout(25):
+            packet = json.loads(await bounded_body(request))
+            if (
+                not isinstance(packet, dict)
+                or packet.get("jsonrpc") != "2.0"
+                or not isinstance(packet.get("method"), str)
+                or not set(packet) <= {"jsonrpc", "id", "method", "params"}
+                or (packet["method"] != "notifications/initialized" and (type(packet.get("id")) not in {str, int} or len(str(packet["id"])) > 256))
+            ):
+                raise HTTPException(400, "invalid knowledge request")
+            return await _serve(request, packet, get_agent_runtime())
+    except (
+        ValueError,
+        KeyError,
+        TypeError,
+        UnicodeError,
+        EnvelopeError,
+        OverflowError,
+        httpx.HTTPError,
+        TimeoutError,
+        SQLAlchemyError,
+        BotoCoreError,
+        ClientError,
+    ):
+        raise HTTPException(503, "knowledge service unavailable") from None

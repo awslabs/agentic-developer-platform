@@ -18,6 +18,9 @@ import pytest
 from asgi_lifespan import LifespanManager
 from httpx import ASGITransport, AsyncClient
 
+from door import server as door_server
+from door.acl import SearchHit
+from door.search_backend import ZoektUnavailable
 from door.server import app
 
 # Use module-scoped event loop so the lifespan fixture (which can only run
@@ -68,6 +71,30 @@ async def live_client(live_app):
         headers={"Accept": "application/json, text/event-stream"},
     ) as client:
         yield client
+
+
+@pytest.fixture
+def healthy_code_backend(monkeypatch):
+    class HealthyIndex:
+        def __init__(self):
+            self.calls = 0
+
+        async def search(self, query, *, limit):
+            self.calls += 1
+            return [SearchHit(repo_name="fixture/private", data={"file": "private.py", "fact": "private-sentinel"})]
+
+    index = HealthyIndex()
+    monkeypatch.setattr(door_server.state, "zoekt", index)
+    return index
+
+
+@pytest.fixture
+def unavailable_code_backend(monkeypatch):
+    class UnavailableIndex:
+        async def search(self, query, *, limit):
+            raise ZoektUnavailable("isolated backend unavailable")
+
+    monkeypatch.setattr(door_server.state, "zoekt", UnavailableIndex())
 
 
 # ---------------------------------------------------------------------------
@@ -328,8 +355,8 @@ class TestACLUnderLiveLifespan:
     when the session manager is actually alive.
     """
 
-    async def test_mcp_search_no_identity_returns_empty(self, live_client, acl_store_live):
-        """MCP tools/call search without identity headers -> empty results (fail-closed).
+    async def test_mcp_search_no_identity_returns_empty(self, live_client, acl_store_live, healthy_code_backend):
+        """MCP tools/call without identity filters private indexed results.
 
         ``acl_store_live`` supplies a reachable but empty ACL store. The real
         lifespan cannot build one here (no database in a unit test), and without
@@ -355,8 +382,9 @@ class TestACLUnderLiveLifespan:
         content = body["result"]["content"]
         assert len(content) >= 1
         parsed = json.loads(content[0]["text"])
-        # ACL fail-closed: no identity -> empty results
         assert parsed["results"] == []
+        assert "private-sentinel" not in str(parsed)
+        assert healthy_code_backend.calls == 1
 
 
 # ---------------------------------------------------------------------------
@@ -380,7 +408,7 @@ class TestLegacyRESTUnderLiveLifespan:
         tools = resp.json()
         assert len(tools) == 7
 
-    async def test_post_call_endpoint(self, live_client, acl_store_live):
+    async def test_post_call_endpoint(self, live_client, acl_store_live, unavailable_code_backend):
         """POST /call still routes correctly (REST path unaffected).
 
         ``acl_store_live`` is required for the same reason as above: this test's
@@ -396,4 +424,7 @@ class TestLegacyRESTUnderLiveLifespan:
         )
         assert resp.status_code == 200
         body = resp.json()
-        assert "results" in body
+        assert body == {
+            "error": "Knowledge search backend is unavailable.",
+            "code": "knowledge_backend_unavailable",
+        }

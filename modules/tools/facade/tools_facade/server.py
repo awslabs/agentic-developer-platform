@@ -133,6 +133,7 @@ class ToolDescription(BaseModel):
 
 class ToolListing(Decision):
     tools: list[ToolDescription]
+    dynamic_catalogue_unavailable: bool = False
 
 
 class GatewayAuthorizer:
@@ -222,7 +223,7 @@ class AgentCoreClient:
         result = await self._request("tools/call", gateway_tool, arguments, decision)
         return normalize_lambda_result(result, tool)
 
-    async def discover(self, decision):
+    async def discover(self, decision, *, require_search=True):
         tools, seen, names, cursor = [], set(), set(), None
         for _ in range(5):
             response = await self._request("tools/list", "tools/list", {"cursor": cursor} if cursor else {}, decision)
@@ -239,7 +240,7 @@ class AgentCoreClient:
                 tools.append(tool)
             cursor = result.get("nextCursor")
             if not cursor:
-                if "websearch___search" not in names:
+                if require_search and "websearch___search" not in names:
                     raise ValueError("AgentCore search tool missing")
                 return {
                     "gateway_url_sha256": hashlib.sha256(os.environ["ADP_TOOLS_AGENTCORE_URL"].encode()).hexdigest(),
@@ -274,6 +275,8 @@ class AgentCoreClient:
             "arguments_sha256": hashlib.sha256(canonical(arguments)).hexdigest(),
             "issued_at": now, "expires_at": now + 30,
         }
+        if method == "tools/call" and gateway_tool.startswith("knowledge___"):
+            claims["rpc_id"] = packet["id"]
         if method == "tools/call" and gateway_tool in {"browser___start", "code-interpreter___start"}:
             claims["execution_deadline_at"] = getattr(decision, "execution_deadline_at", None)
         signature = await asyncio.to_thread(
@@ -357,6 +360,25 @@ def create_app(*, gateway=None, agentcore=None):
             raise HTTPException(503, "tool authority unavailable") from exc
         if not listing.allowed or listing.principal.user_id != listing.principal.root_human_id:
             raise HTTPException(403, "tool authority refused")
+        dynamic_status = {}
+        if listing.dynamic_catalogue_unavailable:
+            # A DYNAMIC target receives this authenticated metadata request and
+            # publishes its actual listing. Retry authority once to consume that
+            # fresh provenance; a failed connector must not remove static core.
+            try:
+                await provider.discover(listing, require_search=False)
+                refreshed = ToolListing.model_validate(await authorizer.list_tools(request.headers))
+                if not refreshed.allowed or refreshed.principal != listing.principal:
+                    raise HTTPException(403, "tool authority refused")
+                listing = refreshed
+            except HTTPException:
+                raise
+            except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError, RuntimeError,
+                    BotoCoreError, ClientError):
+                pass
+            dynamic_status = {
+                "dynamic_catalogue_status": "unavailable" if listing.dynamic_catalogue_unavailable else "ready"
+            }
         discovery = {}
         if live:
             if not any(tool.name == "websearch___search" for tool in listing.tools):
@@ -368,7 +390,7 @@ def create_app(*, gateway=None, agentcore=None):
                 raise HTTPException(503, "live tool discovery unavailable") from exc
         return {"tools": [client_tool_description(tool) for tool in listing.tools
                           if tool.name not in PROVIDER_RECOVERY_TOOLS], "receipt_id": listing.receipt_id,
-                "root_human_id": listing.principal.root_human_id, **discovery}
+                "root_human_id": listing.principal.root_human_id, **discovery, **dynamic_status}
 
     def interpreter_receipt_matches(execution_id, request_id, tool, decision, receipt, current):
         if tool in {"start", "execute", "file"}:
@@ -391,6 +413,8 @@ def create_app(*, gateway=None, agentcore=None):
         if tool is not None and tool != body.tool:
             raise HTTPException(400, "tool mismatch")
         require_identity(request)
+        if body.tool.startswith("knowledge___"):
+            await list_tools(request)
         expected_gateway = request.headers.get("x-adp-expected-gateway-sha256")
         if expected_gateway and expected_gateway != hashlib.sha256(
             os.environ.get("ADP_TOOLS_AGENTCORE_URL", "").encode()

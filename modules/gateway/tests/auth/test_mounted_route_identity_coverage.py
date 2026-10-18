@@ -70,6 +70,7 @@ REVIEWED_WRAPPERS: frozenset[object] = frozenset(
 # prefix is /internal/v1 and sub-routers add further prefixes.
 REVIEWED_EXCEPTIONS: frozenset[tuple[frozenset[str], str]] = frozenset(
     {
+        (frozenset({"POST"}), "/internal/v1/tools/knowledge/mcp"),
         # knowledge_assets_internal.py: signed asset/tenant/attempt grant,
         # verified against the stored grant digest and current attempt before writes.
         (frozenset({"POST"}), "/internal/v1/knowledge-assets/status-callback"),
@@ -268,8 +269,8 @@ class TestReviewedExceptionsAreStable:
         checkpoint route to its reviewed identity dependency.
         Updating this count requires reviewing the
         new route's authentication mechanism."""
-        assert len(REVIEWED_EXCEPTIONS) == 32, (
-            f"REVIEWED_EXCEPTIONS has {len(REVIEWED_EXCEPTIONS)} entries, expected 32. If a new exception was reviewed and added, update this count."
+        assert len(REVIEWED_EXCEPTIONS) == 33, (
+            f"REVIEWED_EXCEPTIONS has {len(REVIEWED_EXCEPTIONS)} entries, expected 33. If a new exception was reviewed and added, update this count."
         )
 
     @pytest.mark.parametrize(

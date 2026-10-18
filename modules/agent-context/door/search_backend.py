@@ -28,6 +28,10 @@ DEFAULT_TIMEOUT = 10.0
 DEFAULT_LIMIT = 50
 
 
+class ZoektUnavailable(Exception):
+    """Search could not be completed; do not report an empty result."""
+
+
 class SearchBackend(Protocol):
     """Protocol for code-search backends.
 
@@ -57,7 +61,7 @@ class SearchBackend(Protocol):
         Returns
         -------
         List of SearchHit objects (with repo_name and data dict).
-        Empty list on error (fail-safe for search availability).
+        Empty list only when a completed search has no matches.
         """
         ...
 
@@ -95,12 +99,12 @@ class ZoektSearchBackend:
         """Query Zoekt and return results as SearchHit objects.
 
         Uses POST /api/search (required by Zoekt v16+; GET returns 405).
-        Returns empty list on timeout/error (fail-safe: search unavailability
-        should not crash the Door — it degrades to no exact-search results).
+        Raises ZoektUnavailable if the backend fails, so callers cannot mistake
+        a failed search for a genuine empty result.
         """
         if len(self._api_key) < 32 or self._api_key.upper().startswith("PLACEHOLDER"):
             log.error("Zoekt authentication is not configured")
-            return []
+            raise ZoektUnavailable() from None
         # Build the Zoekt query string with optional repo filter
         zoekt_query = query
         if repo_ids:
@@ -122,17 +126,17 @@ class ZoektSearchBackend:
                     )
                     resp.raise_for_status()
                     data = resp.json()
+                    if not isinstance(data, dict) or not isinstance(data.get("Result", data.get("result")), dict):
+                        raise ZoektUnavailable()
             except httpx.TimeoutException:
-                log.warning(
-                    "zoekt search timed out after %.1fs for query: %s", self._timeout, query
-                )
-                return []
+                log.warning("zoekt search timed out after %.1fs", self._timeout)
+                raise ZoektUnavailable() from None
             except httpx.HTTPStatusError as e:
-                log.warning("zoekt returned HTTP %d for query: %s", e.response.status_code, query)
-                return []
+                log.warning("zoekt returned HTTP %d", e.response.status_code)
+                raise ZoektUnavailable() from None
             except Exception:
-                log.warning("zoekt search failed for query: %s", query, exc_info=True)
-                return []
+                log.warning("zoekt search failed")
+                raise ZoektUnavailable() from None
 
             return _parse_zoekt_response(data)
 

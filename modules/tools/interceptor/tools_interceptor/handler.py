@@ -94,6 +94,11 @@ def _check_binding(claims, request, headers):
         if not isinstance(arguments["adp_assertion"], str) or arguments["adp_assertion"] != headers.get("x-adp-assertion"):
             return "tool_mismatch"
         arguments = {key: value for key, value in arguments.items() if key != "adp_assertion"}
+    if method == "tools/call" and tool.startswith("knowledge___") and (
+        type(body.get("id")) not in {str, int} or not str(body["id"])
+        or type(claims.get("rpc_id")) is not type(body["id"]) or claims["rpc_id"] != body["id"]
+    ):
+        return "tool_mismatch"
     if (claims.get("method") != method or claims.get("tool") != tool
             or claims.get("arguments_sha256") != hashlib.sha256(_encoded(arguments)).hexdigest()):
         return "tool_mismatch"
@@ -189,7 +194,7 @@ def handler(event, context):
             return {"interceptorOutputVersion": "1.0", "mcp": {"transformedGatewayResponse": transformed}}
         LOGGER.info("Tool interceptor allowed: receipt=%s", claims["receipt_id"])
         body = request["body"]
-        if body.get("method") == "tools/call" and body["params"]["name"].split("___", 1)[0] in {"websearch", "code-interpreter", "browser"}:
+        if body.get("method") == "tools/call" and body["params"]["name"].split("___", 1)[0] in {"websearch", "code-interpreter", "browser", "knowledge"}:
             arguments = body["params"]["arguments"]
             if "adp_assertion" in arguments:
                 return _deny(request, "tool_mismatch")

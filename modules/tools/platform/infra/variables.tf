@@ -104,35 +104,35 @@ variable "targets" {
 }
 
 variable "knowledge_door_endpoint" {
-  description = "Private HTTPS endpoint for Door's streamable MCP server; empty disables knowledge tools."
+  description = "Private AWS_IAM API endpoint for the knowledge mediator; empty disables knowledge tools. Never point this directly at Door."
   type        = string
   default     = ""
   validation {
-    condition     = var.knowledge_door_endpoint == "" || can(regex("^https://[A-Za-z0-9.-]+/mcp/?$", var.knowledge_door_endpoint))
-    error_message = "Supply an HTTPS Door MCP endpoint without credentials, a query or fragment."
+    condition     = var.knowledge_door_endpoint == "" || can(regex("^https://[A-Za-z0-9-]+\\.execute-api\\.[a-z0-9-]+\\.amazonaws\\.com/[A-Za-z0-9_-]+/internal/v1/tools/knowledge/mcp$", var.knowledge_door_endpoint))
+    error_message = "Supply the private execute-api knowledge mediator endpoint without credentials, a query or fragment."
   }
 }
 
 variable "knowledge_door_vpc_id" {
-  description = "VPC containing the private Door endpoint."
+  description = "VPC containing the private knowledge mediator API endpoint."
   type        = string
   default     = ""
 }
 
 variable "knowledge_door_subnet_ids" {
-  description = "Subnets for AgentCore's managed VPC Lattice connection to Door."
+  description = "Subnets for AgentCore's managed VPC Lattice connection to the private mediator edge."
   type        = list(string)
   default     = []
 }
 
 variable "knowledge_door_security_group_ids" {
-  description = "Security groups allowing the private Lattice connection to reach Door."
+  description = "Security groups allowing the private Lattice connection to reach the mediator API endpoint."
   type        = list(string)
   default     = []
 }
 
 variable "knowledge_door_routing_domain" {
-  description = "Optional internal ALB DNS name routing the TLS Door endpoint privately."
+  description = "Private execute-api VPC endpoint DNS routing domain; must preserve the API hostname and TLS."
   type        = string
   default     = ""
 }

@@ -326,6 +326,15 @@ async def tools_authorize(
         catalog = policy.get("catalog", [])
         if not isinstance(catalog, list) or len(catalog) > 64:
             raise HTTPException(503, "tool catalog unavailable")
+        # Knowledge metadata comes only from the fresh authenticated producer.
+        # Replace stale policy snapshots and discover newly exposed operations;
+        # eligible()/permitted() still enforce existing grants and consent.
+        catalog = [entry for entry in catalog if not isinstance(entry, dict) or not str(entry.get("name", "")).startswith("knowledge___")]
+        catalog.extend(
+            {"name": entry["name"].replace(".", "___", 1), "description": entry["description"], "inputSchema": entry["inputSchema"]}
+            for entry in catalogue["tools"]
+            if entry.get("connector") == "knowledge"
+        )
         try:
             tools = [ToolDescription.model_validate(entry) for entry in catalog]
         except ValidationError:
@@ -358,6 +367,9 @@ async def tools_authorize(
     }
     if body.action == "list":
         decision["tools"] = listing
+        decision["dynamic_catalogue_unavailable"] = any(
+            connector.get("dynamic") and connector.get("discovery_status") != "ready" for connector in catalogue.get("connectors", [])
+        )
     else:
         table_name = os.environ.get("WEBHOOK_EVENTS_TABLE")
         if not table_name:

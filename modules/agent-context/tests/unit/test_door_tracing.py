@@ -10,7 +10,7 @@ Tests cover:
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -367,9 +367,9 @@ class TestBackendSubSpan:
             mock_response.raise_for_status = MagicMock()
 
             mock_client = MagicMock()
-            mock_client.__aenter__ = MagicMock(return_value=mock_client)
-            mock_client.__aexit__ = MagicMock(return_value=False)
-            mock_client.post = MagicMock(return_value=mock_response)
+            mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+            mock_client.__aexit__ = AsyncMock(return_value=False)
+            mock_client.post = AsyncMock(return_value=mock_response)
 
             with patch("httpx.AsyncClient", return_value=mock_client):
                 await backend.search("test_query", limit=10)

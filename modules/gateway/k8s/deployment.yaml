@@ -174,6 +174,45 @@ spec:
                 name: adp-worker-authority-config
                 optional: true
           env:
+            # Published through protected Knowledge deployment configuration.
+            # The default configuration leaves the mediator disabled; its private
+            # provenance proof never belongs in the public/default ConfigMap.
+            - name: ADP_TOOLS_KNOWLEDGE_MEDIATOR_ENABLED
+              valueFrom:
+                secretKeyRef:
+                  name: adp-tools-knowledge-mediator
+                  key: ADP_TOOLS_KNOWLEDGE_MEDIATOR_ENABLED
+                  optional: true
+            - name: ADP_TOOLS_KNOWLEDGE_MEDIATOR_URL
+              valueFrom:
+                secretKeyRef:
+                  name: adp-tools-knowledge-mediator
+                  key: ADP_TOOLS_KNOWLEDGE_MEDIATOR_URL
+                  optional: true
+            - name: ADP_TOOLS_KNOWLEDGE_EDGE_PROVENANCE
+              valueFrom:
+                secretKeyRef:
+                  name: adp-tools-knowledge-mediator
+                  key: ADP_TOOLS_KNOWLEDGE_EDGE_PROVENANCE
+                  optional: true
+            - name: ADP_TOOLS_KNOWLEDGE_GATEWAY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: adp-tools-knowledge-mediator
+                  key: ADP_TOOLS_KNOWLEDGE_GATEWAY_ID
+                  optional: true
+            - name: ADP_TOOLS_KNOWLEDGE_TARGET_ID
+              valueFrom:
+                secretKeyRef:
+                  name: adp-tools-knowledge-mediator
+                  key: ADP_TOOLS_KNOWLEDGE_TARGET_ID
+                  optional: true
+            - name: ADP_TOOLS_KNOWLEDGE_SOURCE_REVISION
+              valueFrom:
+                secretKeyRef:
+                  name: adp-tools-knowledge-mediator
+                  key: ADP_TOOLS_KNOWLEDGE_SOURCE_REVISION
+                  optional: true
             # Long-lived HTTP workers reuse IAM-authenticated connections. Keep
             # this out of the shared ConfigMap: the tick Lambda uses NullPool.
             # Four workers x (2 retained + 1 overflow) = 12 connections per pod.

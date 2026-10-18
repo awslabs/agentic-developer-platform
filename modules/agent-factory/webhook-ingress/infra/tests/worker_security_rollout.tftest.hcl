@@ -6,6 +6,10 @@ mock_provider "tls" {}
 run "domain_apps_are_absent_without_an_explicit_opt_in" {
   command = plan
   assert {
+    condition     = aws_dynamodb_table.agent_authority.ttl[0].enabled && aws_dynamodb_table.agent_authority.ttl[0].attribute_name == "knowledge_replay_ttl"
+    error_message = "Only knowledge replay records must be eligible for authority-table TTL cleanup."
+  }
+  assert {
     condition = (
       length(data.terraform_remote_state.cyber) == 0 &&
       length(local.domain_worker_environment) == 0 &&

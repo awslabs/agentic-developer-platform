@@ -9,6 +9,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import HTTPException
 
 from src.agentauth.task_tool_policy import TOOL_PATTERN
+from src.internal.tools_dynamic_catalogue import read_catalogue
 
 # These provider operations are reached through the facade's owned recovery routes.
 PROVIDER_RECOVERY_TOOLS = frozenset(
@@ -36,6 +37,8 @@ def public_tool_schema(raw: dict | None) -> dict:
     elif isinstance(fields, dict):
         properties = {name: field for name, field in fields.items() if name not in {"execution_id", "request_id", "adp_assertion"}}
         required = [name for name in raw.get("required", []) if name in properties]
+        # Preserve actual dynamic JSON Schema constraints and local definitions.
+        return {**raw, "properties": properties, "required": required}
     else:
         raise ValueError("invalid gateway tool fields")
     return {"type": "object", "properties": properties, "required": required}
@@ -67,21 +70,23 @@ def gateway_catalogue() -> dict:
         control = boto3.client("bedrock-agentcore-control")
         gateways = control.get_paginator("list_gateways").paginate()
         matching = [
-            gateway["gatewayId"]
+            (gateway["gatewayId"], control.get_gateway(gatewayIdentifier=gateway["gatewayId"]))
             for page in gateways
             for gateway in page["items"]
-            if gateway.get("name") == "adp-tools" and control.get_gateway(gatewayIdentifier=gateway["gatewayId"]).get("roleArn") == role
+            if gateway.get("name") == "adp-tools"
         ]
+        matching = [(gateway_id, gateway) for gateway_id, gateway in matching if gateway.get("roleArn") == role]
         if len(matching) != 1:
             raise ValueError("gateway identity is unavailable or ambiguous")
-        targets = control.get_paginator("list_gateway_targets").paginate(gatewayIdentifier=matching[0])
+        gateway_id, gateway = matching[0]
+        targets = control.get_paginator("list_gateway_targets").paginate(gatewayIdentifier=gateway_id)
         catalogue = []
         connectors = []
         for page in targets:
             for target in page["items"]:
                 if target.get("status") != "READY":
                     continue
-                detail = control.get_gateway_target(gatewayIdentifier=matching[0], targetId=target["targetId"])
+                detail = control.get_gateway_target(gatewayIdentifier=gateway_id, targetId=target["targetId"])
                 name = detail["name"]
                 if not re.fullmatch(r"[a-z][a-z0-9_-]{0,47}", name):
                     raise ValueError("invalid gateway target")
@@ -104,11 +109,22 @@ def gateway_catalogue() -> dict:
                         if method.lower() in {"get", "post", "put", "patch", "delete"}
                     ]
                 elif "mcpServer" in mcp:
-                    operations = []
+                    # A READY target is not an authenticated tools/list receipt.
+                    # Expose this connector's missing provenance explicitly,
+                    # without disabling unrelated static tools or inventing a
+                    # callable schema before the dynamic producer is integrated.
+                    discovered = read_catalogue(gateway_id, detail, gateway)
+                    operations = [(tool["name"], tool["description"], tool["inputSchema"]) for tool in discovered] if discovered else []
                 else:
                     raise ValueError("unsupported gateway target")
                 credential_kinds = sorted({config["credentialProviderType"] for config in detail.get("credentialProviderConfigurations", [])})
-                connectors.append({"name": name, "credential_kinds": credential_kinds, "dynamic": "mcpServer" in mcp})
+                connector = {"name": name, "credential_kinds": credential_kinds, "dynamic": "mcpServer" in mcp}
+                if "mcpServer" in mcp:
+                    if discovered:
+                        connector.update(discovery_status="ready")
+                    else:
+                        connector.update(discovery_status="unavailable", discovery_reason="dynamic_catalogue_provenance_unavailable")
+                connectors.append(connector)
                 for operation, description, input_schema in operations:
                     tool = f"{name.replace('-', '_')}.{operation}"
                     if not re.fullmatch(TOOL_PATTERN, tool):

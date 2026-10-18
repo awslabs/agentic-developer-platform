@@ -72,6 +72,34 @@ def _env_by_name() -> dict[str, dict]:
     return {e["name"]: e for e in _gateway_container().get("env", [])}
 
 
+@pytest.mark.parametrize(
+    "env_name",
+    (
+        "ADP_TOOLS_KNOWLEDGE_MEDIATOR_ENABLED",
+        "ADP_TOOLS_KNOWLEDGE_MEDIATOR_URL",
+        "ADP_TOOLS_KNOWLEDGE_EDGE_PROVENANCE",
+        "ADP_TOOLS_KNOWLEDGE_GATEWAY_ID",
+        "ADP_TOOLS_KNOWLEDGE_TARGET_ID",
+        "ADP_TOOLS_KNOWLEDGE_SOURCE_REVISION",
+    ),
+)
+def test_private_knowledge_setting_is_optional_and_secret_backed(env_name):
+    entries = [entry for entry in _gateway_container()["env"] if entry["name"] == env_name]
+    assert entries == [
+        {
+            "name": env_name,
+            "valueFrom": {
+                "secretKeyRef": {
+                    "name": "adp-tools-knowledge-mediator",
+                    "key": env_name,
+                    "optional": True,
+                }
+            },
+        }
+    ]
+    assert env_name not in CONFIGMAP.read_text()
+
+
 class TestDeploymentProjectsSecretsByReference:
     @pytest.mark.parametrize("env_name,secret_key", sorted(REQUIRED_SECRET_ENV.items()))
     def test_env_var_is_present(self, env_name, secret_key):

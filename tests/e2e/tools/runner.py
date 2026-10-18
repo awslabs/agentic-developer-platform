@@ -35,6 +35,7 @@ from tests.e2e.tools.access_integration import access_ac01, access_ac02, access_
 from tests.e2e.tools.browser_integration import browser_ac01, browser_ac02, browser_ac03, browser_ac04
 from tests.e2e.tools.access_scenarios import ACCESS_LIVE_FIXTURE, access_verdict, run_access_fixture
 from tests.e2e.tools.cleanup_integration import cleanup_ac01, cleanup_ac02, cleanup_ac03, cleanup_ac04
+from tests.e2e.tools.knowledge_integration import KNOWLEDGE_OPERATIONS, knowledge_ac01, knowledge_ac02, knowledge_ac03, knowledge_ac04
 from tests.e2e.tools.release_observer import from_environment as release_observer_from_environment, private_json
 from tests.e2e.tools.scenarios import (
     BASE_STORIES,
@@ -96,6 +97,10 @@ SCENARIOS = tuple(
     Scenario("SCN-8071-02", ("AC-02",), "browser_ac02"),
     Scenario("SCN-8071-03", ("AC-03",), "browser_ac03"),
     Scenario("SCN-8071-04", ("AC-04",), "browser_ac04"),
+    Scenario("SCN-8072-01", ("AC-01",), "knowledge_ac01"),
+    Scenario("SCN-8072-02", ("AC-02",), "knowledge_ac02"),
+    Scenario("SCN-8072-03", ("AC-03",), "knowledge_ac03"),
+    Scenario("SCN-8072-04", ("AC-04",), "knowledge_ac04"),
 )
 FIXTURES = {fixture.identifier: fixture for fixture in LIFECYCLE_FIXTURES}
 
@@ -1163,6 +1168,10 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
                                 if case.action in {"cleanup_ac03", "cleanup_ac04", "search_ac03"}
                            else [(client_name, "browser") for client_name in CLIENTS] if case.action == "browser_ac04"
                            else [("cli", "browser")] if case.action in {"browser_ac01", "browser_ac02", "browser_ac03"}
+                           else [("cli", operation) for operation in KNOWLEDGE_OPERATIONS] if case.action == "knowledge_ac01"
+                           else [(client_name, operation) for client_name in CLIENTS for operation in KNOWLEDGE_OPERATIONS] +
+                                [("engine-worker", "acl")] if case.action == "knowledge_ac04"
+                           else [("cli", "search")] if case.action in {"knowledge_ac02", "knowledge_ac03"}
                            else [("cli", "gateway")] if case.action == "access_live"
                            else [("operator", "release")] if case.action in {"release_ac01", "release_ac02", "release_ac03", "release_ac04"}
                            else matrix_cells(case.identifier))]
@@ -1234,6 +1243,27 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
                             row.update(selector(driver, integration_observer))
                         except FixtureUnavailable:
                             row["reason"] = "isolated access fixture and independent observer unavailable"
+                        continue
+                    if case.action in {"knowledge_ac01", "knowledge_ac02", "knowledge_ac03", "knowledge_ac04"}:
+                        row["cleanup"] = {"status": "not-run"}
+                        row["evidence_scope"] = "deployed-target" if live and case.action == "knowledge_ac04" else "repository-integration"
+                        if case.action == "knowledge_ac04":
+                            row["fixture"] = {"scope": "run-owned-isolated", "max_sessions": 1,
+                                              "ttl_seconds": 300, "cleanup_seconds": 600,
+                                              "max_cost_usd": "20"}
+                        if live:
+                            row["status"] = "blocked"
+                            row["reason"] = "authorized private client and indexed worker bindings unavailable" if case.action == "knowledge_ac04" else "local knowledge fixture cannot establish deployed acceptance"
+                            continue
+                        try:
+                            driver = integration_driver_factory(case, client_name, tool) if integration_driver_factory else None
+                            result = (knowledge_ac01(driver, integration_observer, tool) if case.action == "knowledge_ac01"
+                                      else knowledge_ac02(driver, integration_observer) if case.action == "knowledge_ac02"
+                                      else knowledge_ac03(driver, integration_observer) if case.action == "knowledge_ac03"
+                                      else knowledge_ac04(driver, integration_observer, client_name, tool))
+                            row.update(result)
+                        except FixtureUnavailable as exc:
+                            row["reason"] = str(exc)
                         continue
                     if case.action == "browser_ac01":
                         row["cleanup"] = {"status": "not-run", "provider_termination": None}

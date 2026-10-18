@@ -46,7 +46,7 @@ from .project_filter import (
     resolve_project_repos,
 )
 from .remember_backend import recall_memory, remember
-from .search_backend import ZoektSearchBackend
+from .search_backend import ZoektSearchBackend, ZoektUnavailable
 from .structural_backend import impact, understand
 from .tracing import get_tracer, setup_tracing, shutdown_tracing
 
@@ -750,6 +750,47 @@ def _resolve_project_scope(
 # ---------------------------------------------------------------------------
 
 
+def _project_code_index_ready(project_scope: ProjectScope) -> bool:
+    if not project_scope.repo_names:
+        return True
+    if state.db_pool is None:
+        return False
+    repos = sorted(project_scope.repo_names)
+    try:
+        connection = state.db_pool.getconn()
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT repo.repo_name, stage.status
+                    FROM repositories AS repo
+                    LEFT JOIN LATERAL (
+                        SELECT run.id
+                        FROM index_runs AS run
+                        WHERE run.repo_id = repo.id
+                        ORDER BY run.started_at DESC, run.id DESC
+                        LIMIT 1
+                    ) AS latest ON true
+                    LEFT JOIN LATERAL (
+                        SELECT status
+                        FROM index_run_stages
+                        WHERE run_id = latest.id AND repo = repo.repo_name AND stage = 'zoekt_index'
+                        ORDER BY started_at DESC NULLS LAST, id DESC
+                        LIMIT 1
+                    ) AS stage ON true
+                    WHERE repo.repo_name = ANY(%s)
+                    """,
+                    (repos,),
+                )
+                statuses = dict(cursor.fetchall())
+        finally:
+            state.db_pool.putconn(connection)
+    except Exception:
+        log.warning("Knowledge index status unavailable")
+        return False
+    return set(statuses) == set(repos) and all(status == "verified" for status in statuses.values())
+
+
 async def _handle_search(
     arguments: dict[str, Any],
     caller: CallerPrincipal | None,
@@ -789,12 +830,17 @@ async def _handle_search(
         return await _handle_semantic_search(query, limit, caller, project_scope)
 
     # Default: exact code search via Zoekt
+    if project_scope is not None and not _project_code_index_ready(project_scope):
+        return {"error": "Knowledge code index is not ready.", "code": "knowledge_index_not_ready"}
     if state.zoekt is None:
-        return {"results": [], "total": 0, "query": query}
+        return {"error": "Knowledge code index is not ready.", "code": "knowledge_index_not_ready"}
 
     # Request more results than needed to compensate for file-level dedup + re-ranking
     raw_limit = limit * 10
-    hits = await state.zoekt.search(query, limit=raw_limit)
+    try:
+        hits = await state.zoekt.search(query, limit=raw_limit)
+    except ZoektUnavailable:
+        return {"error": "Knowledge search backend is unavailable.", "code": "knowledge_backend_unavailable"}
 
     # ACL filter (Step 2: #1721 isolation)
     filtered = _apply_acl(hits, caller)

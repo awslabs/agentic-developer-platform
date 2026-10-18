@@ -1,0 +1,577 @@
+{
+  "version": 2,
+  "issue": 8072,
+  "updated_at": "2026-10-18T11:59:49.788Z",
+  "node_address": "adp-tools-access-repair-8063/epic-8063/knowledge-credentials/knowledge",
+  "flow_id": "5b378bef-98e2-4130-8ace-30a44612e249",
+  "plan": [
+    {
+      "id": "private-access",
+      "title": "Reach private knowledge safely through the shared gateway",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-c-wire",
+        "AC-01-t2",
+        "AC-01-c2",
+        "AC-01-t3"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "identity",
+      "title": "Reject foreign or forged knowledge requests before retrieval",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4",
+        "AC-02-t5"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "readiness",
+      "title": "Make unavailable knowledge visibly unavailable",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "live-evidence",
+      "title": "Qualify every client and protect existing worker access",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-c-wire",
+        "AC-04-t2"
+      ],
+      "completed": 2,
+      "total": 4
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Mediate knowledge calls over the configured private Door route",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; the prepared merge preserves the story implementation unchanged.",
+      "planStep": {
+        "id": "private-access",
+        "title": "Reach private knowledge safely through the shared gateway"
+      },
+      "commits": [
+        "25a4070"
+      ],
+      "started_at": "2026-10-18T10:03:42.966Z",
+      "finished_at": "2026-10-18T10:05:50.801Z",
+      "run_id": "orch:a974ca2e-0cfc-54a6-8d32-e1323619e095",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; the prepared merge preserves the story implementation unchanged."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run private-route and request mediation unit and Terraform-mock checks",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "125 interceptor tests pass in this run. Prior Terraform-mock completion retained; Terraform mocks were not rerun.",
+      "planStep": {
+        "id": "private-access",
+        "title": "Reach private knowledge safely through the shared gateway"
+      },
+      "started_at": "2026-10-18T10:05:50.801Z",
+      "finished_at": "2026-10-18T10:05:50.801Z",
+      "run_id": "orch:a974ca2e-0cfc-54a6-8d32-e1323619e095",
+      "attempt": 1,
+      "checkpoint_note": "125 interceptor tests pass in this run. Prior Terraform-mock completion retained; Terraform mocks were not rerun."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Synchronize dynamic Door discovery with effective gateway policy",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; dynamic catalogue and authorization regressions pass on the prepared merge.",
+      "planStep": {
+        "id": "private-access",
+        "title": "Reach private knowledge safely through the shared gateway"
+      },
+      "commits": [
+        "2758fc3"
+      ],
+      "started_at": "2026-10-18T10:05:50.801Z",
+      "finished_at": "2026-10-18T10:12:25.449Z",
+      "run_id": "orch:a974ca2e-0cfc-54a6-8d32-e1323619e095",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; dynamic catalogue and authorization regressions pass on the prepared merge."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run discovery integration checks with an isolated indexed sentinel fixture",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Synthetic knowledge/runner and Gateway discovery tests pass. Deployed private routing is not established by these tests.",
+      "planStep": {
+        "id": "private-access",
+        "title": "Reach private knowledge safely through the shared gateway"
+      },
+      "commits": [
+        "99b34e3"
+      ],
+      "started_at": "2026-10-18T10:12:25.449Z",
+      "finished_at": "2026-10-18T10:12:25.449Z",
+      "run_id": "orch:a974ca2e-0cfc-54a6-8d32-e1323619e095",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic knowledge/runner and Gateway discovery tests pass. Deployed private routing is not established by these tests."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Expose released Door verbs through the mediated call path",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; existing operation admission boundaries remain unchanged.",
+      "planStep": {
+        "id": "private-access",
+        "title": "Reach private knowledge safely through the shared gateway"
+      },
+      "commits": [
+        "cff366e",
+        "6bfce19",
+        "8f753be",
+        "0e7e983",
+        "74e12e0",
+        "16626ca"
+      ],
+      "started_at": "2026-10-18T10:12:25.449Z",
+      "finished_at": "2026-10-18T10:17:01.010Z",
+      "run_id": "orch:a974ca2e-0cfc-54a6-8d32-e1323619e095",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; existing operation admission boundaries remain unchanged."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run per-verb isolated fixture assertions including action cleanup",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Synthetic knowledge/runner tests pass; remember and experience remain unadmitted, not live-executed.",
+      "planStep": {
+        "id": "private-access",
+        "title": "Reach private knowledge safely through the shared gateway"
+      },
+      "commits": [
+        "8f753be",
+        "0e7e983",
+        "74e12e0",
+        "16626ca"
+      ],
+      "started_at": "2026-10-18T10:17:01.010Z",
+      "finished_at": "2026-10-18T10:17:01.010Z",
+      "run_id": "orch:a974ca2e-0cfc-54a6-8d32-e1323619e095",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic knowledge/runner tests pass; remember and experience remain unadmitted, not live-executed."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Bind signed Door identity to the exact server-authorized request",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; request-bound identity code is preserved by the prepared merge.",
+      "planStep": {
+        "id": "identity",
+        "title": "Reject foreign or forged knowledge requests before retrieval"
+      },
+      "commits": [
+        "d84c8fb"
+      ],
+      "started_at": "2026-10-18T10:17:01.010Z",
+      "finished_at": "2026-10-18T10:41:51.775Z",
+      "run_id": "orch:a974ca2e-0cfc-54a6-8d32-e1323619e095",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; request-bound identity code is preserved by the prepared merge."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run signed-identity unit checks against an authorized isolated fixture",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Door metadata-auth and Gateway knowledge tests pass on the prepared merge.",
+      "planStep": {
+        "id": "identity",
+        "title": "Reject foreign or forged knowledge requests before retrieval"
+      },
+      "started_at": "2026-10-18T10:41:51.775Z",
+      "finished_at": "2026-10-18T10:41:51.775Z",
+      "run_id": "orch:a974ca2e-0cfc-54a6-8d32-e1323619e095",
+      "attempt": 1,
+      "checkpoint_note": "Door metadata-auth and Gateway knowledge tests pass on the prepared merge."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject a foreign project and tenant before retrieval",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Door project-filter invariants and synthetic isolation checks pass.",
+      "planStep": {
+        "id": "identity",
+        "title": "Reject foreign or forged knowledge requests before retrieval"
+      },
+      "commits": [
+        "16d44ae",
+        "dd6e394",
+        "318bd1d",
+        "6cd7928",
+        "c3822ec",
+        "cd54c68",
+        "13bdc28"
+      ],
+      "started_at": "2026-10-18T10:41:51.775Z",
+      "finished_at": "2026-10-18T10:52:02.555Z",
+      "run_id": "orch:a974ca2e-0cfc-54a6-8d32-e1323619e095",
+      "attempt": 1,
+      "checkpoint_note": "Door project-filter invariants and synthetic isolation checks pass."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject forged, expired or replayed assertions before retrieval",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Gateway knowledge and interceptor assertion regression suites pass.",
+      "planStep": {
+        "id": "identity",
+        "title": "Reject foreign or forged knowledge requests before retrieval"
+      },
+      "commits": [
+        "5e181ef"
+      ],
+      "started_at": "2026-10-18T10:52:02.555Z",
+      "finished_at": "2026-10-18T10:54:34.752Z",
+      "run_id": "orch:a974ca2e-0cfc-54a6-8d32-e1323619e095",
+      "attempt": 1,
+      "checkpoint_note": "Gateway knowledge and interceptor assertion regression suites pass."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject a signed assertion bound to a different request",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Gateway and interceptor request-binding regression suites pass.",
+      "planStep": {
+        "id": "identity",
+        "title": "Reject foreign or forged knowledge requests before retrieval"
+      },
+      "commits": [
+        "9923865"
+      ],
+      "started_at": "2026-10-18T10:54:34.752Z",
+      "finished_at": "2026-10-18T10:57:07.852Z",
+      "run_id": "orch:a974ca2e-0cfc-54a6-8d32-e1323619e095",
+      "attempt": 1,
+      "checkpoint_note": "Gateway and interceptor request-binding regression suites pass."
+    },
+    {
+      "id": "AC-02-t5",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Deny unauthenticated direct Door calls",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Door authentication, MCP server, and project-filter tests pass.",
+      "planStep": {
+        "id": "identity",
+        "title": "Reject foreign or forged knowledge requests before retrieval"
+      },
+      "commits": [
+        "38c1f25",
+        "6c99039"
+      ],
+      "started_at": "2026-10-18T10:57:07.852Z",
+      "finished_at": "2026-10-18T11:01:28.510Z",
+      "run_id": "orch:a974ca2e-0cfc-54a6-8d32-e1323619e095",
+      "attempt": 1,
+      "checkpoint_note": "Door authentication, MCP server, and project-filter tests pass."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Report knowledge readiness and backend failures without hiding engine tools",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; readiness and catalogue behavior remain unchanged by the incoming base.",
+      "planStep": {
+        "id": "readiness",
+        "title": "Make unavailable knowledge visibly unavailable"
+      },
+      "commits": [
+        "e0dacc0"
+      ],
+      "started_at": "2026-10-18T11:01:28.510Z",
+      "finished_at": "2026-10-18T11:07:40.794Z",
+      "run_id": "orch:a974ca2e-0cfc-54a6-8d32-e1323619e095",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; readiness and catalogue behavior remain unchanged by the incoming base."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run readiness and core-discovery regression checks with fault injection",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Focused Door readiness, backend, Gateway catalogue, and synthetic fault checks pass. The full Context/browser suite was not rerun.",
+      "planStep": {
+        "id": "readiness",
+        "title": "Make unavailable knowledge visibly unavailable"
+      },
+      "commits": [
+        "c9fa774"
+      ],
+      "started_at": "2026-10-18T11:07:40.794Z",
+      "finished_at": "2026-10-18T11:07:40.794Z",
+      "run_id": "orch:a974ca2e-0cfc-54a6-8d32-e1323619e095",
+      "attempt": 1,
+      "checkpoint_note": "Focused Door readiness, backend, Gateway catalogue, and synthetic fault checks pass. The full Context/browser suite was not rerun."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Report indexing pending instead of an empty successful result",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Door readiness and Zoekt backend regression tests pass.",
+      "planStep": {
+        "id": "readiness",
+        "title": "Make unavailable knowledge visibly unavailable"
+      },
+      "commits": [
+        "597412d",
+        "2915f54",
+        "24d95c6"
+      ],
+      "started_at": "2026-10-18T11:07:40.794Z",
+      "finished_at": "2026-10-18T11:14:47.191Z",
+      "run_id": "orch:a974ca2e-0cfc-54a6-8d32-e1323619e095",
+      "attempt": 1,
+      "checkpoint_note": "Door readiness and Zoekt backend regression tests pass."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Report unavailable backend without implying successful retrieval",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Backend-failure and synthetic readiness checks pass.",
+      "planStep": {
+        "id": "readiness",
+        "title": "Make unavailable knowledge visibly unavailable"
+      },
+      "commits": [
+        "6884355"
+      ],
+      "started_at": "2026-10-18T11:14:47.191Z",
+      "finished_at": "2026-10-18T11:19:20.321Z",
+      "run_id": "orch:a974ca2e-0cfc-54a6-8d32-e1323619e095",
+      "attempt": 1,
+      "checkpoint_note": "Backend-failure and synthetic readiness checks pass."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Remove callable knowledge discovery when its target is removed",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Gateway dynamic catalogue, catalogue, and authorization regression tests pass.",
+      "planStep": {
+        "id": "readiness",
+        "title": "Make unavailable knowledge visibly unavailable"
+      },
+      "commits": [
+        "98daeb3"
+      ],
+      "started_at": "2026-10-18T11:19:20.321Z",
+      "finished_at": "2026-10-18T11:22:38.570Z",
+      "run_id": "orch:a974ca2e-0cfc-54a6-8d32-e1323619e095",
+      "attempt": 1,
+      "checkpoint_note": "Gateway dynamic catalogue, catalogue, and authorization regression tests pass."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Prepare bounded live operation/client evidence and cleanup selectors",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/knowledge_integration.py",
+        "tests/e2e/tools/runner.py"
+      ],
+      "note": "Prior completion retained; synthetic selectors remain distinct from live acceptance.",
+      "planStep": {
+        "id": "live-evidence",
+        "title": "Qualify every client and protect existing worker access"
+      },
+      "commits": [
+        "2fcae87",
+        "b9e5c1f"
+      ],
+      "started_at": "2026-10-18T11:22:38.570Z",
+      "finished_at": "2026-10-18T11:30:25.593Z",
+      "run_id": "orch:a974ca2e-0cfc-54a6-8d32-e1323619e095",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; synthetic selectors remain distinct from live acceptance."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run local three-client matrix, worker regression and cleanup contract tests",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/test_knowledge_integration.py",
+        "tests/e2e/tools/test_runner.py"
+      ],
+      "note": "163 synthetic knowledge/runner tests and 241 facade tests pass. No installed-client or live cleanup result is claimed.",
+      "planStep": {
+        "id": "live-evidence",
+        "title": "Qualify every client and protect existing worker access"
+      },
+      "commits": [
+        "b9e5c1f"
+      ],
+      "started_at": "2026-10-18T11:30:25.593Z",
+      "finished_at": "2026-10-18T11:30:25.593Z",
+      "run_id": "orch:a974ca2e-0cfc-54a6-8d32-e1323619e095",
+      "attempt": 1,
+      "checkpoint_note": "163 synthetic knowledge/runner tests and 241 facade tests pass. No installed-client or live cleanup result is claimed."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Connect deployed private bindings and owned indexed fixtures to the live runner",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/gateway/k8s/deployment.yaml",
+        "docs/tools/knowledge-mediator.md",
+        "modules/gateway/tests/infra/test_gateway_secret_references.py"
+      ],
+      "note": "Unfinished status preserved. Coordinator must supply verified private runtime values, endpoint/IAM bindings, indexed fixtures, and authorized client/worker admission. Optional Secret-reference tests pass locally; live wiring remains incomplete.",
+      "planStep": {
+        "id": "live-evidence",
+        "title": "Qualify every client and protect existing worker access"
+      },
+      "commits": [
+        "568528a"
+      ],
+      "started_at": "2026-10-18T11:30:25.593Z",
+      "finished_at": null,
+      "run_id": "orch:a974ca2e-0cfc-54a6-8d32-e1323619e095",
+      "attempt": 1,
+      "checkpoint_note": "Unfinished status preserved. Coordinator must supply verified private runtime values, endpoint/IAM bindings, indexed fixtures, and authorized client/worker admission. Optional Secret-reference tests pass locally; live wiring remains incomplete."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run deployed per-verb three-client and worker-path acceptance with independent cleanup",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Unfinished status preserved. Coordinator and developer own post-deployment acceptance with admitted clients, isolated fixtures, and independent cleanup. No live checks were run.",
+      "planStep": {
+        "id": "live-evidence",
+        "title": "Qualify every client and protect existing worker access"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unfinished status preserved. Coordinator and developer own post-deployment acceptance with admitted clients, isolated fixtures, and independent cleanup. No live checks were run."
+    }
+  ]
+}
