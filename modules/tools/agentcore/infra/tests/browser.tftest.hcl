@@ -65,6 +65,16 @@ run "browser_consumer_is_scoped_without_direct_route" {
     error_message = "Browser transactions require condition checks scoped only to the browser operations table."
   }
   assert {
+    condition = anytrue([for statement in jsondecode(aws_iam_role_policy.browser_service[0].policy).Statement :
+      statement.Resource == aws_dynamodb_table.browser[0].arn &&
+      try(contains(statement.Action, "dynamodb:ConditionCheckItem"), false)
+      ]) && alltrue([for statement in jsondecode(aws_iam_role_policy.browser_service[0].policy).Statement :
+      !try(contains(statement.Action, "dynamodb:ConditionCheckItem"), false) ||
+      statement.Resource == aws_dynamodb_table.browser[0].arn
+    ])
+    error_message = "The FIFO consumer's atomic admission and dispatch fences require condition checks on its own table."
+  }
+  assert {
     condition     = tostring(kubernetes_deployment.browser[0].spec[0].replicas) == "1"
     error_message = "Only one browser process may own interactive sessions."
   }
