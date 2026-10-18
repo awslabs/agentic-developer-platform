@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 # Reuse R1's real PostgreSQL ledger fixture and its serialized producer document.
 from decimal import Decimal
+from itertools import permutations
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -24,6 +25,7 @@ from src.orchestration.merge_evidence import (
     MergeEligibility,
     bounded_merge_summary,
     evaluate_observation,
+    evaluate_required_checks,
 )
 from src.orchestration.models import OrchestrationAcceptedPlan, OrchestrationNode, OrchestrationPullRequestBinding, OrchestrationWorkClaim
 from src.orchestration.results import GitHubEvidenceSource
@@ -82,7 +84,10 @@ def provider_data():
         "repository": {"id": 42, "full_name": REPO, "allow_merge_commit": True, "allow_squash_merge": True, "allow_rebase_merge": True},
         "checks": {
             "total_count": 1,
-            "check_runs": [{"id": 55, "name": "test", "head_sha": HEAD, "status": "completed", "conclusion": "success", "app": {"id": 9}}],
+            "check_runs": [
+                {"id": 55, "name": "test", "head_sha": HEAD, "status": "completed", "conclusion": "success",
+                 "app": {"id": 9}, "check_suite": {"id": 42}}
+            ],
         },
         "statuses": [],
         "reviews": [{"id": 7, "state": "APPROVED", "commit_id": HEAD, "user": {"id": 2}, "submitted_at": NOW.isoformat()}],
@@ -914,6 +919,81 @@ async def test_repeated_check_run_in_partial_pages_is_not_complete_evidence():
         await observe(data)
 
 
+def collision_checks(head=HEAD):
+    """Captured #8173 failure: three workflows publish the same Actions job name."""
+    checks = json.loads((FIXTURES / "head-3b02-check-name-collision.json").read_text())["response"]
+    for check in checks["check_runs"]:
+        check["head_sha"] = head
+    return checks
+
+
+@pytest.mark.parametrize("order", list(permutations(range(3))))
+@pytest.mark.parametrize("requirement", ["all_reported", "context", "app_bound"])
+async def test_same_named_workflows_cannot_erase_failed_ci(order, requirement):
+    data = provider_data()
+    data["checks"] = collision_checks()
+    data["checks"]["check_runs"] = [data["checks"]["check_runs"][index] for index in order]
+    if requirement == "all_reported":
+        data["rules"] = []
+    else:
+        context = {"context": "verify", "integration_id": 15368 if requirement == "app_bound" else None}
+        data["rules"][0]["parameters"]["required_status_checks"] = [context]
+    observed, _ = await observe(data)
+    reasons, selected = evaluate_required_checks(observed)
+    assert reasons == (EligibilityReason.REQUIRED_CHECK_FAILED,)
+    assert len(selected) == 3
+    assert {check.check_suite_id for check in selected} == {106003565981, 106003565956, 106003565924}
+    failed = [check for check in selected if check.state == "failure"]
+    assert len(failed) == 1 and failed[0].provider_id == 117644278210
+    assert not evaluate_observation(observed).eligible
+
+
+@pytest.mark.parametrize("state", ["failure", "pending"])
+@pytest.mark.parametrize("same_suite", [False, True])
+async def test_higher_id_success_does_not_supersede_another_named_job(state, same_suite):
+    data = provider_data()
+    first = data["checks"]["check_runs"][0]
+    first.update(conclusion="failure" if state == "failure" else None, status="completed" if state == "failure" else "in_progress")
+    other = deepcopy(first)
+    other.update(id=99, conclusion="success", status="completed")
+    if not same_suite:
+        other["check_suite"]["id"] = 43
+    data["checks"] = {"total_count": 2, "check_runs": [other, first]}
+    observed, _ = await observe(data)
+    reasons, selected = evaluate_required_checks(observed)
+    assert len(selected) == 2
+    assert reasons == (EligibilityReason.REQUIRED_CHECK_FAILED if state == "failure" else EligibilityReason.REQUIRED_CHECK_PENDING,)
+    assert not evaluate_observation(observed).eligible
+
+
+@pytest.mark.parametrize("suite", [None, {}, {"id": None}, {"id": True}, {"id": 0}, {"id": "42"}])
+async def test_missing_or_malformed_check_suite_fails_closed(suite):
+    data = provider_data()
+    data["checks"]["check_runs"][0]["check_suite"] = suite
+    with pytest.raises(EvidenceUnavailableError):
+        await observe(data)
+
+
+async def test_provider_latest_result_can_replace_attempt_without_local_id_ordering():
+    data = provider_data()
+    data["checks"]["check_runs"][0].update(id=99, conclusion="failure")
+    failed, _ = await observe(data)
+    assert not evaluate_observation(failed).eligible
+    # A fresh provider latest response supplies the replacement; no cached or
+    # same-named record is used to infer that it superseded another job.
+    data["checks"]["check_runs"][0].update(id=55, conclusion="success")
+    filters = []
+
+    def request(request):
+        if request.url.path.endswith("/check-runs"):
+            filters.append(request.url.params.get("filter"))
+
+    repaired, _ = await observe(data, request)
+    assert evaluate_observation(repaired).eligible
+    assert filters == ["latest"]
+    assert [check.provider_id for check in repaired.checks] == [55]
+
+
 @pytest.mark.parametrize("part", ["rule", "parameter", "legacy"])
 async def test_new_repository_policy_fields_do_not_silently_pass(part):
     data = provider_data()
@@ -929,7 +1009,7 @@ async def test_new_repository_policy_fields_do_not_silently_pass(part):
 
 
 def test_captured_check_runs_and_provider_reviews_parse_as_the_actual_provider_shape():
-    checks = json.loads((FIXTURES / "head-5542-check-runs.json").read_text())["response"]["check_runs"]
+    checks = json.loads((FIXTURES / "head-3b02-check-name-collision.json").read_text())["response"]["check_runs"]
     reviews = json.loads((FIXTURES / "pr-5545-reviews.json").read_text())["response"]
     assert checks and reviews
     parsed_checks = GitHubMergeObserver._checks(checks, [], checks[0]["head_sha"])
