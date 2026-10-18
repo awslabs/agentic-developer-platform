@@ -84,6 +84,186 @@ def test_explicit_retirement_accepts_only_absent_api_routes_and_preserves_ten_li
         verify(fixture)
 
 
+def computed_refresh_snapshot():
+    """Reduced, fictionalized shape of the 39116804709 post-retirement plan.
+
+    Separately managed IAM policies were already updated in state, while the
+    role's aggregate snapshot still described the previous policy documents.
+    Browser's only refreshed attribute was metadata.resource_version.
+    """
+    fixture = retired_snapshot()
+    fixture["resource_drift"] = []
+    resources = fixture["prior_state"]["values"]["root_module"]["resources"]
+    changes = fixture["resource_changes"]
+    role = "fictional-shared-lambda"
+    policies = [
+        ("code_interpreter_provider", "fictional-interpreter", [
+            "bedrock-agentcore:StartCodeInterpreterSession", "bedrock-agentcore:GetCodeInterpreterSession"]),
+        ("service", "fictional-runtime", ["dynamodb:GetItem", "dynamodb:UpdateItem"]),
+        ("websearch_gateway", "fictional-search", ["execute-api:Invoke"]),
+    ]
+    inline = []
+    for resource, name, actions in policies:
+        policy = json.dumps({"Version": "2012-10-17", "Statement": [
+            {"Effect": "Allow", "Action": actions, "Resource": "arn:aws:fictional:scoped-resource"}]})
+        values = {"id": role + ":" + name, "name": name, "name_prefix": "", "role": role, "policy": policy}
+        address = f"aws_iam_role_policy.{resource}[0]"
+        resources.append({"address": address, "values": copy.deepcopy(values)})
+        changes.append({"address": address, "change": {
+            "actions": ["no-op"], "before": copy.deepcopy(values), "after": copy.deepcopy(values),
+            "after_unknown": {}}})
+        inline.append({"name": name, "policy": policy})
+    after = {"id": role, "name": role, "arn": "arn:aws:iam::123456789012:role/" + role,
+             "assume_role_policy": json.dumps({"Statement": [{"Effect": "Allow", "Action": "sts:AssumeRole",
+                                                              "Principal": {"Service": "lambda.amazonaws.com"}}]}),
+             "permissions_boundary": "", "managed_policy_arns": [], "inline_policy": inline}
+    before = copy.deepcopy(after)
+    for entry in before["inline_policy"][:2]:
+        policy = json.loads(entry["policy"])
+        policy["Statement"][0]["Action"].pop()
+        entry["policy"] = json.dumps(policy)
+    browser = {"id": "fictional-agents/fictional-browser", "metadata": [{
+        "name": "fictional-browser", "namespace": "fictional-agents", "uid": "fictional-stable-uid",
+        "resource_version": "200", "generation": 7, "annotations": {}, "labels": {}}],
+        "spec": [{"template": [{"spec": [{"container": [{"name": "browser", "image": "old@sha256:123"}]}]}]}]}
+    old_browser = copy.deepcopy(browser)
+    old_browser["metadata"][0]["resource_version"] = "100"
+    for address, old, current in [("aws_iam_role.service[0]", before, after),
+                                  ("kubernetes_deployment.browser[0]", old_browser, browser)]:
+        resources.append({"address": address, "values": copy.deepcopy(current)})
+        changes.append({"address": address, "change": {"actions": ["no-op"],
+                        "before": copy.deepcopy(current), "after": copy.deepcopy(current), "after_unknown": {}}})
+        fixture["resource_drift"].append({"address": address, "change": {
+            "actions": ["update"], "before": old, "after": copy.deepcopy(current), "after_unknown": {}}})
+    fixture["configuration"] = {"root_module": {"resources": [
+        {"address": "aws_iam_role.service", "expressions": {"name": {}, "assume_role_policy": {}}}]}}
+    return fixture
+
+
+def resource_change(fixture, address):
+    return next(entry["change"] for entry in fixture["resource_changes"] if entry["address"] == address)
+
+
+def test_post_retirement_release_accepts_only_bound_computed_refresh_without_mutating_plan():
+    fixture = computed_refresh_snapshot()
+    browser = resource_change(fixture, "kubernetes_deployment.browser[0]")
+    browser["actions"] = ["update"]
+    browser["after"]["spec"][0]["template"][0]["spec"][0]["container"][0]["image"] = "new@sha256:456"
+    original = copy.deepcopy(fixture)
+    verify(fixture)
+    assert fixture == original
+    fixture["resource_drift"].extend(retired_snapshot()["resource_drift"])
+    verify(fixture)  # Computed refresh cannot weaken the complete nine-route retirement check.
+    fixture["resource_drift"].pop()
+    with pytest.raises(ValueError, match="exactly nine"):
+        verify(fixture)
+
+
+@pytest.mark.parametrize("attribute,value", [
+    ("assume_role_policy", '{"Statement":[]}'), ("permissions_boundary", "foreign-boundary"),
+    ("managed_policy_arns", ["arn:aws:iam::aws:policy/AdministratorAccess"]),
+    ("name", "foreign-role"), ("id", "foreign-role"), ("arn", "foreign-arn"),
+])
+def test_role_aggregate_refresh_does_not_allow_other_role_drift(attribute, value):
+    fixture = computed_refresh_snapshot()
+    fixture["resource_drift"][0]["change"]["before"][attribute] = value
+    with pytest.raises(ValueError, match="identity, trust or permissions drift"):
+        verify(fixture)
+
+
+@pytest.mark.parametrize("corruption", [
+    pytest.param(lambda f: f["resource_drift"][0]["change"]["after"]["inline_policy"].pop(), id="missing-inline-policy"),
+    pytest.param(lambda f: f["resource_drift"][0]["change"]["before"]["inline_policy"].pop(), id="added-inline-policy"),
+    pytest.param(lambda f: f["resource_drift"][0]["change"]["after"]["inline_policy"].append(
+        copy.deepcopy(f["resource_drift"][0]["change"]["after"]["inline_policy"][0])), id="duplicate-inline-policy"),
+    pytest.param(lambda f: f["resource_drift"][0]["change"]["after"]["inline_policy"][0].update(
+        policy='{"Statement":[{"Effect":"Allow","Action":"*","Resource":"*"}]}'), id="widened-inline-policy"),
+    pytest.param(lambda f: f["resource_drift"][0]["change"]["after"]["inline_policy"][0].update(
+        policy='{"Statement":[],"Statement":[]}'), id="duplicate-json-key"),
+    pytest.param(lambda f: f["resource_drift"][0]["change"]["after"]["inline_policy"][0].update(policy=None), id="unknown-policy"),
+    pytest.param(lambda f: f["resource_drift"][0]["change"].update(after_unknown={"inline_policy": True}), id="unknown-refresh"),
+    pytest.param(lambda f: f["resource_drift"][0]["change"].update(actions=["delete", "create"]), id="role-replacement"),
+    pytest.param(lambda f: resource_change(f, "aws_iam_role_policy.service[0]").update(actions=["update"]), id="planned-policy-update"),
+    pytest.param(lambda f: resource_change(f, "aws_iam_role_policy.service[0]").update(actions=["delete"]), id="planned-policy-delete"),
+    pytest.param(lambda f: resource_change(f, "aws_iam_role_policy.service[0]")["before"].update(policy='{"Statement":[]}'), id="policy-before-mismatch"),
+    pytest.param(lambda f: resource_change(f, "aws_iam_role_policy.service[0]")["after"].update(role="other-role"), id="policy-role-mismatch"),
+    pytest.param(lambda f: resource_change(f, "aws_iam_role_policy.service[0]")["after"].update(policy='{"Statement":[]}'), id="policy-after-mismatch"),
+    pytest.param(lambda f: resource_change(f, "aws_iam_role_policy.service[0]").update(after_unknown={"policy": True}), id="unknown-managed-policy"),
+    pytest.param(lambda f: f["resource_changes"].remove(next(e for e in f["resource_changes"]
+        if e["address"] == "aws_iam_role_policy.service[0]")), id="missing-policy-change"),
+    pytest.param(lambda f: f["prior_state"]["values"]["root_module"]["resources"].remove(next(e for e in
+        f["prior_state"]["values"]["root_module"]["resources"] if e["address"] == "aws_iam_role_policy.service[0]")), id="missing-policy-state"),
+    pytest.param(lambda f: f["prior_state"]["values"]["root_module"]["resources"].append({
+        "address": "aws_iam_role_policy.foreign[0]", "values": {"role": "fictional-shared-lambda"}}), id="extra-policy-owner"),
+    pytest.param(lambda f: f["resource_changes"].append({"address": "aws_iam_role_policy.foreign[0]", "change": {
+        "actions": ["create"], "before": None, "after": {"role": "fictional-shared-lambda"}}}), id="new-unowned-policy"),
+    pytest.param(lambda f: f["configuration"]["root_module"]["resources"][0]["expressions"].update(inline_policy={}), id="inline-management-enabled"),
+    pytest.param(lambda f: f["resource_drift"].append(copy.deepcopy(f["resource_drift"][0])), id="duplicate-role-refresh"),
+    pytest.param(lambda f: f["resource_drift"].append({"address": "aws_iam_role_policy.service[0]", "change": {
+        "actions": ["update"], "before": {}, "after": {}}}), id="independent-policy-drift"),
+    pytest.param(lambda f: f["resource_drift"].append({"address": "aws_s3_bucket.unrelated", "change": {
+        "actions": ["update"], "before": {}, "after": {}}}), id="unrelated-resource-drift"),
+])
+def test_computed_refresh_rejects_missing_unmatched_unknown_or_changed_policies(corruption):
+    fixture = computed_refresh_snapshot()
+    corruption(fixture)
+    with pytest.raises(ValueError):
+        verify(fixture)
+
+
+@pytest.mark.parametrize("attribute,value", [
+    ("uid", "foreign-uid"), ("name", "foreign-browser"), ("namespace", "foreign-namespace"),
+    ("generation", 8), ("annotations", {"unsafe": "change"}), ("resource_version", None),
+])
+def test_browser_refresh_is_limited_to_known_resource_version(attribute, value):
+    fixture = computed_refresh_snapshot()
+    fixture["resource_drift"][1]["change"]["before"]["metadata"][0][attribute] = value
+    with pytest.raises(ValueError, match="Browser drift"):
+        verify(fixture)
+
+
+def test_browser_workload_or_identity_drift_cannot_hide_behind_version_refresh():
+    for key, value in (("spec", []), ("id", "foreign-deployment")):
+        fixture = computed_refresh_snapshot()
+        fixture["resource_drift"][1]["change"]["before"][key] = value
+        with pytest.raises(ValueError, match="Browser drift"):
+            verify(fixture)
+    fixture = computed_refresh_snapshot()
+    resource_change(fixture, "kubernetes_deployment.browser[0]")["before"]["metadata"][0]["uid"] = "foreign"
+    with pytest.raises(ValueError, match="bound current resource"):
+        verify(fixture)
+
+
+def test_computed_refresh_compares_json_types_and_policy_object_order_exactly():
+    fixture = computed_refresh_snapshot()
+    # Whitespace and object-key ordering are irrelevant, but JSON value types are not.
+    role_change = fixture["resource_drift"][0]["change"]
+    role_change["before"]["force_detach_policies"] = False
+    role_change["after"]["force_detach_policies"] = 0
+    with pytest.raises(ValueError, match="identity, trust or permissions drift"):
+        verify(fixture)
+    fixture = computed_refresh_snapshot()
+    current = resource_change(fixture, "aws_iam_role.service[0]")
+    prior = next(entry["values"] for entry in fixture["prior_state"]["values"]["root_module"]["resources"]
+                 if entry["address"] == "aws_iam_role.service[0]")
+    for snapshot_value in [fixture["resource_drift"][0]["change"]["after"], prior,
+                           current["before"], current["after"]]:
+        for value in snapshot_value["inline_policy"]:
+            value["policy"] = json.dumps(json.loads(value["policy"]), sort_keys=True, indent=2)
+    verify(fixture)
+
+
+def test_unowned_permissions_are_rejected_even_when_all_refreshed_role_snapshots_agree():
+    fixture = computed_refresh_snapshot()
+    current = resource_change(fixture, "aws_iam_role.service[0]")
+    prior = next(entry["values"] for entry in fixture["prior_state"]["values"]["root_module"]["resources"]
+                 if entry["address"] == "aws_iam_role.service[0]")
+    for value in [fixture["resource_drift"][0]["change"]["after"], prior, current["before"], current["after"]]:
+        value["inline_policy"][0]["policy"] = '{"Statement":[{"Effect":"Allow","Action":"*","Resource":"*"}]}'
+    with pytest.raises(ValueError, match="differs from the unchanged managed policies"):
+        verify(fixture)
+
+
 def test_retirement_refuses_live_routes_even_with_noop_operations():
     fixture = snapshot()
     fixture["variables"]["retain_legacy_api_routes"] = {"value": False}
