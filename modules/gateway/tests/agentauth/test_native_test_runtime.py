@@ -655,7 +655,7 @@ async def test_approval_requires_protected_current_deployment_scope(runtime, cha
     assert f.native.store.document(f.native.store.key("tenant-one", "APPROVAL", f.native.request.run_id), "native_test_approval_v1") is None
 
 
-@pytest.mark.parametrize("configuration", ["none", "registry_only", "full"])
+@pytest.mark.parametrize("configuration", ["none", "malformed", "registry_only", "full"])
 async def test_environment_factory_never_manufactures_a_negative_registry(native, monkeypatch, configuration):
     from fastapi import FastAPI
 
@@ -663,7 +663,12 @@ async def test_environment_factory_never_manufactures_a_negative_registry(native
 
     for name in ("ADP_NATIVE_TEST_AUTHORITY_TABLE", "ADP_NATIVE_TEST_DEPLOYMENT_ID", "AGENT_AUTHORITY_TABLE", "BG_REDIS_URL"):
         monkeypatch.delenv(name, raising=False)
-    if configuration != "none":
+    if configuration == "malformed":
+        # An operator bound a value that is not a table name (an ARN). They meant
+        # to adopt the boundary, so this is "configured" and must fail closed,
+        # never "not deployed here".
+        monkeypatch.setenv("ADP_NATIVE_TEST_AUTHORITY_TABLE", "arn:aws:dynamodb:us-east-1:123456789012:table/" + native.store.table)
+    elif configuration != "none":
         monkeypatch.setenv("ADP_NATIVE_TEST_AUTHORITY_TABLE", native.store.table)
     if configuration == "full":
         monkeypatch.setenv("ADP_NATIVE_TEST_DEPLOYMENT_ID", "offline-gateway")
@@ -671,8 +676,11 @@ async def test_environment_factory_never_manufactures_a_negative_registry(native
         monkeypatch.setenv("BG_REDIS_URL", "redis://offline.invalid:6379")
     runtime = build_native_test_runtime(FastAPI())
     if configuration == "none":
-        assert runtime.store is None and runtime.enrollment is None
+        assert runtime.store is None and runtime.enrollment is None and not runtime.configured
+    elif configuration == "malformed":
+        assert runtime.store is None and runtime.enrollment is None and runtime.configured
     else:
+        assert runtime.configured
         assert runtime.store.designation("jwt-subject") == native.designation
         assert (runtime.enrollment is not None) is (configuration == "full")
     with pytest.raises(AdmissionRefusedError):
@@ -716,3 +724,63 @@ async def test_provenance_verified_iam_registry_subject_cannot_shed_designation(
     headers["X-Adp-Edge-Provenance"] = "untrusted"
     response = await f.client.post(path, headers=headers, json={})
     assert response.status_code == 401 and lookup.call_count == 1
+
+
+@pytest.mark.parametrize("path", PAID_ROUTES)
+async def test_unconfigured_registry_passes_ordinary_traffic_and_configured_but_unbuilt_refuses(monkeypatch, path):
+    """No registry bound to the deployment means nobody was ever designated.
+
+    Regression: #8203 mounted this boundary unconditionally while every
+    environment that had not yet run the registry Terraform had no
+    ``ADP_NATIVE_TEST_AUTHORITY_TABLE``. ``store is None`` was treated as an
+    unreadable registry and every paid model route on the gateway refused with
+    403 ``native_test_registry_unavailable``.
+    """
+    from fastapi import FastAPI
+    from starlette.responses import JSONResponse
+
+    from src.agentauth.native_test_runtime import NativeTestRuntime, NativeTestRuntimeMiddleware
+
+    downstream_calls = []
+
+    async def downstream(scope, receive, send):
+        downstream_calls.append(scope["path"])
+        await JSONResponse({"ok": True})(scope, receive, send)
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    def call(runtime, headers=()):
+        gateway = FastAPI()
+        monkeypatch.setattr("src.agentauth.native_test_runtime.build_native_test_runtime", lambda app: runtime)
+        middleware = NativeTestRuntimeMiddleware(downstream, gateway=gateway)
+        scope = {
+            "type": "http",
+            "method": "POST",
+            "path": path,
+            "headers": list(headers),
+            "state": {"token_context": SimpleNamespace(user_id="jwt-subject", _authenticated_subject_id="jwt-subject")},
+        }
+        sent = []
+
+        async def send(message):
+            sent.append(message)
+
+        return middleware, scope, sent, send
+
+    # Feature not deployed here: ordinary traffic reaches the provider route.
+    not_deployed = NativeTestRuntime(None, None, configured=False)
+    middleware, scope, sent, send = call(not_deployed)
+    await middleware(scope, receive, send)
+    assert sent[0]["status"] == 200 and downstream_calls == [path]
+
+    # ...but a caller presenting native test headers is still refused.
+    middleware, scope, sent, send = call(not_deployed, headers=[(CAPABILITY_HEADER.encode(), b"forged")])
+    await middleware(scope, receive, send)
+    assert sent[0]["status"] == 403 and b"native_test_designation_refused" in sent[1]["body"] and downstream_calls == [path]
+
+    # A registry IS bound but could not be built: fail closed, as before.
+    bound_but_unbuilt = NativeTestRuntime(None, None)
+    middleware, scope, sent, send = call(bound_but_unbuilt)
+    await middleware(scope, receive, send)
+    assert sent[0]["status"] == 403 and b"native_test_registry_unavailable" in sent[1]["body"] and downstream_calls == [path]

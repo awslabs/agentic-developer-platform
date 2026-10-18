@@ -1,6 +1,9 @@
 """Application composition for protected native test admission (#8078).
 
-Configuration absence never becomes a negative designation read. A configured
+A deployment with no registry bound (no ``ADP_NATIVE_TEST_AUTHORITY_TABLE``) has
+never designated a subject, so ordinary traffic keeps its ordinary path there. Once
+a registry IS bound, its absence at runtime never becomes a negative designation
+read: a configured registry that cannot be built or read fails closed. A configured
 registry can still prove ordinary callers are undesignated while enrollment is
 unavailable. Tool-only stateless admission additionally requires an explicit
 protected runtime binding and complete registered lifecycle prices.
@@ -33,6 +36,12 @@ class NativeTestRuntime:
     admission: TestRunAdmissionService | None = None
     tool_admission: object | None = None
     tool_lifecycle: object | None = None
+    # True once ADP_NATIVE_TEST_AUTHORITY_TABLE names a registry for this
+    # deployment. Distinguishes "the feature is not deployed here" (no registry
+    # was ever bound, so no subject was ever designated: ordinary traffic passes)
+    # from "a registry is bound but cannot be read" (fail closed). Defaults to
+    # True so every composition that hands in a store keeps the strict path.
+    configured: bool = True
 
     def paid_routes(self):
         # Include every provider POST route, even an alias omitted from the shared
@@ -146,7 +155,18 @@ def build_native_test_runtime(gateway):
 
     runtime = NativeTestRuntime(gateway, None)
     table = os.environ.get("ADP_NATIVE_TEST_AUTHORITY_TABLE", "")
+    if table == "":
+        # No registry is bound to this deployment, so the native test boundary is
+        # not adopted here. Shipping the mandatory mount ahead of the table used to
+        # refuse every paid model route platform-wide (403
+        # native_test_registry_unavailable) on each environment that had not run
+        # the registry Terraform yet.
+        runtime.configured = False
+        return runtime
     if not re.fullmatch(r"[A-Za-z0-9_.-]{3,255}", table):
+        # A value IS bound but is not a table name (an ARN, a stray newline). The
+        # operator meant to adopt the boundary; that registry may hold
+        # designations, so this stays configured and fails closed.
         return runtime
     try:
         client = boto3.client(
@@ -233,14 +253,22 @@ class NativeTestRuntimeMiddleware:
             return
         try:
             if self.runtime.store is None:
-                raise AdmissionRefusedError("native_test_registry_unavailable")
-            subject = context._authenticated_subject_id or context.user_id
-            designation = await run_in_threadpool(self.runtime.store.designation, subject)
-            if subject != context.user_id:
-                alias_designation = await run_in_threadpool(self.runtime.store.designation, context.user_id)
-                # A service-account alias cannot erase a designated JWT subject.
-                if designation is not None or alias_designation is not None:
-                    raise AdmissionRefusedError("native_test_designation_refused")
+                if self.runtime.configured:
+                    # A registry is bound to this deployment but could not be
+                    # built: it may hold designations this request cannot see.
+                    raise AdmissionRefusedError("native_test_registry_unavailable")
+                # No registry was ever bound here, so no subject was ever
+                # designated. Ordinary traffic keeps its ordinary path; only a
+                # caller presenting native test headers is still refused below.
+                designation = None
+            else:
+                subject = context._authenticated_subject_id or context.user_id
+                designation = await run_in_threadpool(self.runtime.store.designation, subject)
+                if subject != context.user_id:
+                    alias_designation = await run_in_threadpool(self.runtime.store.designation, context.user_id)
+                    # A service-account alias cannot erase a designated JWT subject.
+                    if designation is not None or alias_designation is not None:
+                        raise AdmissionRefusedError("native_test_designation_refused")
             if designation is None:
                 if any(name.lower() in {CAPABILITY_HEADER.encode(), OPERATION_HEADER.encode()} for name, _ in scope.get("headers", [])):
                     raise AdmissionRefusedError("native_test_designation_refused")

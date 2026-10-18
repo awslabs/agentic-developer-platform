@@ -457,8 +457,10 @@ def create_app() -> FastAPI:
     # Protected workers cannot fall back to a caller-selected run capability.
     app.add_middleware(AgentModelIdentityMiddleware)
 
-    # A consistent designation read precedes every paid model admission. Deploy
-    # the protected registry binding before adopting this mandatory boundary.
+    # A consistent designation read precedes every paid model admission once a
+    # registry is bound (ADP_NATIVE_TEST_AUTHORITY_TABLE). With no registry bound
+    # the boundary passes ordinary traffic; with one bound but unreadable it
+    # fails closed. See native_test_runtime.build_native_test_runtime.
     from src.agentauth.native_test_runtime import install_native_test_runtime
 
     install_native_test_runtime(app)

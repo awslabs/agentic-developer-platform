@@ -164,13 +164,15 @@ is not proof of measured provider success; usage receipts remain authoritative.
 
 ## Protected deployment adoption
 
-The application mount is mandatory. **Configure the protected designation table
-before adopting the application hook.** Without a readable explicit
-`ADP_NATIVE_TEST_AUTHORITY_TABLE`, authenticated model and tool traffic refuses because
-the application cannot prove a caller is undesignated. No feature switch or
-missing-table fallback can remove a previously designated subject's test scope.
-A consistently undesignated caller keeps ordinary behavior even if enrollment
-configuration is unavailable.
+The application mount is mandatory. A deployment with no
+`ADP_NATIVE_TEST_AUTHORITY_TABLE` has never bound a registry and therefore never
+designated a subject, so ordinary model and tool traffic keeps its ordinary path
+there; only a caller presenting native test headers is refused. **Once a table is
+configured, it must stay readable.** With a configured but unreadable registry,
+authenticated model and tool traffic refuses because the application cannot prove
+a caller is undesignated. No feature switch or missing-table fallback can remove a
+previously designated subject's test scope. A consistently undesignated caller
+keeps ordinary behavior even if enrollment configuration is unavailable.
 
 Enrollment additionally requires `ADP_NATIVE_TEST_DEPLOYMENT_ID`, the existing
 `AGENT_AUTHORITY_TABLE` for current tools policy, and the configured Redis

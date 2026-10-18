@@ -160,7 +160,17 @@ async def require_ordinary_tool_identity(request, *, human_id, subject_id, alias
     """
     try:
         runtime = getattr(request.app.state, "native_test_runtime", None)
-        if type(runtime) is not NativeTestRuntime or type(runtime.store) is not NativeTestStore:
+        if type(runtime) is not NativeTestRuntime:
+            raise AdmissionRefusedError("native_test_registry_unavailable")
+        if runtime.store is None and not runtime.configured:
+            # No registry was ever bound to this deployment, so no subject was
+            # ever designated and no native funding record can exist. Ordinary
+            # tool identity stands; only a caller presenting native headers is
+            # refused. Mirrors NativeTestRuntimeMiddleware for the model routes.
+            if any(name in request.headers for name in (CAPABILITY_HEADER, OPERATION_HEADER)):
+                raise AdmissionRefusedError("native_test_designation_refused")
+            return None
+        if type(runtime.store) is not NativeTestStore:
             raise AdmissionRefusedError("native_test_registry_unavailable")
         if not isinstance(subject_id, str) or not subject_id:
             raise AdmissionRefusedError("native_test_subject_unavailable")

@@ -209,6 +209,33 @@ def test_verified_run_receives_only_server_resolved_principal(decision_api):
     )
 
 
+def test_ordinary_tool_authorize_passes_when_no_registry_is_bound_and_refuses_when_bound_but_unbuilt(decision_api):
+    """Mirrors the model-route boundary: an environment with no native test
+    registry bound has never designated anyone, so ordinary tool identity
+    stands. A registry that IS bound but could not be built still fails closed.
+
+    Regression: #8203 refused every /tools/authorize call on a deployment with
+    no ADP_NATIVE_TEST_AUTHORITY_TABLE with 403 native_test_registry_unavailable.
+    """
+    client, _, _, _, budget, _ = decision_api
+    app = client.app
+
+    app.state.native_test_runtime = NativeTestRuntime(app, None, configured=False)
+    reply = client.post("/internal/v1/tools/authorize", json=BODY, headers=HEADERS)
+    assert reply.status_code == 200 and reply.json()["allowed"] is True
+    budget.assert_awaited_once()
+
+    # ...but a caller presenting native test headers is still refused.
+    reply = client.post("/internal/v1/tools/authorize", json=BODY, headers={**HEADERS, "x-adp-native-test-capability": "forged"})
+    assert reply.status_code == 403 and reply.json()["detail"] == "native_test_designation_refused"
+    budget.assert_awaited_once()
+
+    app.state.native_test_runtime = NativeTestRuntime(app, None)  # bound (configured=True) but no store
+    reply = client.post("/internal/v1/tools/authorize", json=BODY, headers=HEADERS)
+    assert reply.status_code == 403 and reply.json()["detail"] == "native_test_registry_unavailable"
+    budget.assert_awaited_once()
+
+
 def test_verified_execution_binds_only_its_own_task_and_story(decision_api):
     client, runtime, _, _, _, _ = decision_api
     pod, caller, _, grant = runtime.authenticate.return_value
