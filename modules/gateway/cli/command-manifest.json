@@ -1217,6 +1217,81 @@
       "capability_source": "/activity/invocations/{invocation_id}/agent/state"
     },
     {
+      "command": "adp agent recover-exit",
+      "helper": "adp-agent.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": null,
+      "flags": [
+        "--audit-at",
+        "--audit-id",
+        "--dry-run",
+        "--expected-attempt",
+        "--expected-credential-epoch",
+        "--expected-workload-uid",
+        "--json",
+        "--operation-id",
+        "--run",
+        "--yes"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET",
+          "POST"
+        ],
+        "paths": [
+          "/activity/invocations/{invocation_id}/reconcile-exit/**"
+        ],
+        "schema": "ExitRecoveryRequest; protected launch owner, unchanged attempt/epoch/workload and server-verified Kubernetes exit evidence"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "adp_common envelope; durable operation receipt preserves failed outcome and provider audit digest"
+      },
+      "tests": [
+        "tests/cli/test_adp_agent.py",
+        "tests/cli/test_command_manifest.py",
+        "tests/activity/test_exit_recovery_routes.py"
+      ],
+      "required_capabilities": [],
+      "capability_source": "/activity/invocations/{invocation_id}/reconcile-exit/preview"
+    },
+    {
+      "command": "adp agent recovery-status",
+      "helper": "adp-agent.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": null,
+      "flags": [
+        "--json",
+        "--operation-id",
+        "--run"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/activity/invocations/{invocation_id}/reconcile-exit/{operation_id}"
+        ],
+        "schema": "ExitRecoveryRequest; protected launch owner, unchanged attempt/epoch/workload and server-verified Kubernetes exit evidence"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "adp_common envelope; durable operation receipt preserves failed outcome and provider audit digest"
+      },
+      "tests": [
+        "tests/cli/test_adp_agent.py",
+        "tests/cli/test_command_manifest.py",
+        "tests/activity/test_exit_recovery_routes.py"
+      ],
+      "required_capabilities": []
+    },
+    {
       "command": "adp agent state",
       "helper": "adp-agent.py",
       "status": "shipped",

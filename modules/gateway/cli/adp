@@ -2148,6 +2148,8 @@ Check what works here, and why something failed:
     agent resume          Resume with the same run; requires explicit intent
     agent steer           Send --instruction TEXT when runtime capability allows
     agent abort           Request abort; acknowledgement alone does not prove exit
+    agent recover-exit    Verify archived worker exit with --dry-run; record failure with --yes
+    agent recovery-status Read the durable recovery receipt by --operation-id
 
     access status|request --tenant ID   Inspect or request tenant membership
     admin access-request list|show|approve|deny   Review exact access requests

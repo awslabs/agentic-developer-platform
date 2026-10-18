@@ -30,6 +30,7 @@ from src.activity.control_schemas import (
 )
 from src.activity.control_service import ControlError, ControlService, validate_command_body
 from src.activity.cost_service import get_cost_by_date_range, get_cost_by_run_ids
+from src.activity.exit_recovery_routes import router as exit_recovery_router
 from src.activity.schemas import (
     ChainListResponse,
     InvocationChainItem,
@@ -50,6 +51,7 @@ from src.shared.schemas.auth import TokenContext
 logger = logging.getLogger("bedrockgateway.activity")
 
 router = APIRouter(tags=["activity"])
+router.include_router(exit_recovery_router)
 
 
 def get_activity_service() -> ActivityService:

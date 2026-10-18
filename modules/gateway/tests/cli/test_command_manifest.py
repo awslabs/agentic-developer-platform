@@ -463,6 +463,10 @@ def test_http_mutations_have_capabilities_and_setup_declares_provider_variants(c
                 assert row["command"] in {"adp agent " + action for action in ("pause", "resume", "steer", "abort")}
                 assert row["helper"] == "adp-agent.py"
                 assert not row["required_capabilities"]  # actual runtime capability, not invented global IDs
+            elif row.get("capability_source") == "/activity/invocations/{invocation_id}/reconcile-exit/preview":
+                assert row["command"] == "adp agent recover-exit"
+                assert row["helper"] == "adp-agent.py"
+                assert not row["required_capabilities"]  # protected ownership and provider exit evidence, not a live control capability
             elif row.get("authentication") in {"task-service-principal", "task-human-standing-policy"}:
                 assert row["required_oauth_scopes"], row["command"]
                 assert not row["required_capabilities"], "Task service tokens must not use human discovery"
