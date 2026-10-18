@@ -587,42 +587,8 @@ async def reconcile_expired_host_key(session_factory, ec2, ssm, store, instance_
             box.auth_readiness = "fenced"
             instance.readiness_class = None
             await db.commit()
-        command_text = (
-            f"set -e; {host_profile_command(launch_template)}"
-            " && rm -f /run/adp/crew-ready && systemctl stop adp-crew-host.service"
-            " && python3 /opt/adp/crew/write_enrollment.py --rotate-key "
-            f"{hashlib.sha256(old_public).hexdigest()}"
-            f" && {crew_key_command()}"
-        )
-        command = await asyncio.to_thread(
-            ssm.send_command, InstanceIds=[instance.provider_instance_id], DocumentName="AWS-RunShellScript",
-            Parameters={"commands": [command_text]}, CloudWatchOutputConfig={"CloudWatchOutputEnabled": False},
-        )
-        try:
-            async with asyncio.timeout(ATTESTATION_TIMEOUT_SECONDS):
-                while True:
-                    try:
-                        result = await asyncio.to_thread(
-                            ssm.get_command_invocation, CommandId=command["Command"]["CommandId"],
-                            InstanceId=instance.provider_instance_id,
-                        )
-                    except ClientError as error:
-                        if error.response.get("Error", {}).get("Code") != "InvocationDoesNotExist":
-                            raise
-                    else:
-                        if result.get("Status") not in {"Pending", "InProgress", "Delayed"}:
-                            break
-                    await asyncio.sleep(ATTESTATION_POLL_SECONDS)
-        except TimeoutError:
-            return False
-        output = result.get("StandardOutputContent", "")
-        if (result.get("Status") != "Success" or not output.startswith("crew-profile-ok\n")
-                or not output.endswith("crew-key-ok\n")):
-            return False
-        new_public = output[len("crew-profile-ok\n"):-len("crew-key-ok\n")]
-        if (not 512 <= len(new_public) <= 2048 or not new_public.startswith("-----BEGIN PUBLIC KEY-----\n")
-                or not new_public.endswith("-----END PUBLIC KEY-----\n")
-                or new_public.encode("ascii") == old_public):
+        new_public = await rotate_host_key(ssm, instance, old_public, launch_template=launch_template)
+        if new_public is None:
             return False
         await db.refresh(box)
         await db.refresh(instance)
@@ -632,8 +598,134 @@ async def reconcile_expired_host_key(session_factory, ec2, ssm, store, instance_
                                       provider_instance_id=instance.provider_instance_id, user_id=box.user_id,
                                       org_id=box.org_id, deployment_id=box.deployment_id) is None):
             return False
-        instance.enrollment_public_key = new_public.encode("ascii")
+        instance.enrollment_public_key = new_public
         box.auth_readiness = "pending"
+        await db.commit()
+        return True
+
+
+async def rotate_host_key(ssm, instance, old_public, *, launch_template):
+    """Retire ``old_public`` on the host and read back its replacement, or ``None`` when the host did not prove one.
+
+    The host refuses to rotate while its run is ready, so the command first clears the readiness receipt
+    and stops the host service; ``write_enrollment.py --rotate-key`` is idempotent for the same retired digest.
+    """
+    command_text = (
+        f"set -e; {host_profile_command(launch_template)}"
+        " && rm -f /run/adp/crew-ready && systemctl stop adp-crew-host.service"
+        " && python3 /opt/adp/crew/write_enrollment.py --rotate-key "
+        f"{hashlib.sha256(old_public).hexdigest()}"
+        f" && {crew_key_command()}"
+    )
+    command = await asyncio.to_thread(
+        ssm.send_command, InstanceIds=[instance.provider_instance_id], DocumentName="AWS-RunShellScript",
+        Parameters={"commands": [command_text]}, CloudWatchOutputConfig={"CloudWatchOutputEnabled": False},
+    )
+    try:
+        async with asyncio.timeout(ATTESTATION_TIMEOUT_SECONDS):
+            while True:
+                try:
+                    result = await asyncio.to_thread(
+                        ssm.get_command_invocation, CommandId=command["Command"]["CommandId"],
+                        InstanceId=instance.provider_instance_id,
+                    )
+                except ClientError as error:
+                    if error.response.get("Error", {}).get("Code") != "InvocationDoesNotExist":
+                        raise
+                else:
+                    if result.get("Status") not in {"Pending", "InProgress", "Delayed"}:
+                        break
+                await asyncio.sleep(ATTESTATION_POLL_SECONDS)
+    except TimeoutError:
+        return None
+    output = result.get("StandardOutputContent", "")
+    if (result.get("Status") != "Success" or not output.startswith("crew-profile-ok\n")
+            or not output.endswith("crew-key-ok\n")):
+        return None
+    new_public = output[len("crew-profile-ok\n"):-len("crew-key-ok\n")]
+    if (not 512 <= len(new_public) <= 2048 or not new_public.startswith("-----BEGIN PUBLIC KEY-----\n")
+            or not new_public.endswith("-----END PUBLIC KEY-----\n")
+            or new_public.encode("ascii") == old_public):
+        return None
+    return new_public.encode("ascii")
+
+
+async def reconcile_expired_enrollment(session_factory, ec2, ssm, device_id, *, launch_template):
+    """Rotate a host key that an expired, never-consumed enrollment has burned.
+
+    The owner's approval (POST host-enrollment) binds a device row to the digest of the host's current
+    key and refuses any later approval that reuses a digest already on file. When that approval lapses
+    before the controller consumes it (controller outage, owner never sealed it), the current key can
+    never be approved again, yet nothing fenced the host and no run exists, so the expired-run rotation
+    never fires (dev, 2026-10-18: every re-click answered "Host enrollment requires a new public key").
+    Rotating here lets the next approval succeed; rows for retired keys or generations are only closed.
+    """
+    if (launch_template is None or not launch_template.profile_revision
+            or not launch_template.source_revision):
+        return False
+    async with session_factory() as db:
+        device = await db.get(DevBoxDevice, device_id, with_for_update=True)
+        if device is None or device.enrollment_consumed_at or device.revoked_at:
+            return False
+        now = datetime.now(UTC)
+        expiry = device.enrollment_expires_at
+        if not expiry or expiry.replace(tzinfo=expiry.tzinfo or UTC) > now:
+            return False
+        box = await db.scalar(select(DevBox).where(DevBox.id == device.box_id).with_for_update())
+        instance = await db.get(DevBoxInstance, device.instance_id) if device.instance_id else None
+        if box is None or box.profile != "crew" or box.status != "running" or box.desired_state != "running":
+            return False
+        if (instance is None or instance.box_id != box.id
+                or device.machine_generation != box.machine_generation
+                or instance.machine_generation != box.machine_generation
+                or not instance.enrollment_public_key
+                or hashlib.sha256(instance.enrollment_public_key).hexdigest() != device.public_key_digest):
+            # A retired generation or an already-rotated key: the row can never be approved or consumed.
+            device.revoked_at = now
+            device.sealed_enrollment = None
+            await db.commit()
+            return False
+        pending = await db.scalar(select(DevBoxDevice.id).where(
+            DevBoxDevice.box_id == box.id, DevBoxDevice.machine_generation == box.machine_generation,
+            DevBoxDevice.enrollment_consumed_at.is_(None), DevBoxDevice.revoked_at.is_(None),
+            DevBoxDevice.enrollment_expires_at > now,
+        ))
+        active = await db.scalar(select(DevBoxAccessSession.id).where(
+            DevBoxAccessSession.box_id == box.id,
+            DevBoxAccessSession.machine_generation == box.machine_generation,
+            DevBoxAccessSession.terminated_at.is_(None),
+        ))
+        # A live approval or run owns this key; the expired-run path (reconcile_expired_host_key) rotates fenced hosts.
+        if pending or active or box.auth_readiness == "fenced":
+            return False
+        if (not await ec2_crew_allowed(db, box.org_id)
+                or not release_image_matches(box, instance, launch_template)
+                or await current_host(db, box_id=box.id, generation=box.machine_generation,
+                                      provider_instance_id=instance.provider_instance_id, user_id=box.user_id,
+                                      org_id=box.org_id, deployment_id=box.deployment_id) is None):
+            return False
+        try:
+            observed = await asyncio.to_thread(owned_instance, ec2, instance.provider_instance_id, ownership_tags(box, box))
+        except ValueError:
+            return False
+        if observed.get("State", {}).get("Name") != "running" or observed.get("ImageId") != launch_template.image_id:
+            return False
+        old_public = instance.enrollment_public_key
+        new_public = await rotate_host_key(ssm, instance, old_public, launch_template=launch_template)
+        if new_public is None:
+            return False
+        await db.refresh(box)
+        await db.refresh(instance)
+        await db.refresh(device)
+        if (instance.enrollment_public_key != old_public or device.enrollment_consumed_at or device.revoked_at
+                or not await ec2_crew_allowed(db, box.org_id)
+                or await current_host(db, box_id=box.id, generation=box.machine_generation,
+                                      provider_instance_id=instance.provider_instance_id, user_id=box.user_id,
+                                      org_id=box.org_id, deployment_id=box.deployment_id) is None):
+            return False
+        instance.enrollment_public_key = new_public
+        device.revoked_at = now
+        device.sealed_enrollment = None
         await db.commit()
         return True
 

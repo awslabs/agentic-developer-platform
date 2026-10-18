@@ -33,6 +33,7 @@ from controller.identity import (  # noqa: E402
     crew_profile_command,
     deliver_sealed_enrollment,
     reconcile_enrollment,
+    reconcile_expired_enrollment,
     reconcile_expired_host_key,
     reconcile_host_fingerprint,
     reconcile_host_key,
@@ -3045,3 +3046,212 @@ async def test_controller_attests_box_then_stores_only_public_fingerprint(approv
         (await db.get(DevBox, "host-box")).machine_generation = 2
     assert not await reconcile_host_fingerprint(factory, OwnedBox(image_id="ami-approved"), witness, instance_id, launch_template=template)
     assert len(witness.requests) == 1
+
+
+class BurnedKeyRotationProof:
+    """Fake SSM for the expired-approval rotation: one shell command that retires ``old_digest`` and prints ``replacement``."""
+
+    def __init__(self, old_digest, replacement, *, status="Failed"):
+        self.old_digest = old_digest
+        self.replacement = replacement
+        self.status = status
+        self.requests = 0
+
+    def send_command(self, **arguments):
+        self.requests += 1
+        assert arguments["InstanceIds"] == ["i-0123456789abcdef0"]
+        command = arguments["Parameters"]["commands"]
+        assert len(command) == 1 and f"--rotate-key {self.old_digest}" in command[0]
+        assert (
+            command[0].index("rm -f /run/adp/crew-ready")
+            < command[0].index("systemctl stop adp-crew-host.service")
+            < command[0].index("--rotate-key")
+        )
+        assert arguments["CloudWatchOutputConfig"] == {"CloudWatchOutputEnabled": False}
+        return {"Command": {"CommandId": "burned-rotate-command"}}
+
+    def get_command_invocation(self, **arguments):
+        assert arguments == {"CommandId": "burned-rotate-command", "InstanceId": "i-0123456789abcdef0"}
+        return {
+            "Status": self.status,
+            "StandardOutputContent": f"crew-profile-ok\n{self.replacement.decode()}crew-key-ok\n" if self.status == "Success" else "",
+        }
+
+
+async def _burn_current_key(factory, approval, old_public):
+    """Make the fixture's approval an expired, never-consumed row that names the host's current key."""
+    async with factory() as db:
+        instance = await db.scalar(select(DevBoxInstance))
+        instance.image_ref = "ami-approved"
+        instance.enrollment_public_key = old_public
+        device = await db.get(DevBoxDevice, approval["device_id"])
+        device.public_key_digest = hashlib.sha256(old_public).hexdigest()
+        device.enrollment_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        device.sealed_enrollment = None
+        await db.commit()
+    return device.id
+
+
+@pytest.mark.asyncio
+async def test_expired_unconsumed_approval_rotates_the_burned_host_key(approved, tmp_path):
+    from controller.launch import LaunchTemplate
+
+    factory, approval, url = approved
+    old_public = generate_key(root=tmp_path / "old", trusted_uid=os.getuid())
+    replacement = generate_key(root=tmp_path / "replacement", trusted_uid=os.getuid())
+    device_id = await _burn_current_key(factory, approval, old_public)
+    template = LaunchTemplate(
+        "lt-example", "4", "us-east-1", image_id="ami-approved", revision="r1", profile_revision="crew-r1", source_revision="a" * 40
+    )
+    provider = Instance(image_id="ami-approved")
+    ssm = BurnedKeyRotationProof(hashlib.sha256(old_public).hexdigest(), replacement)
+
+    # The owner cannot approve again while the current key is on file for the lapsed row.
+    retry = client(factory, context("alice-sub")).post(url, json={"public_key_digest": hashlib.sha256(old_public).hexdigest()})
+    assert retry.status_code == 409 and "new public key" in retry.json()["detail"]
+
+    # A failed rotation leaves the row open so the next tick retries.
+    assert not await reconcile_expired_enrollment(factory, provider, ssm, device_id, launch_template=template)
+    assert ssm.requests == 1
+    async with factory() as db:
+        device = await db.get(DevBoxDevice, device_id)
+        instance = await db.scalar(select(DevBoxInstance))
+        assert device.revoked_at is None and instance.enrollment_public_key == old_public
+
+    ssm.status = "Success"
+    assert await reconcile_expired_enrollment(factory, provider, ssm, device_id, launch_template=template)
+    assert ssm.requests == 2
+    async with factory() as db:
+        box = await db.get(DevBox, "host-box")
+        device = await db.get(DevBoxDevice, device_id)
+        instance = await db.scalar(select(DevBoxInstance))
+        assert instance.enrollment_public_key == replacement
+        assert device.revoked_at is not None and device.sealed_enrollment is None
+        # Never enrolled: the box stays in its pre-enrollment readiness rather than pretending a run is pending.
+        assert box.auth_readiness == "unknown" and box.status == "running"
+
+    # Closed rows are not rotated twice, and the owner's next approval now succeeds with the replacement.
+    assert not await reconcile_expired_enrollment(factory, provider, ssm, device_id, launch_template=template)
+    assert ssm.requests == 2
+    approved_again = client(factory, context("alice-sub")).post(url, json={"public_key_digest": hashlib.sha256(replacement).hexdigest()})
+    assert approved_again.status_code == 201
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("guard", ["pending_approval", "live_run", "fenced_host", "stale_generation", "retired_key"])
+async def test_expired_approval_rotation_defers_to_live_state_and_only_closes_dead_rows(approved, tmp_path, guard):
+    from controller.launch import LaunchTemplate
+
+    factory, approval, _ = approved
+    old_public = generate_key(root=tmp_path / "old", trusted_uid=os.getuid())
+    replacement = generate_key(root=tmp_path / "replacement", trusted_uid=os.getuid())
+    device_id = await _burn_current_key(factory, approval, old_public)
+    now = datetime.now(UTC)
+    async with factory() as db:
+        device = await db.get(DevBoxDevice, device_id)
+        box = await db.get(DevBox, "host-box")
+        if guard == "pending_approval":
+            db.add(
+                DevBoxDevice(
+                    id="sibling-approval",
+                    box_id=device.box_id,
+                    user_id=device.user_id,
+                    org_id=device.org_id,
+                    deployment_id=device.deployment_id,
+                    machine_generation=device.machine_generation,
+                    instance_id=device.instance_id,
+                    public_key_digest="b" * 64,
+                    enrollment_digest="c" * 64,
+                    enrollment_expires_at=now + timedelta(minutes=4),
+                    auth_epoch=0,
+                )
+            )
+        elif guard == "live_run":
+            db.add(
+                DevBoxAccessSession(
+                    box_id=device.box_id,
+                    user_id=device.user_id,
+                    org_id=device.org_id,
+                    deployment_id=device.deployment_id,
+                    machine_generation=device.machine_generation,
+                    device_id=device.id,
+                    expires_at=now + timedelta(minutes=4),
+                    provider_session_ref="run-live",
+                )
+            )
+        elif guard == "fenced_host":
+            box.auth_readiness = "fenced"
+        elif guard == "stale_generation":
+            box.machine_generation = 2  # the box was replaced; the row names the retired generation
+        elif guard == "retired_key":
+            device.public_key_digest = "d" * 64
+        await db.commit()
+    template = LaunchTemplate(
+        "lt-example", "4", "us-east-1", image_id="ami-approved", revision="r1", profile_revision="crew-r1", source_revision="a" * 40
+    )
+    ssm = BurnedKeyRotationProof(hashlib.sha256(old_public).hexdigest(), replacement, status="Success")
+    assert not await reconcile_expired_enrollment(factory, Instance(image_id="ami-approved"), ssm, device_id, launch_template=template)
+    assert ssm.requests == 0
+    async with factory() as db:
+        device = await db.get(DevBoxDevice, device_id)
+        instance = await db.scalar(select(DevBoxInstance))
+        assert instance.enrollment_public_key == old_public
+        closed = guard in {"stale_generation", "retired_key"}
+        assert (device.revoked_at is not None) is closed
+
+
+@pytest.mark.asyncio
+async def test_controller_tick_rotates_only_expired_unconsumed_approvals(approved, run_store, monkeypatch, tmp_path):
+    from controller.launch import LaunchTemplate
+    from controller.worker import scan_once
+
+    factory, approval, _ = approved
+    old_public = generate_key(root=tmp_path / "old", trusted_uid=os.getuid())
+    device_id = await _burn_current_key(factory, approval, old_public)
+    async with factory() as db:
+        device = await db.get(DevBoxDevice, device_id)
+        db.add(
+            DevBoxDevice(
+                id="live-approval",
+                box_id=device.box_id,
+                user_id=device.user_id,
+                org_id=device.org_id,
+                deployment_id=device.deployment_id,
+                machine_generation=device.machine_generation,
+                instance_id=device.instance_id,
+                public_key_digest="b" * 64,
+                enrollment_digest="c" * 64,
+                enrollment_expires_at=datetime.now(UTC) + timedelta(minutes=4),
+                auth_epoch=0,
+            )
+        )
+        await db.commit()
+    template = LaunchTemplate(
+        "lt-example", "4", "us-east-1", image_id="ami-approved", revision="r1", profile_revision="crew-r1", source_revision="a" * 40
+    )
+    expired, live = [], []
+
+    async def record_expired(_factory, _ec2, _ssm, observed_id, *, launch_template):
+        expired.append((observed_id, launch_template.profile_revision))
+        return False
+
+    async def record_live(_factory, _ec2, _ssm, _store, observed_id, *, launch_template):
+        live.append(observed_id)
+
+    async def ignore(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr("controller.worker.reconcile_expired_enrollment", record_expired)
+    monkeypatch.setattr("controller.worker.reconcile_enrollment", record_live)
+    monkeypatch.setattr("controller.worker.reconcile_host_fingerprint", ignore)
+    await scan_once(
+        factory,
+        Instance(image_id="ami-approved"),
+        InstanceProof(challenge_digest="unused"),
+        "test-deployment",
+        template,
+        "worker",
+        run_store=run_store,
+    )
+    assert expired == [(device_id, "crew-r1")]
+    assert live == ["live-approval"]

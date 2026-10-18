@@ -31,6 +31,7 @@ from src.shared.models.onboarding import TenantMembership
 from controller.cleanup import reconcile_release
 from controller.identity import (
     reconcile_enrollment,
+    reconcile_expired_enrollment,
     reconcile_expired_host_key,
     reconcile_host_fingerprint,
     reconcile_host_key,
@@ -580,6 +581,32 @@ async def scan_once(
                 device_id,
                 launch_template=launch_template,
             )
+    # Approvals that lapsed unconsumed burn the host key they named (the owner route refuses a reused
+    # digest); rotate it so the owner's next approval can succeed, and close rows that can never be.
+    async with session_factory() as db:
+        expired_devices = list(
+            (
+                await db.scalars(
+                    select(DevBoxDevice.id)
+                    .join(DevBox, DevBox.id == DevBoxDevice.box_id)
+                    .where(
+                        DevBoxDevice.deployment_id == deployment_id,
+                        DevBoxDevice.enrollment_consumed_at.is_(None),
+                        DevBoxDevice.revoked_at.is_(None),
+                        DevBoxDevice.enrollment_expires_at <= datetime.now(UTC),
+                        DevBox.profile == "crew",
+                        DevBox.status == "running",
+                        DevBox.desired_state == "running",
+                    )
+                    .order_by(DevBoxDevice.enrollment_expires_at)
+                    .limit(32)
+                )
+            ).all()
+        )
+    for device_id in expired_devices:
+        await reconcile_expired_enrollment(
+            session_factory, ec2, ssm, device_id, launch_template=launch_template
+        )
     if run_store.host_role_arn and launch_template and launch_template.profile_revision:
         async with session_factory() as db:
             pending_ids = list(
