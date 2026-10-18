@@ -647,6 +647,91 @@ async def _unfinished_bound_review(session: AsyncSession, claim: OrchestrationWo
     return False
 
 
+async def _unfinished_committed_reviewer(session: AsyncSession, claim: OrchestrationWorkClaim) -> bool:
+    """Retain exactly the current reviewer lane, including a missing handoff.
+
+    A failed developer must still release normally. Persona text alone is not
+    enough: the current SQL execution, action and trusted dispatch must all bind
+    the run which actually owns this claim generation (#8142).
+    """
+    import json
+
+    from .execution_state import TERMINAL_EXECUTION_STATUSES
+    from .models import OrchestrationAction, OrchestrationDecision, OrchestrationExecution, OrchestrationNode
+    from .pr_bindings import active_binding_for_node, binding_scope_matches
+    from .review_cycle_dispatch import ACTOR, continuation_run_id, receipt_id
+
+    if claim.owner_kind != OwnerKind.ENGINE_FLOW.value or not claim.active_run_id or claim.claim_event_id != claim.active_run_id:
+        return False
+    rows = await session.execute(
+        select(OrchestrationExecution, OrchestrationNode)
+        .join(OrchestrationNode, OrchestrationNode.id == OrchestrationExecution.node_id)
+        .where(
+            OrchestrationExecution.org_id == claim.org_id,
+            OrchestrationExecution.flow_id == claim.owner_ref,
+            OrchestrationExecution.claim_id == claim.id,
+            OrchestrationExecution.claim_generation == claim.generation,
+            OrchestrationExecution.status.notin_([s.value for s in TERMINAL_EXECUTION_STATUSES]),
+            OrchestrationNode.org_id == claim.org_id,
+            OrchestrationNode.flow_id == claim.owner_ref,
+            OrchestrationNode.kind == "story",
+            OrchestrationNode.state.in_(["running", "awaiting_merge"]),
+            OrchestrationNode.attempts == OrchestrationExecution.cycle,
+        )
+        .execution_options(populate_existing=True)
+    )
+    for execution, node in rows:
+        binding = await active_binding_for_node(session, org_id=claim.org_id, node_id=node.id, attempt=node.attempts)
+        if binding is None or not binding_scope_matches(binding, node) or binding.provider_repository_id != claim.provider_repository_id:
+            continue
+        actions = await session.scalars(
+            select(OrchestrationAction)
+            .where(
+                OrchestrationAction.org_id == claim.org_id,
+                OrchestrationAction.execution_id == execution.id,
+                OrchestrationAction.kind == "review_cycle_dispatch",
+            )
+            .order_by(OrchestrationAction.created_at.desc(), OrchestrationAction.id.desc())
+            .limit(101)
+        )
+        action = next((a for a in actions if continuation_run_id(a.operation_key) == claim.active_run_id), None)
+        if action is None:
+            continue
+        row = await session.get(OrchestrationDecision, receipt_id(action.operation_key))
+        try:
+            saved = json.loads(row.reason) if row else {}
+            expected = saved.get("envelope", {}).get("review_expect", {})
+            if (
+                row is not None
+                and row.org_id == claim.org_id
+                and row.flow_id == claim.owner_ref
+                and row.node_id == node.id
+                and row.actor_kind == "service"
+                and row.actor_id == ACTOR
+                and row.kind == "agent_dispatched"
+                and saved.get("run_id") == claim.active_run_id
+                and saved.get("operation_key") == action.operation_key
+                and saved.get("execution_id") == execution.id
+                and saved.get("accepted_plan_version") == execution.accepted_plan_version
+                and saved.get("claim_generation") == claim.generation
+                and saved.get("action") == action.detail.get("action")
+                and saved.get("action") in {"review", "repair"}
+                and saved.get("envelope", {}).get("persona") == "agent-codex-reviewer"
+                and expected.get("claim_id") == claim.id
+                and expected.get("claim_generation") == claim.generation
+                and expected.get("node_id") == node.id
+                and expected.get("cycle") == execution.cycle
+                and expected.get("execution_id") == execution.id
+                and action.detail.get("binding_id") == binding.id
+                and action.detail.get("accepted_scope") == binding.accepted_scope
+                and int(str(node.issue_ref).lstrip("#")) == claim.issue_number
+            ):
+                return True
+        except (TypeError, ValueError, AttributeError):
+            continue
+    return False
+
+
 async def release_work(
     session: AsyncSession,
     *,
@@ -724,7 +809,11 @@ async def release_work(
     # A successful developer report is not the end of a bound review lane. If
     # handoff reporting failed, releasing would also remove its execution from
     # the due scan. Failed developers still use the existing failure recovery.
-    if pending is not None or (reason is ReleaseReason.COMPLETED and await _unfinished_bound_review(session, claim)):
+    if (
+        pending is not None
+        or (reason is ReleaseReason.COMPLETED and await _unfinished_bound_review(session, claim))
+        or (reason is ReleaseReason.FAILED and await _unfinished_committed_reviewer(session, claim))
+    ):
         return ClaimReceipt(
             disposition=Disposition.BLOCKED,
             claim_id=claim.id,

@@ -112,8 +112,18 @@ async def next_turn(client, token, *, workload="sandbox-token", **changes):
     )
 
 
-async def test_bound_sandbox_reads_only_its_accepted_turn(mailbox):
+async def test_bound_sandbox_reads_only_its_accepted_turn(mailbox, monkeypatch):
     client, runtime, token, _, envelope = mailbox
+    # Prompt rendering happens after fixture admission. Its audit timestamp is
+    # the request clock, and must not depend on staying in the same wall second.
+    rendered_at = runtime[-1] + 2
+
+    class RenderClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.fromtimestamp(rendered_at, tz)
+
+    monkeypatch.setattr(chat_model, "datetime", RenderClock)
     response = await next_turn(client, token)
     assert response.status_code == 200, response.text
     assert response.headers["cache-control"] == "no-store"
@@ -135,7 +145,8 @@ async def test_bound_sandbox_reads_only_its_accepted_turn(mailbox):
     execution = runtime[1].store._read("TENANT#tenant", "EXEC#run-user")
     assert execution["chat_prompt_revision"] == {"S": rendered.prompt_revision}
     assert execution["chat_prompt_persona_source"] == {"S": "rules"}
-    assert execution["chat_prompt_rendered_at"] == {"N": str(runtime[-1])}
+    assert execution["chat_prompt_rendered_at"] == {"N": str(rendered_at)}
+    rendered_at += 2
     again = await next_turn(client, token)
     assert again.status_code == 200, again.text
     assert again.json()["prompt_revision"] == rendered.prompt_revision

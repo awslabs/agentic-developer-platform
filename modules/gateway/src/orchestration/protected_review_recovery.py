@@ -139,6 +139,13 @@ async def request_recovery(session, *, org_id, node_id, actor_id, actor_role, re
     from .dispatch_pass import attempt_run_id
     from .review_cycle_dispatch import ReviewCycleServices
 
+    if request.mode == "review_released_reviewer":
+        from .released_reviewer_recovery import request_recovery as released_recovery
+
+        return await released_recovery(
+            session, org_id=org_id, node_id=node_id, actor_id=actor_id, actor_role=actor_role, request=request, accept=accept, services=services
+        )
+
     if request.mode == "review_existing_work":
         from .retained_work_recovery import request_recovery as retained_recovery
 

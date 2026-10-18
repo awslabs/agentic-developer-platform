@@ -246,9 +246,10 @@ class ReviewCycleServices:
                 services=self,
                 head_sha=await self.head(binding),
             )
+            from .released_reviewer_recovery import CONTRACT as RELEASED_REVIEWER_CONTRACT
             from .retained_work_recovery import CONTRACT as RETAINED_WORK_CONTRACT
 
-            if recovered.get("contract") == RETAINED_WORK_CONTRACT and action is not Action.REVIEW:
+            if recovered.get("contract") in {RETAINED_WORK_CONTRACT, RELEASED_REVIEWER_CONTRACT} and action is not Action.REVIEW:
                 raise CycleBlockedError("recovery_action_not_authorized", BlockCode.AUTHORITY_UNVERIFIABLE)
             return await self.policy_context(session, context, node, binding, run_id, action, values[0], values[1])
         claim = await session.scalar(
@@ -288,7 +289,7 @@ class ReviewCycleServices:
             raise CycleBlockedError("grant_revoked_or_unverifiable", BlockCode.AUTHORITY_UNVERIFIABLE) from None
         return await self.policy_context(session, context, node, binding, run_id, action, raw, grant)
 
-    async def policy_context(self, session, context, node, binding, run_id, action, raw, grant):
+    async def policy_context(self, session, context, node, binding, run_id, action, raw, grant, *, read_only=False):
         """Resolve current policy independently of the caller's ownership proof."""
         inputs = await load_in_force_policy(session, org_id=node.org_id, flow_id=node.flow_id)
         from .plan_lineage import execution_plan_matches
@@ -307,13 +308,17 @@ class ReviewCycleServices:
             )
         ):
             raise CycleBlockedError("policy_changed", BlockCode.AUTHORITY_UNVERIFIABLE)
-        from .flow_meter import reconcile_flow_meter
+        from .flow_meter import read_flow_meter, reconcile_flow_meter
         from .runtime_policy import flow_started_at, policy_github_permissions
 
         # Repair missed settlement first: a review cycle admits no new dispatch,
         # so without this an abandoned strict marker left the meter unreadable and
         # every reviewer refused with spend_unknown for the rest of the flow (#7451).
-        meter = await reconcile_flow_meter(session, org_id=node.org_id, flow_id=node.flow_id, policy=inputs.policy)
+        meter = (
+            await read_flow_meter(org_id=node.org_id, flow_id=node.flow_id, policy=inputs.policy)
+            if read_only
+            else await reconcile_flow_meter(session, org_id=node.org_id, flow_id=node.flow_id, policy=inputs.policy)
+        )
         principal = await resolve_root_user_entity_id(session, node.org_id, grant.authority.human_id)
         auth = await resolve_authorization_context(
             session,
@@ -401,12 +406,11 @@ class ReviewCycleServices:
         return status == "completed"
 
     async def recovery_snapshot(self, session, context, node, binding, dispatches):
-        if not dispatches:
-            from .developer_review_protocol import recovery_snapshot as developer_recovery
+        from .developer_review_protocol import recovery_snapshot as developer_recovery
 
-            recovered = await developer_recovery(session, context, node, binding, self, dispatches)
-            if recovered is not None:
-                return recovered
+        recovered = await developer_recovery(session, context, node, binding, self, dispatches)
+        if recovered is not None:
+            return recovered
         from .protected_review_recovery import recovery_snapshot
 
         return await recovery_snapshot(session, context, node, binding, self, dispatches)
@@ -579,7 +583,7 @@ class ReviewCycleServices:
 
     async def dispatch(self, context, effect):
         try:
-            retained_receipt = None
+            finite_receipt = None
             envelope, grant, metadata = await self.prepare(context, effect)
             await asyncio.to_thread(self.provision, envelope, grant, metadata)
             # Recheck SQL assignment and current grant after provisioning, before
@@ -616,10 +620,11 @@ class ReviewCycleServices:
                         head_sha=await self.head(binding),
                         successor_action=action,
                     )
-                    from .retained_work_recovery import CONTRACT as RETAINED_WORK_CONTRACT
+                    from . import released_reviewer_recovery, retained_work_recovery
 
-                    if recovered.get("contract") == RETAINED_WORK_CONTRACT:
-                        retained_receipt = recovered
+                    for finite in (retained_work_recovery, released_reviewer_recovery):
+                        if recovered.get("contract") == finite.CONTRACT:
+                            finite_receipt = (finite, recovered)
                 _, _, _, principal, _ = await self.authorize(session, context, node, binding, envelope["message_id"], effect.action, reserve=True)
                 if await self.head(binding) != effect.intent.detail["head_sha"]:
                     raise CycleBlockedError("head_changed_before_dispatch")
@@ -651,10 +656,9 @@ class ReviewCycleServices:
             queue = self.queue or _get_sqs_client(cfg.aws_region)
 
             def publish():
-                if retained_receipt is not None:
-                    from .retained_work_recovery import require_unexpired
-
-                    require_unexpired(retained_receipt, reconciliation_required=True)
+                if finite_receipt is not None:
+                    finite, receipt = finite_receipt
+                    finite.require_unexpired(receipt, reconciliation_required=True)
                 return queue.send_message(
                     QueueUrl=cfg.queue_url,
                     MessageBody=json.dumps(envelope),
@@ -800,15 +804,24 @@ class ReviewCycleServices:
             bootstrap_retry = detail.get("bootstrap_retry_of") == detail["active_run_id"] and is_retryable_bootstrap_failure(raw)
             review_retry = detail.get("review_retry_of") == detail["active_run_id"] and failed_review(raw)
             retained_recovery = False
+            released_review_retry = False
             if recovery_id:
                 from .developer_review_protocol import protocol
+                from .released_reviewer_recovery import KIND as RELEASED_REVIEWER_KIND
                 from .retained_work_recovery import KIND as RETAINED_WORK_KIND
 
-                retained_recovery = (await protocol(session, recovery_id)).KIND == RETAINED_WORK_KIND
+                recovery_kind = (await protocol(session, recovery_id)).KIND
+                retained_recovery = recovery_kind == RETAINED_WORK_KIND
+                released_review_retry = (
+                    recovery_kind == RELEASED_REVIEWER_KIND
+                    and detail.get("released_review_retry_of") == raw.get("invocation_id", {}).get("S")
+                    and failed_review(raw)
+                )
             if (
                 not bootstrap_retry
                 and not review_retry
                 and not retained_recovery
+                and not released_review_retry
                 and (raw.get("status") != {"S": "completed"} or raw.get("terminal_outcome") != {"S": "complete"})
             ):
                 raise CycleBlockedError("previous_worker_not_completed")
@@ -816,7 +829,7 @@ class ReviewCycleServices:
                 raise CycleBlockedError("head_changed_before_dispatch")
             delegation_parent = parent
             depth = int(raw["chain_depth"]["N"]) + 1
-            if bootstrap_retry or review_retry:
+            if bootstrap_retry or review_retry or released_review_retry:
                 # Retrying an engine-owned stage is a sibling execution, not a
                 # new delegation by the failed worker. Keep its attenuated grant
                 # below, but attach it to the same verified delegation parent.
@@ -851,7 +864,7 @@ class ReviewCycleServices:
             envelope["source_ref"]["provider_repository_id"] = binding.provider_repository_id
             envelope["intent"]["trigger"] = "engine_review_cycle"
             envelope["correlation"].update(
-                correlation_id=raw["flow_id"]["S"] if retained_recovery else attempt_run_id(node.id, node.attempts),
+                correlation_id=raw["flow_id"]["S"] if retained_recovery or released_review_retry else attempt_run_id(node.id, node.attempts),
                 chain_depth=depth,
                 parent_principal=delegation_parent.principal,
             )

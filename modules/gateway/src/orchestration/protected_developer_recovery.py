@@ -80,8 +80,9 @@ async def parent_authority(session, *, services, node, binding, run_id):
     return raw, grant
 
 
-async def current_policy(session, *, services, context, node, binding, run_id, raw, grant, actor_id, preview=False):
-    values = await services.policy_context(session, context, node, binding, run_id, Action.REVIEW, raw, grant)
+async def current_policy(session, *, services, context, node, binding, run_id, raw, grant, actor_id, preview=False, read_only=False):
+    options = {"read_only": True} if read_only else {}
+    values = await services.policy_context(session, context, node, binding, run_id, Action.REVIEW, raw, grant, **options)
     _, _, inputs, _, _, auth = values
     require(await policy_owner_matches(session, actor_id, inputs.policy), "recovery_policy_owner_required")
     require(

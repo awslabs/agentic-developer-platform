@@ -206,3 +206,40 @@ explicit budget block, with the existing action and spent attempts retained.
 | `retained_renewal_not_expired` | Use the current authorization while it remains valid. |
 | `retained_recovery_expired_reconciliation_required`, `retained_renewal_requires_reconciliation` | Reconcile the existing receipt, protected successor and queue outcome; renewal is unavailable. |
 | `continuation_attempts_exhausted` | Review the independently consumed review-stage allowance; this control never resets it. |
+
+## Restore a prematurely released retained reviewer
+
+If a retained-work reviewer exited failed and its claim was released while the
+same execution remained awaiting review, use the existing review-recovery
+preview and accept endpoints with `mode: "review_released_reviewer"`. Set
+`expected_run_id` to that failed reviewer, and supply the current
+`expected_attempt`, `expected_plan_version`, `expected_head_sha` and owner
+`reason`. Omit `source_run_id` and `reviewer_model`: the server derives the
+original source and preserves the retained review-only authority.
+
+Preview reads the existing meters without reconciling or initializing them. It
+pins the exact protected terminal workload and grant, original dispatch action
+and receipt, retained-work recovery and source, review findings, current claim,
+PR binding and policy. Unknown effects, a newer dispatch or retired dispatch
+ambiguity require reconciliation. Acceptance requires the preview's
+`expected_snapshot` and the current policy owner. It reserves the same claim at
+exactly the next generation and wakes the same execution. Developer attempts,
+execution attempts, original receipts, spend, author and correlation chain stay
+unchanged. The successor is one sibling reviewer under the verified original
+parent, with the prior findings and no additional repair authority (#8142,
+#8063).
+
+The same finite 15-minute window applies. An expired reservation can be renewed
+through a new preview and accept with `renew_decision_id` set to the original
+`released_reviewer_recovery` decision. The server proves that this recovery's
+successor remains unstarted; prior succeeded reviews remain immutable history.
+Renewal preserves the claim generation and any uncommitted operation key.
+`released_reviewer_expired_reconciliation_required` or
+`released_reviewer_renewal_requires_reconciliation` means a dispatch receipt,
+protected successor or changed owner may already exist: reconcile the existing
+operation instead of accepting another recovery. Replaying an acceptance never
+extends its expiry or creates another successor.
+
+New failed-reviewer callbacks retain an unfinished, exactly committed reviewer
+claim even when the original developer handoff is absent. Failed developers
+continue to use the existing failure and retained-work recovery path.

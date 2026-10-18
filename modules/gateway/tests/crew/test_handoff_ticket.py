@@ -460,6 +460,9 @@ def test_websocket_origin_must_equal_the_cloudfront_crew_origin(monkeypatch, ori
                 browser.send_text("hello")
                 assert browser.receive_text() == "hello"
                 browser.send_text("close")
+                # Observe the relay's close before TestClient cancels its app task.
+                # Exiting immediately races the fake upstream's end-of-stream.
+                assert browser.receive() == {"type": "websocket.close", "code": 1000, "reason": ""}
             assert connections[0][0] == "ws://d111crew.cloudfront.net/api/live"
             assert connections[0][1]["origin"] == origin
         else:
