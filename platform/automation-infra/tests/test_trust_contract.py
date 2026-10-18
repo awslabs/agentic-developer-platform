@@ -169,6 +169,30 @@ def test_privileged_jobs_have_protected_context_and_early_oidc(kind):
         assert found, name
 
 
+def test_native_input_runner_delivery_is_exact_and_deployment_setup_follows_oidc():
+    workflow = yaml.safe_load((ROOT / ".github/workflows/tools-platform-deploy.yml").read_text())
+    job = workflow["jobs"]["release"]
+    steps = job["steps"]
+    native = next(i for i, step in enumerate(steps)
+                  if step.get("name") == "Receive original owner approval and explicit native fixture")
+    identity = next(i for i, step in enumerate(steps)
+                    if step.get("uses") == "./.github/actions/trusted-deployment")
+    setup = next(i for i, step in enumerate(steps)
+                 if step.get("uses", "").startswith("hashicorp/setup-terraform@"))
+    apply = next(i for i, step in enumerate(steps)
+                 if step.get("run") == "bash modules/tools/deploy.sh --infra --targets")
+    # This existing-runner read is deliberately before the protected deployment
+    # role. It is not a general exception for cloud setup or owner credentials.
+    assert steps[native] == {
+        "name": "Receive original owner approval and explicit native fixture",
+        "env": {"ADP_TOOLS_SMOKE_NATIVE_ACCESS_TOKEN": "${{ secrets.ADP_TOOLS_SMOKE_NATIVE_ACCESS_TOKEN }}"},
+        "run": "python3 -m modules.tools.platform.scripts.native_smoke_inputs download",
+    }
+    assert native < identity < setup < apply
+    assert any(step.get("name") == "Verify source belongs to reviewed main history"
+               for step in steps[:native])
+
+
 def test_runner_has_no_ambient_credential_and_uses_separate_nodes():
     values = yaml.safe_load((AUTOMATION / "runner-values.yaml").read_text())
     pod = values["template"]["spec"]

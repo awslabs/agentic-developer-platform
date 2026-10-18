@@ -18,7 +18,7 @@ class ReleaseScopeTests(unittest.TestCase):
     def test_schema_only_change_triggers_protected_apply_and_ci(self):
         scope = release_scope(["modules/tools/platform/schemas/github.yaml"])
         self.assertEqual(scope, [{"component": "platform targets", "workflow": "tools-platform-deploy.yml",
-                                  "trigger": "push apply"}])
+                                  "trigger": "dispatch apply with native approval"}])
         for name, event in (("tools-platform-deploy.yml", "push"), ("tools-platform-ci.yml", "pull_request")):
             self.assertIn("modules/tools/platform/schemas/**", workflow(name)["on"][event]["paths"])
         apply = workflow("tools-platform-deploy.yml")["jobs"]["release"]["steps"]

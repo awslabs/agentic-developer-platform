@@ -109,67 +109,12 @@ esac
 ''',
             "sleep": "#!/usr/bin/env bash\nexit 0\n",
             "python3": f'''#!{sys.executable}
-import hashlib
-import io
-import json
 import os
-import runpy
-import subprocess
 import sys
-from pathlib import Path
-from unittest.mock import patch
-
-scenario = os.environ.get("FAKE_SMOKE_SCENARIO", "success")
-calls = []
-
-def authenticate(command, **kwargs):
-    if scenario == "authentication-failure":
-        raise subprocess.CalledProcessError(1, command)
-    assert kwargs["capture_output"] and kwargs["check"]
-    assert "ADP_TOOLS_SMOKE_REFRESH_TOKEN" not in kwargs["env"]
-    if "import" in command:
-        assert kwargs["input"] == "synthetic-refresh-token\\n"
-    return subprocess.CompletedProcess(command, 0, stdout="synthetic-access-token\\n")
-
-def respond(request, **kwargs):
-    calls.append(request.full_url)
-    Path(os.environ["FAKE_SMOKE_LOG"]).write_text(json.dumps(calls))
-    assert request.get_header("Authorization") == "Bearer synthetic-access-token"
-    digest = hashlib.sha256(b"live-discovery-fixture").hexdigest()
-    gateway = os.environ["FAKE_GATEWAY_URL"]
-    status = 200
-    if request.data:
-        packet = json.loads(request.data)
-        assert packet["tool"] == "websearch___search" and packet["arguments"] == {{"query": "example.com"}}
-        assert request.get_header("X-adp-expected-gateway-sha256") == hashlib.sha256(gateway.encode()).hexdigest()
-        payload = {{"request_id": packet["request_id"], "execution_id": "execution", "receipt_id": "receipt",
-                   "status": "confirmed", "result_status": "success",
-                   "gateway_url_sha256": hashlib.sha256(gateway.encode()).hexdigest()}}
-        if scenario == "search-error":
-            payload["result_status"] = "error"
-        if scenario == "search-pending":
-            status = 202
-        if scenario == "unbound-search":
-            payload.pop("gateway_url_sha256")
-    else:
-        if scenario == "wrong-gateway":
-            gateway += "-different"
-        if scenario == "digest-mismatch" and len(calls) == 3:
-            digest = "f" * 64
-        payload = {{"discovery": {{"gateway_url_sha256": hashlib.sha256(gateway.encode()).hexdigest(),
-                                   "tools_list_sha256": digest}}}}
-        if scenario == "discovery-failure":
-            status = 503
-        if scenario == "old-facade":
-            payload = {{"tools": []}}
-    response = io.BytesIO(json.dumps(payload).encode())
-    response.status = status
-    return response
-
-if sys.argv[1].endswith("/platform/scripts/smoke.py"):
-    script = sys.argv.pop(1)
-    with patch("subprocess.run", side_effect=authenticate), patch("urllib.request.OpenerDirector.open", side_effect=respond):
-        runpy.run_path(script, run_name="__main__")
+sys.path.insert(0, {str(ROOT)!r})
+if sys.argv[1:3] == ["-m", "modules.tools.platform.scripts.native_release"]:
+    from modules.tools.platform.tests.release_native_wire import main
+    main(sys.argv[3:])
 else:
     os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
 ''',
@@ -218,16 +163,23 @@ else:
             "ADP_TOOLS_TFVARS_JSON": json.dumps({"aws_account_id": ACCOUNT, "tools_facade_role_arn": FACADE_ROLE, "interceptor_lambda_arn": INTERCEPTOR_ARN, "interceptor_execution_role_arn": INTERCEPTOR_ROLE, "assertion_signing_key_arn": ASSERTION_KEY}),
             "ADP_TOOLS_RELEASE_DIR": str(self.release_dir),
             "ADP_TOOLS_SMOKE_GATEWAY_URL": "https://facade.example.invalid",
-            "ADP_TOOLS_SMOKE_REFRESH_TOKEN": "synthetic-refresh-token",
+            "ADP_TOOLS_SMOKE_EVIDENCE_DIR": str(self.directory / "native-evidence"),
+            "ACTIONS_ID_TOKEN_REQUEST_URL": "https://pipeline.actions.githubusercontent.com/oidc?api-version=1",
+            "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "offline-oidc-request",
+            "AWS_ACCESS_KEY_ID": "offline-access",
+            "AWS_SECRET_ACCESS_KEY": "offline-secret",
+            "AWS_SESSION_TOKEN": "offline-session",
             "ADP_SOURCE_REVISION": "a" * 40,
             "ADP_DEFINITION_REVISION": "b" * 40,
             "ADP_CORRELATION": "c" * 64,
             "GITHUB_ACTIONS": "true",
             "GITHUB_RUN_ID": "18",
-            "GITHUB_RUN_ATTEMPT": "2",
+            "GITHUB_RUN_ATTEMPT": "1",
             "GITHUB_REF": "refs/heads/main",
             "GITHUB_WORKFLOW": "Deploy tools platform",
-            "GITHUB_EVENT_NAME": "push",
+            "GITHUB_EVENT_NAME": "workflow_dispatch",
+            "GITHUB_REPOSITORY": "aws-e/adp",
+            "GITHUB_JOB": "release",
             "FAKE_TF_LOG": str(self.tf_log),
             "FAKE_AWS_LOG": str(self.aws_log),
             "FAKE_OUTPUTS": str(self.outputs),
@@ -243,6 +195,29 @@ else:
             "FAKE_INTERCEPTOR_SHA": digest,
             "FAKE_ALIAS_COUNT_FILE": str(self.directory / "alias-count"),
         }
+
+        from time import time
+        from uuid import uuid4
+        approval = {
+            "version": 1, "run_id": str(uuid4()), "approval_revision": str(uuid4()),
+            "tenant_id": "offline-tenant", "deployment_id": "offline-deployment",
+            "gateway_origin": self.env["ADP_TOOLS_SMOKE_GATEWAY_URL"],
+            "source_revision": "a" * 40, "definition_revision": "b" * 40,
+            "github_run_id": "18", "github_run_attempt": "1",
+        }
+        fixture = {"version": 1, "run_id": approval["run_id"], "approval_revision": approval["approval_revision"],
+                   "contract_sha256": "c" * 64, "arguments": {"query": "explicit approved offline query"}}
+        delivery = {**approval, "run_started_at": int(time()), "expires_at": int(time()) + 300}
+        for variable, value in (
+            ("ADP_TOOLS_SMOKE_APPROVAL_FILE", json.dumps(approval)),
+            ("ADP_TOOLS_SMOKE_FIXTURE_FILE", json.dumps(fixture)),
+            ("ADP_TOOLS_SMOKE_NATIVE_LOGIN_FILE", "fixture.access.signature"),
+            ("ADP_TOOLS_SMOKE_DELIVERY_FILE", json.dumps(delivery)),
+        ):
+            path = self.directory / variable.lower()
+            path.write_text(value)
+            path.chmod(0o600)
+            self.env[variable] = str(path)
 
     def invoke(self):
         return subprocess.run(["bash", str(SCRIPT), "--infra", "--targets"], env=self.env,
@@ -309,7 +284,7 @@ else:
         self.assertIn("alias changed during platform release", result.stderr)
         self.assertIn(" apply ", self.tf_log.read_text())
         self.assertFalse(self.release_dir.exists())
-        self.assertEqual(len(json.loads(self.smoke_log.read_text())), 3)
+        self.assertEqual(len(json.loads(self.smoke_log.read_text())), 7)
         self.assertNotIn("ssm put-parameter", self.aws_log.read_text())
 
     def test_interceptor_configuration_requires_managed_live_alias(self):
@@ -332,6 +307,7 @@ else:
         self.assertIn("key=tools/platform/dev.tfstate", terraform_calls)
         release = json.loads((self.release_dir / "release.json").read_text())
         self.assertEqual(release["gateway_id"], "example")
+        self.assertEqual(release["qualification_status"], "smoke_passed_evidence_pending")
         self.assertEqual(release["kms_key_arn"], KEY_ARN)
         self.assertEqual(release["caller_role_arn"], FACADE_ROLE)
         self.assertEqual(set(release["targets"]), {"websearch", "code-interpreter", "browser"})
@@ -341,13 +317,21 @@ else:
                            for target in ["browser-target", "code-target", "search-target"]]
         self.assertEqual(release["target_sync_revision"], hashlib.sha256(
             json.dumps(revision_values, separators=(",", ":")).encode()).hexdigest())
-        self.assertEqual(json.loads(self.smoke_log.read_text()), [
-            "https://facade.example.invalid/api/agent/tools?live=true",
-            "https://facade.example.invalid/api/agent/tools/call",
-            "https://facade.example.invalid/api/agent/tools?live=true",
-        ])
+        calls = json.loads(self.smoke_log.read_text())
+        self.assertEqual(calls[0], "https://pipeline.actions.githubusercontent.com/oidc?api-version=1&audience=adp-native-test-enrollment-v1")
+        self.assertEqual(calls[1], "https://facade.example.invalid/api/v1/native-tests/capabilities/exchange")
+        self.assertEqual(calls[2], "https://facade.example.invalid/api/agent/tools?live=true")
+        self.assertEqual(calls[3], "https://facade.example.invalid/api/agent/tools/call")
+        self.assertIn("/close?tool=websearch___search", calls[4])
+        self.assertEqual(calls[5], "https://facade.example.invalid/api/agent/tools?live=true")
+        self.assertTrue(calls[6].endswith("/status"))
+        self.assertEqual(release["native_smoke"]["cleanup_status"], "confirmed")
+        self.assertEqual(release["native_smoke"]["funding_status"], "held")
+        self.assertEqual(release["native_smoke"]["accounting_status"], "pending")
+        self.assertFalse(release["native_smoke"]["governance_complete"])
         self.assertEqual(release["interceptor_lambda_arn"], INTERCEPTOR_ARN)
         self.assertEqual(release["interceptor_version"], "42")
+
         self.assertEqual(release["interceptor_code_sha256"], self.env["FAKE_INTERCEPTOR_SHA"])
         self.assertEqual((self.directory / "alias-count").read_text().strip(), "4")
         writes = self.aws_log.read_text()
@@ -375,6 +359,51 @@ else:
         published = json.loads(writes.split("--name /adp/dev/tools/release --value ", 1)[1].split(" --type", 1)[0])
         self.assertEqual(published, release)
 
+    def test_output_only_plan_is_applied_to_persist_state(self):
+        self.plan.write_text(json.dumps({
+            "resource_changes": [],
+            "output_changes": {
+                "shared_tools_lambda_arn": {
+                    "actions": ["create"], "before": None,
+                    "after": f"arn:aws:lambda:us-east-1:{ACCOUNT}:function:adp-dev-shared-tools-shared",
+                },
+                "gateway_url": {"actions": ["no-op"], "before": URL, "after": URL},
+            },
+        }))
+        result = self.invoke()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.tf_log.read_text().splitlines()
+        applies = [call for call in calls if " apply " in call]
+        self.assertEqual(len(applies), 1)
+        self.assertTrue(applies[0].endswith("/platform.tfplan"))
+        self.assertLess(next(index for index, call in enumerate(calls) if " apply " in call),
+                        next(index for index, call in enumerate(calls) if " output -json" in call))
+        self.assertTrue((self.release_dir / "release.json").exists())
+
+    def test_unchanged_outputs_and_resources_do_not_apply(self):
+        self.plan.write_text(json.dumps({
+            "resource_changes": [{
+                "type": "aws_bedrockagentcore_gateway", "address": "aws_bedrockagentcore_gateway.tools",
+                "change": {"actions": ["no-op"]},
+            }],
+            "output_changes": {"gateway_url": {"actions": ["no-op"], "before": URL, "after": URL}},
+        }))
+        result = self.invoke()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(" apply ", self.tf_log.read_text())
+        self.assertIn("0 to add, 0 to change, 0 to destroy", result.stdout)
+
+    def test_output_only_plan_still_requires_smoke_preflight_before_apply(self):
+        self.plan.write_text(json.dumps({
+            "resource_changes": [],
+            "output_changes": {"shared_tools_lambda_arn": {"actions": ["create"]}},
+        }))
+        self.env.pop("ADP_TOOLS_SMOKE_NATIVE_LOGIN_FILE")
+        result = self.invoke()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.tf_log.exists())
+        self.assertFalse(self.smoke_log.exists())
+
     def test_lambda_targets_are_not_synchronized_but_must_be_ready(self):
         # AgentCore rejects SynchronizeGatewayTargets for Lambda targets; the
         # release must still require READY and publish without a sync timestamp.
@@ -390,19 +419,25 @@ else:
 
     def test_smoke_failures_cannot_publish(self):
         for scenario in ("authentication-failure", "discovery-failure", "wrong-gateway", "old-facade",
-                         "search-error", "search-pending", "unbound-search", "digest-mismatch"):
+                         "search-error", "search-pending", "unbound-search", "digest-mismatch",
+                         "close-failure", "cleanup-late", "accounting-unknown"):
             with self.subTest(scenario=scenario):
                 self.env["FAKE_SMOKE_SCENARIO"] = scenario
                 result = self.invoke()
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn("Authenticated MCP smoke failed", result.stderr)
+                self.assertIn("Native authenticated MCP smoke failed", result.stderr)
                 self.assertFalse(self.release_dir.exists())
                 self.assertNotIn("ssm put-parameter", self.aws_log.read_text())
-                self.assertNotIn("synthetic-refresh-token", result.stderr + result.stdout)
-                self.assertNotIn("synthetic-access-token", result.stderr + result.stdout)
+                self.assertNotIn("private-auth-sentinel", result.stderr + result.stdout)
+                self.assertNotIn("fixture.access.signature", result.stderr + result.stdout)
+                evidence = self.directory / "native-evidence/native-smoke.json"
+                report = json.loads(evidence.read_text())
+                self.assertEqual(report["behavioral_status"], "failed")
+                self.assertFalse(report["governance_complete"])
+                evidence.unlink()
 
     def test_missing_smoke_session_refuses_before_apply(self):
-        self.env.pop("ADP_TOOLS_SMOKE_REFRESH_TOKEN")
+        self.env.pop("ADP_TOOLS_SMOKE_NATIVE_LOGIN_FILE")
         result = self.invoke()
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(self.tf_log.exists())
@@ -461,7 +496,7 @@ else:
         self.assertEqual(first.returncode, 0, first.stderr)
         recorded = json.loads(state.read_text())
         self.assertEqual(recorded["stages"]["infra"],
-                         {"status": "command-succeeded", "run_id": 18, "run_attempt": 2})
+                         {"status": "command-succeeded", "run_id": 18, "run_attempt": 1})
         self.assertEqual(self.tf_log.read_text().count(" apply "), 1)
         resume = subprocess.run([*command, "--resume"], env=self.env, cwd=ROOT,
                                 capture_output=True, text=True)
@@ -473,7 +508,7 @@ else:
         (receipt_dir / "infra.json").write_text(json.dumps({
             "stage": "infra", "source_revision": self.env["ADP_SOURCE_REVISION"],
             "account": ACCOUNT, "region": "us-east-1", "environment": "dev",
-            "run_id": 18, "run_attempt": 2, "mode": "apply",
+            "run_id": 18, "run_attempt": 1, "mode": "apply",
             "bindings_sha256": recorded["bindings_sha256"],
             "evidence_type": "independent-runtime",
             "expected_runtime": {"gateway": "sha256:" + "a" * 64},

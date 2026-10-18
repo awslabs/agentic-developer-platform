@@ -9,8 +9,8 @@ from pathlib import PurePosixPath
 
 
 RELEASES = (
-    ("modules/tools/platform/schemas/", "platform targets", "tools-platform-deploy.yml", "push apply"),
-    ("modules/tools/platform/infra/", "platform targets", "tools-platform-deploy.yml", "push apply"),
+    ("modules/tools/platform/schemas/", "platform targets", "tools-platform-deploy.yml", "dispatch apply with native approval"),
+    ("modules/tools/platform/infra/", "platform targets", "tools-platform-deploy.yml", "dispatch apply with native approval"),
     ("modules/tools/platform/bootstrap/", "platform bootstrap", None, "protected bootstrap prerequisite"),
     ("platform/automation-infra/shared-tools-", "platform bootstrap", None, "protected bootstrap prerequisite"),
     ("platform/infra/shared-tools-release-rbac.tf", "platform bootstrap", None, "protected bootstrap prerequisite"),
@@ -23,8 +23,8 @@ RELEASES = (
     ("modules/agent-context/", "Door", "agent-context-deploy.yml", "dispatch"),
     ("modules/agent-factory/agent-worker-image/", "worker image", "agent-worker-image.yml", "push image build"),
     ("modules/tools/task-sdk/", "Task SDK client", "agent-worker-image.yml", "push image build"),
-    ("modules/tools/platform/scripts/", "platform targets", "tools-platform-deploy.yml", "push apply"),
-    ("modules/tools/deploy.sh", "platform targets", "tools-platform-deploy.yml", "push apply"),
+    ("modules/tools/platform/scripts/", "platform targets", "tools-platform-deploy.yml", "dispatch apply with native approval"),
+    ("modules/tools/deploy.sh", "platform targets", "tools-platform-deploy.yml", "dispatch apply with native approval"),
     (".github/workflows/shared-agentcore-tools-deploy.yml", "shared Lambda and Browser", "shared-agentcore-tools-deploy.yml", "dispatch apply"),
 )
 

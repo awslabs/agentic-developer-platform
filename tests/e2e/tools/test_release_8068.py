@@ -74,14 +74,35 @@ def test_shared_receipt_refuses_plan_only_and_mixed_runtime(tmp_path):
             verify_shared_receipt(path, source=SOURCE, environment="dev", account="123456789012")
 
 
-def test_platform_push_guards_mixed_provider_change_before_aws_role():
+def test_platform_release_requires_original_direct_dispatch_and_native_inputs_before_role():
     workflow = yaml.load((Path(__file__).resolve().parents[3] / ".github/workflows/tools-platform-deploy.yml").read_text(),
                          Loader=yaml.BaseLoader)
-    steps = workflow["jobs"]["release"]["steps"]
-    guard = next(index for index, step in enumerate(steps) if "--guard-platform-push" in step.get("run", ""))
-    assume = next(index for index, step in enumerate(steps) if step.get("name") == "Assume environment-scoped deployment role")
-    assert guard < assume
+    release = workflow["jobs"]["release"]
+    assert release["if"] == (
+        "github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' "
+        "&& github.run_attempt == 1 && inputs.mode != 'drift'"
+    )
+    steps = release["steps"]
+    inputs = next(index for index, step in enumerate(steps)
+                  if "native_smoke_inputs download" in step.get("run", ""))
+    assume = next(index for index, step in enumerate(steps)
+                  if step.get("name") == "Assume environment-scoped deployment role")
+    apply = next(index for index, step in enumerate(steps)
+                 if step.get("run") == "bash modules/tools/deploy.sh --infra --targets")
+    setup = next(index for index, step in enumerate(steps)
+                 if step.get("uses", "").startswith("hashicorp/setup-terraform@"))
+    assert inputs < assume < setup < apply
+    assert steps[inputs]["env"]["ADP_TOOLS_SMOKE_NATIVE_ACCESS_TOKEN"] == (
+        "${{ secrets.ADP_TOOLS_SMOKE_NATIVE_ACCESS_TOKEN }}"
+    )
     assert "modules/tools/platform/schemas/**" in workflow["on"]["push"]["paths"]
+    # Pushes still trigger reviewed-source checks. Both schema-only and mixed
+    # releases require dispatch, and mixed changes retain the provider receipt order.
+    assert operator_sequence([CHANGED[0]]) == [
+        {"component": "platform targets", "workflow": "tools-platform-deploy.yml",
+         "trigger": "dispatch apply with native approval"},
+    ]
+    assert operator_sequence(CHANGED) == EXPECTED
 
 MANIFEST = {"platform targets": {"targets": "sha256:" + "c" * 64}}
 WORKFLOW = "tools-platform-deploy.yml"

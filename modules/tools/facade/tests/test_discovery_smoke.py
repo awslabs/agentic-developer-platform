@@ -1,14 +1,13 @@
 import base64
 import hashlib
-import io
 import json
 from types import SimpleNamespace
+from uuid import UUID
 
 import httpx
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from modules.tools.platform.scripts.smoke import verify
 
 from tools_facade import server
 
@@ -60,6 +59,7 @@ def live_wire(monkeypatch):
 
         async def post(self, url, content, headers):
             assert url == ENDPOINT
+            assert headers["Authorization"].startswith("AWS4-HMAC-SHA256 ")
             packet = json.loads(content)
             claims = json.loads(base64.urlsafe_b64decode(headers["x-adp-assertion"] + "=="))["claims"]
             assert claims["method"] == packet["method"]
@@ -141,47 +141,64 @@ def test_discovery_rejects_unbound_or_failed_mcp_responses(live_wire, failure):
     assert response.status_code == 503
 
 
-class FacadeOpener:
-    def __init__(self):
-        self.client = TestClient(server.create_app(gateway=Authority()))
-
-    def open(self, request, **kwargs):
-        response = self.client.request(request.get_method(), request.full_url,
-                                       headers=dict(request.header_items()), content=request.data)
-        result = io.BytesIO(response.content)
-        result.status = response.status_code
-        return result
+CALL = {"tool": SEARCH["name"], "arguments": {"query": "explicit offline search fixture"},
+        "request_id": "00000000-0000-4000-8000-000000000099"}
+CALL_HEADERS = {**HEADERS, "x-adp-expected-gateway-sha256": hashlib.sha256(ENDPOINT.encode()).hexdigest()}
 
 
-def test_smoke_exercises_signed_list_search_and_list_through_facade(live_wire):
-    digest = verify(FacadeOpener(), "https://facade.example.invalid", TOKEN, ENDPOINT)
-    assert digest == hashlib.sha256(json.dumps(
-        [SEARCH, OTHER], sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
-    assert [call["method"] for call in live_wire["calls"]] == ["tools/list", "tools/call", "tools/list"]
-
-
-def test_smoke_cannot_pass_against_different_deployed_gateway(live_wire):
-    with pytest.raises(ValueError, match="does not match"):
-        verify(FacadeOpener(), "https://facade.example.invalid", TOKEN, ENDPOINT + "-different")
-    assert [call["method"] for call in live_wire["calls"]] == ["tools/list"]
+def test_search_returns_bound_success_receipt_from_signed_dispatch(live_wire):
+    response = TestClient(server.create_app(gateway=Authority())).post(
+        "/api/agent/tools/call", headers=CALL_HEADERS, json=CALL)
+    assert response.status_code == 200
+    receipt = response.json()
+    assert receipt["status"] == "confirmed" and receipt["result_status"] == "success"
+    assert receipt["request_id"] == CALL["request_id"]
+    assert receipt["receipt_id"] == "authorized-receipt"
+    assert receipt["gateway_url_sha256"] == CALL_HEADERS["x-adp-expected-gateway-sha256"]
+    assert str(UUID(receipt["execution_id"])) == receipt["execution_id"]
+    packet, = live_wire["calls"]
+    assert packet["method"] == "tools/call"
+    assert packet["params"] == {"name": SEARCH["name"], "arguments": {
+        **CALL["arguments"], "execution_id": receipt["execution_id"], "request_id": CALL["request_id"],
+    }}
 
 
 def test_search_cannot_run_on_a_facade_bound_to_another_gateway(live_wire):
-    response = TestClient(server.create_app(gateway=Authority())).post("/api/agent/tools/call", headers={
-        **HEADERS, "x-adp-expected-gateway-sha256": "f" * 64,
-    }, json={"tool": SEARCH["name"], "arguments": {"query": "example.com"},
-             "request_id": "00000000-0000-4000-8000-000000000099"})
+    response = TestClient(server.create_app(gateway=Authority())).post(
+        "/api/agent/tools/call", headers={**HEADERS, "x-adp-expected-gateway-sha256": "f" * 64}, json=CALL)
     assert response.status_code == 409
+    assert response.json() == {"detail": "deployed gateway mismatch"}
     assert live_wire["calls"] == []
 
 
-def test_search_provider_failure_fails_smoke(live_wire):
+def test_search_provider_failure_preserves_unconfirmed_original_receipt(live_wire):
     live_wire["search_error"] = True
-    with pytest.raises(ValueError, match="did not complete successfully"):
-        verify(FacadeOpener(), "https://facade.example.invalid", TOKEN, ENDPOINT)
+    response = TestClient(server.create_app(gateway=Authority())).post(
+        "/api/agent/tools/call", headers=CALL_HEADERS, json=CALL)
+    assert response.status_code == 202
+    receipt = response.json()
+    assert receipt["status"] == "unknown"
+    assert receipt["request_id"] == CALL["request_id"]
+    assert receipt["receipt_id"] == "authorized-receipt"
+    assert str(UUID(receipt["execution_id"])) == receipt["execution_id"]
+    assert "result_status" not in receipt and "result" not in receipt
+    assert [call["method"] for call in live_wire["calls"]] == ["tools/call"]
 
 
-def test_changed_live_schema_cannot_be_published_under_initial_digest(live_wire):
+def test_live_discovery_digest_reflects_current_provider_schema(live_wire):
+    client = TestClient(server.create_app(gateway=Authority()))
+    before = client.get("/api/agent/tools?live=true", headers=HEADERS)
+    assert before.status_code == 200
     live_wire["change_after_search"] = True
-    with pytest.raises(ValueError, match="digest changed"):
-        verify(FacadeOpener(), "https://facade.example.invalid", TOKEN, ENDPOINT)
+    searched = client.post("/api/agent/tools/call", headers=CALL_HEADERS, json=CALL)
+    assert searched.status_code == 200
+    after = client.get("/api/agent/tools?live=true", headers=HEADERS)
+    assert after.status_code == 200
+    # The visible entitlement set is unchanged, but removing another raw
+    # provider tool changes the discovery fingerprint returned by the server.
+    assert before.json()["tools"] == after.json()["tools"]
+    assert before.json()["discovery"]["tools_list_sha256"] == hashlib.sha256(json.dumps(
+        [SEARCH, OTHER], sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
+    assert after.json()["discovery"]["tools_list_sha256"] == hashlib.sha256(json.dumps(
+        [SEARCH], sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
+    assert [call["method"] for call in live_wire["calls"]] == ["tools/list", "tools/call", "tools/list"]

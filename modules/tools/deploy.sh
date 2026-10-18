@@ -23,7 +23,7 @@ expected_account=${ADP_TOOLS_ACCOUNT_ID:?Set the confirmed target account}
 if [[ "$mode" != plan ]]; then
   [[ "${GITHUB_ACTIONS:-}" == true && "${GITHUB_REF:-}" == refs/heads/main && "${GITHUB_WORKFLOW:-}" == 'Deploy tools platform' ]] || exit 2
   if [[ "$mode" == apply ]]; then
-    [[ "${GITHUB_EVENT_NAME:-}" == push || "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ]] || exit 2
+    [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "${GITHUB_RUN_ATTEMPT:-}" == 1 ]] || exit 2
   else
     [[ "${GITHUB_EVENT_NAME:-}" == schedule || "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ]] || exit 2
   fi
@@ -48,7 +48,7 @@ umask 077
 workdir=$(mktemp -d "${RUNNER_TEMP:-/tmp}/adp-tools.XXXXXX")
 trap 'rm -rf "$workdir"' EXIT
 if [[ "$mode" == apply ]]; then
-  [[ -n "${ADP_TOOLS_SMOKE_GATEWAY_URL:-}" && -n "${ADP_TOOLS_SMOKE_REFRESH_TOKEN:-}" ]] || { echo 'Protected MCP smoke configuration required before apply' >&2; exit 2; }
+  python3 -m modules.tools.platform.scripts.native_release preflight
 fi
 # Committed non-secret inputs are the base; ADP_TOOLS_TFVARS_JSON is an optional
 # overlay for private values and wins on conflict (#7457).
@@ -144,7 +144,10 @@ fi
 [[ "$mode" == apply ]] || exit 0
 verify_interceptor
 
-changes=$(terraform -chdir="$infra_dir" show -json "$workdir/platform.tfplan" | jq '[.resource_changes[]? | select(.change.actions != ["no-op"])] | length')
+# Terraform output additions/updates also need apply to persist in state, even
+# when every managed resource is already unchanged. Use the validated plan.
+changes=$(jq '([.resource_changes[]? | select(.change.actions != ["no-op"])] +
+  [(.output_changes // {})[] | select(.actions != ["no-op"])]) | length' "$workdir/platform-plan.json")
 if [[ "$changes" -eq 0 ]]; then
   echo 'Tools platform Terraform: 0 to add, 0 to change, 0 to destroy'
 else
@@ -216,9 +219,9 @@ for attempt in {1..30}; do
 done
 [[ "$synced" == true ]] || { echo 'Gateway targets did not synchronize and become READY' >&2; exit 1; }
 
-RUNNER_TEMP="$workdir" python3 "$(dirname "$0")/platform/scripts/smoke.py" --outputs "$workdir/outputs.json" \
+python3 -m modules.tools.platform.scripts.native_release smoke --outputs "$workdir/outputs.json" \
   --targets "$workdir/synchronized-targets.jsonl" > "$workdir/smoke.json"
-jq -e '(.tools_list_sha256 | test("^[0-9a-f]{64}$")) and (.target_sync_revision | test("^[0-9a-f]{64}$"))' "$workdir/smoke.json" >/dev/null
+jq -e '.behavioral_status == "passed" and .cleanup_status == "confirmed" and (.governance_complete | type == "boolean") and (.tools_list_sha256 | test("^[0-9a-f]{64}$")) and (.target_sync_revision | test("^[0-9a-f]{64}$"))' "$workdir/smoke.json" >/dev/null
 verify_interceptor
 
 release_dir=${ADP_TOOLS_RELEASE_DIR:?Set the release artifact directory}
@@ -228,7 +231,7 @@ jq -n --slurpfile outputs "$workdir/outputs.json" --slurpfile smoke "$workdir/sm
   --arg interceptor_code_sha256 "$interceptor_code_sha256" \
   --arg environment "$environment" --arg source_revision "$ADP_SOURCE_REVISION" \
   --arg definition_revision "$ADP_DEFINITION_REVISION" --arg correlation "${ADP_CORRELATION:-}" \
-  '{component:"tools-platform",environment:$environment,source_revision:$source_revision,definition_revision:$definition_revision,adp_correlation:$correlation,interceptor_lambda_arn:$interceptor_arn,interceptor_version:$interceptor_version,interceptor_code_sha256:$interceptor_code_sha256,gateway_id:$outputs[0].gateway_id.value,gateway_arn:$outputs[0].gateway_arn.value,gateway_url:$outputs[0].gateway_url.value,kms_key_arn:$outputs[0].kms_key_arn.value,caller_role_arn:$outputs[0].caller_role_arn.value,target_role_arn:($outputs[0].target_role_arn.value // ""),targets:$outputs[0].target_ids.value,assertion_signing_key_arn:($outputs[0].assertion_signing_key_arn.value // ""),execution_table_name:($outputs[0].execution_table_name.value // ""),shared_tools_lambda_arn:($outputs[0].shared_tools_lambda_arn.value // ""),target_sync_revision:$smoke[0].target_sync_revision,tools_list_sha256:$smoke[0].tools_list_sha256}' > "$release_dir/release.json"
+  '{component:"tools-platform",qualification_status:"smoke_passed_evidence_pending",environment:$environment,source_revision:$source_revision,definition_revision:$definition_revision,adp_correlation:$correlation,interceptor_lambda_arn:$interceptor_arn,interceptor_version:$interceptor_version,interceptor_code_sha256:$interceptor_code_sha256,gateway_id:$outputs[0].gateway_id.value,gateway_arn:$outputs[0].gateway_arn.value,gateway_url:$outputs[0].gateway_url.value,kms_key_arn:$outputs[0].kms_key_arn.value,caller_role_arn:$outputs[0].caller_role_arn.value,target_role_arn:($outputs[0].target_role_arn.value // ""),targets:$outputs[0].target_ids.value,assertion_signing_key_arn:($outputs[0].assertion_signing_key_arn.value // ""),execution_table_name:($outputs[0].execution_table_name.value // ""),shared_tools_lambda_arn:($outputs[0].shared_tools_lambda_arn.value // ""),target_sync_revision:$smoke[0].target_sync_revision,tools_list_sha256:$smoke[0].tools_list_sha256,native_smoke:$smoke[0]}' > "$release_dir/release.json"
 
 for field in gateway_id gateway_arn gateway_url kms_key_arn caller_role_arn target_role_arn targets assertion_signing_key_arn execution_table_name shared_tools_lambda_arn; do
   if [[ "$field" == targets ]]; then

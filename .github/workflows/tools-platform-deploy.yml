@@ -60,6 +60,7 @@ env:
 jobs:
   guard:
     runs-on: arc-runner-org
+    timeout-minutes: 2
     steps:
       - uses: actions/checkout@v4
         with:
@@ -95,10 +96,16 @@ jobs:
           test "$(git rev-parse HEAD)" = "${ADP_MANUAL_SOURCE:-${ADP_SOURCE:-$GITHUB_SHA}}"
   release:
     needs: guard
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.mode != 'drift'))
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1 && inputs.mode != 'drift'
     runs-on: arc-runner-org
-    timeout-minutes: 45
+    timeout-minutes: 12
     environment: ${{ inputs.environment == 'prod' && 'adp-tools-deploy-prod' || 'adp-tools-deploy-dev' }}
+    env:
+      ADP_TOOLS_AWS_REGION: ${{ vars.ADP_TOOLS_REGION || 'us-east-1' }}
+      ADP_TOOLS_SMOKE_GATEWAY_URL: ${{ vars.ADP_TOOLS_EVAL_GATEWAY_URL }}
+      ADP_TOOLS_SMOKE_EVIDENCE_DIR: ${{ runner.temp }}/adp-native-tools-evidence
+      ADP_SOURCE_REVISION: ${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}
+      ADP_DEFINITION_REVISION: ${{ github.workflow_sha }}
     permissions:
       contents: read
       id-token: write
@@ -117,13 +124,11 @@ jobs:
           test "$(git rev-parse HEAD)" = "$ADP_SELECTED_SOURCE"
           git fetch --no-tags origin "$GITHUB_SHA"
           git merge-base --is-ancestor HEAD FETCH_HEAD
-      - name: Defer cross-component pushes until protected provider apply
-        if: github.event_name == 'push'
+      # Only bounded private input delivery uses existing runner IRSA before deployment OIDC.
+      - name: Receive original owner approval and explicit native fixture
         env:
-          PREVIOUS_SHA: ${{ github.event.before }}
-        run: |
-          set -euo pipefail
-          python3 modules/tools/scripts/release_scope.py --guard-platform-push --base "$PREVIOUS_SHA" --source "$GITHUB_SHA"
+          ADP_TOOLS_SMOKE_NATIVE_ACCESS_TOKEN: ${{ secrets.ADP_TOOLS_SMOKE_NATIVE_ACCESS_TOKEN }}
+        run: python3 -m modules.tools.platform.scripts.native_smoke_inputs download
       - name: Assume environment-scoped deployment role
         uses: ./.github/actions/trusted-deployment
         with:
@@ -144,11 +149,24 @@ jobs:
           ADP_TOOLS_TFVARS_JSON: ${{ secrets.ADP_TOOLS_DEPLOY_TFVARS_JSON }}
           ADP_TOOLS_RELEASE_DIR: ${{ runner.temp }}/adp-release-tools-platform
           ADP_TOOLS_SMOKE_GATEWAY_URL: ${{ vars.ADP_TOOLS_EVAL_GATEWAY_URL }}
-          ADP_TOOLS_SMOKE_REFRESH_TOKEN: ${{ secrets.TLS_EVAL_REFRESH_TOKEN }}
           ADP_CORRELATION: ${{ inputs.adp_correlation }}
           ADP_SOURCE_REVISION: ${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}
           ADP_DEFINITION_REVISION: ${{ github.workflow_sha }}
         run: bash modules/tools/deploy.sh --infra --targets
+      - name: Retain original native smoke evidence on success or failure
+        if: always()
+        timeout-minutes: 1
+        run: python3 -m modules.tools.platform.scripts.native_evidence
+      - name: Remove dedicated native login and private inputs
+        if: always()
+        run: |
+          set -euo pipefail
+          rm -f -- "$RUNNER_TEMP/adp-native-tools-inputs/login.jwt" \
+            "$RUNNER_TEMP/adp-native-tools-inputs/bundle.json" \
+            "$RUNNER_TEMP/adp-native-tools-inputs/approval.json" \
+            "$RUNNER_TEMP/adp-native-tools-inputs/fixture.json"
+      - name: Qualify selected smoke after confirmed private evidence retention
+        run: python3 -m modules.tools.platform.scripts.native_release qualify --release "$RUNNER_TEMP/adp-release-tools-platform/release.json"
       - name: Load deployment evidence publisher from workflow revision
         env:
           ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}

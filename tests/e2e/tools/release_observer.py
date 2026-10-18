@@ -11,7 +11,7 @@ import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
-from modules.tools.platform.scripts.smoke import target_revision_values
+from modules.tools.platform.scripts.target_metadata import target_revision_values
 
 
 NAME = re.compile(r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?\Z")

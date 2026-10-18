@@ -39,7 +39,7 @@ class OperatorSequenceTests(unittest.TestCase):
     def test_schema_only_selects_push_apply_without_shared_dispatch(self):
         steps = operator_sequence(["modules/tools/platform/schemas/credentials.yaml"])
         self.assertEqual(steps, [{"component": "platform targets", "workflow": "tools-platform-deploy.yml",
-                                  "trigger": "push apply"}])
+                                  "trigger": "dispatch apply with native approval"}])
 
     def test_worker_client_and_door_use_actual_workflows(self):
         steps = operator_sequence(["modules/tools/task-sdk/protocol.mjs",
