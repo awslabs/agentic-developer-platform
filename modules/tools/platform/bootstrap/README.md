@@ -54,6 +54,18 @@ resources have not been verified by this source change.
    release state. Preserve snapshots and prior receipts for rollback; do not
    destroy keys, state or other workloads to recover.
 
+## Managed interceptor capacity
+
+The optional `interceptor_reserved_concurrent_executions` owner input defaults
+to `-1`, retaining the shared account pool. The dev overlay at
+`environments/dev/modules/tools-bootstrap.tfvars.json` sets it to `10`, matching
+the selected shared-tools Lambda. Merge this overlay with the reviewed private
+bootstrap inputs, then inspect a scoped plan for the existing interceptor
+function before applying. This input changes neither the published code nor the
+live alias. Read back the actual function concurrency after apply before using
+the configured capacity in a native test quote. The overlay is not a complete
+bootstrap configuration and does not replace account, identity or state inputs.
+
 ## Outbound OAuth permissions
 
 Vendor targets require a separate bootstrap IAM update; the routine AgentCore

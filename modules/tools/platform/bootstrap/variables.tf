@@ -221,6 +221,21 @@ variable "shared_tools_function_name" {
   default     = ""
 }
 
+variable "interceptor_reserved_concurrent_executions" {
+  description = "Managed interceptor concurrency; -1 preserves the shared account pool. The reviewed dev capacity overlay sets 10."
+  type        = number
+  default     = -1
+  nullable    = false
+  validation {
+    condition = (
+      var.interceptor_reserved_concurrent_executions == -1 ||
+      (var.interceptor_reserved_concurrent_executions >= 1 &&
+      floor(var.interceptor_reserved_concurrent_executions) == var.interceptor_reserved_concurrent_executions)
+    )
+    error_message = "Choose -1 for unreserved capacity or a positive integer; zero would disable the interceptor."
+  }
+}
+
 variable "gateway_internal_api_execution_arn" {
   description = "Execution ARN of the ADP gateway's API Gateway stage (arn:aws:execute-api:<region>:<account>:<api-id>/<stage>) whose /internal/v1/tools/authorize route the façade must invoke."
   type        = string

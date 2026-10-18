@@ -51,6 +51,7 @@ run "managed_placeholder_has_only_verification_and_log_grants" {
     condition = (
       aws_lambda_function.interceptor[0].function_name == "adp-tools-dev-interceptor" &&
       aws_lambda_function.interceptor[0].handler == "tools_interceptor.handler.handler" &&
+      aws_lambda_function.interceptor[0].reserved_concurrent_executions == -1 &&
       !aws_lambda_function.interceptor[0].publish &&
       aws_lambda_function.interceptor[0].environment[0].variables["ADP_TOOLS_FACADE_ROLE_ARN"] == var.tools_facade_role_arn &&
       aws_lambda_function.interceptor[0].environment[0].variables["ADP_TOOLS_ASSERTION_KEY_ARN"] == aws_kms_key.assertion[0].arn &&
@@ -85,4 +86,55 @@ run "shared_tools_verification_is_only_added_by_bootstrap_after_publication" {
     )
     error_message = "Only bootstrap grants the reviewed shared target verification key after real publication."
   }
+}
+
+run "dev_capacity_overlay_bounds_existing_function_without_publishing" {
+  command = plan
+  variables {
+    enable_interceptor                         = true
+    eks_oidc_provider_arn                      = "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/A298CB7090905D7235ACFF04EC05F630"
+    interceptor_reserved_concurrent_executions = jsondecode(file("../../../../environments/dev/modules/tools-bootstrap.tfvars.json")).interceptor_reserved_concurrent_executions
+  }
+  assert {
+    condition = (
+      aws_lambda_function.interceptor[0].reserved_concurrent_executions == 10 &&
+      !aws_lambda_function.interceptor[0].publish &&
+      aws_lambda_function.interceptor[0].function_name == "adp-tools-dev-interceptor"
+    )
+    error_message = "The dev overlay must reserve ten existing interceptor slots without publishing a new version."
+  }
+}
+
+run "production_default_remains_unreserved" {
+  command = plan
+  variables {
+    environment           = "prod"
+    enable_interceptor    = true
+    tools_facade_role_arn = "arn:aws:iam::123456789012:role/adp-prod-role-tools-facade"
+    eks_oidc_provider_arn = "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/A298CB7090905D7235ACFF04EC05F630"
+  }
+  assert {
+    condition     = aws_lambda_function.interceptor[0].reserved_concurrent_executions == -1
+    error_message = "Reusing this module must preserve unreserved production concurrency by default."
+  }
+}
+
+run "reject_zero_that_would_disable_tool_access" {
+  command = plan
+  variables {
+    enable_interceptor                         = true
+    eks_oidc_provider_arn                      = "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/A298CB7090905D7235ACFF04EC05F630"
+    interceptor_reserved_concurrent_executions = 0
+  }
+  expect_failures = [var.interceptor_reserved_concurrent_executions]
+}
+
+run "reject_fractional_capacity" {
+  command = plan
+  variables {
+    enable_interceptor                         = true
+    eks_oidc_provider_arn                      = "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/A298CB7090905D7235ACFF04EC05F630"
+    interceptor_reserved_concurrent_executions = 1.5
+  }
+  expect_failures = [var.interceptor_reserved_concurrent_executions]
 }
