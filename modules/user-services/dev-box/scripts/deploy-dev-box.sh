@@ -292,12 +292,27 @@ FOUNDATION_DIR="$MODULE_ROOT/infra"
 # controller code deployed in step 5 comes from HEAD and is recorded on the
 # Deployment (adp.aws-e.io/source-revision).
 RELEASE_SOURCE_REVISION="${IMAGE_SOURCE_REVISION:-$SOURCE_SHA}"
+# The run registry table may be encrypted with a customer KMS key; the controller then needs
+# that key to mint/renew/revoke host runs (seen live 2026-10-18: AccessDeniedException on
+# TransactWriteItems kept host enrollment pending forever). Resolve it from the table's SSE
+# settings so neither deploy path has to know the key by hand; empty means an AWS-owned key.
+RUN_TABLE_ARN=$(tfvar "$FOUNDATION_TFVARS" run_table_arn)
+RUN_TABLE_KMS_KEY_ARN=""
+if [ -n "$RUN_TABLE_ARN" ]; then
+  RUN_TABLE_KMS_KEY_ARN=$(aws dynamodb describe-table --region "$AWS_REGION" --table-name "${RUN_TABLE_ARN##*:table/}" \
+    --query 'Table.SSEDescription.KMSMasterKeyArn' --output text 2>/dev/null || true)
+  [ "$RUN_TABLE_KMS_KEY_ARN" != "None" ] || RUN_TABLE_KMS_KEY_ARN=""
+  [ -z "$RUN_TABLE_KMS_KEY_ARN" ] || [[ "$RUN_TABLE_KMS_KEY_ARN" =~ ^arn:aws:kms:[a-z]{2}-[a-z]+-[0-9]:[0-9]{12}:key/[0-9a-f-]{36}$ ]] \
+    || inputs_missing "The run registry table reports an unexpected KMS key ARN: $RUN_TABLE_KMS_KEY_ARN"
+  ok "Run registry ${RUN_TABLE_ARN##*:table/}: ${RUN_TABLE_KMS_KEY_ARN:+customer KMS key granted to the controller}${RUN_TABLE_KMS_KEY_ARN:-AWS-owned key}"
+fi
 FOUNDATION_ARGS=(-var-file="$FOUNDATION_TFVARS" -var "account_id=$ACCOUNT_ID" -var "region=$AWS_REGION" -var "environment=$ENVIRONMENT"
   -var "image_id=${IMAGE_ID:-ami-00000000}" -var "image_revision=$IMAGE_REVISION" -var "source_revision=$RELEASE_SOURCE_REVISION"
   -var "crew_profile_revision=$PROFILE_REVISION" -var "kms_key_arn=$KMS_KEY_ARN" -var "ssm_endpoint_security_group_id=$SSM_ENDPOINT_SG"
   -var "crew_bootstrap=$CREW_BOOTSTRAP" -var "crew_bundle_s3_uri=$CREW_BUNDLE_URI" -var "crew_manifest_s3_uri=$CREW_MANIFEST_URI"
   -var "crew_bundle_sha256=$CREW_BUNDLE_SHA" -var "crew_source_revision=$CREW_SOURCE_REVISION")
 [ -z "$CREW_MODEL_ID" ] || FOUNDATION_ARGS+=(-var "crew_model_id=$CREW_MODEL_ID")
+FOUNDATION_ARGS+=(-var "run_table_kms_key_arn=$RUN_TABLE_KMS_KEY_ARN")
 if [ -z "$(tfvar "$FOUNDATION_TFVARS" controller_principal_arn)" ] && [ -z "$(tfvar "$FOUNDATION_TFVARS" eks_oidc_provider_arn)" ]; then
   OIDC_ISSUER=$(aws eks describe-cluster --name "adp-${ENVIRONMENT}-eks-cluster" --query 'cluster.identity.oidc.issuer' --output text 2>/dev/null || true)
   [ -n "$OIDC_ISSUER" ] && [ "$OIDC_ISSUER" != "None" ] || inputs_missing "cannot resolve the EKS OIDC issuer for adp-${ENVIRONMENT}-eks-cluster; set eks_oidc_provider_arn in $FOUNDATION_TFVARS"

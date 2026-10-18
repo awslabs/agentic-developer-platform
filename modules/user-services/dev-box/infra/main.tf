@@ -31,6 +31,16 @@ variable "controller_principal_arn" {
     error_message = "Supply an exact IAM role ARN or leave empty for the self-managed controller runtime."
   }
 }
+variable "run_table_kms_key_arn" {
+  type        = string
+  default     = ""
+  description = "Customer KMS key that encrypts the run registry table; the controller needs it to mint, renew and revoke host runs. Resolved by scripts/deploy-dev-box.sh from the table's SSE settings."
+  validation {
+    condition     = var.run_table_kms_key_arn == "" || can(regex("^arn:aws:kms:[a-z]{2}-[a-z]+-[0-9]:[0-9]{12}:key/[0-9a-f-]{36}$", var.run_table_kms_key_arn))
+    error_message = "Supply the exact KMS key ARN that encrypts the run registry table, or leave it empty for an AWS-owned key."
+  }
+}
+
 variable "run_table_arn" {
   type    = string
   default = ""
@@ -244,16 +254,31 @@ resource "aws_iam_role_policy" "controller_run_registry" {
   role  = aws_iam_role.controller.id
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [{
-      Effect   = "Allow"
-      Action   = ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:GetItem", "dynamodb:Query", "dynamodb:DeleteItem"]
-      Resource = var.run_table_arn
-    }]
+    Statement = concat(
+      [{
+        Effect   = "Allow"
+        Action   = ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:GetItem", "dynamodb:Query", "dynamodb:DeleteItem"]
+        Resource = var.run_table_arn
+      }],
+      # A run registry encrypted with a customer KMS key needs the key for every item write and
+      # read; without it the controller's mint fails with AccessDeniedException on TransactWriteItems
+      # (seen live 2026-10-18) and host enrollment never completes. Scoped to use via DynamoDB only.
+      var.run_table_kms_key_arn == "" ? [] : [{
+        Effect    = "Allow"
+        Action    = ["kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey", "kms:DescribeKey"]
+        Resource  = var.run_table_kms_key_arn
+        Condition = { StringEquals = { "kms:ViaService" = "dynamodb.${var.region}.amazonaws.com" } }
+      }]
+    )
   })
   lifecycle {
     precondition {
       condition     = startswith(var.run_table_arn, "arn:aws:dynamodb:${var.region}:${var.account_id}:table/")
       error_message = "Run registry must belong to the approved account and region."
+    }
+    precondition {
+      condition     = var.run_table_kms_key_arn == "" || startswith(var.run_table_kms_key_arn, "arn:aws:kms:${var.region}:${var.account_id}:key/")
+      error_message = "The run registry KMS key must belong to the approved account and region."
     }
   }
 }

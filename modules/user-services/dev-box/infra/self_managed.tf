@@ -306,6 +306,7 @@ resource "aws_ssm_parameter" "stage" {
     "guest-security-group-id"      = aws_security_group.guest.id
     "guest-instance-profile-arn"   = aws_iam_instance_profile.guest.arn
     "run-table-arn"                = var.run_table_arn != "" ? var.run_table_arn : " "
+    "run-table-kms-key-arn"        = var.run_table_kms_key_arn != "" ? var.run_table_kms_key_arn : " "
     "gateway-execute-arn"          = local.gateway_execute_arn != "" ? local.gateway_execute_arn : " "
     "instance-size"                = var.instance_size
     "workspace-disk-gb"            = tostring(var.workspace_disk_gb)

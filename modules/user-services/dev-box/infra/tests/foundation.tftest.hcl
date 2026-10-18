@@ -55,6 +55,7 @@ run "approved_host_gateway" {
   command = apply
   variables {
     run_table_arn         = "arn:aws:dynamodb:us-east-1:000000000000:table/example-runs"
+    run_table_kms_key_arn = "arn:aws:kms:us-east-1:000000000000:key/11111111-2222-3333-4444-555555555555"
     gateway_execute_arn   = "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev"
     crew_profile_revision = "crew-r1"
     crew_model_id         = "example-model"
@@ -76,10 +77,43 @@ run "approved_host_gateway" {
         Effect   = "Allow"
         Action   = ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:GetItem", "dynamodb:Query", "dynamodb:DeleteItem"]
         Resource = var.run_table_arn
+      },
+      {
+        Effect    = "Allow"
+        Action    = ["kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey", "kms:DescribeKey"]
+        Resource  = var.run_table_kms_key_arn
+        Condition = { StringEquals = { "kms:ViaService" = "dynamodb.us-east-1.amazonaws.com" } }
       }
     ]
-    error_message = "Mint, renewal and revocation require item-level actions on only the selected run table."
+    error_message = "Mint, renewal and revocation require item-level actions on only the selected run table, plus its customer KMS key via DynamoDB only."
   }
+}
+
+run "run_registry_without_customer_key" {
+  command = apply
+  variables {
+    run_table_arn         = "arn:aws:dynamodb:us-east-1:000000000000:table/example-runs"
+    gateway_execute_arn   = "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev"
+    crew_profile_revision = "crew-r1"
+    crew_model_id         = "example-model"
+  }
+
+  assert {
+    condition     = length(jsondecode(aws_iam_role_policy.controller_run_registry[0].policy).Statement) == 1
+    error_message = "An AWS-owned-key run table grants no KMS statement."
+  }
+}
+
+run "reject_foreign_run_registry_key" {
+  command = plan
+  variables {
+    run_table_arn         = "arn:aws:dynamodb:us-east-1:000000000000:table/example-runs"
+    run_table_kms_key_arn = "arn:aws:kms:us-east-1:111111111111:key/11111111-2222-3333-4444-555555555555"
+    gateway_execute_arn   = "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev"
+    crew_profile_revision = "crew-r1"
+    crew_model_id         = "example-model"
+  }
+  expect_failures = [aws_iam_role_policy.controller_run_registry]
 }
 
 run "reject_foreign_gateway" {
