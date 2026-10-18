@@ -190,18 +190,26 @@ class ProtectedPlanWorkflowTests(unittest.TestCase):
         self.assertEqual(steps[guard]["env"]["ADP_WORKFLOW_REVISION"], "${{ github.workflow_sha }}")
         release = next(step for step in steps if "bash modules/tools/deploy.sh --infra --targets" in step.get("run", ""))
         self.assertEqual(release["env"]["ADP_TOOLS_KNOWLEDGE_CREATE_JSON"], "${{ vars.ADP_TOOLS_KNOWLEDGE_CREATE_JSON || '' }}")
+        self.assertEqual(release["env"]["ADP_TOOLS_KNOWLEDGE_CONFIG_JSON"], "${{ vars.ADP_TOOLS_KNOWLEDGE_CONFIG_JSON || '' }}")
         self.assertEqual(release["env"]["ADP_TOOLS_RELEASE_SELECTORS_JSON"], "${{ secrets.ADP_TOOLS_RELEASE_SELECTORS_JSON }}")
         self.assertLess(next(i for i, step in enumerate(steps) if "native_smoke_inputs download" in step.get("run", "")), assume)
         script = (ROOT / "modules/tools/deploy.sh").read_text()
         self.assertLess(script.index("native_release preflight"), script.index('terraform -chdir="$infra_dir" init'))
         self.assertLess(script.index("release_plan.py"), script.index('terraform -chdir="$infra_dir" apply'))
+        drift_steps = workflow["jobs"]["drift"]["steps"]
+        drift_guard = next(i for i, step in enumerate(drift_steps) if step.get("name") == "Pin target mutation guard to the protected workflow revision")
+        drift_assume = next(i for i, step in enumerate(drift_steps) if step.get("name") == "Assume environment-scoped role for live-state reads")
+        self.assertLess(drift_guard, drift_assume)
+        drift = next(step for step in drift_steps if "bash modules/tools/deploy.sh --infra --targets" in step.get("run", ""))
+        self.assertEqual(drift["env"]["ADP_TOOLS_KNOWLEDGE_CONFIG_JSON"], release["env"]["ADP_TOOLS_KNOWLEDGE_CONFIG_JSON"])
+        self.assertNotIn("ADP_TOOLS_KNOWLEDGE_CREATE_JSON", drift["env"])
 
         # Execute the real workflow guard against a local Git history. An old
         # source is refused whether it changes the driver or just the validator.
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
             subprocess.run(["git", "init", "-q", temp], check=True)
-            files = ("modules/tools/deploy.sh", "modules/tools/platform/scripts/release_plan.py")
+            files = ("modules/tools/deploy.sh", "modules/tools/platform/scripts/release_plan.py", "modules/tools/platform/scripts/knowledge_overlay.py")
             for name in files:
                 file = directory / name
                 file.parent.mkdir(parents=True, exist_ok=True)
@@ -210,12 +218,13 @@ class ProtectedPlanWorkflowTests(unittest.TestCase):
             subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "guard"], cwd=directory, check=True)
             revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=directory, text=True).strip()
             env = {**os.environ, "ADP_WORKFLOW_REVISION": revision}
-            def run():
-                return subprocess.run(["bash", "-c", steps[guard]["run"]], cwd=directory, env=env, capture_output=True)
-            self.assertEqual(run().returncode, 0)
-            for name in files:
-                file = directory / name
-                original = file.read_text()
-                file.write_text("old unguarded source\n")
-                self.assertNotEqual(run().returncode, 0)
-                file.write_text(original)
+            for guard_script in (steps[guard]["run"], drift_steps[drift_guard]["run"]):
+                def run():
+                    return subprocess.run(["bash", "-c", guard_script], cwd=directory, env=env, capture_output=True)
+                self.assertEqual(run().returncode, 0)
+                for name in files:
+                    file = directory / name
+                    original = file.read_text()
+                    file.write_text("old unguarded source\n")
+                    self.assertNotEqual(run().returncode, 0)
+                    file.write_text(original)

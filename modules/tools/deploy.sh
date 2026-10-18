@@ -55,6 +55,9 @@ fi
 committed="$(cd "$(dirname "$0")/../.." && pwd)/environments/${environment}/modules/tools-platform.tfvars.json"
 [[ -f "$committed" ]] || { echo "Missing committed tools inputs: $committed" >&2; exit 2; }
 jq -s '.[0] * .[1]' "$committed" <(printf '%s' "${ADP_TOOLS_TFVARS_JSON:-{\}}") > "$workdir/variables.tfvars.json"
+python3 -m modules.tools.platform.scripts.knowledge_overlay \
+  "$workdir/variables.tfvars.json" "$workdir/knowledge.tfvars.json"
+mv "$workdir/knowledge.tfvars.json" "$workdir/variables.tfvars.json"
 jq -e --arg account "$expected_account" 'type == "object" and .aws_account_id == $account and (.tools_facade_role_arn | type == "string")' "$workdir/variables.tfvars.json" >/dev/null
 jq -e '.interceptor_lambda_arn | type == "string" and length > 0' "$workdir/variables.tfvars.json" >/dev/null || { echo "Tools targets require a configured interceptor before release" >&2; exit 2; }
 function_name="adp-tools-${environment}-interceptor"
