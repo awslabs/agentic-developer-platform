@@ -57,7 +57,7 @@ async def verify_broker_worker(request: Request) -> None:
             request.headers.get(CREDENTIAL_HEADER, ""),
             request.headers.get(WORKLOAD_HEADER, ""),
         )
-        from src.agentauth.grants import AUTHORITY_PAID_DOMAIN_OPERATION
+        from src.agentauth.grants import AUTHORITY_GITHUB_EVENT, AUTHORITY_PAID_DOMAIN_OPERATION
 
         if context[3].authority.kind == AUTHORITY_PAID_DOMAIN_OPERATION:
             raise BootstrapRefusedError("paid domain worker has no broker authority")
@@ -70,12 +70,28 @@ async def verify_broker_worker(request: Request) -> None:
         execution = await run_in_threadpool(runtime.store._read, f"TENANT#{caller.tenant_id}", f"EXEC#{caller.invocation_id}")
         if not execution:
             raise BootstrapRefusedError("broker execution unavailable")
+        dispatch_envelope = None
+        if (
+            context[3].authority.kind == AUTHORITY_GITHUB_EVENT
+            and request.url.path == "/internal/v1/github-installation-token"
+            and body.get("identity") == "review"
+        ):
+            from src.agentauth.human_review_identity import original_review_dispatch
+
+            dispatch_envelope = await run_in_threadpool(
+                original_review_dispatch, runtime.store, pod_uid=context[0].uid, invocation_id=caller.invocation_id, execution=execution
+            )
         from src.orchestration.runtime_policy import WorkerCredentialDecision, authorize_worker_credential
         from src.shared.database import get_session_factory
 
         async with get_session_factory()() as session:
             decision = await authorize_worker_credential(
-                session, execution=execution, grant=context[3], broker_path=request.url.path, credential_request=body
+                session,
+                execution=execution,
+                grant=context[3],
+                broker_path=request.url.path,
+                credential_request=body,
+                dispatch_envelope=dispatch_envelope,
             )
         if not decision.permitted:
             logger.info(
@@ -85,7 +101,7 @@ async def verify_broker_worker(request: Request) -> None:
             raise BootstrapRefusedError("worker credential policy refused")
         if isinstance(decision, WorkerCredentialDecision):
             request.state.agent_authorized_action = decision.action
-            # Engine-written persona of this execution; the token route uses it to
+            # Protected persona of this execution; the token route uses it to
             # let a reviewer-owned repair continuation keep its reviewer identity.
             request.state.agent_execution_persona = execution.get("persona", {}).get("S")
             request.state.agent_github_permissions = decision.permissions

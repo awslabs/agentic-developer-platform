@@ -39,7 +39,7 @@ class WorkerCredentialDecision(Decision):
     aws_role_arns: tuple[str, ...] = ()
     policy_id: str | None = None
     plan_version: int | None = None
-    # The action resolved from engine-written execution state, and the immutable
+    # The action resolved from protected assignment state, and the immutable
     # provider repository this assignment was admitted against. Broker routes may
     # use the action as authority; a request body must never choose it. Both are
     # reported so the mediated operation service can build its assignment from
@@ -172,6 +172,7 @@ async def authorize_worker_credential(
     broker_path: str,
     inputs: AdmissionInputs | None = None,
     credential_request: dict | None = None,
+    dispatch_envelope: dict | None = None,
 ) -> Decision:
     """Authorize the existing assignment; this never admits another attempt.
 
@@ -183,7 +184,8 @@ async def authorize_worker_credential(
     # which read "not the engine kind, therefore legacy, therefore unrestricted" and
     # so treated an *unrecognized* authority as an unpoliced one — at the function
     # that fronts GitHub installation-token minting and model credentials. The three
-    # kinds below keep exactly their current behaviour; anything else is denied.
+    # kinds below are explicit; anything else is denied. A standalone human PR
+    # reviewer additionally proves its original assignment for reviewer identity.
     #
     # `replan_request` is denied here rather than permitted-and-bounded, deliberately.
     # An authoring run's job is to read a bounded request and file a proposed
@@ -191,6 +193,14 @@ async def authorize_worker_credential(
     # and no worker credential to do that. So the honest answer for it at a
     # *credential* boundary is refusal, not a narrower grant — and that refusal is
     # what stops an authoring assignment from reaching installation-token minting.
+    if (
+        grant.authority.kind == AUTHORITY_GITHUB_EVENT
+        and broker_path == "/internal/v1/github-installation-token"
+        and (credential_request or {}).get("identity") == "review"
+    ):
+        from src.agentauth.human_review_identity import authorize_human_review
+
+        return authorize_human_review(execution=execution, grant=grant, dispatch=dispatch_envelope)
     if grant.authority.kind in {AUTHORITY_GITHUB_EVENT, AUTHORITY_SERVICE_POLICY}:
         return Decision.permit("no accepted engine policy binding")
     if grant.authority.kind != AUTHORITY_GATE_DECISION:
