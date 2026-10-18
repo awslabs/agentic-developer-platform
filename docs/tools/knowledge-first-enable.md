@@ -70,7 +70,25 @@ fields, with no extras:
 | `security_group_ids` | Actual `managed_private_endpoint.security_group_ids` |
 | `routing_domain` | Actual endpoint-specific regional routing domain |
 
-Missing binding means no new targets. The validator permits only one new
+The job can receive these settings without reading or replacing the existing
+GitHub input secret. Set the durable protected environment variable
+`ADP_TOOLS_KNOWLEDGE_CONFIG_JSON` to the same seven-field object. The job merges
+only its five Knowledge Terraform fields into the inputs derived from the
+original `ADP_TOOLS_DEPLOY_TFVARS_JSON` secret. All other fields remain unchanged.
+Absent Knowledge fields and their explicit inactive defaults (`""` or `[]`)
+can be filled; matching configured values remain unchanged. Conflicting values,
+extra fields, another gateway/environment and differing first-create bindings
+are refused. Subnet and security-group order is immaterial; duplicates are
+refused. With no durable config, ordinary existing release inputs are unchanged.
+
+Keep `ADP_TOOLS_KNOWLEDGE_CONFIG_JSON` for subsequent releases and drift checks.
+The separate `ADP_TOOLS_KNOWLEDGE_CREATE_JSON` remains a temporary authorization
+for the first creation and can be removed after independent READY readback.
+Keeping the durable config does not grant creation when that authorization is
+absent. Removing the durable config does not authorize target deletion or a
+configuration replacement; those still require a separately reviewed change.
+
+Missing first-create binding means no new targets. The validator permits only one new
 `aws_bedrockagentcore_gateway_target.knowledge[0]`, with name `knowledge`, the
 existing gateway, `DYNAMIC` MCP server metadata, execute-api IAM credentials,
 the exact private mediator URL and exact IPv4 managed network. Unknown authority
@@ -79,7 +97,7 @@ replacement, deletion, state imports and state moves are refused. Existing
 target updates remain supported under their existing gateway and target IDs.
 
 Before assuming the deployment role, the protected workflow compares
-`modules/tools/deploy.sh` and `release_plan.py` with the running workflow revision.
+`modules/tools/deploy.sh`, `release_plan.py` and `knowledge_overlay.py` with the running workflow revision.
 An older `manual_source_revision` cannot resurrect an older plan validator after
 IAM opt-in. Select a reviewed main source containing the current guard; do not
 remove this comparison to deploy an older source. Activate the optional role

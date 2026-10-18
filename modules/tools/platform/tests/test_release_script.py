@@ -51,7 +51,12 @@ printf '%s\\n' "$*" >> "$FAKE_TF_LOG"
 case " $* " in
   *" output -json "*) cat "$FAKE_OUTPUTS" ;;
   *" show -json "*) cat "$FAKE_PLAN_JSON" ;;
-  *" plan "*) for argument in "$@"; do if [[ "$argument" == -out=* ]]; then touch "${argument#-out=}"; fi; done; exit "${FAKE_PLAN_RESULT:-0}" ;;
+  *" plan "*)
+    for argument in "$@"; do
+      if [[ "$argument" == -out=* ]]; then touch "${argument#-out=}"; fi
+      if [[ "$argument" == -var-file=* && -n "${FAKE_CAPTURE_INPUTS:-}" ]]; then cp "${argument#-var-file=}" "$FAKE_CAPTURE_INPUTS"; fi
+    done
+    exit "${FAKE_PLAN_RESULT:-0}" ;;
   *" apply "*) test -f "${!#}" ;;
 esac
 ''',
@@ -507,6 +512,58 @@ else:
         self.assertIn(" apply ", self.tf_log.read_text())
         self.assertIn("--target-id-list knowledge-target", self.aws_log.read_text())
         self.assertEqual(json.loads((self.release_dir / "release.json").read_text())["native_smoke"]["cleanup_status"], "confirmed")
+
+    def test_protected_knowledge_config_merges_into_authentic_job_inputs(self):
+        captured = self.directory / "captured-inputs.json"
+        original = self.env["ADP_TOOLS_TFVARS_JSON"]
+        self.env.update(ADP_TOOLS_KNOWLEDGE_CONFIG_JSON=json.dumps(BINDING),
+                        ADP_TOOLS_KNOWLEDGE_CREATE_JSON=json.dumps(BINDING),
+                        FAKE_CAPTURE_INPUTS=str(captured), FAKE_KNOWLEDGE_TARGET="true")
+        self.plan.write_text(json.dumps({"resource_changes": [gateway_change(), *existing_target_changes(), knowledge_change()]}))
+        outputs = json.loads(self.outputs.read_text())
+        outputs["target_ids"]["value"]["knowledge"] = "knowledge-target"
+        self.outputs.write_text(json.dumps(outputs))
+        result = self.invoke()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        merged = json.loads(captured.read_text())
+        self.assertEqual({key: merged[key] for key in json.loads(original)}, json.loads(original))
+        self.assertEqual(merged["knowledge_door_endpoint"], BINDING["endpoint"])
+        self.assertEqual(merged["knowledge_door_subnet_ids"], BINDING["subnet_ids"])
+        self.assertEqual(merged["knowledge_door_security_group_ids"], BINDING["security_group_ids"])
+        self.assertEqual(merged["knowledge_door_vpc_id"], BINDING["vpc_id"])
+        self.assertEqual(merged["knowledge_door_routing_domain"], BINDING["routing_domain"])
+        self.assertEqual(self.env["ADP_TOOLS_TFVARS_JSON"], original)
+        self.assertTrue(self.smoke_log.exists())
+
+    def test_conflicting_protected_knowledge_config_stops_before_terraform(self):
+        original = json.loads(self.env["ADP_TOOLS_TFVARS_JSON"])
+        original["knowledge_door_endpoint"] = "private-conflicting-value-do-not-log"
+        self.env.update(ADP_TOOLS_TFVARS_JSON=json.dumps(original), ADP_TOOLS_KNOWLEDGE_CONFIG_JSON=json.dumps(BINDING))
+        result = self.invoke()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("conflicts with protected Knowledge configuration", result.stderr)
+        self.assertNotIn("private-conflicting-value-do-not-log", result.stdout + result.stderr)
+        self.assertFalse(self.tf_log.exists())
+        self.assertFalse(self.aws_log.exists())
+
+    def test_knowledge_config_cannot_bypass_original_native_preflight(self):
+        self.env["ADP_TOOLS_KNOWLEDGE_CONFIG_JSON"] = json.dumps(BINDING)
+        self.env.pop("ADP_TOOLS_SMOKE_APPROVAL_FILE")
+        result = self.invoke()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Missing ADP_TOOLS_SMOKE_APPROVAL_FILE", result.stderr)
+        self.assertFalse(self.tf_log.exists())
+
+    def test_durable_config_remains_available_to_readonly_drift_without_create_authority(self):
+        captured = self.directory / "drift-inputs.json"
+        self.env.update(ADP_TOOLS_MODE="drift", GITHUB_EVENT_NAME="schedule",
+                        ADP_TOOLS_KNOWLEDGE_CONFIG_JSON=json.dumps(BINDING), FAKE_CAPTURE_INPUTS=str(captured))
+        result = self.invoke()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(captured.read_text())["knowledge_door_endpoint"], BINDING["endpoint"])
+        self.assertNotIn(" apply ", self.tf_log.read_text())
+        self.assertFalse(self.aws_log.exists())
+
     def test_stage_selection_and_resume_use_target_bound_state(self):
         state = self.directory / "deploy-state.json"
         self.env["ADP_TOOLS_DEPLOY_STATE_FILE"] = str(state)
@@ -704,7 +761,7 @@ else:
         self.assertEqual(drift["environment"], "adp-tools-deploy-dev")
         self.assertIn("inputs.mode == 'drift'", drift["if"])
         self.assertIn("inputs.mode != 'drift'", workflow["jobs"]["release"]["if"])
-        run_step = next(step for step in drift["steps"] if "modules/tools/deploy.sh" in step.get("run", ""))
+        run_step = next(step for step in drift["steps"] if "bash modules/tools/deploy.sh --infra --targets" in step.get("run", ""))
         self.assertEqual(run_step["env"]["ADP_TOOLS_MODE"], "drift")
 
 

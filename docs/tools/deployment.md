@@ -89,6 +89,11 @@ function's `:live` alias) and `gateway_internal_api_execution_arn` (the ADP
 gateway's API Gateway stage execution ARN, so the façade role may invoke
 `POST /internal/v1/tools/authorize`); keep any other private target identifiers
 there.
+For a private Knowledge target, the protected job can add only the five reviewed
+Knowledge settings using the durable `ADP_TOOLS_KNOWLEDGE_CONFIG_JSON` variable.
+The original secret stays private and is not exported or replaced. Follow
+[Knowledge first enablement](knowledge-first-enable.md) for its exact binding,
+conflict checks and separate temporary creation authorization.
 The merge with checked-in portable defaults is preserved. Never copy actual
 account numbers, function ARNs, endpoints, secrets or run logs into public docs
 or the PR. Confirm the selected gateway/target ARNs in the deployment role
