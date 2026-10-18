@@ -13,6 +13,7 @@ from adp_tools.storage import serialize
 from fastapi import HTTPException
 
 from agentcore_tools.gateway_search import _json
+from agentcore_tools.url_contract import checked_url
 
 
 def _packet_number(value):
@@ -197,6 +198,8 @@ class GatewayBrowser:
             raise HTTPException(403, "Browser authority changed")
         if not isinstance(assertion, str) or not assertion:
             raise HTTPException(503, "Browser assertion unavailable")
+        if operation == "step" and arguments.get("action") == "navigate":
+            checked_url(arguments["url"])
         execution_id = arguments["execution_id"]
         partition = self._partition(claims, execution_id)
         request_id = arguments.get("request_id", "close")
@@ -223,6 +226,14 @@ class GatewayBrowser:
                         raise HTTPException(404, "Browser session or view unavailable")
                     if session["deadline_at"] <= now:
                         raise HTTPException(403, "Browser session expired")
+                    if operation == "step" and arguments["action"] in {"follow", "expand"}:
+                        packet = session.get("packet")
+                        packet = json.loads(packet) if isinstance(packet, str) else packet
+                        if not isinstance(packet, dict) or not any(
+                                choice.get("id") == arguments.get("candidate_id") and
+                                choice.get("action") == arguments["action"]
+                                for choice in packet.get("choices", []) if isinstance(choice, dict)):
+                            raise HTTPException(404, "Browser candidate unavailable")
                     generation = session["generation"]
                 row = {**self._key(partition, sort_key), "execution_id": execution_id,
                        "request_id": request_id, "receipt_id": claims["receipt_id"],
@@ -529,7 +540,15 @@ class GatewayBrowserProvider:
                 UpdateExpression="SET packet = :packet",
                 ConditionExpression="generation = :generation",
                 ExpressionAttributeValues={":packet": content.decode(), ":generation": session["generation"]})
+        observations = [
+            {field: (observation[field][:2000] if isinstance(observation[field], str)
+                     else observation[field][:5] if isinstance(observation[field], list) else observation[field])
+             for field in ("page_title", "visible_text", "final_url", "http_status", "errors",
+                           "screenshot_status", "screenshot_sha256") if field in observation}
+            for observation in packet.get("observations", [])[:2] if isinstance(observation, dict)
+        ]
         return {"status": "confirmed", "session_id": handle, "view_id": packet["view_id"],
+                "choices": packet.get("choices", [])[:12], "observations": observations,
                 "artifact": {"artifact_id": artifact_id, "content_sha256": digest,
                              "byte_length": len(content), "content_type": "application/json"}}
 

@@ -558,6 +558,10 @@ def test_repair_registry_keeps_both_story_families_and_local_acceptance_mapping(
     expected = {f"SCN-{issue}-{number:02}": (issue, number, action)
                 for issue, actions in expected_actions.items()
                 for number, action in enumerate(actions, 1)}
+    expected["SCN-8071-01"] = (8071, 1, "browser_ac01")
+    expected["SCN-8071-02"] = (8071, 2, "browser_ac02")
+    expected["SCN-8071-03"] = (8071, 3, "browser_ac03")
+    expected["SCN-8071-04"] = (8071, 4, "browser_ac04")
     cases = runner.select_scenarios("repair")
     assert {case.identifier: case.action for case in cases} == {
         identifier: mapping[2] for identifier, mapping in expected.items()
@@ -571,7 +575,7 @@ def test_repair_registry_keeps_both_story_families_and_local_acceptance_mapping(
     assert not success and report["live_attestation"] is False
     assert set(report["selected_scenario_ids"]) == set(expected)
     rows = report["scenarios"]
-    assert len(rows) == 127
+    assert len(rows) == 133
     assert {row["scenario_id"] for row in rows} == set(expected)
     for row in rows:
         issue, number, _ = expected[row["scenario_id"]]
@@ -608,7 +612,8 @@ def test_live_repair_selection_retains_every_id_and_requires_separate_bounded_ac
     assert set(report["selected_scenario_ids"]) == {
         f"SCN-{issue}-{number:02}" for issue in (8064, 8065, 8066, 8067) for number in range(1, 5)
     } | {"SCN-8068-01", "SCN-8068-02", "SCN-8068-03", "SCN-8068-04",
-         "SCN-8069-01", "SCN-8069-02", "SCN-8069-03", "SCN-8069-04"}
+         "SCN-8069-01", "SCN-8069-02", "SCN-8069-03", "SCN-8069-04",
+         "SCN-8071-01", "SCN-8071-02", "SCN-8071-03", "SCN-8071-04"}
     assert "SCN-8065-04 must run alone" in report["selection_error"]
     assert "qualification must enumerate every repair case" in report["selection_error"]
 

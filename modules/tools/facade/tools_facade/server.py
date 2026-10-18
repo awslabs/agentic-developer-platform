@@ -5,6 +5,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import time
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
@@ -591,8 +592,23 @@ def create_app(*, gateway=None, agentcore=None):
                    **({"gateway_url_sha256": expected_gateway} if expected_gateway else {})}
         return JSONResponse(status_code=200 if receipt["status"] == "confirmed" else 202, content=receipt)
 
+    def browser_artifact(receipt):
+        result = receipt.get("result")
+        for _ in range(5):
+            if not isinstance(result, dict):
+                break
+            artifact = result.get("artifact")
+            if isinstance(artifact, dict):
+                return artifact
+            result = result.get("result")
+        return None
+
     async def operation_receipt(operation, tool, decision):
         receipt = executions.receipt(operation)
+        if tool in {"browser___start", "browser___step", "browser___inspect"} and receipt["status"] == "confirmed":
+            artifact = browser_artifact(receipt)
+            if artifact is not None:
+                receipt["artifact"] = artifact
         if tool in {"code_interpreter___close", "browser___close"} and receipt["status"] == "confirmed":
             current = await asyncio.to_thread(executions.close, UUID(receipt["execution_id"]),
                                              tool.replace("___close", "___start"), decision)
@@ -844,6 +860,35 @@ def create_app(*, gateway=None, agentcore=None):
         operation = await recover_search_result(execution_id, request_id, tool, decision, operation)
         operation = await recover_interpreter_result(execution_id, request_id, tool, decision, operation)
         operation = await recover_browser_result(execution_id, request_id, tool, decision, operation)
+        if tool in {"browser___start", "browser___step", "browser___inspect"} and isinstance(provider, AgentCoreClient):
+            receipt = await operation_receipt(operation, tool, decision)
+            artifact = receipt.get("artifact")
+            if receipt["status"] != "confirmed" or not isinstance(artifact, dict):
+                raise HTTPException(404, "Browser artifact unavailable")
+            digest, total = artifact.get("content_sha256"), artifact.get("byte_length")
+            if (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest) or
+                    artifact.get("artifact_id") != str(request_id) or
+                    type(total) is not int or total < 1):
+                raise HTTPException(503, "Browser artifact metadata invalid")
+            if offset >= total:
+                raise HTTPException(416, "invalid artifact range")
+            try:
+                response = await provider.invoke("browser___artifact_read",
+                    {"execution_id": str(execution_id), "artifact_id": str(request_id), "offset": offset}, decision)
+                chunk = response["result"]["result"]
+                data = base64.b64decode(chunk["data_base64"], validate=True)
+            except (httpx.HTTPError, BotoCoreError, ClientError, HTTPException,
+                    KeyError, ValueError, TypeError, RuntimeError, AttributeError) as exc:
+                raise HTTPException(503, "Browser artifact read unavailable") from exc
+            if (chunk.get("artifact_id") != str(request_id) or chunk.get("sha256") != digest or
+                    chunk.get("total_length") != total or chunk.get("offset") != offset or
+                    chunk.get("content_type") != artifact.get("content_type") or
+                    chunk.get("length") != len(data) or len(data) != min(8192, total - offset)):
+                raise HTTPException(503, "Browser artifact integrity mismatch")
+            data = data[:length]
+            return {"artifact_id": "result", "content_type": chunk["content_type"],
+                    "offset": offset, "length": len(data), "total_length": total,
+                    "sha256": digest, "data_base64": base64.b64encode(data).decode("ascii")}
         return executions.result_chunk(operation, offset, length)
 
     return app

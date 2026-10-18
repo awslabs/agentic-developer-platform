@@ -30,6 +30,7 @@ from tests.e2e.tools.client_matrix import OPERATIONS, check_discovery, cli_call,
 from tests.e2e.tools.installed_clients import installed_clients, configure_model_transport, resume_installed_clients
 from tests.e2e.tools.process_bounds import ProcessLimitError, run_bounded
 from tests.e2e.tools.access_integration import access_ac01, access_ac02, access_ac03
+from tests.e2e.tools.browser_integration import browser_ac01, browser_ac02, browser_ac03, browser_ac04
 from tests.e2e.tools.access_scenarios import ACCESS_LIVE_FIXTURE, access_verdict, run_access_fixture
 from tests.e2e.tools.cleanup_integration import cleanup_ac01, cleanup_ac02, cleanup_ac03, cleanup_ac04
 from tests.e2e.tools.release_observer import from_environment as release_observer_from_environment, private_json
@@ -85,6 +86,10 @@ SCENARIOS = tuple(
     Scenario("SCN-8069-02", ("AC-02",), "search_ac02"),
     Scenario("SCN-8069-03", ("AC-03",), "search_ac03"),
     Scenario("SCN-8069-04", ("AC-04",), "search_ac04"),
+    Scenario("SCN-8071-01", ("AC-01",), "browser_ac01"),
+    Scenario("SCN-8071-02", ("AC-02",), "browser_ac02"),
+    Scenario("SCN-8071-03", ("AC-03",), "browser_ac03"),
+    Scenario("SCN-8071-04", ("AC-04",), "browser_ac04"),
 )
 FIXTURES = {fixture.identifier: fixture for fixture in LIFECYCLE_FIXTURES}
 
@@ -941,6 +946,8 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
                                 if case.action in {"cleanup_ac01", "cleanup_ac02"}
                            else [("cli", "search")]
                                 if case.action in {"cleanup_ac03", "cleanup_ac04", "search_ac03"}
+                           else [(client_name, "browser") for client_name in CLIENTS] if case.action == "browser_ac04"
+                           else [("cli", "browser")] if case.action in {"browser_ac01", "browser_ac02", "browser_ac03"}
                            else [("cli", "gateway")] if case.action == "access_live"
                            else [("operator", "release")] if case.action in {"release_ac01", "release_ac02", "release_ac03", "release_ac04"}
                            else matrix_cells(case.identifier))]
@@ -1012,6 +1019,74 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
                             row.update(selector(driver, integration_observer))
                         except FixtureUnavailable:
                             row["reason"] = "isolated access fixture and independent observer unavailable"
+                        continue
+                    if case.action == "browser_ac01":
+                        row["cleanup"] = {"status": "not-run", "provider_termination": None}
+                        row["evidence_scope"] = "repository-integration"
+                        if live:
+                            row["status"] = "blocked"
+                            row["reason"] = "local browser fixture cannot establish deployed acceptance"
+                            continue
+                        try:
+                            driver = integration_driver_factory(case, client_name, tool) if integration_driver_factory else None
+                            row.update(browser_ac01(driver, integration_observer, gateway_revision))
+                        except FixtureUnavailable:
+                            row["reason"] = "isolated inert HTTPS browser fixture and independent observer unavailable"
+                        continue
+                    if case.action in {"browser_ac02", "browser_ac03"}:
+                        row["cleanup"] = {"status": "not-run", "provider_termination": None}
+                        row["evidence_scope"] = "repository-integration"
+                        if live:
+                            row["status"] = "blocked"
+                            row["reason"] = "isolated browser fixture cannot establish deployed acceptance"
+                            continue
+                        try:
+                            driver = integration_driver_factory(case, client_name, tool) if integration_driver_factory else None
+                            selector = browser_ac02 if case.action == "browser_ac02" else browser_ac03
+                            row.update(selector(driver, integration_observer))
+                        except FixtureUnavailable:
+                            row["reason"] = "isolated browser fixture and independent observer unavailable"
+                        continue
+                    if case.action == "browser_ac04":
+                        row["cleanup"] = {"status": "not-run", "provider_termination": None}
+                        row["evidence_scope"] = "deployed-target" if live else "repository-integration"
+                        if live:
+                            if (release_manifest is None or not callable(release_observer) or
+                                    not release_source_revision or not release_account or
+                                    not client_refresh_file or not recovery_root or
+                                    integration_driver_factory is None or integration_observer is None or
+                                    (client_fixture or {}).get("browser_lifecycle") is None):
+                                row["status"] = "blocked"
+                                row["reason"] = "protected release, private fixture and independent observer unavailable"
+                                continue
+                            try:
+                                try:
+                                    reservation = validate_fixture(client_fixture["browser_lifecycle"])
+                                except ValueError:
+                                    row["status"] = "blocked"
+                                    row["reason"] = "priced authorized browser lifecycle fixture unavailable"
+                                    continue
+                                if estimated_all_in + reservation["reserved_usd"] > Decimal("20"):
+                                    row["status"] = "blocked"
+                                    row["reason"] = "run-wide $20 cost bound exceeded"
+                                    continue
+                                require_paid_admission()
+                                estimated_all_in += reservation["reserved_usd"]
+                                with client_runtime_window(release_manifest, release_observer,
+                                        source=release_source_revision, account=release_account,
+                                        gateway_image=gateway_image, facade_image=facade_image) as window:
+                                    driver = integration_driver_factory(case, client_name, tool)
+                                    row.update(browser_ac04(driver, integration_observer, client_name, gateway_revision))
+                                    row["runtime_window"] = window
+                            except FixtureUnavailable:
+                                row["status"] = "blocked"
+                                row["reason"] = "authoritative operation-keyed admission unavailable"
+                            continue
+                        try:
+                            driver = integration_driver_factory(case, client_name, tool) if integration_driver_factory else None
+                            row.update(browser_ac04(driver, integration_observer, client_name, gateway_revision))
+                        except FixtureUnavailable:
+                            row["reason"] = "isolated installed-client browser fixture and independent observer unavailable"
                         continue
                     if case.action in {"cleanup_ac01", "cleanup_ac02", "cleanup_ac03", "cleanup_ac04"}:
                         row["cleanup"] = {"status": "not-run"}

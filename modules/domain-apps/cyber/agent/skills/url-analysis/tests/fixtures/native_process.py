@@ -1,7 +1,10 @@
 """Test-only AWS replacement; real Chromium and production IPC/recorder code."""
 
+import socket
 import sys
 from pathlib import Path
+
+from native_network import CHROMIUM_ARGS, fixture_dns
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -10,7 +13,8 @@ if "--worker" in sys.argv:
     from bedrock_agentcore.tools.browser_client import BrowserClient
     from isolated_browser import worker
 
-    BrowserType.connect_over_cdp = lambda self, *a, **k: self.launch(headless=True)
+    socket.getaddrinfo = fixture_dns
+    BrowserType.connect_over_cdp = lambda self, *a, **k: self.launch(headless=True, args=CHROMIUM_ARGS)
     BrowserClient.start = lambda self, **kwargs: "synthetic-session"
     BrowserClient.generate_ws_headers = lambda self: ("fixture", {})
 
