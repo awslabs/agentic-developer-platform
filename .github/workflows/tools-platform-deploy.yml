@@ -103,13 +103,15 @@ jobs:
     env:
       ADP_TOOLS_AWS_REGION: ${{ vars.ADP_TOOLS_REGION || 'us-east-1' }}
       ADP_TOOLS_SMOKE_GATEWAY_URL: ${{ vars.ADP_TOOLS_EVAL_GATEWAY_URL }}
-      ADP_TOOLS_SMOKE_EVIDENCE_DIR: ${{ runner.temp }}/adp-native-tools-evidence
       ADP_SOURCE_REVISION: ${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}
       ADP_DEFINITION_REVISION: ${{ github.workflow_sha }}
     permissions:
       contents: read
       id-token: write
     steps:
+      - name: Set native evidence path after runner allocation
+        shell: bash
+        run: printf 'ADP_TOOLS_SMOKE_EVIDENCE_DIR=%s/adp-native-tools-evidence\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}
