@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import secrets
+import time
 from typing import TYPE_CHECKING
 
 from sqlalchemy import func, select, text, update
@@ -98,6 +99,20 @@ class CrewExecutorInventory:
             ):
                 raise CrewLeaseFencedError("pod handoff requires current owner authority")
             await retire_pod(active)
+            active.state = "deleted"
+            active.target_ref = None
+            active.lease_generation = None
+            active.lease_expires_at = None
+            await session.flush()
+            active = None
+        if active is not None and active.target_kind == "ec2-instance" and active.dev_box_id == box.id and active.generation < box.machine_generation:
+            # The box was replaced: the machine this executor bound is gone, so it can never resume
+            # (dev 2026-10-18: a provisioning executor from the retired generation refused every
+            # approval). Retire it here, as the pod handoff does, unless it still holds an unexpired
+            # lease, which only the controller's fence may end.
+            now = int(time.time())
+            if active.lease_generation is not None and (active.lease_expires_at is None or active.lease_expires_at > now):
+                raise CrewLeaseFencedError("host executor conflicts with canonical box")
             active.state = "deleted"
             active.target_ref = None
             active.lease_generation = None

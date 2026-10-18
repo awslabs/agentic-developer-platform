@@ -3255,3 +3255,47 @@ async def test_controller_tick_rotates_only_expired_unconsumed_approvals(approve
     )
     assert expired == [(device_id, "crew-r1")]
     assert live == ["live-approval"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("old_lease", ["none", "expired", "live"])
+async def test_replaced_box_retires_the_previous_generations_host_executor_on_approval(approved, old_lease):
+    """After a replace, the executor bound to the retired machine must not block the new generation.
+
+    Only an executor still holding an unexpired lease keeps refusing: ending that lease is the
+    controller's fence, not the owner's approval.
+    """
+    factory, _, url = approved
+    key = b"replacement generation host public key"
+    async with factory() as db:
+        box = await db.get(DevBox, "host-box")
+        box.machine_generation = 2
+        db.add(
+            DevBoxInstance(
+                box_id="host-box",
+                user_id="alice",
+                org_id="one",
+                deployment_id="test-deployment",
+                machine_generation=2,
+                provider_instance_id="i-0123456789abcdef1",
+                template_revision="r1",
+                observed_state="running",
+                enrollment_public_key=key,
+            )
+        )
+        executor = await db.scalar(select(CrewExecutor))
+        assert (executor.generation, executor.state) == (1, "provisioning")
+        if old_lease != "none":
+            executor.lease_generation = 1
+            executor.lease_expires_at = int(time.time()) + (300 if old_lease == "live" else -1)
+        await db.commit()
+    response = client(factory, context("alice-sub")).post(url, json={"public_key_digest": hashlib.sha256(key).hexdigest()})
+    async with factory() as db:
+        rows = (await db.scalars(select(CrewExecutor).order_by(CrewExecutor.generation))).all()
+    if old_lease == "live":
+        assert response.status_code == 409
+        assert [(row.generation, row.state) for row in rows] == [(1, "provisioning")]
+        return
+    assert response.status_code == 201, response.text
+    assert [(row.generation, row.state, row.dev_box_id) for row in rows] == [(1, "deleted", "host-box"), (2, "provisioning", "host-box")]
+    assert rows[0].lease_generation is None and rows[0].lease_expires_at is None and rows[0].target_ref is None
