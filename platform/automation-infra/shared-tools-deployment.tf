@@ -30,6 +30,19 @@ variable "shared_tools_browser_repository" {
   default = ""
 }
 
+variable "shared_tools_dynamodb_kms_key_arn" {
+  description = "Exact existing regional alias/aws/dynamodb backing key ARN, verified privately before enabling the provider's metadata-only refresh permission."
+  type        = string
+  default     = ""
+  validation {
+    condition = var.shared_tools_dynamodb_kms_key_arn == "" || can(regex(
+      "^arn:aws:kms:${var.aws_region}:${data.aws_caller_identity.current.account_id}:key/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+      var.shared_tools_dynamodb_kms_key_arn
+    ))
+    error_message = "Select the exact existing DynamoDB KMS key ARN in the approved account and region; aliases and wildcard resources are not allowed."
+  }
+}
+
 variable "shared_tools_legacy_rest_api_id" {
   description = "Existing shared tools REST API ID for read-only retention; omit for new installations."
   type        = string
@@ -133,7 +146,11 @@ resource "aws_iam_role_policy" "shared_tools_deployment" {
       ] },
       ] : permission if var.shared_tools_legacy_rest_api_id != ""], [for permission in [
       { Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListRolePolicies"], Resource = sort(tolist(var.shared_tools_legacy_worker_role_arns)) },
-  ] : permission if length(var.shared_tools_legacy_worker_role_arns) > 0]) })
+      ] : permission if length(var.shared_tools_legacy_worker_role_arns) > 0], [for permission in [
+      # The AWS provider describes alias/aws/dynamodb to normalize the default
+      # encryption key during refresh. A denied read otherwise appears as drift.
+      { Effect = "Allow", Action = "kms:DescribeKey", Resource = var.shared_tools_dynamodb_kms_key_arn },
+  ] : permission if var.shared_tools_dynamodb_kms_key_arn != ""]) })
 }
 
 resource "aws_eks_access_entry" "shared_tools_deployment" {

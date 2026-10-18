@@ -78,6 +78,12 @@ run "release_uses_dedicated_subject_state_and_browser_group" {
     error_message = "Unselected retained Browser functions and websearch gateways must receive no refresh grant."
   }
   assert {
+    condition = !anytrue([for statement in jsondecode(aws_iam_role_policy.shared_tools_deployment[0].policy).Statement :
+      anytrue([for action in flatten([statement.Action]) : startswith(action, "kms:")])
+    ])
+    error_message = "An omitted DynamoDB key binding must grant no KMS authority."
+  }
+  assert {
     condition = alltrue([for statement in jsondecode(aws_iam_role_policy.shared_tools_deployment[0].policy).Statement :
       !contains(try(tolist(statement.Action), [statement.Action]), "dynamodb:DeleteTable") ||
       toset(statement.Resource) == toset([
@@ -114,6 +120,94 @@ run "wrong_or_missing_state_blocks_release_role" {
   command = plan
   variables { shared_tools_state_key = "tools/platform/test.tfstate" }
   expect_failures = [aws_iam_role.shared_tools_deployment]
+}
+
+run "dynamodb_default_key_refresh_is_metadata_only_and_exact" {
+  command = plan
+  variables {
+    shared_tools_dynamodb_kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/11111111-2222-3333-4444-555555555555"
+  }
+  override_data {
+    target = data.aws_ssm_parameter.frontend_bucket
+    values = { value = "fictional-frontend" }
+  }
+  override_data {
+    target = data.aws_ssm_parameter.frontend_cloudfront_id
+    values = { value = "E12345678" }
+  }
+  assert {
+    condition = [for statement in jsondecode(aws_iam_role_policy.shared_tools_deployment[0].policy).Statement :
+      statement if anytrue([for action in flatten([statement.Action]) : startswith(action, "kms:")])
+      ] == [{
+        Effect   = "Allow", Action = "kms:DescribeKey",
+        Resource = "arn:aws:kms:us-east-1:123456789012:key/11111111-2222-3333-4444-555555555555"
+    }]
+    error_message = "Default-key normalization may only describe the exact selected key, with no cryptographic, alias or write permissions."
+  }
+}
+
+run "dynamodb_key_rejects_other_account" {
+  command = plan
+  variables {
+    shared_tools_dynamodb_kms_key_arn = "arn:aws:kms:us-east-1:210987654321:key/11111111-2222-3333-4444-555555555555"
+  }
+  override_data {
+    target = data.aws_ssm_parameter.frontend_bucket
+    values = { value = "fictional-frontend" }
+  }
+  override_data {
+    target = data.aws_ssm_parameter.frontend_cloudfront_id
+    values = { value = "E12345678" }
+  }
+  expect_failures = [var.shared_tools_dynamodb_kms_key_arn]
+}
+
+run "dynamodb_key_rejects_other_region" {
+  command = plan
+  variables {
+    shared_tools_dynamodb_kms_key_arn = "arn:aws:kms:eu-west-1:123456789012:key/11111111-2222-3333-4444-555555555555"
+  }
+  override_data {
+    target = data.aws_ssm_parameter.frontend_bucket
+    values = { value = "fictional-frontend" }
+  }
+  override_data {
+    target = data.aws_ssm_parameter.frontend_cloudfront_id
+    values = { value = "E12345678" }
+  }
+  expect_failures = [var.shared_tools_dynamodb_kms_key_arn]
+}
+
+run "dynamodb_key_rejects_alias_resource" {
+  command = plan
+  variables {
+    shared_tools_dynamodb_kms_key_arn = "arn:aws:kms:us-east-1:123456789012:alias/aws/dynamodb"
+  }
+  override_data {
+    target = data.aws_ssm_parameter.frontend_bucket
+    values = { value = "fictional-frontend" }
+  }
+  override_data {
+    target = data.aws_ssm_parameter.frontend_cloudfront_id
+    values = { value = "E12345678" }
+  }
+  expect_failures = [var.shared_tools_dynamodb_kms_key_arn]
+}
+
+run "dynamodb_key_rejects_wildcard_resource" {
+  command = plan
+  variables {
+    shared_tools_dynamodb_kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/*"
+  }
+  override_data {
+    target = data.aws_ssm_parameter.frontend_bucket
+    values = { value = "fictional-frontend" }
+  }
+  override_data {
+    target = data.aws_ssm_parameter.frontend_cloudfront_id
+    values = { value = "E12345678" }
+  }
+  expect_failures = [var.shared_tools_dynamodb_kms_key_arn]
 }
 
 run "release_role_is_opt_in" {
