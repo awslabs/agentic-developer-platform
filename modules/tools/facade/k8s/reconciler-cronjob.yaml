@@ -35,7 +35,7 @@ spec:
                 - name: ADP_TOOLS_EXECUTION_TABLE
                   value: __TOOLS_EXECUTION_TABLE__
                 - name: ADP_TOOLS_ACCOUNT_ID
-                  value: __TOOLS_ACCOUNT_ID__
+                  value: "__TOOLS_ACCOUNT_ID__"
                 - name: ADP_TOOLS_ENVIRONMENT
                   value: __TOOLS_ENVIRONMENT__
                 - name: ADP_TOOLS_CLEANUP_LAMBDA_ARN

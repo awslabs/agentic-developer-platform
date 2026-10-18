@@ -291,6 +291,22 @@ def test_facade_first_release_verifies_provider_without_later_targets_ssm_output
     job = yaml.safe_load((tmp_path / "rendered/reconciler-cronjob.yaml").read_text())
     values = {item["name"]: item["value"] for item in job["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["env"]}
     assert values["ADP_TOOLS_CLEANUP_LAMBDA_ARN"] == "arn:aws:lambda:us-east-1:123456789012:function:adp-dev-shared-tools-shared"
+    assert values["ADP_TOOLS_ACCOUNT_ID"] == "123456789012"
+    # Kubernetes EnvVar.value is a string, including values that look numeric.
+    # Validate the rendered documents passed by the real shell stage, since a
+    # successful deployment update must not mask a later CronJob type failure.
+    for manifest in (tmp_path / "rendered").glob("*.yaml"):
+        document = yaml.safe_load(manifest.read_text())
+        if document["kind"] == "Deployment":
+            pod = document["spec"]["template"]["spec"]
+        elif document["kind"] == "CronJob":
+            pod = document["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+        else:
+            continue
+        for container in pod["containers"]:
+            for entry in container.get("env", []):
+                if "value" in entry:
+                    assert isinstance(entry["value"], str), (manifest.name, entry["name"])
 
 
 def test_provider_change_during_image_work_refuses_apply(facade_release_harness):
