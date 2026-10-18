@@ -68,6 +68,8 @@ def test_tools_ci_runs_real_checks_without_publishing():
     assert "configure-aws-credentials" not in source
     assert 'python .github/scripts/tools_ci_packages.py --base "$BASE_SHA"' in source
     assert "fetch-depth: 0" in source
+    assert "-e modules/gateway -e modules/tools -e modules/tools/facade" in source
+    assert "-e modules/tools -e 'modules/tools/facade[dev]'" in source
 
 
 def test_tools_ci_installs_check_tools_without_package_extras():

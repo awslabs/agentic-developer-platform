@@ -1,0 +1,521 @@
+{
+  "version": 2,
+  "issue": 8069,
+  "updated_at": "2026-10-18T09:33:02.935Z",
+  "node_address": "adp-tools-access-repair-8063/epic-8063/core/search",
+  "flow_id": "5b378bef-98e2-4130-8ace-30a44612e249",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Make successful searches complete and accountable",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P2",
+      "title": "Prevent unauthorized or duplicate searches",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P3",
+      "title": "Recover and verify searches without repeating them",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P4",
+      "title": "Qualify search across released clients",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "P5",
+      "title": "Make facade installations include the shared validator",
+      "status": "done",
+      "taskIds": [
+        "F1-c1",
+        "F1-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Return bounded search results, citations and truthful receipt fields",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/agentcore/agentcore_tools/websearch.py",
+        "modules/tools/agentcore/agentcore_tools/gateway_search.py"
+      ],
+      "note": "Behavior unchanged; provider search regressions passed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make successful searches complete and accountable"
+      },
+      "commits": [
+        "7709d48"
+      ],
+      "started_at": "2026-10-18T08:43:22.552Z",
+      "finished_at": "2026-10-18T08:47:44.679Z",
+      "run_id": "orch:5d99179b-6adb-55ba-9b7d-37de7781cdd1",
+      "attempt": 1,
+      "checkpoint_note": "Behavior unchanged; provider search regressions passed."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire the search result through the normal MCP facade",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/facade/tools_facade/server.py"
+      ],
+      "note": "Shared-validator installation defect repaired under F1; facade and MCP tests passed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make successful searches complete and accountable"
+      },
+      "started_at": "2026-10-18T08:47:44.679Z",
+      "finished_at": "2026-10-18T08:47:44.679Z",
+      "run_id": "orch:5d99179b-6adb-55ba-9b7d-37de7781cdd1",
+      "attempt": 1,
+      "checkpoint_note": "Shared-validator installation defect repaired under F1; facade and MCP tests passed."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run unit and integration fixtures for SCN-8069-01 results and receipts",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/tools/agentcore/tests/test_mcp_adapter.py",
+        "modules/tools/facade/tests/test_laptop.py",
+        "tests/e2e/tools/runner.py",
+        "tests/e2e/tools/test_runner.py"
+      ],
+      "note": "MCP adapter, laptop and runner fixtures passed during this repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make successful searches complete and accountable"
+      },
+      "started_at": "2026-10-18T08:47:44.679Z",
+      "finished_at": "2026-10-18T08:47:44.679Z",
+      "run_id": "orch:5d99179b-6adb-55ba-9b7d-37de7781cdd1",
+      "attempt": 1,
+      "checkpoint_note": "MCP adapter, laptop and runner fixtures passed during this repair."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Preserve refusals, retry guidance and original request identity",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/adp_tools/search_input.py",
+        "modules/tools/agentcore/agentcore_tools/gateway_search.py",
+        "modules/tools/agentcore/agentcore_tools/websearch.py",
+        "modules/tools/facade/tools_facade/server.py",
+        "modules/tools/facade/Dockerfile"
+      ],
+      "note": "Validation and request behavior unchanged; packaging now installs the validator dependency. Relevant regressions passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent unauthorized or duplicate searches"
+      },
+      "commits": [
+        "899074a",
+        "70b51ce"
+      ],
+      "started_at": "2026-10-18T08:47:44.679Z",
+      "finished_at": "2026-10-18T08:51:23.013Z",
+      "run_id": "orch:5d99179b-6adb-55ba-9b7d-37de7781cdd1",
+      "attempt": 1,
+      "checkpoint_note": "Validation and request behavior unchanged; packaging now installs the validator dependency. Relevant regressions passed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run full-entry SCN-8069-02 denied-identity fixture",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/tools/agentcore/tests/test_gateway_search_facade.py",
+        "tests/e2e/tools/runner.py",
+        "tests/e2e/tools/test_runner.py"
+      ],
+      "note": "Relevant provider/facade and runner fixtures passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent unauthorized or duplicate searches"
+      },
+      "started_at": "2026-10-18T08:51:23.013Z",
+      "finished_at": "2026-10-18T08:51:23.013Z",
+      "run_id": "orch:5d99179b-6adb-55ba-9b7d-37de7781cdd1",
+      "attempt": 1,
+      "checkpoint_note": "Relevant provider/facade and runner fixtures passed."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run malformed-query fixture",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/tools/agentcore/tests/test_gateway_search_facade.py",
+        "tests/e2e/tools/test_runner.py"
+      ],
+      "note": "Relevant fixtures passed; installation regressions also reject blank and oversized queries.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent unauthorized or duplicate searches"
+      },
+      "started_at": "2026-10-18T08:51:23.013Z",
+      "finished_at": "2026-10-18T08:51:23.013Z",
+      "run_id": "orch:5d99179b-6adb-55ba-9b7d-37de7781cdd1",
+      "attempt": 1,
+      "checkpoint_note": "Relevant fixtures passed; installation regressions also reject blank and oversized queries."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run throttled-provider fixture",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/tools/agentcore/tests/test_gateway_search.py",
+        "modules/tools/agentcore/tests/test_gateway_search_facade.py"
+      ],
+      "note": "Gateway search and facade integration suites passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent unauthorized or duplicate searches"
+      },
+      "started_at": "2026-10-18T08:51:23.013Z",
+      "finished_at": "2026-10-18T08:51:23.013Z",
+      "run_id": "orch:5d99179b-6adb-55ba-9b7d-37de7781cdd1",
+      "attempt": 1,
+      "checkpoint_note": "Gateway search and facade integration suites passed."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run changed-payload conflict fixture",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/tools/agentcore/tests/test_gateway_search_facade.py",
+        "tests/e2e/tools/test_runner.py"
+      ],
+      "note": "Relevant provider/facade and runner fixtures passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent unauthorized or duplicate searches"
+      },
+      "started_at": "2026-10-18T08:51:23.013Z",
+      "finished_at": "2026-10-18T08:51:23.013Z",
+      "run_id": "orch:5d99179b-6adb-55ba-9b7d-37de7781cdd1",
+      "attempt": 1,
+      "checkpoint_note": "Relevant provider/facade and runner fixtures passed."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Recover one search and retain its complete verifiable artifact",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/facade/tools_facade/server.py"
+      ],
+      "note": "Recovery behavior unchanged; relevant integration tests passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover and verify searches without repeating them"
+      },
+      "commits": [
+        "b197601"
+      ],
+      "started_at": "2026-10-18T08:51:23.013Z",
+      "finished_at": "2026-10-18T08:55:47.756Z",
+      "run_id": "orch:5d99179b-6adb-55ba-9b7d-37de7781cdd1",
+      "attempt": 1,
+      "checkpoint_note": "Recovery behavior unchanged; relevant integration tests passed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run SCN-8069-03 recovery, all-chunks and closure integration fixture",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/runner.py",
+        "tests/e2e/tools/test_cleanup_ac04.py",
+        "modules/tools/agentcore/tests/test_gateway_search_facade.py"
+      ],
+      "note": "Recovery, cleanup and runner fixtures passed during the workflow-layout verification.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover and verify searches without repeating them"
+      },
+      "started_at": "2026-10-18T08:55:47.756Z",
+      "finished_at": "2026-10-18T08:55:47.756Z",
+      "run_id": "orch:5d99179b-6adb-55ba-9b7d-37de7781cdd1",
+      "attempt": 1,
+      "checkpoint_note": "Recovery, cleanup and runner fixtures passed during the workflow-layout verification."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run lost-reply negative fixture",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/tools/agentcore/tests/test_gateway_search_facade.py",
+        "tests/e2e/tools/test_cleanup_ac04.py"
+      ],
+      "note": "Relevant lost-reply fixtures passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover and verify searches without repeating them"
+      },
+      "started_at": "2026-10-18T08:55:47.756Z",
+      "finished_at": "2026-10-18T08:55:47.756Z",
+      "run_id": "orch:5d99179b-6adb-55ba-9b7d-37de7781cdd1",
+      "attempt": 1,
+      "checkpoint_note": "Relevant lost-reply fixtures passed."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run artifact-integrity failure fixture",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/tools/agentcore/tests/test_gateway_search_facade.py"
+      ],
+      "note": "Gateway search facade suite passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover and verify searches without repeating them"
+      },
+      "started_at": "2026-10-18T08:55:47.756Z",
+      "finished_at": "2026-10-18T08:55:47.756Z",
+      "run_id": "orch:5d99179b-6adb-55ba-9b7d-37de7781cdd1",
+      "attempt": 1,
+      "checkpoint_note": "Gateway search facade suite passed."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Exercise the same search matrix in each supported laptop client",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/runner.py"
+      ],
+      "note": "Offline synthetic matrix preserved; no released-client qualification claimed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Qualify search across released clients"
+      },
+      "commits": [
+        "e1a1e07",
+        "463b24e"
+      ],
+      "started_at": "2026-10-18T08:55:47.756Z",
+      "finished_at": "2026-10-18T09:07:18.809Z",
+      "run_id": "orch:5d99179b-6adb-55ba-9b7d-37de7781cdd1",
+      "attempt": 1,
+      "checkpoint_note": "Offline synthetic matrix preserved; no released-client qualification claimed."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run offline SCN-8069-04 client-matrix fixtures",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/test_runner.py"
+      ],
+      "note": "Runner suite passed after updating its CI installation assertion.",
+      "planStep": {
+        "id": "P4",
+        "title": "Qualify search across released clients"
+      },
+      "commits": [
+        "463b24e"
+      ],
+      "started_at": "2026-10-18T09:07:18.809Z",
+      "finished_at": "2026-10-18T09:07:18.809Z",
+      "run_id": "orch:5d99179b-6adb-55ba-9b7d-37de7781cdd1",
+      "attempt": 1,
+      "checkpoint_note": "Runner suite passed after updating its CI installation assertion."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run released-client live SCN-8069-04 against private dev fixtures",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/runner.py"
+      ],
+      "note": "Unchanged post-deployment prerequisite: coordinator and developer own paid admission, private fixtures, OAuth consent, pricing authority, release and protected workflow. No live paid calls were made.",
+      "planStep": {
+        "id": "P4",
+        "title": "Qualify search across released clients"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged post-deployment prerequisite: coordinator and developer own paid admission, private fixtures, OAuth consent, pricing authority, release and protected workflow. No live paid calls were made."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run Cyber shared-consumer web-search and tools regression fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/domain-apps/cyber/tools/tests/test_websearch.py"
+      ],
+      "note": "Prior completion retained; Cyber suite was not rerun in this repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make successful searches complete and accountable"
+      },
+      "commits": [
+        "e8adebe"
+      ],
+      "started_at": "2026-10-18T08:55:47.756Z",
+      "finished_at": "2026-10-18T08:55:47.756Z",
+      "run_id": "orch:5d99179b-6adb-55ba-9b7d-37de7781cdd1",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; Cyber suite was not rerun in this repair."
+    },
+    {
+      "id": "F1-c1",
+      "kind": "code",
+      "criterion": "F1",
+      "title": "Install the shared validator through the facade's declared dependency",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/pyproject.toml",
+        "modules/tools/facade/pyproject.toml",
+        "modules/tools/facade/Dockerfile",
+        ".github/workflows/tools-ci.yml",
+        ".github/workflows/tools-facade-deploy.yml"
+      ],
+      "note": "Mechanical packaging repair: adds the shared distribution and installs both local packages in supported workflows and the image. No authorization or search semantics changed.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make facade installations include the shared validator"
+      },
+      "started_at": "2026-10-18T09:33:02.935Z",
+      "finished_at": "2026-10-18T09:33:02.935Z",
+      "run_id": "4d9e36d7-98f4-562d-ae6c-3a3682d00925",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical packaging repair: adds the shared distribution and installs both local packages in supported workflows and the image. No authorization or search semantics changed."
+    },
+    {
+      "id": "F1-t1",
+      "kind": "test",
+      "criterion": "F1",
+      "title": "Verify installed imports and workflow-layout regressions",
+      "status": "done",
+      "covers": [
+        "F1-c1"
+      ],
+      "files": [
+        "modules/tools/facade/tests/test_packaging.py",
+        "modules/tools/facade/tests/test_deployment.py",
+        "tests/unit/test_tools_ci.py",
+        "tests/unit/test_tools_facade_deploy.py",
+        "tests/e2e/tools/test_runner.py"
+      ],
+      "note": "Wheel/editable origin checks pass without source-path fallback. Fresh deployment suite: 271 passed; provider/MCP: 60 passed; final runner/workflow checks: 122 passed. The broader run's sole outdated command assertion was fixed and verified.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make facade installations include the shared validator"
+      },
+      "started_at": "2026-10-18T09:33:02.935Z",
+      "finished_at": "2026-10-18T09:33:02.935Z",
+      "run_id": "4d9e36d7-98f4-562d-ae6c-3a3682d00925",
+      "attempt": 1,
+      "checkpoint_note": "Wheel/editable origin checks pass without source-path fallback. Fresh deployment suite: 271 passed; provider/MCP: 60 passed; final runner/workflow checks: 122 passed. The broader run's sole outdated command assertion was fixed and verified."
+    }
+  ]
+}

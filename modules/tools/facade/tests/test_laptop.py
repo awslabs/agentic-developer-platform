@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import hashlib
 import json
 from types import SimpleNamespace
 
@@ -10,6 +11,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from tools_facade import server
+from tools_facade.encoding import canonical
 from tools_facade.server import GatewayAuthorizer, ToolDescription, client_tool_description, create_app
 
 TOOL = {"name": "websearch___search", "description": "Search the web", "inputSchema": {"type": "object"}}
@@ -91,6 +93,45 @@ def test_discovery_hides_provider_authority_and_requires_owned_state_reference()
         assert schema["additionalProperties"] is False
         assert not {"execution_id", "request_id", "adp_assertion"} & set(schema["properties"])
     assert provider.calls == []
+
+
+def test_search_schema_is_query_only_and_forwards_it():
+    class SearchGateway(FakeGateway):
+        async def authorize(self, tool, arguments, headers):
+            assert tool == TOOL["name"] and arguments == options
+            return self.decision(headers)
+
+    class SearchProvider(server.AgentCoreClient):
+        def __init__(self):
+            self.calls = []
+
+        async def invoke(self, tool, arguments, decision):
+            self.calls.append((tool, arguments, decision.receipt_id))
+            result = {"status": "completed", "results": [{"url": "https://example.com", "text": "sample"}],
+                      "citations": ["https://example.com"], "query_count": 1, "estimated_search_usd": 0.007}
+            content = canonical(result)
+            return {"result": {"result": {"status": "confirmed",
+                "execution_id": arguments["execution_id"], "request_id": arguments["request_id"],
+                "receipt_id": decision.receipt_id, "result": result, "artifact": {
+                    "artifact_id": arguments["request_id"], "content_type": "application/json",
+                    "byte_length": len(content), "content_sha256": hashlib.sha256(content).hexdigest()}}}}
+
+    options = {"query": "example"}
+    provider = SearchProvider()
+    client = TestClient(create_app(gateway=SearchGateway(), agentcore=provider))
+    listing = client.get("/agent/tools", headers=BEARER)
+    schema = listing.json()["tools"][0]["inputSchema"]
+    assert listing.status_code == 200
+    assert schema["required"] == ["query"]
+    assert set(schema["properties"]) == {"query"}
+    assert schema["properties"]["query"]["maxLength"] == 200
+    assert schema["additionalProperties"] is False
+    response = client.post("/agent/tools/call", json={**CALL, "arguments": options}, headers=BEARER)
+    assert response.status_code == 200
+    assert response.json()["status"] == "confirmed"
+    assert response.json()["receipt_id"] == "gateway-receipt"
+    assert provider.calls == [(TOOL["name"], {**options, "execution_id": response.json()["execution_id"],
+                               "request_id": CALL["request_id"]}, "gateway-receipt")]
 
 
 def test_facade_invalid_search_rejects_before_provider_dispatch():

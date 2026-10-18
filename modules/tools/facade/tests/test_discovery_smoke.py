@@ -77,9 +77,18 @@ def live_wire(monkeypatch):
                     result["_meta"]["adp_receipt_id"] = "wrong-receipt"
             else:
                 assert claims["tool"] == packet["params"]["name"] == "websearch___search"
+                search_result = {"status": "completed", "results": [{
+                    "url": "https://example.com/report", "text": "synthetic source"}],
+                    "citations": ["https://example.com/report"], "query_count": 1,
+                    "estimated_search_usd": 0.007,
+                    "pricing_source": "https://aws.amazon.com/bedrock/agentcore/pricing/"}
+                content = server.canonical(search_result)
                 result = {"structuredContent": {"result": {
                     "status": "confirmed", "execution_id": arguments["execution_id"],
                     "request_id": arguments["request_id"], "receipt_id": claims["receipt_id"],
+                    "result": search_result, "artifact": {"artifact_id": arguments["request_id"],
+                        "content_type": "application/json", "byte_length": len(content),
+                        "content_sha256": hashlib.sha256(content).hexdigest()},
                 }}}
                 if state["search_error"]:
                     result = {"isError": True, "content": [{"type": "text", "text": "provider failed"}]}

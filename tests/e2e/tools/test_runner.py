@@ -203,6 +203,268 @@ def test_lint_accepts_registered_tags():
     assert runner.main(["--lint"]) == 0
 
 
+def test_search_ac01_qualified_selector_checks_citations_receipt_and_provider_calls(tmp_path, monkeypatch):
+    class SearchObserver:
+        calls = 0
+
+        def provider_calls(self):
+            return self.calls
+
+    class SearchClient:
+        version = "fixture-cli"
+
+        def __init__(self, command):
+            self.observer = observer
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def request(self, method, params=None):
+            if method == "tools/list":
+                return {"tools": [{"name": "websearch___search", "inputSchema": {
+                    "required": ["query"], "properties": {"query": {}},
+                    "additionalProperties": False}}]}
+            assert method == "tools/call" and params == {"name": "websearch___search",
+                "arguments": {"query": "example"}}
+            self.observer.calls += 1
+            return {"content": [{"type": "text", "text": json.dumps({
+                "status": "confirmed", "receipt_id": "receipt-one", "result": {"result": {
+                    "result": {"result": {"status": "completed", "query_count": 1,
+                        "results": [{"url": "https://example.com", "text": "sample"}],
+                        "citations": ["https://example.com"], "estimated_search_usd": 0.007,
+                        "pricing_source": "https://aws.amazon.com/bedrock/agentcore/pricing/"}}}}})}]}
+
+    observer = SearchObserver()
+    fixture = {"query": "example", "max_results": 1, "expected_urls": ["https://example.com"],
+               "unit_cost_usd": 0.007,
+               "pricing_source": "https://aws.amazon.com/bedrock/agentcore/pricing/"}
+    monkeypatch.setattr(runner, "verify_gateway", lambda url: None)
+    assert runner.evaluate("SCN-8069-01", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE, IMAGE,
+                           command=["adp", "mcp"], client_factory=SearchClient,
+                           integration_observer=observer, contract_fixture=fixture)
+    row = json.loads((tmp_path / "evidence.json").read_text())["scenarios"][0]
+    assert row["tags"] == ["@scenario SCN-8069-01", "@story 8069", "@acceptance AC-01"]
+    assert row["status"] == "pass" and row["evidence_scope"] == "repository-integration"
+    assert row["observations"]["observed_provider_calls"] == 1
+    with pytest.raises(ValueError, match="search results, citations"):
+        runner.search_ac01(SearchClient(["adp", "mcp"]),
+                           {**fixture, "expected_urls": ["https://different.example.com"]}, observer)
+
+
+def test_search_ac02_qualified_selector_rejects_unauthorized_and_duplicate_dispatch(tmp_path, monkeypatch):
+    class Observer:
+        calls = 0
+
+        def provider_calls(self):
+            return self.calls
+
+    class Driver:
+        def __init__(self, observer):
+            self.observer = observer
+            self.original = {"status": 202, "request_id": "00000000-0000-4000-8000-000000000004",
+                             "retry_after_seconds": 12}
+
+        def denied(self):
+            return {"status": 403}
+
+        def malformed(self):
+            return {"status": 422}
+
+        def throttled(self):
+            self.observer.calls += 1
+            return self.original
+
+        def retry(self, request_id):
+            assert request_id == self.original["request_id"]
+            return self.original
+
+        def changed_payload(self, request_id):
+            assert request_id == self.original["request_id"]
+            return {"status": 409}
+
+    observer = Observer()
+    driver = Driver(observer)
+    monkeypatch.setattr(runner, "verify_gateway", lambda url: None)
+    assert runner.evaluate("SCN-8069-02", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE, IMAGE,
+                           command=["adp", "mcp"], client_factory=FixtureClient,
+                           integration_observer=observer,
+                           integration_driver_factory=lambda case, client, tool: driver)
+    row = json.loads((tmp_path / "evidence.json").read_text())["scenarios"][0]
+    assert row["status"] == "pass" and row["tags"] == [
+        "@scenario SCN-8069-02", "@story 8069", "@acceptance AC-02"]
+    assert row["observations"]["observed_provider_calls"] == observer.calls == 1
+    observer.calls = 0
+    driver.denied = lambda: (setattr(observer, "calls", 1) or {"status": 403})
+    with pytest.raises(ValueError, match="unauthorized or malformed"):
+        runner.search_ac02(driver, observer)
+
+
+def test_search_ac04_three_client_matrix_checks_receipts_errors_costs_and_cleanup(tmp_path, monkeypatch):
+    from tests.e2e.tools.test_client_matrix import matrix_fixture
+
+    reference = "00000000-0000-4000-8000-000000000004"
+    execution = "00000000-0000-4000-8000-000000000005"
+    positive = {"query": "test", "max_results": 1, "expected_urls": ["https://example.com"],
+                "unit_cost_usd": 0.007, "pricing_source": "protected price sheet"}
+
+    class Observer:
+        def __init__(self):
+            self.counts = {name: 0 for name in runner.CLIENTS}
+
+        def provider_calls(self):
+            return sum(self.counts.values())
+
+        def observe(self, **kwargs):
+            name = kwargs["client"]
+            assert kwargs["operation_ref"] == reference and kwargs["execution_id"] == execution
+            assert self.counts[name] == 2
+            return {"source": "provider-control-plane", "operation_ref": reference,
+                    "execution_id": execution, "receipt_id": "receipt-" + name,
+                    "operation": "websearch___search", "assertion": {
+                        "source": "provider-control-plane", "operation": "websearch___search", "passed": True},
+                    "provider_request_count": 2, "cleanup_status": "confirmed",
+                    "cleanup_observed_at": "2026-01-01T00:00:00Z", "session_count": 0,
+                    "session_ttl_seconds": 0, "cleanup_elapsed_seconds": 10, "cost_usd": 0.014}
+
+    class Adapter:
+        def __init__(self, name, observer):
+            self.name, self.observer = name, observer
+            self.version = "fixture-" + name
+            self.calls = []
+            self.throttle = {"status": 202, "request_id": "00000000-0000-4000-8000-000000000006",
+                             "retry_after_seconds": 12}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def request(self, method, params=None):
+            if method == "tools/list":
+                return {"tools": [{"name": "websearch___search", "inputSchema": {
+                    "properties": {"query": {"type": "string"}}, "required": ["query"],
+                    "additionalProperties": False}}]}
+            assert (method, params) == ("tools/call", {"name": "websearch___search",
+                                                      "arguments": {"query": "test"}})
+            self.observer.counts[self.name] += 1
+            result = {"status": "completed", "query_count": 1, "results": [{"url": "https://example.com"}],
+                      "citations": ["https://example.com"], "estimated_search_usd": 0.007,
+                      "pricing_source": "protected price sheet"}
+            receipt = {"status": "confirmed", "operation_ref": reference, "execution_id": execution,
+                       "receipt_id": "receipt-" + self.name,
+                       "result": {"result": {"result": {"result": result}}}}
+            return {"content": [{"type": "text", "text": json.dumps(receipt)}]}
+
+        def denied(self):
+            self.calls.append("denied")
+            return {"status": 403}
+
+        def malformed(self):
+            self.calls.append("malformed")
+            return {"status": 422}
+
+        def throttled(self):
+            self.calls.append("throttled")
+            self.observer.counts[self.name] += 1
+            return self.throttle
+
+        def retry(self, request_id):
+            self.calls.append("retry")
+            assert request_id == self.throttle["request_id"]
+            return self.throttle
+
+        def changed_payload(self, request_id):
+            self.calls.append("changed_payload")
+            assert request_id == self.throttle["request_id"]
+            return {"status": 409}
+
+        def close_original(self, operation_ref):
+            self.calls.append("close_original")
+            assert operation_ref == reference
+            return {"cleanup_status": "confirmed"}
+
+    observer = Observer()
+    adapters = {}
+    fixtures = {}
+    for name in runner.CLIENTS:
+        pricing = matrix_fixture()
+        pricing.update(unit_cost_usd=0.007, expected_provider_calls=2)
+        pricing["all_in_quote"]["max_model_requests"] = 7
+        fixtures[name] = {"positive": positive, "pricing": pricing, "client_version": "fixture-" + name}
+
+    def factory(name, fixture):
+        adapters[name] = Adapter(name, observer)
+        return adapters[name]
+
+    monkeypatch.setattr(runner, "verify_gateway", lambda url: None)
+    assert runner.evaluate("SCN-8069-04", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE, IMAGE,
+                           command=["adp", "mcp"], client_factory=FixtureClient,
+                           client_fixture={"search_matrix": fixtures}, pinned_client_factory=factory,
+                           provider_observer=observer)
+    rows = json.loads((tmp_path / "evidence.json").read_text())["scenarios"]
+    assert [row["cell_id"] for row in rows] == [name + ":search" for name in runner.CLIENTS]
+    assert all(row["status"] == "pass" and row["evidence_scope"] == "repository-integration"
+               and row["client_version"] == "fixture-" + row["client"]
+               and row["observations"]["positive"]["receipt_id"] == "receipt-" + row["client"]
+               and row["observations"]["positive"]["query_count"] == 1
+               and row["observations"]["negative"]["changed_payload"] == 409
+               and row["observations"]["cleanup"]["status"] == "confirmed"
+               and row["observations"]["provider_observation"]["cost_usd"] == 0.014
+               and row["observations"]["pricing_source_revision"] == "a" * 40 for row in rows)
+    assert all(adapter.calls == ["denied", "malformed", "throttled", "retry", "changed_payload", "close_original"]
+               for adapter in adapters.values())
+    assert observer.provider_calls() == 6
+    fixtures["codex"]["positive"] = {**positive, "query": "different"}
+    assert not runner.evaluate("SCN-8069-04", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE, IMAGE,
+                               command=["adp", "mcp"], client_factory=FixtureClient,
+                               client_fixture={"search_matrix": fixtures}, pinned_client_factory=factory,
+                               provider_observer=observer)
+    assert observer.provider_calls() == 6
+    fixtures["codex"]["positive"] = positive
+    monkeypatch.setattr(Adapter, "changed_payload", lambda self, request_id: {"status": 200})
+    assert not runner.evaluate("SCN-8069-04", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE, IMAGE,
+                               command=["adp", "mcp"], client_factory=FixtureClient,
+                               client_fixture={"search_matrix": fixtures}, pinned_client_factory=factory,
+                               provider_observer=observer)
+    assert observer.provider_calls() == 12
+    assert all(adapter.calls[-1] == "close_original" for adapter in adapters.values())
+
+
+def test_search_ac04_live_mode_never_launches_without_paid_admission(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "verify_gateway", lambda url: None)
+    success = runner.evaluate("SCN-8069-04", tmp_path, "https://example.invalid", SHA,
+                              GATEWAY_IMAGE, IMAGE, command=["adp", "mcp"],
+                              client_factory=lambda _: pytest.fail("unadmitted MCP client launch"),
+                              pinned_client_factory=lambda *_: pytest.fail("unadmitted client launch"),
+                              provider_observer=object(), live=True)
+    rows = json.loads((tmp_path / "evidence.json").read_text())["scenarios"]
+    assert not success and len(rows) == 3
+    assert all(row["status"] == "blocked" and row["cleanup"]["status"] == "not-run"
+               and row["evidence_scope"] == "deployed-target" for row in rows)
+
+
+def test_search_ac04_rejects_unpriced_matrix_before_client_launch(tmp_path, monkeypatch):
+    from tests.e2e.tools.test_client_matrix import matrix_fixture
+
+    monkeypatch.setattr(runner, "verify_gateway", lambda url: None)
+    pricing = matrix_fixture()
+    pricing.update(unit_cost_usd=0.007, expected_provider_calls=2, authority_confirmed=False)
+    positive = {"query": "test", "max_results": 1, "expected_urls": ["https://example.com"],
+                "unit_cost_usd": 0.007, "pricing_source": "protected price sheet"}
+    fixtures = {name: {"positive": positive, "pricing": pricing, "client_version": "fixture-" + name}
+                for name in runner.CLIENTS}
+    assert not runner.evaluate("SCN-8069-04", tmp_path, "https://example.invalid", SHA,
+                               GATEWAY_IMAGE, IMAGE, command=["adp", "mcp"], client_factory=FixtureClient,
+                               client_fixture={"search_matrix": fixtures}, provider_observer=object(),
+                               pinned_client_factory=lambda *_: pytest.fail("unpriced client launch"))
+    rows = json.loads((tmp_path / "evidence.json").read_text())["scenarios"]
+    assert all(row["status"] != "pass" for row in rows)
+
+
 def test_lint_rejects_missing_story_even_when_filter_excludes_it(tmp_path, monkeypatch, capsys):
     missing = runner.Scenario("SCN-TLS-0099", (), "list_tools")
     cases = runner.SCENARIOS + (missing,)
@@ -237,7 +499,8 @@ def test_pr_ci_runs_tag_lint_before_unit_fixtures():
     source = "\n".join(step.get("run", "") for step in workflow["jobs"]["verify"]["steps"])
     assert "python -m tests.e2e.tools.runner --lint" in source
     assert "python -m pytest -q tests/e2e/tools" in source
-    assert "python -m pip install -e modules/gateway -e modules/tools/facade moto==5.0.27 'aiosqlite>=0.20.0'" in source
+    assert ("python -m pip install -e modules/gateway -e modules/tools -e modules/tools/facade "
+            "moto==5.0.27 'aiosqlite>=0.20.0'") in source
 
 
 def test_default_filter_includes_lifecycle_faults_without_false_green(tmp_path, monkeypatch):
@@ -290,6 +553,7 @@ def test_repair_registry_keeps_both_story_families_and_local_acceptance_mapping(
         8066: ("cleanup_ac01", "cleanup_ac02", "cleanup_ac03", "cleanup_ac04"),
         8067: ("client_install", "client_matrix", "client_faults", "client_evidence"),
         8068: ("release_ac01", "release_ac02", "release_ac03", "release_ac04"),
+        8069: ("search_ac01", "search_ac02", "search_ac03", "search_ac04"),
     }
     expected = {f"SCN-{issue}-{number:02}": (issue, number, action)
                 for issue, actions in expected_actions.items()
@@ -307,7 +571,7 @@ def test_repair_registry_keeps_both_story_families_and_local_acceptance_mapping(
     assert not success and report["live_attestation"] is False
     assert set(report["selected_scenario_ids"]) == set(expected)
     rows = report["scenarios"]
-    assert len(rows) == 121
+    assert len(rows) == 127
     assert {row["scenario_id"] for row in rows} == set(expected)
     for row in rows:
         issue, number, _ = expected[row["scenario_id"]]
@@ -343,7 +607,8 @@ def test_live_repair_selection_retains_every_id_and_requires_separate_bounded_ac
     assert not success and not report["scenarios"]
     assert set(report["selected_scenario_ids"]) == {
         f"SCN-{issue}-{number:02}" for issue in (8064, 8065, 8066, 8067) for number in range(1, 5)
-    } | {"SCN-8068-01", "SCN-8068-02", "SCN-8068-03", "SCN-8068-04"}
+    } | {"SCN-8068-01", "SCN-8068-02", "SCN-8068-03", "SCN-8068-04",
+         "SCN-8069-01", "SCN-8069-02", "SCN-8069-03", "SCN-8069-04"}
     assert "SCN-8065-04 must run alone" in report["selection_error"]
     assert "qualification must enumerate every repair case" in report["selection_error"]
 

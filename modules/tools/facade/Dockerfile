@@ -4,8 +4,10 @@ WORKDIR /app
 # `docker build --file modules/tools/facade/Dockerfile .`), so sources are
 # addressed from the root, not from this directory.
 COPY modules/tools/facade/pyproject.toml ./
+COPY modules/tools/pyproject.toml ./shared/pyproject.toml
+COPY modules/tools/adp_tools ./shared/adp_tools/
 COPY modules/tools/facade/tools_facade/ ./tools_facade/
-RUN pip install --no-cache-dir . && mkdir -p /home/facade && chown 65532:65532 /home/facade
+RUN pip install --no-cache-dir ./shared . && mkdir -p /home/facade && chown 65532:65532 /home/facade
 ENV HOME=/home/facade PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 USER 65532:65532
 EXPOSE 8080

@@ -17,6 +17,9 @@ def test_facade_has_separate_image_account_and_service():
     image = (ROOT / "modules/tools/facade/Dockerfile").read_text()
     assert "COPY modules/tools/facade/pyproject.toml ./" in image
     assert "COPY modules/tools/facade/tools_facade/ ./tools_facade/" in image
+    assert "COPY modules/tools/pyproject.toml ./shared/pyproject.toml" in image
+    assert "COPY modules/tools/adp_tools ./shared/adp_tools/" in image
+    assert "pip install --no-cache-dir ./shared ." in image
     assert "USER 65532:65532" in image
     deployment = manifest("deployment.yaml")
     account = manifest("serviceaccount.yaml")

@@ -330,6 +330,8 @@ def test_gateway_transport_signs_exact_region_and_refuses_untrusted_endpoint():
     from fastapi import HTTPException
 
     class Response:
+        status_code = 200
+
         def iter_content(self, chunk_size):
             yield self.content
 
@@ -423,6 +425,8 @@ def test_gateway_accepts_bounded_mcp_event_stream_without_replay():
     from botocore.credentials import Credentials
 
     class Response:
+        status_code = 200
+
         def iter_content(self, chunk_size):
             yield self.content
 
@@ -514,7 +518,7 @@ def test_discovery_follows_cursor_before_invoking_target():
 def test_snippet_truncation_is_disclosed():
     result = websearch.search(
         {"query": "example"},
-        call=provider([], results=[{"text": "x" * 1300}]),
+        call=provider([], results=[{"url": "https://source.example/report", "text": "x" * 1300}]),
         environ=CONFIG,
     )
     assert result["results_truncated"] is True
@@ -545,6 +549,7 @@ def test_stream_response_limit_stops_reading_and_closes_response():
     closed = []
 
     class Response:
+        status_code = 200
         headers = {"Content-Type": "application/json"}
 
         def raise_for_status(self):

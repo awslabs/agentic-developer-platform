@@ -63,6 +63,8 @@ class GatewaySearch:
             }
         elif result["status"] == "unknown":
             result["potential_query_count"] = 1
+        if "retry_after_seconds" in row:
+            result["retry_after_seconds"] = int(row["retry_after_seconds"]["N"])
         return result
 
     def search(self, arguments, claims, run_search, revalidate):
@@ -121,6 +123,15 @@ class GatewaySearch:
         except HTTPException as exc:
             if exc.status_code == 403:
                 raise
+            if exc.status_code == 429:
+                retry_after = (exc.headers or {}).get("Retry-After", "")
+                if (retry_after.isascii() and retry_after.isdecimal() and
+                        len(retry_after) <= 5 and 0 < int(retry_after) <= 86400):
+                    self.client.update_item(
+                        TableName=self.table, Key=key,
+                        UpdateExpression="SET retry_after_seconds = :retry",
+                        ExpressionAttributeValues={":retry": {"N": retry_after}},
+                    )
             return self._receipt(self._owned(claims, execution_id, request_id))
         except (BotoCoreError, ClientError, ValueError, TypeError, TimeoutError, requests.RequestException):
             return self._receipt(self._owned(claims, execution_id, request_id))

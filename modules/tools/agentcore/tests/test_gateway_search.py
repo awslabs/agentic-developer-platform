@@ -9,8 +9,10 @@ import boto3
 import pytest
 from fastapi import HTTPException
 from moto import mock_aws
+from botocore.credentials import Credentials
 
 from agentcore_tools.gateway_search import GatewaySearch
+from agentcore_tools.websearch import gateway_call
 
 EXECUTION_ID = "00000000-0000-4000-8000-000000000001"
 REQUEST_ID = "00000000-0000-4000-8000-000000000002"
@@ -97,3 +99,43 @@ def test_revalidation_refusal_does_not_query(store):
         store.search(ARGS, CLAIMS, provider, lambda: ({}, {}))
     assert refused.value.status_code == 403
     assert store.operation_get({"execution_id": EXECUTION_ID, "request_id": REQUEST_ID}, CLAIMS)["status"] == "pending"
+
+
+@pytest.mark.parametrize("retry_after,expected", [("12", "12"), ("bad", "1"), ("86401", "1")])
+def test_provider_http_throttle_uses_bounded_retry_header(retry_after, expected):
+    class Response:
+        status_code = 429
+        headers = {"Retry-After": retry_after}
+        closed = False
+
+        def close(self):
+            self.closed = True
+
+    class Session:
+        trust_env = True
+
+        def post(self, *args, **kwargs):
+            assert self.trust_env is False and kwargs["allow_redirects"] is False
+            return response
+
+    response = Response()
+    with pytest.raises(HTTPException) as throttled:
+        gateway_call("https://search.gateway.bedrock-agentcore.us-east-1.amazonaws.com/mcp",
+                     "us-east-1", "tools/call", {"params": {}}, session=Session(),
+                     credentials=Credentials("fixture-access", "fixture-secret"))
+    assert throttled.value.status_code == 429
+    assert throttled.value.headers["Retry-After"] == expected and response.closed
+
+
+def test_provider_error_stays_unknown_and_does_not_repeat_search(store):
+    calls = []
+
+    def provider(query, *, before_search):
+        before_search()
+        calls.append(query)
+        raise ValueError("malformed MCP provider response")
+
+    original = store.search(ARGS, CLAIMS, provider, lambda: (CLAIMS, ARGS))
+    assert original["status"] == "unknown" and original["potential_query_count"] == 1
+    assert GatewaySearch(store.client).search(ARGS, CLAIMS, provider, lambda: (CLAIMS, ARGS)) == original
+    assert calls == [{"query": "example"}]

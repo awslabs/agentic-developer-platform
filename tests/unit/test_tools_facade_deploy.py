@@ -69,6 +69,9 @@ def test_workflow_routes_push_to_dev_and_dispatch_to_protected_environment():
     source = WORKFLOW.read_text()
     assert "branches: [main]" in source
     assert "- 'modules/tools/facade/**'" in source
+    assert "- 'modules/tools/adp_tools/**'" in source
+    assert "- 'modules/tools/pyproject.toml'" in source
+    assert "-e modules/tools -e 'modules/tools/facade[dev]'" in source
     assert "environment: adp-tools-deploy-${{ inputs.environment || 'dev' }}" in source
     assert "git merge-base --is-ancestor" in source
     assert "git show \"$ADP_WORKFLOW_REVISION:.github/workflows/tools-facade-deploy.yml\"" in source

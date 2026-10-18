@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 
 import boto3
 import httpx
+from adp_tools.search_input import SearchInput
 from botocore.auth import SigV4Auth
 from botocore.awsrequest import AWSRequest
 from botocore.exceptions import BotoCoreError, ClientError
@@ -60,7 +61,7 @@ PROVIDER_RECOVERY_TOOLS = frozenset(
     for operation in ("operation_get", "artifact_read", "execution_close")
 )
 CLIENT_TOOL_FIELDS = {
-    "websearch___search": ({"query": {"type": "string"}}, ["query"]),
+    "websearch___search": ({"query": {"type": "string", "minLength": 1, "maxLength": 200}}, ["query"]),
     "code_interpreter___start": ({}, []),
     "code_interpreter___execute": ({"session_id": {"type": "string"}, "code": {"type": "string"},
                                     "language": {"type": "string"}}, ["session_id", "code", "language"]),
@@ -412,10 +413,13 @@ def create_app(*, gateway=None, agentcore=None):
             raise HTTPException(503, "tool authority unavailable")
         if body.ttl_seconds is not None and body.tool not in {INTERPRETER_START, BROWSER_START}:
             raise HTTPException(422, "session lifetime is available only on initial start")
-        if body.tool == "websearch___search" and isinstance(provider, AgentCoreClient) and (
-            set(body.arguments) != {"query"} or not isinstance(body.arguments["query"], str)
-        ):
-            raise HTTPException(422, "invalid search arguments")
+        if body.tool == "websearch___search" and isinstance(provider, AgentCoreClient):
+            if set(body.arguments) != {"query"}:
+                raise HTTPException(422, "invalid search arguments")
+            try:
+                SearchInput.model_validate(body.arguments)
+            except ValidationError as exc:
+                raise HTTPException(422, "invalid search arguments") from exc
         interpreter_operation = None
         frozen_grants = None
         if isinstance(provider, AgentCoreClient) and body.tool.startswith("code_interpreter___"):
@@ -505,6 +509,8 @@ def create_app(*, gateway=None, agentcore=None):
             operation = await recover_browser_result(UUID(operation["operation_execution_id"]["S"]),
                                                     body.request_id, body.tool, decision, operation)
             receipt = await operation_receipt(operation, body.tool, decision)
+            if body.tool == "websearch___search" and receipt["status"] != "confirmed":
+                return search_unknown_response(operation)
             return JSONResponse(status_code=200 if receipt["status"] == "confirmed" else 202, content=receipt)
         if body.tool in {INTERPRETER_START, BROWSER_START}:
             decision = decision.model_copy(update={"execution_deadline_at": int(
@@ -536,8 +542,9 @@ def create_app(*, gateway=None, agentcore=None):
             if (not isinstance(search_result, dict) or search_result.get("status") != "confirmed"
                     or search_result.get("execution_id") != operation["operation_execution_id"]["S"]
                     or search_result.get("request_id") != str(body.request_id)
-                    or search_result.get("receipt_id") != operation["receipt_id"]["S"]):
-                return JSONResponse(status_code=202, content=executions.receipt(operation))
+                    or search_result.get("receipt_id") != operation["receipt_id"]["S"]
+                    or not search_artifact_valid(search_result)):
+                return search_unknown_response(operation, search_result)
         if interpreter_operation is not None:
             if (not isinstance(search_result, dict) or not isinstance(tool_result, dict) or
                     not interpreter_receipt_matches(operation["operation_execution_id"]["S"],
@@ -594,6 +601,32 @@ def create_app(*, gateway=None, agentcore=None):
                 # successful close while the execution lacks terminal proof.
                 receipt = {**receipt, "status": "unknown", "cleanup_status": "unknown"}
         return receipt
+
+    def search_artifact_valid(receipt):
+        if not isinstance(receipt, dict) or not isinstance(receipt.get("result"), dict):
+            return False
+        artifact = receipt.get("artifact")
+        if not isinstance(artifact, dict):
+            return False
+        content = canonical(receipt["result"])
+        return (artifact.get("artifact_id") == receipt.get("request_id") and
+                artifact.get("content_type") == "application/json" and
+                type(artifact.get("byte_length")) is int and artifact["byte_length"] == len(content) and
+                artifact.get("content_sha256") == hashlib.sha256(content).hexdigest())
+
+    def search_unknown_response(operation, provider_receipt=None):
+        receipt = executions.receipt(operation)
+        seconds = operation.get("retry_after_seconds", {}).get("N")
+        if isinstance(provider_receipt, dict) and all(provider_receipt.get(key) == value for key, value in (
+                ("status", "unknown"), ("execution_id", operation["operation_execution_id"]["S"]),
+                ("request_id", operation["request_id"]["S"]),
+                ("receipt_id", operation["receipt_id"]["S"]))):
+            seconds = provider_receipt.get("retry_after_seconds", seconds)
+        if isinstance(seconds, int | str) and str(seconds).isascii() and str(seconds).isdecimal() and (
+                0 < int(seconds) <= 86400):
+            receipt["retry_after_seconds"] = int(seconds)
+            return JSONResponse(status_code=202, content=receipt, headers={"Retry-After": str(seconds)})
+        return JSONResponse(status_code=202, content=receipt)
 
     async def recover(request, tool):
         require_identity(request)
@@ -658,10 +691,17 @@ def create_app(*, gateway=None, agentcore=None):
                 {"execution_id": str(execution_id), "request_id": str(request_id)}, decision)
             envelope = found.get("result", {})
             receipt = envelope.get("result", {})
+            if (isinstance(receipt, dict) and receipt.get("status") == "unknown" and
+                    all(receipt.get(field) == value for field, value in (
+                        ("execution_id", str(execution_id)), ("request_id", str(request_id)),
+                        ("receipt_id", operation["receipt_id"]["S"])))):
+                seconds = receipt.get("retry_after_seconds")
+                if type(seconds) is int and 0 < seconds <= 86400:
+                    return {**operation, "retry_after_seconds": {"N": str(seconds)}}
             if not isinstance(receipt, dict) or any(receipt.get(field) != value for field, value in (
                 ("status", "confirmed"), ("execution_id", str(execution_id)),
                 ("request_id", str(request_id)), ("receipt_id", operation["receipt_id"]["S"]),
-            )) or not isinstance(receipt.get("result"), dict):
+            )) or not search_artifact_valid(receipt):
                 return operation
             original = {"jsonrpc": "2.0", "id": "recovered", "result": {
                 "result": receipt, "receipt_id": receipt["receipt_id"],

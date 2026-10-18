@@ -6,6 +6,8 @@ on:
     branches: [main]
     paths:
       - 'modules/tools/facade/**'
+      - 'modules/tools/adp_tools/**'
+      - 'modules/tools/pyproject.toml'
       - 'modules/tools/deploy.sh'
       - 'modules/tools/orchestrate.sh'
       - 'modules/tools/scripts/facade_receipt.py'
@@ -81,7 +83,7 @@ jobs:
       - name: Install and test façade
         if: inputs.rollback_to_digest == ''
         run: |
-          python -m pip install -e 'modules/tools/facade[dev]'
+          python -m pip install -e modules/tools -e 'modules/tools/facade[dev]'
           ruff check modules/tools/facade
           python -m pytest -q modules/tools/facade/tests
           python -m pytest -q tests/unit/test_tools_facade_deploy.py

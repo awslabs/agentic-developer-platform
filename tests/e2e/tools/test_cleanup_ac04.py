@@ -263,6 +263,33 @@ def test_five_helpers_qualified_local_scenario_checks_independent_original(tmp_p
     assert driver.provider.calls == 1
 
 
+def test_search_ac03_reuses_original_lost_reply_and_independent_five_helper_oracle(
+        tmp_path, monkeypatch, isolated_five_helpers):
+    driver, observer = isolated_five_helpers
+    monkeypatch.setattr(runner, "verify_gateway", lambda url: None)
+    assert runner.evaluate("SCN-8069-03", tmp_path, "https://example.invalid", SHA, GATEWAY_IMAGE, IMAGE,
+                           command=["adp", "mcp"], client_factory=IdleClient,
+                           cleanup_driver_factory=lambda case, client, tool: driver,
+                           cleanup_observer=observer)
+    row = json.loads((tmp_path / "evidence.json").read_text())["scenarios"][0]
+    assert row["tags"] == ["@scenario SCN-8069-03", "@story 8069", "@acceptance AC-03"]
+    assert row["status"] == "pass" and row["evidence_scope"] == "repository-integration"
+    assert row["observations"]["after"]["sha256"] == row["observations"]["artifact_sha256"]
+    assert row["observations"]["after"]["cleanup_status"] == "confirmed"
+    assert driver.provider.calls == 1
+
+
+def test_search_ac03_does_not_claim_live_without_dedicated_fixture(tmp_path, monkeypatch,
+                                                                     isolated_five_helpers):
+    driver, observer = isolated_five_helpers
+    monkeypatch.setattr(runner, "verify_gateway", lambda url: None)
+    assert not runner.evaluate("SCN-8069-03", tmp_path, "https://example.invalid", SHA,
+                               GATEWAY_IMAGE, IMAGE, command=["adp", "mcp"], client_factory=IdleClient,
+                               cleanup_driver_factory=lambda *_: driver, cleanup_observer=observer, live=True)
+    row = json.loads((tmp_path / "evidence.json").read_text())["scenarios"][0]
+    assert row["status"] == "blocked" and driver.provider.calls == 0
+
+
 def test_five_helpers_scenario_needs_oracle_and_live_remains_blocked(tmp_path, monkeypatch, isolated_five_helpers):
     driver, observer = isolated_five_helpers
     assert not run_case(tmp_path, monkeypatch, driver, None)

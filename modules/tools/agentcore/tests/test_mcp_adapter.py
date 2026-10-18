@@ -280,7 +280,7 @@ def facade_search_fixture(monkeypatch, client):
         provider_calls.append(params)
         return {"content": [{"type": "text", "text": json.dumps({"results": [{
             "url": "https://example.com", "text": "example document", "title": "Example",
-        }]})}]}
+        }, {"url": "https://other.example.com", "text": "second document"}]})}]}
 
     original_search = handler.websearch.search
     monkeypatch.setattr(handler.websearch, "search", lambda args, *, before_search: original_search(
@@ -300,7 +300,8 @@ def facade_search_fixture(monkeypatch, client):
                 "body": packet, "headers": headers,
             }}}
             transformed = interceptor_module.handler(event, None)["mcp"]["transformedGatewayRequest"]["body"]
-            assert packet["params"]["arguments"] == {"query": "example", "execution_id": EXECUTION_ID, "request_id": REQUEST_ID}
+            assert packet["params"]["arguments"] == {"query": "example", "execution_id": EXECUTION_ID,
+                "request_id": REQUEST_ID}
             context = SimpleNamespace(client_context=SimpleNamespace(custom={
                 "bedrockAgentCoreToolName": transformed["params"]["name"],
             }))
@@ -317,11 +318,18 @@ def facade_search_fixture(monkeypatch, client):
         "principal": {"user_id": "user-one", "root_human_id": "user-one",
                       "tenant_id": "tenant-one", "team_id": "team-one"},
     })
-    response = asyncio.run(facade.AgentCoreClient().invoke("websearch___search", {"query": "example", "execution_id": EXECUTION_ID, "request_id": REQUEST_ID}, decision))
+    response = asyncio.run(facade.AgentCoreClient().invoke("websearch___search", {
+        "query": "example", "execution_id": EXECUTION_ID, "request_id": REQUEST_ID}, decision))
     assert response["result"]["receipt_id"] == "receipt-one"
     assert response["result"]["tenant_id"] == "tenant-one"
     assert response["result"]["user_id"] == "user-one"
-    assert response["result"]["result"]["result"]["results"][0]["url"] == "https://example.com"
+    search = response["result"]["result"]["result"]
+    assert search["results"][0]["url"] == "https://example.com"
+    assert search["citations"] == ["https://example.com", "https://other.example.com"]
+    assert search["results_truncated"] is False and len(search["results"]) == 2
+    assert search["query_count"] == 1 and search["estimated_search_usd"] == 0.007
+    assert search["pricing_source"] == "https://aws.amazon.com/bedrock/agentcore/pricing/"
+    assert provider_calls[0]["params"]["arguments"] == {"query": "example"}
     assert response["result"]["_meta"]["adp_receipt_id"] == "receipt-one"
     assert len(provider_calls) == 1
 
