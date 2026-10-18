@@ -77,6 +77,7 @@ from src.auth.dependencies import get_current_user
 from src.orchestration.amend import AmendmentContext, FlowNotFoundError, amend_plan
 from src.orchestration.amendment_review_routes import router as amendment_review_router
 from src.orchestration.compile import ApprovalContext, ProposalRejectedError, TenantMismatchError, compile_proposal
+from src.orchestration.continuation_activity import current_continuations
 from src.orchestration.continuation_routes import router as continuation_router
 from src.orchestration.cost import (
     COST_SCOPE_LABEL,
@@ -1581,6 +1582,12 @@ async def get_flow_activity(
             nodes = await _authorize_story_selection(db=db, current_user=current_user, flow_id=flow_id, node_ids=node_ids)
             bindings = await _current_story_bindings(db=db, org_id=current_user.org_id, flow_id=flow_id, nodes=nodes, deadline=deadline)
             selected = [(node.id, node.attempts, bindings[node.id]) for node in nodes]
+            current = await current_continuations(db, org_id=current_user.org_id, flow_id=flow_id, node_ids=[node.id for node in nodes])
+            continuations = {
+                run_id: current[node_id]
+                for node_id, attempt, run_id in selected
+                if run_id and node_id in current and current[node_id].cycle == attempt and current[node_id].correlation_id != run_id
+            }
             observed_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
             await db.commit()
     except TimeoutError as exc:
@@ -1590,6 +1597,7 @@ async def get_flow_activity(
         org_id=current_user.org_id,
         run_ids=[run_id for _, _, run_id in selected if run_id],
         deadline=deadline,
+        continuations=continuations,
     )
     items = []
     for node_id, attempt, run_id in selected:
@@ -1637,13 +1645,31 @@ async def get_flow_graph(
 
     async with _flow_read_snapshot(db) as read_db:
         response = await _flow_graph_core(db=read_db, current_user=current_user, flow_id=flow_id)
+        current = (
+            await current_continuations(
+                read_db,
+                org_id=current_user.org_id,
+                flow_id=flow_id,
+                node_ids=[node.id for node in response.nodes if node.kind == "story" and node.run_id],
+            )
+            if include_activity
+            else {}
+        )
 
     response.activity_included = include_activity
     if include_activity:
         history_nodes = [
             node for node in response.nodes if node.kind == "story" and node.run_id and node.state not in ("pending", "ready", "superseded")
         ]
-        executions = await load_story_execution(org_id=current_user.org_id, run_ids=[node.run_id for node in history_nodes])
+        executions = await load_story_execution(
+            org_id=current_user.org_id,
+            run_ids=[node.run_id for node in history_nodes],
+            continuations={
+                node.run_id: current[node.id]
+                for node in history_nodes
+                if node.id in current and current[node.id].cycle == node.attempts and current[node.id].correlation_id != node.run_id
+            },
+        )
         for node in history_nodes:
             execution = executions.get(node.run_id)
             node.execution_history = execution

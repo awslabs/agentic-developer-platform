@@ -25,6 +25,8 @@ from src.activity.schemas import InvocationChainResponse
 from src.activity.service import ActivityService
 from src.shared.model_admission import RuntimeBudgetWait, runtime_budget_wait
 
+from .continuation_activity import ContinuationActivity
+
 logger = logging.getLogger("bedrockgateway.orchestration")
 
 
@@ -116,26 +118,54 @@ def _activity_service() -> ActivityService:
     return ActivityService(dynamodb_resource=resource)
 
 
-def _read_execution(org_id: str, run_id: str) -> StoryExecution:
+def _with_continuation(service, execution: StoryExecution, org_id: str, binding: ContinuationActivity | None) -> StoryExecution:
+    if binding is None:
+        return execution
+    # A committed assignment is independently current, even when recovery kept
+    # a different correlation. Do not resurrect the old worker if this read fails.
+    result = execution.model_copy(deep=True)
+    result.activity = None
+    result.history_complete = False
+    try:
+        member = service.get_chain_member(binding.invocation_id, tenant_id=org_id, correlation_id=binding.correlation_id)
+    except (BotoCoreError, ClientError, ValueError, TypeError):
+        logger.warning("Current continuation activity unavailable", extra={"org_id": org_id, "run_id": binding.invocation_id})
+        return result
+    if member is None or member.invocation_id != binding.invocation_id or member.persona != binding.persona:
+        return result
+    observed = story_execution(InvocationChainResponse(correlation_id=execution.run_id or "", items=[member], total_count=1))
+    if not observed.history_complete:
+        return result
+    result.runs = [run for run in result.runs if run.invocation_id != binding.invocation_id] + observed.runs
+    result.runs.sort(key=lambda run: (datetime.fromisoformat(run.invoked_at.replace("Z", "+00:00")), run.invocation_id))
+    result.activity = observed.activity
+    # Exact current activity does not claim we read every earlier continuation.
+    return result
+
+
+def _read_execution(org_id: str, run_id: str, continuation: ContinuationActivity | None = None) -> StoryExecution:
     try:
         # Dispatch sets correlation_id = run_id. The caller supplies only the
         # committed current-attempt dispatch, never a browser-provided chain ID.
         # Each thread owns its boto3 resource; resources are not thread-safe.
-        chain = _activity_service().get_chain(correlation_id=run_id, tenant_id=org_id)
-        return story_execution(chain)
+        service = _activity_service()
+        chain = service.get_chain(correlation_id=run_id, tenant_id=org_id)
+        return _with_continuation(service, story_execution(chain), org_id, continuation)
     except (BotoCoreError, ClientError):
         logger.warning("Story activity unavailable", extra={"org_id": org_id, "run_id": run_id}, exc_info=True)
         return StoryExecution()
 
 
-async def load_story_execution(*, org_id: str, run_ids: list[str]) -> dict[str, StoryExecution]:
+async def load_story_execution(
+    *, org_id: str, run_ids: list[str], continuations: dict[str, ContinuationActivity] | None = None
+) -> dict[str, StoryExecution]:
     # Avoid blocking the async graph route on DynamoDB. Only dispatched stories
     # are enriched, with bounded concurrency and one query per distinct attempt.
     semaphore = asyncio.Semaphore(4)
 
     async def read(run_id: str):
         async with semaphore:
-            return run_id, await run_in_threadpool(_read_execution, org_id, run_id)
+            return run_id, await run_in_threadpool(_read_execution, org_id, run_id, (continuations or {}).get(run_id))
 
     return dict(await asyncio.gather(*(read(run_id) for run_id in dict.fromkeys(run_ids))))
 
@@ -156,20 +186,28 @@ def _bounded_activity_service() -> ActivityService:
     return service
 
 
-def _read_bounded_execution(org_id: str, run_id: str, deadline: float, cancelled: Event) -> StoryExecution | None:
+def _read_bounded_execution(
+    org_id: str, run_id: str, deadline: float, cancelled: Event, continuation: ContinuationActivity | None = None
+) -> StoryExecution | None:
     if cancelled.is_set() or time.monotonic() + 2 >= deadline:
         return None
     try:
-        chain = _bounded_activity_service().get_chain_bounded(run_id, tenant_id=org_id, deadline=deadline, cancelled=cancelled.is_set)
+        service = _bounded_activity_service()
+        chain = service.get_chain_bounded(run_id, tenant_id=org_id, deadline=deadline, cancelled=cancelled.is_set)
         if cancelled.is_set() or time.monotonic() >= deadline or chain.correlation_id != run_id:
             return None
-        return story_execution(chain)
+        if continuation is not None and time.monotonic() + 2 >= deadline:
+            return None
+        result = _with_continuation(service, story_execution(chain), org_id, continuation)
+        return None if cancelled.is_set() or time.monotonic() >= deadline else result
     except Exception:
         logger.warning("Bounded story activity unavailable", extra={"org_id": org_id, "run_id": run_id}, exc_info=True)
         return None
 
 
-async def load_bounded_story_execution(*, org_id: str, run_ids: list[str], deadline: float) -> dict[str, StoryExecution | None]:
+async def load_bounded_story_execution(
+    *, org_id: str, run_ids: list[str], deadline: float, continuations: dict[str, ContinuationActivity] | None = None
+) -> dict[str, StoryExecution | None]:
     run_ids = list(dict.fromkeys(run_ids))
     cancelled = Event()
     executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="story-activity")
@@ -178,7 +216,9 @@ async def load_bounded_story_execution(*, org_id: str, run_ids: list[str], deadl
         for run_id in run_ids:
             if time.monotonic() >= deadline:
                 break
-            future = asyncio.wrap_future(executor.submit(_read_bounded_execution, org_id, run_id, deadline, cancelled))
+            future = asyncio.wrap_future(
+                executor.submit(_read_bounded_execution, org_id, run_id, deadline, cancelled, (continuations or {}).get(run_id))
+            )
             futures[future] = run_id
         done, _ = await asyncio.wait(futures, timeout=max(0, deadline - time.monotonic())) if futures else (set(), set())
         results = {run_id: None for run_id in run_ids}

@@ -936,7 +936,7 @@ async def test_activity_batch_deadline_discards_late_completion(monkeypatch):
     release = Event()
     finished = Event()
 
-    def slow_read(org_id, run_id, deadline, cancelled):
+    def slow_read(org_id, run_id, deadline, cancelled, continuation=None):
         started.set()
         release.wait(1)
         finished.set()
@@ -1114,8 +1114,9 @@ async def test_activity_scope_and_attempt(activity_session, activity_app_with_ro
             reason=json.dumps({"attempt": 1, "run_id": run_id}),
         )
 
-    async def provider(*, org_id, run_ids, deadline):
+    async def provider(*, org_id, run_ids, deadline, continuations):
         assert not activity_session.in_transaction()
+        assert continuations == {}
         assert org_id == activity_fixtures.ORG_A
         assert run_ids == ["server-b", "server-a"]
         return {"server-b": None, "server-a": StoryExecution(run_id="server-a")}
@@ -1145,6 +1146,35 @@ async def test_activity_scope_and_attempt(activity_session, activity_app_with_ro
         },
         {"node_id": pending.id, "attempt": 1, "run_id": None, "availability": "not_started", "execution_history": None},
     ]
+
+
+@pytest.mark.parametrize("continuation_cycle", [1, 2])
+async def test_activity_does_not_attach_new_cycle_to_captured_attempt(activity_session, activity_app_with_router, monkeypatch, continuation_cycle):
+    from src.orchestration.continuation_activity import ContinuationActivity
+    from src.orchestration.node_activity import StoryExecution
+
+    flow = await activity_fixtures.seed_flow(activity_session)
+    node = await activity_fixtures.seed_node(activity_session, flow, node_ref="recovered", state="running", attempts=1)
+    await OrchestrationRepository(activity_session).append_decision(
+        org_id=activity_fixtures.ORG_A,
+        flow_id=flow.id,
+        node_id=node.id,
+        kind=DecisionKind.NODE_DISPATCHED.value,
+        actor_id="service:dispatch",
+        actor_role="service",
+        actor_kind=ActorKind.SERVICE.value,
+        reason=json.dumps({"attempt": 1, "run_id": "original"}),
+    )
+    continuation = ContinuationActivity("reviewer", flow.id, "agent-codex-reviewer", continuation_cycle)
+    monkeypatch.setattr("src.orchestration.routes.current_continuations", AsyncMock(return_value={node.id: continuation}))
+    loader = AsyncMock(return_value={"original": StoryExecution(run_id="original")})
+    monkeypatch.setattr("src.orchestration.routes.load_bounded_story_execution", loader)
+    response = activity_fixtures.client_for(activity_app_with_router).get(
+        f"{activity_fixtures.route(flow.id)}/activity", params={"node_ids": node.id}
+    )
+    assert response.status_code == 200
+    assert response.json()["items"][0]["attempt"] == 1
+    assert loader.call_args.kwargs["continuations"] == ({"original": continuation} if continuation_cycle == 1 else {})
     loader.assert_awaited_once()
 
 

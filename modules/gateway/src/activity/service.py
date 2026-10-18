@@ -1133,6 +1133,25 @@ class ActivityService:
 
         return None
 
+    def get_chain_member(self, invocation_id: str, *, tenant_id: str, correlation_id: str) -> InvocationChainItem | None:
+        """Read one server-bound continuation without expanding its correlation."""
+        if not tenant_id or not invocation_id or not correlation_id:
+            return None
+        response = self._table.query(
+            KeyConditionExpression=Key("event_id").eq(invocation_id),
+            ScanIndexForward=False,
+            Limit=1,
+            ConsistentRead=True,
+        )
+        rows = response.get("Items", [])
+        if not rows:
+            return None
+        row = rows[0]
+        if row.get("tenant_id") != tenant_id or row.get("correlation_id") != correlation_id:
+            return None
+        members = _build_chain_tree([row])
+        return members[0] if len(members) == 1 and members[0].invocation_id == invocation_id else None
+
     def get_invocation(
         self,
         invocation_id: str,
