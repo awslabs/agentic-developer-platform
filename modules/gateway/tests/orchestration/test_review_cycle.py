@@ -89,7 +89,12 @@ async def cycle(pg_url, store, monkeypatch, request):  # noqa: F811
         allowed_actions=[Action.DEVELOP, Action.REVIEW, Action.REPAIR, Action.MERGE] + ([Action.DEPLOY] if delivery else []),
         environment_connection_ids=["delivery-connection"] if delivery else [],
         expires_at=now + timedelta(days=1),
-        limits=PolicyLimits(max_wall_clock_seconds=3600, max_spend_usd=Decimal(25), max_attempts_per_node=8, max_concurrent_actions=1),
+        limits=PolicyLimits(
+            max_wall_clock_seconds=3600,
+            max_spend_usd=Decimal(25),
+            max_attempts_per_node=getattr(request, "param", {}).get("max_attempts", 8),
+            max_concurrent_actions=1,
+        ),
     )
     async with factory() as db:
         flow = OrchestrationFlow(execution_paused=False, org_id=ORG, slug="cycle", title="Cycle", state="running")

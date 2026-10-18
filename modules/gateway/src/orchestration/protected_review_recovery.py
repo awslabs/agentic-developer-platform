@@ -6,6 +6,9 @@ from uuid import NAMESPACE_URL, uuid5
 
 from sqlalchemy import select
 
+from src.admin.persona_models.service import PreferenceRejectedError
+from src.agentauth.launch_configuration import resolve_launch_configuration
+
 from .continuation import digest
 from .execution_policy import Action
 from .execution_runner import RunnerContext
@@ -25,6 +28,40 @@ CONTRACT = "protected-review-recovery/v1"
 def require(condition, reason):
     if not condition:
         raise CycleBlockedError(reason)
+
+
+async def reviewer_configuration(session, *, org_id, user_id, model):
+    """Validate one launch through the existing principal/catalogue boundary."""
+    try:
+        configuration = await resolve_launch_configuration(
+            session, org_id=org_id, user_id=user_id, persona="agent-codex-reviewer", direct_model=model
+        )
+    except PreferenceRejectedError as error:
+        raise CycleBlockedError("reviewer_model_" + error.reason) from None
+    selection = configuration.get("model_selection") or {}
+    require(
+        configuration.get("model_requested") == model
+        and configuration.get("model_resolved") == selection.get("model")
+        and bool(selection.get("model"))
+        and selection.get("source") == "explicit-direct"
+        and selection.get("persona") == "agent-codex-reviewer"
+        and selection.get("compatibility_class") == "codex-sdk"
+        and bool(selection.get("principal_id"))
+        and bool(selection.get("harness_contract_revision")),
+        "reviewer_model_selection_unverifiable",
+    )
+    return configuration
+
+
+async def verify_reviewer_configuration(session, data, *, org_id, user_id):
+    """Re-read restrictions; never substitute a newly resolved choice on replay."""
+    model = data.get("reviewer_model")
+    if model is None:
+        require("reviewer_model_configuration" not in data, "reviewer_model_selection_unverifiable")
+        return None
+    configuration = await reviewer_configuration(session, org_id=org_id, user_id=user_id, model=model)
+    require(configuration == data.get("reviewer_model_configuration"), "reviewer_model_selection_changed")
+    return configuration
 
 
 async def current(session, *, org_id, node_id, request, services, actor_id=None, lock=False):
@@ -60,7 +97,7 @@ async def current(session, *, org_id, node_id, request, services, actor_id=None,
     actions = [action for action in actions if not retired_unstarted_dispatch(action)]
     require(bool(actions) and continuation_run_id(actions[-1].operation_key) == request.expected_run_id, "recovery_assignment_changed")
     context = RunnerContext(identity, execution, datetime.now(UTC))
-    raw, _, inputs, _, _ = await services.authorize(session, context, node, binding, request.expected_run_id, Action.REVIEW)
+    raw, _, inputs, principal, _ = await services.authorize(session, context, node, binding, request.expected_run_id, Action.REVIEW)
     require(failed_review(raw), "reviewer_exit_unverified")
     require(inputs.plan_version == request.expected_plan_version, "accepted_policy_changed_or_expired")
     if actor_id is not None:
@@ -90,6 +127,11 @@ async def current(session, *, org_id, node_id, request, services, actor_id=None,
             {key: raw.get(key) for key in ("status", "terminal_outcome", "current_attempt", "orchestration_continuation_receipt", "workload_binding")}
         ),
     )
+    if request.reviewer_model is not None:
+        data.update(
+            reviewer_model=request.reviewer_model,
+            reviewer_model_configuration=await reviewer_configuration(session, org_id=org_id, user_id=principal, model=request.reviewer_model),
+        )
     return data, node, context, binding, actions
 
 
@@ -97,7 +139,9 @@ async def request_recovery(session, *, org_id, node_id, actor_id, actor_role, re
     from .dispatch_pass import attempt_run_id
     from .review_cycle_dispatch import ReviewCycleServices
 
+    require(request.mode == "review" or request.reviewer_model is None, "reviewer_model_override_unsupported")
     if request.expected_run_id == attempt_run_id(node_id, request.expected_attempt):
+        require(request.reviewer_model is None, "reviewer_model_override_unsupported")
         from .protected_developer_recovery import request_recovery as recover_developer
 
         return await recover_developer(
@@ -124,6 +168,7 @@ async def request_recovery(session, *, org_id, node_id, actor_id, actor_role, re
                 old.org_id == org_id and old.node_id == node_id and old.actor_id == actor_id and old.actor_kind == "human" and old.kind == KIND,
                 "recovery_receipt_conflict",
             )
+            require(json.loads(old.reason).get("reviewer_model") == request.reviewer_model, "recovery_receipt_conflict")
             return dict(accepted=True, created=False, decision_id=old.id)
     data, node, context, _, _ = await current(
         session, org_id=org_id, node_id=node_id, request=request, services=services, actor_id=actor_id, lock=accept
@@ -225,6 +270,7 @@ async def verified_decision(session, *, decision_id, context, node, binding, ser
         == data["terminal_digest"],
         "recovery_receipt_changed",
     )
+    await verify_reviewer_configuration(session, data, org_id=node.org_id, user_id=inputs.policy.principal_id)
     return data
 
 

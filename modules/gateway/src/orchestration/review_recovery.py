@@ -42,6 +42,9 @@ class ReviewRecoveryRequest(BaseModel):
     expected_head_sha: str = Field(pattern=r"^[a-f0-9]{40}$")
     reason: str = Field(min_length=10, max_length=2000)
     expected_snapshot: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    # Only an explicit protected reviewer recovery can select its next launch.
+    # This is not a principal preference or an inherited flow setting.
+    reviewer_model: str | None = Field(default=None, strict=True, min_length=1, max_length=255, pattern=r"^\S+$")
 
 
 async def exited_run(run_id, org_id, resolver=None):
@@ -165,6 +168,8 @@ async def prepare_recovery(session, *, org_id, node_id, actor_id, actor_role, re
 
 
 async def request_review_recovery(session, *, org_id, node_id, actor_id, actor_role, request, accept=False, resolver=None, autonomous=False):
+    if request.reviewer_model is not None and (request.mode != "review" or autonomous):
+        raise CycleBlockedError("reviewer_model_override_unsupported")
     if request.mode == "settle_merged":
         if autonomous:
             raise CycleBlockedError("human_plan_approver_required")
@@ -201,6 +206,8 @@ async def request_review_recovery(session, *, org_id, node_id, actor_id, actor_r
             return await request_recovery(
                 session, org_id=org_id, node_id=node_id, actor_id=actor_id, actor_role=actor_role, request=request, accept=accept
             )
+    if request.reviewer_model is not None:
+        raise CycleBlockedError("reviewer_model_override_unsupported")
     actor_kind = "service" if autonomous else "human"
     decision_id = str(
         uuid5(NAMESPACE_URL, CONTRACT + ":" + digest({"org": org_id, "node": node_id, "actor": actor_id, "snapshot": request.expected_snapshot}))

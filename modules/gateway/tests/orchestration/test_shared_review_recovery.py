@@ -63,6 +63,16 @@ async def request(ctx, *, accept=False, role="owner"):
         return result
 
 
+async def test_shared_transport_cannot_accept_protected_reviewer_model_override(recovery):
+    recovery.body.reviewer_model = "gpt6-sol"
+    before = await protocol.state(recovery.ctx)
+    with pytest.raises(CycleBlockedError, match="reviewer_model_override_unsupported"):
+        await request(recovery)
+    after = await protocol.state(recovery.ctx)
+    assert after[0].revision == before[0].revision and after[1].generation == before[1].generation
+    assert len(recovery.ctx.calls) == 1
+
+
 @pytest.mark.parametrize("failed_node", [False, True])
 @pytest.mark.parametrize("failed_terminal", [False, True])
 async def test_fresh_review_recovers_without_fabricating_old_receipts(recovery, monkeypatch, failed_node, failed_terminal):

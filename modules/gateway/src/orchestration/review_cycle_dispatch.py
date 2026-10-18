@@ -611,9 +611,25 @@ class ReviewCycleServices:
                         head_sha=await self.head(binding),
                         successor_action=action,
                     )
-                await self.authorize(session, context, node, binding, envelope["message_id"], effect.action, reserve=True)
+                _, _, _, principal, _ = await self.authorize(session, context, node, binding, envelope["message_id"], effect.action, reserve=True)
                 if await self.head(binding) != effect.intent.detail["head_sha"]:
                     raise CycleBlockedError("head_changed_before_dispatch")
+                if recovery_id := effect.intent.detail.get("protected_recovery_decision_id"):
+                    from .protected_review_recovery import verified_decision, verify_reviewer_configuration
+
+                    recovered = await verified_decision(
+                        session,
+                        decision_id=recovery_id,
+                        context=context,
+                        node=node,
+                        binding=binding,
+                        services=self,
+                        prior_run_id=effect.intent.detail["active_run_id"],
+                        head_sha=effect.intent.detail["head_sha"],
+                    )
+                    selected = await verify_reviewer_configuration(session, recovered, org_id=node.org_id, user_id=principal)
+                    if selected is not None and any(envelope.get(key) != value for key, value in selected.items()):
+                        raise CycleBlockedError("reviewer_model_selection_changed")
                 # Continuations transfer an existing claim rather than calling
                 # admit_pending. Attach the parent's immutable model settings
                 # here, while the protected child is still pending and before
@@ -713,6 +729,24 @@ class ReviewCycleServices:
                         attempt=int(parent["current_attempt"]["N"]),
                         now=datetime.now(UTC),
                     )
+                if reviewer_recovery_id := detail.get("protected_recovery_decision_id"):
+                    from .protected_review_recovery import verified_decision
+
+                    recovered = await verified_decision(
+                        session,
+                        decision_id=reviewer_recovery_id,
+                        context=context,
+                        node=node,
+                        binding=binding,
+                        services=self,
+                        prior_run_id=detail["active_run_id"],
+                        head_sha=await self.head(binding),
+                    )
+                    if effect.action is not Action.REVIEW:
+                        raise CycleBlockedError("reviewer_model_override_unsupported")
+                    selected = recovered.get("reviewer_model_configuration")
+                    if selected is not None and any(saved["envelope"].get(key) != value for key, value in selected.items()):
+                        raise CycleBlockedError("reviewer_model_selection_changed")
                 return saved["envelope"], self.child_grant(parent_grant, run_id, binding.repo), saved["execution_metadata"]
             raw, parent, inputs, principal, _ = await self.authorize(
                 session, context, node, binding, detail["active_run_id"], effect.action, reserve=True, recovery_decision_id=recovery_id
@@ -730,10 +764,11 @@ class ReviewCycleServices:
                     # Explicit review-only policies retain read-only contents
                     # access. The persona itself cannot grant repair authority.
                     pass
+            recovered_configuration = None
             if detail.get("protected_recovery_decision_id"):
-                from .protected_review_recovery import verified_decision
+                from .protected_review_recovery import verified_decision, verify_reviewer_configuration
 
-                await verified_decision(
+                recovered = await verified_decision(
                     session,
                     decision_id=detail["protected_recovery_decision_id"],
                     context=context,
@@ -743,6 +778,9 @@ class ReviewCycleServices:
                     prior_run_id=detail["active_run_id"],
                     head_sha=detail["head_sha"],
                 )
+                if effect.action is not Action.REVIEW:
+                    raise CycleBlockedError("reviewer_model_override_unsupported")
+                recovered_configuration = await verify_reviewer_configuration(session, recovered, org_id=node.org_id, user_id=principal)
             bootstrap_retry = detail.get("bootstrap_retry_of") == detail["active_run_id"] and is_retryable_bootstrap_failure(raw)
             review_retry = detail.get("review_retry_of") == detail["active_run_id"] and failed_review(raw)
             if (
@@ -777,7 +815,11 @@ class ReviewCycleServices:
                 cognito_sub=cognito_sub,
             )
             try:
-                envelope.update(await resolve_launch_configuration(session, org_id=node.org_id, user_id=principal, persona=persona))
+                envelope.update(
+                    recovered_configuration
+                    if recovered_configuration is not None
+                    else await resolve_launch_configuration(session, org_id=node.org_id, user_id=principal, persona=persona)
+                )
             except Exception:
                 raise CycleBlockedError("persona_model_selection_unavailable", BlockCode.AUTHORITY_UNVERIFIABLE) from None
             # Start the worker clock when its assignment is prepared, after any
