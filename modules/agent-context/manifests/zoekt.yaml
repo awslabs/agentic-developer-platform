@@ -39,6 +39,11 @@ spec:
       serviceAccountName: ${SERVICE_ACCOUNT}
       # Pod-level security context (#6105 — pod security reconciliation).
       securityContext:
+        # Copy shards as the same unprivileged identity that reads them.
+        # Mountpoint exposes 0640 files; cp retains that mode in emptyDir.
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 101
         # Read/traverse the synthetic Mountpoint GID without filesystem chown.
         # Both S3 readers retain readOnly mounts; no group write permission.
         supplementalGroups: [10001]
