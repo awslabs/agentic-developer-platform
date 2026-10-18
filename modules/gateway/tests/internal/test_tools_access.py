@@ -118,6 +118,7 @@ async def test_diagnostic_priority_distinguishes_deployment_tenant_team_consent_
     assert decisions["removed.call"]["ready"] is False
     assert decisions["browser.step"]["ready"] is True
     assert decisions["browser.step"]["discovery_reason"] == "catalogue_stale"
+    assert decisions["browser.step"]["transport"] == "tools_gateway"
     db.scalar.assert_not_awaited()
 
 
@@ -152,6 +153,7 @@ async def test_diagnostic_reports_disconnected_and_missing_oauth_scope(monkeypat
     connected = await tools_access.tool_access_report(db, **kwargs)
     assert connected["tools"][0] == {
         "name": "github.get_user",
+        "transport": "tools_gateway",
         "ready": True,
         "reason": None,
         "discovery_reason": None,
@@ -247,6 +249,8 @@ async def test_first_party_platform_tools_need_entitlement_and_consent_but_no_pe
     report = await tools_access.tool_access_report(db, tenant_id="tenant-one", owner=owner, policy=policy, catalogue=catalogue)
     by_name = {tool["name"]: tool for tool in report["tools"]}
     assert by_name["platform.my_work_items"]["ready"] is True and by_name["platform.my_work_items"]["max_cost_usd"] == "0"
+    assert by_name["platform.my_work_items"]["discovery_reason"] is None
+    assert all(tool["transport"] == "chat" for tool in report["tools"])
     assert by_name["platform.my_budget"] == {**by_name["platform.my_budget"], "ready": False, "reason": "not_consented"}
     assert by_name["platform.my_flows"]["reason"] == "team_disabled"
     assert by_name["platform.my_agent_runs"]["reason"] == "tenant_disabled"

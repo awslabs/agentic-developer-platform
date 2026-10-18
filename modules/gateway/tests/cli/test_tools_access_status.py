@@ -1,6 +1,7 @@
 """Tool readiness is a scoped GET and never an implicit tool call."""
 
 import importlib.util
+import json
 from pathlib import Path
 
 import pytest
@@ -66,3 +67,36 @@ def test_access_status_distinguishes_callable_from_discoverable(capsys):
     }
     assert helper.run(helper.parser().parse_args(["doctor", "--checks", "tools-access"]), client=lambda *args, **kwargs: report) == 4
     assert "policy ready; hidden from discovery: catalogue stale" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("gateway_discovery_reason,exit_code", [(None, 0), ("catalogue_stale", 4)])
+def test_chat_only_tools_explain_transport_without_hiding_gateway_discovery_failures(capsys, gateway_discovery_reason, exit_code):
+    report = {
+        "schema_version": "1.0",
+        "tools": [
+            {"name": "platform.my_budget", "ready": True, "reason": None, "discovery_reason": None, "transport": "chat"},
+            {"name": "browser.start", "ready": True, "reason": None, "discovery_reason": gateway_discovery_reason, "transport": "tools_gateway"},
+        ],
+    }
+
+    def read(*args, **kwargs):
+        return report
+
+    assert helper.run(helper.parser().parse_args(["doctor", "--checks", "tools-access"]), client=read) == exit_code
+    output = capsys.readouterr().out
+    assert "platform.my_budget: policy ready; ADP chat only" in output
+    assert ("hidden from discovery: catalogue stale" in output) is bool(gateway_discovery_reason)
+    assert helper.run(helper.parser().parse_args(["doctor", "--checks", "tools-access", "--json"]), client=read) == exit_code
+    assert json.loads(capsys.readouterr().out) == report
+
+
+def test_access_status_refuses_unknown_transport(capsys):
+    with pytest.raises(helper.CliError):
+        helper.run(
+            helper.parser().parse_args(["doctor", "--checks", "tools-access"]),
+            client=lambda *args, **kwargs: {
+                "schema_version": "1.0",
+                "tools": [{"name": "browser.start", "ready": True, "reason": None, "transport": "unverified"}],
+            },
+        )
+    assert capsys.readouterr().out == ""

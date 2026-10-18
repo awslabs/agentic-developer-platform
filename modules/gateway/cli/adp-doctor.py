@@ -593,6 +593,7 @@ def run(args, client=common.api):
                 or any(not isinstance(tool, dict) or not isinstance(tool.get("name"), str)
                        or not re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", tool["name"])
                        or not isinstance(tool.get("ready"), bool)
+                       or tool.get("transport") not in (None, "chat", "tools_gateway")
                        or (tool["ready"] and tool.get("reason") is not None)
                        or (not tool["ready"] and (not isinstance(tool.get("reason"), str)
                            or not re.fullmatch(r"[a-z_]+", tool["reason"])))
@@ -606,6 +607,8 @@ def run(args, client=common.api):
             for tool in report["tools"]:
                 reason = tool.get("reason")
                 status = "policy ready" if tool["ready"] else reason.replace("_", " ")
+                if tool.get("transport") == "chat":
+                    status += "; ADP chat only"
                 if tool.get("discovery_reason"):
                     status += f"; hidden from discovery: {tool['discovery_reason'].replace('_', ' ')}"
                 print(f"{tool['name']}: {status}")

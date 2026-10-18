@@ -9,7 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from src.agentauth.task_tool_policy import valid_tools
 from src.internal.tools_authorize import VENDOR_TOOL_SCOPES
-from src.internal.tools_platform import implicitly_allowed
+from src.internal.tools_platform import implicitly_allowed, is_platform_tool
 from src.shared.config import get_settings
 from src.shared.identity.oauth_providers import PROVIDER_SCOPES
 from src.shared.identity.workspaces import primary_team_for_workspace
@@ -59,6 +59,7 @@ async def tool_access_report(db, *, tenant_id, owner, policy, catalogue):
         raise HTTPException(503, "tool policy unavailable")
     tools = []
     for name in names:
+        chat_only = is_platform_tool(name)
         reason = None
         ceiling = None
         tenant_grant = tenant.get(name)
@@ -90,10 +91,13 @@ async def tool_access_report(db, *, tenant_id, owner, policy, catalogue):
                 tool = name.replace(".", "___", 1)
                 if tool.split("___", 1)[0] in {"github", "jira", "slack"}:
                     reason = await connection_reason(db, tenant_id=tenant_id, owner_id=owner.id, tool=tool)
-        discovery_reason = "catalogue_stale" if reason is None and name.replace(".", "___", 1) not in discoverable else None
+        # Platform reads are deliberately absent from the facade/MCP catalogue:
+        # they execute through the owner's authenticated ADP chat session.
+        discovery_reason = "catalogue_stale" if reason is None and not chat_only and name.replace(".", "___", 1) not in discoverable else None
         tools.append(
             {
                 "name": name,
+                "transport": "chat" if chat_only else "tools_gateway",
                 "ready": reason is None,
                 "reason": reason,
                 "discovery_reason": discovery_reason,
