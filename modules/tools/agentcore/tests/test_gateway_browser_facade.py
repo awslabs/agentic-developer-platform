@@ -137,6 +137,29 @@ def recover(client, receipt, tool):
                       params={"tool": tool}, headers=HEADERS)
 
 
+def test_facade_confirms_undispatched_browser_cleanup_and_preserves_original(gateway):
+    authority, browser, queue, consumer, calls = gateway
+    client = TestClient(create_app(gateway=authority, agentcore=Provider()))
+    start = post(client, START, {"url": "https://example.com"}, FIRST)
+    assert start.status_code == 202
+    execution_id = start.json()["execution_id"]
+    path = f"/agent/tools/executions/{execution_id}/close"
+    authority.owner = "foreign"
+    assert client.post(path, params={"tool": START}, headers=HEADERS).status_code == 404
+    authority.owner = "user-one"
+    closed = client.post(path, params={"tool": START}, headers=HEADERS)
+    assert closed.status_code == 200 and closed.json()["cleanup_status"] == "confirmed"
+    consume(queue, consumer)
+    restarted = TestClient(create_app(gateway=authority, agentcore=Provider()))
+    assert restarted.post(path, params={"tool": START}, headers=HEADERS).json() == closed.json()
+    recovered = recover(restarted, start.json(), START).json()["result"]["result"]
+    assert recovered["isError"] is True and recovered["result"]["status"] == "failed"
+    row = boto3.client("dynamodb", region_name="us-east-1").get_item(TableName="facade-executions",
+        Key={"execution_id": {"S": execution_id}}, ConsistentRead=True)["Item"]
+    assert row["state"]["S"] == "closed" and row["cleanup_evidence"]["S"] == "start_not_dispatched"
+    assert calls == []
+
+
 def test_facade_fifo_browser_restart_evidence_and_owned_close(gateway):
     authority, browser, queue, consumer, calls = gateway
     client = TestClient(create_app(gateway=authority, agentcore=Provider()))

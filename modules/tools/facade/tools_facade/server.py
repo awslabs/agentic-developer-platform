@@ -892,9 +892,8 @@ def create_app(*, gateway=None, agentcore=None):
                 found = await provider.invoke(root_tool.replace("___start", "___execution_close"),
                     {"execution_id": str(execution_id)}, decision)
                 closed = found.get("result", {}).get("result", {})
-                if (closed.get("execution_id") == str(execution_id) and
-                        closed.get("termination_confirmed") is True and closed.get("status") == "confirmed"
-                        and (root_tool != BROWSER_START or closed.get("provider_status") == "TERMINATED")):
+                if executions.termination_proved(
+                        {"execution_id": {"S": str(execution_id)}, "tool": {"S": root_tool}}, closed):
                     receipt = await asyncio.to_thread(executions.confirm_closed, execution_id, root_tool, decision,
                                                       closed)
             except (httpx.HTTPError, BotoCoreError, ClientError, HTTPException,

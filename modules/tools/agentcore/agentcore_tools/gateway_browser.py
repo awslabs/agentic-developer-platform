@@ -192,7 +192,8 @@ class GatewayBrowser:
                     session = self._read(partition, "SESSION")
             if self._close_undispatched_start(partition, session):
                 return {"execution_id": execution_id, "status": "confirmed",
-                        "termination_confirmed": True, "provider_status": "NOT_STARTED"}
+                        "termination_confirmed": True, "provider_status": "NOT_STARTED",
+                        "cleanup_proof": "start_not_dispatched"}
             pending = {"execution_id": execution_id, "status": "pending", "termination_confirmed": False}
             if (session["state"] not in {"closing", "closed"} or
                     not isinstance(session.get("provider_id"), str)):

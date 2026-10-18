@@ -481,7 +481,8 @@ class ExecutionStore:
                 else:
                     return current
             elif self.termination_proved(item, provider_evidence):
-                evidence = "provider_terminated"
+                evidence = ("start_not_dispatched" if root_tool == "browser___start" and
+                            provider_evidence.get("provider_status") == "NOT_STARTED" else "provider_terminated")
                 proof_condition = ""
             else:
                 return current
@@ -531,7 +532,8 @@ class ExecutionStore:
                 ((evidence == "all_operations_settled" and ExecutionStore.tracked_reads_settled(item)) or
                  (root == "websearch___search" and evidence == "historical_operations_settled") or
                  (root in {"browser___start", "code_interpreter___start"} and
-                  evidence == "provider_terminated")))
+                  evidence == "provider_terminated") or
+                 (root == "browser___start" and evidence == "start_not_dispatched")))
 
     @staticmethod
     def termination_proved(item, evidence):
@@ -540,7 +542,9 @@ class ExecutionStore:
                 isinstance(evidence, dict) and
                 evidence.get("execution_id") == item["execution_id"]["S"] and
                 evidence.get("status") == "confirmed" and evidence.get("termination_confirmed") is True and
-                (root != "browser___start" or evidence.get("provider_status") == "TERMINATED"))
+                (root != "browser___start" or evidence.get("provider_status") == "TERMINATED" or
+                 (evidence.get("provider_status") == "NOT_STARTED" and
+                  evidence.get("cleanup_proof") == "start_not_dispatched")))
 
     def fence_due(self):
         now = int(self.clock())
@@ -730,7 +734,9 @@ class ExecutionStore:
                 ConditionExpression="#state = :closing AND tool = :tool AND cleanup_attempts = :attempt",
                 ExpressionAttributeNames={"#state": "state"},
                 ExpressionAttributeValues={":closing": {"S": "closing"}, ":closed": {"S": "closed"},
-                    ":confirmed": {"S": "confirmed"}, ":evidence": {"S": "provider_terminated"},
+                    ":confirmed": {"S": "confirmed"},
+                    ":evidence": {"S": "start_not_dispatched" if item["tool"]["S"] == "browser___start" and
+                                  evidence.get("provider_status") == "NOT_STARTED" else "provider_terminated"},
                     ":now": {"N": str(int(self.clock()))}, ":tool": item["tool"],
                     ":attempt": item["cleanup_attempts"]},
             )
