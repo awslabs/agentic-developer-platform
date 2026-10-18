@@ -341,28 +341,62 @@ current registry row and fail. A registry error leaves the transition unadmitted
 its result uncertain until a verified retry; it is not a successful stop or
 release. Cloud proof and cleanup remain #7217's operator-owned work.
 
-## Owner experience (Settings → Dev Box, #8094)
+## Owner experience (Settings → Dev Box, #8094 / #8109 / #8140)
 
 The gateway frontend exposes the owner API at `/settings/dev-box` (lazy route in
 `App.tsx`, `FeatureGate` on `crew_dashboard`, nav entry "Dev Box" next to "Runtime").
 The page and the chat's "Open my EC2 Crew" action share one hook,
-`frontend/src/hooks/useDevBox.ts`, so the ensure/poll/open-dashboard path cannot
-drift between them. The page never calls `POST /cloud-desktops/{id}/ssh-access`;
-that route mints 15-minute credentials for the CLI's `ProxyCommand` only.
+`frontend/src/hooks/useDevBox.ts`, so the flow cannot drift between them. The page
+never calls `POST /cloud-desktops/{id}/ssh-access`; that route mints 15-minute
+credentials for the CLI's `ProxyCommand` only.
+
+**One action.** `useDevBox().openBox()` is the only primary control (#8140, owner
+feedback: "one simple start devbox button and do enrollment behind it"). Its label
+adapts to what the click will do — *Provision and open my Dev Box* (no box), *Start
+and open my Dev Box* (stopped), *Open my Dev Box* (otherwise) — and it runs, in order:
+
+1. `GET /cloud-desktops` (and `GET /cloud-desktops/crew-template` when there is no box),
+   `POST /cloud-desktops/ensure` with a fresh `Idempotency-Key`; poll
+   `GET …/operations/{op}` (up to 5 min) while the controller launches or starts the machine.
+2. Poll `GET /cloud-desktops/{id}` until `status=observed_state=running` (up to 10 min,
+   covering a user-data Crew bootstrap).
+3. `GET /crew/target`. **404 `crew_target_missing` → enroll this host automatically**
+   through the headless `services/crewHostEnrollment.enrollCrewHost` (`GET
+   …/host-enrollment-key` → `POST …/host-enrollment` → `POST …/host-enrollment/{device}/sealed`;
+   the device key is generated in the browser and never leaves it). A 409 *"A host
+   enrollment is pending"* / *"A host run is already active"* is **awaited, not
+   re-submitted**; a 409 *"Current host has not been verified"* / *"…key is not
+   available"* is retried on the next poll (the controller has not attested the host
+   yet); any other refusal stops the flow **by name** (`Host enrollment refused: <server
+   detail>`) with Retry. 409 `lease_fenced` is shown as its own state while polling
+   continues. 404 `crew_scope_refused` is a named refusal, not a missing target.
+4. Poll `GET /crew/target` until 200 naming exactly this `desktop_id` + `machine_generation`.
+5. `POST /crew/handoff-ticket` (resolve) and **only then** `window.open(destination)`
+   — never a blank tab that waits. A blocked late pop-up becomes a visible "Open in new
+   tab" link.
+
+Re-clicking while a run is in flight does nothing. The lifecycle timeline records the
+first-observed time of requested → launching → running → installing Crew (`user-data
+bootstrap` when `crew_bootstrap=user-data`) → **enrolling this host** → **starting Crew**
+→ Crew ready.
 
 | State | What the owner sees | Source |
 |---|---|---|
 | Policy denied | One sentence (the `reason`), nothing clickable | `GET /cloud-desktops/policy` → `admission_allowed=false` |
-| No box, admitted | **Provision my Dev Box** | `GET /cloud-desktops` empty + policy allowed |
-| Provisioning | Timeline requested → launching → running → installing Crew (`user-data bootstrap` when `crew_bootstrap=user-data`) → **enroll this host** → Crew ready, each with the time it was first observed; live phase line | `GET /cloud-desktops/crew-template`, `POST /cloud-desktops/ensure` (fresh `Idempotency-Key`), `GET …/operations/{op}`, `GET /cloud-desktops/{id}`, `GET /crew/target` (health `ready` for exactly this `desktop_id` + `machine_generation`) |
-| Failure | Named from the operation receipt: `desktop_operation_failed — <error_class> at step “<progress>”`; server `detail` for 403/409 refusals; the blocked-migration sentence for `crew_migration_blocked`. No raw JSON | `error_class` / `progress` on `OperationResponse` |
-| Running, host not enrolled | "Enroll this host" step in words (`GET /crew/target` → 404 `crew_target_missing`: *Crew is installed; enroll this host from this browser to start it*) rendering the same `CrewHostEnrollment` component as Settings → Runtime; **Open dashboard** stays disabled with that reason as its tooltip/help text. 409 `lease_fenced` is shown as its own state (*host enrolled; controller has not verified Crew yet*) with a **Check again** button. The on-box bootstrap receipt is shown when the desktop read carries `crew_bootstrap_receipt` | `GET /crew/target`, `…/host-enrollment-key`, `…/host-enrollment`, `…/host-enrollment/{device}/sealed` |
-| Running, Crew ready | **Open dashboard** (same ensure-then-handoff path as chat; the destination is resolved **first** and only then opened in a new tab — never a blank tab that waits; a blocked pop-up becomes a visible "Open in new tab" link), **Connect via SSH** (alias `adp-devbox-<name>`, prerequisites, copyable `adp update` / `adp devbox ssh-config <name>` / `adp devbox ssh <name>`, VS Code Remote - SSH hint), **Stop**, **Release**; status/observed/desired, generation, template + revision, lease countdown, resources (kind, size, retention/deletion state) | desktop read, `GET …/resources` |
-| Stopped | **Start**, **Replace**, **Release** | `POST …/{start|stop|replace|release}` each with a fresh `Idempotency-Key` |
-| Transitioning (`requested` launch, replace in flight, start/stop admitted but not yet observed — i.e. `status`/`observed_state`/`desired_state` disagree) | Lifecycle + **Refresh** only; no state-changing button. **Start** is never offered while the box is running or an operation is in flight; **Replace** is visible but disabled while running because the API requires a stopped, verified workspace | `boxState()` in `frontend/src/hooks/useDevBox.ts` |
-| Failed | **Release** only | — |
+| No box, admitted | **Provision and open my Dev Box** only | `GET /cloud-desktops` empty + policy allowed |
+| Stopped | **Start and open my Dev Box** (primary); Replace, Release | `boxState()` in `useDevBox.ts` |
+| Running | **Open my Dev Box** (primary) with the Crew-target state as help text (*Crew is ready on this host* / *Crew is installed; opening the box enrolls this host automatically* / *lease fenced…*); Connect via SSH (alias `adp-devbox-<name>`, prerequisites, copyable `adp update` / `adp devbox ssh-config <name>` / `adp devbox ssh <name>`, VS Code Remote - SSH hint), Stop, Replace (**disabled**: the API requires a stopped, verified workspace), Release; status/observed/desired, generation, template + revision, lease countdown, resources, bootstrap receipt when the desktop read carries `crew_bootstrap_receipt` | desktop read, `GET /crew/target`, `GET …/resources` |
+| Transitioning (`requested` launch, replace in flight, start/stop admitted but not yet observed) | **Open my Dev Box** (joins the in-flight operation) + Refresh; status line | `boxState()` |
+| Failed | Release only | — |
+| Failure | Named: operation `desktop_operation_failed — <error_class> at step “<progress>”`, `Host enrollment refused: …`, server `detail` for 403/409 refusals, the blocked-migration sentence for `crew_migration_blocked`; Retry. No raw JSON | `OperationResponse`, enrollment routes |
 | Release | Modal that refuses to submit until **retain** or **delete** is chosen | `ReleaseRequest {workspace_retention}` |
-| Admin (org/platform admin only) | Read-only "Release values": bootstrap mode, template + revision, admission. Image revision, profile revision and model pin are SSM-only and are not exposed by the owner API (no new route in #8094) | desktop/policy reads |
+| Admin (org/platform admin only) | Read-only "Release values": bootstrap mode, template + revision, admission. Image revision, profile revision and model pin are SSM-only and are not exposed by the owner API | desktop/policy reads |
+
+There is no separate Start, Enroll or Open dashboard button. The manual enrollment
+view (`components/chat/CrewHostEnrollment.tsx`, the thin view over the same headless
+function) remains on Settings → Runtime under **Advanced: enroll my Crew box manually**
+for the case where an owner wants to enroll without opening the dashboard; nothing
+else needs it.
 
 Component tests: `frontend/src/__tests__/pages/DevBox.test.tsx`,
 `frontend/src/__tests__/hooks/useDevBox.test.tsx`,

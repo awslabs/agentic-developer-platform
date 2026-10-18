@@ -8,12 +8,13 @@ type DesktopList = {
 };
 
 /**
- * Owner-initiated host enrollment for the current Crew box. Used by Settings → Runtime and,
- * since #8094, by Settings → Dev Box as the "Enroll this host" lifecycle step. `onSubmitted`
- * fires after the sealed enrollment is accepted so a caller can re-check GET /crew/target;
- * submission alone never means the dashboard is ready.
+ * Manual host enrollment for the current Crew box — the "Advanced" fallback on Settings → Runtime.
+ * Since #8140 the normal path is automatic: `useDevBox().openBox()` runs the same headless
+ * `enrollCrewHost` when the running box has no Crew target. This thin view stays for the case
+ * where an owner wants to enroll without opening the dashboard. Submission alone never means
+ * the dashboard is ready.
  */
-export default function CrewHostEnrollment({ onSubmitted }: { onSubmitted?: () => void } = {}) {
+export default function CrewHostEnrollment() {
   const [phase, setPhase] = useState<'idle' | 'submitting' | 'pending' | 'unavailable'>('idle');
   const request = useRef<AbortController | null>(null);
 
@@ -30,7 +31,7 @@ export default function CrewHostEnrollment({ onSubmitted }: { onSubmitted?: () =
       const current = desktops.items.filter(box => box?.profile === 'crew' && box.status !== 'released');
       if (current.length !== 1) throw new Error('No unique Crew box');
       if (!controller.signal.aborted) await enrollCrewHost(current[0].desktop_id, controller.signal);
-      if (!controller.signal.aborted) { setPhase('pending'); onSubmitted?.(); }
+      if (!controller.signal.aborted) setPhase('pending');
     } catch {
       if (!controller.signal.aborted) setPhase('unavailable');
     } finally {

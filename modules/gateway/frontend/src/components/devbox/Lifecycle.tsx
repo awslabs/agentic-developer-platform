@@ -14,7 +14,8 @@ const STEPS: Array<{ step: LifecycleStep; label: string }> = [
   { step: 'launching', label: 'Launching' },
   { step: 'running', label: 'Running' },
   { step: 'installing_crew', label: 'Installing Crew' },
-  { step: 'enroll_host', label: 'Enroll this host' },
+  { step: 'enrolling_host', label: 'Enrolling this host' },
+  { step: 'starting_crew', label: 'Starting Crew' },
   { step: 'crew_ready', label: 'Crew ready' },
 ];
 

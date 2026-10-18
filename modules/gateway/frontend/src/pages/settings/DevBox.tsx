@@ -1,26 +1,23 @@
 /**
- * Settings → Dev Box — Issue #8094.
+ * Settings → Dev Box — Issues #8094, #8109, #8140.
  *
- * Owner view of the one canonical EC2 Crew box: provision it, watch the lifecycle,
- * open the Crew dashboard, connect over SSH, stop/start/replace/release. All data
- * flows through `useDevBox`, the same hook the chat's "Open my EC2 Crew" action uses.
+ * Owner view of the one canonical EC2 Crew box. ONE primary action, "Open my Dev Box"
+ * (`useDevBox().openBox()`): it provisions or starts the box, enrolls this host automatically
+ * when the Crew target is missing, waits for Crew, resolves the dashboard destination and only
+ * then opens it. The label adapts to what that click will do:
+ *   no box   → "Provision and open my Dev Box"
+ *   stopped  → "Start and open my Dev Box"
+ *   otherwise → "Open my Dev Box"
  *
- * States, top to bottom in the render:
- *   loading          → spinner
- *   policy denied    → one sentence from GET /cloud-desktops/policy, nothing clickable
- *   no box, admitted → Provision (primary)
- *   provisioning     → Lifecycle timeline + live phase
- *   box present      → actions derived from boxState(status, observed_state, desired_state):
- *                        running        Open dashboard / Connect via SSH / Stop / Replace (disabled: the API
- *                                       requires a stopped, verified workspace) / Release
- *                        stopped        Start / Replace / Release
- *                        transitioning  (requested launch, replace in flight, start/stop not yet observed)
- *                                       no state-changing buttons — lifecycle + Refresh only
- *                        failed         Release only
- *                      Start is never offered while the box is running or an operation is in flight.
- *                      Primary call-to-action: Provision when there is no box; afterwards whatever the
- *                      lifecycle needs next (enrollment while running-but-not-enrolled, then Open dashboard).
- *   failure          → named from the operation's error_class / progress, never raw JSON
+ * Secondary controls derive from boxState(status, observed_state, desired_state):
+ *   running        Connect via SSH / Stop / Replace (disabled: the API requires a stopped,
+ *                  verified workspace) / Release
+ *   stopped        Replace / Release
+ *   transitioning  (requested launch, replace in flight, start/stop not yet observed) Refresh only
+ *   failed         Release only
+ * There is no separate Start, Enroll or Open dashboard button: the primary action covers them.
+ * Failures render the named reason (operation error_class/progress, enrollment refusal, server
+ * detail) with a Retry; never raw JSON.
  */
 import { useState } from 'react';
 import { Alert } from '@/components/ui/Alert';
@@ -29,7 +26,6 @@ import { Spinner } from '@/components/ui/Spinner';
 import ConnectSsh from '@/components/devbox/ConnectSsh';
 import Lifecycle from '@/components/devbox/Lifecycle';
 import ReleaseDialog from '@/components/devbox/ReleaseDialog';
-import CrewHostEnrollment from '@/components/chat/CrewHostEnrollment';
 import { useAuth } from '@/hooks/useAuth';
 import { useFeatures } from '@/hooks/useFeatures';
 import { CREW_TARGET_SENTENCE, boxState, costSummary, describeFailure, useDevBox, type WorkspaceRetention } from '@/hooks/useDevBox';
@@ -39,7 +35,7 @@ export default function DevBoxPage() {
   const features = useFeatures();
   const { hasRole } = useAuth();
   const devBox = useDevBox({ autoLoad: true });
-  const { box, cost, policy, resources, phase, failure, timeline, loading, busy, crewTarget, pendingDestination, enrollmentRequired } = devBox;
+  const { box, cost, policy, resources, phase, failure, timeline, loading, busy, crewTarget, pendingDestination } = devBox;
   const [showSsh, setShowSsh] = useState(false);
   const [releasing, setReleasing] = useState(false);
 
@@ -49,14 +45,15 @@ export default function DevBoxPage() {
   const stopped = state === 'stopped';
   const transitioning = state === 'transitioning';
   const isAdmin = hasRole(AdminRole.PLATFORM_ADMIN) || hasRole(AdminRole.ORG_ADMIN);
-  // The enrollment step renders the crew_target_missing state in words; do not also show it as an error.
-  // Likewise a blocked pop-up is rendered as the "Open in new tab" line, not as an error.
-  const failureText = (failure?.code === 'crew_target_missing' && enrollmentRequired) || failure?.code === 'popup_blocked' ? null : describeFailure(failure);
-  const dashboardReady = running && crewTarget === 'ready' && Boolean(handoffUrl);
-  const dashboardReason = !handoffUrl ? 'Crew dashboard origin is not configured.'
-    : crewTarget === 'ready' ? null
-    : crewTarget === 'unknown' ? 'Checking whether Crew is ready on this host…'
-    : CREW_TARGET_SENTENCE[crewTarget];
+  const denied = !box && policy !== null && !policy.admission_allowed;
+  // A blocked pop-up is rendered as the "Open in new tab" line, not as an error.
+  const failureText = failure?.code === 'popup_blocked' ? null : describeFailure(failure);
+
+  const primaryLabel = !box ? 'Provision and open my Dev Box' : stopped ? 'Start and open my Dev Box' : 'Open my Dev Box';
+  const primaryAvailable = !loading && !denied && state !== 'failed' && (box !== null || policy?.admission_allowed === true);
+  const primaryReason = !handoffUrl ? 'Crew dashboard origin is not configured.' : null;
+  const open = () => { if (handoffUrl) void devBox.openBox(handoffUrl); };
+  const nextStep = running && crewTarget !== 'unknown' ? CREW_TARGET_SENTENCE[crewTarget] : null;
 
   const confirmRelease = (retention: WorkspaceRetention) => {
     setReleasing(false);
@@ -67,6 +64,7 @@ export default function DevBoxPage() {
     <h1 className="text-2xl font-semibold">Dev Box</h1>
     <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
       Your EC2 box for Kiro Crew: one box per owner, running on your organisation's approved Crew template.
+      One click starts it, enrolls this host and opens the Crew dashboard.
     </p>
 
     {loading && <p role="status" className="mt-6 flex items-center gap-2"><Spinner size="sm" /> Checking your Dev Box…</p>}
@@ -74,29 +72,29 @@ export default function DevBoxPage() {
     {failureText && <div className="mt-6"><Alert variant="error" title="Dev Box request failed">
       <span data-testid="devbox-failure">{failureText}</span>
       {' '}
-      {!busy && !box && policy?.admission_allowed && <Button type="button" size="sm" variant="outline" onClick={() => void devBox.provision()}>Retry</Button>}
+      {!busy && primaryAvailable && handoffUrl && <Button type="button" size="sm" variant="outline" onClick={open}>Retry</Button>}
     </Alert></div>}
 
-    {!loading && !box && policy && !policy.admission_allowed && <section aria-label="Dev Box availability"
+    {!loading && denied && <section aria-label="Dev Box availability"
       className="mt-6 rounded-lg border border-yellow-200 bg-yellow-50 p-4 text-sm text-yellow-800 dark:border-yellow-800 dark:bg-yellow-900/20 dark:text-yellow-300">
       <h2 className="font-medium">Dev Box is not available</h2>
-      <p data-testid="policy-denied" className="mt-1">{policy.reason ?? 'Your organisation has not enabled Dev Box.'}</p>
+      <p data-testid="policy-denied" className="mt-1">{policy?.reason ?? 'Your organisation has not enabled Dev Box.'}</p>
     </section>}
 
-    {!loading && !box && policy?.admission_allowed && !busy && <section className="mt-6" aria-label="Provision">
-      <p>No Dev Box yet. Provisioning launches a Crew-ready EC2 box and takes a few minutes.</p>
-      <Button type="button" className="mt-3" onClick={() => void devBox.provision()}>Provision my Dev Box</Button>
+    {primaryAvailable && <section className="mt-6" aria-label="Open my Dev Box">
+      {!box && <p>No Dev Box yet. Provisioning launches a Crew-ready EC2 box and takes a few minutes.</p>}
+      <Button type="button" className="mt-3" disabled={busy || !handoffUrl} title={primaryReason ?? undefined}
+        aria-describedby={primaryReason || nextStep ? 'open-my-dev-box-reason' : undefined} onClick={open}>{primaryLabel}</Button>
+      {(primaryReason || nextStep) && <p id="open-my-dev-box-reason" className="mt-1 text-sm text-gray-600 dark:text-gray-300">{primaryReason ?? nextStep}</p>}
+      {pendingDestination && <p className="mt-2 text-sm">The browser blocked the new tab.{' '}
+        <a href={pendingDestination} target="_blank" rel="noopener noreferrer" className="underline">Open in new tab</a></p>}
     </section>}
 
     {!loading && (box || busy || timeline.length > 0) && <>
       {box && <section aria-label="Dev Box actions" className="mt-6 flex flex-wrap gap-2">
-        {running && <Button type="button" variant={dashboardReady ? 'primary' : 'outline'} disabled={busy || !dashboardReady} title={dashboardReason ?? undefined}
-          aria-describedby={dashboardReason ? 'open-dashboard-reason' : undefined}
-          onClick={() => { if (handoffUrl) void devBox.openDashboard(handoffUrl); }}>Open dashboard</Button>}
         {running && <Button type="button" variant="secondary" aria-expanded={showSsh} onClick={() => setShowSsh(value => !value)}>Connect via SSH</Button>}
         {running && <Button type="button" variant="outline" disabled={busy} onClick={() => void devBox.act('stop')}>Stop</Button>}
         {running && <Button type="button" variant="outline" disabled title="Stop the box first: replacement requires a stopped, verified workspace.">Replace</Button>}
-        {stopped && <Button type="button" disabled={busy} onClick={() => void devBox.act('start')}>Start</Button>}
         {stopped && <Button type="button" variant="outline" disabled={busy} onClick={() => void devBox.act('replace')}>Replace</Button>}
         {transitioning && <Button type="button" variant="secondary" disabled={busy} onClick={() => void devBox.refresh()}>Refresh</Button>}
         {(running || stopped || state === 'failed') && <Button type="button" variant="danger" disabled={busy} onClick={() => setReleasing(true)}>Release</Button>}
@@ -104,17 +102,6 @@ export default function DevBoxPage() {
       {transitioning && box && <p role="status" className="mt-2 text-sm" data-testid="transitioning">
         The controller is moving this box ({box.status}, observed {box.observed_state}{box.desired_state ? `, wanted ${box.desired_state}` : ''}). Actions return once the state is verified.
       </p>}
-      {running && dashboardReason && <p id="open-dashboard-reason" className="mt-1 text-sm text-gray-600 dark:text-gray-300">{dashboardReason}</p>}
-      {pendingDestination && <p className="mt-2 text-sm">The browser blocked the new tab.{' '}
-        <a href={pendingDestination} target="_blank" rel="noopener noreferrer" className="underline">Open in new tab</a></p>}
-      {enrollmentRequired && box && <section aria-label="Enroll this host" className="mt-6 rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm dark:border-blue-800 dark:bg-blue-900/20">
-        <h2 className="font-semibold">Enroll this host</h2>
-        <p className="mt-1" data-testid="enrollment-state">{CREW_TARGET_SENTENCE.crew_target_missing}</p>
-        <CrewHostEnrollment onSubmitted={() => void devBox.provision()} />
-        <Button type="button" size="sm" variant="outline" className="mt-2" disabled={busy} onClick={() => void devBox.recheckTarget()}>Check again</Button>
-      </section>}
-      {running && crewTarget === 'lease_fenced' && <p role="status" className="mt-2 text-sm" data-testid="lease-fenced">{CREW_TARGET_SENTENCE.lease_fenced}{' '}
-        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void devBox.recheckTarget()}>Check again</Button></p>}
       <Lifecycle box={box} timeline={timeline} resources={resources} phase={phase} crewTarget={crewTarget} />
       <p className="mt-2 text-sm">{costSummary(cost)}</p>
       {box && showSsh && <ConnectSsh box={box} />}

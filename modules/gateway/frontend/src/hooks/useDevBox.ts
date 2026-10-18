@@ -19,12 +19,16 @@
  * It never calls `/ssh-access`: that route mints short-lived credentials for the
  * CLI's ProxyCommand only, and nothing in the browser should ever hold them.
  *
- * Host enrollment (`components/chat/CrewHostEnrollment`) is the owner's action; this hook
- * only names the state (`crewTarget === 'crew_target_missing'`) so a page can offer it.
+ * Host enrollment (#8140) runs automatically inside `openBox()`: it needs no owner input,
+ * only the owner's browser (the device key is generated here and sealed to the box), so a
+ * running box whose Crew target is missing is enrolled through the headless
+ * `services/crewHostEnrollment.enrollCrewHost` before readiness is awaited. A pending
+ * enrollment is awaited, never re-submitted; refusals surface by name.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiClient } from '@/services/api';
 import { resolveCrewDashboardDestination } from '@/services/crewDashboard';
+import { enrollCrewHost } from '@/services/crewHostEnrollment';
 
 export type DevBoxCost = {
   estimated_cost_usd: string;
@@ -78,7 +82,7 @@ export type DevBoxResource = {
 export type DevBoxAction = 'start' | 'stop' | 'replace' | 'release';
 export type WorkspaceRetention = 'retain' | 'delete';
 
-export type LifecycleStep = 'requested' | 'launching' | 'running' | 'installing_crew' | 'enroll_host' | 'crew_ready';
+export type LifecycleStep = 'requested' | 'launching' | 'running' | 'installing_crew' | 'enrolling_host' | 'starting_crew' | 'crew_ready';
 
 /**
  * What GET /crew/target last said about this box:
@@ -103,7 +107,10 @@ export type DevBoxFailure = {
 
 type CrewTarget = { health: string; lease: { target_kind: string; target_ref: string; generation: number } };
 
-const POLL_ATTEMPTS = 120;
+/** Operation receipts (launch/start/stop): up to 5 minutes. */
+const OPERATION_ATTEMPTS = 300;
+/** Running → Crew ready (user-data bootstrap, host attestation, enrollment, Crew start): up to 10 minutes. */
+const READY_ATTEMPTS = 600;
 const POLL_INTERVAL_MS = 1000;
 const FAILURE_CODE = /^[a-z_]+$/;
 
@@ -128,6 +135,7 @@ export function describeFailure(failure: DevBoxFailure | null): string | null {
   if (failure.code === 'crew_target_missing') return CREW_TARGET_SENTENCE.crew_target_missing;
   if (failure.code === 'lease_fenced') return CREW_TARGET_SENTENCE.lease_fenced;
   if (failure.code === 'popup_blocked') return 'The browser blocked the new tab. Use the "Open in new tab" link.';
+  if (failure.code === 'enrollment_refused') return `Host enrollment refused: ${failure.detail ?? 'Enrollment unavailable. Check your owned Crew box and try again.'}`;
   if (failure.detail) return failure.detail;
   // Names stay verbatim: they are the identifiers an operator will search the controller logs for.
   const named = failure.errorClass && failure.errorClass !== failure.code ? `${failure.code} — ${failure.errorClass}` : failure.code;
@@ -156,7 +164,7 @@ export function boxState(box: Pick<DevBox, 'status' | 'observed_state' | 'desire
 /** One sentence per named Crew-target state, shared by the page and the chat action. */
 export const CREW_TARGET_SENTENCE: Record<Exclude<CrewTargetState, 'unknown'>, string> = {
   ready: 'Crew is ready on this host.',
-  crew_target_missing: 'Crew is installed; enroll this host from this browser to start it.',
+  crew_target_missing: 'Crew is installed; opening the box enrolls this host automatically.',
   lease_fenced: 'Host enrolled; the controller has not verified Crew on this host yet (lease fenced).',
 };
 
@@ -188,6 +196,47 @@ function asFailure(error: unknown): DevBoxFailure {
 
 function httpStatus(error: unknown): number | null {
   return error && typeof error === 'object' && 'status' in error && typeof error.status === 'number' ? error.status : null;
+}
+
+/** The server's `detail` as text: a plain string, or the `detail`/`reason`/`error` of a structured detail. */
+function detailText(error: unknown): string | null {
+  if (!error || typeof error !== 'object' || !('detail' in error)) return null;
+  const detail = error.detail;
+  if (typeof detail === 'string') return detail;
+  if (detail && typeof detail === 'object') {
+    for (const key of ['detail', 'reason', 'error'] as const) {
+      const value = (detail as Record<string, unknown>)[key];
+      if (typeof value === 'string' && value) return value;
+    }
+  }
+  return null;
+}
+
+function detailError(error: unknown): string | null {
+  const detail = error && typeof error === 'object' && 'detail' in error ? error.detail : null;
+  return detail && typeof detail === 'object' && typeof (detail as { error?: unknown }).error === 'string' ? (detail as { error: string }).error : null;
+}
+
+type EnrollmentOutcome = 'submitted' | 'pending' | 'host_not_verified';
+
+/**
+ * Run the headless enrollment once and classify the API's answer:
+ *   submitted          sealed challenge accepted — the controller will verify and start Crew
+ *   pending            409 "A host enrollment is pending" / "A host run is already active" — await, do not resubmit
+ *   host_not_verified  409 the controller has not attested this host (or its key) yet — try again on the next poll
+ * Anything else is a refusal, surfaced by name with the server's own sentence.
+ */
+async function enrollHost(desktopId: string, signal: AbortSignal): Promise<EnrollmentOutcome> {
+  try {
+    await enrollCrewHost(desktopId, signal);
+    return 'submitted';
+  } catch (error) {
+    const status = httpStatus(error);
+    const detail = detailText(error);
+    if (status === 409 && detail && /enrollment is pending|run is already active/i.test(detail)) return 'pending';
+    if (status === 409 && detail && /has not been verified|is not available|not current|generation changed/i.test(detail)) return 'host_not_verified';
+    throw new DevBoxError({ code: 'enrollment_refused', detail: status !== null ? detail : null });
+  }
 }
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -231,7 +280,7 @@ export function useDevBox({ autoLoad = false }: { autoLoad?: boolean } = {}) {
   }, []);
 
   const pollOperation = useCallback(async (desktopId: string, operationId: string, signal: AbortSignal) => {
-    for (let attempt = 0; attempt < POLL_ATTEMPTS && !signal.aborted; attempt++) {
+    for (let attempt = 0; attempt < OPERATION_ATTEMPTS && !signal.aborted; attempt++) {
       const operation = await apiClient.get<DevBoxOperation>(
         `${desktopPath(desktopId)}/operations/${encodeURIComponent(operationId)}`, signal,
       );
@@ -263,6 +312,9 @@ export function useDevBox({ autoLoad = false }: { autoLoad?: boolean } = {}) {
     try {
       target = await apiClient.get<CrewTarget>('/crew/target', signal);
     } catch (error) {
+      if (detailError(error) === 'crew_scope_refused') {
+        throw new DevBoxError({ code: 'crew_scope_refused', detail: detailText(error) });
+      }
       const named = crewTargetError(error);
       if (!named) throw error;
       if (mounted.current) setCrewTarget(named);
@@ -301,7 +353,8 @@ export function useDevBox({ autoLoad = false }: { autoLoad?: boolean } = {}) {
       if (typeof admitted.operation_id !== 'string' || !admitted.operation_id) throw new DevBoxError({ code: 'desktop_status_invalid' });
       await pollOperation(admitted.desktop_id, admitted.operation_id, signal);
     }
-    for (let attempt = 0; attempt < POLL_ATTEMPTS && !signal.aborted; attempt++) {
+    const enrollment = { submitted: false };
+    for (let attempt = 0; attempt < READY_ATTEMPTS && !signal.aborted; attempt++) {
       const latest = await apiClient.get<DevBox>(desktopPath(admitted.desktop_id), signal);
       if (latest.desktop_id !== admitted.desktop_id || latest.profile !== 'crew' || !Number.isSafeInteger(latest.machine_generation) || latest.machine_generation < 1 ||
           (current.length && latest.machine_generation < current[0].machine_generation)) throw new DevBoxError({ code: 'desktop_status_invalid' });
@@ -312,24 +365,37 @@ export function useDevBox({ autoLoad = false }: { autoLoad?: boolean } = {}) {
       if (latest.status === 'running' && latest.observed_state === 'running') {
         mark('running');
         mark('installing_crew', latest.crew_bootstrap === 'user-data' ? 'user-data bootstrap' : undefined);
-        setPhase('Machine running; waiting for verified Crew readiness…');
+        setPhase('Machine running; checking Crew on this host…');
         const target = await checkTarget(latest, signal);
-        if (target === 'crew_target_missing') {
-          // Enrollment is an owner action in this browser; nothing to wait for until it happens.
-          mark('enroll_host');
-          throw new DevBoxError({ code: 'crew_target_missing' });
-        }
         if (target === 'ready') {
           const verified = await apiClient.get<DevBox>(desktopPath(latest.desktop_id), signal);
           if (verified.desktop_id !== latest.desktop_id || verified.machine_generation !== latest.machine_generation ||
               verified.status !== 'running' || verified.observed_state !== 'running')
             throw new DevBoxError({ code: 'desktop_status_invalid' });
           adoptBox(verified);
-          mark('enroll_host');
+          mark('enrolling_host');
+          mark('starting_crew');
           mark('crew_ready');
           return verified;
         }
-        setPhase(`Machine running; ${CREW_TARGET_SENTENCE.lease_fenced}`);
+        if (target === 'crew_target_missing' && !enrollment.submitted) {
+          // No lease for this host yet: enroll it from this browser, once. The device key never leaves here.
+          mark('enrolling_host');
+          setPhase('Enrolling this host from your browser…');
+          const outcome = await enrollHost(latest.desktop_id, signal);
+          if (outcome === 'host_not_verified') {
+            setPhase('Waiting for the controller to verify the host before enrolling…');
+          } else {
+            enrollment.submitted = true;
+            mark('starting_crew', outcome === 'pending' ? 'enrollment already pending' : undefined);
+            setPhase('Host enrolled; waiting for Crew to start…');
+          }
+        } else {
+          // Lease exists (enrolled earlier or fenced) or our enrollment is in: Crew is starting.
+          mark('enrolling_host');
+          mark('starting_crew');
+          setPhase(target === 'lease_fenced' ? `Machine running; ${CREW_TARGET_SENTENCE.lease_fenced}` : 'Host enrolled; waiting for Crew to start…');
+        }
       } else setPhase(`Machine ${latest.status}; Crew readiness not verified.`);
       await sleep(POLL_INTERVAL_MS);
     }
@@ -356,8 +422,11 @@ export function useDevBox({ autoLoad = false }: { autoLoad?: boolean } = {}) {
     }
   }, []);
 
-  /** Load the owned box (plus resources) or, with no box, the admission policy. */
-  const refresh = useCallback(async () => {
+  /**
+   * Load the owned box (plus resources) or, with no box, the admission policy. `quiet` is for the
+   * re-read after an action: a failure there must not overwrite the action's own named failure.
+   */
+  const refresh = useCallback(async ({ quiet = false }: { quiet?: boolean } = {}) => {
     const controller = new AbortController();
     try {
       const current = await listCurrent(controller.signal);
@@ -365,7 +434,7 @@ export function useDevBox({ autoLoad = false }: { autoLoad?: boolean } = {}) {
         adoptBox(current[0]);
         setPolicy(null);
         if (current[0].status === 'running' && current[0].observed_state === 'running') {
-          try { await checkTarget(current[0], controller.signal); } catch { /* mismatch is reported by the next provision() */ }
+          try { await checkTarget(current[0], controller.signal); } catch { /* mismatch is reported by the next openBox() */ }
         } else {
           setCrewTarget('unknown');
         }
@@ -384,7 +453,7 @@ export function useDevBox({ autoLoad = false }: { autoLoad?: boolean } = {}) {
         throw new DevBoxError({ code: 'desktop_profile_conflict' });
       }
     } catch (error) {
-      if (mounted.current) setFailure(asFailure(error));
+      if (mounted.current && !quiet) setFailure(asFailure(error));
     } finally {
       if (mounted.current) setLoading(false);
     }
@@ -392,27 +461,20 @@ export function useDevBox({ autoLoad = false }: { autoLoad?: boolean } = {}) {
 
   useEffect(() => { if (autoLoad) void refresh(); }, [autoLoad, refresh]);
 
-  /** Provision (or wake) the box and wait for verified Crew readiness; no dashboard tab. */
-  const provision = useCallback(async () => {
-    setCost(null);
-    setTimeline([]);
-    const ready = await run(signal => ensureReady(signal));
-    if (ready) { setPhase(null); void refresh(); }
-    return ready;
-  }, [ensureReady, refresh, run]);
-
   /**
-   * Ensure readiness, resolve the handoff destination, and only THEN open a tab on it.
-   * Never opens a blank tab that waits: a tab opened before the destination is known sits
-   * empty for as long as readiness takes (minutes, or forever when the host is not enrolled).
-   * If the browser blocks the late window.open, the URL is kept in `pendingDestination`
-   * for the caller to render as a visible "Open in new tab" link.
+   * The one owner action (#8140): ensure/start the box → wait until it runs → enroll this host
+   * automatically when the Crew target is missing (a pending enrollment is awaited, not
+   * re-submitted) → wait for GET /crew/target 200 → resolve the handoff destination → and only
+   * THEN open a tab on it. Never opens a blank tab that waits. If the browser blocks the late
+   * window.open, the URL is kept in `pendingDestination` for a visible "Open in new tab" link.
+   * Idempotent: a click while a run is in flight does nothing (`run` keeps one request).
    */
-  const openDashboard = useCallback(async (handoffUrl: string) => {
+  const openBox = useCallback(async (handoffUrl: string) => {
+    if (request.current) return null;
     setPendingDestination(null);
     setCost(null);
     setTimeline([]);
-    return run(async signal => {
+    const opened = await run(async signal => {
       await ensureReady(signal);
       const destination = await resolveCrewDashboardDestination(handoffUrl);
       setPhase(null);
@@ -423,13 +485,9 @@ export function useDevBox({ autoLoad = false }: { autoLoad?: boolean } = {}) {
       }
       return destination;
     });
-  }, [ensureReady, run]);
-
-  /** Re-ask GET /crew/target for the current box (after host enrollment, or on demand). */
-  const recheckTarget = useCallback(async () => {
-    if (!box) return 'unknown' as CrewTargetState;
-    try { return await checkTarget(box); } catch { return 'unknown' as CrewTargetState; }
-  }, [box, checkTarget]);
+    void refresh({ quiet: true });
+    return opened;
+  }, [ensureReady, refresh, run]);
 
   /** start | stop | replace | release with a fresh idempotency key; polls the receipt, then refreshes. */
   const act = useCallback(async (action: DevBoxAction, retention?: WorkspaceRetention) => {
@@ -451,7 +509,7 @@ export function useDevBox({ autoLoad = false }: { autoLoad?: boolean } = {}) {
       }
       await pollOperation(target.desktop_id, receipt.operation_id, signal);
       setPhase(null);
-      await refresh();
+      await refresh({ quiet: true });
       return receipt;
     });
   }, [box, pollOperation, refresh, run]);
@@ -461,7 +519,6 @@ export function useDevBox({ autoLoad = false }: { autoLoad?: boolean } = {}) {
   return {
     box, cost, policy, resources, phase, failure, timeline, loading, crewTarget, pendingDestination,
     busy: phase !== null,
-    enrollmentRequired: box?.status === 'running' && box.observed_state === 'running' && crewTarget === 'crew_target_missing',
-    refresh, provision, openDashboard, recheckTarget, act, cancel,
+    refresh, openBox, act, cancel,
   };
 }

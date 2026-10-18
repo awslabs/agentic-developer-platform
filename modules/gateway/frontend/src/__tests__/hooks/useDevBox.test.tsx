@@ -7,9 +7,11 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { useDevBox, boxState, costSummary, describeFailure } from '@/hooks/useDevBox';
 import { apiClient } from '@/services/api';
 import { resolveCrewDashboardDestination } from '@/services/crewDashboard';
+import { enrollCrewHost } from '@/services/crewHostEnrollment';
 
 vi.mock('@/services/api', () => ({ apiClient: { get: vi.fn(), request: vi.fn() } }));
 vi.mock('@/services/crewDashboard', () => ({ resolveCrewDashboardDestination: vi.fn() }));
+vi.mock('@/services/crewHostEnrollment', () => ({ enrollCrewHost: vi.fn() }));
 
 const cost = { estimated_cost_usd: '0.10', reconciled_cost_usd: null, total_cost_usd: null, coverage: 'partial_unknown', retained_resources: [] };
 const box = { desktop_id: 'owned', name: 'assistant', template: 'approved', profile: 'crew', status: 'running', observed_state: 'running',
@@ -37,7 +39,10 @@ beforeEach(() => {
     return { desktop_id: 'owned', operation_id: 'op', status: 'pending', progress: 'requested' };
   });
   vi.mocked(resolveCrewDashboardDestination).mockReset().mockResolvedValue('https://crew.example.test/?token=test');
+  vi.mocked(enrollCrewHost).mockReset().mockResolvedValue(undefined);
+  vi.spyOn(window, 'open').mockReturnValue({} as Window);
 });
+const HANDOFF = 'https://crew.example.test/crew/handoff';
 
 it('does not touch the API on mount unless asked to auto-load', async () => {
   const idle = renderHook(() => useDevBox());
@@ -52,13 +57,14 @@ it('does not touch the API on mount unless asked to auto-load', async () => {
   expect(apiClient.get).toHaveBeenCalledWith('/cloud-desktops/policy', expect.any(AbortSignal));
 });
 
-it('provision records the lifecycle in order with ISO timestamps and resolves with the verified box', async () => {
+it('openBox records the lifecycle in order with ISO timestamps and resolves with the opened destination', async () => {
   const { result } = renderHook(() => useDevBox());
-  let verified: unknown;
-  await act(async () => { verified = await result.current.provision(); });
-  expect(verified).toEqual(box);
+  let opened: unknown;
+  await act(async () => { opened = await result.current.openBox(HANDOFF); });
+  expect(opened).toBe('https://crew.example.test/?token=test');
   const steps = result.current.timeline.map(event => event.step);
-  expect(steps).toEqual(['requested', 'launching', 'running', 'installing_crew', 'enroll_host', 'crew_ready']);
+  expect(steps).toEqual(['requested', 'launching', 'running', 'installing_crew', 'enrolling_host', 'starting_crew', 'crew_ready']);
+  expect(enrollCrewHost).not.toHaveBeenCalled();
   for (const event of result.current.timeline) expect(new Date(event.at).toISOString()).toBe(event.at);
   expect(result.current.timeline[0].detail).toBe('requested');
   expect(result.current.timeline[1].detail).toBe('running');
@@ -70,7 +76,7 @@ it('provision records the lifecycle in order with ISO timestamps and resolves wi
 it('does not fetch the crew template when a box already exists', async () => {
   items = [{ ...box, status: 'stopped', observed_state: 'stopped' }];
   const { result } = renderHook(() => useDevBox());
-  await act(async () => { await result.current.provision(); });
+  await act(async () => { await result.current.openBox(HANDOFF); });
   expect(apiClient.get).not.toHaveBeenCalledWith('/cloud-desktops/crew-template', expect.anything());
   expect(apiClient.request).toHaveBeenCalledWith('/cloud-desktops/ensure', expect.objectContaining({ body: { template: 'approved', profile: 'crew' } }));
 });
@@ -78,7 +84,7 @@ it('does not fetch the crew template when a box already exists', async () => {
 it('names a failed operation from error_class and progress', async () => {
   operation = { desktop_id: 'owned', operation_id: 'op', status: 'failed', progress: 'installing_assistant', error_class: 'crew_bootstrap_failed' };
   const { result } = renderHook(() => useDevBox());
-  await act(async () => { await result.current.provision(); });
+  await act(async () => { await result.current.openBox(HANDOFF); });
   expect(result.current.failure).toEqual({ code: 'desktop_operation_failed', errorClass: 'crew_bootstrap_failed', progress: 'installing_assistant' });
   expect(describeFailure(result.current.failure)).toBe('desktop_operation_failed — crew_bootstrap_failed at step “installing_assistant”');
   expect(result.current.timeline.map(event => event.step)).toEqual(['requested', 'launching']);
@@ -121,18 +127,16 @@ it('sends a fresh idempotency key per action and polls the receipt', async () =>
   expect(vi.mocked(apiClient.get).mock.calls.filter(([endpoint]) => endpoint === '/cloud-desktops/owned/operations/op')).toHaveLength(2);
 });
 
-it('openDashboard resolves the destination first, opens it, and falls back to a visible link when blocked', async () => {
-  const open = vi.spyOn(window, 'open').mockReturnValue({} as Window);
+it('openBox resolves the destination first, opens it once, and falls back to a visible link when blocked', async () => {
+  const open = vi.mocked(window.open);
   const { result } = renderHook(() => useDevBox());
-  let opened: unknown;
-  await act(async () => { opened = await result.current.openDashboard('https://crew.example.test/crew/handoff'); });
-  expect(opened).toBe('https://crew.example.test/?token=test');
+  await act(async () => { await result.current.openBox(HANDOFF); });
   expect(open).toHaveBeenCalledExactlyOnceWith('https://crew.example.test/?token=test', '_blank', 'noopener,noreferrer');
   expect(result.current.pendingDestination).toBeNull();
   expect(result.current.crewTarget).toBe('ready');
 
   open.mockReturnValue(null);
-  await act(async () => { await result.current.openDashboard('https://crew.example.test/crew/handoff'); });
+  await act(async () => { await result.current.openBox(HANDOFF); });
   expect(result.current.pendingDestination).toBe('https://crew.example.test/?token=test');
   expect(result.current.failure).toEqual({ code: 'popup_blocked' });
 
@@ -141,14 +145,74 @@ it('openDashboard resolves the destination first, opens it, and falls back to a 
     if (endpoint === '/cloud-desktops') return { contract_version: 1, items: [{ ...box, profile: 'other' }] };
     throw new Error(`Unexpected endpoint: ${endpoint}`);
   });
-  await act(async () => { await result.current.openDashboard('https://crew.example.test/crew/handoff'); });
+  await act(async () => { await result.current.openBox(HANDOFF); });
   expect(result.current.failure).toEqual({ code: 'desktop_profile_conflict' });
   expect(result.current.pendingDestination).toBeNull();
   expect(open).not.toHaveBeenCalled();
 });
 
-it('names a missing Crew target (host not enrolled) after one check instead of polling, and marks the enrollment step', async () => {
+it('one click from stopped: start → running → enroll → Crew ready → resolve → open, in that order', async () => {
+  const stopped = { ...box, status: 'stopped', observed_state: 'stopped', desired_state: 'stopped' };
+  items = [stopped];
+  const sequence: string[] = [];
+  let enrolled = false;
+  vi.mocked(apiClient.get).mockImplementation(async endpoint => {
+    if (endpoint !== '/cloud-desktops/owned/resources') sequence.push(`GET ${endpoint}`);
+    if (endpoint === '/cloud-desktops') return { contract_version: 1, items };
+    if (endpoint === '/cloud-desktops/owned/operations/start-op') return { desktop_id: 'owned', operation_id: 'start-op', status: 'succeeded', progress: 'running' };
+    if (endpoint === '/cloud-desktops/owned') return { ...box, desired_state: 'running' };
+    if (endpoint === '/cloud-desktops/owned/resources') return { contract_version: 1, items: [] };
+    if (endpoint === '/crew/target') { if (!enrolled) throw { status: 404, detail: { error: 'crew_target_missing' } }; return ready; }
+    throw new Error(`Unexpected endpoint: ${endpoint}`);
+  });
+  vi.mocked(apiClient.request).mockImplementation(async endpoint => {
+    sequence.push(`POST ${endpoint}`);
+    items = [{ ...box, desired_state: 'running' }];
+    return { desktop_id: 'owned', operation_id: 'start-op', status: 'pending', progress: 'admitted' };
+  });
+  vi.mocked(enrollCrewHost).mockImplementation(async desktopId => { sequence.push(`ENROLL ${desktopId}`); enrolled = true; });
+  vi.mocked(resolveCrewDashboardDestination).mockImplementation(async () => { sequence.push('RESOLVE'); return 'https://crew.example.test/?token=test'; });
+  vi.mocked(window.open).mockImplementation(() => { sequence.push('OPEN'); return {} as Window; });
+
+  const { result } = renderHook(() => useDevBox());
+  await act(async () => { await result.current.openBox(HANDOFF); });
+  expect(sequence.slice(0, 11)).toEqual([
+    'GET /cloud-desktops',
+    'POST /cloud-desktops/ensure',
+    'GET /cloud-desktops/owned/operations/start-op',
+    'GET /cloud-desktops/owned',
+    'GET /crew/target',
+    'ENROLL owned',
+    'GET /cloud-desktops/owned',
+    'GET /crew/target',
+    'GET /cloud-desktops/owned',
+    'RESOLVE',
+    'OPEN',
+  ]);
+  expect(result.current.timeline.map(event => event.step)).toEqual(['requested', 'launching', 'running', 'installing_crew', 'enrolling_host', 'starting_crew', 'crew_ready']);
+  expect(result.current.failure).toBeNull();
+  expect(result.current.crewTarget).toBe('ready');
+}, 10000);
+
+it('awaits a pending enrollment instead of re-submitting, and refuses by name when the API refuses', async () => {
   items = [box];
+  let targetCalls = 0;
+  vi.mocked(apiClient.get).mockImplementation(async endpoint => {
+    if (endpoint === '/cloud-desktops') return { contract_version: 1, items };
+    if (endpoint === '/cloud-desktops/owned') return box;
+    if (endpoint === '/cloud-desktops/owned/resources') return { contract_version: 1, items: [] };
+    if (endpoint === '/crew/target') { targetCalls += 1; if (targetCalls < 3) throw { status: 404, detail: { error: 'crew_target_missing' } }; return ready; }
+    throw new Error(`Unexpected endpoint: ${endpoint}`);
+  });
+  vi.mocked(apiClient.request).mockResolvedValue({ desktop_id: 'owned', operation_id: null, status: 'succeeded', progress: 'last_observed_running' });
+  vi.mocked(enrollCrewHost).mockRejectedValueOnce({ status: 409, detail: 'A host enrollment is pending' });
+  const { result } = renderHook(() => useDevBox());
+  await act(async () => { await result.current.openBox(HANDOFF); });
+  expect(enrollCrewHost).toHaveBeenCalledOnce();
+  expect(result.current.failure).toBeNull();
+  expect(result.current.timeline.find(event => event.step === 'starting_crew')?.detail).toBe('enrollment already pending');
+  expect(window.open).toHaveBeenCalledOnce();
+
   vi.mocked(apiClient.get).mockImplementation(async endpoint => {
     if (endpoint === '/cloud-desktops') return { contract_version: 1, items };
     if (endpoint === '/cloud-desktops/owned') return box;
@@ -156,25 +220,50 @@ it('names a missing Crew target (host not enrolled) after one check instead of p
     if (endpoint === '/crew/target') throw { status: 404, detail: { error: 'crew_target_missing' } };
     throw new Error(`Unexpected endpoint: ${endpoint}`);
   });
-  const { result } = renderHook(() => useDevBox({ autoLoad: true }));
-  await waitFor(() => expect(result.current.crewTarget).toBe('crew_target_missing'));
-  expect(result.current.enrollmentRequired).toBe(true);
-  vi.mocked(apiClient.request).mockResolvedValueOnce({ desktop_id: 'owned', operation_id: null, status: 'succeeded', progress: 'last_observed_running' });
-  await act(async () => { await result.current.provision(); });
-  expect(result.current.failure).toEqual({ code: 'crew_target_missing' });
-  expect(describeFailure(result.current.failure)).toBe('Crew is installed; enroll this host from this browser to start it.');
-  expect(result.current.timeline.map(event => event.step)).toEqual(['requested', 'running', 'installing_crew', 'enroll_host']);
-  expect(vi.mocked(apiClient.get).mock.calls.filter(([endpoint]) => endpoint === '/crew/target')).toHaveLength(2);
+  vi.mocked(enrollCrewHost).mockReset().mockRejectedValueOnce({ status: 409, detail: 'Current host key has changed' });
+  await act(async () => { await result.current.openBox(HANDOFF); });
+  expect(result.current.failure).toEqual({ code: 'enrollment_refused', detail: 'Current host key has changed' });
+  expect(describeFailure(result.current.failure)).toBe('Host enrollment refused: Current host key has changed');
+  expect(enrollCrewHost).toHaveBeenCalledOnce();
+  expect(window.open).toHaveBeenCalledOnce();
+}, 10000);
 
+it('retries enrollment on the next poll while the controller has not verified the host yet', async () => {
+  items = [box];
+  let attempts = 0;
   vi.mocked(apiClient.get).mockImplementation(async endpoint => {
-    if (endpoint === '/crew/target') return ready;
+    if (endpoint === '/cloud-desktops') return { contract_version: 1, items };
+    if (endpoint === '/cloud-desktops/owned') return box;
+    if (endpoint === '/cloud-desktops/owned/resources') return { contract_version: 1, items: [] };
+    if (endpoint === '/crew/target') { if (attempts < 2) throw { status: 404, detail: { error: 'crew_target_missing' } }; return ready; }
     throw new Error(`Unexpected endpoint: ${endpoint}`);
   });
-  let state: unknown;
-  await act(async () => { state = await result.current.recheckTarget(); });
-  expect(state).toBe('ready');
-  expect(result.current.crewTarget).toBe('ready');
-  expect(result.current.enrollmentRequired).toBe(false);
+  vi.mocked(apiClient.request).mockResolvedValue({ desktop_id: 'owned', operation_id: null, status: 'succeeded', progress: 'last_observed_running' });
+  vi.mocked(enrollCrewHost).mockImplementation(async () => {
+    attempts += 1;
+    if (attempts === 1) throw { status: 409, detail: 'Current host has not been verified' };
+  });
+  const { result } = renderHook(() => useDevBox());
+  await act(async () => { await result.current.openBox(HANDOFF); });
+  expect(enrollCrewHost).toHaveBeenCalledTimes(2);
+  expect(result.current.failure).toBeNull();
+  expect(window.open).toHaveBeenCalledOnce();
+}, 10000);
+
+it('names a Crew scope refusal from /crew/target instead of treating it as a missing target', async () => {
+  items = [box];
+  vi.mocked(apiClient.get).mockImplementation(async endpoint => {
+    if (endpoint === '/cloud-desktops') return { contract_version: 1, items };
+    if (endpoint === '/cloud-desktops/owned') return box;
+    if (endpoint === '/cloud-desktops/owned/resources') return { contract_version: 1, items: [] };
+    if (endpoint === '/crew/target') throw { status: 404, detail: { error: 'crew_scope_refused', reason: 'no_member', detail: 'You are not a member of this tenant.' } };
+    throw new Error(`Unexpected endpoint: ${endpoint}`);
+  });
+  vi.mocked(apiClient.request).mockResolvedValue({ desktop_id: 'owned', operation_id: null, status: 'succeeded', progress: 'last_observed_running' });
+  const { result } = renderHook(() => useDevBox());
+  await act(async () => { await result.current.openBox(HANDOFF); });
+  expect(result.current.failure).toEqual({ code: 'crew_scope_refused', detail: 'You are not a member of this tenant.' });
+  expect(enrollCrewHost).not.toHaveBeenCalled();
 });
 
 it('names a fenced lease as a state and keeps it out of the enrollment step', async () => {
@@ -187,7 +276,6 @@ it('names a fenced lease as a state and keeps it out of the enrollment step', as
   });
   const { result } = renderHook(() => useDevBox({ autoLoad: true }));
   await waitFor(() => expect(result.current.crewTarget).toBe('lease_fenced'));
-  expect(result.current.enrollmentRequired).toBe(false);
   expect(result.current.failure).toBeNull();
 });
 
