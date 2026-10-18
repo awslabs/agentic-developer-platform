@@ -12,6 +12,7 @@ from src.orchestration.models import OrchestrationWorkClaim
 from src.orchestration.reviewer_checks import observe_reviewer_checks
 from src.orchestration.run_reports import OrchestrationRunReport, RunReportError
 from tests.orchestration.test_merge_controller import prepared_merge
+from tests.orchestration.test_merge_evidence import collision_checks
 from tests.orchestration.test_review_cycle import ORG, tick
 from tests.orchestration.test_shared_cycle import cycle, pg_server, pg_url, shared, store  # noqa: F401
 
@@ -138,6 +139,58 @@ async def test_active_reviewer_merge_permission_requires_accepted_evidence_and_n
                 )
                 assert result["merge_state"] == "eligible" and result["merge_method"] == "squash"
                 assert (await db.get(OrchestrationRunReport, envelope["message_id"])).terminal_receipt is None
+        assert ctx.mutations == []
+
+
+@pytest.mark.parametrize("changed_identity", [None, "app", "suite", "name"])
+async def test_reviewer_and_merge_keep_failed_same_named_workflow_identity(shared, monkeypatch, changed_identity):  # noqa: F811
+    async with prepared_merge(shared, monkeypatch) as ctx:
+        envelope = ctx.calls[-1]
+        async with ctx.factory() as db:
+            report = await db.get(OrchestrationRunReport, envelope["message_id"])
+            report.terminal_receipt = None
+            report.worker_receipt = {"ownership_nonce": "a" * 32}
+            await db.commit()
+        observed = await GitHubMergeObserver(ctx.merge_services.provider.client, "scoped-test-token", lambda: datetime.now(UTC)).observe(ctx.binding)
+        raw_checks = collision_checks(ctx.head)["check_runs"]
+        observed = replace(
+            observed,
+            checks=GitHubMergeObserver._checks(raw_checks, [], ctx.head),
+            requirements=replace(observed.requirements, checks=(CheckRequirement("verify", 15368),), checks_declared=True),
+        )
+        failed = next(check for check in raw_checks if check["conclusion"] == "failure")
+        failed["output"] = {"summary": "Tools CI failed both recovery assertions."}
+        if changed_identity == "app":
+            failed["app"]["id"] = 99
+        elif changed_identity == "suite":
+            failed["check_suite"]["id"] = 106003565981
+        elif changed_identity == "name":
+            failed["name"] = "unrelated"
+        monkeypatch.setattr("src.orchestration.reviewer_checks.GitHubMergeObserver.observe", AsyncMock(return_value=observed))
+        read = AsyncMock(return_value=failed)
+        monkeypatch.setattr("src.orchestration.reviewer_checks.GitHubMergeObserver.get", read)
+        async with ctx.factory() as db:
+            arguments = dict(
+                credential=envelope["run_report"]["credential"],
+                head_sha=ctx.head,
+                for_merge=True,
+                provider=ctx.merge_services.provider,
+                storage=ctx.merge_services.storage,
+            )
+            if changed_identity:
+                with pytest.raises(RunReportError, match="review_checks_identity_changed"):
+                    await observe_reviewer_checks(db, **arguments)
+            else:
+                result = await observe_reviewer_checks(db, **arguments)
+                assert result["state"] == "failed" and result["merge_state"] == "blocked"
+                assert result["reasons"] == ["required_check_failed"]
+                assert "required_check_failed" in result["merge_reasons"]
+                assert len(result["checks"]) == 3 and len(result["failures"]) == 1
+                failure = result["failures"][0]
+                assert failure["provider_id"] == 117644278210 and failure["check_suite_id"] == 106003565956
+                assert failure["app_id"] == 15368 and failure["details"] == failed["output"]["summary"]
+            assert (await db.get(OrchestrationRunReport, envelope["message_id"])).terminal_receipt is None
+        read.assert_awaited_once_with(f"/repos/{ctx.binding.repo}/check-runs/117644278210", kind="failed_check")
         assert ctx.mutations == []
 
 
@@ -284,11 +337,13 @@ async def test_failed_check_details_from_annotations_and_job_log(shared, monkeyp
     envelope = shared.calls[-1]
     obs = observation(shared.head)
     obs.requirements = replace(obs.requirements, checks=(CheckRequirement("compile", 9),), checks_declared=True)
-    obs.checks = (CheckEvidence("compile", 9, "failure", 17, "check_run"),)
+    obs.checks = (CheckEvidence("compile", 9, "failure", 17, "check_run", 42),)
     monkeypatch.setattr("src.orchestration.reviewer_checks.GitHubMergeObserver.observe", AsyncMock(return_value=obs))
     check = {
         "id": 17,
         "head_sha": shared.head,
+        "name": "compile",
+        "app": {"id": 9},
         "output": {},
         "check_suite": {"id": 42},
         "details_url": f"https://github.com/{shared.binding.repo}/actions/runs/25/job/90",
@@ -510,14 +565,22 @@ async def test_reviewer_missing_actions_grant_keeps_annotations(shared, monkeypa
     envelope = shared.calls[-1]
     obs = observation(shared.head)
     obs.requirements = replace(obs.requirements, checks=(CheckRequirement("compile", 9),), checks_declared=True)
-    obs.checks = (CheckEvidence("compile", 9, "failure", 17, "check_run"),)
+    obs.checks = (CheckEvidence("compile", 9, "failure", 17, "check_run", 42),)
     monkeypatch.setattr("src.orchestration.reviewer_checks.GitHubMergeObserver.observe", AsyncMock(return_value=obs))
     called = []
 
     async def get(self, path, *, kind):
         called.append(path)
         if path.endswith("/check-runs/17"):
-            return {"id": 17, "head_sha": shared.head, "output": {}, "details_url": "", "check_suite": {"id": 42}}
+            return {
+                "id": 17,
+                "head_sha": shared.head,
+                "name": "compile",
+                "app": {"id": 9},
+                "output": {},
+                "details_url": "",
+                "check_suite": {"id": 42},
+            }
         if path.endswith("/annotations?per_page=20&page=1"):
             return [{"annotation_level": "failure", "path": "src/main.rs", "message": "missing manifest entry"}]
         raise AssertionError(f"Actions endpoint must not be called: {path}")
@@ -689,7 +752,7 @@ async def test_check_run_head_changes_during_detail_fetch_returns_typed_conflict
     envelope = shared.calls[-1]
     obs = observation(shared.head)
     obs.requirements = replace(obs.requirements, checks=(CheckRequirement("compile", 9),), checks_declared=True)
-    obs.checks = (CheckEvidence("compile", 9, "failure", 17, "check_run"),)
+    obs.checks = (CheckEvidence("compile", 9, "failure", 17, "check_run", 42),)
     monkeypatch.setattr("src.orchestration.reviewer_checks.GitHubMergeObserver.observe", AsyncMock(return_value=obs))
     monkeypatch.setattr(
         "src.orchestration.reviewer_checks.GitHubMergeObserver.get",
@@ -715,7 +778,7 @@ async def test_required_failures_are_capped_and_nonempty_provider_output_is_pres
         checks=tuple(CheckRequirement(f"build {number}", 9) for number in range(6)),
         checks_declared=True,
     )
-    obs.checks = tuple(CheckEvidence(f"build {number}", 9, "failure", 17 + number, "check_run") for number in range(6))
+    obs.checks = tuple(CheckEvidence(f"build {number}", 9, "failure", 17 + number, "check_run", 42) for number in range(6))
     monkeypatch.setattr("src.orchestration.reviewer_checks.GitHubMergeObserver.observe", AsyncMock(return_value=obs))
     requests = []
     basic_credential = "ZmljdGlvbmFsOnJldmlldy1maXh0dXJl"
@@ -727,7 +790,14 @@ async def test_required_failures_are_capped_and_nonempty_provider_output_is_pres
         output = {"summary": f"provided failure {check_id}"}
         if header_name:
             output["text"] = '{"headers":{"' + header_name + '":"Basic ' + basic_credential + '"}}'
-        return {"id": check_id, "head_sha": shared.head, "output": output}
+        return {
+            "id": check_id,
+            "head_sha": shared.head,
+            "name": f"build {check_id - 17}",
+            "app": {"id": 9},
+            "check_suite": {"id": 42},
+            "output": output,
+        }
 
     monkeypatch.setattr("src.orchestration.reviewer_checks.GitHubMergeObserver.get", get)
     fallback = AsyncMock()

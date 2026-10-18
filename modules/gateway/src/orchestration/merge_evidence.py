@@ -404,6 +404,7 @@ class CheckEvidence:
     state: str
     provider_id: int
     source: str
+    check_suite_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -1058,7 +1059,8 @@ class GitHubMergeObserver:
 
     @staticmethod
     def _checks(check_runs, statuses, head):
-        latest: dict[tuple[str, int | None, str], CheckEvidence] = {}
+        checks: list[CheckEvidence] = []
+        latest_statuses: dict[str, CheckEvidence] = {}
         seen_checks = set()
         seen_statuses = set()
         for raw in check_runs:
@@ -1067,6 +1069,7 @@ class GitHubMergeObserver:
                 _refuse(EligibilityReason.HEAD_CHANGED)
             name = _text(raw.get("name"))
             app_id = _integer(_object(raw.get("app")).get("id"), minimum=1)
+            suite_id = _integer(_object(raw.get("check_suite")).get("id"), minimum=1)
             provider_id = _integer(raw.get("id"), minimum=1)
             if provider_id in seen_checks:
                 _refuse()
@@ -1075,10 +1078,12 @@ class GitHubMergeObserver:
             if status not in {"queued", "in_progress", "completed", "waiting", "pending", "requested"}:
                 _refuse()
             state = _text(raw.get("conclusion")) if status == "completed" else "pending"
-            item = CheckEvidence(name, app_id, state, provider_id, "check_run")
-            key = (name, app_id, "check_run")
-            if key not in latest or latest[key].provider_id < provider_id:
-                latest[key] = item
+            # #8173: the provider already answered filter=latest. A display name is not
+            # a check identity: different workflows, or two jobs in one suite,
+            # may use the same name. A larger ID proves neither a rerun nor
+            # supersession. Preserve every returned record so an unrelated green
+            # job cannot erase a failed or pending requirement.
+            checks.append(CheckEvidence(name, app_id, state, provider_id, "check_run", suite_id))
         for raw in statuses:
             raw = _object(raw)
             name = _text(raw.get("context"))
@@ -1089,10 +1094,9 @@ class GitHubMergeObserver:
             if provider_id in seen_statuses:
                 _refuse()
             seen_statuses.add(provider_id)
-            key = (name, None, "status")
-            if key not in latest or latest[key].provider_id < provider_id:
-                latest[key] = CheckEvidence(name, None, state, provider_id, "status")
-        return tuple(latest.values())
+            if name not in latest_statuses or latest_statuses[name].provider_id < provider_id:
+                latest_statuses[name] = CheckEvidence(name, None, state, provider_id, "status")
+        return (*checks, *latest_statuses.values())
 
     @staticmethod
     def _reviews(reviews):

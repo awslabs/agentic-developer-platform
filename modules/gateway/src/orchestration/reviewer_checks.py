@@ -140,6 +140,12 @@ async def observe_reviewer_checks(session, *, credential=None, head_sha, for_mer
                 raw = await observer.get(f"/repos/{binding.repo}/check-runs/{check.provider_id}", kind="failed_check")
                 if raw.get("head_sha") != head_sha or raw.get("id") != check.provider_id:
                     raise RunReportError("review_checks_head_changed", retryable=False)
+                if (
+                    raw.get("name") != check.name
+                    or (raw.get("app") or {}).get("id") != check.app_id
+                    or (raw.get("check_suite") or {}).get("id") != check.check_suite_id
+                ):
+                    raise RunReportError("review_checks_identity_changed", retryable=False)
                 output = raw.get("output") or {}
                 detail = "\n".join(str(output.get(key) or "") for key in ("title", "summary", "text")).strip()
                 if detail:
