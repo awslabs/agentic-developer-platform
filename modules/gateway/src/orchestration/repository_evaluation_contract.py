@@ -29,9 +29,22 @@ class Runner(Contract):
     harness_sha256: Digest
 
 
+class CheckWorkflow(Contract):
+    workflow_id: Count
+    workflow_path: str = Field(pattern=r"^\.github/workflows/[A-Za-z0-9._-]+\.ya?ml$")
+
+
 class Check(Contract):
     name: Name
     app_id: Count
+    workflow: CheckWorkflow | None = None
+
+    @model_serializer(mode="wrap")
+    def preserve_existing_contract(self, handler):
+        document = handler(self)
+        if self.workflow is None:
+            document.pop("workflow", None)
+        return document
 
 
 class Predecessor(Contract):
@@ -155,11 +168,26 @@ class RepositoryEvaluationSpecification(Contract):
         return self
 
 
+class CheckWorkflowReceipt(CheckWorkflow):
+    check_suite_id: Count
+    run_id: Count
+    run_attempt: Count
+    job_id: Count
+
+
 class CheckReceipt(Contract):
     name: Name
     app_id: Count
     check_run_id: Count
     head_sha: Sha
+    workflow: CheckWorkflowReceipt | None = None
+
+    @model_serializer(mode="wrap")
+    def preserve_existing_receipt(self, handler):
+        document = handler(self)
+        if self.workflow is None:
+            document.pop("workflow", None)
+        return document
 
 
 class PullReceipt(Contract):
