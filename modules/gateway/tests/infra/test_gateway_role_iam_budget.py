@@ -406,7 +406,11 @@ class TestStatementsSurviveTheMove:
         for group, expected in RETIRED_SIDS.items():
             sids = [statement["Sid"] for statement in documents[group]["Statement"]]
             # New app-registration grants were not part of the historical move.
-            added = {"OauthAppExternalSecrets", "OauthAppRegistration", "OauthAppWorkloadSetup"} if group == "identity" else set()
+            added = (
+                {"OauthAppExternalSecrets", "OauthAppRegistration", "OauthAppWorkloadSetup", "SlackAppSetupProgress"}
+                if group == "identity"
+                else set()
+            )
             assert sorted(sids) == sorted(expected | added), f"{group}: {sorted(set(sids) ^ (expected | added))}"
             assert len(sids) == len(set(sids)), f"{group} repeats a Sid: {sids}"
 

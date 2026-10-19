@@ -270,6 +270,30 @@ async def test_first_party_platform_tools_need_entitlement_and_consent_but_no_pe
 
 
 @pytest.mark.asyncio
+async def test_jira_diagnostic_never_advertises_unqualified_direct_target(resolved_team):
+    db = SimpleNamespace(
+        scalars=AsyncMock(return_value=SimpleNamespace(all=lambda: [grant("jira.get_issue")])),
+        scalar=AsyncMock(return_value=SimpleNamespace(scopes={"oauth_scopes": ["read:jira-work"]})),
+    )
+    report = await tools_access.tool_access_report(
+        db,
+        tenant_id="tenant-one",
+        owner=SimpleNamespace(id="owner-one", team_id="team-x"),
+        policy={
+            "status": "active",
+            "allowed_tools": ["jira.get_issue"],
+            "consented_tools": ["jira.get_issue"],
+            "tool_max_cost_usd": {"jira.get_issue": "0.10"},
+            "catalog": [{"name": "jira___get_issue"}],
+        },
+        catalogue={"tools": [{"name": "jira.get_issue"}]},
+    )
+    assert report["tools"][0]["ready"] is False
+    assert report["tools"][0]["reason"] == "jira_connection_unqualified"
+    db.scalar.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "scopes,reasons",
     [

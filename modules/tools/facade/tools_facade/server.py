@@ -132,6 +132,7 @@ class Decision(BaseModel):
     connection_id: str | None = None
     github_connection: dict | None = None
     slack_connection: dict | None = None
+    jira_connection: dict | None = None
     run_id: str | None = None
     workload_id: str | None = None
     run_expires_at: int | None = None
@@ -328,11 +329,12 @@ class AgentCoreClient:
             "connection_id": decision.connection_id,
             "github_connection": decision.github_connection,
             "slack_connection": decision.slack_connection,
+            "jira_connection": decision.jira_connection,
             "method": method, "tool": gateway_tool,
             "arguments_sha256": hashlib.sha256(canonical(arguments)).hexdigest(),
             "issued_at": now, "expires_at": now + 30,
         }
-        if method == "tools/call" and gateway_tool.startswith(("knowledge___", "github___", "slack___")):
+        if method == "tools/call" and gateway_tool.startswith(("knowledge___", "github___", "jira___", "slack___")):
             claims["rpc_id"] = packet["id"]
         if method == "tools/call" and gateway_tool in {"browser___start", "code-interpreter___start"}:
             claims["execution_deadline_at"] = getattr(decision, "execution_deadline_at", None)

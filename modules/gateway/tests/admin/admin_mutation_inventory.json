@@ -183,6 +183,13 @@
   },
   {
     "method": "POST",
+    "path": "/admin/connections/oauth/slack/app/automate",
+    "module": "src.admin.connections.oauth_apps",
+    "endpoint": "automate_slack_app",
+    "classification": "durable-operation"
+  },
+  {
+    "method": "POST",
     "path": "/admin/connections/oauth/{provider}/app",
     "module": "src.admin.connections.oauth_apps",
     "endpoint": "register_oauth_app",

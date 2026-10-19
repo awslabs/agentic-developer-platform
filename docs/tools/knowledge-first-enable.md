@@ -88,13 +88,16 @@ Keeping the durable config does not grant creation when that authorization is
 absent. Removing the durable config does not authorize target deletion or a
 configuration replacement; those still require a separately reviewed change.
 
-Missing first-create binding means no new targets. The validator permits only one new
+Missing first-create binding means no new Knowledge target. The Knowledge binding permits only one new
 `aws_bedrockagentcore_gateway_target.knowledge[0]`, with name `knowledge`, the
 existing gateway, `DYNAMIC` MCP server metadata, execute-api IAM credentials,
 the exact private mediator URL and exact IPv4 managed network. Unknown authority
 fields, unrelated target creation, extra credential/forwarding configurations,
 replacement, deletion, state imports and state moves are refused. Existing
 target updates remain supported under their existing gateway and target IDs.
+[Connections targets](provider-onboarding-automation.md#protected-tool-activation)
+use separate protected per-target bindings on this same private network; a
+Knowledge binding alone cannot authorize their creation.
 
 Before assuming the deployment role, the protected workflow compares
 `modules/tools/deploy.sh`, `release_plan.py` and `knowledge_overlay.py` with the running workflow revision.

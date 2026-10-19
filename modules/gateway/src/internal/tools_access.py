@@ -1,5 +1,6 @@
 """Read-only effective tool access for a verified tenant user."""
 
+import os
 from decimal import Decimal, InvalidOperation
 
 from fastapi import HTTPException
@@ -114,6 +115,17 @@ async def tool_access_report(db, *, tenant_id, owner, policy, catalogue):
 
 
 async def connection_reason(db, *, tenant_id, owner_id, tool):
+    if tool == "jira___get_issue":
+        from src.internal.jira_oauth import selected_jira_connection
+
+        if os.environ.get("ADP_TOOLS_JIRA_MEDIATOR_ENABLED") != "true":
+            return "jira_connection_unqualified"
+        try:
+            await selected_jira_connection(db, user_id=owner_id, tenant_id=tenant_id)
+        except HTTPException as exc:
+            if exc.status_code != 403:
+                raise
+            return "jira_connection_unqualified"
     _, reason = await connection_scopes(
         db,
         tenant_id=tenant_id,

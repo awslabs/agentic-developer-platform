@@ -9,12 +9,12 @@ from alembic.script import ScriptDirectory
 from tests.migrations.conftest_postgres import downgrade, upgrade
 
 
-def test_provider_binding_migration_is_current_head():
+def test_provider_binding_migration_remains_in_current_chain():
     root = Path(__file__).resolve().parents[2]
     config = Config(str(root / "alembic.ini"))
     config.set_main_option("script_location", str(root / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["110_oauth_provider_binding"]
+    assert "110_oauth_provider_binding" in {revision.revision for revision in scripts.walk_revisions()}
     assert scripts.get_revision("110_oauth_provider_binding").down_revision == "109_oauth_scope_snapshot"
 
 

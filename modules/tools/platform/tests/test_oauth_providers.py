@@ -12,12 +12,15 @@ class OAuthProviderTests(unittest.TestCase):
     def test_identity_providers_use_secret_references_and_write_only_ids(self):
         source = (INFRA / "oauth-providers.tf").read_text()
         for name, vendor in (("github", "GithubOauth2"), ("atlassian", "AtlassianOauth2"), ("slack", "SlackOauth2")):
-            self.assertRegex(source, rf"\b{name}\s+=\s+\"{vendor}\"")
+            if name != "slack":
+                self.assertRegex(source, rf"\b{name}\s+=\s+\"{vendor}\"")
+            else:
+                self.assertIn('var.slack_user_oauth ? "CustomOauth2" : "SlackOauth2"', source)
             self.assertIn(f'{name}_oauth2_provider_config', source)
         self.assertIn('ephemeral "aws_secretsmanager_secret_version"', source)
-        self.assertEqual(source.count("client_id_wo "), 3)
-        self.assertEqual(source.count('client_secret_source          = "EXTERNAL"'), 3)
-        self.assertEqual(source.count('json_key  = "client_secret"'), 3)
+        self.assertEqual(source.count("client_id_wo "), 4)
+        self.assertEqual(source.count('client_secret_source          = "EXTERNAL"'), 4)
+        self.assertEqual(source.count('json_key  = "client_secret"'), 4)
         self.assertNotIn("client_secret_wo", source)
         self.assertIn('for_each                   = var.oauth_provider_secret_ids', source)
 
@@ -34,7 +37,7 @@ class OAuthProviderTests(unittest.TestCase):
 
     def test_vendor_targets_are_optional_and_use_identity_oauth(self):
         target = (INFRA / "main.tf").read_text().split('resource "aws_bedrockagentcore_gateway_target" "user_connections" {', 1)[1].split('\nresource ', 1)[0]
-        self.assertIn('vendor != "github"', target)
+        self.assertIn('vendor != "github" && vendor != "atlassian"', target)
         self.assertIn('credential_provider_arn', target)
         self.assertIn('grant_type         = "AUTHORIZATION_CODE"', target)
         self.assertIn('scopes             = local.oauth_target_scopes[each.key]', target)

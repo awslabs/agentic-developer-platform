@@ -191,6 +191,7 @@ export default function Connections() {
         if (!pointers.some((credential) => credential.service === attempt.service)) {
           throw new Error("Connection not found after consent. Please refresh and try again.");
         }
+        loadOAuthProviders();
         toast.success("Third-party account connected.");
       })
       .catch((error: unknown) => {
@@ -198,12 +199,12 @@ export default function Connections() {
         loadOauthCredentials().catch(() => {});
       })
       .finally(() => setOauthBusy(null));
-  }, [loadOauthCredentials, searchParams, setSearchParams, toast]);
+  }, [loadOauthCredentials, loadOAuthProviders, searchParams, setSearchParams, toast]);
 
-  const handleOAuthConnect = async (provider: string, service: string, chatWrite = false) => {
+  const handleOAuthConnect = async (provider: string, service: string, chatWrite = false, reconnect = false) => {
     setOauthBusy(service);
     try {
-      const started = chatWrite ? await startOAuthConnection(provider, true) : await startOAuthConnection(provider);
+      const started = reconnect ? await startOAuthConnection(provider, chatWrite, true) : chatWrite ? await startOAuthConnection(provider, true) : await startOAuthConnection(provider);
       if (!started.authorization_url.startsWith("https://") || !started.state || !started.session_uri) {
         throw new Error("Consent could not be started. Please try again.");
       }
@@ -223,6 +224,7 @@ export default function Connections() {
     try {
       await disconnectOAuthConnection(provider);
       await loadOauthCredentials();
+      await loadOAuthProviders();
       toast.success("Third-party account disconnected from ADP. Provider consent may remain active.");
     } catch (error: unknown) {
       toast.error(extractCredentialError(error));
@@ -236,6 +238,7 @@ export default function Connections() {
     try {
       const updated = await setCredentialAgentConsent(credential.id, !credential.agent_consent);
       setOauthCredentials((previous) => previous.map((item) => item.id === credential.id ? updated : item));
+      await loadOAuthProviders();
     } catch (error: unknown) {
       toast.error(extractCredentialError(error));
     } finally {
@@ -509,15 +512,18 @@ export default function Connections() {
   const renderOAuthAccount = ({ service, provider, name }: typeof OAUTH_PROVIDERS[number]) => {
     const credential = oauthCredentials.find((item) => item.service === service);
     const scopes = (credential?.scopes as Record<string, unknown> | null)?.oauth_scopes;
-    const status = oauthProviders.find((item) => item.provider === provider)?.status;
+    const readiness = oauthProviders.find((item) => item.provider === provider);
+    const status = readiness?.status;
+    const reconnectRequired = readiness?.connection_status === "reconnect_required";
     const registered = !providersLoading && status === "registered";
     const needsSetup = !providersLoading && status === "setup_required";
     return (
       <div key={service} className={service === "github" ? "space-y-2" : "rounded-xl border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-700 dark:bg-gray-900"}>
         <div className="flex items-center justify-between">
           <h3 className="font-semibold text-gray-900 dark:text-gray-100">{service === "github" ? "Your account" : name}</h3>
-          <span>{credential ? "Connected" : providersLoading ? "Checking setup…" : needsSetup ? "Setup required" : registered ? "Not connected" : "Unavailable"}</span>
+          <span>{credential ? reconnectRequired ? "Reconnect required" : readiness?.connection_status === "verified" ? "Account verified" : "Connected" : providersLoading ? "Checking setup…" : needsSetup ? "Setup required" : registered ? "Not connected" : "Unavailable"}</span>
         </div>
+        {!credential && registered && <p className="mt-2 text-sm text-gray-600 dark:text-gray-400">Connect lets ADP agents use this account with the permissions you approve. You can pause access here.</p>}
         {(credential || registered) && <button type="button" disabled={oauthBusy !== null} onClick={() => credential
           ? handleOAuthDisconnect(provider, service)
           : handleOAuthConnect(provider, service)}
@@ -525,6 +531,14 @@ export default function Connections() {
         >
           {oauthBusy === service ? "Working…" : credential ? `Disconnect ${name}` : `Connect ${name}`}
         </button>}
+        {credential && reconnectRequired && <div className="mt-2 text-sm">
+          <p>Reconnect to verify this account for tools.{provider === "atlassian" && " Jira will ask permission to verify your identity, read issues, and keep access working between sessions."}</p>
+          <button type="button" disabled={oauthBusy !== null || !registered || !credential.agent_consent}
+            onClick={() => handleOAuthConnect(provider, service, false, true)} className="mt-2 rounded border px-3 py-1 disabled:opacity-50">Reconnect {name}</button>
+        </div>}
+        {credential && readiness?.connection_status === "verified" && <p className="mt-2 text-sm text-gray-600 dark:text-gray-400">
+          {readiness.tool_setup_required ? "Your account is verified. A platform administrator still needs to activate tools for this service." : "Your account is verified. Tool access follows your workspace permissions and consent."}
+        </p>}
         {needsSetup && !isPlatformAdmin && <p className="mt-2 text-sm text-gray-600 dark:text-gray-400">A platform administrator needs to set up {name} before you can connect.</p>}
         {!providersLoading && !registered && !needsSetup && <p className="mt-2 text-sm text-gray-600 dark:text-gray-400">
           Connection setup is unavailable. <button type="button" onClick={loadOAuthProviders} className="underline">Check again</button>

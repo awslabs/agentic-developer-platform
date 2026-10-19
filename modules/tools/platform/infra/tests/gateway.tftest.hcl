@@ -209,3 +209,34 @@ run "knowledge_requires_private_execute_api_mediator" {
     error_message = "Knowledge must use IAM-authenticated dynamic private mediation, not direct Door transport."
   }
 }
+
+run "jira_uses_private_target_without_taking_over_connections_app" {
+  command = plan
+  variables {
+    jira_mediator_endpoint            = "https://fixtureapi.execute-api.us-east-1.amazonaws.com/dev/internal/v1/tools/jira/mcp"
+    external_oauth_provider_arns      = { atlassian = "arn:aws:bedrock-agentcore:us-east-1:123456789012:token-vault/default/oauth2credentialprovider/adp-tools-dev-atlassian-user" }
+    interceptor_lambda_arn            = "arn:aws:lambda:us-east-1:123456789012:function:adp-tools-dev-interceptor:live"
+    interceptor_execution_role_arn    = "arn:aws:iam::123456789012:role/adp-tools-dev-interceptor"
+    assertion_signing_key_arn         = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000001"
+    knowledge_door_endpoint           = "https://fixtureapi.execute-api.us-east-1.amazonaws.com/dev/internal/v1/tools/knowledge/mcp"
+    knowledge_door_vpc_id             = "vpc-00000000000000000"
+    knowledge_door_subnet_ids         = ["subnet-00000000000000001", "subnet-00000000000000002"]
+    knowledge_door_security_group_ids = ["sg-00000000000000000"]
+    knowledge_door_routing_domain     = "vpce-00000000000000000.execute-api.us-east-1.vpce.amazonaws.com"
+  }
+  assert {
+    condition = (
+      length(aws_bedrockagentcore_oauth2_credential_provider.user_connection) == 0 &&
+      length(aws_bedrockagentcore_workload_identity.oauth_user) == 0 &&
+      aws_bedrockagentcore_gateway_target.jira_user[0].credential_provider_configuration[0].gateway_iam_role[0].service == "execute-api" &&
+      aws_bedrockagentcore_gateway_target.jira_user[0].target_configuration[0].mcp[0].mcp_server[0].listing_mode == "DYNAMIC"
+    )
+    error_message = "Jira must use the private IAM mediator and leave Connections app ownership unchanged."
+  }
+}
+
+run "reject_foreign_external_oauth_provider" {
+  command = plan
+  variables { external_oauth_provider_arns = { atlassian = "arn:aws:bedrock-agentcore:us-east-1:999999999999:token-vault/default/oauth2credentialprovider/adp-tools-dev-atlassian-user" } }
+  expect_failures = [var.external_oauth_provider_arns]
+}

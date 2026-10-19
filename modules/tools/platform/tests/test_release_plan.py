@@ -203,6 +203,10 @@ class ProtectedPlanWorkflowTests(unittest.TestCase):
         drift = next(step for step in drift_steps if "bash modules/tools/deploy.sh --infra --targets" in step.get("run", ""))
         self.assertEqual(drift["env"]["ADP_TOOLS_KNOWLEDGE_CONFIG_JSON"], release["env"]["ADP_TOOLS_KNOWLEDGE_CONFIG_JSON"])
         self.assertNotIn("ADP_TOOLS_KNOWLEDGE_CREATE_JSON", drift["env"])
+        self.assertEqual(release["env"]["ADP_TOOLS_CONNECTIONS_CONFIG_JSON"], "${{ vars.ADP_TOOLS_CONNECTIONS_CONFIG_JSON || '' }}")
+        self.assertEqual(release["env"]["ADP_TOOLS_CONNECTIONS_CREATE_JSON"], "${{ vars.ADP_TOOLS_CONNECTIONS_CREATE_JSON || '' }}")
+        self.assertEqual(drift["env"]["ADP_TOOLS_CONNECTIONS_CONFIG_JSON"], release["env"]["ADP_TOOLS_CONNECTIONS_CONFIG_JSON"])
+        self.assertNotIn("ADP_TOOLS_CONNECTIONS_CREATE_JSON", drift["env"])
 
         # Execute the real workflow guard against a local Git history. An old
         # source is refused whether it changes the driver or just the validator.

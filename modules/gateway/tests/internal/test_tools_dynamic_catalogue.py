@@ -119,23 +119,24 @@ def test_only_fresh_authentic_producer_metadata_becomes_callable(deployed):
     assert not any(field in item for field in ("allowed_tools", "consented_tools", "tool_max_cost_usd", "tenant_id", "owner_id"))
 
 
-def test_github_uses_its_own_pinned_private_target_and_catalogue(deployed, monkeypatch):
-    endpoint = ENDPOINT.replace("/knowledge/mcp", "/github/mcp")
+@pytest.mark.parametrize("namespace", ["github", "jira", "slack"])
+def test_vendor_uses_its_own_pinned_private_target_and_catalogue(deployed, monkeypatch, namespace):
+    endpoint = ENDPOINT.replace("/knowledge/mcp", f"/{namespace}/mcp")
     for name, value in {
-        "ADP_TOOLS_GITHUB_MEDIATOR_ENABLED": "true",
-        "ADP_TOOLS_GITHUB_SOURCE_REVISION": "a" * 40,
-        "ADP_TOOLS_GITHUB_MEDIATOR_URL": endpoint,
-        "ADP_TOOLS_GITHUB_GATEWAY_ID": GATEWAY_ID,
-        "ADP_TOOLS_GITHUB_TARGET_ID": TARGET_ID,
+        f"ADP_TOOLS_{namespace.upper()}_MEDIATOR_ENABLED": "true",
+        f"ADP_TOOLS_{namespace.upper()}_SOURCE_REVISION": "a" * 40,
+        f"ADP_TOOLS_{namespace.upper()}_MEDIATOR_URL": endpoint,
+        f"ADP_TOOLS_{namespace.upper()}_GATEWAY_ID": GATEWAY_ID,
+        f"ADP_TOOLS_{namespace.upper()}_TARGET_ID": TARGET_ID,
     }.items():
         monkeypatch.setenv(name, value)
-    deployed.target["name"] = "github"
+    deployed.target["name"] = namespace
     deployed.target["targetConfiguration"]["mcp"]["mcpServer"]["endpoint"] = endpoint
     assert dynamic.read_catalogue(GATEWAY_ID, deployed.target, deployed.gateway) is None
     binding = dynamic.target_binding(GATEWAY_ID, deployed.target, deployed.gateway)
     dynamic.publish_catalogue(binding=binding, tools=TOOLS, client=deployed.store, table_name="fixture-authority", now=1000)
     assert dynamic.read_catalogue(GATEWAY_ID, deployed.target, deployed.gateway) == TOOLS
-    monkeypatch.setenv("ADP_TOOLS_GITHUB_TARGET_ID", "other-target")
+    monkeypatch.setenv(f"ADP_TOOLS_{namespace.upper()}_TARGET_ID", "other-target")
     assert dynamic.read_catalogue(GATEWAY_ID, deployed.target, deployed.gateway) is None
 
 

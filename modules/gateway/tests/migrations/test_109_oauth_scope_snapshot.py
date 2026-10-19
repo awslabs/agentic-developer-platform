@@ -15,7 +15,7 @@ def test_scope_snapshot_is_on_single_migration_lineage():
     config.set_main_option("script_location", str(root / "alembic"))
     scripts = ScriptDirectory.from_config(config)
     heads = scripts.get_heads()
-    assert heads == ["110_oauth_provider_binding"]
+    assert len(heads) == 1
     assert "109_oauth_scope_snapshot" in {revision.revision for revision in scripts.walk_revisions("base", heads[0])}
 
 

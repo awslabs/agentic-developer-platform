@@ -210,22 +210,25 @@ async def test_replay_store_failure_fails_closed_before_door(bridge, monkeypatch
     assert not bridge.forwards and not bridge.deployed.writes
 
 
+@pytest.mark.parametrize(
+    "namespace,operation,arguments", [("github", "get_user", {}), ("jira", "get_issue", {"cloudId": "site", "issueIdOrKey": "EXAMPLE-1"})]
+)
 @pytest.mark.asyncio
-async def test_github_private_assertion_has_its_own_signed_namespace(bridge, monkeypatch):
+async def test_vendor_private_assertion_has_its_own_signed_namespace(bridge, monkeypatch, namespace, operation, arguments):
     monkeypatch.setattr(mediator.time, "time", lambda: 1000)
     token = assertion(
-        "get_user",
-        {},
-        tool="github___get_user",
+        operation,
+        arguments,
+        tool=namespace + "___" + operation,
         rpc_id="request-one",
         connection_id="00000000-0000-4000-8000-000000000001",
     )
-    claims = await mediator.verify_facade(token, "get_user", {}, "request-one", namespace="github")
-    assert claims["tool"] == "github___get_user"
+    claims = await mediator.verify_facade(token, operation, arguments, "request-one", namespace=namespace)
+    assert claims["tool"] == namespace + "___" + operation
     with pytest.raises(HTTPException):
-        await mediator.verify_facade(token, "get_user", {}, "request-one", namespace="knowledge")
+        await mediator.verify_facade(token, operation, arguments, "request-one", namespace="knowledge")
     with pytest.raises(HTTPException):
-        await mediator.verify_facade(token, "get_user", {}, "other-request", namespace="github")
+        await mediator.verify_facade(token, operation, arguments, "other-request", namespace=namespace)
 
 
 @pytest.mark.parametrize(

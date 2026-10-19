@@ -44,7 +44,7 @@ resource "random_password" "private_provenance" {
 
 locals {
   route  = "/internal/v1/tools/knowledge/mcp"
-  routes = concat([local.route], [for vendor in sort(tolist(var.oauth_mediator_vendors)) : "/internal/v1/tools/${vendor}/mcp"])
+  routes = concat([local.route], [for vendor in sort(tolist(var.oauth_mediator_vendors)) : "/internal/v1/tools/${vendor == "atlassian" ? "jira" : vendor}/mcp"])
   specification = var.enabled ? jsonencode({
     swagger = "2.0"
     info    = { title = "Private ADP knowledge mediator", version = "1.0" }
@@ -155,7 +155,7 @@ output "mediator_url" {
 }
 output "oauth_mediator_urls" {
   value = var.enabled ? {
-    for vendor in var.oauth_mediator_vendors : vendor => "https://${aws_api_gateway_rest_api.knowledge[0].id}.execute-api.${var.region}.amazonaws.com/${var.stage}/internal/v1/tools/${vendor}/mcp"
+    for vendor in var.oauth_mediator_vendors : vendor => "https://${aws_api_gateway_rest_api.knowledge[0].id}.execute-api.${var.region}.amazonaws.com/${var.stage}/internal/v1/tools/${vendor == "atlassian" ? "jira" : vendor}/mcp"
   } : {}
   depends_on = [aws_api_gateway_stage.knowledge, aws_iam_role_policy.invoke, aws_vpc_endpoint_policy.knowledge]
 }

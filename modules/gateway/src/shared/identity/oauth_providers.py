@@ -2,7 +2,7 @@
 
 PROVIDER_SCOPES = {
     "github": ("github", ["read:user"]),
-    "atlassian": ("jira", ["read:jira-work"]),
+    "atlassian": ("jira", ["read:jira-work", "read:me", "offline_access"]),
     "slack": ("slack", ["users:read"]),
 }
 
@@ -10,7 +10,7 @@ PROVIDER_SCOPES = {
 # connection. This allowlist does not add them to the default consent request.
 PROVIDER_ALLOWED_SCOPES = {
     "github": frozenset({"read:user"}),
-    "atlassian": frozenset({"read:jira-work"}),
+    "atlassian": frozenset({"read:jira-work", "read:me", "offline_access"}),
     "slack": frozenset({"users:read", "chat:write"}),
 }
 

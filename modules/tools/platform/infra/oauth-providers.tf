@@ -2,7 +2,7 @@ locals {
   oauth_provider_vendors = {
     github    = "GithubOauth2"
     atlassian = "AtlassianOauth2"
-    slack     = "SlackOauth2"
+    slack     = var.slack_user_oauth ? "CustomOauth2" : "SlackOauth2"
   }
   oauth_target_names = {
     github    = "github"
@@ -11,7 +11,7 @@ locals {
   }
   oauth_target_scopes = {
     github    = ["read:user"]
-    atlassian = ["read:jira-work"]
+    atlassian = ["read:jira-work", "read:me", "offline_access"]
     slack     = ["users:read"]
   }
 }
@@ -53,7 +53,7 @@ resource "aws_bedrockagentcore_oauth2_credential_provider" "user_connection" {
       }
     }
     dynamic "slack_oauth2_provider_config" {
-      for_each = each.key == "slack" ? [each.value] : []
+      for_each = each.key == "slack" && !var.slack_user_oauth ? [each.value] : []
       content {
         client_id_wo                  = jsondecode(ephemeral.aws_secretsmanager_secret_version.oauth_client[each.key].secret_string).client_id
         client_credentials_wo_version = var.oauth_provider_credentials_version
@@ -61,6 +61,28 @@ resource "aws_bedrockagentcore_oauth2_credential_provider" "user_connection" {
         client_secret_config {
           secret_id = slack_oauth2_provider_config.value
           json_key  = "client_secret"
+        }
+      }
+    }
+    dynamic "custom_oauth2_provider_config" {
+      for_each = each.key == "slack" && var.slack_user_oauth ? [each.value] : []
+      content {
+        client_id_wo                  = jsondecode(ephemeral.aws_secretsmanager_secret_version.oauth_client[each.key].secret_string).client_id
+        client_credentials_wo_version = var.oauth_provider_credentials_version
+        client_secret_source          = "EXTERNAL"
+        client_authentication_method  = "CLIENT_SECRET_BASIC"
+        client_secret_config {
+          secret_id = custom_oauth2_provider_config.value
+          json_key  = "client_secret"
+        }
+        oauth_discovery {
+          authorization_server_metadata {
+            issuer                      = "https://slack.com"
+            authorization_endpoint      = "https://slack.com/oauth/v2_user/authorize"
+            token_endpoint              = "https://slack.com/api/oauth.v2.user.access"
+            response_types              = ["code"]
+            token_endpoint_auth_methods = ["client_secret_basic"]
+          }
         }
       }
     }

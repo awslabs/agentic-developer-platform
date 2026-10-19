@@ -63,9 +63,9 @@ run "vendor_routes_share_exact_private_boundary" {
     condition = (
       length(jsondecode(aws_api_gateway_rest_api.knowledge[0].body).paths) == 4 &&
       alltrue([for vendor in var.oauth_mediator_vendors :
-        jsondecode(aws_api_gateway_rest_api.knowledge[0].body).paths["/internal/v1/tools/${vendor}/mcp"].post["x-amazon-apigateway-auth"].type == "AWS_IAM" &&
-        jsondecode(aws_api_gateway_rest_api.knowledge[0].body).paths["/internal/v1/tools/${vendor}/mcp"].post["x-amazon-apigateway-integration"].uri == "http://${var.gateway_internal_alb_dns}/internal/v1/tools/${vendor}/mcp" &&
-        contains(jsondecode(aws_iam_role_policy.invoke[0].policy).Statement[0].Resource, "arn:aws:execute-api:us-east-1:123456789012:fixtureapi/dev/POST/internal/v1/tools/${vendor}/mcp")
+        jsondecode(aws_api_gateway_rest_api.knowledge[0].body).paths["/internal/v1/tools/${vendor == "atlassian" ? "jira" : vendor}/mcp"].post["x-amazon-apigateway-auth"].type == "AWS_IAM" &&
+        jsondecode(aws_api_gateway_rest_api.knowledge[0].body).paths["/internal/v1/tools/${vendor == "atlassian" ? "jira" : vendor}/mcp"].post["x-amazon-apigateway-integration"].uri == "http://${var.gateway_internal_alb_dns}/internal/v1/tools/${vendor == "atlassian" ? "jira" : vendor}/mcp" &&
+        contains(jsondecode(aws_iam_role_policy.invoke[0].policy).Statement[0].Resource, "arn:aws:execute-api:us-east-1:123456789012:fixtureapi/dev/POST/internal/v1/tools/${vendor == "atlassian" ? "jira" : vendor}/mcp")
       ]) &&
       length(output.oauth_mediator_urls) == 3
     )

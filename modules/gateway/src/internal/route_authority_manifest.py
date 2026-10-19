@@ -28,6 +28,7 @@ DIRECT_VERIFIERS = {
 INLINE_VERIFIERS = {
     "/internal/v1/tools/knowledge/mcp": ("src.internal.tools_knowledge.knowledge_mcp", "require_transport"),
     "/internal/v1/tools/github/mcp": ("src.internal.tools_github.github_mcp", "require_transport"),
+    "/internal/v1/tools/jira/mcp": ("src.internal.tools_jira.jira_mcp", "require_transport"),
     "/internal/v1/tools/slack/mcp": ("src.internal.tools_slack.slack_mcp", "require_transport"),
     "/internal/v1/knowledge-assets/status-callback": ("src.internal.status_callback_routes.status_callback", "verify_ingestion_grant"),
     "/internal/v1/agent/persona-model/resolve": ("src.internal.persona_model_selection.resolve_dispatch_selection", "verify_producer"),

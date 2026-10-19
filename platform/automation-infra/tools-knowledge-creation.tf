@@ -1,9 +1,11 @@
 # First enablement is opt-in. AWS authorizes CreateGatewayTarget against its
 # parent gateway, not a target ARN, and has no target-name/endpoint condition.
-# The protected saved-plan validator supplies that additional Knowledge-only
-# boundary; never enable these grants with an unqualified release definition.
+# The protected saved-plan validator binds each Knowledge or Connections target
+# separately. Connections reuse this exact private network; no additional IAM
+# grants or state ownership changes are needed. Never enable these grants with
+# an unqualified release definition.
 variable "tools_knowledge_target_creation" {
-  description = "Optional reviewed, already provisioned Knowledge network. Enables creation on the selected existing gateway; the protected release binding and saved-plan validator must independently approve the exact Knowledge target."
+  description = "Optional reviewed, already provisioned Knowledge network. Enables creation on the selected existing gateway; the protected release binding and saved-plan validator must independently approve each exact private mediator target."
   type = object({
     vpc_id             = string
     subnet_ids         = set(string)

@@ -1,5 +1,5 @@
 resource "aws_bedrockagentcore_gateway_target" "user_connections" {
-  for_each           = { for vendor, secret in var.oauth_provider_secret_ids : vendor => secret if vendor != "github" && (vendor != "slack" || var.slack_mediator_endpoint == "") }
+  for_each           = { for vendor, secret in var.oauth_provider_secret_ids : vendor => secret if vendor != "github" && vendor != "atlassian" && (vendor != "slack" || var.slack_mediator_endpoint == "") }
   name               = local.oauth_target_names[each.key]
   gateway_identifier = aws_bedrockagentcore_gateway.tools.gateway_id
   credential_provider_configuration {
@@ -55,7 +55,7 @@ resource "aws_bedrockagentcore_gateway_target" "github_user" {
   lifecycle {
     precondition {
       condition = (
-        contains(keys(var.oauth_provider_secret_ids), "github") &&
+        (contains(keys(var.oauth_provider_secret_ids), "github") || contains(keys(var.external_oauth_provider_arns), "github")) &&
         var.interceptor_lambda_arn != "" && var.assertion_signing_key_arn != "" &&
         var.knowledge_door_endpoint != "" &&
         can(regex("^vpc-[a-f0-9]{8,17}$", var.knowledge_door_vpc_id)) &&
@@ -94,13 +94,52 @@ resource "aws_bedrockagentcore_gateway_target" "slack_user" {
   lifecycle {
     precondition {
       condition = (
-        contains(keys(var.oauth_provider_secret_ids), "slack") &&
+        (contains(keys(var.oauth_provider_secret_ids), "slack") || contains(keys(var.external_oauth_provider_arns), "slack")) &&
         var.interceptor_lambda_arn != "" && var.assertion_signing_key_arn != "" &&
         var.knowledge_door_endpoint != "" &&
         can(regex("^vpc-[a-f0-9]{8,17}$", var.knowledge_door_vpc_id)) &&
         length(var.knowledge_door_subnet_ids) >= 2 && length(var.knowledge_door_security_group_ids) > 0
       )
       error_message = "Slack mediation requires the protected user OAuth provider, interceptor and existing private edge."
+    }
+  }
+  depends_on = [aws_bedrockagentcore_resource_policy.gateway]
+}
+
+resource "aws_bedrockagentcore_gateway_target" "jira_user" {
+  count              = var.jira_mediator_endpoint == "" ? 0 : 1
+  name               = "jira"
+  gateway_identifier = aws_bedrockagentcore_gateway.tools.gateway_id
+  credential_provider_configuration {
+    gateway_iam_role { service = "execute-api" }
+  }
+  target_configuration {
+    mcp {
+      mcp_server {
+        endpoint     = var.jira_mediator_endpoint
+        listing_mode = "DYNAMIC"
+      }
+    }
+  }
+  private_endpoint {
+    managed_vpc_resource {
+      vpc_identifier           = var.knowledge_door_vpc_id
+      subnet_ids               = var.knowledge_door_subnet_ids
+      security_group_ids       = var.knowledge_door_security_group_ids
+      endpoint_ip_address_type = "IPV4"
+      routing_domain           = var.knowledge_door_routing_domain != "" ? var.knowledge_door_routing_domain : null
+    }
+  }
+  lifecycle {
+    precondition {
+      condition = (
+        (contains(keys(var.oauth_provider_secret_ids), "atlassian") || contains(keys(var.external_oauth_provider_arns), "atlassian")) &&
+        var.interceptor_lambda_arn != "" && var.assertion_signing_key_arn != "" &&
+        var.knowledge_door_endpoint != "" &&
+        can(regex("^vpc-[a-f0-9]{8,17}$", var.knowledge_door_vpc_id)) &&
+        length(var.knowledge_door_subnet_ids) >= 2 && length(var.knowledge_door_security_group_ids) > 0
+      )
+      error_message = "Jira mediation requires the protected user OAuth provider, interceptor and existing private edge."
     }
   }
   depends_on = [aws_bedrockagentcore_resource_policy.gateway]

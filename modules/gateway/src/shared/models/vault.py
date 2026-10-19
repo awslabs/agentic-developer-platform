@@ -476,6 +476,7 @@ class OAuthConnectionAttempt(Base, TenantMixin):
     provider: Mapped[str] = mapped_column(String(20), nullable=False)
     session_uri: Mapped[str] = mapped_column(String(2048), nullable=False)
     requested_scopes: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    connection_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -492,6 +493,7 @@ class OAuthConnectionBinding(Base, TenantMixin):
     credential_digest: Mapped[str] = mapped_column(String(64), nullable=False)
     provider_account_id: Mapped[str] = mapped_column(String(255), nullable=False)
     observed_scopes: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    observed_resources: Mapped[list[dict] | None] = mapped_column(JSON, nullable=True)
     verified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 

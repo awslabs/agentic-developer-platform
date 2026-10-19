@@ -9,6 +9,7 @@ from botocore.exceptions import ClientError
 from fastapi import HTTPException
 
 from src.shared.identity.oauth_setup import OAuthAppSetup
+from src.shared.identity.slack_setup import SLACK_USER_METADATA
 
 WORKLOAD = "adp-tools-dev-oauth-user"
 RETURN = "https://dashboard.example.test/api/auth/connections/oauth/return"
@@ -73,9 +74,11 @@ def test_existing_app_cannot_be_replaced(setup):
     setup.secret_store.get_secret_value.assert_not_called()
 
 
-@pytest.mark.parametrize("provider,vendor", [("github", "GithubOauth2"), ("atlassian", "AtlassianOauth2"), ("slack", "SlackOauth2")])
+@pytest.mark.parametrize("provider,vendor", [("github", "GithubOauth2"), ("atlassian", "AtlassianOauth2"), ("slack", "CustomOauth2")])
 def test_each_provider_registers_independently_with_external_secret(setup, provider, vendor):
     app = {**setup.control.get_oauth2_credential_provider.return_value, "credentialProviderVendor": vendor}
+    if provider == "slack":
+        app["oauth2ProviderConfigOutput"] = {"customOauth2ProviderConfig": {"oauthDiscovery": {"authorizationServerMetadata": SLACK_USER_METADATA}}}
     setup.control.get_oauth2_credential_provider.side_effect = [missing(), app]
     setup.control.get_workload_identity.side_effect = [missing(), {"allowedResourceOauth2ReturnUrls": [RETURN]}]
     effects = MagicMock()
@@ -85,12 +88,12 @@ def test_each_provider_registers_independently_with_external_secret(setup, provi
     args = setup.control.create_oauth2_credential_provider.call_args.kwargs
     assert args["name"] == f"adp-tools-dev-{provider}-user"
     assert args["credentialProviderVendor"] == vendor
-    assert args["oauth2ProviderConfigInput"][f"{provider}Oauth2ProviderConfig"]["clientSecretConfig"] == {
+    assert args["oauth2ProviderConfigInput"][f"{'custom' if provider == 'slack' else provider}Oauth2ProviderConfig"]["clientSecretConfig"] == {
         "secretId": f"adp/dev/connections/oauth/{provider}",
         "jsonKey": "client_secret",
     }
     assert "secret" not in json.dumps(result)
-    assert "clientSecret" not in args["oauth2ProviderConfigInput"][f"{provider}Oauth2ProviderConfig"]
+    assert "clientSecret" not in args["oauth2ProviderConfigInput"][f"{'custom' if provider == 'slack' else provider}Oauth2ProviderConfig"]
 
 
 @pytest.mark.parametrize("same", [True, False])
@@ -109,3 +112,23 @@ def test_retry_preserves_preexisting_secret(setup, same):
         assert error.value.status_code == 409
         setup.control.create_oauth2_credential_provider.assert_not_called()
     setup.secret_store.create_secret.assert_not_called()
+
+
+@pytest.mark.parametrize("stage,expected", [("creating", "setup_required"), ("credentials_saved", "setup_required"), ("ready", "registered")])
+def test_slack_connect_waits_for_automated_callback_readback(setup, stage, expected):
+    from src.shared.identity.slack_setup import AUTOMATION
+
+    setup.control.get_oauth2_credential_provider.return_value = {
+        "credentialProviderVendor": "CustomOauth2",
+        "status": "READY",
+        "callbackUrl": CALLBACK,
+        "oauth2ProviderConfigOutput": {"customOauth2ProviderConfig": {"oauthDiscovery": {"authorizationServerMetadata": SLACK_USER_METADATA}}},
+    }
+    setup.secret_store.get_secret_value.side_effect = None
+    setup.secret_store.get_secret_value.return_value = {
+        "SecretString": json.dumps({"automation": AUTOMATION, "stage": stage, "client_secret": "private-secret"})
+    }
+    assert setup.status("slack") == {"provider": "slack", "service": "slack", "status": expected}
+    admin = setup.status("slack", admin=True)
+    assert admin["status"] == "registered" and admin["automation_state"] == stage and admin["callback_url"] == CALLBACK
+    assert "private-secret" not in json.dumps(admin)

@@ -54,7 +54,7 @@ def signed_event(fixture, *, claims_update=None, body_update=None, tenant="tenan
         "arguments_sha256": hashlib.sha256(_encoded(args)).hexdigest(),
         "receipt_id": "receipt-1", "issued_at": now - 1, "expires_at": now + 30,
     }
-    if method == "tools/call" and claims["tool"].startswith(("knowledge___", "github___")):
+    if method == "tools/call" and claims["tool"].startswith(("knowledge___", "github___", "jira___")):
         claims["rpc_id"] = body["id"]
     if claims_update:
         claims.update(claims_update)
@@ -390,7 +390,7 @@ def test_response_interception_keeps_signed_mismatch_denial(kms, monkeypatch):
     assert_denied(event, "tenant_mismatch")
 
 
-def test_connected_jira_issue_is_forwarded_and_receipted(kms, monkeypatch):
+def test_legacy_jira_scope_without_identity_is_not_forwarded(kms, monkeypatch):
     monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
     event = signed_event("request.json", claims_update={"connection_scopes": ["read:jira-work"]},
                          body_update={"method": "tools/call", "params": {
@@ -400,8 +400,31 @@ def test_connected_jira_issue_is_forwarded_and_receipted(kms, monkeypatch):
                          }})
     request_result = handler(event, None)["mcp"]
     assert "transformedGatewayRequest" not in request_result
-    assert request_result["transformedGatewayResponse"]["body"]["error"]["message"] == "user_bound_target_unavailable"
+    assert request_result["transformedGatewayResponse"]["body"]["error"]["message"] == "scope_not_granted"
 
+
+
+def test_jira_requires_signed_account_and_resource_observations(kms, monkeypatch):
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    binding = {
+        "connection_id": "00000000-0000-4000-8000-000000000001",
+        "revision": "00000000-0000-4000-8000-000000000002",
+        "account_id": "fixture-account",
+        "scopes_sha256": "a" * 64,
+        "credential_sha256": "b" * 64,
+        "resources_sha256": "c" * 64,
+    }
+    arguments = {"cloudId": "00000000-0000-4000-8000-000000000003", "issueIdOrKey": "EXAMPLE-1"}
+    claims = {"connection_scopes": ["read:jira-work", "read:me", "offline_access"],
+              "connection_id": binding["connection_id"], "jira_connection": binding}
+    body = {"method": "tools/call", "params": {"name": "jira___get_issue", "arguments": arguments}}
+    event = signed_event("request.json", claims_update=claims, body_update=body)
+    forwarded = handler(event, None)["mcp"]["transformedGatewayRequest"]["body"]["params"]["arguments"]
+    assert {key: value for key, value in forwarded.items() if key != "adp_assertion"} == arguments
+    for fault in ({"connection_id": "other-owner"}, {"jira_connection": None},
+                  {"jira_connection": {key: value for key, value in binding.items() if key != "resources_sha256"}},
+                  {"jira_connection": {**binding, "resources_sha256": "unverified"}}):
+        assert_denied(signed_event("request.json", claims_update={**claims, **fault}, body_update=body), "connection_binding_required")
 
 def test_github_requires_signed_observed_binding_before_private_dispatch(kms, monkeypatch):
     monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
@@ -463,7 +486,7 @@ def test_slack_write_forwards_only_signed_owned_binding_and_exact_arguments(kms,
 
 
 @pytest.mark.parametrize("tool,scopes,expected", [
-    ("jira___get_issue", ["read:jira-work"], True),
+    ("jira___get_issue", ["read:jira-work"], False),
     ("jira___get_issue", [], False),
     ("jira___get_issue", ["users:read"], False),
     ("slack___get_user", ["users:read"], True),

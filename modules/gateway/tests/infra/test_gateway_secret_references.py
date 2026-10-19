@@ -196,3 +196,23 @@ class TestNoInlineSecretValuesInGatewayManifests:
         rendered = " ".join(container.get("command", []) + container.get("args", []))
         for env_name in REQUIRED_SECRET_ENV:
             assert env_name not in rendered, f"{env_name} must not be passed as a container command/argument"
+
+
+@pytest.mark.parametrize(
+    "env_name",
+    [
+        f"ADP_TOOLS_{provider}_{field}"
+        for provider in ("GITHUB", "JIRA", "SLACK")
+        for field in ("MEDIATOR_ENABLED", "MEDIATOR_URL", "GATEWAY_ID", "TARGET_ID", "SOURCE_REVISION")
+    ]
+    + ["ADP_TOOLS_SLACK_POST_ENABLED", "ADP_TOOLS_SLACK_POST_FIXTURE"],
+)
+def test_connection_mediator_binding_survives_canonical_rollout_without_default_enablement(env_name):
+    entries = [entry for entry in _gateway_container()["env"] if entry["name"] == env_name]
+    assert entries == [
+        {
+            "name": env_name,
+            "valueFrom": {"secretKeyRef": {"name": "adp-tools-oauth-mediators", "key": env_name, "optional": True}},
+        }
+    ]
+    assert env_name not in CONFIGMAP.read_text()

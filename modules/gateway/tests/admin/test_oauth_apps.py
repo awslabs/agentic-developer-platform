@@ -49,8 +49,27 @@ def test_only_human_platform_admins_can_read_or_write_app_setup(api, admin, kind
     actor.is_admin, actor.account_type = admin, kind
     assert client.get("/admin/connections/oauth/atlassian/app").status_code == 403
     assert client.post("/admin/connections/oauth/atlassian/app", json={"client_id": "id", "client_secret": "secret"}).status_code == 403
+    assert client.post("/admin/connections/oauth/slack/app/automate", json={"configuration_token": "private-token"}).status_code == 403
     setup.status.assert_not_called()
     setup.register.assert_not_called()
+    setup.automate_slack.assert_not_called()
+
+
+def test_slack_automation_is_audited_without_configuration_token(api):
+    client, _, setup, persist = api
+    setup.automate_slack.return_value = {"provider": "slack", "status": "registered", "callback_configured": True}
+    response = client.post("/admin/connections/oauth/slack/app/automate", json={"configuration_token": "private-token"})
+    assert response.status_code == 200 and response.json()["callback_configured"] is True
+    assert setup.automate_slack.call_args.args == ("private-token",)
+    assert "private-token" not in response.text and "private-token" not in str(persist.call_args_list)
+    assert persist.await_count == 2
+
+
+def test_slack_automation_validation_never_echoes_token(api):
+    client, _, setup, _ = api
+    response = client.post("/admin/connections/oauth/slack/app/automate", json={"configuration_token": {"private-token": "private-token"}})
+    assert response.status_code == 422 and "private-token" not in response.text
+    setup.automate_slack.assert_not_called()
 
 
 def test_registration_is_audited_without_credentials(api):

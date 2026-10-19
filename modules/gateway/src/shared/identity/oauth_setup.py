@@ -14,11 +14,12 @@ from fastapi import HTTPException
 
 from src.shared.config import get_settings
 from src.shared.identity.oauth_providers import PROVIDER_SCOPES
+from src.shared.identity.slack_setup import AUTOMATION, SLACK_USER_METADATA, automate_slack, slack_manifest
 
 PROVIDER_APPS = {
     "github": ("GithubOauth2", "https://github.com/settings/developers"),
     "atlassian": ("AtlassianOauth2", "https://developer.atlassian.com/console/myapps/"),
-    "slack": ("SlackOauth2", "https://api.slack.com/apps"),
+    "slack": ("CustomOauth2", "https://api.slack.com/apps"),
 }
 
 
@@ -50,6 +51,15 @@ class OAuthAppSetup:
         workload, _ = identity_config(self.settings)
         return f"{workload.removesuffix('-oauth-user')}-{provider}-user"
 
+    def secret_name(self, provider):
+        self.provider_name(provider)
+        workload_name, _ = identity_config(self.settings)
+        environment = workload_name.removeprefix("adp-tools-").removesuffix("-oauth-user")
+        return f"adp/{environment}/connections/oauth/{provider}"
+
+    def automate_slack(self, token, *, before_effects):
+        return automate_slack(self, token, before_effects=before_effects)
+
     @staticmethod
     def _get(method, **kwargs):
         try:
@@ -65,8 +75,24 @@ class OAuthAppSetup:
         workload = self._get(self.control.get_workload_identity, name=workload_name)
         app = self._get(self.control.get_oauth2_credential_provider, name=name)
         state = "setup_required"
+        if workload and return_url not in workload.get("allowedResourceOauth2ReturnUrls", []):
+            state = "deployment_incomplete"
         if app is not None:
-            if app.get("credentialProviderVendor") != PROVIDER_APPS[provider][0]:
+            if app.get("credentialProviderVendor") != PROVIDER_APPS[provider][0] and not (
+                provider == "slack" and app.get("credentialProviderVendor") == "SlackOauth2"
+            ):
+                state = "unavailable"
+            elif (
+                provider == "slack"
+                and app.get("credentialProviderVendor") == "CustomOauth2"
+                and (
+                    app.get("oauth2ProviderConfigOutput", {})
+                    .get("customOauth2ProviderConfig", {})
+                    .get("oauthDiscovery", {})
+                    .get("authorizationServerMetadata")
+                    != SLACK_USER_METADATA
+                )
+            ):
                 state = "unavailable"
             elif not workload or return_url not in workload.get("allowedResourceOauth2ReturnUrls", []):
                 state = "deployment_incomplete"
@@ -74,9 +100,25 @@ class OAuthAppSetup:
                 state = "registered"
             else:
                 state = "unavailable"
+        saved = {}
+        if provider == "slack" and self.secret_store:
+            stored = self._get(self.secret_store.get_secret_value, SecretId=self.secret_name(provider))
+            saved = json.loads(stored["SecretString"]) if stored else {}
+            if not isinstance(saved, dict):
+                raise ValueError("invalid Slack setup record")
+            # Registration can succeed before Slack accepts the callback.
+            # Keep Connect unavailable while automated setup still needs resume.
+            if not admin and state == "registered" and saved.get("automation") == AUTOMATION and saved.get("stage") != "ready":
+                state = "setup_required"
         result = {"provider": provider, "service": PROVIDER_SCOPES[provider][0], "status": state}
         if admin:
             result.update({"developer_url": PROVIDER_APPS[provider][1], "scopes": PROVIDER_SCOPES[provider][1]})
+            if provider == "slack":
+                result["manifest"] = slack_manifest()
+                if saved.get("automation") == AUTOMATION:
+                    result["automation_state"] = saved.get("stage", "unavailable")
+                    if isinstance(saved.get("app_id"), str) and re.fullmatch(r"A[A-Z0-9]{8,63}", saved["app_id"]):
+                        result["developer_url"] = f"https://api.slack.com/apps/{saved['app_id']}"
             if app:
                 callback = app.get("callbackUrl", "")
                 parsed = urlparse(callback)
@@ -99,8 +141,7 @@ class OAuthAppSetup:
         workload = self._get(self.control.get_workload_identity, name=workload_name)
         if workload and return_url not in workload.get("allowedResourceOauth2ReturnUrls", []):
             raise HTTPException(409, detail={"error": "oauth_return_mismatch", "message": "The deployment return URL needs an operator update."})
-        environment = workload_name.removeprefix("adp-tools-").removesuffix("-oauth-user")
-        secret_name = f"adp/{environment}/connections/oauth/{provider}"
+        secret_name = self.secret_name(provider)
         # A prior interrupted attempt may have stored the secret. Resume only
         # with identical credentials; never overwrite a pre-existing secret.
         stored = self._get(self.secret_store.get_secret_value, SecretId=secret_name)
@@ -128,16 +169,19 @@ class OAuthAppSetup:
                     raise HTTPException(409, detail={"error": "oauth_return_mismatch"}) from None
         if not stored:
             self.secret_store.create_secret(Name=secret_name, SecretString=json.dumps({"client_id": client_id, "client_secret": client_secret}))
+        config = {
+            "clientId": client_id,
+            "clientSecretSource": "EXTERNAL",
+            "clientSecretConfig": {"secretId": secret_name, "jsonKey": "client_secret"},
+        }
+        if provider == "slack":
+            config.update(
+                {"oauthDiscovery": {"authorizationServerMetadata": SLACK_USER_METADATA}, "clientAuthenticationMethod": "CLIENT_SECRET_BASIC"}
+            )
         self.control.create_oauth2_credential_provider(
             name=name,
             credentialProviderVendor=PROVIDER_APPS[provider][0],
-            oauth2ProviderConfigInput={
-                f"{provider}Oauth2ProviderConfig": {
-                    "clientId": client_id,
-                    "clientSecretSource": "EXTERNAL",
-                    "clientSecretConfig": {"secretId": secret_name, "jsonKey": "client_secret"},
-                }
-            },
+            oauth2ProviderConfigInput={f"{'custom' if provider == 'slack' else provider}Oauth2ProviderConfig": config},
         )
         return self.status(provider, admin=True)
 

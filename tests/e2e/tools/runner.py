@@ -41,6 +41,7 @@ from tests.e2e.tools.governance_integration import FAMILIES as GOVERNANCE_FAMILI
 from tests.e2e.tools.governance_integration import governance_ac01, governance_ac02, governance_ac03, governance_ac04_link
 from tests.e2e.tools.oauth_integration import oauth_ac01, oauth_ac02, oauth_ac03, oauth_ac04
 from tests.e2e.tools.github_integration import github_ac01, github_ac02, github_ac03, github_ac04
+from tests.e2e.tools.jira_integration import jira_ac01, jira_ac02, jira_ac03, jira_ac04
 from tests.e2e.tools.slack_integration import slack_ac01, slack_ac02, slack_ac03, slack_ac04
 from tests.e2e.tools.release_observer import from_environment as release_observer_from_environment, private_json
 from tests.e2e.tools.scenarios import (
@@ -123,6 +124,10 @@ SCENARIOS = tuple(
     Scenario("SCN-8075-02", ("AC-02",), "github_ac02"),
     Scenario("SCN-8075-03", ("AC-03",), "github_ac03"),
     Scenario("SCN-8075-04", ("AC-04",), "github_ac04"),
+    Scenario("SCN-8076-01", ("AC-01",), "jira_ac01"),
+    Scenario("SCN-8076-02", ("AC-02",), "jira_ac02"),
+    Scenario("SCN-8076-03", ("AC-03",), "jira_ac03"),
+    Scenario("SCN-8076-04", ("AC-04",), "jira_ac04"),
     Scenario("SCN-8077-01", ("AC-01",), "slack_ac01"),
     Scenario("SCN-8077-02", ("AC-02",), "slack_ac02"),
     Scenario("SCN-8077-03", ("AC-03",), "slack_ac03"),
@@ -172,6 +177,17 @@ def private_interpreter_bindings():
 def private_slack_bindings():
     module_name = os.environ.get("ADP_TOOLS_SLACK_FIXTURE_MODULE", "")
     if not re.fullmatch(r"tests\.e2e\.tools\.private_slack_[a-z0-9_]+", module_name):
+        return None, None
+    try:
+        module = importlib.import_module(module_name)
+        return module.driver_factory, module.observer
+    except (ImportError, AttributeError):
+        return None, None
+
+
+def private_jira_bindings():
+    module_name = os.environ.get("ADP_TOOLS_JIRA_FIXTURE_MODULE", "")
+    if not re.fullmatch(r"tests\.e2e\.tools\.private_jira_[a-z0-9_]+", module_name):
         return None, None
     try:
         module = importlib.import_module(module_name)
@@ -1190,6 +1206,9 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
             if live and any(case.action == "github_ac04" for case in selected) and len(selected) != 1:
                 raise ValueError("SCN-8075-04 must run alone to preserve the $20 test-run bound; "
                                  "qualification must enumerate every repair case and run it separately")
+            if live and any(case.action == "jira_ac04" for case in selected) and len(selected) != 1:
+                raise ValueError("SCN-8076-04 must run alone to preserve the $20 test-run bound; "
+                                 "qualification must enumerate every repair case in the staged AC-04 workflow")
             if live and any(case.action == "slack_ac04" for case in selected) and len(selected) != 1:
                 raise ValueError("SCN-8077-04 must run alone to preserve the $20 test-run bound; "
                                  "qualification must enumerate every repair case and run it separately")
@@ -1229,6 +1248,8 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
                            else [(client_name, tool) for client_name in CLIENTS for tool in ("search", "interpreter", "browser")]
                                 if case.action == "governance_ac04"
                            else [("cli", "github")] if case.action in {"oauth_ac01", "oauth_ac02", "oauth_ac03", "github_ac01", "github_ac02", "github_ac03"}
+                           else [("cli", "jira")] if case.action in {"jira_ac01", "jira_ac02", "jira_ac03"}
+                           else [(client_name, "jira") for client_name in CLIENTS] if case.action == "jira_ac04"
                            else [("cli", "slack")] if case.action in {"slack_ac01", "slack_ac02", "slack_ac03"}
                            else [(client_name, "slack") for client_name in CLIENTS] if case.action == "slack_ac04"
                            else [(client_name, "github") for client_name in CLIENTS] if case.action in {"oauth_ac04", "github_ac04"}
@@ -1386,17 +1407,22 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
                             row["status"] = "blocked"
                             row["reason"] = str(exc)
                         continue
-                    if case.action in {"github_ac01", "github_ac02", "github_ac03", "slack_ac01", "slack_ac02", "slack_ac03"}:
+                    if case.action in {"github_ac01", "github_ac02", "github_ac03", "jira_ac01", "jira_ac02", "jira_ac03", "slack_ac01", "slack_ac02", "slack_ac03"}:
                         row["cleanup"] = {"status": "not-run"}
                         row["evidence_scope"] = "repository-integration"
                         if live:
                             row["status"] = "blocked"
                             row["reason"] = "local OAuth fixture cannot establish deployed acceptance"
                             continue
+                        if case.action.startswith("jira_") and integration_observer is None:
+                            row["status"] = "blocked"
+                            row["reason"] = "independent Jira owner and provider observer required"
+                            continue
                         try:
                             driver = integration_driver_factory(case, client_name, tool) if integration_driver_factory else None
                             selector = {"github_ac01": github_ac01, "github_ac02": github_ac02,
-                                        "github_ac03": github_ac03, "slack_ac01": slack_ac01, "slack_ac02": slack_ac02,
+                                        "github_ac03": github_ac03, "jira_ac01": jira_ac01, "jira_ac02": jira_ac02, "jira_ac03": jira_ac03,
+                                        "slack_ac01": slack_ac01, "slack_ac02": slack_ac02,
                                         "slack_ac03": slack_ac03}[case.action]
                             row.update(selector(driver, integration_observer))
                         except FixtureUnavailable as exc:
@@ -1447,21 +1473,22 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
                             row["status"] = "blocked"
                             row["reason"] = str(exc)
                         continue
-                    if case.action == "slack_ac04":
+                    if case.action in {"jira_ac04", "slack_ac04"}:
                         row["cleanup"] = {"status": "not-run"}
                         row["evidence_scope"] = "deployed-target" if live else "repository-integration"
                         try:
                             if live and (integration_observer is None or
                                          getattr(integration_observer, "deployed_target", False) is not True):
                                 row["status"] = "blocked"
-                                row["reason"] = "protected Slack deployment, explicit consent and independent provider observer required"
+                                row["reason"] = "protected deployment, explicit owner consent and independent provider observer required"
                                 continue
                             driver = integration_driver_factory(case, client_name, tool) if integration_driver_factory else None
                             if live and (driver is None or getattr(driver, "deployed_target", False) is not True):
                                 row["status"] = "blocked"
-                                row["reason"] = "protected Slack deployment, explicit consent and independent provider observer required"
+                                row["reason"] = "protected deployment, explicit owner consent and independent provider observer required"
                                 continue
-                            row.update(slack_ac04(driver, integration_observer, client_name, {
+                            checker = jira_ac04 if case.action == "jira_ac04" else slack_ac04
+                            row.update(checker(driver, integration_observer, client_name, {
                                 "gateway": gateway_revision, "gateway_image": gateway_image,
                                 "facade_image": facade_image,
                             }))
@@ -1915,7 +1942,10 @@ def main(argv=None):
         parser.error("output, gateway URL, revision and image digests are required for a live run")
     live = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and os.environ.get("GITHUB_REF") == "refs/heads/main"
     access_driver_factory, access_observer = private_access_bindings() if live else (None, None)
-    slack_driver_factory, slack_observer = private_slack_bindings() if live and args.scenario_filter == "SCN-8077-04" else (None, None)
+    if live and args.scenario_filter == "SCN-8076-04":
+        connection_driver_factory, connection_observer = private_jira_bindings()
+    else:
+        connection_driver_factory, connection_observer = private_slack_bindings() if live and args.scenario_filter == "SCN-8077-04" else (None, None)
     release_manifest, release_observer = private_release_bindings() if live else (None, None)
     client_fixture = provider_observer = pinned_client_factory = None
     if live and args.scenario_filter == "SCN-8070-04":
@@ -1923,7 +1953,7 @@ def main(argv=None):
     passed = evaluate(args.scenario_filter, args.output, args.gateway_url, args.gateway_revision,
                       args.gateway_image, args.facade_image, command=["modules/gateway/cli/adp", "mcp"],
                       access_driver_factory=access_driver_factory, access_observer=access_observer, live=live,
-                      integration_driver_factory=slack_driver_factory, integration_observer=slack_observer,
+                      integration_driver_factory=connection_driver_factory, integration_observer=connection_observer,
                       release_manifest=release_manifest, release_observer=release_observer,
                       release_source_revision=os.environ.get("SOURCE_REVISION"),
                       release_account=os.environ.get("EXPECTED_ACCOUNT"), client_fixture=client_fixture,

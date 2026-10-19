@@ -27,8 +27,8 @@ locals {
 }
 
 # Deployment-owned provider apps: the human platform-admin route can create
-# only the three named apps and their dedicated external secrets. No update or
-# delete permission: registration cannot replace an existing connection.
+# only the three named apps and their dedicated external secrets. No provider
+# update or delete permission: registration cannot replace an existing app.
 locals {
   gateway_oauth_app_statements = [
     {
@@ -49,6 +49,12 @@ locals {
         ], [for provider in ["github", "atlassian", "slack"] :
         "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:token-vault/default/oauth2credentialprovider/adp-tools-${var.environment}-${provider}-user"
       ])
+    },
+    {
+      Sid      = "SlackAppSetupProgress"
+      Effect   = "Allow"
+      Action   = ["secretsmanager:PutSecretValue"]
+      Resource = ["arn:aws:secretsmanager:${var.aws_region}:${data.aws_caller_identity.current.account_id}:secret:adp/${var.environment}/connections/oauth/slack-??????"]
     },
     {
       Sid    = "OauthAppExternalSecrets"

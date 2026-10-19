@@ -74,6 +74,7 @@ REVIEWED_EXCEPTIONS: frozenset[tuple[frozenset[str], str]] = frozenset(
         (frozenset({"POST"}), "/internal/v1/tools/knowledge/mcp"),
         (frozenset({"POST"}), "/internal/v1/tools/github/mcp"),
         (frozenset({"POST"}), "/internal/v1/tools/slack/mcp"),
+        (frozenset({"POST"}), "/internal/v1/tools/jira/mcp"),
         # knowledge_assets_internal.py: signed asset/tenant/attempt grant,
         # verified against the stored grant digest and current attempt before writes.
         (frozenset({"POST"}), "/internal/v1/knowledge-assets/status-callback"),
@@ -273,14 +274,19 @@ class TestReviewedExceptionsAreStable:
         Slack MCP verifies private edge provenance and the registered gateway
         role before reading the request body. Tool calls additionally verify
         the signed facade assertion and current owned Slack connection.
+        Jira uses the same private edge/role verifier before body reads, then
+        verifies the signed facade assertion, current ADP consent, independently
+        observed Atlassian account and protected site before reading an issue.
+        Mounted rejection tests cover missing and forged transport proof.
         Updating this count requires reviewing the
         new route's authentication mechanism."""
-        assert len(REVIEWED_EXCEPTIONS) == 35, (
-            f"REVIEWED_EXCEPTIONS has {len(REVIEWED_EXCEPTIONS)} entries, expected 35. If a new exception was reviewed and added, update this count."
+        assert len(REVIEWED_EXCEPTIONS) == 36, (
+            f"REVIEWED_EXCEPTIONS has {len(REVIEWED_EXCEPTIONS)} entries, expected 36. If a new exception was reviewed and added, update this count."
         )
 
-    def test_slack_exception_keeps_reviewed_transport_verifier(self, internal_routes):
-        routes = [route for route in internal_routes if route.path == "/internal/v1/tools/slack/mcp" and route.methods == {"POST"}]
+    @pytest.mark.parametrize("namespace", ["slack", "jira"])
+    def test_oauth_exception_keeps_reviewed_transport_verifier(self, internal_routes, namespace):
+        routes = [route for route in internal_routes if route.path == f"/internal/v1/tools/{namespace}/mcp" and route.methods == {"POST"}]
         assert len(routes) == 1
         assert _classify_route(routes[0]) == "exception"
         assert classify_internal_route(routes[0]).verifier == "require_transport"

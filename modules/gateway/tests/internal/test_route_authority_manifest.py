@@ -162,7 +162,7 @@ def test_named_inline_route_refuses_absent_independent_proof(path, handler, monk
         else MagicMock()
         for name in inspect.signature(endpoint).parameters
     }
-    if path in {"/internal/v1/tools/knowledge/mcp", "/internal/v1/tools/github/mcp", "/internal/v1/tools/slack/mcp"}:
+    if path in {"/internal/v1/tools/knowledge/mcp", "/internal/v1/tools/github/mcp", "/internal/v1/tools/jira/mcp", "/internal/v1/tools/slack/mcp"}:
         request.headers = Headers({})
         with pytest.raises(HTTPException) as error:
             asyncio.run(endpoint(**kwargs))
@@ -194,7 +194,7 @@ def test_named_inline_route_refuses_absent_independent_proof(path, handler, monk
         runtime.workloads.verify.assert_called_once_with("")
 
 
-@pytest.mark.parametrize(("namespace", "operation"), [("knowledge", "search"), ("github", "get_user")])
+@pytest.mark.parametrize(("namespace", "operation"), [("knowledge", "search"), ("github", "get_user"), ("jira", "get_issue"), ("slack", "get_user")])
 def test_mounted_private_mediator_requires_transport_before_reading_body(monkeypatch, namespace, operation):
     monkeypatch.setenv("ADP_TOOLS_KNOWLEDGE_EDGE_PROVENANCE", "fixture-private-proof")
     monkeypatch.setenv(f"ADP_TOOLS_{namespace.upper()}_MEDIATOR_ENABLED", "true")

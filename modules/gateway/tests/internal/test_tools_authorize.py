@@ -498,7 +498,7 @@ def test_signed_tool_outcome_requires_original_owner_and_cannot_claim_settlement
     "tool,provider,scopes,expected",
     [
         ("github___get_user", "github", ["read:user"], None),
-        ("jira___get_issue", "atlassian", ["read:jira-work"], ["read:jira-work"]),
+        ("jira___get_issue", "atlassian", ["read:jira-work"], None),
     ],
 )
 def test_decision_uses_only_owned_connection_scopes(decision_api, monkeypatch, tool, provider, scopes, expected, agent_consent):
@@ -533,10 +533,11 @@ def test_decision_uses_only_owned_connection_scopes(decision_api, monkeypatch, t
         budget.assert_awaited_once()
         assert budget.call_args.kwargs["reserve"] is True
     else:
-        assert reply.json()["detail"] == ("GitHub connection unqualified" if tool == "github___get_user" else "scope_not_granted")
+        denials = {"github___get_user": "GitHub connection unqualified", "jira___get_issue": "jira_connection_unqualified"}
+        assert reply.json()["detail"] == denials.get(tool, "scope_not_granted")
         budget.assert_not_awaited()
         client.app.state.tool_activity_recorder.assert_not_called()
-    assert db.scalar.await_count == (1 if tool == "github___get_user" else 2)
+    assert db.scalar.await_count == (1 if tool in {"github___get_user", "jira___get_issue"} else 2)
 
 
 def test_vendor_decision_never_selects_another_owners_connection(decision_api, monkeypatch):
@@ -601,6 +602,46 @@ def test_github_decision_signs_current_owned_provider_observation(decision_api, 
     assert result.status_code == 200, result.text
     assert result.json()["connection_id"] == "owned-id"
     assert result.json()["github_connection"] == binding
+    selected.assert_awaited_once_with(db, user_id=HUMAN, tenant_id="tenant-one")
+    budget.assert_awaited_once()
+
+
+def test_jira_decision_signs_current_owned_provider_observation(decision_api, monkeypatch):
+    from src.internal import jira_oauth
+
+    client, _, _, policy, budget, db = decision_api
+    policy["allowed_tools"].append("jira.get_issue")
+    policy["consented_tools"].append("jira.get_issue")
+    policy["tool_max_cost_usd"]["jira.get_issue"] = "0.05"
+    monkeypatch.setenv("ADP_TOOLS_JIRA_MEDIATOR_ENABLED", "true")
+    monkeypatch.setattr(routes, "get_settings", lambda: SimpleNamespace(oauth_workload_name="adp-tools-dev-oauth-user"))
+    binding = {"connection_id": "owned-id", "revision": "revision-one", "account_id": "fixture-account", "resources_sha256": "a" * 64}
+    selected = AsyncMock()
+    monkeypatch.setattr(jira_oauth, "selected_jira_connection", selected)
+    context = SimpleNamespace(account_type="human", auth_source="jwt", org_id="tenant-one", user_id=HUMAN)
+    user = SimpleNamespace(id=HUMAN, team_id="team-one", user_kind="human", is_shadow=False)
+    monkeypatch.setattr(routes, "authenticate_human", AsyncMock(return_value=(context, user, "team-one")))
+    credential = SimpleNamespace(
+        id="owned-id",
+        org_id="tenant-one",
+        user_id=HUMAN,
+        team_id=None,
+        domain_app_id=None,
+        agent_consent=True,
+        secret_arn="agentcore-identity:adp-tools-dev-oauth-user:atlassian",
+        scopes={"oauth_scopes": ["read:jira-work", "read:me", "offline_access"]},
+        expires_at=None,
+    )
+    selected.return_value = (credential, object(), binding)
+    db.scalar.side_effect = [credential]
+    result = client.post(
+        "/internal/v1/tools/authorize",
+        json={"schema_version": "1.0", "tool": "jira___get_issue"},
+        headers={"x-adp-user-authorization": "Bearer synthetic-owner-jwt"},
+    )
+    assert result.status_code == 200, result.text
+    assert result.json()["connection_id"] == "owned-id"
+    assert result.json()["jira_connection"] == binding
     selected.assert_awaited_once_with(db, user_id=HUMAN, tenant_id="tenant-one")
     budget.assert_awaited_once()
 
@@ -1368,7 +1409,7 @@ def test_connector_parameters_survive_policy_and_discovery(decision_api, monkeyp
     policy["consented_tools"] = [tool_name]
     response = client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "action": "list"}, headers=HEADERS)
     assert response.status_code == 200
-    assert response.json()["tools"] == ([] if tool_name.startswith("slack.") else catalog)
+    assert response.json()["tools"] == ([] if connector == "jira" or tool_name.startswith("slack.") else catalog)
 
 
 def test_fresh_user_policy_catalogue_becomes_discoverable_only_after_consent(decision_api):
@@ -1641,3 +1682,70 @@ def test_github_disconnected_oauth_never_falls_back_to_present_legacy_pat(decisi
     db.scalar.assert_not_awaited()
     budget.assert_not_awaited()
     client.app.state.tool_activity_recorder.assert_not_called()
+
+
+@pytest.mark.parametrize("fault", ("other_site", "denied_issue", "missing_scope", "missing_consent", "disconnected"))
+def test_jira_unqualified_connection_cannot_reach_direct_target(decision_api, monkeypatch, fault):
+    client, _, _, policy, budget, db = decision_api
+    policy["allowed_tools"].append("jira.get_issue")
+    policy["consented_tools"].append("jira.get_issue")
+    policy["tool_max_cost_usd"]["jira.get_issue"] = "0.05"
+    monkeypatch.setattr(routes, "get_settings", lambda: SimpleNamespace(oauth_workload_name="adp-oauth-user"))
+    context = SimpleNamespace(account_type="human", auth_source="jwt", org_id="tenant-one", user_id=HUMAN)
+    owner = SimpleNamespace(id=HUMAN, team_id="team-one", user_kind="human", is_shadow=False)
+    monkeypatch.setattr(routes, "authenticate_human", AsyncMock(return_value=(context, owner, "team-one")))
+    db.scalar.return_value = (
+        SimpleNamespace(
+            id="owned-jira-pointer",
+            user_id=HUMAN,
+            org_id="tenant-one",
+            agent_consent=fault != "missing_consent",
+            scopes={"oauth_scopes": ["read:jira-work"] if fault != "missing_scope" else []},
+            secret_arn="agentcore-identity:adp-oauth-user:atlassian",
+            expires_at=None,
+        )
+        if fault != "disconnected"
+        else None
+    )
+    reply = client.post(
+        "/internal/v1/tools/authorize",
+        json={
+            "schema_version": "1.0",
+            "tool": "jira___get_issue",
+            "arguments": {
+                "cloudId": "00000000-0000-4000-8000-000000000002" if fault == "other_site" else "00000000-0000-4000-8000-000000000001",
+                "issueIdOrKey": "99999" if fault == "denied_issue" else "10001",
+            },
+        },
+        headers={"x-adp-user-authorization": "Bearer synthetic-owner-jwt"},
+    )
+    assert reply.status_code == 403 and reply.json()["detail"] == "jira_connection_unqualified"
+    db.scalar.assert_not_awaited()
+    budget.assert_not_awaited()
+    client.app.state.tool_activity_recorder.assert_not_called()
+
+
+def test_jira_unqualified_direct_target_is_not_discoverable(decision_api, monkeypatch):
+    client, _, _, policy, budget, db = decision_api
+    policy["allowed_tools"].append("jira.get_issue")
+    policy["consented_tools"].append("jira.get_issue")
+    policy["tool_max_cost_usd"]["jira.get_issue"] = "0.05"
+    policy["catalog"] = [
+        {
+            "name": "jira___get_issue",
+            "description": "Synthetic Jira issue read",
+            "inputSchema": {"type": "object", "properties": {}},
+        }
+    ]
+    context = SimpleNamespace(account_type="human", auth_source="jwt", org_id="tenant-one", user_id=HUMAN)
+    owner = SimpleNamespace(id=HUMAN, team_id="team-one", user_kind="human", is_shadow=False)
+    monkeypatch.setattr(routes, "authenticate_human", AsyncMock(return_value=(context, owner, "team-one")))
+    reply = client.post(
+        "/internal/v1/tools/authorize",
+        json={"schema_version": "1.0", "action": "list"},
+        headers={"x-adp-user-authorization": "Bearer synthetic-owner-jwt"},
+    )
+    assert reply.status_code == 200
+    assert not any(entry["name"] == "jira___get_issue" for entry in reply.json()["tools"])
+    db.scalar.assert_not_awaited()
+    budget.assert_not_awaited()

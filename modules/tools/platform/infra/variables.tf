@@ -231,6 +231,26 @@ variable "oauth_return_url" {
   }
 }
 
+variable "slack_user_oauth" {
+  description = "Use Slack's standard user-only OAuth flow for a new Terraform-owned app. Keep false for an existing native provider until a reviewed migration."
+  type        = bool
+  default     = false
+}
+
+variable "external_oauth_provider_arns" {
+  description = "Existing providers managed by Connections. References permit private targets without adopting or changing provider ownership."
+  type        = map(string)
+  default     = {}
+  validation {
+    condition = alltrue([for vendor, arn in var.external_oauth_provider_arns :
+      contains(["github", "atlassian", "slack"], vendor) &&
+      !contains(keys(var.oauth_provider_secret_ids), vendor) &&
+      arn == "arn:aws:bedrock-agentcore:${var.aws_region}:${var.aws_account_id}:token-vault/default/oauth2credentialprovider/adp-tools-${var.environment}-${vendor}-user"
+    ])
+    error_message = "External OAuth references must be the exact providers in this environment and must not also be managed by this Terraform state."
+  }
+}
+
 variable "github_mediator_endpoint" {
   description = "Protected IAM private-edge endpoint for the owner-bound GitHub user read; empty disables its gateway target."
   type        = string
@@ -248,6 +268,15 @@ variable "slack_mediator_endpoint" {
   validation {
     condition     = var.slack_mediator_endpoint == "" || can(regex("^https://[A-Za-z0-9-]+\\.execute-api\\.[a-z0-9-]+\\.amazonaws\\.com/[A-Za-z0-9_-]+/internal/v1/tools/slack/mcp$", var.slack_mediator_endpoint))
     error_message = "Slack mediator must use the exact private IAM edge route."
+  }
+}
+variable "jira_mediator_endpoint" {
+  description = "Protected IAM private-edge endpoint for the owned Jira user reader; empty disables its gateway target."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.jira_mediator_endpoint == "" || can(regex("^https://[A-Za-z0-9-]+\\.execute-api\\.[a-z0-9-]+\\.amazonaws\\.com/[A-Za-z0-9_-]+/internal/v1/tools/jira/mcp$", var.jira_mediator_endpoint))
+    error_message = "Jira mediator must use the exact private IAM edge route."
   }
 }
 

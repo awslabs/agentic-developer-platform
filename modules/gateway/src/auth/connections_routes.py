@@ -65,6 +65,7 @@ class StartConsent(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     chat_write: bool = False
+    reconnect: bool = False
 
 
 class CompleteConsent(BaseModel):
@@ -87,6 +88,13 @@ async def provider_status(
             status = await run_in_threadpool(setup.status, provider)
         except Exception:
             status = {"provider": provider, "service": service, "status": "unavailable"}
+        from src.internal.oauth_binding import connection_status
+
+        try:
+            status["connection_status"] = await connection_status(db, caller=caller, provider=provider, service=service)
+        except Exception:
+            status["connection_status"] = "unavailable"
+        status["tool_setup_required"] = os.environ.get(f"ADP_TOOLS_{service.upper()}_MEDIATOR_ENABLED") != "true"
         providers.append(status)
     return {"providers": providers}
 
@@ -124,19 +132,29 @@ async def start_connection(
     if scopes is None:
         raise HTTPException(status_code=503, detail={"error": "oauth_unavailable"})
     existing = await db.scalar(
-        select(UserCredential.id).where(
+        select(UserCredential).where(
             UserCredential.org_id == caller.org_id,
             UserCredential.user_id == caller.user_id,
             UserCredential.service == service,
             UserCredential.provider == "agentcore-identity",
         )
     )
-    if existing and not wants_write:
+    reconnect = body is not None and body.reconnect
+    if existing and not (wants_write or reconnect):
         raise HTTPException(status_code=409, detail={"error": "already_connected"})
+    snapshot = None
     if existing:
-        from src.internal.slack_oauth import selected_slack_connection
+        from src.internal.github_oauth import credential_digest
 
-        await selected_slack_connection(db, user_id=caller.user_id, tenant_id=caller.org_id)
+        if existing.agent_consent is not True:
+            raise HTTPException(409, detail={"error": "agent_consent_required", "message": "Allow agents to use this account before reconnecting."})
+        previous = await db.get(OAuthConnectionBinding, existing.id)
+        snapshot = {"credential_sha256": credential_digest(existing), "binding_revision": previous.revision if previous else None}
+        # An ordinary reconnect retains optional permissions previously granted.
+        if provider == "slack" and "chat:write" in (existing.scopes or {}).get("oauth_scopes", []):
+            scopes = ["users:read", "chat:write"]
+    if provider == "slack" and "chat:write" in scopes and os.environ.get("ADP_TOOLS_SLACK_MEDIATOR_ENABLED") != "true":
+        raise HTTPException(status_code=503, detail={"error": "oauth_unavailable"})
     state = secrets.token_urlsafe(32)
     provider_name = f"{workload_name.removesuffix('-oauth-user')}-{provider}-user"
     try:
@@ -169,6 +187,7 @@ async def start_connection(
             provider=provider,
             session_uri=response["sessionUri"],
             requested_scopes=scopes,
+            connection_snapshot=snapshot,
             expires_at=datetime.now(UTC) + timedelta(minutes=10),
         )
     )
@@ -226,13 +245,23 @@ async def complete_connection(
         )
         .with_for_update()
     )
-    previous_binding = None
-    if existing:
-        if not write_consent:
-            raise HTTPException(status_code=409, detail={"error": "already_connected"})
-        from src.internal.slack_oauth import selected_slack_connection
+    from src.internal.github_oauth import credential_digest
 
-        _, previous_binding, _ = await selected_slack_connection(db, user_id=caller.user_id, tenant_id=caller.org_id)
+    previous_binding = await db.get(OAuthConnectionBinding, existing.id) if existing else None
+    current_snapshot = (
+        None
+        if not existing
+        else {
+            "credential_sha256": credential_digest(existing),
+            "binding_revision": previous_binding.revision if previous_binding else None,
+        }
+    )
+    if current_snapshot != attempt.connection_snapshot:
+        raise HTTPException(409, detail={"error": "connection_changed", "message": "The connection changed. Start consent again."})
+    if existing and existing.agent_consent is not True:
+        raise HTTPException(403, detail={"error": "agent_consent_required"})
+    if attempt.provider == "atlassian" and not {"read:jira-work", "read:me"} <= set(scopes):
+        raise HTTPException(403, detail={"error": "reconnect_required", "message": "Connect Jira again to approve identity verification."})
     try:
         await run_in_threadpool(identity.complete_resource_token_auth, userIdentifier={"userId": caller.user_id}, sessionUri=attempt.session_uri)
     except Exception:
@@ -250,45 +279,36 @@ async def complete_connection(
         strict=True,
         agent_consent=True,
     )
+    from src.internal.credential_routes import _identity_access_token
+    from src.internal.oauth_binding import observe_connection
+    from src.shared.models.organization import User
+
+    owner = await db.scalar(
+        select(User).where(User.id == caller.user_id, User.org_id == caller.org_id, User.user_kind == "human", User.is_shadow.is_(False))
+    )
+    if owner is None:
+        raise HTTPException(403, "current human required")
+    token = await _identity_access_token(credential, owner, identity)
+    updated_binding = await observe_connection(credential, attempt.provider, token)
+    if previous_binding and previous_binding.provider_account_id != updated_binding.provider_account_id:
+        raise HTTPException(
+            403,
+            detail={
+                "error": f"{attempt.provider}_account_changed",
+                "message": "Use the same provider account, or disconnect before switching accounts.",
+            },
+        )
     if not existing:
         db.add(credential)
-    if attempt.provider == "github" and os.environ.get("ADP_TOOLS_GITHUB_MEDIATOR_ENABLED") == "true":
-        from src.internal.credential_routes import _identity_access_token
-        from src.internal.github_oauth import new_github_binding, observe_github_user
-        from src.shared.models.organization import User
-
-        owner = await db.scalar(select(User).where(User.id == caller.user_id, User.org_id == caller.org_id, User.user_kind == "human"))
-        if owner is None:
-            raise HTTPException(403, "current human required")
-        token = await _identity_access_token(credential, owner, identity)
-        observation = await observe_github_user(token)
-        db.add(new_github_binding(credential, observation))
-    if attempt.provider == "slack" and os.environ.get("ADP_TOOLS_SLACK_MEDIATOR_ENABLED") == "true":
-        from src.internal.credential_routes import _identity_access_token
-        from src.internal.slack_oauth import new_slack_binding
-        from src.internal.slack_reader import observe_slack_identity
-        from src.shared.models.organization import User
-
-        owner = await db.scalar(select(User).where(User.id == caller.user_id, User.org_id == caller.org_id, User.user_kind == "human"))
-        if owner is None:
-            raise HTTPException(403, "current human required")
-        token = await _identity_access_token(credential, owner, identity)
-        observation = await observe_slack_identity(token)
-        if write_consent and "chat:write" not in observation.scopes:
-            raise HTTPException(status_code=403, detail={"error": "write_scope_not_granted"})
-        if previous_binding and previous_binding.provider_account_id != f"{observation.team_id}:{observation.user_id}":
-            raise HTTPException(status_code=403, detail={"error": "slack_account_changed"})
-        if existing:
-            existing.scopes = {"oauth_scopes": scopes}
-            credential = existing
-        updated_binding = new_slack_binding(credential, observation)
-        if previous_binding:
-            previous_binding.revision = updated_binding.revision
-            previous_binding.credential_digest = updated_binding.credential_digest
-            previous_binding.observed_scopes = updated_binding.observed_scopes
-            previous_binding.verified_at = updated_binding.verified_at
-        else:
-            db.add(updated_binding)
+    else:
+        existing.scopes = credential.scopes
+        existing.expires_at = None
+        credential = existing
+    if previous_binding:
+        for field in ("revision", "credential_digest", "observed_scopes", "observed_resources", "verified_at"):
+            setattr(previous_binding, field, getattr(updated_binding, field))
+    else:
+        db.add(updated_binding)
     attempt.consumed_at = datetime.now(UTC)
     db.add(
         AuditLog(
@@ -317,7 +337,7 @@ async def disconnect_connection(
         "provider_token_revocation": "not_attempted",
         "revocation_complete": False,
         "provider_access_token_expires_at": None,
-        "private_assertion_max_seconds": 30 if provider == "github" else None,
+        "private_assertion_max_seconds": 30,
     }
     pointer = await db.scalar(
         select(UserCredential)

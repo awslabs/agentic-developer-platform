@@ -38,3 +38,7 @@ def test_registration_does_not_allow_replacement_or_general_secret_access():
         assert "/connections/oauth/" in arn and arn.endswith("-??????")
     for row in additions.values():
         assert all(not any(word in action for word in ["Delete", "Update", "Put", "*"]) for action in row["Action"])
+    progress = next(row for row in policy["Statement"] if row["Sid"] == "SlackAppSetupProgress")
+    assert progress["Action"] == ["secretsmanager:PutSecretValue"]
+    assert len(progress["Resource"]) == 1
+    assert progress["Resource"][0].endswith("secret:adp/dev/connections/oauth/slack-??????")

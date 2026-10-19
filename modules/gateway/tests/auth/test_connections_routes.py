@@ -62,6 +62,18 @@ def api(session, monkeypatch):
             oauth_workload_name="adp-tools-dev-oauth-user", oauth_return_url="https://example.com/api/auth/connections/oauth/return"
         ),
     )
+    from src.internal import credential_routes, github_oauth, jira_provider
+
+    monkeypatch.setattr(credential_routes, "_identity_access_token", AsyncMock(return_value="synthetic-owner-token"))
+    monkeypatch.setattr(
+        github_oauth, "observe_github_user", AsyncMock(return_value=github_oauth.GithubObservation("213", ("read:user",), {"id": 213}))
+    )
+    monkeypatch.setattr(jira_provider, "observe_jira_user", AsyncMock(return_value=jira_provider.JiraUserObservation("fixture-account")))
+    monkeypatch.setattr(
+        jira_provider,
+        "observe_jira_sites",
+        AsyncMock(return_value=(jira_provider.JiraSiteObservation("00000000-0000-4000-8000-000000000001", ("read:jira-work",)),)),
+    )
     identity = MagicMock()
     identity.get_workload_access_token_for_user_id.return_value = {"workloadAccessToken": "private-workload-token"}
     identity.get_resource_oauth2_token.return_value = {"authorizationUrl": "https://jira.example.com/authorize", "sessionUri": "opaque-session"}
@@ -85,7 +97,7 @@ async def test_jira_consent_creates_only_owner_pointer_after_callback(api, sessi
     assert started.json()["authorization_url"] == "https://jira.example.com/authorize"
     assert started.json()["session_uri"] == "opaque-session"
     params = identity.get_resource_oauth2_token.call_args.kwargs
-    assert params["scopes"] == ["read:jira-work"]
+    assert params["scopes"] == ["read:jira-work", "read:me", "offline_access"]
     assert params["oauth2Flow"] == "USER_FEDERATION"
     assert params["forceAuthentication"] is True
     assert params["resourceOauth2ReturnUrl"] == "https://example.com/api/auth/connections/oauth/return"
@@ -93,7 +105,7 @@ async def test_jira_consent_creates_only_owner_pointer_after_callback(api, sessi
     state = started.json()["state"]
     assert state == params["customState"]
     attempt = (await session.execute(select(OAuthConnectionAttempt))).scalar_one()
-    assert attempt.requested_scopes == ["read:jira-work"]
+    assert attempt.requested_scopes == ["read:jira-work", "read:me", "offline_access"]
     result = client.post("/auth/connections/oauth/return", json={"state": state, "session_uri": "opaque-session"})
     assert result.status_code == 201, result.text
     assert "token" not in result.text
@@ -103,7 +115,7 @@ async def test_jira_consent_creates_only_owner_pointer_after_callback(api, sessi
     assert rows[0].org_id == "org-acme" and rows[0].user_id == "user-alice"
     assert rows[0].service == "jira" and rows[0].provider == "agentcore-identity"
     assert rows[0].credential_type == "oauth_token" and rows[0].secret_arn.startswith("agentcore-identity:")
-    assert rows[0].scopes == {"oauth_scopes": ["read:jira-work"]}
+    assert rows[0].scopes == {"oauth_scopes": ["read:jira-work", "read:me", "offline_access"]}
     receipts = (await session.execute(select(AuditLog).where(AuditLog.event_type == "oauth_connection_created"))).scalars().all()
     assert len(receipts) == 1
     assert receipts[0].actor_id == "user-alice" and receipts[0].org_id == "org-acme"
@@ -379,7 +391,7 @@ async def test_disconnect_removes_only_owned_pointer_and_cancels_pending_consent
         credential_type="oauth_token",
         provider="agentcore-identity",
         secret_arn="agentcore-identity:adp-tools-dev-oauth-user:atlassian",
-        scopes={"oauth_scopes": ["read:jira-work"]},
+        scopes={"oauth_scopes": ["read:jira-work", "read:me", "offline_access"]},
         agent_consent=True,
     )
     session.add(pointer)
@@ -395,7 +407,7 @@ async def test_disconnect_removes_only_owned_pointer_and_cancels_pending_consent
         "status": "disconnected",
         "identity_token_revoked": False,
         "provider_access_token_expires_at": None,
-        "private_assertion_max_seconds": None,
+        "private_assertion_max_seconds": 30,
         "provider_token_revocation": "not_attempted",
         "revocation_complete": False,
     }
@@ -403,7 +415,7 @@ async def test_disconnect_removes_only_owned_pointer_and_cancels_pending_consent
     receipts = (await session.execute(select(AuditLog).where(AuditLog.event_type == "oauth_connection_disconnected"))).scalars().all()
     assert len(receipts) == 1
     assert receipts[0].details["connection_id"] == "oauth-alice"
-    assert receipts[0].details["private_assertion_max_seconds"] is None
+    assert receipts[0].details["private_assertion_max_seconds"] == 30
     assert receipts[0].details["provider_token_revocation"] == "not_attempted"
     assert receipts[0].details["revocation_complete"] is False
     assert receipts[0].details["provider_access_token_expires_at"] is None

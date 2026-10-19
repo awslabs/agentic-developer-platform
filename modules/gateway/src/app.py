@@ -78,6 +78,7 @@ UNIT_MODULES = [
     "src.internal.tools_knowledge",
     "src.internal.tools_github",
     "src.internal.tools_slack",
+    "src.internal.tools_jira",
     "src.agentauth.task_routes",
     # #5796: the publication protocol's claim/settle/sweep adapters. Separate
     # from task_routes because these serve the platform's own publisher and

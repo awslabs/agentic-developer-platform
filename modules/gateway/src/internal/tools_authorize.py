@@ -449,6 +449,7 @@ async def tools_authorize(
     deployed = {entry["name"] for entry in catalogue["tools"]}
     entitlements = {}
     current_connection_scopes = {}
+    jira_connection = None
     github_connection = None
     slack_connection = None
     slack_post_ready = False
@@ -525,6 +526,17 @@ async def tools_authorize(
         except HTTPException as exc:
             if exc.status_code != 403:
                 raise
+    if os.environ.get("ADP_TOOLS_JIRA_MEDIATOR_ENABLED") == "true" and bearer and (body.action == "list" or body.tool == "jira___get_issue"):
+        from src.internal.jira_oauth import selected_jira_connection
+
+        try:
+            jira_credential, _, jira_connection = await selected_jira_connection(db, user_id=human_id, tenant_id=tenant_id)
+            current_connection_scopes["jira___get_issue"] = jira_credential.scopes["oauth_scopes"]
+        except HTTPException as exc:
+            if exc.status_code != 403:
+                raise
+    if body.action == "call" and body.tool.startswith("jira___") and (body.tool != "jira___get_issue" or jira_connection is None):
+        raise HTTPException(403, "jira_connection_unqualified")
     if os.environ.get("ADP_TOOLS_GITHUB_MEDIATOR_ENABLED") == "true" and bearer and (body.action == "list" or body.tool == "github___get_user"):
         from src.internal.github_oauth import selected_github_connection
 
@@ -594,6 +606,8 @@ async def tools_authorize(
     connection = (
         github_connection
         if body.tool == "github___get_user"
+        else jira_connection
+        if body.tool == "jira___get_issue"
         else slack_connection
         if body.tool in {"slack___get_user", "slack___post_message"}
         else None
@@ -609,12 +623,13 @@ async def tools_authorize(
         catalog = [
             entry
             for entry in catalog
-            if not isinstance(entry, dict) or not str(entry.get("name", "")).startswith(("knowledge___", "credentials___", "github___", "slack___"))
+            if not isinstance(entry, dict)
+            or not str(entry.get("name", "")).startswith(("knowledge___", "credentials___", "github___", "jira___", "slack___"))
         ]
         catalog.extend(
             {"name": entry["name"].replace(".", "___", 1), "description": entry["description"], "inputSchema": entry["inputSchema"]}
             for entry in catalogue["tools"]
-            if entry.get("connector") in {"knowledge", "credentials", "github", "slack"}
+            if entry.get("connector") in {"knowledge", "credentials", "github", "jira", "slack"}
         )
         try:
             tools = [ToolDescription.model_validate(entry) for entry in catalog]
@@ -623,7 +638,8 @@ async def tools_authorize(
         listing = [
             tool.model_dump(by_alias=True)
             for tool in tools
-            if (not tool.name.startswith("github___") or github_connection is not None)
+            if (not tool.name.startswith("jira___") or jira_connection is not None)
+            and (not tool.name.startswith("github___") or github_connection is not None)
             and (
                 not tool.name.startswith("slack___")
                 or tool.name == "slack___get_user"
@@ -692,6 +708,8 @@ async def tools_authorize(
         "github_connection": github_connection if body.tool == "github___get_user" else None,
         "slack_connection": slack_connection if body.tool in {"slack___get_user", "slack___post_message"} else None,
     }
+    if body.tool == "jira___get_issue":
+        decision["jira_connection"] = jira_connection
     if body.action == "list":
         decision["tools"] = listing
         decision["dynamic_catalogue_unavailable"] = any(

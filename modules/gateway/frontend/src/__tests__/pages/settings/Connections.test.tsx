@@ -30,10 +30,10 @@ vi.mock('@/services/connections', () => ({
 vi.mock('@/services/workspaces', () => ({ switchWorkspace: vi.fn() }));
 vi.mock('@/components/aws/BedrockAccountSelector', () => ({ BedrockAccountSelector: () => null }));
 vi.mock('@/services/credentials', async (importOriginal) => ({ ...await importOriginal<typeof import('@/services/credentials')>(), listCredentials: vi.fn(), deleteCredential: vi.fn(), setCredentialAgentConsent: vi.fn() }));
-vi.mock('@/services/oauthConnections', () => ({ startOAuthConnection: vi.fn(), completeOAuthConnection: vi.fn(), disconnectOAuthConnection: vi.fn(), getOAuthProviders: vi.fn(), getOAuthApp: vi.fn(), registerOAuthApp: vi.fn() }));
+vi.mock('@/services/oauthConnections', () => ({ startOAuthConnection: vi.fn(), completeOAuthConnection: vi.fn(), disconnectOAuthConnection: vi.fn(), getOAuthProviders: vi.fn(), getOAuthApp: vi.fn(), registerOAuthApp: vi.fn(), automateSlackApp: vi.fn() }));
 import { switchWorkspace } from '@/services/workspaces';
 import { deleteCredential, listCredentials, setCredentialAgentConsent } from '@/services/credentials';
-import { startOAuthConnection, completeOAuthConnection, disconnectOAuthConnection, getOAuthProviders, getOAuthApp, registerOAuthApp } from '@/services/oauthConnections';
+import { startOAuthConnection, completeOAuthConnection, disconnectOAuthConnection, getOAuthProviders, getOAuthApp, registerOAuthApp, automateSlackApp } from '@/services/oauthConnections';
 
 // Connections calls useAuth() to read the current user (free-tier banner gating)
 // and hasRole for platform_admin check. Mock both.
@@ -168,6 +168,48 @@ describe('Connections Page', () => {
       await screen.findAllByText('Unavailable');
       expect(screen.queryByRole('button', { name: 'Set up Atlassian (Jira)' })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Connect Atlassian (Jira)' })).not.toBeInTheDocument();
+    });
+
+    it('automates Slack setup without showing client credentials to the administrator', async () => {
+      mockUseAuth.mockReturnValue({ user: { orgId: 'org-test' }, hasRole: () => true });
+      const app = { provider: 'slack', service: 'slack', status: 'setup_required' as const,
+        developer_url: 'https://api.slack.com/apps', scopes: ['users:read'] };
+      vi.mocked(getOAuthProviders).mockResolvedValue({ providers: [app] });
+      vi.mocked(getOAuthApp).mockResolvedValue(app);
+      vi.mocked(automateSlackApp).mockResolvedValue({ ...app, status: 'registered', automation_state: 'ready',
+        callback_configured: true, callback_url: 'https://bedrock-agentcore.us-east-1.amazonaws.com/identities/oauth2/callback/fixture' });
+      renderConnections();
+      await userEvent.click(await screen.findByRole('button', { name: 'Set up Slack' }));
+      await userEvent.type(await screen.findByLabelText('App configuration access token'), 'private-configuration-token');
+      await userEvent.click(screen.getByRole('button', { name: 'Create and register Slack app' }));
+      expect(await screen.findByText('ADP saved this callback in Slack. You can now connect your account.')).toBeInTheDocument();
+      expect(automateSlackApp).toHaveBeenCalledExactlyOnceWith('private-configuration-token');
+      expect(registerOAuthApp).not.toHaveBeenCalled();
+      expect(window.sessionStorage.getItem('private-configuration-token')).toBeNull();
+      expect(screen.queryByLabelText('App configuration access token')).not.toBeInTheDocument();
+    });
+
+    it('requires explicit reconnect for an unqualified Jira account without deleting it', async () => {
+      vi.mocked(getOAuthProviders).mockResolvedValue({ providers: [{ provider: 'atlassian', service: 'jira',
+        status: 'registered', connection_status: 'reconnect_required', tool_setup_required: true }] });
+      vi.mocked(listCredentials).mockResolvedValue([{ id: 'pointer', scope: 'user', service: 'jira', credential_type: 'oauth_token',
+        provider: 'agentcore-identity', agent_consent: true, scopes: { oauth_scopes: ['read:jira-work'] } }] as never);
+      vi.mocked(startOAuthConnection).mockRejectedValue(new Error('Consent preview stopped'));
+      renderConnections();
+      await userEvent.click(await screen.findByRole('button', { name: 'Reconnect Atlassian (Jira)' }));
+      expect(startOAuthConnection).toHaveBeenCalledExactlyOnceWith('atlassian', false, true);
+      expect(disconnectOAuthConnection).not.toHaveBeenCalled();
+      expect(deleteCredential).not.toHaveBeenCalled();
+    });
+
+    it('shows remaining tool activation even after an account is verified', async () => {
+      vi.mocked(getOAuthProviders).mockResolvedValue({ providers: [{ provider: 'atlassian', service: 'jira',
+        status: 'registered', connection_status: 'verified', tool_setup_required: true }] });
+      vi.mocked(listCredentials).mockResolvedValue([{ id: 'pointer', scope: 'user', service: 'jira', credential_type: 'oauth_token',
+        provider: 'agentcore-identity', agent_consent: true, scopes: { oauth_scopes: ['read:jira-work', 'read:me'] } }] as never);
+      renderConnections();
+      expect(await screen.findByText('Account verified')).toBeInTheDocument();
+      expect(screen.getByText(/administrator still needs to activate tools/)).toBeInTheDocument();
     });
 
     it('registers an app inside its existing card and shows the exact provider callback', async () => {
