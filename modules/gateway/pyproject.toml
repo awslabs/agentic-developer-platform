@@ -47,6 +47,7 @@ dependencies = [
     "pyyaml>=6.0",
     "websockets==17.1",
     "pyarrow==23.0.1",
+    "regex==2026.9.29",
 ]
 
 [project.optional-dependencies]

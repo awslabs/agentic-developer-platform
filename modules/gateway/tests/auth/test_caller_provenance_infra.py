@@ -159,7 +159,7 @@ class TestEveryRouteMapsTheIdentityHeader:
         # method.request.header reference) would forward the client's value.
         match = re.search(rf'"{re.escape(CALLER_HEADER_PARAM)}"\s*=\s*"(.*?)"', tf)
         assert match is not None
-        blank_local = re.search(r"blank_caller_identity = \{(.*?)\}", tf, re.DOTALL)
+        blank_local = re.search(r"blank_caller_identity = \{(.*?)\n  \}", tf, re.DOTALL)
         assert blank_local is not None, "local.blank_caller_identity must exist"
         assert "\"''\"" in blank_local.group(1), "blanking must use API Gateway's static-literal syntax, not a header passthrough"
         assert "method.request.header" not in blank_local.group(1)
@@ -170,10 +170,10 @@ class TestEdgeProofIsNotLogged:
     def test_data_tracing_is_disabled_when_edge_proof_is_injected(self):
         tf = APIGW_MAIN_TF.read_text()
 
-        verified_mapping = re.search(r"verified_caller_identity = \{(.*?)\}", tf, re.DOTALL)
+        verified_mapping = re.search(r"verified_caller_identity = \{(.*?)\n  \}", tf, re.DOTALL)
         assert verified_mapping is not None
         assert PROVENANCE_HEADER_PARAM in verified_mapping.group(1)
-        assert "random_password.edge_provenance.result" in verified_mapping.group(1)
+        assert "var.edge_provenance_secret" in verified_mapping.group(1)
 
         settings_start = tf.index('resource "aws_api_gateway_method_settings" "all"')
         settings_end = tf.index('\nresource "', settings_start + 1)
@@ -412,12 +412,12 @@ ok() { printf 'OK: %s\n' "$1"; }
 class TestEdgeProvenanceSecret:
     def test_iam_routes_set_identity_and_independent_proof(self):
         tf = APIGW_MAIN_TF.read_text()
-        verified_local = re.search(r"verified_caller_identity = \{(.*?)\}", tf, re.DOTALL)
+        verified_local = re.search(r"verified_caller_identity = \{(.*?)\n  \}", tf, re.DOTALL)
 
         assert verified_local is not None
         assert '"context.identity.userArn"' in verified_local.group(1)
         assert PROVENANCE_HEADER_PARAM in verified_local.group(1)
-        assert "random_password.edge_provenance.result" in verified_local.group(1)
+        assert "var.edge_provenance_secret" in verified_local.group(1)
 
     def test_proof_is_stored_as_secure_ssm_parameter(self):
         tf = APIGW_MAIN_TF.read_text()

@@ -37,6 +37,7 @@ import secrets
 import string
 import threading
 import time
+from collections import OrderedDict
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -47,6 +48,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.auth.client_source import login_source
 from src.auth.cognito_jwt import CognitoTokenClaims, get_cognito_validator
 from src.shared.config import get_settings
 from src.shared.database import get_db
@@ -102,7 +104,7 @@ class CliRefreshUnavailableError(Exception):
 # and lazy abuse; the DB rows it protects expire in minutes anyway.
 _START_RATE_LIMIT = 10  # requests
 _START_RATE_WINDOW_SECONDS = 60
-_start_times: dict[str, list[float]] = {}
+_start_times: OrderedDict[str, list[float]] = OrderedDict()
 _start_lock = threading.Lock()
 
 
@@ -198,6 +200,10 @@ def _normalize_user_code(raw: str) -> str:
 def _check_start_rate(client_ip: str) -> None:
     now = time.monotonic()
     with _start_lock:
+        while _start_times and now - next(iter(_start_times.values()))[-1] >= _START_RATE_WINDOW_SECONDS:
+            _start_times.popitem(last=False)
+        if client_ip not in _start_times and len(_start_times) >= 10_000:
+            raise HTTPException(429, "Too many CLI login attempts; wait a minute.")
         times = [t for t in _start_times.get(client_ip, []) if now - t < _START_RATE_WINDOW_SECONDS]
         if len(times) >= _START_RATE_LIMIT:
             raise HTTPException(
@@ -206,9 +212,7 @@ def _check_start_rate(client_ip: str) -> None:
             )
         times.append(now)
         _start_times[client_ip] = times
-        # Bound the dict itself so a rotating-IP scan cannot grow it forever.
-        if len(_start_times) > 10_000:
-            _start_times.clear()
+        _start_times.move_to_end(client_ip)
 
 
 async def _get_cognito_claims(
@@ -399,7 +403,7 @@ def get_token_minter() -> CliTokenMinter:
 )
 async def start_cli_login(request: Request, db: AsyncSession = Depends(get_db)) -> StartResponse:
     _require_cli_client_configured()
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = login_source(request)
     _check_start_rate(client_ip)
 
     device_code = secrets.token_urlsafe(48)

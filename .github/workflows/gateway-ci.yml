@@ -194,6 +194,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  broker-test:
+    name: Broker Unit Tests
+    runs-on: arc-runner-org
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Check OAuth login and signing-key rollout
+        run: |
+          pip install pytest -r modules/gateway/lambda/github-auth-broker/requirements.txt
+          python -m pytest modules/gateway/lambda/github-auth-broker/tests/ -q
+
   lint:
     name: Lint
     runs-on: arc-runner-org

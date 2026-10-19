@@ -483,6 +483,9 @@ def create_app() -> FastAPI:
     # TokenContextMiddleware must be added LAST so it runs FIRST in the request chain.
     # It extracts the Cognito JWT and sets request.state.token_context before
     # budget and rate-limit middleware access it.
+    from src.shared.middleware.proxy_body_limit import ProxyBodyLimitMiddleware
+
+    app.add_middleware(ProxyBodyLimitMiddleware)
     app.add_middleware(TokenContextMiddleware)
     logger.info("Token context middleware enabled")
     app.add_middleware(ShutdownAdmissionMiddleware, gateway=app)

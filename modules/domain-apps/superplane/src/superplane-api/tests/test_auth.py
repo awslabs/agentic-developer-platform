@@ -2854,6 +2854,15 @@ class TestEveryDomainRouteRefusesUnauthorizedCallers:
             path = path.replace(placeholder, str(uuid.uuid4()))
         return path
 
+    @pytest.fixture(autouse=True)
+    def isolate_authorization_from_request_throttling(self, monkeypatch):
+        # This inventory deliberately makes hundreds of requests from one caller.
+        # Exercise every route's auth guard, including those after the quota would
+        # trip; real quota enforcement has separate end-to-end regression tests.
+        from app.middleware.rate_limit import RateLimitEntry
+
+        monkeypatch.setattr(RateLimitEntry, "is_allowed", lambda *args: True)
+
     @pytest.mark.asyncio
     async def test_no_credential_is_always_401_or_403(self, client, enforcing):
         offenders = []

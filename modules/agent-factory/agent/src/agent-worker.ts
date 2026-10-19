@@ -1,3 +1,4 @@
+import { archiveGitChanges } from './git-changes-archive';
 import { withIssueAuthoring } from './issue-authoring';
 import { developerRecoveryContext } from './developer-recovery';
 import { writeFailureReport } from './failure-report';
@@ -1987,7 +1988,6 @@ async function uploadGitChangesToS3(): Promise<void> {
     const { execSync } = await import('child_process');
     const { S3Client, PutObjectCommand } = await import('@aws-sdk/client-s3');
     const fs = await import('fs');
-    const path = await import('path');
 
     // Check if there are any changes (committed but not pushed, or uncommitted)
     const status = execSync('git status --porcelain', { cwd: CWD, encoding: 'utf-8' }).trim();
@@ -2004,23 +2004,11 @@ async function uploadGitChangesToS3(): Promise<void> {
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
     const tarFile = `/tmp/git-changes-${ISSUE_NUMBER}-${timestamp}.tar.gz`;
 
-    // Get list of changed files
-    const changedFiles = execSync(
-      'git diff --name-only HEAD 2>/dev/null; git diff --name-only --cached 2>/dev/null; git diff --name-only origin/main..HEAD 2>/dev/null',
-      { cwd: CWD, encoding: 'utf-8' }
-    ).trim().split('\n').filter(f => f.length > 0);
-
-    const uniqueFiles = [...new Set(changedFiles)].filter(f => {
-      try { fs.statSync(path.join(CWD, f)); return true; } catch { return false; }
-    });
-
+    const uniqueFiles = archiveGitChanges(CWD, tarFile);
     if (uniqueFiles.length === 0) {
       log('INFO', 'No changed files to backup');
       return;
     }
-
-    // Tar the changed files
-    execSync(`tar czf ${tarFile} ${uniqueFiles.join(' ')}`, { cwd: CWD, stdio: 'pipe' });
 
     // Upload to S3.
     // Issue #4184: this is the one fallback site that loses IRREPLACEABLE work —

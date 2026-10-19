@@ -402,7 +402,8 @@ locals {
 }
 
 module "cloudfront" {
-  source = "./modules/cloudfront"
+  client_provenance_secret = var.enable_api_gateway ? random_password.edge_provenance[0].result : ""
+  source                   = "./modules/cloudfront"
 
   environment                    = var.environment
   name_prefix                    = local.name_prefix
@@ -817,6 +818,7 @@ module "orchestration_tick" {
 # =============================================================================
 
 module "api_gateway" {
+  edge_provenance_secret              = random_password.edge_provenance[0].result
   automation_permissions_boundary_arn = var.automation_permissions_boundary_arn
   count                               = var.enable_api_gateway ? 1 : 0
   source                              = "./modules/api-gateway"

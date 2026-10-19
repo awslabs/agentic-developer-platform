@@ -20,6 +20,7 @@ from src.agentauth.chat_event_journal import ChatEventJournal
 from src.agentauth.chat_session_cleanup import request_session_end
 from src.agentauth.chat_session_mailbox import CHAT_EXECUTORS, ChatSessionMailbox
 from src.auth.dependencies import get_current_user
+from src.chat_logging.scrub_executor import ScrubCapacityError, run_scrub
 from src.chat_logging.scrubber import RegexScrubber
 from src.features.routes import _is_enabled
 from src.shared.database import get_db
@@ -457,4 +458,7 @@ async def show_session(
         from src.orchestration.chat_tasks import enrich
 
         return await enrich(row, user, request, db)
-    return project(row, user)
+    try:
+        return await run_scrub(project, row, user)
+    except ScrubCapacityError:
+        raise unavailable() from None

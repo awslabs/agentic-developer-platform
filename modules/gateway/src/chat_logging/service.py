@@ -19,7 +19,8 @@ from src.chat_logging.comprehend_client import PII_DETECTION_FAILED_PLACEHOLDER,
 from src.chat_logging.config import ScrubLevel, get_chat_logging_settings
 from src.chat_logging.s3_writer import ChatLogS3Writer
 from src.chat_logging.schemas import ChatLog, ChatLogRequest, ChatLogResponse, ScrubbingMetadata, UsageInfo
-from src.chat_logging.scrubber import ScrubPipeline
+from src.chat_logging.scrub_executor import ScrubCapacityError, run_scrub
+from src.chat_logging.scrubber import SCRUB_LIMIT_PLACEHOLDER, ScrubPipeline, ScrubResult
 from src.shared.config import get_settings
 
 logger = logging.getLogger(__name__)
@@ -232,13 +233,17 @@ class ChatLoggingService:
         """
         try:
             # Step 1: Apply basic scrubbing (headers + regex)
-            scrubbed_request, request_result = self._scrub_pipeline.scrub_request(
-                request_body.copy(),
-                headers,
-            )
-            scrubbed_response, response_result = self._scrub_pipeline.scrub_response(
-                response_body.copy(),
-            )
+            try:
+                (scrubbed_request, request_result), (scrubbed_response, response_result) = await run_scrub(
+                    lambda: (
+                        self._scrub_pipeline.scrub_request(request_body.copy(), headers),
+                        self._scrub_pipeline.scrub_response(response_body.copy()),
+                    )
+                )
+            except ScrubCapacityError:
+                scrubbed_request = {"messages": [{"content": SCRUB_LIMIT_PLACEHOLDER}]}
+                scrubbed_response = {"content": SCRUB_LIMIT_PLACEHOLDER}
+                request_result = response_result = ScrubResult(content=None, redactions_count=1, patterns_matched=["scrub_limit"])
 
             # Track scrubbing metadata
             total_redactions = request_result.redactions_count + response_result.redactions_count
