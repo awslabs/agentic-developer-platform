@@ -3,6 +3,8 @@
 import hashlib
 import importlib.util
 import io
+import os
+import stat
 import tarfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -236,3 +238,27 @@ def test_image_provisioner_passes_release_pins_to_installer_cli(tmp_path, monkey
     assert seen == [(manifest, archive, {"expected_source_revision": "a" * 40,
                                         "expected_profile_revision": "crew-r1"})]
     assert json.loads(capsys.readouterr().out) == {"profile_revision": "crew-r1"}
+
+
+def test_install_under_the_first_boot_umask_leaves_the_bundle_usable_by_the_agent_user(tmp_path):
+    """crew-bootstrap.sh runs with umask 077. Extracted that way every directory is 0700 and the
+    agent user cannot execute node or kirocrew (dev 2026-10-19, #8223). The installer must
+    normalise the tree: directories 0755, files world-readable, execute bits preserved, and the
+    prefix and its parent traversable."""
+    archive, manifest = bundle(tmp_path)
+    prefix, units = tmp_path / "opt" / "crew", tmp_path / "units"
+    previous = os.umask(0o077)
+    try:
+        INSTALLER.install(manifest, archive, prefix=prefix, unit_dir=units, run=runner([]))
+    finally:
+        os.umask(previous)
+    revision = prefix / "crew-r1"
+    for ancestor in (prefix.parent, prefix, revision):
+        assert stat.S_IMODE(ancestor.stat().st_mode) == 0o755, ancestor
+    for directory, _folders, files in os.walk(revision):
+        assert stat.S_IMODE(Path(directory).stat().st_mode) == 0o755, directory
+        for name in files:
+            mode = stat.S_IMODE((Path(directory) / name).stat().st_mode)
+            assert mode & 0o444 == 0o444, (directory, name, oct(mode))
+    assert stat.S_IMODE((revision / "venv/bin/kirocrew").stat().st_mode) == 0o755
+    assert stat.S_IMODE((revision / "default-agent.json").stat().st_mode) == 0o644

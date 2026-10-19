@@ -226,7 +226,10 @@ def test_workspace_mount_command_addresses_the_disk_by_volume_id_and_never_forma
     assert command.index("= xfs ]") < command.index("mkfs.xfs")
     assert "mountpoint -q /mnt/crew || mount -t xfs -o noatime,nodev,nosuid" in command
     assert "LABEL=adp-crew /mnt/crew xfs noatime,nodev,nosuid,nofail 0 2" in command
-    assert command.endswith('[ "$(stat -c %u /mnt/crew)" = 0 ]'), "the restore helper requires a root-owned home"
+    assert command.endswith('{ [ -n "$(ls -A /mnt/crew)" ] || chown root:root /mnt/crew; }'), (
+        "an EMPTY home goes back to root for the restore helper's trust check; content is never touched"
+    )
+    assert "stat -c" not in command, "after a restore the home belongs to agent; readiness must not insist on root"
     assert "echo" not in command and "printf 'crew" not in command
 
 

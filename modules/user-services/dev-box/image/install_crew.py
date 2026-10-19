@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tarfile
 import tempfile
@@ -95,6 +96,29 @@ def _profile(manifest: dict) -> tuple[str, str]:
     return revision, checksum
 
 
+def _expose(root: Path) -> None:
+    """Make an extracted tree usable by the unprivileged ``agent`` user.
+
+    The first-boot script runs under ``umask 077`` (its inputs include secrets), so tar
+    extraction and ``mkdir`` produce 0700 directories: on dev 2026-10-19 all 3113 bundle
+    directories were root-only and ``runuser -u agent -- node`` failed with "Permission
+    denied", so Crew could never start (#8223). Directories become 0755 and files gain
+    world-read; execute bits and everything else stay as the bundle shipped them. Symlinks
+    are left alone (their targets are normalised in the same walk).
+    """
+    for directory, folders, files in os.walk(root, followlinks=False):
+        current = Path(directory)
+        if not current.is_symlink():
+            os.chmod(current, 0o755)
+        for name in files:
+            entry = current / name
+            if entry.is_symlink():
+                continue
+            mode = stat.S_IMODE(entry.lstat().st_mode)
+            if mode & 0o444 != 0o444:
+                os.chmod(entry, mode | 0o444)
+
+
 def _unpack(bundle: Path, destination: Path) -> None:
     with tarfile.open(bundle, "r:gz") as archive:
         members = archive.getmembers()
@@ -104,6 +128,7 @@ def _unpack(bundle: Path, destination: Path) -> None:
             archive.extractall(destination, members=members, filter="data")
         except tarfile.FilterError as error:
             raise ValueError("Crew bundle contains unsafe paths") from error
+    _expose(destination)
     required = ("venv/bin/kirocrew", "clients/node_modules/.bin/claude",
                 "clients/node_modules/.bin/claude-agent-acp", "default-agent.json",
                 "models/qwen3-embedding-0.6b-q8_0.gguf", "host/node",
@@ -125,6 +150,10 @@ def install(manifest: dict, bundle: Path, *, prefix: Path = Path("/opt/adp/crew"
         raise ValueError("installation paths cannot be links")
     prefix.mkdir(parents=True, exist_ok=True)
     unit_dir.mkdir(parents=True, exist_ok=True)
+    # Same umask: the prefix and its parent must stay traversable for the agent user.
+    for ancestor in (prefix, prefix.parent):
+        if not ancestor.is_symlink():
+            os.chmod(ancestor, 0o755)
     with (prefix / ".install.lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         current = prefix / "current"
@@ -146,6 +175,7 @@ def install(manifest: dict, bundle: Path, *, prefix: Path = Path("/opt/adp/crew"
             try:
                 _unpack(bundle, staging)
                 (staging / "profile.json").write_text(json.dumps(manifest, sort_keys=True) + "\n")
+                os.chmod(staging / "profile.json", 0o644)  # written under umask 077; not a secret
                 os.replace(staging, target)
             finally:
                 if staging.exists():

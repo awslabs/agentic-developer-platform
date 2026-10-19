@@ -98,8 +98,10 @@ def workspace_mount_command(volume_id):
     (#8223). The device is addressed by its EBS volume id (Nitro exposes it as the NVMe
     serial), so a wrong disk can never be touched. It is formatted ONLY when it carries no
     filesystem at all; any other filesystem fails the chain and nothing is overwritten. The
-    mount is idempotent and recorded in fstab (nofail) so a reboot keeps it. Prints nothing
-    on success so the readiness readback stays exactly "crew-profile-ok..." lines.
+    mount is idempotent and recorded in fstab (nofail) so a reboot keeps it. An empty home is
+    handed back to root (the restore helper's trust check; a failed restore leaves it owned by
+    agent), a home with content is never touched. Prints nothing on success so the readiness
+    readback stays exactly "crew-profile-ok..." lines.
     """
     if not re.fullmatch(r"vol-[0-9a-f]{8,17}", volume_id or ""):
         return "false"
@@ -112,7 +114,10 @@ def workspace_mount_command(volume_id):
         f" && mkdir -p -m 0755 {WORKSPACE_HOME}"
         f" && {{ mountpoint -q {WORKSPACE_HOME} || mount -t xfs -o noatime,nodev,nosuid \"$WS\" {WORKSPACE_HOME}; }}"
         f" && {{ grep -q ' {WORKSPACE_HOME} ' /etc/fstab || printf '%s\\n' {shlex.quote(fstab)} >> /etc/fstab; }}"
-        f" && [ \"$(stat -c %u {WORKSPACE_HOME})\" = 0 ]"
+        # restore_crew_host.py needs an EMPTY home owned by root; a failed restore leaves an
+        # empty home owned by agent (it chowns before configuring), so hand it back to root.
+        # A home with content is never touched.
+        f" && {{ [ -n \"$(ls -A {WORKSPACE_HOME})\" ] || chown root:root {WORKSPACE_HOME}; }}"
     )
 
 
