@@ -27,6 +27,11 @@ ConditionPathExists=/run/adp/crew-host.json
 ConditionPathExists=/run/adp/crew-model.json
 
 [Service]
+# No PrivateTmp/ProtectSystem/Read*Paths here or on the host service: Kiro Crew admits the
+# owner-token bootstrap only from a process in its own user AND mount namespace
+# (local_owner_bootstrap_allowed), and the dashboard custody that mints the link runs in
+# adp-crew-host.service. Separate sandboxes made every mint 403 (dev 2026-10-19, #8223).
+# Filesystem exposure is bounded by User=agent, the bundle permissions and /run/adp modes.
 User=agent
 Group=agent
 WorkingDirectory=/mnt/crew
@@ -36,10 +41,6 @@ Environment=PATH=/opt/adp/crew/current/clients/node_modules/.bin:/opt/adp/crew/c
 ExecStart=/opt/adp/crew/current/host/node /opt/adp/crew/current/host/crew-host-model.js
 Restart=on-failure
 NoNewPrivileges=true
-PrivateTmp=true
-ProtectSystem=strict
-ReadWritePaths=/mnt/crew
-ReadOnlyPaths=/run/adp
 
 [Install]
 WantedBy=multi-user.target
@@ -62,10 +63,6 @@ ExecStartPre=+/usr/bin/python3 /opt/adp/crew/write_host_certificate.py
 ExecStart=/opt/adp/crew/current/host/node /opt/adp/crew/current/host/crew-host-dashboard.js
 Restart=on-failure
 NoNewPrivileges=true
-PrivateTmp=true
-ProtectSystem=strict
-ReadWritePaths=/mnt/crew /run/adp/crew-host/model-token
-ReadOnlyPaths=/run/adp
 
 [Install]
 WantedBy=multi-user.target

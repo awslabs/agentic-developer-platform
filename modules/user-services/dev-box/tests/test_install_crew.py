@@ -66,13 +66,19 @@ def test_installs_owner_service_once_and_reruns_without_touching_workspace(tmp_p
     assert "User=agent" in unit and "ConditionPathExists=/run/adp/crew-ready" in unit
     assert "ConditionPathExists=/run/adp/crew-host.json" in unit
     assert "ConditionPathExists=/run/adp/crew-model.json" in unit
-    assert "ReadWritePaths=/mnt/crew" in unit and "ReadOnlyPaths=/run/adp" in unit
+    # Both units share the host's mount namespace: Kiro Crew admits the owner-token mint only from
+    # a peer in its own user AND mount namespace, and the custody lives in the host service (#8223).
+    for directive in ("PrivateTmp=", "ProtectSystem=", "ReadWritePaths=", "ReadOnlyPaths="):
+        assert directive not in unit, directive
+    assert "NoNewPrivileges=true" in unit
     assert "ExecStart=/opt/adp/crew/current/host/node /opt/adp/crew/current/host/crew-host-model.js" in unit
     host_unit = (units / "adp-crew-host.service").read_text()
     assert "Requires=adp-crew.service" in host_unit
     assert "ConditionPathExists=/run/adp/crew-host.json" in host_unit
     assert "ExecStartPre=+/usr/bin/python3 /opt/adp/crew/write_host_certificate.py" in host_unit
-    assert "ReadWritePaths=/mnt/crew" in host_unit and "ReadOnlyPaths=/run/adp" in host_unit
+    for directive in ("PrivateTmp=", "ProtectSystem=", "ReadWritePaths=", "ReadOnlyPaths="):
+        assert directive not in host_unit, directive
+    assert "NoNewPrivileges=true" in host_unit
     assert "ExecStart=/opt/adp/crew/current/host/node /opt/adp/crew/current/host/crew-host-dashboard.js" in host_unit
 
 
