@@ -91,22 +91,11 @@ async def record_correlated_workflow(session, *, execution, binding, issued, raw
         or context.workflow_revision != (raw_run.get("head_sha") or pins["definition_revision"])
     ):
         return None
-    from .operations_repair import repair_revisions
-
-    accepted_pins = operational_revision_inputs(contract) if contract else None
-    effective_pins = (
-        await repair_revisions(
-            session, node_id=node.id, org_id=binding.org_id, plan_version=issued.plan_version, cycle=node.attempts, pins=accepted_pins
-        )
-        if node
-        else None
-    )
     if (
         node is None
         or node.org_id != binding.org_id
         or contract is None
         or contract.plan_version != issued.plan_version
-        or effective_pins != pins
         or contract.node.repository_identity not in (None, binding.repo)
         or contract.node.executor is None
         or contract.node.executor.role != "operate"
@@ -128,7 +117,6 @@ async def record_correlated_workflow(session, *, execution, binding, issued, raw
         or assignment.persona != execution["persona"]["S"]
         or assignment.repo != binding.repo
         or assignment.provider_repository_id != binding.provider_repository_id
-        or (assignment.dispatch_metadata.get("orchestration") or {}).get("deployment_revisions") != accepted_pins
     ):
         return None
     fences = assignment.dispatch_metadata.get("handoff_expect") or {}
@@ -148,7 +136,26 @@ async def record_correlated_workflow(session, *, execution, binding, issued, raw
         or row.status in {"concluded", "superseded"}
         or row.claim_id != fences.get("claim_id")
         or row.claim_generation != fences.get("claim_generation")
+        or row.flow_id != node.flow_id
     ):
+        return None
+    metadata = assignment.dispatch_metadata.get("orchestration") or {}
+    if getattr(contract.node, "operational_release_binding", None) is not None:
+        from .operations_release_resolution import recorded_operations_release
+
+        accepted_pins = await recorded_operations_release(session, node=node, execution=row, contract=contract, metadata=metadata)
+        if not isinstance(metadata.get("release_binding"), dict) or metadata["release_binding"].get("workflow") != raw_run["path"]:
+            return None
+    else:
+        accepted_pins = operational_revision_inputs(contract)
+    if accepted_pins is None or metadata.get("deployment_revisions") != accepted_pins:
+        return None
+    from .operations_repair import repair_revisions
+
+    effective_pins = await repair_revisions(
+        session, node_id=node.id, org_id=binding.org_id, plan_version=issued.plan_version, cycle=node.attempts, pins=accepted_pins
+    )
+    if effective_pins != pins:
         return None
     key = f"correlated-workflow:{raw_run['id']}:{raw_run['run_attempt']}"
     previous = await session.scalar(

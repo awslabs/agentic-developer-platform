@@ -765,6 +765,16 @@ async def _dispatch_one_unclaimed(
         return
     unresolved = await unresolved_required_inputs(session, node)
     if unresolved:
+        contract = await accepted_node_contract(session, node)
+        if contract is not None and contract.node.operational_release_binding is not None:
+            raise _AdmissionRefusedError(
+                _admission_refused(
+                    "operations_release_unverified",
+                    owner="flow-owner",
+                    required_input="provide scoped, settled predecessor merge receipts",
+                    detail="operational release prerequisites are not verified",
+                )
+            )
         # A silent counter here left ready nodes parked indefinitely with no visible
         # cause (tools flow L2, 2026-10-15). Name the inputs so the operator can see
         # what the plan still has to supply; the node view surfaces the same list.
@@ -1020,6 +1030,32 @@ async def _dispatch_one_unclaimed(
                 return
             prior_revision = prior_binding.revision
 
+    release_resolution = None
+    if contract is not None and contract.node.operational_release_binding is not None:
+        from .operations_release_resolution import resolve_operations_release
+        from .review_cycle import CycleBlockedError
+
+        if observed_attempts:
+            raise _AdmissionRefusedError(
+                _admission_refused(
+                    "operations_release_recovery_required",
+                    owner="platform-operator",
+                    required_input="reconcile the previous operational release before retrying",
+                    detail="an operational release cannot be switched on a new attempt",
+                )
+            )
+        try:
+            release_resolution = await resolve_operations_release(session, node, installation_id=installation_id, repository_id=repository_id)
+        except CycleBlockedError as exc:
+            raise _AdmissionRefusedError(
+                _admission_refused(
+                    "operations_release_unverified",
+                    owner="flow-owner",
+                    required_input="provide verified predecessor merges, a permitted target and repository evidence",
+                    detail=str(exc),
+                )
+            ) from None
+
     outcome = await dispatch_node(session, node, genesis)
 
     if outcome.status is DispatchStatus.REJECTED:
@@ -1104,7 +1140,7 @@ async def _dispatch_one_unclaimed(
         from .accepted_node import operational_revision_inputs
         from .report_dispatch import reporting_enabled
 
-        pins = operational_revision_inputs(contract)
+        pins = release_resolution[0] if release_resolution is not None else operational_revision_inputs(contract)
         if pins is None:
             raise _AdmissionRefusedError(
                 _admission_refused(
@@ -1124,6 +1160,8 @@ async def _dispatch_one_unclaimed(
                 )
             )
         envelope["orchestration"].update(conclusion_authority="evidence", deployment_revisions=pins)
+        if release_resolution is not None:
+            envelope["orchestration"]["release_binding"] = {**release_resolution[1], "pins": pins}
     binding_required = node.kind == NodeKind.STORY.value and not operational_delivery
     if binding_required:
         envelope["pr_binding_required"] = True
@@ -1177,9 +1215,40 @@ async def _dispatch_one_unclaimed(
             )
         )
     if operational_delivery:
-        from .models import OrchestrationExecution
+        from .models import OrchestrationAction, OrchestrationExecution
         from .operations_tasks import seed_operations_tasks
 
+        if release_resolution is not None:
+            resolution = envelope["orchestration"]["release_binding"]
+            prior = await session.scalar(
+                select(OrchestrationAction).where(
+                    OrchestrationAction.org_id == node.org_id,
+                    OrchestrationAction.execution_id == admission.execution_id,
+                    OrchestrationAction.operation_key == "operations-release:1",
+                )
+            )
+            if prior is not None and prior.detail != resolution:
+                raise _AdmissionRefusedError(
+                    _admission_refused(
+                        "operations_release_changed",
+                        owner="platform-operator",
+                        required_input="reconcile the persisted operational release",
+                        detail="the admitted execution has a different release binding",
+                    )
+                )
+            if prior is None:
+                session.add(
+                    OrchestrationAction(
+                        org_id=node.org_id,
+                        execution_id=admission.execution_id,
+                        operation_key="operations-release:1",
+                        kind="operations_release_binding",
+                        status="succeeded",
+                        attempt=node.attempts,
+                        detail=resolution,
+                    )
+                )
+                await session.flush()
         await seed_operations_tasks(session, await session.get(OrchestrationExecution, admission.execution_id))
     shared_continuation = execution_admitted and await _shared_continuation(session, node)
     receipt_required = execution_admitted and not shared_continuation and not operational_delivery

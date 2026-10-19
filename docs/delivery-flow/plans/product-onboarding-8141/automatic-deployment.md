@@ -52,11 +52,13 @@ Source inspected at `ecf16bb8de4132249c555df790721f654fcf9cf0`:
 - The operations-worker API still refuses dispatch of workflows declaring
   `adp_approved_revision`. Use the controller or matching automatic runs; do not
   bypass this restriction or require a human dispatch after every BOLT.
-- `accepted_node.py::operational_revision_inputs` currently accepts literal
-  source/definition SHAs and a branch. A `node:` prerequisite only checks predecessor
-  completion; it does not resolve future release pins. Thus today's parser alone
-  cannot run all 14 proposed operate nodes against their future merged revisions
-  without plan amendments.
+- Literal `deployment_*revision:` inputs pin a release known at acceptance time.
+  The optional, typed `operational_release_binding` described in the
+  [authoring guide](../../README.md) binds later engine-verified predecessor
+  receipts, workflow definition and manifest target before dispatch. A `node:`
+  prerequisite alone checks completion, not release provenance. D01 must still
+  qualify this path against authorized live targets before activation; no plan
+  amendment per merged release is part of the intended flow.
 
 **Activation prerequisite:** qualify an automatic, verified receipt handoff into
 operational verification. D01 owns its integration/qualification, not a general

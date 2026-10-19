@@ -1,5 +1,6 @@
 """An operations report cannot satisfy runtime expectations without engine receipts."""
 
+import copy
 import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -13,12 +14,170 @@ from sqlalchemy import select
 from src.agentauth.routes import require_agent_transport
 from src.agentauth.run_report_routes import router
 from src.orchestration.dispatch_pass import attempt_run_id
-from src.orchestration.models import OrchestrationAction, OrchestrationDecision, OrchestrationExecution, OrchestrationNode
+from src.orchestration.models import (
+    OrchestrationAction,
+    OrchestrationDecision,
+    OrchestrationEnvironmentLease,
+    OrchestrationExecution,
+    OrchestrationNode,
+)
 from src.orchestration.operations_evidence import observed_operations_evidence
 from src.orchestration.results import _story_evidence, binding_required, observe_results
 from src.orchestration.run_reports import OrchestrationRunReport, prepare_run_report, record_terminal
+from src.shared.models.audit import AuditLog
 from tests.orchestration.test_dispatch_pass import ORG_A as ORG
 from tests.orchestration.test_report_dispatch import engine, prepare, reporting, session, session_factory  # noqa: F401
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [None, "missing_action", "wrong_target", "wrong_receipt", "changed_metadata", "different_pins", "wrong_claim", "foreign_action", "wrong_attempt"],
+)
+async def test_refuses_invalid_receipts(session, monkeypatch, invalid):  # noqa: F811
+    from src.orchestration.deployment_workflow_provider import WorkflowContext
+    from src.orchestration.operations_workflow_evidence import record_correlated_workflow
+
+    node = await prepare(session)
+    node.state, node.attempts = "running", 1
+    row = OrchestrationExecution(
+        org_id=ORG,
+        flow_id=node.flow_id,
+        node_id=node.id,
+        cycle=1,
+        phase="delivering",
+        status="active",
+        accepted_plan_version=1,
+        claim_id="release-claim",
+        claim_generation=1,
+    )
+    session.add(row)
+    await session.flush()
+    run_id = attempt_run_id(node.id, 1)
+    pins = {"source_revision": "b" * 40, "definition_revision": "d" * 40, "default_branch": "main"}
+    address = "flow/epic/wave/build"
+    release = {
+        "target": "dev",
+        "component": "gateway",
+        "repository": "aws-e/adp",
+        "workflow": ".github/workflows/deploy.yml",
+        "accepted_plan_version": 1,
+        "receipts": [{"address": address, "action_id": "merge-1", "merge_sha": pins["source_revision"]}],
+        "pins": pins,
+    }
+    action = OrchestrationAction(
+        org_id=ORG,
+        execution_id=row.id,
+        operation_key="operations-release:1",
+        kind="operations_release_binding",
+        status="succeeded",
+        attempt=1,
+        detail=copy.deepcopy(release),
+    )
+    session.add(action)
+    metadata = {
+        "message_id": run_id,
+        "tenant_id": ORG,
+        "persona": "operations",
+        "source_ref": {"repo": "aws-e/adp", "installation_id": 42, "provider_repository_id": 123},
+        "orchestration": {
+            "node_id": node.id,
+            "flow_id": node.flow_id,
+            "attempt": 1,
+            "executor_role": "operate",
+            "deployment_revisions": copy.deepcopy(pins),
+            "release_binding": copy.deepcopy(release),
+        },
+        "handoff_expect": {"accepted_plan_version": 1, "execution_id": row.id, "claim_id": row.claim_id, "claim_generation": 1},
+    }
+    report = await prepare_run_report(session, metadata)
+    record_terminal(report, "complete")
+    contract = SimpleNamespace(
+        plan_version=1,
+        node=SimpleNamespace(
+            executor=SimpleNamespace(role="operate", persona="operations"),
+            evidence_expectations=["runtime_verified:gateway"],
+            repository_identity="aws-e/adp",
+            required_inputs=[SimpleNamespace(source="deployment_workflow:deploy.yml")],
+            operational_release_binding=SimpleNamespace(
+                repository="aws-e/adp",
+                component="gateway",
+                target="dev",
+                default_branch="main",
+                workflows=["deploy.yml"],
+                predecessors=[SimpleNamespace(address=address)],
+            ),
+        ),
+    )
+    monkeypatch.setattr("src.orchestration.operations_workflow_evidence.accepted_node_contract", AsyncMock(return_value=contract))
+    monkeypatch.setattr("src.orchestration.operations_evidence.accepted_node_contract", AsyncMock(return_value=contract))
+    raw_run = {"id": 42, "run_attempt": 1, "path": ".github/workflows/deploy.yml"}
+    context = WorkflowContext(
+        schema_version=1,
+        repository_id=123,
+        run_id=42,
+        run_attempt=1,
+        workflow_path=raw_run["path"],
+        workflow_revision=pins["definition_revision"],
+        source_revision=pins["source_revision"],
+        account_id="123456789012",
+        region="us-east-1",
+        resource_kind="test-target",
+        resource_id="fictional-target",
+        inputs={},
+        correlation=run_id,
+    )
+    execution = {"invocation_id": {"S": run_id}, "persona": {"S": "operations"}, **{key: {"S": value} for key, value in pins.items()}}
+    if invalid == "missing_action":
+        await session.delete(action)
+    elif invalid == "wrong_target":
+        action.detail = {**release, "target": "foreign-target"}
+        report.dispatch_metadata = {**metadata, "orchestration": {**metadata["orchestration"], "release_binding": action.detail}}
+    elif invalid == "wrong_receipt":
+        action.detail = {**release, "receipts": [{"address": "foreign/build", "action_id": "merge-1"}]}
+        report.dispatch_metadata = {**metadata, "orchestration": {**metadata["orchestration"], "release_binding": action.detail}}
+    elif invalid == "changed_metadata":
+        report.dispatch_metadata = {
+            **metadata,
+            "orchestration": {**metadata["orchestration"], "release_binding": {**release, "target": "foreign-target"}},
+        }
+    elif invalid == "different_pins":
+        execution["source_revision"] = {"S": "e" * 40}
+        context = context.model_copy(update={"source_revision": "e" * 40})
+    elif invalid == "wrong_claim":
+        row.claim_generation = 2
+    elif invalid == "foreign_action":
+        action.org_id = "foreign-org"
+    elif invalid == "wrong_attempt":
+        action.attempt = 2
+    node_id = node.id
+    await session.commit()
+    session.expire_all()
+    receipt_id = await record_correlated_workflow(
+        session,
+        execution=execution,
+        binding=SimpleNamespace(repo="aws-e/adp", org_id=ORG, provider_repository_id=123),
+        issued=SimpleNamespace(node_id=node_id, plan_version=1, workflow_allowlist={"deploy.yml"}),
+        raw_run=raw_run,
+        context=context,
+        artifact_id=99,
+        digest="f" * 64,
+    )
+    assert (receipt_id is not None) == (invalid is None)
+    observations = (await session.scalars(select(OrchestrationAction).where(OrchestrationAction.kind == "correlated_workflow_observation"))).all()
+    assert len(observations) == (1 if invalid is None else 0)
+    assert not (await session.scalars(select(OrchestrationAction).where(OrchestrationAction.kind == "deployment_verification"))).all()
+    assert not (await session.scalars(select(OrchestrationEnvironmentLease))).all()
+    stored_report = await session.get(OrchestrationRunReport, run_id)
+    assert stored_report.dispatch_metadata["orchestration"]["deployment_revisions"] == pins
+    if invalid != "different_pins":
+        _, reason = await observed_operations_evidence(
+            session,
+            await session.get(OrchestrationNode, node_id),
+            {"run_id": run_id, "attempt": 1, "conclusion_authority": "evidence", "repo": "aws-e/adp"},
+            expected=(contract, ("gateway",)),
+        )
+        expected_reason = "evidence_missing" if invalid in {None, "wrong_claim"} else "operations_assignment_changed"
+        assert reason == expected_reason
 
 
 async def test_report_only_prose_holds_without_runtime_receipt(session, monkeypatch):  # noqa: F811
@@ -469,8 +628,161 @@ async def test_three_repair_merges_advance_pins_durably_without_changing_accepte
         await record_repair_merge(session, assignment, pull_number=4, head="4" * 40, merged={"merged": True, "sha": "f" * 40}, authorized=authorized)
 
 
-@pytest.mark.parametrize("repaired_push", [False, True])
-async def test_no_pr_runtime_producer_reaches_evidence_conclusion(session, session_factory, monkeypatch, repaired_push):  # noqa: F811
+async def test_bound_repair_preserves_source_definition_and_scope(session, monkeypatch):  # noqa: F811
+    from src.agentauth.github_operation_service import authorize_operations_grant
+    from src.agentauth.github_operations import OperationRefusedError
+    from src.orchestration.execution_policy import Action
+    from src.orchestration.operations_repair import record_repair_merge, repair_revisions
+
+    monkeypatch.setenv("ADP_ENGINE_OPERATIONS_EXECUTOR", "true")
+    node = await prepare(session)
+    node.state, node.attempts = "running", 1
+    execution = OrchestrationExecution(
+        org_id=ORG,
+        flow_id=node.flow_id,
+        node_id=node.id,
+        cycle=1,
+        phase="delivering",
+        status="active",
+        accepted_plan_version=1,
+        claim_id="accepted-claim",
+        claim_generation=1,
+    )
+    session.add(execution)
+    await session.flush()
+    run_id = attempt_run_id(node.id, 1)
+    pins = {"source_revision": "b" * 40, "definition_revision": "d" * 40, "default_branch": "main"}
+    address = "flow/epic/wave/build"
+    resolution = {
+        "target": "dev",
+        "component": "gateway",
+        "repository": "aws-e/adp",
+        "workflow": ".github/workflows/deploy.yml",
+        "accepted_plan_version": 1,
+        "receipts": [{"address": address, "action_id": "merge-1", "merge_sha": pins["source_revision"]}],
+        "pins": pins,
+    }
+    release_action = OrchestrationAction(
+        org_id=ORG,
+        execution_id=execution.id,
+        operation_key="operations-release:1",
+        kind="operations_release_binding",
+        status="succeeded",
+        attempt=1,
+        detail=copy.deepcopy(resolution),
+    )
+    session.add(release_action)
+    metadata = {
+        "message_id": run_id,
+        "tenant_id": ORG,
+        "persona": "operations",
+        "source_ref": {"repo": "aws-e/adp", "installation_id": 42, "provider_repository_id": 123},
+        "orchestration": {
+            "node_id": node.id,
+            "flow_id": node.flow_id,
+            "attempt": 1,
+            "executor_role": "operate",
+            "deployment_revisions": pins,
+            "release_binding": copy.deepcopy(resolution),
+        },
+        "handoff_expect": {
+            "accepted_plan_version": 1,
+            "execution_id": execution.id,
+            "claim_id": execution.claim_id,
+            "claim_generation": 1,
+        },
+    }
+    report = await prepare_run_report(session, metadata)
+    record_terminal(report, "complete")
+    contract = SimpleNamespace(
+        plan_version=1,
+        node=SimpleNamespace(
+            executor=SimpleNamespace(role="operate", persona="operations"),
+            repository_identity="aws-e/adp",
+            evidence_expectations=["runtime_verified:gateway"],
+            required_inputs=[SimpleNamespace(source="deployment_workflow:deploy.yml")],
+            operational_release_binding=SimpleNamespace(
+                repository="aws-e/adp",
+                component="gateway",
+                target="dev",
+                default_branch="main",
+                workflows=["deploy.yml"],
+                predecessors=[SimpleNamespace(address=address)],
+            ),
+        ),
+    )
+    monkeypatch.setattr("src.orchestration.operations_repair.accepted_node_contract", AsyncMock(return_value=contract))
+    monkeypatch.setattr("src.orchestration.operations_evidence.accepted_node_contract", AsyncMock(return_value=contract))
+    monkeypatch.setattr("src.orchestration.accepted_node.accepted_node_contract", AsyncMock(return_value=contract))
+    policy = SimpleNamespace(policy_hash="accepted-policy", repair_paths=["src/service.py"], repository_ids=["aws-e/adp"])
+    monkeypatch.setattr(
+        "src.orchestration.operations_repair.load_in_force_policy",
+        AsyncMock(return_value=SimpleNamespace(policy=policy, plan_version=1, refusal=None)),
+    )
+    assignment = SimpleNamespace(
+        tenant_id=ORG,
+        node_id=node.id,
+        accepted_plan_version=1,
+        attempt=1,
+        claim_generation=1,
+        invocation_id=run_id,
+        repository="aws-e/adp",
+        default_branch="main",
+    )
+    authorized = SimpleNamespace(policy=policy, workflow_allowlist={"deploy.yml"})
+    grant = SimpleNamespace(tenant_id=ORG, flow_id=node.flow_id, repo_scope={"aws-e/adp"}, principal="fictional-worker")
+    decision = SimpleNamespace(permitted=True, action=Action.OPERATE, policy=policy, plan_version=1)
+    protected = {
+        "orchestration_node_id": {"S": node.id},
+        "orchestration_node_attempt": {"N": "1"},
+        "repo": {"S": "aws-e/adp"},
+        "persona": {"S": "operations"},
+        "invocation_id": {"S": run_id},
+    }
+    await session.commit()
+    issued = await authorize_operations_grant(session, execution=protected, grant=grant, decision=decision)
+    assert issued.workflow_allowlist == frozenset({"deploy.yml"})
+    assert await session.scalar(select(AuditLog).where(AuditLog.event_type == "operations_grant_issued")) is not None
+    await record_repair_merge(
+        session,
+        assignment,
+        pull_number=1,
+        head="1" * 40,
+        merged={"merged": True, "sha": "e" * 40},
+        authorized=authorized,
+    )
+    repaired = {**pins, "source_revision": "e" * 40, "definition_revision": "e" * 40}
+    assert await repair_revisions(session, node_id=node.id, org_id=ORG, plan_version=1, cycle=1, pins=pins) == repaired
+    assert await observed_operations_evidence(
+        session,
+        node,
+        {"run_id": run_id, "attempt": 1, "conclusion_authority": "evidence", "repo": "aws-e/adp"},
+        expected=(contract, ("gateway",)),
+    ) == (None, "evidence_missing")
+    repair = await session.scalar(select(OrchestrationAction).where(OrchestrationAction.kind == "operations_repair_merge"))
+    assert (repair.detail["before_source_revision"], repair.detail["before_definition_revision"]) == (
+        pins["source_revision"],
+        pins["definition_revision"],
+    )
+    await session.commit()
+    release_action.detail = {**resolution, "target": "other-environment"}
+    assert await repair_revisions(session, node_id=node.id, org_id=ORG, plan_version=1, cycle=1, pins=pins) is None
+    with pytest.raises(OperationRefusedError, match="operations release binding changed"):
+        await authorize_operations_grant(session, execution=protected, grant=grant, decision=decision)
+    with pytest.raises(OperationRefusedError, match="repair scope changed"):
+        await record_repair_merge(
+            session,
+            assignment,
+            pull_number=2,
+            head="2" * 40,
+            merged={"merged": True, "sha": "f" * 40},
+            authorized=authorized,
+        )
+    assert (await session.scalars(select(OrchestrationAction).where(OrchestrationAction.kind == "operations_repair_merge"))).all() == [repair]
+
+
+@pytest.mark.parametrize(("repaired_push", "bound_release"), [(False, False), (True, False), (False, True)])
+async def test_no_pr_runtime_producer_reaches_evidence_conclusion(session, session_factory, monkeypatch, repaired_push, bound_release):  # noqa: F811
     import hashlib
     from dataclasses import is_dataclass
     from dataclasses import replace as dataclass_replace
@@ -485,6 +797,7 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(session, sessi
     monkeypatch.setenv("ADP_ENGINE_OPERATIONS_EXECUTOR", "true")
     node = await prepare(session)
     node.state, node.attempts = "running", 1
+    node_id, flow_id = node.id, node.flow_id
     row = OrchestrationExecution(
         org_id=ORG,
         flow_id=node.flow_id,
@@ -499,7 +812,11 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(session, sessi
     session.add(row)
     await session.flush()
     run_id = attempt_run_id(node.id, 1)
-    accepted_revisions = {"source_revision": "a" * 40, "definition_revision": "b" * 40, "default_branch": "main"}
+    manifest_revisions = {"source_revision": "a" * 40, "definition_revision": "b" * 40, "default_branch": "main"}
+    accepted_revisions = {
+        **manifest_revisions,
+        **({"source_revision": "e" * 40, "definition_revision": "d" * 40} if bound_release else {}),
+    }
     revisions = {**accepted_revisions, **({"source_revision": "c" * 40, "definition_revision": "c" * 40} if repaired_push else {})}
     if repaired_push:
         for module in (
@@ -521,6 +838,33 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(session, sessi
         },
         "handoff_expect": {"accepted_plan_version": 1, "execution_id": row.id, "claim_id": row.claim_id, "claim_generation": 1},
     }
+    if bound_release:
+        release = {
+            "target": "frontend",
+            "connection_id": "fictional-connection",
+            "resource_kind": "eks-namespace",
+            "resource_id": "fictional-cluster/fictional-namespace",
+            "manifest_artifact_revision": manifest_revisions["source_revision"],
+            "manifest_definition_revision": manifest_revisions["definition_revision"],
+            "workflow": ".github/workflows/deploy.yml",
+            "component": "gateway-frontend",
+            "repository": "aws-e/adp",
+            "accepted_plan_version": 1,
+            "receipts": [{"address": "flow/epic/wave/build", "action_id": "merge-1", "merge_sha": accepted_revisions["source_revision"]}],
+            "pins": accepted_revisions,
+        }
+        metadata["orchestration"]["release_binding"] = release
+        session.add(
+            OrchestrationAction(
+                org_id=ORG,
+                execution_id=row.id,
+                operation_key="operations-release:1",
+                kind="operations_release_binding",
+                status="succeeded",
+                attempt=1,
+                detail=copy.deepcopy(release),
+            )
+        )
     report = await prepare_run_report(session, metadata)
     report_text = "Verified the gateway frontend revision at the reviewed target"
     record_terminal(report, "complete")
@@ -543,11 +887,27 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(session, sessi
                 SimpleNamespace(source=prefix + value)
                 for prefix, value in (
                     ("deployment_workflow:", "deploy.yml"),
-                    ("deployment_source_revision:", accepted_revisions["source_revision"]),
-                    ("deployment_definition_revision:", accepted_revisions["definition_revision"]),
-                    ("deployment_branch:", "main"),
+                    *(
+                        []
+                        if bound_release
+                        else [
+                            ("deployment_source_revision:", accepted_revisions["source_revision"]),
+                            ("deployment_definition_revision:", accepted_revisions["definition_revision"]),
+                            ("deployment_branch:", "main"),
+                        ]
+                    ),
                 )
             ],
+            operational_release_binding=SimpleNamespace(
+                repository="aws-e/adp",
+                component="gateway-frontend",
+                target="frontend",
+                default_branch="main",
+                workflows=["deploy.yml"],
+                predecessors=[SimpleNamespace(address="flow/epic/wave/build")],
+            )
+            if bound_release
+            else None,
         ),
     )
     monkeypatch.setattr("src.orchestration.operations_workflow_evidence.accepted_node_contract", AsyncMock(return_value=contract))
@@ -599,8 +959,8 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(session, sessi
         status=EntryStatus.ENABLED,
         connection_id="fictional-connection",
         component_selectors=("gateway-frontend",),
-        workflow=WorkflowRef(path=raw_run["path"], definition_revision=accepted_revisions["definition_revision"]),
-        artifact_revision=accepted_revisions["source_revision"],
+        workflow=WorkflowRef(path=raw_run["path"], definition_revision=manifest_revisions["definition_revision"]),
+        artifact_revision=manifest_revisions["source_revision"],
         verification_adapter="gateway-health-verification",
         resource_kind=context.resource_kind,
         resource_id=context.resource_id,
@@ -718,6 +1078,90 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(session, sessi
     assert str(context_id) in observation["evidence_ids"]
     assert authority.await_count == 2
     assert targets.resolve.await_count == 4
+
+    async def settle_exact_evidence():
+        await session.rollback()
+        session.add(
+            OrchestrationDecision(
+                org_id=ORG,
+                flow_id=flow_id,
+                node_id=node_id,
+                kind="node_dispatched",
+                actor_id="engine",
+                actor_role="engine",
+                actor_kind="service",
+                reason=json.dumps({**dispatch, "arrived_at": datetime.now(UTC).isoformat(), "issue": 4196}),
+            )
+        )
+        await session.commit()
+        runtime_action = await session.get(OrchestrationAction, receipt_id)
+        workflow_action = await session.get(OrchestrationAction, context_id)
+        original_runtime = copy.deepcopy(runtime_action.detail)
+        original_workflow = copy.deepcopy(workflow_action.detail)
+        changes = [
+            (
+                runtime_action,
+                "deployment_receipt",
+                {
+                    "actual_revision": "f" * 40,
+                    "components": [{**original_runtime["deployment_receipt"]["components"][0], "actual_revision": "f" * 40}],
+                },
+            ),
+            (runtime_action, "deployment_receipt", {"workflow_operation_keys": ["operations-workflow:42:2"]}),
+            (workflow_action, "correlated_workflow_receipt", {"run_attempt": 2}),
+            (workflow_action, "correlated_workflow_receipt", {"definition_revision": "f" * 40}),
+        ]
+        if bound_release:
+            changes.append(
+                (
+                    runtime_action,
+                    "deployment_receipt",
+                    {"targets": [{**original_runtime["deployment_receipt"]["targets"][0], "resource_id": "other-target"}]},
+                )
+            )
+        for action, receipt_name, changed in changes:
+            original = original_runtime if action.id == receipt_id else original_workflow
+            action.detail = {**original, receipt_name: {**original[receipt_name], **changed}}
+            await session.commit()
+            result = await observe_results(session)
+            assert result.reasons[node_id] == "evidence_missing"
+            assert (await session.get(OrchestrationNode, node_id)).state == "awaiting_merge"
+            assert not (
+                await session.scalars(
+                    select(OrchestrationDecision).where(
+                        OrchestrationDecision.node_id == node_id,
+                        OrchestrationDecision.to_state == "passed",
+                    )
+                )
+            ).all()
+            action.detail = original
+            await session.commit()
+        runtime_workflow = await session.scalar(
+            select(OrchestrationAction).where(
+                OrchestrationAction.execution_id == execution_id,
+                OrchestrationAction.operation_key == "operations-workflow:42:1",
+            )
+        )
+        workflow_detail = copy.deepcopy(runtime_workflow.detail)
+        runtime_workflow.detail = {**workflow_detail, "context_action_id": "other-attempt"}
+        await session.commit()
+        assert (await observe_results(session)).reasons[node_id] == "evidence_missing"
+        assert (await session.get(OrchestrationNode, node_id)).state == "awaiting_merge"
+        runtime_workflow.detail = workflow_detail
+        await session.commit()
+        await session.refresh(node)
+        assert await observed_operations_evidence(session, node, {**dispatch, "attempt": 2}) == (None, "operations_report_missing")
+        await observe_results(session)
+        assert (await session.get(OrchestrationNode, node_id)).state == "passed"
+        passed = await session.scalar(
+            select(OrchestrationDecision).where(
+                OrchestrationDecision.node_id == node_id,
+                OrchestrationDecision.to_state == "passed",
+            )
+        )
+        assert str(receipt_id) in json.loads(passed.reason)["evidence_ids"]
+        assert str(context_id) in json.loads(passed.reason)["evidence_ids"]
+
     execution_id = row.id
     if not repaired_push:
         await session.rollback()
@@ -794,6 +1238,37 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(session, sessi
                 runtime=SimpleNamespace(inspect=lambda *_args, **_kwargs: runtime_component),
                 manifest_loader=lambda: SimpleNamespace(entries=[entry]),
             )
+        await settle_exact_evidence()
+        return
+
+    if bound_release:
+        provider_calls = provider.definition.await_count
+        target_calls = targets.resolve.await_count
+        for change in (
+            {"entry_id": "other-environment"},
+            {"connection_id": "other-connection"},
+            {"resource_id": "other-cluster/namespace"},
+            {"artifact_revision": "f" * 40},
+            {"workflow": dataclass_replace(entry.workflow, definition_revision="f" * 40)},
+        ):
+            await session.rollback()
+            with pytest.raises(CycleBlockedError, match="operations_runtime_manifest_unavailable"):
+                await verify_operations_runtime(
+                    session_factory,
+                    binding=binding,
+                    issued=issued,
+                    execution=execution,
+                    raw_run=raw_run,
+                    context_action_id=context_id,
+                    reauthorize=AsyncMock(),
+                    provider=provider,
+                    targets=targets,
+                    runtime=SimpleNamespace(inspect=lambda *_args, **_kwargs: runtime_component),
+                    manifest_loader=lambda change=change: SimpleNamespace(entries=[dataclass_replace(entry, **change)]),
+                )
+            assert provider.definition.await_count == provider_calls
+            assert targets.resolve.await_count == target_calls
+        await settle_exact_evidence()
         return
 
     async def merge_during_verification():
@@ -830,6 +1305,16 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(session, sessi
             runtime=SimpleNamespace(inspect=lambda *_args, **_kwargs: runtime_component),
             manifest_loader=lambda: SimpleNamespace(entries=[entry]),
         )
+    await session.rollback()
+    injected_repair = await session.scalar(
+        select(OrchestrationAction).where(
+            OrchestrationAction.execution_id == execution_id,
+            OrchestrationAction.operation_key == "operations-repair:99:" + "c" * 40,
+        )
+    )
+    await session.delete(injected_repair)
+    await session.commit()
+    await settle_exact_evidence()
 
 
 def test_context_receipt_ref_names_artifact_or_s3_object():

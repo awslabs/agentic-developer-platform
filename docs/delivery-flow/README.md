@@ -145,8 +145,41 @@ and evaluation and gate nodes cannot acquire an `operate` executor. Evaluations
 default to human acceptance; `machine` requires an accepted evidence specification.
 A draft may declare operations assignments and their workflow inputs before the
 flag is enabled. Saving or reading that draft does not enable dispatch. For a
-future release, keep the operations story behind a readiness gate until its
-actual source and workflow revisions can be pinned through a plan amendment.
+future release that does not exist at acceptance time, use
+`operational_release_binding` on the operate story **instead of** the three
+literal revision inputs. For example, alongside
+`required_inputs` for `deployment_workflow:gateway-deploy.yml` and
+`node:example-flow/epic-1/wave-1/build-1`, and
+`evidence_expectations: ["runtime_verified:gateway-backend"]`:
+
+```json
+{
+  "operational_release_binding": {
+    "predecessors": [{"address": "example-flow/epic-1/wave-1/build-1", "receipt_kind": "verified_merge"}],
+    "build_prerequisites": ["example-flow/epic-1/wave-1/build-1"],
+    "repository": "example/service",
+    "target": "example-dev",
+    "component": "gateway-backend",
+    "workflows": ["gateway-deploy.yml"],
+    "default_branch": "main"
+  }
+}
+```
+
+Every predecessor must be an accepted story and a required `node:` input with
+an engine-verified merge receipt in this tenant and flow. Build prerequisites
+must name predecessors whose merges the source contains. The repository must
+match the node and accepted policy; the target names an enabled private manifest
+entry covered by the accepted connection and component. The workflow must also
+be a required `deployment_workflow:` input. If a predecessor changes the
+workflow definition, explicitly name its address as
+`definition_predecessor`; otherwise the resolved workflow must be byte-identical
+to the accepted definition. The engine records the exact receipts, immutable
+revisions, target and workflow before dispatch and holds missing or ambiguous
+evidence rather than switching to latest main. A `node:` edge alone never grants
+release provenance. Keep literal pins for releases already known at acceptance.
+These authoring options do not activate an unqualified target: D01 still owns
+connection, transport, runtime-readback and live verification.
 A plan **without** a policy is UNBOUNDED, not restricted — always include
 `proposed_execution_policy`.
 

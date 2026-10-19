@@ -9,7 +9,7 @@ from sqlalchemy import select
 
 from src.agentauth.github_operation_service import require_current_claim
 
-from .accepted_node import accepted_node_contract, operational_revision_inputs
+from .accepted_node import accepted_node_contract
 from .deployment_controller import ADAPTERS, RECEIPT_LIFETIME
 from .deployment_manifest import EntryStatus, load_packaged_manifest
 from .deployment_release_provider import ReleaseProvider
@@ -20,6 +20,7 @@ from .dispatch import graph_address
 from .execution_policy import Action, CredentialScope, ResourceRef, authorize_action
 from .execution_state import ExecutionIdentity
 from .models import OrchestrationAction, OrchestrationExecution, OrchestrationFlow, OrchestrationNode
+from .operations_release_resolution import operational_execution_pins
 from .operations_repair import repair_revisions
 from .operations_workflow_evidence import CorrelatedWorkflowReceipt, context_receipt_ref, current_push_head
 from .policy_admission import load_in_force_policy
@@ -60,10 +61,22 @@ async def verify_operations_runtime(
             else None
         )
         context_action = await session.get(OrchestrationAction, context_action_id)
-        pins = operational_revision_inputs(contract) if contract is not None else None
+        accepted_pins = (
+            await operational_execution_pins(session, node=node, execution=row, contract=contract, run_id=invocation)
+            if contract is not None and row is not None
+            else None
+        )
         pins = (
-            await repair_revisions(session, node_id=node.id, org_id=binding.org_id, plan_version=issued.plan_version, cycle=node.attempts, pins=pins)
-            if node is not None
+            await repair_revisions(
+                session,
+                node_id=node.id,
+                org_id=binding.org_id,
+                plan_version=issued.plan_version,
+                cycle=node.attempts,
+                pins=accepted_pins,
+                contract=contract,
+            )
+            if accepted_pins is not None
             else None
         )
         workflow = raw_run["path"].removeprefix(".github/workflows/")
@@ -118,7 +131,13 @@ async def verify_operations_runtime(
         )
         policy = admission.policy
         require(flow is not None and policy is not None and policy.permits(Action.DEPLOY), "operations_runtime_policy_missing")
-        accepted_pins = operational_revision_inputs(contract)
+        release = getattr(contract.node, "operational_release_binding", None)
+        resolved = None
+        if release is not None:
+            from .run_reports import OrchestrationRunReport
+
+            report = await session.get(OrchestrationRunReport, invocation)
+            resolved = report.dispatch_metadata["orchestration"]["release_binding"]
         manifest = manifest_loader()
         matches = [
             entry
@@ -128,14 +147,25 @@ async def verify_operations_runtime(
             and entry.covers(components[0])
             and entry.workflow is not None
             and entry.workflow.path == raw_run["path"]
-            and entry.workflow.definition_revision == accepted_pins["definition_revision"]
-            and entry.artifact_revision == accepted_pins["source_revision"]
+            and (
+                (
+                    entry.entry_id == resolved.get("target")
+                    and entry.connection_id == resolved.get("connection_id")
+                    and entry.resource_kind == resolved.get("resource_kind")
+                    and entry.resource_id == resolved.get("resource_id")
+                    and entry.workflow.definition_revision == resolved.get("manifest_definition_revision")
+                    and entry.artifact_revision == resolved.get("manifest_artifact_revision")
+                )
+                if resolved is not None
+                else entry.workflow.definition_revision == accepted_pins["definition_revision"]
+                and entry.artifact_revision == accepted_pins["source_revision"]
+            )
             and components[0] in ADAPTERS.get(entry.verification_adapter, frozenset())
         ]
         require(len(matches) == 1, "operations_runtime_manifest_unavailable")
         approved_entry = matches[0]
         entry = approved_entry
-        if pins != accepted_pins:
+        if resolved is not None or pins != accepted_pins:
             entry = replace(
                 approved_entry,
                 workflow=replace(approved_entry.workflow, definition_revision=pins["definition_revision"]),
@@ -247,6 +277,11 @@ async def verify_operations_runtime(
         await require_current_claim(session, org_id=binding.org_id, invocation_id=invocation, claim_generation=identity.claim_generation)
         current_policy = await load_in_force_policy(session, org_id=binding.org_id, flow_id=node.flow_id)
         current_contract = await accepted_node_contract(session, current_node) if current_node is not None else None
+        current_base_pins = (
+            await operational_execution_pins(session, node=current_node, execution=locked, contract=current_contract, run_id=invocation)
+            if current_contract is not None and current_node is not None and locked is not None
+            else None
+        )
         current_pins = (
             await repair_revisions(
                 session,
@@ -254,9 +289,10 @@ async def verify_operations_runtime(
                 org_id=binding.org_id,
                 plan_version=issued.plan_version,
                 cycle=node.attempts,
-                pins=operational_revision_inputs(current_contract),
+                pins=current_base_pins,
+                contract=current_contract,
             )
-            if current_contract is not None
+            if current_base_pins is not None
             else None
         )
         require(

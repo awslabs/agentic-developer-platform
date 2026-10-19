@@ -147,6 +147,30 @@ async def authorize_operations_grant(session, *, execution: dict, grant, decisio
     )
     if not workflows or any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.ya?ml", workflow) for workflow in workflows):
         raise OperationRefusedError("operations grant has no valid workflow allowlist")
+    if getattr(contract.node, "operational_release_binding", None) is not None:
+        from src.orchestration.models import OrchestrationExecution
+        from src.orchestration.operations_release_resolution import operational_execution_pins
+
+        cycle = int(execution.get("orchestration_node_attempt", {}).get("N", "0"))
+        row = await session.scalar(
+            select(OrchestrationExecution).where(
+                OrchestrationExecution.org_id == node.org_id,
+                OrchestrationExecution.flow_id == node.flow_id,
+                OrchestrationExecution.node_id == node.id,
+                OrchestrationExecution.cycle == cycle,
+                OrchestrationExecution.accepted_plan_version == contract.plan_version,
+            )
+        )
+        if (
+            row is None
+            or row.status in {"concluded", "superseded"}
+            or row.cycle != node.attempts
+            or await operational_execution_pins(
+                session, node=node, execution=row, contract=contract, run_id=execution.get("invocation_id", {}).get("S")
+            )
+            is None
+        ):
+            raise OperationRefusedError("operations release binding changed")
     result = OperationsGrant(
         kind="operations",
         repository=repository,

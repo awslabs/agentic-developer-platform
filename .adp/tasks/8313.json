@@ -1,0 +1,721 @@
+{
+  "version": 2,
+  "issue": 8313,
+  "updated_at": "2026-10-19T19:52:14.599Z",
+  "node_address": "product-onboarding-8141/epic-8141/b01-build/p01",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "release",
+      "title": "Bind operations to verified predecessor releases without another approval",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "safety",
+      "title": "Reject invalid release evidence before it can cause operational effects",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4",
+        "AC-02-t5",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "recovery",
+      "title": "Keep the same release and bounded effects across restart and concurrent retries",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "consumers",
+      "title": "Keep deployment, evidence and repair consistent with the chosen release",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c-wire",
+        "AC-04-t1",
+        "SCN-04-c1",
+        "SCN-04-t1",
+        "AC-04-t2",
+        "review-bound-repair-test-isolation"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "ci",
+      "title": "Restore required Gateway checks without changing behavior",
+      "status": "in_progress",
+      "taskIds": [
+        "review-required-ci-formatting",
+        "review-required-ci-shard8-diagnosis"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Admit typed future-release bindings while preserving literal revisions",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; no additional repository edits in this batch.",
+      "planStep": {
+        "id": "release",
+        "title": "Bind operations to verified predecessor releases without another approval"
+      },
+      "commits": [
+        "489bd9f"
+      ],
+      "started_at": "2026-10-19T18:18:38.711Z",
+      "finished_at": "2026-10-19T18:21:39.969Z",
+      "run_id": "orch:6f59eeaf-ed6a-575b-98cb-51cb87a19102",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no additional repository edits in this batch."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Resolve and persist predecessor release before scheduler dispatch",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; no additional repository edits in this batch.",
+      "planStep": {
+        "id": "release",
+        "title": "Bind operations to verified predecessor releases without another approval"
+      },
+      "commits": [
+        "8c7fdca"
+      ],
+      "started_at": "2026-10-19T18:21:39.969Z",
+      "finished_at": "2026-10-19T18:27:20.193Z",
+      "run_id": "orch:6f59eeaf-ed6a-575b-98cb-51cb87a19102",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no additional repository edits in this batch."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run scheduler-to-operations integration test with future-merge fixtures and ledger readback",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completion retained; release-resolution tests pass on the prepared merged tree.",
+      "planStep": {
+        "id": "release",
+        "title": "Bind operations to verified predecessor releases without another approval"
+      },
+      "started_at": "2026-10-19T18:27:20.193Z",
+      "finished_at": "2026-10-19T18:27:20.193Z",
+      "run_id": "orch:6f59eeaf-ed6a-575b-98cb-51cb87a19102",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; release-resolution tests pass on the prepared merged tree."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Connect verified merge receipts to automatic operate-node admission",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; no additional repository edits in this batch.",
+      "planStep": {
+        "id": "release",
+        "title": "Bind operations to verified predecessor releases without another approval"
+      },
+      "commits": [
+        "6a387e0"
+      ],
+      "started_at": "2026-10-19T18:27:20.193Z",
+      "finished_at": "2026-10-19T18:29:19.905Z",
+      "run_id": "orch:6f59eeaf-ed6a-575b-98cb-51cb87a19102",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no additional repository edits in this batch."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run isolated future-release-dispatch integration scenario",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Release-resolution tests pass on the prepared merged tree using synthetic provider evidence.",
+      "planStep": {
+        "id": "release",
+        "title": "Bind operations to verified predecessor releases without another approval"
+      },
+      "started_at": "2026-10-19T18:29:19.905Z",
+      "finished_at": "2026-10-19T18:29:19.905Z",
+      "run_id": "orch:6f59eeaf-ed6a-575b-98cb-51cb87a19102",
+      "attempt": 1,
+      "checkpoint_note": "Release-resolution tests pass on the prepared merged tree using synthetic provider evidence."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Hold invalid release provenance or workflow authority before effects",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; no additional repository edits in this batch.",
+      "planStep": {
+        "id": "safety",
+        "title": "Reject invalid release evidence before it can cause operational effects"
+      },
+      "commits": [
+        "69cf242"
+      ],
+      "started_at": "2026-10-19T18:29:19.905Z",
+      "finished_at": "2026-10-19T18:32:28.040Z",
+      "run_id": "orch:6f59eeaf-ed6a-575b-98cb-51cb87a19102",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no additional repository edits in this batch."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run negative integration matrix with independent effect counters and ledger assertions",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Release-resolution negative tests pass on the prepared merged tree.",
+      "planStep": {
+        "id": "safety",
+        "title": "Reject invalid release evidence before it can cause operational effects"
+      },
+      "started_at": "2026-10-19T18:32:28.040Z",
+      "finished_at": "2026-10-19T18:32:28.040Z",
+      "run_id": "orch:6f59eeaf-ed6a-575b-98cb-51cb87a19102",
+      "attempt": 1,
+      "checkpoint_note": "Release-resolution negative tests pass on the prepared merged tree."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject foreign tenant or flow receipts in isolated integration fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Release-resolution tests pass on the prepared merged tree.",
+      "planStep": {
+        "id": "safety",
+        "title": "Reject invalid release evidence before it can cause operational effects"
+      },
+      "commits": [
+        "16a2fe2"
+      ],
+      "started_at": "2026-10-19T18:32:28.040Z",
+      "finished_at": "2026-10-19T18:33:34.397Z",
+      "run_id": "orch:6f59eeaf-ed6a-575b-98cb-51cb87a19102",
+      "attempt": 1,
+      "checkpoint_note": "Release-resolution tests pass on the prepared merged tree."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject non-predecessors and incomplete merge ancestry in integration fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Release-resolution tests pass on the prepared merged tree.",
+      "planStep": {
+        "id": "safety",
+        "title": "Reject invalid release evidence before it can cause operational effects"
+      },
+      "commits": [
+        "0c530f1"
+      ],
+      "started_at": "2026-10-19T18:33:34.397Z",
+      "finished_at": "2026-10-19T18:34:44.744Z",
+      "run_id": "orch:6f59eeaf-ed6a-575b-98cb-51cb87a19102",
+      "attempt": 1,
+      "checkpoint_note": "Release-resolution tests pass on the prepared merged tree."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject wrong target and stale or replayed receipts in integration fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Release-resolution tests pass on the prepared merged tree.",
+      "planStep": {
+        "id": "safety",
+        "title": "Reject invalid release evidence before it can cause operational effects"
+      },
+      "commits": [
+        "fb811f8"
+      ],
+      "started_at": "2026-10-19T18:34:44.744Z",
+      "finished_at": "2026-10-19T18:35:46.347Z",
+      "run_id": "orch:6f59eeaf-ed6a-575b-98cb-51cb87a19102",
+      "attempt": 1,
+      "checkpoint_note": "Release-resolution tests pass on the prepared merged tree."
+    },
+    {
+      "id": "AC-02-t5",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject changed workflow definition without admitted authority or accepted-byte equivalence",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Release-resolution tests pass on the prepared merged tree.",
+      "planStep": {
+        "id": "safety",
+        "title": "Reject invalid release evidence before it can cause operational effects"
+      },
+      "commits": [
+        "2febf0f"
+      ],
+      "started_at": "2026-10-19T18:35:46.347Z",
+      "finished_at": "2026-10-19T18:36:59.660Z",
+      "run_id": "orch:6f59eeaf-ed6a-575b-98cb-51cb87a19102",
+      "attempt": 1,
+      "checkpoint_note": "Release-resolution tests pass on the prepared merged tree."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Preserve typed-hold state and prevent effect calls on invalid admission or observation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/operations_release_resolution.py",
+        "modules/gateway/src/orchestration/operations_workflow_evidence.py",
+        "modules/gateway/src/orchestration/operations_evidence.py"
+      ],
+      "note": "Prior completion retained; no additional repository edits in this batch.",
+      "planStep": {
+        "id": "safety",
+        "title": "Reject invalid release evidence before it can cause operational effects"
+      },
+      "commits": [
+        "72e2774"
+      ],
+      "started_at": "2026-10-19T18:36:59.660Z",
+      "finished_at": "2026-10-19T18:43:17.070Z",
+      "run_id": "orch:6f59eeaf-ed6a-575b-98cb-51cb87a19102",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no additional repository edits in this batch."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run parameterized invalid-receipt integration scenario with zero-effect assertions",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_operations_evidence.py"
+      ],
+      "note": "Operations evidence tests pass on the prepared merged tree.",
+      "planStep": {
+        "id": "safety",
+        "title": "Reject invalid release evidence before it can cause operational effects"
+      },
+      "started_at": "2026-10-19T18:43:17.070Z",
+      "finished_at": "2026-10-19T18:43:17.070Z",
+      "run_id": "orch:6f59eeaf-ed6a-575b-98cb-51cb87a19102",
+      "attempt": 1,
+      "checkpoint_note": "Operations evidence tests pass on the prepared merged tree."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reconcile the persisted binding and run under original claim and budget after uncertain dispatch",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/protected_dispatch_recovery.py"
+      ],
+      "note": "Prior completion retained; recovery implementation unchanged.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Keep the same release and bounded effects across restart and concurrent retries"
+      },
+      "commits": [
+        "d5142fa"
+      ],
+      "started_at": "2026-10-19T18:43:17.070Z",
+      "finished_at": "2026-10-19T18:48:10.064Z",
+      "run_id": "orch:6f59eeaf-ed6a-575b-98cb-51cb87a19102",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; recovery implementation unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run ledger-backed fault-injected restart and concurrent-retry tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_operations_release_resolution.py"
+      ],
+      "note": "Tests pass against SQLite. PostgreSQL release-retry concurrency remains unverified.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Keep the same release and bounded effects across restart and concurrent retries"
+      },
+      "commits": [
+        "2535311"
+      ],
+      "started_at": "2026-10-19T18:48:10.064Z",
+      "finished_at": "2026-10-19T18:48:10.064Z",
+      "run_id": "orch:6f59eeaf-ed6a-575b-98cb-51cb87a19102",
+      "attempt": 1,
+      "checkpoint_note": "Tests pass against SQLite. PostgreSQL release-retry concurrency remains unverified."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Fenced retry reconciliation against recorded release identity",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/protected_dispatch_recovery.py"
+      ],
+      "note": "Prior completion retained; recovery implementation unchanged.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Keep the same release and bounded effects across restart and concurrent retries"
+      },
+      "commits": [
+        "36f93fb"
+      ],
+      "started_at": "2026-10-19T18:48:10.064Z",
+      "finished_at": "2026-10-19T18:50:39.321Z",
+      "run_id": "orch:6f59eeaf-ed6a-575b-98cb-51cb87a19102",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; recovery implementation unchanged."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run barrier-controlled restart reconciliation scenario against the ledger",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_operations_release_resolution.py"
+      ],
+      "note": "SQLite barrier and stale-claim tests pass. PostgreSQL row locking for these scenarios remains unverified.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Keep the same release and bounded effects across restart and concurrent retries"
+      },
+      "started_at": "2026-10-19T18:50:39.321Z",
+      "finished_at": "2026-10-19T18:50:39.321Z",
+      "run_id": "orch:6f59eeaf-ed6a-575b-98cb-51cb87a19102",
+      "attempt": 1,
+      "checkpoint_note": "SQLite barrier and stale-claim tests pass. PostgreSQL row locking for these scenarios remains unverified."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Use bound source, definition and target across evidence and scoped repair while retaining literal pins",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/operations_release_resolution.py",
+        "modules/gateway/src/orchestration/operations_repair.py",
+        "modules/gateway/src/agentauth/github_operation_service.py"
+      ],
+      "note": "Prior completion retained; no additional repository edits in this batch.",
+      "planStep": {
+        "id": "consumers",
+        "title": "Keep deployment, evidence and repair consistent with the chosen release"
+      },
+      "commits": [
+        "49f93d0"
+      ],
+      "started_at": "2026-10-19T18:50:39.321Z",
+      "finished_at": "2026-10-19T18:53:53.483Z",
+      "run_id": "orch:6f59eeaf-ed6a-575b-98cb-51cb87a19102",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no additional repository edits in this batch."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Carry bound release identity into deployment manifest and workflow consumers",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/operations_release_resolution.py",
+        "modules/gateway/src/orchestration/operations_runtime_evidence.py",
+        "docs/delivery-flow/README.md",
+        "docs/delivery-flow/plans/product-onboarding-8141/README.md",
+        "docs/delivery-flow/plans/product-onboarding-8141/automatic-deployment.md"
+      ],
+      "note": "Prior completion retained; implementation and documentation unchanged in this batch.",
+      "planStep": {
+        "id": "consumers",
+        "title": "Keep deployment, evidence and repair consistent with the chosen release"
+      },
+      "commits": [
+        "bc834ef"
+      ],
+      "started_at": "2026-10-19T18:53:53.483Z",
+      "finished_at": "2026-10-19T18:57:20.278Z",
+      "run_id": "orch:6f59eeaf-ed6a-575b-98cb-51cb87a19102",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; implementation and documentation unchanged in this batch."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run operations dispatch, workflow, runtime and repair regression tests for literal and bound pins",
+      "status": "done",
+      "covers": [
+        "AC-04-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_operations_evidence.py"
+      ],
+      "note": "Prior 971-test validation retained. Release-resolution and operations-evidence suites pass in this batch's 84-test focused selection. D01 owns live qualification.",
+      "planStep": {
+        "id": "consumers",
+        "title": "Keep deployment, evidence and repair consistent with the chosen release"
+      },
+      "started_at": "2026-10-19T18:57:20.278Z",
+      "finished_at": "2026-10-19T18:57:20.278Z",
+      "run_id": "orch:6f59eeaf-ed6a-575b-98cb-51cb87a19102",
+      "attempt": 1,
+      "checkpoint_note": "Prior 971-test validation retained. Release-resolution and operations-evidence suites pass in this batch's 84-test focused selection. D01 owns live qualification."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Reject mismatched evidence attempts without losing permitted repair provenance",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/operations_evidence.py"
+      ],
+      "note": "Prior completion retained; no additional repository edits in this batch.",
+      "planStep": {
+        "id": "consumers",
+        "title": "Keep deployment, evidence and repair consistent with the chosen release"
+      },
+      "commits": [
+        "0f35683"
+      ],
+      "started_at": "2026-10-19T18:57:20.278Z",
+      "finished_at": "2026-10-19T19:04:11.478Z",
+      "run_id": "orch:6f59eeaf-ed6a-575b-98cb-51cb87a19102",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no additional repository edits in this batch."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run isolated literal-and-derived evidence-settlement scenario with exact attempt IDs",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_operations_evidence.py"
+      ],
+      "note": "Operations evidence-settlement scenarios pass on the prepared merged tree.",
+      "planStep": {
+        "id": "consumers",
+        "title": "Keep deployment, evidence and repair consistent with the chosen release"
+      },
+      "started_at": "2026-10-19T19:04:11.478Z",
+      "finished_at": "2026-10-19T19:04:11.478Z",
+      "run_id": "orch:6f59eeaf-ed6a-575b-98cb-51cb87a19102",
+      "attempt": 1,
+      "checkpoint_note": "Operations evidence-settlement scenarios pass on the prepared merged tree."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run authoring and persisted draft tests for typed and literal release inputs",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior completion and focused validation retained.",
+      "planStep": {
+        "id": "release",
+        "title": "Bind operations to verified predecessor releases without another approval"
+      },
+      "started_at": "2026-10-19T18:21:39.969Z",
+      "finished_at": "2026-10-19T18:21:39.969Z",
+      "run_id": "orch:6f59eeaf-ed6a-575b-98cb-51cb87a19102",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and focused validation retained."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run bound-release repair and pre-effect grant regressions against the local ledger",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_operations_evidence.py"
+      ],
+      "note": "Bound-repair regression passes on the prepared merged tree; prior broader authorization results retained.",
+      "planStep": {
+        "id": "consumers",
+        "title": "Keep deployment, evidence and repair consistent with the chosen release"
+      },
+      "started_at": "2026-10-19T18:53:53.483Z",
+      "finished_at": "2026-10-19T18:53:53.483Z",
+      "run_id": "orch:6f59eeaf-ed6a-575b-98cb-51cb87a19102",
+      "attempt": 1,
+      "checkpoint_note": "Bound-repair regression passes on the prepared merged tree; prior broader authorization results retained."
+    },
+    {
+      "id": "review-bound-repair-test-isolation",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Make the bound-release repair regression independent of ambient configuration and test imports",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_operations_evidence.py"
+      ],
+      "note": "Published repair retained; its regression passes again on the prepared merged tree.",
+      "planStep": {
+        "id": "consumers",
+        "title": "Keep deployment, evidence and repair consistent with the chosen release"
+      },
+      "started_at": "2026-10-19T19:20:52.526Z",
+      "finished_at": "2026-10-19T19:20:52.526Z",
+      "run_id": "27245d78-a7cc-51e1-b23f-183390edbd00",
+      "attempt": 1,
+      "checkpoint_note": "Published repair retained; its regression passes again on the prepared merged tree."
+    },
+    {
+      "id": "review-required-ci-formatting",
+      "kind": "code",
+      "criterion": "Required CI",
+      "title": "Clear the Gateway formatting failure without changing behavior or weakening checks",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/agentauth/github_operation_service.py",
+        "modules/gateway/src/orchestration/dispatch_pass.py",
+        "modules/gateway/src/orchestration/operations_evidence.py",
+        "modules/gateway/src/orchestration/operations_release_resolution.py",
+        "modules/gateway/src/orchestration/operations_repair.py",
+        "modules/gateway/src/orchestration/operations_runtime_evidence.py",
+        "modules/gateway/src/orchestration/proposal.py",
+        "modules/gateway/tests/orchestration/test_operations_evidence.py",
+        "modules/gateway/tests/orchestration/test_operations_release_resolution.py"
+      ],
+      "note": "Published in d64bafc. Supplied current-head CI reports Lint success. Full local lint and formatting checks also pass on the prepared merged tree: 2,176 files formatted.",
+      "planStep": {
+        "id": "ci",
+        "title": "Restore required Gateway checks without changing behavior"
+      },
+      "started_at": "2026-10-19T19:25:21.106Z",
+      "finished_at": "2026-10-19T19:25:21.106Z",
+      "run_id": "27245d78-a7cc-51e1-b23f-183390edbd00",
+      "attempt": 1,
+      "checkpoint_note": "Published in d64bafc. Supplied current-head CI reports Lint success. Full local lint and formatting checks also pass on the prepared merged tree: 2,176 files formatted."
+    },
+    {
+      "id": "review-required-ci-shard8-diagnosis",
+      "kind": "test",
+      "criterion": "Required CI",
+      "title": "Reproduce the failed Gateway shard and distinguish local prerequisites from code failures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/pricing_policy/test_lambda_packaging.py",
+        "platform/scripts/tests/test_shared_image_publication.py",
+        "modules/gateway/src/orchestration/plan_lineage.py",
+        "modules/gateway/tests/orchestration/test_gate_budget_lineage.py",
+        "modules/gateway/tests/orchestration/test_intake_wiring_parity.py"
+      ],
+      "note": "Ran CI shard-8 selection on the prepared merged tree: 8,576 passed, 3 local interpreter failures, 7 skipped, 5 xpassed. All three original assertions pass in an explicitly adjusted temporary-mock diagnostic. Separately, 84 merged-base/release-path tests pass. Investigation does not establish the remote CI failure's cause; controller must inspect the actual failure trace and verify required CI. No",
+      "planStep": {
+        "id": "ci",
+        "title": "Restore required Gateway checks without changing behavior"
+      },
+      "started_at": "2026-10-19T19:52:14.599Z",
+      "finished_at": "2026-10-19T19:52:14.599Z",
+      "run_id": "27245d78-a7cc-51e1-b23f-183390edbd00",
+      "attempt": 1,
+      "checkpoint_note": "Ran CI shard-8 selection on the prepared merged tree: 8,576 passed, 3 local interpreter failures, 7 skipped, 5 xpassed. All three original assertions pass in an explicitly adjusted temporary-mock diagnostic. Separately, 84 merged-base/release-path tests pass. Investigation does not establish the remote CI failure's cause; controller must inspect the actual failure trace and verify required CI. No"
+    }
+  ]
+}

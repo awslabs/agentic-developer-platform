@@ -111,6 +111,80 @@ def test_operations_draft_refuses_malformed_workflow_inputs(monkeypatch, source)
     assert any(v.rule == "required_input_source_unsupported" for v in validate_proposal(LoopProposal.model_validate(raw)))
 
 
+def _release_proposal():
+    from src.orchestration.proposal import LoopProposal
+
+    raw = reg.gateless_proposal().model_dump(mode="json")
+    node = next(item for item in raw["nodes"] if item["address"] == reg.address("story-c", wave="wave-2"))
+    predecessor = reg.address("story-a")
+    node["executor"] = {"kind": "agent", "role": "operate", "persona": "operations"}
+    node["repository_identity"] = "aws-e/adp"
+    node["required_inputs"] = [
+        {"name": "build", "source": f"node:{predecessor}"},
+        {"name": "workflow", "source": "deployment_workflow:gateway-deploy.yml"},
+    ]
+    node["operational_release_binding"] = {
+        "predecessors": [{"address": predecessor, "receipt_kind": "verified_merge"}],
+        "build_prerequisites": [predecessor],
+        "repository": "aws-e/adp",
+        "target": "gateway-dev",
+        "component": "gateway",
+        "workflows": ["gateway-deploy.yml"],
+        "default_branch": "main",
+    }
+    return LoopProposal.model_validate(raw)
+
+
+def test_future_release_binding_round_trips_without_changing_literal_nodes():
+    from src.orchestration.proposal import LoopProposal, validate_proposal
+
+    proposal = _release_proposal()
+    serialized = proposal.model_dump(mode="json")
+    assert "operational_release_binding" not in serialized["nodes"][0]
+    assert LoopProposal.model_validate(serialized).model_dump(mode="json") == serialized
+    assert not any(violation.rule == "operational_release_binding_invalid" for violation in validate_proposal(proposal))
+
+
+async def test_future_release_binding_is_stored_without_revisions(session, draft, operator):
+    from src.orchestration.accepted_node import AcceptedNodeContract, operational_revision_inputs
+    from src.orchestration.proposal import LoopProposal
+
+    request = request_for(draft).model_dump(mode="json")
+    node = next(item for item in request["proposal"]["nodes"] if item["address"].endswith("/story-c"))
+    release = next(item for item in _release_proposal().model_dump(mode="json")["nodes"] if item.get("operational_release_binding"))
+    node.update(
+        executor=release["executor"],
+        repository_identity=release["repository_identity"],
+        required_inputs=release["required_inputs"],
+        operational_release_binding=release["operational_release_binding"],
+    )
+    result, _ = await save(session, draft, operator, revision.DraftRevisionRequest.model_validate(request))
+    stored = next(item for item in result["proposal"]["nodes"] if item["address"] == node["address"])
+    assert stored["operational_release_binding"] == release["operational_release_binding"]
+    accepted = LoopProposal.model_validate(result["proposal"])
+    operating = next(item for item in accepted.nodes if item.address == node["address"])
+    assert operational_revision_inputs(AcceptedNodeContract(1, operating, frozenset(), frozenset())) is None
+
+
+@pytest.mark.parametrize("invalid", ["literal", "foreign_predecessor", "wrong_repository", "wrong_workflow"])
+def test_future_release_binding_rejects_inconsistent_authority(invalid):
+    from src.orchestration.proposal import LoopProposal, validate_proposal
+
+    raw = _release_proposal().model_dump(mode="json")
+    node = next(item for item in raw["nodes"] if item.get("operational_release_binding"))
+    binding = node["operational_release_binding"]
+    if invalid == "literal":
+        node["required_inputs"].append({"name": "source", "source": "deployment_source_revision:" + "a" * 40})
+    elif invalid == "foreign_predecessor":
+        binding["predecessors"][0]["address"] = reg.address("story-b")
+        binding["build_prerequisites"] = [reg.address("story-b")]
+    elif invalid == "wrong_repository":
+        binding["repository"] = "another/repository"
+    else:
+        binding["workflows"] = ["other-deploy.yml"]
+    assert any(violation.rule == "operational_release_binding_invalid" for violation in validate_proposal(LoopProposal.model_validate(raw)))
+
+
 async def test_preview_writes_nothing(session, draft, operator):
     before = await reg.nodes_by_ref(session)
     preview = await revision.preview_draft_revision(session, draft[0].flow_id, request_for(draft), operator)

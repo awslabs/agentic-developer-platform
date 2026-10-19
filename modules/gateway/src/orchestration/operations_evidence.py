@@ -60,7 +60,13 @@ async def observed_operations_evidence(session, node, dispatch, *, expected=None
     report = await session.scalar(
         select(OrchestrationRunReport).where(OrchestrationRunReport.run_id == dispatch["run_id"]).execution_options(populate_existing=True)
     )
-    if report is None or report.org_id != node.org_id or report.node_id != node.id or report.attempt != node.attempts:
+    if (
+        report is None
+        or report.org_id != node.org_id
+        or report.node_id != node.id
+        or report.attempt != node.attempts
+        or dispatch.get("attempt") != node.attempts
+    ):
         return None, "operations_report_missing"
     terminal = report.terminal_receipt or {}
     if terminal.get("outcome") != "complete" or terminal.get("run_id") != report.run_id or terminal.get("attempt") != report.attempt:
@@ -87,9 +93,21 @@ async def observed_operations_evidence(session, node, dispatch, *, expected=None
             OrchestrationExecution.accepted_plan_version == assignment_version,
         )
     )
-    if execution is None or execution.id != fences.get("execution_id"):
+    if (
+        execution is None
+        or execution.id != fences.get("execution_id")
+        or execution.status in {"concluded", "superseded"}
+        or execution.claim_id != fences.get("claim_id")
+        or execution.claim_generation != fences.get("claim_generation")
+    ):
         return None, "evidence_missing"
-    pins = operational_revision_inputs(contract)
+    bound_release = getattr(contract.node, "operational_release_binding", None) is not None
+    if bound_release:
+        from .operations_release_resolution import recorded_operations_release
+
+        pins = await recorded_operations_release(session, node=node, execution=execution, contract=contract, metadata=metadata)
+    else:
+        pins = operational_revision_inputs(contract)
     if pins is None or metadata.get("deployment_revisions") != pins:
         return None, "operations_assignment_changed"
     from .operations_repair import repair_revisions
@@ -109,10 +127,13 @@ async def observed_operations_evidence(session, node, dispatch, *, expected=None
         )
     ).all()
     verified_workflows = {
-        action.operation_key for action in actions if action.kind == "deployment_workflow" and (action.detail or {}).get("runtime_verified") is True
+        action.operation_key: action
+        for action in actions
+        if action.kind == "deployment_workflow" and (action.detail or {}).get("runtime_verified") is True
     }
     observed = set()
     evidence_ids = set()
+    runtime_receipts = []
     for action in actions:
         raw = (action.detail or {}).get("deployment_receipt")
         if not isinstance(raw, dict):
@@ -136,15 +157,23 @@ async def observed_operations_evidence(session, node, dispatch, *, expected=None
             or contract.node.repository_identity not in (None, receipt.repo)
             or receipt.operation_key != action.operation_key
             or receipt.source_revision != pins["source_revision"]
+            or receipt.actual_revision != pins["source_revision"]
             or receipt.delivery_complete is not True
             or not set(receipt.workflow_operation_keys).issubset(verified_workflows)
         ):
             continue
-        observed.update(item.component for item in receipt.components)
-        evidence_ids.add(str(action.id))
+        if bound_release or action.operation_key.startswith("operations-runtime:"):
+            suffix = action.operation_key.removeprefix("operations-runtime:")
+            if not action.operation_key.startswith("operations-runtime:") or receipt.workflow_operation_keys != [f"operations-workflow:{suffix}"]:
+                continue
+            runtime_receipts.append((receipt, action, f"correlated-workflow:{suffix}"))
+        else:
+            observed.update(item.component for item in receipt.components)
+            evidence_ids.add(str(action.id))
     workflows = {
         item.source.removeprefix("deployment_workflow:") for item in contract.node.required_inputs if item.source.startswith("deployment_workflow:")
     }
+    correlated_keys = {}
     for action in actions:
         if action.kind != "correlated_workflow_observation":
             continue
@@ -165,6 +194,7 @@ async def observed_operations_evidence(session, node, dispatch, *, expected=None
             or receipt.claim_id != execution.claim_id
             or receipt.claim_generation != execution.claim_generation
             or receipt.operation_key != action.operation_key
+            or action.operation_key != f"correlated-workflow:{receipt.run_id}:{receipt.run_attempt}"
             or contract.node.repository_identity not in (None, receipt.repo)
             or receipt.source_revision != pins["source_revision"]
             or receipt.definition_revision != pins["definition_revision"]
@@ -173,6 +203,29 @@ async def observed_operations_evidence(session, node, dispatch, *, expected=None
             or action.receipt_ref != f"github/actions/runs/{receipt.run_id}/artifacts/{receipt.context_artifact_id}"
         ):
             continue
+        correlated_keys[action.operation_key] = action
+        evidence_ids.add(str(action.id))
+    for receipt, action, correlated_key in runtime_receipts:
+        correlated_action = correlated_keys.get(correlated_key)
+        workflow_action = verified_workflows.get(receipt.workflow_operation_keys[0])
+        if (
+            correlated_action is None
+            or workflow_action is None
+            or (workflow_action.detail or {}).get("context_action_id") != correlated_action.id
+            or workflow_action.receipt_ref != correlated_action.receipt_ref
+        ):
+            continue
+        if bound_release:
+            release = metadata["release_binding"]
+            if (
+                receipt.manifest_entry_ids != [release["target"]]
+                or len(receipt.targets) != 1
+                or receipt.targets[0].get("resource_kind") != release.get("resource_kind")
+                or receipt.targets[0].get("resource_id") != release.get("resource_id")
+                or {item.component for item in receipt.components} != {release["component"]}
+            ):
+                continue
+        observed.update(item.component for item in receipt.components)
         evidence_ids.add(str(action.id))
     if not set(components).issubset(observed):
         return None, "evidence_missing"

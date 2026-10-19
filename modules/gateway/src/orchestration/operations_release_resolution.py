@@ -1,0 +1,289 @@
+"""Resolve an accepted operational release from settled, scoped merge receipts."""
+
+import json
+from dataclasses import replace
+from types import SimpleNamespace
+
+from pydantic import ValidationError
+from sqlalchemy import select
+
+from .accepted_node import accepted_node_contract, operational_revision_inputs
+from .compile import address_of
+from .deployment_manifest import EntryStatus, ManifestError, load_packaged_manifest
+from .deployment_release_provider import ReleaseProvider
+from .merge_controller import MERGE_KIND, MergeReceipt
+from .models import (
+    OrchestrationAcceptedPlan,
+    OrchestrationAction,
+    OrchestrationDecision,
+    OrchestrationExecution,
+    OrchestrationFlow,
+    OrchestrationNode,
+)
+from .plan_lineage import ancestor_plan
+from .review_cycle import CycleBlockedError
+from .run_reports import OrchestrationRunReport
+
+
+async def operational_execution_pins(session, *, node, execution, contract, run_id):
+    if getattr(contract.node, "operational_release_binding", None) is None:
+        return operational_revision_inputs(contract)
+    report = await session.get(OrchestrationRunReport, run_id)
+    if report is None:
+        return None
+    fences = (report.dispatch_metadata or {}).get("handoff_expect") or {}
+    if (
+        report.org_id != node.org_id
+        or report.flow_id != node.flow_id
+        or report.node_id != node.id
+        or report.attempt != execution.cycle
+        or report.repo != contract.node.operational_release_binding.repository
+        or report.run_id != run_id
+        or fences.get("execution_id") != execution.id
+        or fences.get("accepted_plan_version") != execution.accepted_plan_version
+        or fences.get("claim_id") != execution.claim_id
+        or fences.get("claim_generation") != execution.claim_generation
+    ):
+        return None
+    return await recorded_operations_release(
+        session, node=node, execution=execution, contract=contract, metadata=report.dispatch_metadata.get("orchestration") or {}
+    )
+
+
+async def recorded_operations_release(session, *, node, execution, contract, metadata):
+    """Read the release committed under this execution, never the current branch."""
+    release = contract.node.operational_release_binding
+    recorded = await session.scalar(
+        select(OrchestrationAction).where(
+            OrchestrationAction.org_id == node.org_id,
+            OrchestrationAction.execution_id == execution.id,
+            OrchestrationAction.operation_key == "operations-release:1",
+        )
+    )
+    if recorded is None or recorded.kind != "operations_release_binding" or recorded.status != "succeeded" or recorded.attempt != execution.cycle:
+        return None
+    detail = recorded.detail
+    if not isinstance(detail, dict) or not isinstance(metadata, dict):
+        return None
+    pins = detail.get("pins")
+    receipts = detail.get("receipts")
+    if (
+        detail != metadata.get("release_binding")
+        or not isinstance(pins, dict)
+        or set(pins) != {"source_revision", "definition_revision", "default_branch"}
+        or metadata.get("deployment_revisions") != pins
+        or detail.get("accepted_plan_version") != execution.accepted_plan_version
+        or detail.get("repository") != release.repository
+        or detail.get("target") != release.target
+        or detail.get("component") != release.component
+        or detail.get("workflow") not in {f".github/workflows/{name}" for name in release.workflows}
+        or pins["default_branch"] != release.default_branch
+        or not isinstance(receipts, list)
+        or len(receipts) != len(release.predecessors)
+        or {item.get("address") for item in receipts if isinstance(item, dict)} != {predecessor.address for predecessor in release.predecessors}
+    ):
+        return None
+    return pins
+
+
+async def resolve_operations_release(session, node, *, installation_id, repository_id, provider=None, manifest_loader=None):
+    contract = await accepted_node_contract(session, node)
+    release = contract.node.operational_release_binding if contract is not None else None
+    if release is None:
+        raise CycleBlockedError("operations_release_binding_missing")
+    if (
+        contract.node.repository_identity != release.repository
+        or contract.node.executor is None
+        or contract.node.executor.role != "operate"
+        or contract.node.evidence_expectations != [f"runtime_verified:{release.component}"]
+        or len(release.workflows) != 1
+        or {
+            item.source.removeprefix("deployment_workflow:")
+            for item in contract.node.required_inputs
+            if item.source.startswith("deployment_workflow:")
+        }
+        != set(release.workflows)
+        or any(f"node:{predecessor.address}" not in {item.source for item in contract.node.required_inputs} for predecessor in release.predecessors)
+    ):
+        raise CycleBlockedError("operations_release_scope_changed")
+    flow = await session.get(OrchestrationFlow, node.flow_id)
+    plan = await session.scalar(
+        select(OrchestrationAcceptedPlan).where(
+            OrchestrationAcceptedPlan.org_id == node.org_id,
+            OrchestrationAcceptedPlan.flow_id == node.flow_id,
+            OrchestrationAcceptedPlan.version == contract.plan_version,
+        )
+    )
+    if plan is None or flow is None or flow.org_id != node.org_id:
+        raise CycleBlockedError("operations_release_plan_missing")
+    try:
+        manifest = (manifest_loader or load_packaged_manifest)()
+        entry = manifest.entry(release.target)
+    except ManifestError as exc:
+        raise CycleBlockedError(f"operations_release_manifest_unavailable:{exc.code}") from None
+    if (
+        entry is None
+        or entry.status is not EntryStatus.ENABLED
+        or entry.docs_only
+        or entry.workflow is None
+        or entry.artifact_revision is None
+        or entry.workflow.path.removeprefix(".github/workflows/") not in release.workflows
+        or not entry.covers(release.component)
+        or entry.connection_id not in contract.environment_connection_ids
+        or release.repository not in contract.repository_ids
+    ):
+        raise CycleBlockedError("operations_release_target_unavailable")
+    binding = SimpleNamespace(org_id=node.org_id, installation_id=installation_id, provider_repository_id=repository_id, repo=release.repository)
+    provider = provider or ReleaseProvider()
+    receipts = {
+        predecessor.address: await verified_release_predecessor(
+            session, node, contract, predecessor.address, repository_id=repository_id, plan=plan, flow=flow
+        )
+        for predecessor in release.predecessors
+    }
+    candidates = {receipt.merge_sha for _, receipt in receipts.values()}
+    eligible = []
+    for candidate in candidates:
+        try:
+            for merge_sha in candidates | {entry.artifact_revision}:
+                if merge_sha != candidate:
+                    await provider.contains(binding, merge_sha, candidate)
+        except CycleBlockedError:
+            continue
+        eligible.append(candidate)
+    if len(eligible) != 1:
+        raise CycleBlockedError("operations_release_ancestry_missing_or_ambiguous")
+    source = eligible[0]
+    definition = (
+        receipts[release.definition_predecessor][1].merge_sha if release.definition_predecessor is not None else entry.workflow.definition_revision
+    )
+    workflow = replace(entry.workflow, definition_revision=definition)
+    checked = await provider.definition(binding, workflow, source)
+    if checked.approved_revision != definition or checked.source_revision != source:
+        raise CycleBlockedError("operations_release_definition_unverified")
+    if checked.dispatch_ref != release.default_branch:
+        raise CycleBlockedError("operations_release_branch_changed")
+    if checked.dispatch_revision != source:
+        await provider.contains(binding, source, checked.dispatch_revision)
+    return {
+        "source_revision": source,
+        "definition_revision": definition,
+        "default_branch": release.default_branch,
+    }, {
+        "target": entry.entry_id,
+        "connection_id": entry.connection_id,
+        "resource_kind": entry.resource_kind,
+        "resource_id": entry.resource_id,
+        "manifest_artifact_revision": entry.artifact_revision,
+        "manifest_definition_revision": entry.workflow.definition_revision,
+        "workflow": entry.workflow.path,
+        "component": release.component,
+        "repository": release.repository,
+        "accepted_plan_version": plan.version,
+        "accepted_plan_hash": plan.plan_hash,
+        "receipts": [
+            {
+                "address": address,
+                "action_id": action.id,
+                "operation_key": receipt.operation_key,
+                "execution_id": receipt.execution_id,
+                "claim_id": receipt.claim_id,
+                "claim_generation": receipt.claim_generation,
+                "merge_sha": receipt.merge_sha,
+            }
+            for address, (action, receipt) in sorted(receipts.items())
+        ],
+    }
+
+
+def _matching_decision(reason, receipt):
+    try:
+        return json.loads(reason).get("merge_receipt") == receipt
+    except (TypeError, ValueError, AttributeError):
+        return False
+
+
+async def verified_release_predecessor(session, node, contract, address, *, repository_id=None, plan=None, flow=None):
+    if plan is None:
+        plan = await session.scalar(
+            select(OrchestrationAcceptedPlan).where(
+                OrchestrationAcceptedPlan.org_id == node.org_id,
+                OrchestrationAcceptedPlan.flow_id == node.flow_id,
+                OrchestrationAcceptedPlan.version == contract.plan_version,
+            )
+        )
+    if flow is None:
+        flow = await session.get(OrchestrationFlow, node.flow_id)
+    if plan is None or flow is None or flow.org_id != node.org_id:
+        raise CycleBlockedError("operations_release_plan_missing")
+    matches = (
+        await session.scalars(
+            select(OrchestrationNode).where(
+                OrchestrationNode.org_id == node.org_id,
+                OrchestrationNode.flow_id == node.flow_id,
+                OrchestrationNode.node_ref == address.rsplit("/", 1)[-1],
+            )
+        )
+    ).all()
+    matches = [row for row in matches if address_of(flow.slug, row) == address] if flow else []
+    if len(matches) != 1 or matches[0].state != "passed":
+        raise CycleBlockedError("operations_release_predecessor_missing")
+    previous = matches[0]
+    accepted_nodes = (plan.plan_document or {}).get("nodes", [])
+    if len([item for item in accepted_nodes if isinstance(item, dict) and item.get("address") == address and item.get("kind") == "story"]) != 1:
+        raise CycleBlockedError("operations_release_predecessor_not_accepted")
+    actions = (
+        await session.execute(
+            select(OrchestrationAction, OrchestrationExecution)
+            .join(OrchestrationExecution, OrchestrationAction.execution_id == OrchestrationExecution.id)
+            .where(
+                OrchestrationAction.org_id == node.org_id,
+                OrchestrationExecution.org_id == node.org_id,
+                OrchestrationExecution.flow_id == node.flow_id,
+                OrchestrationExecution.node_id == previous.id,
+                OrchestrationAction.status == "succeeded",
+            )
+        )
+    ).all()
+    verified = []
+    for action, execution in actions:
+        try:
+            receipt = MergeReceipt.model_validate((action.detail or {})["merge_receipt"])
+        except (KeyError, TypeError, ValidationError):
+            continue
+        if (
+            action.kind != MERGE_KIND
+            or receipt.org_id != node.org_id
+            or receipt.flow_id != node.flow_id
+            or receipt.node_id != previous.id
+            or receipt.execution_id != execution.id
+            or receipt.cycle != execution.cycle
+            or receipt.cycle != previous.attempts
+            or receipt.accepted_plan_version != execution.accepted_plan_version
+            or receipt.claim_id != execution.claim_id
+            or receipt.claim_generation != execution.claim_generation
+            or receipt.repo != contract.node.operational_release_binding.repository
+            or (repository_id is not None and receipt.provider_repository_id != repository_id)
+            or receipt.operation_key != action.operation_key
+            or await ancestor_plan(session, plan, execution.accepted_plan_version, node_id=previous.id) is None
+        ):
+            continue
+        decisions = (
+            await session.scalars(
+                select(OrchestrationDecision).where(
+                    OrchestrationDecision.org_id == node.org_id,
+                    OrchestrationDecision.flow_id == node.flow_id,
+                    OrchestrationDecision.node_id == previous.id,
+                    OrchestrationDecision.kind == "result_observed",
+                    OrchestrationDecision.actor_id == "system:merge-controller",
+                    OrchestrationDecision.actor_kind == "service",
+                    OrchestrationDecision.to_state == "passed",
+                )
+            )
+        ).all()
+        if not any(_matching_decision(decision.reason, receipt.model_dump(mode="json")) for decision in decisions):
+            continue
+        verified.append((action, receipt))
+    if len(verified) != 1:
+        raise CycleBlockedError("operations_release_receipt_missing_or_ambiguous")
+    return verified[0]

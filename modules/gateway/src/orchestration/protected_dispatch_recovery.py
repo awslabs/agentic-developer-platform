@@ -126,6 +126,53 @@ async def recover_one(session, *, node, dispatch, envelope, config, store):
     persona = await accepted_executor_persona(session, node, default=config.persona)
     if node.kind == "story" and envelope.get("persona") != persona:
         raise ValueError("protected_dispatch_persona_changed")
+    if graph.get("release_binding") is not None or dispatch.get("conclusion_authority") == "evidence":
+        from .accepted_node import accepted_node_contract
+        from .models import OrchestrationExecution, OrchestrationWorkClaim
+        from .operations_release_resolution import recorded_operations_release
+
+        contract = await accepted_node_contract(session, node)
+        if contract is None:
+            raise ValueError("protected_dispatch_release_changed")
+        release = getattr(contract.node, "operational_release_binding", None)
+        if graph.get("release_binding") is not None or release is not None:
+            expected = envelope.get("handoff_expect") or {}
+            execution = await session.scalar(
+                select(OrchestrationExecution).where(
+                    OrchestrationExecution.org_id == node.org_id,
+                    OrchestrationExecution.flow_id == node.flow_id,
+                    OrchestrationExecution.node_id == node.id,
+                    OrchestrationExecution.cycle == node.attempts,
+                    OrchestrationExecution.accepted_plan_version == expected.get("accepted_plan_version"),
+                )
+            )
+            if (
+                release is None
+                or execution is None
+                or execution.id != expected.get("execution_id")
+                or execution.status in {"concluded", "superseded"}
+                or execution.claim_id != expected.get("claim_id")
+                or execution.claim_generation != expected.get("claim_generation")
+                or source.get("repo") != release.repository
+                or await recorded_operations_release(session, node=node, execution=execution, contract=contract, metadata=graph) is None
+            ):
+                raise ValueError("protected_dispatch_release_changed")
+            claim = await session.scalar(
+                select(OrchestrationWorkClaim)
+                .where(
+                    OrchestrationWorkClaim.id == execution.claim_id,
+                    OrchestrationWorkClaim.org_id == node.org_id,
+                    OrchestrationWorkClaim.provider_repository_id == source.get("provider_repository_id"),
+                    OrchestrationWorkClaim.issue_number == source.get("issue"),
+                    OrchestrationWorkClaim.owner_kind == "engine_flow",
+                    OrchestrationWorkClaim.owner_ref == node.flow_id,
+                    OrchestrationWorkClaim.active_run_id == run_id,
+                    OrchestrationWorkClaim.state == "held",
+                )
+                .with_for_update()
+            )
+            if claim is None or claim.generation != execution.claim_generation:
+                raise ValueError("protected_dispatch_claim_changed")
     raw = await run_in_threadpool(store._read, f"TENANT#{node.org_id}", f"EXEC#{run_id}")
     if raw:
         # Atomic bootstrap forbids a second pod binding. Never restart a bound,

@@ -128,6 +128,39 @@ class NamedInputPrerequisite(BaseModel):
     description: str | None = Field(default=None, max_length=500)
 
 
+class OperationalReleasePredecessor(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    address: str = Field(pattern=ADDRESS_PATTERN)
+    receipt_kind: Literal["verified_merge"]
+
+
+class OperationalReleaseBinding(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    predecessors: list[OperationalReleasePredecessor] = Field(min_length=1, max_length=16)
+    build_prerequisites: list[str] = Field(min_length=1, max_length=16)
+    repository: str = Field(min_length=3, max_length=255)
+    target: str = Field(min_length=1, max_length=128)
+    component: str = Field(min_length=1, max_length=128)
+    workflows: list[str] = Field(min_length=1, max_length=16)
+    definition_predecessor: str | None = None
+    default_branch: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
+
+    @model_validator(mode="after")
+    def unique_predecessors_and_workflows(self):
+        addresses = [item.address for item in self.predecessors]
+        if len(set(addresses)) != len(addresses) or len(set(self.workflows)) != len(self.workflows):
+            raise ValueError("release predecessors and workflows must be unique")
+        if not set(self.build_prerequisites) <= set(addresses):
+            raise ValueError("build prerequisites must name release predecessors")
+        if self.definition_predecessor is not None and self.definition_predecessor not in addresses:
+            raise ValueError("definition predecessor must name a release predecessor")
+        if any(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.ya?ml", workflow) is None for workflow in self.workflows):
+            raise ValueError("release workflows must be workflow filenames")
+        return self
+
+
 class NodeLineage(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -184,6 +217,7 @@ class ProposedNode(BaseModel):
     criteria: list[str] = Field(default_factory=list, max_length=64)
     required_inputs: list[NamedInputPrerequisite] = Field(default_factory=list, max_length=32)
     evidence_expectations: list[str] = Field(default_factory=list, max_length=64)
+    operational_release_binding: OperationalReleaseBinding | None = None
 
     # An explicit node completion boundary, independent of the flow's maximum
     # authority. Absence preserves the existing merge/deploy pipeline.
@@ -219,6 +253,8 @@ class ProposedNode(BaseModel):
             document.pop("labels", None)
         if self.delivery_mode is None:
             document.pop("delivery_mode", None)
+        if self.operational_release_binding is None:
+            document.pop("operational_release_binding", None)
         return document
 
 
@@ -1060,7 +1096,8 @@ def _check_criterion_coverage(proposal: LoopProposal) -> list[Violation]:
     producers: dict[str, list[ProposedNode]] = {}
     by_address = {node.address: node for node in proposal.nodes}
     parents: dict[str, set[str]] = {address: set() for address in by_address}
-    for source, successors in _resolvable_adjacency(proposal).items():
+    adjacency = _resolvable_adjacency(proposal)
+    for source, successors in adjacency.items():
         for target in successors:
             parents[target].add(source)
 
@@ -1086,6 +1123,28 @@ def _check_criterion_coverage(proposal: LoopProposal) -> list[Violation]:
                             node.address,
                         )
                     )
+        binding = node.operational_release_binding
+        if binding is not None:
+            sources = [item.source for item in node.required_inputs]
+            addresses = {item.address for item in binding.predecessors}
+            workflows = {source.removeprefix("deployment_workflow:") for source in sources if source.startswith("deployment_workflow:")}
+            if (
+                not operating
+                or binding.repository != node.repository_identity
+                or any(
+                    source.startswith(("deployment_source_revision:", "deployment_definition_revision:", "deployment_branch:")) for source in sources
+                )
+                or workflows != set(binding.workflows)
+                or not all(f"node:{address}" in sources and _reaches(adjacency, address, node.address) for address in addresses)
+            ):
+                violations.append(
+                    Violation(
+                        "operational_release_binding_invalid",
+                        "Release binding requires an operate node, its repository and workflows, and named predecessor inputs; "
+                        "it cannot mix with literal pins",
+                        node.address,
+                    )
+                )
         if node.kind == NodeKind.EVAL.value and (node.criteria or node.evidence_expectations) and node.evaluation is None:
             violations.append(
                 Violation(

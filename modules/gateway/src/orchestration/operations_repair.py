@@ -50,7 +50,25 @@ async def repair_revisions(session, *, node_id, org_id, plan_version, cycle, pin
         contract = await accepted_node_contract(session, node)
         if contract is None or contract.plan_version != plan_version:
             return None
-    if operational_revision_inputs(contract) != pins:
+    if getattr(contract.node, "operational_release_binding", None) is not None:
+        from .dispatch_pass import attempt_run_id
+        from .operations_release_resolution import operational_execution_pins
+
+        current = await session.scalar(
+            select(OrchestrationExecution).where(
+                OrchestrationExecution.org_id == org_id,
+                OrchestrationExecution.node_id == node_id,
+                OrchestrationExecution.accepted_plan_version == plan_version,
+                OrchestrationExecution.cycle == cycle,
+            )
+        )
+        if (
+            current is None
+            or await operational_execution_pins(session, node=node, execution=current, contract=contract, run_id=attempt_run_id(node_id, cycle))
+            != pins
+        ):
+            return None
+    elif operational_revision_inputs(contract) != pins:
         return None
     admission = await load_in_force_policy(session, org_id=org_id, flow_id=node.flow_id)
     policy = admission.policy
@@ -116,7 +134,12 @@ async def record_repair_merge(session, assignment, *, pull_number, head, merged,
         raise OperationRefusedError("repair execution changed")
     node = await session.get(OrchestrationNode, assignment.node_id)
     contract = await accepted_node_contract(session, node) if node is not None and node.org_id == assignment.tenant_id else None
-    pins = operational_revision_inputs(contract) if contract is not None else None
+    if contract is not None:
+        from .operations_release_resolution import operational_execution_pins
+
+        pins = await operational_execution_pins(session, node=node, execution=execution, contract=contract, run_id=assignment.invocation_id)
+    else:
+        pins = None
     policy = authorized.policy
     if (
         contract is None
