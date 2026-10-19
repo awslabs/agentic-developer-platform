@@ -1126,8 +1126,11 @@ async def test_pending_work_defers_stop_and_guest_without_fence_stays_unknown(da
     assert ec2.actions == []
     calls = []
 
-    async def fence(box_id, generation, action):
-        calls.append((box_id, generation, action))
+    async def fence(db, box, action):
+        # The fence runs inside the reconcile transaction: it receives the caller's session
+        # and the already-locked box, never identifiers to re-fetch and re-lock.
+        assert db is not None and box.id == setup["desktop_id"]
+        calls.append((box.id, box.machine_generation, action))
         return True
 
     assert await scan_once(database, ec2, None, "test-deployment", launch, "worker", fence=fence) == 1

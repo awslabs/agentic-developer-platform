@@ -121,9 +121,18 @@ async def maintained_lease(session_factory, operation_id, worker_id, lease_gener
             await task
 
 
-async def require_access_fenced(box, action, fence=None):
+async def require_access_fenced(box, action, fence=None, *, db=None):
+    """Refuse a stop/replace until live host authority is revoked.
+
+    ``fence(db, box, action)`` runs INSIDE the caller's transaction on the box row the
+    caller already holds ``FOR UPDATE`` (``current()`` locks it). A fence that opened its
+    own session and locked the same row would wait on its caller forever — dev
+    2026-10-19: every controller tick hung in that wait, kept the lock, and every API
+    call that locks the box timed out. SQLite tests cannot see row locks, so the
+    contract is enforced by signature: the fence receives the session and the box.
+    """
     if box.auth_readiness in ("unknown", "fenced"):
         return None
-    if fence is None or await fence(box.id, box.machine_generation, action) is not True:
+    if fence is None or db is None or await fence(db, box, action) is not True:
         return "identity_fence_required"
     return None

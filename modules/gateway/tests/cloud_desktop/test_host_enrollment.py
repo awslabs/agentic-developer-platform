@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import inspect
 import json
 import os
 import shlex
@@ -3446,11 +3447,16 @@ async def test_controller_stop_fence_unblocks_a_pending_box(pending_host):
     async with factory.begin() as db:
         session = await db.scalar(select(DevBoxAccessSession))
         session.terminated_at = datetime.now(UTC)
-    fence = functools.partial(worker._host_access_fence, factory, run_store)
+    fence = functools.partial(worker._host_access_fence, run_store)
+    # The fence must never take a session factory: it would open a second session and
+    # lock the box row its caller already holds (dev 2026-10-19 controller hang).
+    assert "session_factory" not in inspect.signature(worker._host_access_fence).parameters
     async with factory() as db:
-        box = await db.get(DevBox, "host-box")
-    assert box.auth_readiness == "pending"
-    assert await require_access_fenced(box, "stop", fence) is None
+        box = await db.scalar(select(DevBox).where(DevBox.id == "host-box").with_for_update())
+        assert box.auth_readiness == "pending"
+        assert await require_access_fenced(box, "stop", fence, db=db) is None
+        assert box.auth_readiness == "fenced", "fenced in place, on the caller's locked row"
+        await db.commit()
     async with factory() as db:
         assert (await db.get(DevBox, "host-box")).auth_readiness == "fenced"
     # No fence callback (host registry absent) still refuses, so a box is never stopped unfenced.
@@ -3458,4 +3464,6 @@ async def test_controller_stop_fence_unblocks_a_pending_box(pending_host):
         (await db.get(DevBox, "host-box")).auth_readiness = "pending"
     async with factory() as db:
         box = await db.get(DevBox, "host-box")
-    assert await require_access_fenced(box, "stop", None) == "identity_fence_required"
+        assert await require_access_fenced(box, "stop", None, db=db) == "identity_fence_required"
+        # A fence without the caller's session is refused too: it could only re-lock the row.
+        assert await require_access_fenced(box, "stop", fence) == "identity_fence_required"

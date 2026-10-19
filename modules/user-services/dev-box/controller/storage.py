@@ -227,7 +227,7 @@ async def prepare_replacement(session_factory, ec2, operation_id, worker_id, lea
                 or disk is None or disk.encrypted is not True or disk.retention_state != "retained"):
             await db.rollback()
             return "replacement_not_stopped_or_missing_workspace"
-        error = await require_access_fenced(box, "replace", fence)
+        error = await require_access_fenced(box, "replace", fence, db=db)
         if error:
             await db.rollback()
             return error

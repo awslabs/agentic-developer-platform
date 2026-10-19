@@ -43,7 +43,7 @@ async def reconcile_state(session_factory, ec2, operation_id, worker_id, launch_
         if not error and (instance is None or not instance.provider_instance_id):
             error = "instance_unobserved"
         if not error and operation.action == "stop":
-            error = await require_access_fenced(box, "stop", fence)
+            error = await require_access_fenced(box, "stop", fence, db=db)
         first_attempt = operation.progress != "start_intent" if operation.action == "start" else operation.progress == "admitted"
         if error:
             finish(operation, error)

@@ -676,33 +676,30 @@ async def scan_once(
     )
 
 
-async def _host_access_fence(session_factory, run_store, box_id, generation, action):
+async def _host_access_fence(run_store, db, box, action):
     """Revoke live host authority before the controller admits a stop/replace/release.
 
     ``require_access_fenced`` calls this for a box whose readiness is not already ``unknown``/
     ``fenced``; without it the controller can never stop a ``pending``/``ready`` box that the
     idle-stop scheduler did not pre-fence (e.g. an enrollment that stalled and left the box
     ``pending`` after its lease expired, seen live 2026-10-18).
+
+    It works on the caller's session and the box row the caller already locked. The first
+    version opened a second session and locked the row again, which waited on its own caller
+    forever (dev 2026-10-19). Writes fence_host makes before a refusal stay in the caller's
+    transaction; they mirror revocations already performed in the run registry.
     """
     from fastapi import HTTPException
 
     from src.cloud_desktop.host_fencing import fence_host
 
-    async with session_factory() as db:
-        box = await db.scalar(
-            select(DevBox)
-            .where(DevBox.id == box_id, DevBox.machine_generation == generation)
-            .with_for_update()
-        )
-        if box is None:
-            return False
-        try:
-            await fence_host(db, box, run_store)
-        except HTTPException:
-            await db.rollback()
-            return False
-        await db.commit()
-        return True
+    if db is None or box is None:
+        return False
+    try:
+        await fence_host(db, box, run_store)
+    except HTTPException:
+        return False
+    return True
 
 
 async def serve(
@@ -733,9 +730,7 @@ async def serve(
             # on a pending/ready box rather than refusing its stop forever.
             effective_fence = fence
             if effective_fence is None and run_store is not None:
-                effective_fence = functools.partial(
-                    _host_access_fence, session_factory, run_store
-                )
+                effective_fence = functools.partial(_host_access_fence, run_store)
             await scan_once(
                 session_factory,
                 ec2,
