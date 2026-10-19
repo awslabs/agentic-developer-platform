@@ -77,6 +77,7 @@ ORDER = (
     "secret",
     "cognito_user",
     "adp_connection",
+    "product_fixture",
     # A destination registered through `adp admin bedrock connect`. Recorded by
     # the E06 journey; without it here, `record()` raises on an unknown kind and
     # `sweep()` treats it as a leak — a successful E06 would have failed cleanup.

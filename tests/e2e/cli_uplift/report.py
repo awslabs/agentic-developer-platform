@@ -173,6 +173,8 @@ def build(
     transcript=(),
     preflight=None,
     stages=None,
+    product_cli_attempts=(),
+    cleanup_outstanding=(),
 ):
     """Assemble report.json. The status here is the authoritative verdict.
 
@@ -197,7 +199,7 @@ def build(
                 "detail": redact(entry.get("detail") or {}),
             }
         )
-    return {
+    document = {
         "evaluation_id": evaluation_id,
         "attempt_id": attempt_id,
         "status": status,
@@ -230,6 +232,17 @@ def build(
         "preflight": redact(preflight or {}),
         "transcript": [redact(line) for line in transcript],
     }
+    cli_document = product_cli_report(
+        document, product_cli_attempts, cleanup_outstanding
+    )
+    if cli_document is not None and cli_document["status"] != "passed":
+        document["status"] = cases.FAILED
+        document["reasons"] = [
+            *reasons,
+            "Required installed Product CLI evidence is incomplete",
+        ]
+        document["full_acceptance"] = False
+    return document
 
 
 def junit(matrix, evaluation_id):
@@ -433,7 +446,143 @@ def validate(document, schema=None):
     return errors
 
 
-def write(directory, document, matrix, evaluation_id):
+PRODUCT_CLI_CASES = {
+    "PR03-C01": ("AC-01", "SCN-01"),
+    "PR03-C02": ("AC-02", "SCN-02"),
+    "PR03-C03": ("AC-03", "SCN-03"),
+}
+
+
+def product_cli_report(document, attempts, cleanup_outstanding=()):
+    """Separate, private attempt-aware Product CLI evidence; never a BOLT decision."""
+    selected = {
+        row["id"]: row for row in document["cases"] if row["id"] in PRODUCT_CLI_CASES
+    }
+    if not selected:
+        return None
+    attempts = [
+        redact(attempt) for attempt in attempts if attempt.get("case_id") in selected
+    ]
+    release = (document.get("preflight") or {}).get("product_release_check") or {}
+    expected_hashes = (
+        (document.get("preflight") or {}).get("expected_release") or {}
+    ).get("files") or {}
+    failures = []
+    rows = []
+    for case_id, (criterion, scenario) in PRODUCT_CLI_CASES.items():
+        case = selected.get(case_id)
+        if case is None:
+            failures.append(f"{case_id} was not selected")
+            continue
+        observed = [item for item in attempts if item.get("case_id") == case_id]
+        proof = observed[-1] if observed else {}
+        if case["status"] != cases.PASSED:
+            failures.append(f"{case_id} is {case['status']}")
+        elif (
+            not observed
+            or proof.get("status") != "passed"
+            or (
+                case_id == "PR03-C03"
+                and (
+                    proof.get("absence_verified") is not True
+                    or not isinstance(proof.get("owned_product"), dict)
+                    or not proof["owned_product"].get("product_id")
+                    or not proof["owned_product"].get("project_id")
+                    or not any(
+                        isinstance(result, dict)
+                        and result.get("kind") == "product_fixture"
+                        and result.get("status") == "deleted"
+                        for result in proof.get("cleanup_results") or []
+                    )
+                )
+            )
+            or (
+                case_id != "PR03-C03"
+                and (
+                    not proof.get("cli_events")
+                    or not proof.get("installed_hashes")
+                    or any(
+                        not isinstance(event, dict)
+                        or not event.get("argv")
+                        or type(event.get("exit_code")) is not int
+                        or not isinstance(event.get("output"), dict)
+                        for event in proof.get("cli_events") or []
+                    )
+                )
+            )
+            or (
+                case_id == "PR03-C01"
+                and (
+                    len(proof.get("cli_events") or []) < 6
+                    or len(proof.get("api_readback") or []) < 5
+                )
+            )
+            or (
+                case_id == "PR03-C02"
+                and (len(proof.get("denials") or []) < 3 or not proof.get("retry"))
+            )
+        ):
+            failures.append(f"{case_id} lacks verified installed-CLI attempt evidence")
+        elif case_id != "PR03-C03" and (
+            not all(
+                proof["installed_hashes"].get(name)
+                for name in ("adp", "adp-product.py")
+            )
+            or any(
+                expected_hashes.get(name) != digest
+                for name, digest in proof["installed_hashes"].items()
+            )
+        ):
+            failures.append(f"{case_id} installed hashes differ from pinned release")
+        rows.append(
+            {
+                "case_id": case_id,
+                "criterion": criterion,
+                "scenario": scenario,
+                "status": case["status"],
+                "attempt_ids": [item.get("attempt_id") for item in observed],
+            }
+        )
+    if document.get("cleanup") != "complete" or cleanup_outstanding:
+        failures.append("Product fixture cleanup is incomplete")
+    if (
+        not release.get("workflow_revision")
+        or not release.get("image_digest")
+        or release.get("source_revision") != document.get("expected_revision")
+        or document.get("expected_revision")
+        != (document.get("preflight") or {}).get("deployed_revision")
+    ):
+        failures.append(
+            "Pinned Product source, workflow or API release proof is unavailable"
+        )
+    return {
+        "schema_version": 1,
+        "surface": "installed-cli",
+        "evaluation_id": document["evaluation_id"],
+        "attempt_id": document["attempt_id"],
+        "requirements_revision": document.get("expected_revision"),
+        "source_revision": release.get("source_revision"),
+        "workflow_revision": release.get("workflow_revision"),
+        "api_image_digest": release.get("image_digest"),
+        "cli_manifest_sha256": release.get("cli_manifest_sha256"),
+        "status": "passed" if not failures else "incomplete",
+        "failures": failures,
+        "cases": rows,
+        "attempts": attempts,
+        "cleanup": document.get("cleanup"),
+        "cleanup_outstanding": list(cleanup_outstanding),
+    }
+
+
+def write(
+    directory,
+    document,
+    matrix,
+    evaluation_id,
+    *,
+    product_cli_attempts=(),
+    cleanup_outstanding=(),
+):
     """Write report.json and results.xml with private permissions.
 
     The document is validated against report.schema.json before it lands.
@@ -482,4 +631,15 @@ def write(directory, document, matrix, evaluation_id):
                 + "\n"
             )
     raw_path.chmod(0o600)
-    return {"report": str(report_path), "junit": str(junit_path)}
+    paths = {"report": str(report_path), "junit": str(junit_path)}
+    cli_document = product_cli_report(
+        document, product_cli_attempts, cleanup_outstanding
+    )
+    if cli_document is not None:
+        private_path = root / "product-profile-cli.private.json"
+        private_path.write_text(
+            json.dumps(cli_document, indent=2, sort_keys=True) + "\n"
+        )
+        private_path.chmod(0o600)
+        paths["product_cli_private"] = str(private_path)
+    return paths

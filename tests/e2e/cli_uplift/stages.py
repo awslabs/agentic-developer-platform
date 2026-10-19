@@ -221,7 +221,7 @@ def preflight_stage(cfg, ports):
         preflight.check_served_cli_hashes(
             cfg, expected_hashes, record, fetch=http.get_bytes
         )
-        if any(case_id.startswith("PR01") for case_id in ctx["matrix"]):
+        if any(case_id.startswith(("PR01", "PR03")) for case_id in ctx["matrix"]):
             evidence = ports.get("product_release_evidence")
             if evidence is None:
                 raise preflight.PreflightError(
@@ -229,6 +229,10 @@ def preflight_stage(cfg, ports):
                 )
             selection, receipt, runtime = evidence()
             preflight.check_product_release(cfg, selection, receipt, runtime, record)
+            record["product_release_check"]["workflow_revision"] = receipt[
+                "workflow_revision"
+            ]
+            record["product_release_check"]["run_attempt"] = receipt["run_attempt"]
         # Carried into the instance payload so "the gateway serves the release"
         # and "the instance installed the release" are the same assertion.
         ctx["expected_hashes"] = expected_hashes
@@ -888,6 +892,8 @@ JOURNEY_DRIVERS = {
     "E11": "github_login",
     "E12": "agent_task",
     "E13": "api_parity",
+    "PR03-C01": "product_profile_roundtrip",
+    "PR03-C02": "product_profile_denial_retry",
     "E14": "update_rollback",
     # #5413. Two purposes, one module: E16 is the concurrent-overlap proof and E17
     # is what a default switch, a refresh and one logout do to the other two. Split
@@ -951,6 +957,66 @@ def journeys_stage(cfg, ports):
         for case_id, purpose in JOURNEY_DRIVERS.items():
             if not selected(ctx, case_id):
                 continue
+            if case_id.startswith("PR03-"):
+                if case_id == "PR03-C02" and (
+                    ctx["matrix"].get("PR03-C01", {}).get("status") != cases.PASSED
+                    or not ctx.get("owned_product")
+                ):
+                    record_selected(
+                        ctx,
+                        case_id,
+                        cases.BLOCKED,
+                        {
+                            "detail": "Product denial/retry needs the verified roundtrip Product from this attempt"
+                        },
+                    )
+                    continue
+                deleters = ports.get("deleters") or {}
+                if callable(deleters):
+                    deleters = deleters(cfg, ctx)
+                recovery = deleters.get("product_fixture")
+                if (
+                    not callable(recovery)
+                    or not getattr(recovery, "available", True)
+                    or not getattr(ctx.get("manifest"), "on_change", None)
+                ):
+                    record_selected(
+                        ctx,
+                        case_id,
+                        cases.BLOCKED,
+                        {
+                            "detail": "Product fixture recovery requires a durable, authorized deleter; "
+                            "archive preserves the Product and cannot prove removal"
+                        },
+                    )
+                    continue
+                fixture = cfg.get("product_profile") or {}
+                session = ctx["document"].get("session") or {}
+                require(
+                    fixture.get("owned_mutations_authorized") is True
+                    and fixture.get("tenant_id") == session.get("org_id")
+                    and fixture.get("login_user_id") == session.get("user_id")
+                    and ctx.get("evaluation_id"),
+                    "Product fixture authority or authenticated ownership is missing",
+                )
+                plan = {
+                    "evaluation_id": ctx["evaluation_id"],
+                    "case": case_id,
+                    "criterion": {
+                        "PR03-C01": "AC-01",
+                        "PR03-C02": "AC-02",
+                        "PR03-C03": "AC-03",
+                    }[case_id],
+                    "tenant_id": fixture["tenant_id"],
+                    "name": "Owned Product " + ctx["evaluation_id"],
+                    "create_key": "create_" + ctx["evaluation_id"],
+                }
+                ctx["manifest"].record_diagnostic(case_id, plan)
+                ctx["manifest"].record(
+                    "product_fixture",
+                    ctx["evaluation_id"],
+                    detail=plan,
+                )
             if (
                 case_id == "E47"
                 and ctx["fault"] not in assistant_fault_control.ASSISTANT_FAULTS
@@ -989,6 +1055,58 @@ def journeys_stage(cfg, ports):
                     record_selected(ctx, case_id, cases.BLOCKED, {"detail": str(error)})
                     continue
                 raise
+            if case_id.startswith("PR03-"):
+                attempt = {
+                    "case_id": case_id,
+                    "attempt_id": ctx.get("attempt_id"),
+                    "requirements_revision": cfg.get("expected_revision"),
+                    "status": "passed" if evidence.get("success") else "failed",
+                    "cli_events": evidence.get("cli_events") or [],
+                    "api_readback": evidence.get("api_readback") or [],
+                    "installed_hashes": evidence.get("installed_hashes") or {},
+                    "owned_product": evidence.get("owned_product"),
+                    "denials": evidence.get("denials") or [],
+                    "retry": evidence.get("retry"),
+                    "error_type": evidence.get("error_type"),
+                }
+                if evidence.get("success") and (
+                    not attempt["cli_events"]
+                    or not attempt["installed_hashes"]
+                    or (case_id == "PR03-C01" and len(attempt["api_readback"]) < 5)
+                    or (
+                        case_id == "PR03-C01"
+                        and (
+                            not isinstance(attempt["owned_product"], dict)
+                            or not all(
+                                attempt["owned_product"].get(key)
+                                for key in ("product_id", "project_id")
+                            )
+                            or any(
+                                not isinstance(readback, dict)
+                                or readback.get("product_id")
+                                != attempt["owned_product"]["product_id"]
+                                or readback.get("project_id")
+                                != attempt["owned_product"]["project_id"]
+                                for readback in attempt["api_readback"]
+                            )
+                        )
+                    )
+                    or (
+                        case_id == "PR03-C02"
+                        and (len(attempt["denials"]) < 3 or not attempt["retry"])
+                    )
+                ):
+                    attempt["status"] = "failed"
+                    evidence = {
+                        **evidence,
+                        "success": False,
+                        "detail": {
+                            "oracle_error": "Required installed Product CLI command/readback evidence is missing"
+                        },
+                    }
+                ctx["document"].setdefault("product_cli_attempts", []).append(attempt)
+                if case_id == "PR03-C01" and attempt["status"] == "passed":
+                    ctx["owned_product"] = attempt["owned_product"]
             if case_id == "E46" and isinstance(evidence.get("fault_target"), dict):
                 ctx["assistant_fault_target"] = evidence["fault_target"]
             # Resources the journey itself removed AND asserted absent. A pair, so
@@ -1303,11 +1421,25 @@ def evidence_stage(cfg, ports):
     return run
 
 
+CLEANUP_DRIVERS = {"PR03-C03": "product_fixture"}
+
+
 def cleanup_stage(cfg, ports):
     """Delete exactly what this run created, by recorded ID."""
 
     def run(ctx):
         if ctx["fault"] == "cleanup_failure":
+            if selected(ctx, "PR03-C03"):
+                record_selected(ctx, "PR03-C03", cases.FAILED, {"cleanup": "failed"})
+                ctx["document"].setdefault("product_cli_attempts", []).append(
+                    {
+                        "case_id": "PR03-C03",
+                        "attempt_id": ctx["attempt_id"],
+                        "requirements_revision": cfg.get("expected_revision"),
+                        "status": "failed",
+                        "cleanup_results": [],
+                    }
+                )
             return False
         # `ctx` is passed so the connection deleter can use this run's own
         # authenticated session and check ownership before deleting (R8).
@@ -1317,6 +1449,63 @@ def cleanup_stage(cfg, ports):
         ctx["document"]["cleanup_results"] = [
             {"kind": r["kind"], "status": r["status"]} for r in results
         ]
+        if selected(ctx, "PR03-C03"):
+            kind = CLEANUP_DRIVERS["PR03-C03"]
+            product_entries = [
+                entry
+                for entry in ctx["manifest"].read().get("resources", [])
+                if entry.get("kind") == kind
+                and cleanup.owned(entry, ctx["evaluation_id"])
+                and entry.get("id") == ctx["evaluation_id"]
+                and entry.get("detail", {}).get("case") == "PR03-C01"
+            ]
+            roundtrip = next(
+                (
+                    attempt
+                    for attempt in reversed(
+                        ctx["document"].get("product_cli_attempts") or []
+                    )
+                    if attempt.get("case_id") == "PR03-C01"
+                    and attempt.get("status") == "passed"
+                    and attempt.get("requirements_revision")
+                    == cfg.get("expected_revision")
+                ),
+                {},
+            )
+            owned_product = roundtrip.get("owned_product") or {}
+            if not isinstance(owned_product, dict):
+                owned_product = {}
+            verified = (
+                ok
+                and len(product_entries) == 1
+                and product_entries[0].get("status") == cleanup.DELETED
+                and bool(owned_product.get("product_id"))
+                and bool(owned_product.get("project_id"))
+                and ctx["matrix"].get("PR03-C01", {}).get("status") == cases.PASSED
+                and any(
+                    result.get("kind") == kind
+                    and result.get("status") == cleanup.DELETED
+                    for result in results
+                )
+                and not ctx["manifest"].outstanding()
+            )
+            ctx["document"].setdefault("product_cli_attempts", []).append(
+                {
+                    "case_id": "PR03-C03",
+                    "attempt_id": ctx["attempt_id"],
+                    "requirements_revision": cfg.get("expected_revision"),
+                    "status": "passed" if verified else "failed",
+                    "owned_product": owned_product,
+                    "cleanup_results": ctx["document"]["cleanup_results"],
+                    "absence_verified": verified,
+                }
+            )
+            record_selected(
+                ctx,
+                "PR03-C03",
+                cases.PASSED if verified else cases.FAILED,
+                {"cleanup": "complete" if verified else "failed"},
+            )
         return ok
 
     return run

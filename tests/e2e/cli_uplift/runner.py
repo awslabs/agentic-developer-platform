@@ -500,6 +500,29 @@ class Evaluation:
             cleanup_ok=document["cleanup_ok"],
             stages=document["stages"],
         )
+        if any(case_id.startswith("PR03-") for case_id in document["matrix"]):
+            product_document = {
+                "cases": [
+                    {"id": case_id, "status": entry["status"]}
+                    for case_id, entry in document["matrix"].items()
+                ],
+                "evaluation_id": document["evaluation_id"],
+                "attempt_id": document["attempt_id"],
+                "expected_revision": document["expected_revision"],
+                "preflight": document.get("preflight") or {},
+                "cleanup": "complete" if document["cleanup_ok"] else "failed",
+            }
+            product_evidence = report.product_cli_report(
+                product_document,
+                document.get("product_cli_attempts") or (),
+                document.get("cleanup_outstanding") or (),
+            )
+            if product_evidence["status"] != "passed":
+                status = cases.FAILED
+                reasons = [
+                    *reasons,
+                    "Required installed Product CLI evidence is incomplete",
+                ]
         document["status"], document["reasons"] = status, reasons
         close_attempt(document, status, now=self.clock())
         self.state.write(document)
@@ -553,8 +576,17 @@ def publish(document, cfg, out_dir, *, now, run_url=None):
         transcript=document.get("transcript") or (),
         preflight=document.get("preflight") or {},
         stages=document.get("stages") or {},
+        product_cli_attempts=document.get("product_cli_attempts") or (),
+        cleanup_outstanding=document.get("cleanup_outstanding") or (),
     )
-    paths = report.write(out_dir, payload, matrix, document["evaluation_id"])
+    paths = report.write(
+        out_dir,
+        payload,
+        matrix,
+        document["evaluation_id"],
+        product_cli_attempts=document.get("product_cli_attempts") or (),
+        cleanup_outstanding=document.get("cleanup_outstanding") or (),
+    )
     text = report.summary(
         matrix,
         suites,

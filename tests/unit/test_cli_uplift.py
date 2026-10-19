@@ -7037,6 +7037,62 @@ def test_every_manifest_kind_has_a_live_deleter_or_an_explicit_refusal():
         assert kind in deleters, f"no deleter registered for {kind}"
 
 
+def test_live_product_cleanup_refuses_without_removal_authority(tmp_path):
+    cfg = config.validate(config_fixture())
+    aws = FakeAws()
+    deleters = live.wire(cfg, {"aws": aws})["deleters"](cfg)
+    manifest = cleanup.Manifest(tmp_path / "manifest.json", "owned-run")
+    manifest.record("product_fixture", "owned-run")
+    manifest.record("adp_connection", "shared-connection", reused=True)
+
+    with pytest.raises(ports.PortError, match="No live deleter for product_fixture"):
+        deleters["product_fixture"]("owned-run")
+
+    ok, results = cleanup.sweep(manifest, deleters)
+    assert ok is False
+    assert results[0]["status"] == cleanup.FAILED
+    assert manifest.outstanding()[0]["kind"] == "product_fixture"
+    assert manifest.outstanding()[0]["status"] == cleanup.FAILED
+    assert manifest.read()["resources"][1]["status"] == cleanup.REUSED
+    assert not aws.calls
+
+
+@pytest.mark.parametrize("case_id", ["PR03-C01", "PR03-C02"])
+@pytest.mark.parametrize("use_factory", [False, True])
+def test_live_product_cleanup_refusal_blocks_mutation_with_durable_manifest(
+    tmp_path, case_id, use_factory
+):
+    cfg = config.validate(config_fixture())
+    factory = live.wire(cfg, {"aws": FakeAws()})["deleters"]
+    deleters = factory if use_factory else factory(cfg)
+    manifest = cleanup.Manifest(
+        tmp_path / "manifest.json",
+        "owned-run",
+        on_change=lambda *_args, **_kwargs: None,
+    )
+    matrix = cases.new_matrix(("case:PR03-C01", f"case:{case_id}"))
+    if case_id == "PR03-C02":
+        matrix["PR03-C01"]["status"] = cases.PASSED
+    outcomes = []
+    context = {
+        "document": {"instance_id": "owned-host"},
+        "matrix": matrix,
+        "manifest": manifest,
+        "owned_product": {"product_id": "owned-product"},
+        "record": lambda *result: outcomes.append(result),
+    }
+    stages.journeys_stage(
+        cfg,
+        {
+            "deleters": deleters,
+            "journey": lambda _purpose: pytest.fail("worker must not be dispatched"),
+        },
+    )(context)
+    assert outcomes[0][0:2] == (case_id, cases.BLOCKED)
+    assert "durable, authorized deleter" in outcomes[0][2]["detail"]
+    assert not manifest.read()["resources"]
+
+
 def test_live_wiring_never_purges_a_shared_queue():
     """Draining a shared queue would destroy other tenants' work."""
     cfg = config.validate(config_fixture())

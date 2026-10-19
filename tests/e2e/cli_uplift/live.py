@@ -734,6 +734,8 @@ def _journey_payload(cfg, ctx):
         # the fallback only because a pool can be configured to make them equal.
         "test_user_id": session.get("user_id") or session.get("username", ""),
         "org_id": session.get("org_id", ""),
+        "product_profile": cfg.get("product_profile") or {},
+        "owned_product": ctx.get("owned_product") or {},
         "destination_label": f"{ctx['evaluation_id']}-dest",
         "unprovisioned_label": f"{ctx['evaluation_id']}-unprov",
         "handoff_label": f"{ctx['evaluation_id']}-handoff",
@@ -1216,6 +1218,7 @@ def _deleters(aws, cfg, http=None, ssm=None):
                 f"No live deleter for {kind}; {identifier} must be removed by its owner"
             )
 
+        refuse.available = False
         return refuse
 
     def delete_destination(http, session):
@@ -1539,6 +1542,7 @@ def _deleters(aws, cfg, http=None, ssm=None):
             "bedrock_destination": delete_destination(http, session),
             "assistant_session": unsupported("assistant_session"),
             "assistant_worker": unsupported("assistant_worker"),
+            "product_fixture": unsupported("product_fixture"),
             # Historical E18 evidence remains a real cleanup obligation. The
             # admin session above is not the ordinary resource owner's session;
             # never guess ownership or treat an unimplemented delete as success.

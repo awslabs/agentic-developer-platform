@@ -157,11 +157,68 @@ gh workflow run eval-cli-uplift.yml --repo aws-e/adp --ref main \
 Suites: `assistant`, `capability-contrast`, `usage-exports`, `nightly`, `hosted-coding`, `hosted-chat`, `vault-lifecycle`, `hierarchy-lifecycle`, `knowledge-lifecycle`, `knowledge`, `machine-lifecycle`, `budget-lifecycle`, `story-reads`, `research`, `tenant-isolation`, `login`, `install`, `admin`, `personal-aws`, `routing`, `inference`,
 `github`, `parity`, `harness`, `multi-deployment`, `superplane`, `product-profile`, `full`.
 
-The `product-profile` suite registers a non-passing Product release case. Its preflight
-requires all four D01 scenario selections, a pinned release receipt and separate API,
-schema, image and served CLI observations. Until a reviewed runtime evidence reader
-and the actual Product journey are registered, it refuses to run or leaves the case
-not-run; a healthy gateway or an installed CLI alone cannot accept the release.
+### Product installed-CLI handoff (#8247)
+
+The `product-profile` suite includes `PR01` (D01 release proof), the
+`PR03-C01` installed-CLI roundtrip (`AC-01`/`SCN-01`) and `PR03-C02`
+denial/retry (`AC-02`/`SCN-02`). Its preflight requires
+all four D01 release selections, a pinned receipt and independent API, schema,
+image and served-CLI observations. The disposable host installs the served CLI,
+checks installed helper hashes against the pinned release, runs Product commands,
+and compares their results with independent API reads. Denial/retry uses only
+the roundtrip's verified run-owned Product from the same attempt; selecting
+`PR03-C02` alone blocks before dispatch. `PR03-C03` is registered in the same
+suite but runs through the evaluator's existing recovery sweep after journeys,
+not an on-host CLI mutation. It records the sweep and cannot pass unless the
+run-owned Product was removed by an authorized, absence-verifying deleter.
+Missing cases or evidence cannot produce a passing report.
+After interruption the maintained recovery job calls the same runner with
+`--mode cleanup --config "$EVAL_RUN_CONFIG" --state-dir "$EVAL_STATE_DIR"`
+and `--evaluation-id "$EVALUATION_ID" --restore`. It restores the private
+manifest before sweeping; missing Product identity or failed removal remains
+failed, and connections recorded as reused are not deleted.
+
+For #8243's **protected workflow integration**, the callable entrypoint is
+`python -m tests.e2e.cli_uplift.runner` with `--mode start --suite product-profile`
+and `--config "$EVAL_RUN_CONFIG" --state-dir "$EVAL_STATE_DIR" --out-dir "$EVAL_OUT_DIR"`.
+The maintained workflow parses `suites=product-profile` into that selector;
+it also supplies `--run-url`, `--announce-id-to` (the evaluation ID before any
+mutation) and `--fault none`. This is an integration contract, **not** an
+authorization to dispatch a live job from a PR or a local shell. The workflow
+checks out reviewed main and uses the accepted served target, never a local CLI
+installation as acceptance evidence.
+
+Required non-secret inputs are the accepted 40-character `expected_revision`,
+the protected `target_environment`, resource `environment`, `region`, and the
+`product-profile` suite selection. The protected environment supplies
+`CLI_UPLIFT_EVAL_BINDINGS_JSON` and `CLI_UPLIFT_EVAL_GATEWAY_CATALOG`, the
+scoped OIDC role, gateway release receipt/runtime observations, and the
+run-owned `product_profile` fixture authority (matching tenant/login user;
+for denial/retry, a distinct foreign session binding). Never put target
+identities, credentials, fixture references or evidence in the public
+`fixtures_json` input or in this document. The journey also requires a durable
+run-owned manifest and an authorized Product removal operation: archive retains
+the record. The default `product_fixture` cleanup handler explicitly refuses
+removal and has `available = False`, so registration alone cannot admit Product
+mutation. The protected integration must replace it with an authorized,
+absence-verifying callback through the existing `deleters(cfg, ctx)` factory.
+The journey resolves that factory and blocks before Product mutation until
+retention-compatible removal is supplied.
+
+With `--out-dir "$EVAL_OUT_DIR"`, the sanitized result is
+`$EVAL_OUT_DIR/report.json` and the JUnit result is
+`$EVAL_OUT_DIR/results.xml`. The separate mode-0600
+`$EVAL_OUT_DIR/product-profile-cli.private.json` contains Product CLI command
+arguments, JSON outputs, exit codes, attempt IDs, API readback, pinned hashes
+and cleanup status; the durable recovery state/manifest is private under
+`$EVAL_STATE_DIR`. **The current workflow uploads only sanitized files; it does
+not retain or link the private Product artifact.** #8243 must add protected
+retention and link the real CLI attempt report separately from UI and API
+artifacts in the combined B01 packet, with source/workflow/requirements revisions,
+every AC/attempt and cleanup outcome. A failed, absent or skipped required
+result prevents acceptance. The verification owner publishes that packet after
+reviewed merges and deployed checks; one human accepts or rejects the packet
+revision for `AC-04`/`SCN-04`. This driver does not decide acceptance.
 
 The `knowledge` checkpoint runs E01 installation, login and E32 knowledge command
 qualification only. It does not start indexing or inference. Engine dispatches

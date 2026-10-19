@@ -1,0 +1,745 @@
+{
+  "version": 2,
+  "issue": 8247,
+  "updated_at": "2026-10-19T22:52:19.044Z",
+  "node_address": "product-onboarding-8141/epic-8141/b01-build/v03",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Prove a clean installed CLI can manage a Product",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "P2",
+      "title": "Make failed and retried commands safe and observable",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4",
+        "AC-02-t5"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "P3",
+      "title": "Recover owned fixtures without hiding failures",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3"
+      ],
+      "completed": 2,
+      "total": 4
+    },
+    {
+      "id": "P4",
+      "title": "Present complete CLI evidence for one human decision",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3",
+        "SCN-04-c1",
+        "SCN-04-t1"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "P5",
+      "title": "Expose selectable, fail-closed acceptance scenarios",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "R1",
+      "title": "Repair cleanup wiring without permitting unsafe Product mutations",
+      "status": "done",
+      "taskIds": [
+        "REPAIR-c1",
+        "REPAIR-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Run installed Product commands and independent API readback",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/remote/product_profile.py"
+      ],
+      "note": "Prior completion preserved; synthetic roundtrip tests passed again.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prove a clean installed CLI can manage a Product"
+      },
+      "commits": [
+        "6faf0e4"
+      ],
+      "started_at": "2026-10-19T22:09:37.416Z",
+      "finished_at": "2026-10-19T22:13:38.423Z",
+      "run_id": "orch:c57330da-a15f-56e3-abcc-43eef255e552",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; synthetic roundtrip tests passed again."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire Product journey into disposable-host dispatch",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/stages.py"
+      ],
+      "note": "Repaired cleanup-factory resolution; authorized synthetic factory dispatch passes.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prove a clean installed CLI can manage a Product"
+      },
+      "commits": [
+        "8a4b7ce"
+      ],
+      "started_at": "2026-10-19T22:13:38.423Z",
+      "finished_at": "2026-10-19T22:13:38.423Z",
+      "run_id": "orch:c57330da-a15f-56e3-abcc-43eef255e552",
+      "attempt": 1,
+      "checkpoint_note": "Repaired cleanup-factory resolution; authorized synthetic factory dispatch passes."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run synthetic installed-CLI roundtrip tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "tests/unit/test_product_profile_cli.py"
+      ],
+      "note": "Revalidated in the 914-test passing evaluator run; no deployed acceptance.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prove a clean installed CLI can manage a Product"
+      },
+      "started_at": "2026-10-19T22:13:38.423Z",
+      "finished_at": "2026-10-19T22:13:38.423Z",
+      "run_id": "orch:c57330da-a15f-56e3-abcc-43eef255e552",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the 914-test passing evaluator run; no deployed acceptance."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run live clean-host CLI roundtrip and API readback",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Deferred live phase: verification owner needs reviewed merges, pinned release, fixture authority and safe Product removal.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prove a clean installed CLI can manage a Product"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred live phase: verification owner needs reviewed merges, pinned release, fixture authority and safe Product removal."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reject stale releases and wrong-tenant access without duplicate writes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/remote/product_profile.py"
+      ],
+      "note": "Prior completion preserved; relevant synthetic tests passed again.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make failed and retried commands safe and observable"
+      },
+      "commits": [
+        "882e7d9"
+      ],
+      "started_at": "2026-10-19T22:13:38.423Z",
+      "finished_at": "2026-10-19T22:17:17.619Z",
+      "run_id": "orch:c57330da-a15f-56e3-abcc-43eef255e552",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; relevant synthetic tests passed again."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run synthetic CLI denial and retry tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "tests/unit/test_product_profile_cli.py"
+      ],
+      "note": "Revalidated in the passing evaluator suite.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make failed and retried commands safe and observable"
+      },
+      "started_at": "2026-10-19T22:17:17.619Z",
+      "finished_at": "2026-10-19T22:17:17.619Z",
+      "run_id": "orch:c57330da-a15f-56e3-abcc-43eef255e552",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the passing evaluator suite."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject a stale installed helper or release fixture",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "tests/unit/test_product_profile_cli.py"
+      ],
+      "note": "Synthetic stale-helper rejection passed again.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make failed and retried commands safe and observable"
+      },
+      "started_at": "2026-10-19T22:17:17.619Z",
+      "finished_at": "2026-10-19T22:17:17.619Z",
+      "run_id": "orch:c57330da-a15f-56e3-abcc-43eef255e552",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic stale-helper rejection passed again."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject cross-tenant CLI reads and edits",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "tests/unit/test_product_profile_cli.py"
+      ],
+      "note": "Synthetic foreign-denial tests passed again; live checks remain unverified.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make failed and retried commands safe and observable"
+      },
+      "started_at": "2026-10-19T22:17:17.619Z",
+      "finished_at": "2026-10-19T22:17:17.619Z",
+      "run_id": "orch:c57330da-a15f-56e3-abcc-43eef255e552",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic foreign-denial tests passed again; live checks remain unverified."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reconcile dropped-response retry without another write",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "tests/unit/test_product_profile_cli.py"
+      ],
+      "note": "Synthetic reconciliation and loopback dropped-response tests passed again.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make failed and retried commands safe and observable"
+      },
+      "started_at": "2026-10-19T22:17:17.619Z",
+      "finished_at": "2026-10-19T22:17:17.619Z",
+      "run_id": "orch:c57330da-a15f-56e3-abcc-43eef255e552",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic reconciliation and loopback dropped-response tests passed again."
+    },
+    {
+      "id": "AC-02-t5",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run live CLI denial and retry matrix",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Deferred live phase: verification owner needs approved foreign/fault fixtures, pinned release and safe Product removal.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make failed and retried commands safe and observable"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred live phase: verification owner needs approved foreign/fault fixtures, pinned release and safe Product removal."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Track run-owned fixtures and recover after interruption",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/stages.py",
+        "tests/e2e/cli_uplift/cleanup.py"
+      ],
+      "note": "Durable intent and fail-closed admission remain implemented. This repair adds explicit cleanup refusal, not removal. V01 owns the narrowly scoped cleanup integration; archive is not verified absence.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover owned fixtures without hiding failures"
+      },
+      "commits": [
+        "33495dc"
+      ],
+      "started_at": "2026-10-19T22:17:17.619Z",
+      "finished_at": null,
+      "run_id": "orch:c57330da-a15f-56e3-abcc-43eef255e552",
+      "attempt": 1,
+      "checkpoint_note": "Durable intent and fail-closed admission remain implemented. This repair adds explicit cleanup refusal, not removal. V01 owns the narrowly scoped cleanup integration; archive is not verified absence."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run synthetic manifest and recovery cleanup tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "tests/unit/test_product_profile_cli.py"
+      ],
+      "note": "Synthetic durable-intent and recovery tests passed again; actual removal remains unverified.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover owned fixtures without hiding failures"
+      },
+      "started_at": "2026-10-19T22:21:17.418Z",
+      "finished_at": "2026-10-19T22:21:17.418Z",
+      "run_id": "orch:c57330da-a15f-56e3-abcc-43eef255e552",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic durable-intent and recovery tests passed again; actual removal remains unverified."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Keep cleanup failure red and recover interrupted runs",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "tests/unit/test_product_profile_cli.py",
+        "tests/unit/test_cli_uplift.py"
+      ],
+      "note": "Synthetic recovery tests and new explicit-refusal regression passed. Failed fixtures remain outstanding and reused connections survive.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover owned fixtures without hiding failures"
+      },
+      "started_at": "2026-10-19T22:21:17.418Z",
+      "finished_at": "2026-10-19T22:21:17.418Z",
+      "run_id": "orch:c57330da-a15f-56e3-abcc-43eef255e552",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic recovery tests and new explicit-refusal regression passed. Failed fixtures remain outstanding and reused connections survive."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run live interrupted-host recovery and fixture absence check",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Deferred live phase: verification owner needs authorized, absence-verifying Product removal after reviewed merges.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover owned fixtures without hiding failures"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred live phase: verification owner needs authorized, absence-verifying Product removal after reviewed merges."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Produce a separate CLI attempt report for the combined BOLT packet",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/report.py"
+      ],
+      "note": "Prior completion preserved; synthetic report tests passed again. Protected retention remains V01 integration work.",
+      "planStep": {
+        "id": "P4",
+        "title": "Present complete CLI evidence for one human decision"
+      },
+      "commits": [
+        "b4c0d2c"
+      ],
+      "started_at": "2026-10-19T22:21:17.418Z",
+      "finished_at": "2026-10-19T22:25:50.449Z",
+      "run_id": "orch:c57330da-a15f-56e3-abcc-43eef255e552",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; synthetic report tests passed again. Protected retention remains V01 integration work."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Validate CLI report and missing-evidence rejection locally",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "tests/unit/test_product_profile_cli.py"
+      ],
+      "note": "Private-artifact and sanitized-report tests passed again.",
+      "planStep": {
+        "id": "P4",
+        "title": "Present complete CLI evidence for one human decision"
+      },
+      "started_at": "2026-10-19T22:25:50.449Z",
+      "finished_at": "2026-10-19T22:25:50.449Z",
+      "run_id": "orch:c57330da-a15f-56e3-abcc-43eef255e552",
+      "attempt": 1,
+      "checkpoint_note": "Private-artifact and sanitized-report tests passed again."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Reject absent or failed required BOLT packet evidence",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "tests/unit/test_product_profile_cli.py"
+      ],
+      "note": "Local missing, stale and failed proof rejection tests passed again; no live packet acceptance claimed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Present complete CLI evidence for one human decision"
+      },
+      "started_at": "2026-10-19T22:25:50.449Z",
+      "finished_at": "2026-10-19T22:25:50.449Z",
+      "run_id": "orch:c57330da-a15f-56e3-abcc-43eef255e552",
+      "attempt": 1,
+      "checkpoint_note": "Local missing, stale and failed proof rejection tests passed again; no live packet acceptance claimed."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Publish live CLI evidence into combined BOLT packet",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Deferred to V01 protected integration and the verification owner; human decision follows live evidence publication.",
+      "planStep": {
+        "id": "P4",
+        "title": "Present complete CLI evidence for one human decision"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred to V01 protected integration and the verification owner; human decision follows live evidence publication."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Register executable Product roundtrip case and selector",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/cases.py"
+      ],
+      "note": "Prior completion preserved; selector tests passed again.",
+      "planStep": {
+        "id": "P5",
+        "title": "Expose selectable, fail-closed acceptance scenarios"
+      },
+      "started_at": "2026-10-19T22:13:38.423Z",
+      "finished_at": "2026-10-19T22:13:38.423Z",
+      "run_id": "orch:c57330da-a15f-56e3-abcc-43eef255e552",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; selector tests passed again."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Check roundtrip selector maps to a real driver",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "tests/unit/test_product_profile_cli.py"
+      ],
+      "note": "Selector and shipped-driver assertions passed again.",
+      "planStep": {
+        "id": "P5",
+        "title": "Expose selectable, fail-closed acceptance scenarios"
+      },
+      "started_at": "2026-10-19T22:13:38.423Z",
+      "finished_at": "2026-10-19T22:13:38.423Z",
+      "run_id": "orch:c57330da-a15f-56e3-abcc-43eef255e552",
+      "attempt": 1,
+      "checkpoint_note": "Selector and shipped-driver assertions passed again."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Register executable Product denial and retry case",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/cases.py",
+        "tests/e2e/cli_uplift/stages.py",
+        "tests/e2e/cli_uplift/live.py",
+        "tests/e2e/cli_uplift/remote/dispatcher.py"
+      ],
+      "note": "Prior registration preserved; repaired factory resolution also supports the denial/retry admission check.",
+      "planStep": {
+        "id": "P5",
+        "title": "Expose selectable, fail-closed acceptance scenarios"
+      },
+      "commits": [
+        "67d473e"
+      ],
+      "started_at": "2026-10-19T22:28:34.856Z",
+      "finished_at": "2026-10-19T22:31:31.117Z",
+      "run_id": "orch:c57330da-a15f-56e3-abcc-43eef255e552",
+      "attempt": 1,
+      "checkpoint_note": "Prior registration preserved; repaired factory resolution also supports the denial/retry admission check."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Check denial and retry selector maps to a real driver",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "tests/unit/test_product_profile_cli.py"
+      ],
+      "note": "Synthetic dispatch passed for dictionary and factory bindings; isolated selection still blocks.",
+      "planStep": {
+        "id": "P5",
+        "title": "Expose selectable, fail-closed acceptance scenarios"
+      },
+      "started_at": "2026-10-19T22:31:31.117Z",
+      "finished_at": "2026-10-19T22:31:31.117Z",
+      "run_id": "orch:c57330da-a15f-56e3-abcc-43eef255e552",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic dispatch passed for dictionary and factory bindings; isolated selection still blocks."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Register executable Product cleanup and recovery case",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/cases.py",
+        "tests/e2e/cli_uplift/stages.py",
+        "tests/e2e/cli_uplift/report.py"
+      ],
+      "note": "Prior recovery-case registration preserved; explicit refusal cannot produce successful cleanup.",
+      "planStep": {
+        "id": "P5",
+        "title": "Expose selectable, fail-closed acceptance scenarios"
+      },
+      "commits": [
+        "87baa22"
+      ],
+      "started_at": "2026-10-19T22:31:31.117Z",
+      "finished_at": "2026-10-19T22:34:51.552Z",
+      "run_id": "orch:c57330da-a15f-56e3-abcc-43eef255e552",
+      "attempt": 1,
+      "checkpoint_note": "Prior recovery-case registration preserved; explicit refusal cannot produce successful cleanup."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Check cleanup selector maps to recovery driver",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "tests/unit/test_product_profile_cli.py"
+      ],
+      "note": "Synthetic recovery, retry, private-report and reused-connection checks passed again.",
+      "planStep": {
+        "id": "P5",
+        "title": "Expose selectable, fail-closed acceptance scenarios"
+      },
+      "started_at": "2026-10-19T22:34:51.552Z",
+      "finished_at": "2026-10-19T22:34:51.552Z",
+      "run_id": "orch:c57330da-a15f-56e3-abcc-43eef255e552",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic recovery, retry, private-report and reused-connection checks passed again."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Document handoff inputs and packet decision boundary",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/regression-testing/cli-uplift-evaluation.md"
+      ],
+      "note": "Updated the cleanup factory and explicit-refusal handoff contract without changing the live acceptance boundary.",
+      "planStep": {
+        "id": "P4",
+        "title": "Present complete CLI evidence for one human decision"
+      },
+      "commits": [
+        "716d37a"
+      ],
+      "started_at": "2026-10-19T22:25:50.449Z",
+      "finished_at": "2026-10-19T22:28:34.856Z",
+      "run_id": "orch:c57330da-a15f-56e3-abcc-43eef255e552",
+      "attempt": 1,
+      "checkpoint_note": "Updated the cleanup factory and explicit-refusal handoff contract without changing the live acceptance boundary."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Check packet handoff documents actual selector and artifact paths",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "tests/unit/test_product_profile_cli.py"
+      ],
+      "note": "Handoff assertions passed; public-docs check scanned 1,617 files with zero findings.",
+      "planStep": {
+        "id": "P4",
+        "title": "Present complete CLI evidence for one human decision"
+      },
+      "started_at": "2026-10-19T22:28:34.856Z",
+      "finished_at": "2026-10-19T22:28:34.856Z",
+      "run_id": "orch:c57330da-a15f-56e3-abcc-43eef255e552",
+      "attempt": 1,
+      "checkpoint_note": "Handoff assertions passed; public-docs check scanned 1,617 files with zero findings."
+    },
+    {
+      "id": "REPAIR-c1",
+      "kind": "code",
+      "criterion": "Cleanup registry completeness and fail-closed Product admission",
+      "title": "Register explicit cleanup refusal and resolve live cleanup factories",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/live.py",
+        "tests/e2e/cli_uplift/stages.py",
+        "docs/regression-testing/cli-uplift-evaluation.md"
+      ],
+      "note": "Mechanical repair of reproduced registry failure and factory AttributeError. No removal implementation, authorization expansion or archive-as-removal fallback added.",
+      "planStep": {
+        "id": "R1",
+        "title": "Repair cleanup wiring without permitting unsafe Product mutations"
+      },
+      "started_at": "2026-10-19T22:52:19.044Z",
+      "finished_at": "2026-10-19T22:52:19.044Z",
+      "run_id": "34be6d3c-b398-51dc-85cb-ce25742501a3",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair of reproduced registry failure and factory AttributeError. No removal implementation, authorization expansion or archive-as-removal fallback added."
+    },
+    {
+      "id": "REPAIR-t1",
+      "kind": "test",
+      "criterion": "Cleanup registry completeness and fail-closed Product admission",
+      "title": "Verify refusal, authorized factory dispatch and prepared-base compatibility",
+      "status": "done",
+      "covers": [
+        "REPAIR-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_uplift.py",
+        "tests/unit/test_product_profile_cli.py"
+      ],
+      "note": "914 evaluator tests passed after repair; 87 incoming-base tests and 89 subtests passed. Ruff, whitespace and public-docs checks passed. Prepared base preserved with no unresolved conflicts. Required CI remains controller-owned.",
+      "planStep": {
+        "id": "R1",
+        "title": "Repair cleanup wiring without permitting unsafe Product mutations"
+      },
+      "started_at": "2026-10-19T22:52:19.044Z",
+      "finished_at": "2026-10-19T22:52:19.044Z",
+      "run_id": "34be6d3c-b398-51dc-85cb-ce25742501a3",
+      "attempt": 1,
+      "checkpoint_note": "914 evaluator tests passed after repair; 87 incoming-base tests and 89 subtests passed. Ruff, whitespace and public-docs checks passed. Prepared base preserved with no unresolved conflicts. Required CI remains controller-owned."
+    }
+  ]
+}

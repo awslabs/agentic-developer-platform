@@ -569,6 +569,27 @@ DIAGNOSTICS = (
         (EC2, PLATFORM, COGNITO, VAULT_LIFECYCLE),
     ),
     Case(
+        "PR03-C01",
+        "#8247",
+        "product-profile",
+        "SCN-01: installed Product create/update/show/list/archive/restore with independent API readback",
+        (EC2, PLATFORM, COGNITO),
+    ),
+    Case(
+        "PR03-C02",
+        "#8247",
+        "product-profile",
+        "SCN-02: installed Product stale revision, foreign-scope denial and dropped-response retry",
+        (EC2, PLATFORM, COGNITO),
+    ),
+    Case(
+        "PR03-C03",
+        "#8247",
+        "product-profile",
+        "SCN-03: recover run-owned Product fixtures and prove absence without removing shared connections",
+        (EC2, PLATFORM, COGNITO),
+    ),
+    Case(
         "PR01",
         "#8242",
         "product-profile",
