@@ -24,6 +24,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import requests
 
@@ -1273,10 +1274,18 @@ def _run_zoekt_index(
     index_dir = tempfile.mkdtemp(prefix="zoekt-index-")
 
     try:
+        # Zoekt otherwise derives its repository name from the clone directory.
+        # Every isolated snapshot ends in "source", so that default both hides
+        # results from canonical repository filters and collides in the flat
+        # serving index. Bind metadata to the admitted asset, never its path.
+        metadata_path = os.path.join(index_dir, "repository.meta.json")
+        with open(metadata_path, "w") as metadata:
+            json.dump({"Name": org_repo, "URL": f"https://github.com/{org_repo}"}, metadata)
+
         # Step 1: Run zoekt-git-index
         try:
             subprocess.run(
-                ["zoekt-git-index", "-index", index_dir, clone_path],
+                ["zoekt-git-index", "-meta", metadata_path, "-index", index_dir, clone_path],
                 check=True,
                 capture_output=True,
                 timeout=zoekt_timeout,
@@ -1752,7 +1761,10 @@ def _ingest_repo_in_snapshot(
 
     # Step 1b: Zoekt indexing — build .zoekt shards and upload to S3 (#2361)
     if ZOEKT_INDEX_ENABLED:
-        skip_zoekt_stage = tracker and tracker.should_skip("zoekt_index")
+        skip_zoekt_stage = tracker and tracker.should_skip(
+            "zoekt_index",
+            artifact_prefix=f"{ZOEKT_SHARDS_S3_PREFIX}/{org_repo}/{quote(org_repo, safe='')}_",
+        )
         if skip_zoekt_stage:
             log.info("Skipping zoekt_index for %s — already verified at %s", org_repo, commit_sha)
             tracker.mark_skipped("zoekt_index", "already verified at current SHA")
