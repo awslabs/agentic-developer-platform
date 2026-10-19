@@ -661,6 +661,28 @@ async def status(request: Request, run: str, runtime: AgentRuntime = Depends(get
     return await _agent_call(request, runtime, runtime.status, run)
 
 
+@router.get("/campaign-binding")
+async def campaign_binding(request: Request, runtime: AgentRuntime = Depends(get_agent_runtime)) -> JSONResponse:
+    from src.agentauth.campaign_execution import CampaignExecutionRecovery
+
+    def capture(_target, credential, workload, *, context):
+        pod, caller, record, grant = context
+        result = CampaignExecutionRecovery(runtime.store).capture(
+            tenant=caller.tenant_id, invocation=caller.invocation_id, human=grant.authority.human_id
+        )
+        execution = result["binding"]["execution"]
+        if (
+            execution["current_attempt"] != {"N": str(caller.attempt)}
+            or execution["current_credential_epoch"] != {"N": str(caller.credential_epoch)}
+            or execution["workload_binding"] != {"S": pod.uid}
+        ):
+            raise BootstrapRefusedError("campaign workload binding changed")
+        runtime.authenticate(credential, workload)
+        return result
+
+    return await _agent_call(request, runtime, capture, "campaign-binding")
+
+
 @router.post("/dispatch", status_code=202)
 async def dispatch(body: DispatchRequest, request: Request, runtime: AgentRuntime = Depends(get_agent_runtime)) -> JSONResponse:
     response = await _agent_call(request, runtime, runtime.dispatch_request, body)

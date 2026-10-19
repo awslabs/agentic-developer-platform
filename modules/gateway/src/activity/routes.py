@@ -23,6 +23,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
+from src.activity.campaign_recovery_routes import router as campaign_recovery_router
 from src.activity.control_schemas import (
     ControlCommandResponse,
     ControlPingResponse,
@@ -52,6 +53,7 @@ logger = logging.getLogger("bedrockgateway.activity")
 
 router = APIRouter(tags=["activity"])
 router.include_router(exit_recovery_router)
+router.include_router(campaign_recovery_router)
 
 
 def get_activity_service() -> ActivityService:

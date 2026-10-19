@@ -1,0 +1,702 @@
+{
+  "version": 2,
+  "issue": 7036,
+  "updated_at": "2026-10-19T19:38:13.477Z",
+  "node_address": "gateway-performance-7030/epic-7030/foundation/harness",
+  "flow_id": "79251b14-80aa-4586-8152-c1292f52aba4",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Make small real-API checkpoints explicit and safe",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "P2",
+      "title": "Stop unsafe runs and report only reached capacity",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "AC-02-c2",
+        "AC-02-t3"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "P3",
+      "title": "Recover owned fixtures when a runner disappears",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "AC-03-c2",
+        "AC-03-t3",
+        "AC-03-c-cache-race",
+        "AC-03-t-cache-race"
+      ],
+      "completed": 8,
+      "total": 9
+    },
+    {
+      "id": "P4",
+      "title": "Show truthful qualification without claiming untested capacity",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-c2",
+        "AC-04-t3",
+        "AC-04-c3",
+        "AC-04-t4",
+        "AC-04-c-wire",
+        "AC-04-t5",
+        "AC-04-c-agent"
+      ],
+      "completed": 9,
+      "total": 10
+    },
+    {
+      "id": "P5",
+      "title": "Preserve current base behavior in the merged change",
+      "status": "done",
+      "taskIds": [
+        "merge-intake-parity"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Require explicit private bindings and finite budgets before running either real API",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/performance/gateway/campaign_native.py"
+      ],
+      "note": "Prior native-routing repair preserved unchanged.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make small real-API checkpoints explicit and safe"
+      },
+      "started_at": "2026-10-19T19:38:13.477Z",
+      "finished_at": "2026-10-19T19:38:13.477Z",
+      "run_id": "6bccc01a-65a5-5191-b988-1524d8fab040",
+      "attempt": 1,
+      "checkpoint_note": "Prior native-routing repair preserved unchanged."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run unit configuration and two-API checkpoint fixture tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-04-c-agent"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_campaign_native_harness.py"
+      ],
+      "note": "Native two-API and route/stage regressions pass on the prepared merge. Cloud and inference boundaries remain simulated.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make small real-API checkpoints explicit and safe"
+      },
+      "started_at": "2026-10-19T19:38:13.477Z",
+      "finished_at": "2026-10-19T19:38:13.477Z",
+      "run_id": "6bccc01a-65a5-5191-b988-1524d8fab040",
+      "attempt": 1,
+      "checkpoint_note": "Native two-API and route/stage regressions pass on the prepared merge. Cloud and inference boundaries remain simulated."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Record a live both-API checkpoint and protected receipt",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Deferred operator-owned live acceptance; not performed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make small real-API checkpoints explicit and safe"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred operator-owned live acceptance; not performed."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Bound global physical attempts and terminate failed or unreached stages honestly",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Implementation unchanged; prior validation retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Stop unsafe runs and report only reached capacity"
+      },
+      "started_at": "2026-10-19T19:38:13.477Z",
+      "finished_at": "2026-10-19T19:38:13.477Z",
+      "run_id": "6bccc01a-65a5-5191-b988-1524d8fab040",
+      "attempt": 1,
+      "checkpoint_note": "Implementation unchanged; prior validation retained."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run controller integration tests for limits, cumulative stages and aborted reports",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Native budget regressions pass again; prior broader controller evidence retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Stop unsafe runs and report only reached capacity"
+      },
+      "started_at": "2026-10-19T19:38:13.477Z",
+      "finished_at": "2026-10-19T19:38:13.477Z",
+      "run_id": "6bccc01a-65a5-5191-b988-1524d8fab040",
+      "attempt": 1,
+      "checkpoint_note": "Native budget regressions pass again; prior broader controller evidence retained."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Inject incomplete HTTP-200 streams, error bursts and OOM/restart signals",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained; unchanged tests were not rerun in this merge-only batch.",
+      "planStep": {
+        "id": "P2",
+        "title": "Stop unsafe runs and report only reached capacity"
+      },
+      "started_at": "2026-10-19T19:38:13.477Z",
+      "finished_at": "2026-10-19T19:38:13.477Z",
+      "run_id": "6bccc01a-65a5-5191-b988-1524d8fab040",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; unchanged tests were not rerun in this merge-only batch."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire controlled stream outcomes into controller admission and bounded drain",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Implementation unchanged; prior validation retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Stop unsafe runs and report only reached capacity"
+      },
+      "started_at": "2026-10-19T19:38:13.477Z",
+      "finished_at": "2026-10-19T19:38:13.477Z",
+      "run_id": "6bccc01a-65a5-5191-b988-1524d8fab040",
+      "attempt": 1,
+      "checkpoint_note": "Implementation unchanged; prior validation retained."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run deterministic loopback SSE abort-outcome integration tests",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Prior passing loopback evidence retained; not rerun in this batch.",
+      "planStep": {
+        "id": "P2",
+        "title": "Stop unsafe runs and report only reached capacity"
+      },
+      "started_at": "2026-10-19T19:38:13.477Z",
+      "finished_at": "2026-10-19T19:38:13.477Z",
+      "run_id": "6bccc01a-65a5-5191-b988-1524d8fab040",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing loopback evidence retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Expire unused worker permits and protect cross-host admission",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Late one-use native dispatch remains unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Stop unsafe runs and report only reached capacity"
+      },
+      "started_at": "2026-10-19T19:38:13.477Z",
+      "finished_at": "2026-10-19T19:38:13.477Z",
+      "run_id": "6bccc01a-65a5-5191-b988-1524d8fab040",
+      "attempt": 1,
+      "checkpoint_note": "Late one-use native dispatch remains unchanged."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run unit and loopback tests for permit expiry, denied replay and protected transport",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "Native preparation-expiry regression passes again; prior broader permit evidence retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Stop unsafe runs and report only reached capacity"
+      },
+      "started_at": "2026-10-19T19:38:13.477Z",
+      "finished_at": "2026-10-19T19:38:13.477Z",
+      "run_id": "6bccc01a-65a5-5191-b988-1524d8fab040",
+      "attempt": 1,
+      "checkpoint_note": "Native preparation-expiry regression passes again; prior broader permit evidence retained."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Journal ownership before writes and reconcile or restore only owned unchanged fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Journal and ownership implementation unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover owned fixtures when a runner disappears"
+      },
+      "started_at": "2026-10-19T19:38:13.477Z",
+      "finished_at": "2026-10-19T19:38:13.477Z",
+      "run_id": "6bccc01a-65a5-5191-b988-1524d8fab040",
+      "attempt": 1,
+      "checkpoint_note": "Journal and ownership implementation unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run crash, retry, changed-resource and independent-cleanup tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Native recovery regressions pass again; prior developer-backend evidence retained.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover owned fixtures when a runner disappears"
+      },
+      "started_at": "2026-10-19T19:38:13.477Z",
+      "finished_at": "2026-10-19T19:38:13.477Z",
+      "run_id": "6bccc01a-65a5-5191-b988-1524d8fab040",
+      "attempt": 1,
+      "checkpoint_note": "Native recovery regressions pass again; prior developer-backend evidence retained."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Record a post-deployment runner-loss cleanup receipt",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Deferred recovery-owner live acceptance; no deployed cleanup receipt produced.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover owned fixtures when a runner disappears"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred recovery-owner live acceptance; no deployed cleanup receipt produced."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Make restart cleanup idempotent after partial setup and active inference",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Independent cleanup implementation preserved.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover owned fixtures when a runner disappears"
+      },
+      "started_at": "2026-10-19T19:38:13.477Z",
+      "finished_at": "2026-10-19T19:38:13.477Z",
+      "run_id": "6bccc01a-65a5-5191-b988-1524d8fab040",
+      "attempt": 1,
+      "checkpoint_note": "Independent cleanup implementation preserved."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run interrupted-setup, active-run and unowned-edit recovery tests",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Native interruption and preservation regressions pass on the prepared merge.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover owned fixtures when a runner disappears"
+      },
+      "started_at": "2026-10-19T19:38:13.477Z",
+      "finished_at": "2026-10-19T19:38:13.477Z",
+      "run_id": "6bccc01a-65a5-5191-b988-1524d8fab040",
+      "attempt": 1,
+      "checkpoint_note": "Native interruption and preservation regressions pass on the prepared merge."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Provide the production fixture adapter and journal-backed fixture setup",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing adapter and binding endpoint preserved unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover owned fixtures when a runner disappears"
+      },
+      "started_at": "2026-10-19T19:38:13.477Z",
+      "finished_at": "2026-10-19T19:38:13.477Z",
+      "run_id": "6bccc01a-65a5-5191-b988-1524d8fab040",
+      "attempt": 1,
+      "checkpoint_note": "Existing adapter and binding endpoint preserved unchanged."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify adapter ownership, restoration, sign-out and independent recovery against real operations",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Native implementation-level integration passes with simulated cloud boundaries. Prior remaining local evidence retained; live verification remains deferred.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover owned fixtures when a runner disappears"
+      },
+      "started_at": "2026-10-19T19:38:13.477Z",
+      "finished_at": "2026-10-19T19:38:13.477Z",
+      "run_id": "6bccc01a-65a5-5191-b988-1524d8fab040",
+      "attempt": 1,
+      "checkpoint_note": "Native implementation-level integration passes with simulated cloud boundaries. Prior remaining local evidence retained; live verification remains deferred."
+    },
+    {
+      "id": "AC-03-c-cache-race",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Preserve operator replacements during token-cache cleanup and restart",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing cache-claim protection preserved.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover owned fixtures when a runner disappears"
+      },
+      "started_at": "2026-10-19T19:38:13.477Z",
+      "finished_at": "2026-10-19T19:38:13.477Z",
+      "run_id": "6bccc01a-65a5-5191-b988-1524d8fab040",
+      "attempt": 1,
+      "checkpoint_note": "Existing cache-claim protection preserved."
+    },
+    {
+      "id": "AC-03-t-cache-race",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify cache replacement interleavings and interrupted claim recovery",
+      "status": "done",
+      "covers": [
+        "AC-03-c-cache-race"
+      ],
+      "files": [],
+      "note": "Native replacement-preservation regression passes again; prior broader cache-race evidence retained.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover owned fixtures when a runner disappears"
+      },
+      "started_at": "2026-10-19T19:38:13.477Z",
+      "finished_at": "2026-10-19T19:38:13.477Z",
+      "run_id": "6bccc01a-65a5-5191-b988-1524d8fab040",
+      "attempt": 1,
+      "checkpoint_note": "Native replacement-preservation regression passes again; prior broader cache-race evidence retained."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Produce versioned sanitized matrix with distinct concurrency and unrun cells",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Reporting unchanged; no deployed capacity claimed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Show truthful qualification without claiming untested capacity"
+      },
+      "started_at": "2026-10-19T19:38:13.477Z",
+      "finished_at": "2026-10-19T19:38:13.477Z",
+      "run_id": "6bccc01a-65a5-5191-b988-1524d8fab040",
+      "attempt": 1,
+      "checkpoint_note": "Reporting unchanged; no deployed capacity claimed."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run matrix reporting tests for SLOs, incomplete plateaus and blocked cells",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Prior passing matrix evidence retained; not rerun in this merge-only batch.",
+      "planStep": {
+        "id": "P4",
+        "title": "Show truthful qualification without claiming untested capacity"
+      },
+      "started_at": "2026-10-19T19:38:13.477Z",
+      "finished_at": "2026-10-19T19:38:13.477Z",
+      "run_id": "6bccc01a-65a5-5191-b988-1524d8fab040",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing matrix evidence retained; not rerun in this merge-only batch."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Verify the deployed representative matrix and model ramps",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c2",
+        "AC-04-c3",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Deferred operator-owned live acceptance requiring separate billed-campaign authorization; not performed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Show truthful qualification without claiming untested capacity"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred operator-owned live acceptance requiring separate billed-campaign authorization; not performed."
+    },
+    {
+      "id": "AC-04-c2",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Execute finite model ramps with full dwell and one campaign-wide budget",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing scheduling and campaign-wide limits preserved.",
+      "planStep": {
+        "id": "P4",
+        "title": "Show truthful qualification without claiming untested capacity"
+      },
+      "started_at": "2026-10-19T19:38:13.477Z",
+      "finished_at": "2026-10-19T19:38:13.477Z",
+      "run_id": "6bccc01a-65a5-5191-b988-1524d8fab040",
+      "attempt": 1,
+      "checkpoint_note": "Existing scheduling and campaign-wide limits preserved."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run loopback ramp tests for dwell, transition limits and exhausted budgets",
+      "status": "done",
+      "covers": [
+        "AC-04-c2"
+      ],
+      "files": [],
+      "note": "Prior passing ramp evidence retained; unchanged loopback suite not rerun.",
+      "planStep": {
+        "id": "P4",
+        "title": "Show truthful qualification without claiming untested capacity"
+      },
+      "started_at": "2026-10-19T19:38:13.477Z",
+      "finished_at": "2026-10-19T19:38:13.477Z",
+      "run_id": "6bccc01a-65a5-5191-b988-1524d8fab040",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing ramp evidence retained; unchanged loopback suite not rerun."
+    },
+    {
+      "id": "AC-04-c3",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Measure separate identities, cache behavior and agent fan-out in matrix cells",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing measurements and authenticated native routing preserved.",
+      "planStep": {
+        "id": "P4",
+        "title": "Show truthful qualification without claiming untested capacity"
+      },
+      "started_at": "2026-10-19T19:38:13.477Z",
+      "finished_at": "2026-10-19T19:38:13.477Z",
+      "run_id": "6bccc01a-65a5-5191-b988-1524d8fab040",
+      "attempt": 1,
+      "checkpoint_note": "Existing measurements and authenticated native routing preserved."
+    },
+    {
+      "id": "AC-04-t4",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run controlled identity, cache and fan-out comparison tests",
+      "status": "done",
+      "covers": [
+        "AC-04-c3",
+        "AC-04-c-agent"
+      ],
+      "files": [],
+      "note": "Native distinct-agent and fan-out tests pass again. Prior remaining comparison evidence retained; no live capacity proof claimed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Show truthful qualification without claiming untested capacity"
+      },
+      "started_at": "2026-10-19T19:38:13.477Z",
+      "finished_at": "2026-10-19T19:38:13.477Z",
+      "run_id": "6bccc01a-65a5-5191-b988-1524d8fab040",
+      "attempt": 1,
+      "checkpoint_note": "Native distinct-agent and fan-out tests pass again. Prior remaining comparison evidence retained; no live capacity proof claimed."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Connect controlled workers and protected measurements to the qualifying matrix",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing worker-to-report accounting preserved.",
+      "planStep": {
+        "id": "P4",
+        "title": "Show truthful qualification without claiming untested capacity"
+      },
+      "started_at": "2026-10-19T19:38:13.477Z",
+      "finished_at": "2026-10-19T19:38:13.477Z",
+      "run_id": "6bccc01a-65a5-5191-b988-1524d8fab040",
+      "attempt": 1,
+      "checkpoint_note": "Existing worker-to-report accounting preserved."
+    },
+    {
+      "id": "AC-04-t5",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run end-to-end local worker-to-matrix report tests",
+      "status": "done",
+      "covers": [
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Native attempt-count and configuration-hash checks pass again; prior matrix mismatch evidence retained.",
+      "planStep": {
+        "id": "P4",
+        "title": "Show truthful qualification without claiming untested capacity"
+      },
+      "started_at": "2026-10-19T19:38:13.477Z",
+      "finished_at": "2026-10-19T19:38:13.477Z",
+      "run_id": "6bccc01a-65a5-5191-b988-1524d8fab040",
+      "attempt": 1,
+      "checkpoint_note": "Native attempt-count and configuration-hash checks pass again; prior matrix mismatch evidence retained."
+    },
+    {
+      "id": "AC-04-c-agent",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Execute and recover genuine workload-agent and fan-out fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/performance/gateway/campaign_native.py",
+        "modules/gateway/tests/agentauth/test_campaign_native_harness.py"
+      ],
+      "note": "Published native-routing repair preserved unchanged; all 28 native-harness tests pass on the prepared merge.",
+      "planStep": {
+        "id": "P4",
+        "title": "Show truthful qualification without claiming untested capacity"
+      },
+      "started_at": "2026-10-19T19:38:13.477Z",
+      "finished_at": "2026-10-19T19:38:13.477Z",
+      "run_id": "6bccc01a-65a5-5191-b988-1524d8fab040",
+      "attempt": 1,
+      "checkpoint_note": "Published native-routing repair preserved unchanged; all 28 native-harness tests pass on the prepared merge."
+    },
+    {
+      "id": "merge-intake-parity",
+      "kind": "test",
+      "criterion": "Required CI and base compatibility",
+      "title": "Preserve the scoped Crew lease grant without weakening legacy intake restrictions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/orchestration/test_intake_wiring_parity.py"
+      ],
+      "note": "Resolved overlapping Crew lease edits using the incoming base’s equivalent safeguards and helper names; removed the merge-created duplicate. All 33 parity tests pass. Resolution staged; no unresolved conflicts remain.",
+      "planStep": {
+        "id": "P5",
+        "title": "Preserve current base behavior in the merged change"
+      },
+      "started_at": "2026-10-19T19:38:13.477Z",
+      "finished_at": "2026-10-19T19:38:13.477Z",
+      "run_id": "6bccc01a-65a5-5191-b988-1524d8fab040",
+      "attempt": 1,
+      "checkpoint_note": "Resolved overlapping Crew lease edits using the incoming base’s equivalent safeguards and helper names; removed the merge-created duplicate. All 33 parity tests pass. Resolution staged; no unresolved conflicts remain."
+    }
+  ]
+}

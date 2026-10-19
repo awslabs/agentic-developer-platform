@@ -360,6 +360,17 @@ class KubernetesWorkloadVerifier:
             token_path=self._gateway_token_path,
         )
 
+    @property
+    def campaign_recovery(self):
+        from src.agentauth.campaign_pod_recovery import CampaignPodRecovery
+
+        return CampaignPodRecovery(
+            client=self._client,
+            namespace=self._namespace,
+            service_account=self._service_account,
+            token_path=self._gateway_token_path,
+        )
+
     @classmethod
     def in_cluster(
         cls, *, chat: bool = False, task_api: bool = False, chat_sandbox: bool = False, chat_crew: bool = False

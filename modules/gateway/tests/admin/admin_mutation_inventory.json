@@ -294,6 +294,13 @@
     "classification": "durable-operation"
   },
   {
+    "method": "PUT",
+    "path": "/admin/organizations/{org_id}/campaign-identities/{subject}/operations/{operation_id}",
+    "module": "src.admin.campaign_identity",
+    "endpoint": "edit_identity",
+    "classification": "durable-operation"
+  },
+  {
     "method": "POST",
     "path": "/admin/organizations/{org_id}/connections/github",
     "module": "src.admin.org_connections.routes",
@@ -361,6 +368,13 @@
     "path": "/admin/organizations/{org_id}/members",
     "module": "src.admin.routes",
     "endpoint": "add_org_member",
+    "classification": "durable-operation"
+  },
+  {
+    "method": "PUT",
+    "path": "/admin/organizations/{org_id}/ratelimit-cli/user/{key}/campaign/{operation_id}",
+    "module": "src.admin.campaign_quota",
+    "endpoint": "edit_campaign_quota",
     "classification": "durable-operation"
   },
   {

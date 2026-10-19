@@ -38,6 +38,8 @@ from src.admin.agent_schemas import (
 from src.admin.agent_service import AgentService
 from src.admin.audit import write_admin_audit
 from src.admin.audit_operation import AuditedAdminRoute, mark_admin_effects
+from src.admin.campaign_identity import router as campaign_identity_router
+from src.admin.campaign_quota import router as campaign_quota_router
 from src.admin.cognito_service import CognitoService
 from src.admin.config import (
     ASSIGNABLE_ROLES,
@@ -2619,6 +2621,8 @@ router.include_router(_audit_sub_router)
 from src.admin.ratelimit_cli import router as _ratelimit_cli_router  # noqa: E402
 
 router.include_router(_ratelimit_cli_router)
+router.include_router(campaign_quota_router)
+router.include_router(campaign_identity_router)
 
 # Guarded CLI adapters reuse the services and permissions above.
 router.include_router(hierarchy_router)

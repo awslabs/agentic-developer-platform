@@ -317,7 +317,7 @@ class BootstrapStore:
             try:
                 parent_id, parent_attempt = execution["parent_principal"]["S"].rsplit("#", 1)
                 parent = self._read(f"TENANT#{tenant_id}", f"EXEC#{parent_id}")
-                if not parent or parent.get("status", {}).get("S") in {"cancelled", "revoked"}:
+                if not parent or parent.get("status", {}).get("S") in {"cancelled", "revoked"} or parent.get("campaign_retirement_operation"):
                     raise BootstrapRefusedError("parent delegation refused")
                 parent_grant = self.live_grant(
                     invocation_id=parent_id,
