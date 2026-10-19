@@ -117,10 +117,10 @@ run "knowledge_create_has_exact_gateway_network_and_preserved_denials" {
         toset(one([for s in jsondecode(policy).Statement : s if s.Sid == "DenyOtherAPIs"]).NotAction) == toset(local.tools_actions)
       ]) &&
       alltrue([for action in local.tools_knowledge_actions : contains(local.tools_actions, action)]) &&
-      !contains(local.tools_actions, "iam:CreateServiceLinkedRole") && !contains(local.tools_actions, "iam:PassRole") &&
+      !contains(local.tools_actions, "iam:CreateServiceLinkedRole") && !contains(local.tools_knowledge_actions, "iam:PassRole") &&
       !contains(local.tools_actions, "ec2:DeleteNetworkInterface") && !contains(local.tools_actions, "vpc-lattice:CreateResourceGateway") &&
       !contains(local.tools_actions, "bedrock-agentcore:CreateGateway") && !contains(local.tools_actions, "bedrock-agentcore:DeleteGatewayTarget") &&
-      contains(one([for s in jsondecode(aws_iam_policy.tools_deployment_resource_ceiling[0].policy).Statement : s if s.Sid == "DenyIdentityMutation"]).Action, "iam:*") &&
+      one([for s in jsondecode(aws_iam_role_policy.tools_deployment[0].policy).Statement : s if s.Sid == "DenyOtherPassedRoles"]).NotResource == local.tools_gateway_role &&
       toset(one([for s in jsondecode(aws_iam_policy.tools_deployment_resource_ceiling[0].policy).Statement : s if s.Sid == "DenyOtherGatewayResources"]).NotResource) == toset(local.tools_gateway_resources) &&
       length(aws_iam_role_policy.tools_deployment[0].policy) + length(aws_iam_role_policy.tools_deployment_ceiling[0].policy) <= 10240 &&
       length(aws_iam_policy.tools_knowledge_creation[0].policy) <= 6144

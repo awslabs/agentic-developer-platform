@@ -87,6 +87,7 @@ locals {
   ]
   tools_ssm_read          = concat(local.tools_ssm_release, local.tools_ssm_read_only)
   tools_gateway_resources = concat([var.tools_gateway_arn], var.tools_gateway_target_arns)
+  tools_gateway_role      = "arn:aws:iam::${local.tools_account}:role/adp-tools-${var.environment}-gateway"
   tools_resource_grants = concat([
     { Sid = "CallerIdentity", Effect = "Allow", Action = ["sts:GetCallerIdentity", "ecr:GetAuthorizationToken"], Resource = "*" },
     { Sid = "ClusterDescribe", Effect = "Allow", Action = ["eks:DescribeCluster"], Resource = local.tools_cluster },
@@ -124,6 +125,10 @@ locals {
       "bedrock-agentcore:GetGateway", "bedrock-agentcore:UpdateGateway", "bedrock-agentcore:GetResourcePolicy",
       "bedrock-agentcore:PutResourcePolicy", "bedrock-agentcore:ListTagsForResource",
     ], Resource = var.tools_gateway_arn },
+    # UpdateGateway requires passing its existing service role even when only
+    # protocol settings change. The saved plan also pins this exact role.
+    { Sid = "GatewayPassRole", Effect = "Allow", Action = ["iam:PassRole"], Resource = local.tools_gateway_role,
+    Condition = { StringEquals = { "iam:PassedToService" = "bedrock-agentcore.amazonaws.com" } } },
     { Sid = "TargetConfiguration", Effect = "Allow", Action = [
       "bedrock-agentcore:GetGatewayTarget", "bedrock-agentcore:UpdateGatewayTarget",
       "bedrock-agentcore:ListGatewayTargets", "bedrock-agentcore:SynchronizeGatewayTargets",
@@ -132,6 +137,13 @@ locals {
     { Sid = "ToolsInputsOnly", Effect = "Allow", Action = ["secretsmanager:GetSecretValue"], Resource = var.tools_inputs_secret_arn },
   ])
   tools_actions = distinct(concat(flatten([for statement in local.tools_resource_grants : statement.Action]), local.tools_knowledge_actions, local.tools_gateway_key_actions))
+  # Keep the PassRole grant and its explicit resource/service fences in the
+  # same atomic inline update, without exceeding the managed ceiling quota.
+  tools_gateway_role_denials = [
+    { Sid = "DenyOtherPassedRoles", Effect = "Deny", Action = "iam:PassRole", NotResource = local.tools_gateway_role },
+    { Sid = "DenyOtherGatewayRoleService", Effect = "Deny", Action = "iam:PassRole", Resource = local.tools_gateway_role,
+    Condition = { StringNotEquals = { "iam:PassedToService" = "bedrock-agentcore.amazonaws.com" } } },
+  ]
   # The AWS-managed key policy independently allows account-wide decryption.
   # Conditional Allow alone is insufficient: keep explicit fences in the same
   # inline document as its exception to the action ceiling, updated atomically.
@@ -165,7 +177,7 @@ resource "aws_iam_role_policy" "tools_deployment" {
   # Legacy installations keep their action denial in this same document. Retain
   # it atomically when replacing the broad legacy grants, before the standalone
   # ceiling exists. The duplicate denial also preserves already-owned identities.
-  policy = jsonencode({ Version = "2012-10-17", Statement = concat(local.tools_resource_grants, local.tools_environment_denials, [
+  policy = jsonencode({ Version = "2012-10-17", Statement = concat(local.tools_resource_grants, local.tools_environment_denials, local.tools_gateway_role_denials, [
     { Sid = "DenyOtherAPIs", Effect = "Deny", NotAction = local.tools_actions, Resource = "*" }
   ]) })
   depends_on = [aws_iam_role_policy_attachment.tools_deployment_resource_ceiling, aws_iam_role_policy_attachment.tools_knowledge_creation, aws_iam_role_policy_attachment.tools_gateway_key]
@@ -187,7 +199,9 @@ resource "aws_iam_role_policy" "tools_deployment" {
 # the existing inline ceiling, so the migration never drops its resource bounds.
 locals {
   tools_resource_denials = concat([
-    { Sid = "DenyIdentityMutation", Effect = "Deny", Action = ["iam:*", "sts:AssumeRole", "sts:AssumeRoleWithWebIdentity"], Resource = "*" },
+    # Both action ceilings deny every IAM API except PassRole; its exact
+    # resource/service fences are atomic with the inline grant above.
+    { Sid = "DenyIdentityMutation", Effect = "Deny", Action = ["sts:AssumeRole", "sts:AssumeRoleWithWebIdentity"], Resource = "*" },
     { Sid = "DenyKeyMutation", Effect = "Deny", Action = ["kms:PutKeyPolicy", "kms:CreateKey", "kms:ScheduleKeyDeletion", "kms:DisableKey"], Resource = "*" },
     { Sid = "DenyOtherClusters", Effect = "Deny", Action = "eks:DescribeCluster", NotResource = local.tools_cluster },
     { Sid = "DenyOtherRepositories", Effect = "Deny", Action = [

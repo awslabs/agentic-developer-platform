@@ -116,6 +116,11 @@ creation. ADP uses `tools/list` and explicit tool names; the websearch target is
 independent of semantic tool search. Gateways without private mediators retain
 their previous search setting. The plan validator rejects dynamic targets when
 the gateway still enables semantic tool search or its configuration is unknown.
+Gateway updates require `iam:PassRole` for the existing gateway service role,
+even when only protocol settings change. The tools deployment profile permits
+only its environment's exact gateway role and only for
+`bedrock-agentcore.amazonaws.com`; other roles, services and IAM APIs remain
+explicitly denied.
 The release synchronizes cached DEFAULT MCP/OpenAPI targets. DYNAMIC targets
 instead require READY configuration and authenticated live discovery; their
 configuration revision uses `updatedAt`, with the discovered tool-list hash

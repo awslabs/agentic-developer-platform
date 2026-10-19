@@ -87,7 +87,7 @@ run "release_profile_is_resource_scoped" {
   assert {
     condition = (
       length([for statement in concat(jsondecode(aws_iam_role_policy.tools_deployment[0].policy).Statement, concat(jsondecode(aws_iam_role_policy.tools_deployment_ceiling[0].policy).Statement, jsondecode(aws_iam_policy.tools_deployment_resource_ceiling[0].policy).Statement)) : statement
-      if statement.Sid == "DenyIdentityMutation" && contains(statement.Action, "iam:*") && contains(statement.Action, "sts:AssumeRole")]) == 1 &&
+      if statement.Sid == "DenyIdentityMutation" && contains(statement.Action, "sts:AssumeRole")]) == 1 &&
       length([for statement in concat(jsondecode(aws_iam_role_policy.tools_deployment[0].policy).Statement, concat(jsondecode(aws_iam_role_policy.tools_deployment_ceiling[0].policy).Statement, jsondecode(aws_iam_policy.tools_deployment_resource_ceiling[0].policy).Statement)) : statement
       if statement.Sid == "DenyKeyMutation" && contains(statement.Action, "kms:PutKeyPolicy")]) == 1 &&
       length([for statement in concat(jsondecode(aws_iam_role_policy.tools_deployment[0].policy).Statement, concat(jsondecode(aws_iam_role_policy.tools_deployment_ceiling[0].policy).Statement, jsondecode(aws_iam_policy.tools_deployment_resource_ceiling[0].policy).Statement)) : statement
@@ -122,6 +122,36 @@ run "release_profile_is_resource_scoped" {
       !contains(local.tools_ssm_read, "arn:aws:ssm:us-east-1:123456789012:parameter/adp/prod/tools/shared-tools-lambda-arn")
     )
     error_message = "Only exact selected-environment tools parameters may be read or written; the cleanup key is read-only and other environments are denied."
+  }
+}
+
+run "gateway_update_passes_only_existing_role_to_agentcore" {
+  command = plan
+  override_data {
+    target = data.aws_ssm_parameter.frontend_bucket
+    values = { value = "adp-test-frontend" }
+  }
+  override_data {
+    target = data.aws_ssm_parameter.frontend_cloudfront_id
+    values = { value = "E1234567890" }
+  }
+  assert {
+    condition = (
+      one([for s in local.tools_resource_grants : s if s.Sid == "GatewayPassRole"]) == {
+        Sid = "GatewayPassRole", Effect = "Allow", Action = ["iam:PassRole"],
+        Resource = "arn:aws:iam::123456789012:role/adp-tools-test-gateway",
+        Condition = { StringEquals = { "iam:PassedToService" = "bedrock-agentcore.amazonaws.com" } }
+      } &&
+      one([for s in jsondecode(aws_iam_role_policy.tools_deployment[0].policy).Statement : s if s.Sid == "DenyOtherPassedRoles"]).NotResource == local.tools_gateway_role &&
+      one([for s in jsondecode(aws_iam_role_policy.tools_deployment[0].policy).Statement : s if s.Sid == "DenyOtherGatewayRoleService"]) == {
+        Sid = "DenyOtherGatewayRoleService", Effect = "Deny", Action = "iam:PassRole", Resource = local.tools_gateway_role,
+        Condition = { StringNotEquals = { "iam:PassedToService" = "bedrock-agentcore.amazonaws.com" } }
+      } &&
+      alltrue([for policy in [aws_iam_role_policy.tools_deployment[0].policy, aws_iam_role_policy.tools_deployment_ceiling[0].policy] :
+        [for action in one([for s in jsondecode(policy).Statement : s if s.Sid == "DenyOtherAPIs"]).NotAction : action if startswith(action, "iam:")] == ["iam:PassRole"]
+      ])
+    )
+    error_message = "Only the existing gateway role may be passed, only to AgentCore; every other IAM action must stay explicitly denied."
   }
 }
 
@@ -292,11 +322,11 @@ run "deny_foreign_resources_and_policy_mutation" {
     condition = (
       length(aws_iam_role_policy.tools_deployment[0].policy) <= 10240 &&
       length(aws_iam_role_policy.tools_deployment_ceiling[0].policy) <= 10240 &&
-      alltrue([for action in ["iam:CreateRole", "iam:PutRolePolicy", "iam:UpdateAssumeRolePolicy", "iam:PassRole", "sts:AssumeRole", "kms:PutKeyPolicy", "kms:CreateKey"] :
+      alltrue([for action in ["iam:CreateRole", "iam:PutRolePolicy", "iam:UpdateAssumeRolePolicy", "sts:AssumeRole", "kms:PutKeyPolicy", "kms:CreateKey"] :
         !contains(local.tools_actions, action)
       ]) &&
       length([for statement in concat(jsondecode(aws_iam_role_policy.tools_deployment[0].policy).Statement, concat(jsondecode(aws_iam_role_policy.tools_deployment_ceiling[0].policy).Statement, jsondecode(aws_iam_policy.tools_deployment_resource_ceiling[0].policy).Statement)) : statement
-        if statement.Sid == "DenyIdentityMutation" && statement.Effect == "Deny" && contains(statement.Action, "iam:*")
+        if statement.Sid == "DenyIdentityMutation" && statement.Effect == "Deny" && contains(statement.Action, "sts:AssumeRole")
       ]) == 1 &&
       length([for statement in concat(jsondecode(aws_iam_role_policy.tools_deployment[0].policy).Statement, concat(jsondecode(aws_iam_role_policy.tools_deployment_ceiling[0].policy).Statement, jsondecode(aws_iam_policy.tools_deployment_resource_ceiling[0].policy).Statement)) : statement
         if statement.Sid == "DenyKeyMutation" && statement.Effect == "Deny" && contains(statement.Action, "kms:PutKeyPolicy")
