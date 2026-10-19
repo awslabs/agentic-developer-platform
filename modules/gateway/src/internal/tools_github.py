@@ -115,7 +115,12 @@ async def serve(packet, runtime):
     async with current_authority(claims, runtime):
         observation = await observe_github_user(token)
     async with current_authority(claims, runtime) as (_, connection, _):
-        if observation.account_id != connection.provider_account_id or list(observation.scopes) != connection.observed_scopes:
+        if (
+            observation.account_id != connection.provider_account_id
+            or type(observation.profile.get("id")) is not int
+            or str(observation.profile["id"]) != observation.account_id
+            or list(observation.scopes) != connection.observed_scopes
+        ):
             raise HTTPException(403, "GitHub provider identity changed")
         if await asyncio.to_thread(current_binding, namespace="github") != deployment:
             raise HTTPException(503, "GitHub deployment changed")

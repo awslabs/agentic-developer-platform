@@ -480,3 +480,7 @@ def test_artifact_recovery_checks_bytes_range_owner_and_independent_chunk():
 
     with pytest.raises(ValueError, match="independent provider"):
         client_matrix.verify_readback(client, matrix_fixture(), MissingChunk(), operation=OPERATION, client="cli")
+
+
+def test_github_client_inventory_is_read_only_user_profile():
+    assert {name for name in client_matrix.OPERATIONS if name.startswith("github___")} == {"github___get_user"}

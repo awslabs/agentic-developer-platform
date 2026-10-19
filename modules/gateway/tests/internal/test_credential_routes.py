@@ -490,6 +490,7 @@ async def test_github_pat_grace_persists_and_denial_is_audited(db):
     start = datetime(2026, 10, 14, tzinfo=UTC)
     assert not await github_pat_retired(db, credential, grace_days=30, now=start)
     assert not await github_pat_retired(db, credential, grace_days=30, now=start + timedelta(days=29))
+    assert not await github_pat_retired(db, credential, grace_days=30, now=start + timedelta(days=30, seconds=-1))
     assert await github_pat_retired(db, credential, grace_days=30, now=start + timedelta(days=30))
     from src.shared.models.organization import Organization
 

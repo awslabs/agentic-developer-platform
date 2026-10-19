@@ -38,6 +38,7 @@ from tests.e2e.tools.cleanup_integration import cleanup_ac01, cleanup_ac02, clea
 from tests.e2e.tools.knowledge_integration import KNOWLEDGE_OPERATIONS, knowledge_ac01, knowledge_ac02, knowledge_ac03, knowledge_ac04
 from tests.e2e.tools.credential_integration import broker_ac01, broker_ac02, broker_ac03, broker_ac04
 from tests.e2e.tools.oauth_integration import oauth_ac01, oauth_ac02, oauth_ac03, oauth_ac04
+from tests.e2e.tools.github_integration import github_ac01, github_ac02, github_ac03, github_ac04
 from tests.e2e.tools.release_observer import from_environment as release_observer_from_environment, private_json
 from tests.e2e.tools.scenarios import (
     BASE_STORIES,
@@ -111,6 +112,10 @@ SCENARIOS = tuple(
     Scenario("SCN-8074-02", ("AC-02",), "oauth_ac02"),
     Scenario("SCN-8074-03", ("AC-03",), "oauth_ac03"),
     Scenario("SCN-8074-04", ("AC-04",), "oauth_ac04"),
+    Scenario("SCN-8075-01", ("AC-01",), "github_ac01"),
+    Scenario("SCN-8075-02", ("AC-02",), "github_ac02"),
+    Scenario("SCN-8075-03", ("AC-03",), "github_ac03"),
+    Scenario("SCN-8075-04", ("AC-04",), "github_ac04"),
 )
 FIXTURES = {fixture.identifier: fixture for fixture in LIFECYCLE_FIXTURES}
 
@@ -1159,6 +1164,9 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
             if live and any(case.action == "oauth_ac04" for case in selected) and len(selected) != 1:
                 raise ValueError("SCN-8074-04 must run alone to preserve the $20 test-run bound; "
                                  "qualification must enumerate every repair case and run it separately")
+            if live and any(case.action == "github_ac04" for case in selected) and len(selected) != 1:
+                raise ValueError("SCN-8075-04 must run alone to preserve the $20 test-run bound; "
+                                 "qualification must enumerate every repair case and run it separately")
         except ValueError as exc:
             report["selection_error"] = str(exc)
             raise
@@ -1189,8 +1197,8 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
                            else [("cli", "search")] if case.action in {"knowledge_ac02", "knowledge_ac03"}
                            else [(client_name, "broker") for client_name in CLIENTS] if case.action == "broker_ac04"
                            else [("cli", "broker")] if case.action in {"broker_ac01", "broker_ac02", "broker_ac03"}
-                           else [("cli", "github")] if case.action in {"oauth_ac01", "oauth_ac02", "oauth_ac03"}
-                           else [(client_name, "github") for client_name in CLIENTS] if case.action == "oauth_ac04"
+                           else [("cli", "github")] if case.action in {"oauth_ac01", "oauth_ac02", "oauth_ac03", "github_ac01", "github_ac02", "github_ac03"}
+                           else [(client_name, "github") for client_name in CLIENTS] if case.action in {"oauth_ac04", "github_ac04"}
                            else [("cli", "gateway")] if case.action == "access_live"
                            else [("operator", "release")] if case.action in {"release_ac01", "release_ac02", "release_ac03", "release_ac04"}
                            else matrix_cells(case.identifier))]
@@ -1323,6 +1331,21 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
                             row["status"] = "blocked"
                             row["reason"] = str(exc)
                         continue
+                    if case.action in {"github_ac01", "github_ac02", "github_ac03"}:
+                        row["cleanup"] = {"status": "not-run"}
+                        row["evidence_scope"] = "repository-integration"
+                        if live:
+                            row["status"] = "blocked"
+                            row["reason"] = "local GitHub fixture cannot establish deployed acceptance"
+                            continue
+                        try:
+                            driver = integration_driver_factory(case, client_name, tool) if integration_driver_factory else None
+                            selector = {"github_ac01": github_ac01, "github_ac02": github_ac02, "github_ac03": github_ac03}[case.action]
+                            row.update(selector(driver, integration_observer))
+                        except FixtureUnavailable as exc:
+                            row["status"] = "blocked"
+                            row["reason"] = str(exc)
+                        continue
                     if case.action == "oauth_ac04":
                         row["cleanup"] = {"status": "not-run"}
                         row["evidence_scope"] = "deployed-target" if live else "repository-integration"
@@ -1338,6 +1361,28 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
                                 row["reason"] = "protected OAuth deployment, owner consent and independent provider observer required"
                                 continue
                             row.update(oauth_ac04(driver, integration_observer, client_name, {
+                                "gateway": gateway_revision, "gateway_image": gateway_image,
+                                "facade_image": facade_image,
+                            }))
+                        except FixtureUnavailable as exc:
+                            row["status"] = "blocked"
+                            row["reason"] = str(exc)
+                        continue
+                    if case.action == "github_ac04":
+                        row["cleanup"] = {"status": "not-run"}
+                        row["evidence_scope"] = "deployed-target" if live else "repository-integration"
+                        try:
+                            if live and (integration_observer is None or
+                                         getattr(integration_observer, "deployed_target", False) is not True):
+                                row["status"] = "blocked"
+                                row["reason"] = "protected GitHub deployment, OAuth consent and independent provider observer required"
+                                continue
+                            driver = integration_driver_factory(case, client_name, tool) if integration_driver_factory else None
+                            if live and (driver is None or getattr(driver, "deployed_target", False) is not True):
+                                row["status"] = "blocked"
+                                row["reason"] = "protected GitHub deployment, OAuth consent and independent provider observer required"
+                                continue
+                            row.update(github_ac04(driver, integration_observer, client_name, {
                                 "gateway": gateway_revision, "gateway_image": gateway_image,
                                 "facade_image": facade_image,
                             }))

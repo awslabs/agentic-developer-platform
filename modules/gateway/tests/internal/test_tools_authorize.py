@@ -1149,3 +1149,81 @@ def test_credential_private_operations_not_discovered_until_private_channel_exis
     denied = client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "tool": f"credentials___{operation}"}, headers=headers)
     assert denied.status_code == 403 and denied.json()["detail"] == "private_delivery_unavailable"
     budget.assert_not_awaited()
+
+
+@pytest.mark.parametrize("fault", ("wrong_user", "missing_scope", "withdrawn_oauth_consent", "withdrawn_tool_consent"))
+def test_github_mediator_denies_foreign_owner_or_missing_authority_before_budget(decision_api, monkeypatch, fault):
+    from src.internal import github_oauth
+
+    client, _, _, policy, budget, db = decision_api
+    policy["allowed_tools"].append("github.get_user")
+    if fault != "withdrawn_tool_consent":
+        policy["consented_tools"].append("github.get_user")
+    policy["tool_max_cost_usd"]["github.get_user"] = "0.05"
+    monkeypatch.setenv("ADP_TOOLS_GITHUB_MEDIATOR_ENABLED", "true")
+    monkeypatch.setattr(routes, "get_settings", lambda: SimpleNamespace(oauth_workload_name="adp-tools-dev-oauth-user"))
+    context = SimpleNamespace(account_type="human", auth_source="jwt", org_id="tenant-one", user_id=HUMAN)
+    user = SimpleNamespace(id=HUMAN, team_id="team-one", user_kind="human", is_shadow=False)
+    monkeypatch.setattr(routes, "authenticate_human", AsyncMock(return_value=(context, user, "team-one")))
+    selected = AsyncMock(return_value=(object(), object(), {"connection_id": "owned-id", "account_id": "213"}))
+    monkeypatch.setattr(github_oauth, "selected_github_connection", selected)
+    db.scalar.side_effect = [
+        SimpleNamespace(
+            id="owned-id",
+            org_id="tenant-one",
+            user_id="user-bob" if fault == "wrong_user" else HUMAN,
+            team_id=None,
+            domain_app_id=None,
+            provider="agentcore-identity",
+            credential_type="oauth_token",
+            agent_consent=fault != "withdrawn_oauth_consent",
+            secret_arn="agentcore-identity:adp-tools-dev-oauth-user:github",
+            scopes={"oauth_scopes": ["repo"] if fault == "missing_scope" else ["read:user"]},
+            expires_at=None,
+        )
+    ]
+    reply = client.post(
+        "/internal/v1/tools/authorize",
+        json={"schema_version": "1.0", "tool": "github___get_user"},
+        headers={"x-adp-user-authorization": "Bearer synthetic-owner-jwt"},
+    )
+    assert reply.status_code == 403
+    assert reply.json()["detail"] == ("tool_not_consented" if fault == "withdrawn_tool_consent" else "scope_not_granted")
+    assert selected.await_count == (0 if fault == "withdrawn_tool_consent" else 1)
+    assert db.scalar.await_count == (0 if fault == "withdrawn_tool_consent" else 1)
+    budget.assert_not_awaited()
+    client.app.state.tool_activity_recorder.assert_not_called()
+
+
+def test_github_disconnected_oauth_never_falls_back_to_present_legacy_pat(decision_api, monkeypatch):
+    from src.internal import github_oauth
+
+    client, _, _, policy, budget, db = decision_api
+    policy["allowed_tools"].append("github.get_user")
+    policy["consented_tools"].append("github.get_user")
+    policy["tool_max_cost_usd"]["github.get_user"] = "0.05"
+    monkeypatch.setenv("ADP_TOOLS_GITHUB_MEDIATOR_ENABLED", "true")
+    context = SimpleNamespace(account_type="human", auth_source="jwt", org_id="tenant-one", user_id=HUMAN)
+    user = SimpleNamespace(id=HUMAN, team_id="team-one", user_kind="human", is_shadow=False)
+    monkeypatch.setattr(routes, "authenticate_human", AsyncMock(return_value=(context, user, "team-one")))
+    disconnected = AsyncMock(side_effect=HTTPException(403, "GitHub connection unqualified"))
+    monkeypatch.setattr(github_oauth, "selected_github_connection", disconnected)
+    db.scalar.return_value = SimpleNamespace(
+        id="legacy-pat",
+        org_id="tenant-one",
+        user_id=HUMAN,
+        service="github",
+        label="github-pat",
+        credential_type="bearer",
+        agent_consent=True,
+    )
+    reply = client.post(
+        "/internal/v1/tools/authorize",
+        json={"schema_version": "1.0", "tool": "github___get_user"},
+        headers={"x-adp-user-authorization": "Bearer synthetic-owner-jwt"},
+    )
+    assert reply.status_code == 403 and reply.json()["detail"] == "GitHub connection unqualified"
+    disconnected.assert_awaited_once_with(db, user_id=HUMAN, tenant_id="tenant-one")
+    db.scalar.assert_not_awaited()
+    budget.assert_not_awaited()
+    client.app.state.tool_activity_recorder.assert_not_called()

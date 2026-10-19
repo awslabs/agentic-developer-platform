@@ -632,6 +632,10 @@ def test_repair_registry_keeps_both_story_families_and_local_acceptance_mapping(
     expected["SCN-8074-02"] = (8074, 2, "oauth_ac02")
     expected["SCN-8074-03"] = (8074, 3, "oauth_ac03")
     expected["SCN-8074-04"] = (8074, 4, "oauth_ac04")
+    expected["SCN-8075-01"] = (8075, 1, "github_ac01")
+    expected["SCN-8075-02"] = (8075, 2, "github_ac02")
+    expected["SCN-8075-03"] = (8075, 3, "github_ac03")
+    expected["SCN-8075-04"] = (8075, 4, "github_ac04")
     cases = runner.select_scenarios("repair")
     assert {case.identifier: case.action for case in cases} == {
         identifier: mapping[2] for identifier, mapping in expected.items()
@@ -645,7 +649,7 @@ def test_repair_registry_keeps_both_story_families_and_local_acceptance_mapping(
     assert not success and report["live_attestation"] is False
     assert set(report["selected_scenario_ids"]) == set(expected)
     rows = report["scenarios"]
-    assert len(rows) == 182
+    assert len(rows) == 188
     assert {row["scenario_id"] for row in rows} == set(expected)
     for row in rows:
         issue, number, _ = expected[row["scenario_id"]]
@@ -653,7 +657,7 @@ def test_repair_registry_keeps_both_story_families_and_local_acceptance_mapping(
         assert row["local_scenario_id"] == f"SCN-{number:02}"
         assert row["tags"] == [f"@scenario {row['scenario_id']}", f"@story {issue}",
                                 f"@acceptance AC-{number:02}"]
-        assert row["status"] == ("blocked" if issue in {8068, 8073, 8074} else "not-run") and row["reason"]
+        assert row["status"] == ("blocked" if issue in {8068, 8073, 8074, 8075} else "not-run") and row["reason"]
         if issue == 8068:
             assert row["evidence_scope"] == "repository-integration"
     assert {row["client"] for row in rows if row["scenario_id"] == "SCN-8064-04"} == set(runner.CLIENTS)
@@ -679,7 +683,8 @@ def test_live_repair_selection_retains_every_id_and_requires_separate_bounded_ac
                               client_factory=lambda *_: pytest.fail("must refuse before client start"))
     report = json.loads((tmp_path / "evidence.json").read_text())
     assert not success and not report["scenarios"]
-    assert set(report["selected_scenario_ids"]) == {
+    assert {"SCN-8075-01", "SCN-8075-02", "SCN-8075-03", "SCN-8075-04"} <= set(report["selected_scenario_ids"])
+    assert set(report["selected_scenario_ids"]) - {"SCN-8075-01", "SCN-8075-02", "SCN-8075-03", "SCN-8075-04"} == {
         f"SCN-{issue}-{number:02}" for issue in (8064, 8065, 8066, 8067) for number in range(1, 5)
     } | {"SCN-8068-01", "SCN-8068-02", "SCN-8068-03", "SCN-8068-04",
          "SCN-8069-01", "SCN-8069-02", "SCN-8069-03", "SCN-8069-04",

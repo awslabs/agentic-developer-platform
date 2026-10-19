@@ -73,6 +73,13 @@ async def test_private_mediator_uses_exact_connection_and_refuses_replay_or_prov
         await tools_github.serve(packet, SimpleNamespace())
     assert changed.value.status_code == 403
     assert "identity changed" in changed.value.detail
+    claim["receipt_id"] = "receipt-3"
+    observe.return_value = GithubObservation("213", ("read:user",), {"id": 999, "login": "platform-app"})
+    with pytest.raises(HTTPException) as mismatched_profile:
+        await tools_github.serve(packet, SimpleNamespace())
+    assert mismatched_profile.value.status_code == 403
+    assert "identity changed" in mismatched_profile.value.detail
+    assert exchange.await_count == observe.await_count == 3
 
 
 def test_private_route_rejects_unverified_transport_without_calling_identity(monkeypatch):
@@ -262,12 +269,16 @@ async def test_expired_token_refresh_preserves_owner_and_observed_scopes(receipt
     assert json.loads(json.loads(response.body)["result"]["content"][0]["text"])["id"] == 213
     assert calls == ["refreshed-alice"] and "refreshed-alice" not in response.body.decode()
     claims["receipt_id"] = "refresh-2"
+    repeated = await tools_github.serve(packet, SimpleNamespace())
+    assert json.loads(json.loads(repeated.body)["result"]["content"][0]["text"])["id"] == 213
+    assert "refreshed-alice" not in repeated.body.decode()
+    claims["receipt_id"] = "refresh-3"
     monkeypatch.setitem(credential_routes.PROVIDER_SCOPES, "github", ("github", ["read:user", "repo"]))
     with pytest.raises(HTTPException) as stale_scope:
         await tools_github.serve(packet, SimpleNamespace())
     assert stale_scope.value.status_code == 403 and "refreshed-alice" not in str(stale_scope.value.detail)
-    assert calls == ["refreshed-alice"]
-    assert identity.get_resource_oauth2_token.call_count == 1
+    assert calls == ["refreshed-alice"] * 2
+    assert identity.get_resource_oauth2_token.call_count == 2
 
 
 @pytest.mark.asyncio

@@ -428,6 +428,12 @@ def test_github_requires_signed_observed_binding_before_private_dispatch(kms, mo
         }, body_update={"method": "tools/call", "params": {"name": "github___get_user", "arguments": {}}},
     )
     assert_denied(mismatched, "connection_binding_required")
+    legacy_pat = signed_event(
+        "request.json", claims_update={
+            "connection_scopes": ["read:user"], "connection_id": "legacy-pat", "github_connection": None,
+        }, body_update={"method": "tools/call", "params": {"name": "github___get_user", "arguments": {}}},
+    )
+    assert_denied(legacy_pat, "connection_binding_required")
 
 
 @pytest.mark.parametrize("tool,scopes,expected", [

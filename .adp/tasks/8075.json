@@ -1,0 +1,463 @@
+{
+  "version": 2,
+  "issue": 8075,
+  "updated_at": "2026-10-19T00:04:38.383Z",
+  "node_address": "adp-tools-access-repair-8063/epic-8063/connections/github",
+  "flow_id": "5b378bef-98e2-4130-8ace-30a44612e249",
+  "plan": [
+    {
+      "id": "identity",
+      "title": "Return the profile of the connected GitHub user, not the platform App",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "denial",
+      "title": "Refuse unauthorized GitHub calls without switching identities",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "lifecycle",
+      "title": "Maintain identity through refresh and honor revocation boundaries",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "matrix",
+      "title": "Check the released connector from each supported laptop client",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "ci-repair",
+      "title": "Restore required checks without changing connector behavior",
+      "status": "done",
+      "taskIds": [
+        "CI-repair-t1"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Qualify GitHub user-profile reads against the selected OAuth identity",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/github_integration.py",
+        "tests/e2e/tools/runner.py"
+      ],
+      "note": "Preserved prior completion; no implementation change in this repair batch.",
+      "planStep": {
+        "id": "identity",
+        "title": "Return the profile of the connected GitHub user, not the platform App"
+      },
+      "commits": [
+        "6e686d4"
+      ],
+      "started_at": "2026-10-18T23:27:47.720Z",
+      "finished_at": "2026-10-18T23:32:18.520Z",
+      "run_id": "orch:eee92749-bed3-5c93-8ddf-9f7e91e571a6",
+      "attempt": 1,
+      "checkpoint_note": "Preserved prior completion; no implementation change in this repair batch."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run isolated SCN-8075-01 identity and receipt assertions",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/test_github_integration.py",
+        "tests/e2e/tools/test_runner.py"
+      ],
+      "note": "Synthetic integration and runner suites passed in the 1,016-test run; no live provider call.",
+      "planStep": {
+        "id": "identity",
+        "title": "Return the profile of the connected GitHub user, not the platform App"
+      },
+      "started_at": "2026-10-18T23:32:18.520Z",
+      "finished_at": "2026-10-18T23:32:18.520Z",
+      "run_id": "orch:eee92749-bed3-5c93-8ddf-9f7e91e571a6",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic integration and runner suites passed in the 1,016-test run; no live provider call."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reject mismatched identity, missing scope or consent, and disconnected OAuth without PAT fallback",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/tools_github.py",
+        "modules/gateway/src/internal/tools_authorize.py"
+      ],
+      "note": "Preserved prior completion; production behavior unchanged.",
+      "planStep": {
+        "id": "denial",
+        "title": "Refuse unauthorized GitHub calls without switching identities"
+      },
+      "commits": [
+        "11e0bb7"
+      ],
+      "started_at": "2026-10-18T23:32:18.520Z",
+      "finished_at": "2026-10-18T23:34:27.364Z",
+      "run_id": "orch:eee92749-bed3-5c93-8ddf-9f7e91e571a6",
+      "attempt": 1,
+      "checkpoint_note": "Preserved prior completion; production behavior unchanged."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Connect authorization denials to the GitHub facade and broker call path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/github_integration.py",
+        "tests/e2e/tools/runner.py",
+        "modules/tools/interceptor/tests/test_contract.py"
+      ],
+      "note": "Preserved prior completion; affected synthetic integration and interceptor suites passed.",
+      "planStep": {
+        "id": "denial",
+        "title": "Refuse unauthorized GitHub calls without switching identities"
+      },
+      "commits": [
+        "804820c"
+      ],
+      "started_at": "2026-10-18T23:34:27.364Z",
+      "finished_at": "2026-10-18T23:36:58.669Z",
+      "run_id": "orch:eee92749-bed3-5c93-8ddf-9f7e91e571a6",
+      "attempt": 1,
+      "checkpoint_note": "Preserved prior completion; affected synthetic integration and interceptor suites passed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run isolated SCN-8075-02 denied-call scenario assertions",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "tests/e2e/tools/test_github_integration.py",
+        "tests/e2e/tools/test_runner.py"
+      ],
+      "note": "Synthetic denied-call scenario tests passed.",
+      "planStep": {
+        "id": "denial",
+        "title": "Refuse unauthorized GitHub calls without switching identities"
+      },
+      "started_at": "2026-10-18T23:36:58.669Z",
+      "finished_at": "2026-10-18T23:36:58.669Z",
+      "run_id": "orch:eee92749-bed3-5c93-8ddf-9f7e91e571a6",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic denied-call scenario tests passed."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Assert a wrong or platform-App identity never yields a user profile",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_tools_github.py"
+      ],
+      "note": "Gateway GitHub tests passed after formatting repair; syntax tree unchanged.",
+      "planStep": {
+        "id": "denial",
+        "title": "Refuse unauthorized GitHub calls without switching identities"
+      },
+      "started_at": "2026-10-18T23:34:27.364Z",
+      "finished_at": "2026-10-18T23:34:27.364Z",
+      "run_id": "orch:eee92749-bed3-5c93-8ddf-9f7e91e571a6",
+      "attempt": 1,
+      "checkpoint_note": "Gateway GitHub tests passed after formatting repair; syntax tree unchanged."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Assert missing scope or agent consent denies without a provider call",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_tools_authorize.py"
+      ],
+      "note": "Authorization tests passed after formatting repair; syntax tree unchanged.",
+      "planStep": {
+        "id": "denial",
+        "title": "Refuse unauthorized GitHub calls without switching identities"
+      },
+      "started_at": "2026-10-18T23:34:27.364Z",
+      "finished_at": "2026-10-18T23:34:27.364Z",
+      "run_id": "orch:eee92749-bed3-5c93-8ddf-9f7e91e571a6",
+      "attempt": 1,
+      "checkpoint_note": "Authorization tests passed after formatting repair; syntax tree unchanged."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Assert a disconnected selected OAuth identity cannot fall back to a PAT",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_tools_authorize.py",
+        "modules/tools/interceptor/tests/test_contract.py"
+      ],
+      "note": "Authorization and interceptor tests passed.",
+      "planStep": {
+        "id": "denial",
+        "title": "Refuse unauthorized GitHub calls without switching identities"
+      },
+      "started_at": "2026-10-18T23:36:58.669Z",
+      "finished_at": "2026-10-18T23:36:58.669Z",
+      "run_id": "orch:eee92749-bed3-5c93-8ddf-9f7e91e571a6",
+      "attempt": 1,
+      "checkpoint_note": "Authorization and interceptor tests passed."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Preserve user identity across refresh and enforce disconnect and PAT-grace cutoffs",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/github_integration.py",
+        "tests/e2e/tools/runner.py"
+      ],
+      "note": "Preserved prior completion; provider-token revocation is not claimed.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Maintain identity through refresh and honor revocation boundaries"
+      },
+      "commits": [
+        "783215e"
+      ],
+      "started_at": "2026-10-18T23:36:58.669Z",
+      "finished_at": "2026-10-18T23:39:46.352Z",
+      "run_id": "orch:eee92749-bed3-5c93-8ddf-9f7e91e571a6",
+      "attempt": 1,
+      "checkpoint_note": "Preserved prior completion; provider-token revocation is not claimed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run isolated SCN-8075-03 lifecycle and boundary assertions",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/test_github_integration.py",
+        "tests/e2e/tools/test_runner.py"
+      ],
+      "note": "Synthetic lifecycle and boundary scenario tests passed.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Maintain identity through refresh and honor revocation boundaries"
+      },
+      "started_at": "2026-10-18T23:39:46.352Z",
+      "finished_at": "2026-10-18T23:39:46.352Z",
+      "run_id": "orch:eee92749-bed3-5c93-8ddf-9f7e91e571a6",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic lifecycle and boundary scenario tests passed."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Assert refreshed credentials preserve the independently known user ID",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_tools_github.py"
+      ],
+      "note": "Gateway GitHub refresh tests passed.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Maintain identity through refresh and honor revocation boundaries"
+      },
+      "started_at": "2026-10-18T23:39:46.352Z",
+      "finished_at": "2026-10-18T23:39:46.352Z",
+      "run_id": "orch:eee92749-bed3-5c93-8ddf-9f7e91e571a6",
+      "attempt": 1,
+      "checkpoint_note": "Gateway GitHub refresh tests passed."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Assert disconnect and expired PAT-grace deny new calls at fixed boundaries",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_credential_routes.py",
+        "modules/gateway/tests/internal/test_tools_github.py"
+      ],
+      "note": "Credential-route and gateway GitHub boundary tests passed.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Maintain identity through refresh and honor revocation boundaries"
+      },
+      "started_at": "2026-10-18T23:39:46.352Z",
+      "finished_at": "2026-10-18T23:39:46.352Z",
+      "run_id": "orch:eee92749-bed3-5c93-8ddf-9f7e91e571a6",
+      "attempt": 1,
+      "checkpoint_note": "Credential-route and gateway GitHub boundary tests passed."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Expose a distinct GitHub three-client connector matrix without repository writes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/github_integration.py",
+        "tests/e2e/tools/runner.py"
+      ],
+      "note": "Preserved prior completion; no matrix implementation changes.",
+      "planStep": {
+        "id": "matrix",
+        "title": "Check the released connector from each supported laptop client"
+      },
+      "commits": [
+        "a7b098e",
+        "dbd477e"
+      ],
+      "started_at": "2026-10-18T23:39:46.352Z",
+      "finished_at": "2026-10-18T23:48:47.940Z",
+      "run_id": "orch:eee92749-bed3-5c93-8ddf-9f7e91e571a6",
+      "attempt": 1,
+      "checkpoint_note": "Preserved prior completion; no matrix implementation changes."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run local SCN-8075-04 matrix-selector and independent-readback fixture tests",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/test_github_integration.py",
+        "tests/e2e/tools/test_runner.py",
+        "tests/e2e/tools/test_client_matrix.py"
+      ],
+      "note": "Local synthetic matrix suites passed; these do not establish live acceptance.",
+      "planStep": {
+        "id": "matrix",
+        "title": "Check the released connector from each supported laptop client"
+      },
+      "started_at": "2026-10-18T23:48:47.940Z",
+      "finished_at": "2026-10-18T23:48:47.940Z",
+      "run_id": "orch:eee92749-bed3-5c93-8ddf-9f7e91e571a6",
+      "attempt": 1,
+      "checkpoint_note": "Local synthetic matrix suites passed; these do not establish live acceptance."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run protected live SCN-8075-04 with three pinned laptop clients",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/runner.py"
+      ],
+      "note": "Unchanged: coordinator/operations own protected release, private OAuth fixtures and bounded live-client verification. No live run occurred; outside this repair batch.",
+      "planStep": {
+        "id": "matrix",
+        "title": "Check the released connector from each supported laptop client"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: coordinator/operations own protected release, private OAuth fixtures and bounded live-client verification. No live run occurred; outside this repair batch."
+    },
+    {
+      "id": "CI-repair-t1",
+      "kind": "test",
+      "criterion": "Required Lint and Test checks",
+      "title": "Repair gateway test formatting so required CI can execute",
+      "status": "done",
+      "covers": [
+        "AC-02-t2",
+        "AC-02-t3"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_tools_authorize.py",
+        "modules/gateway/tests/internal/test_tools_github.py"
+      ],
+      "note": "Reproduced pinned Ruff format failure and repaired only formatting. Gateway-wide Ruff checks, unchanged syntax-tree assertions, git diff --check and 1,016 relevant tests pass. Remote CI remains controller-owned.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required checks without changing connector behavior"
+      },
+      "started_at": "2026-10-19T00:04:38.383Z",
+      "finished_at": "2026-10-19T00:04:38.383Z",
+      "run_id": "9f3ea8e4-baaf-5571-bb45-d80600ca3a7b",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced pinned Ruff format failure and repaired only formatting. Gateway-wide Ruff checks, unchanged syntax-tree assertions, git diff --check and 1,016 relevant tests pass. Remote CI remains controller-owned."
+    }
+  ]
+}
