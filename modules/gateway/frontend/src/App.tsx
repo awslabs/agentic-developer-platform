@@ -59,6 +59,9 @@ const BudgetSpend = lazy(() => import('./pages/BudgetSpend')); // Issue #4402
 const Knowledge = lazy(() => import('./pages/Knowledge')); // Issue #1794
 const Superplane = lazy(() => import('./pages/Superplane')); // Issue #5037
 const NotFound = lazy(() => import('./pages/NotFound'));
+const ProductsList = lazy(() => import('./pages/products/ProductsList'));
+const ProductCreate = lazy(() => import('./pages/products/ProductCreate'));
+const ProductOverview = lazy(() => import('./pages/products/ProductOverview'));
 
 // Opt-in new UI shell — Issue #5079 (NUI-01 of EPIC #5078).
 //
@@ -114,6 +117,9 @@ function App() {
             <Route element={<MainLayout />}>
               <Route path="/" element={<RoleBasedRedirect />} />
               <Route path="/dashboard" element={<DashboardRedirect />} />
+              <Route path="/products" element={<FeatureGate feature="product_profile"><ProductsList /></FeatureGate>} />
+              <Route path="/products/new" element={<FeatureGate feature="product_profile"><ProductCreate /></FeatureGate>} />
+              <Route path="/products/:productId/projects/:projectId" element={<FeatureGate feature="product_profile"><ProductOverview /></FeatureGate>} />
               <Route path="/admin/system" element={<FeatureGate feature="system_dashboard"><AdminGuard><PlatformDashboard /></AdminGuard></FeatureGate>} />
               <Route path="/org/:orgId" element={<OrgDashboard />} />
               <Route path="/org/:orgId/department/:deptId" element={<DepartmentDashboard />} />

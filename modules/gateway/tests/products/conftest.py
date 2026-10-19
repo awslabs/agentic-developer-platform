@@ -11,6 +11,9 @@ def product_profile_enabled(monkeypatch):
 def pytest_configure(config):
     for name in (
         "minimal_create_replay",
+        "ui_minimal_save",
+        "ui_shared_edit",
+        "ui_input_recovery",
         "invalid_create_atomic",
         "read_scope_denial",
         "edit_race",

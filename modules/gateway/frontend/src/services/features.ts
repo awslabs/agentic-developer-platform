@@ -7,6 +7,7 @@
 import { apiClient } from './api';
 
 export interface FeatureFlags {
+  product_profile?: boolean;
   chat: boolean;
   crew_dashboard_origin?: string;
   crew_dashboard?: boolean;
@@ -45,6 +46,7 @@ export interface FeaturesResponse {
  *  legacy GitHub-driven mode stays the default, so a pending or failed
  *  /features fetch must NOT reveal the new path. */
 export const ALL_FEATURES_ENABLED: FeatureFlags = {
+  product_profile: false,
   chat: true,
   knowledge: true,
   indexing: true,

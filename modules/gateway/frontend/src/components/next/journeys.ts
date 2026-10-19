@@ -204,6 +204,16 @@ function buildUseAdp(features: FeatureFlags, perms: JourneyPermissions): Journey
     },
   ];
 
+  if (features.product_profile) {
+    work.push({
+      id: 'products',
+      to: '/products',
+      label: 'Products',
+      description: 'Find, create and edit your products.',
+      currentUi: true,
+    });
+  }
+
   // Chats are one capability across two current-UI pages; the design groups both
   // under Agent activity.
   if (features.chat) {

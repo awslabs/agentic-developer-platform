@@ -66,6 +66,7 @@ describe('features service', () => {
       // no index signature must name every key or `tsc` reports the missing
       // one, so the list cannot drift from the interface again.
       const required: Record<keyof FeatureFlags, true> = {
+        product_profile: true,
         chat: true,
         knowledge: true,
         assistant_ui: true,

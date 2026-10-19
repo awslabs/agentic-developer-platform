@@ -92,6 +92,14 @@ function adminIds(flags: Partial<FeatureFlags> = {}, perms: Partial<JourneyPermi
 
 describe('journey model — Issue #5080', () => {
   describe('Use ADP is everyone’s journey', () => {
+    it('advertises Products only when the same backend feature enables the current UI route', () => {
+      expect(useIds({ product_profile: false })).not.toContain('products');
+      const enabled = buildJourneys(features({ product_profile: true }), MEMBER);
+      expect(journeyEntries(enabled.use)).toContainEqual(expect.objectContaining({
+        id: 'products', to: '/products', currentUi: true,
+      }));
+    });
+
     it('gives a member with no permissions a usable Use ADP journey', () => {
       // The whole journey is scoped to the caller server-side, so nothing here is
       // permission-gated. A member seeing an empty journey would be the bug.

@@ -1,0 +1,474 @@
+{
+  "version": 2,
+  "issue": 8244,
+  "updated_at": "2026-10-19T22:51:26.827Z",
+  "node_address": "product-onboarding-8141/epic-8141/b02-build/i03",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Create and find Products without managing Project IDs",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P2",
+      "title": "Edit safely when another client changes a Product",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P3",
+      "title": "Keep input safe through errors, disconnection and uncertain saves",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P4",
+      "title": "Prove each Product journey with reproducible scenario checks",
+      "status": "in_progress",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 4,
+      "total": 6
+    },
+    {
+      "id": "R1",
+      "title": "Preserve both branches and clear the required formatting failure",
+      "status": "in_progress",
+      "taskIds": [
+        "REPAIR-lint"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Build the Product list, compact creation form and overview",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products"
+      ],
+      "note": "Existing implementation preserved; focused Product frontend tests pass.",
+      "planStep": {
+        "id": "P1",
+        "title": "Create and find Products without managing Project IDs"
+      },
+      "commits": [
+        "1d0d4e9"
+      ],
+      "started_at": "2026-10-19T22:09:39.040Z",
+      "finished_at": "2026-10-19T22:12:48.842Z",
+      "run_id": "orch:a133d727-c6d6-54e1-995b-06fecf3f3fdf",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; focused Product frontend tests pass."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect authenticated Product routes and navigation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/components/next/journeys.ts"
+      ],
+      "note": "Feature-gated routes and navigation preserved; route, feature and journey tests pass.",
+      "planStep": {
+        "id": "P1",
+        "title": "Create and find Products without managing Project IDs"
+      },
+      "commits": [
+        "9002ede"
+      ],
+      "started_at": "2026-10-19T22:12:48.842Z",
+      "finished_at": "2026-10-19T22:12:48.842Z",
+      "run_id": "orch:a133d727-c6d6-54e1-995b-06fecf3f3fdf",
+      "attempt": 1,
+      "checkpoint_note": "Feature-gated routes and navigation preserved; route, feature and journey tests pass."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run frontend unit tests for create, list, readback and scope presentation",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/Products.test.tsx"
+      ],
+      "note": "Revalidated within 100 passing focused frontend tests; the full frontend suite was not rerun.",
+      "planStep": {
+        "id": "P1",
+        "title": "Create and find Products without managing Project IDs"
+      },
+      "started_at": "2026-10-19T22:12:48.842Z",
+      "finished_at": "2026-10-19T22:12:48.842Z",
+      "run_id": "orch:a133d727-c6d6-54e1-995b-06fecf3f3fdf",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated within 100 passing focused frontend tests; the full frontend suite was not rerun."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Keep edit drafts distinct from the server revision",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/ProductOverview.tsx"
+      ],
+      "note": "Existing implementation preserved; clean refresh, dirty retention and conflict tests pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Edit safely when another client changes a Product"
+      },
+      "commits": [
+        "e71b709"
+      ],
+      "started_at": "2026-10-19T22:12:48.842Z",
+      "finished_at": "2026-10-19T22:14:44.572Z",
+      "run_id": "orch:a133d727-c6d6-54e1-995b-06fecf3f3fdf",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; clean refresh, dirty retention and conflict tests pass."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run frontend unit tests for clean refresh and dirty conflict resolution",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductEdit.test.tsx"
+      ],
+      "note": "Revalidated in the focused frontend run.",
+      "planStep": {
+        "id": "P2",
+        "title": "Edit safely when another client changes a Product"
+      },
+      "started_at": "2026-10-19T22:14:44.572Z",
+      "finished_at": "2026-10-19T22:14:44.572Z",
+      "run_id": "orch:a133d727-c6d6-54e1-995b-06fecf3f3fdf",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the focused frontend run."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run negative-path test for stale 412 writes without a false saved state",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductEdit.test.tsx"
+      ],
+      "note": "Frontend conflict tests and the gateway shared-edit scenario pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Edit safely when another client changes a Product"
+      },
+      "started_at": "2026-10-19T22:14:44.572Z",
+      "finished_at": "2026-10-19T22:14:44.572Z",
+      "run_id": "orch:a133d727-c6d6-54e1-995b-06fecf3f3fdf",
+      "attempt": 1,
+      "checkpoint_note": "Frontend conflict tests and the gateway shared-edit scenario pass."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Preserve and announce invalid or offline input",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/ProductCreate.tsx"
+      ],
+      "note": "Existing behavior preserved; input validation and draft-retention tests pass.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep input safe through errors, disconnection and uncertain saves"
+      },
+      "commits": [
+        "19b1f5e"
+      ],
+      "started_at": "2026-10-19T22:14:44.572Z",
+      "finished_at": "2026-10-19T22:17:44.563Z",
+      "run_id": "orch:a133d727-c6d6-54e1-995b-06fecf3f3fdf",
+      "attempt": 1,
+      "checkpoint_note": "Existing behavior preserved; input validation and draft-retention tests pass."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reconcile uncertain saves with their original receipt",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/ProductCreate.tsx",
+        "modules/gateway/frontend/src/pages/products/ProductOverview.tsx"
+      ],
+      "note": "Original-receipt recovery and plain-language status actions remain unchanged; reconciliation tests pass.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep input safe through errors, disconnection and uncertain saves"
+      },
+      "commits": [
+        "995711a"
+      ],
+      "started_at": "2026-10-19T22:17:44.563Z",
+      "finished_at": "2026-10-19T22:21:12.391Z",
+      "run_id": "orch:a133d727-c6d6-54e1-995b-06fecf3f3fdf",
+      "attempt": 1,
+      "checkpoint_note": "Original-receipt recovery and plain-language status actions remain unchanged; reconciliation tests pass."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run frontend unit tests for keyboard errors and offline draft retention",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductInput.test.tsx"
+      ],
+      "note": "Revalidated in the focused frontend run.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep input safe through errors, disconnection and uncertain saves"
+      },
+      "started_at": "2026-10-19T22:17:44.563Z",
+      "finished_at": "2026-10-19T22:17:44.563Z",
+      "run_id": "orch:a133d727-c6d6-54e1-995b-06fecf3f3fdf",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the focused frontend run."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run negative-path tests for dropped responses and single-receipt reconciliation",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductReconcile.test.tsx"
+      ],
+      "note": "Revalidated in the focused frontend run and gateway Product suite.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep input safe through errors, disconnection and uncertain saves"
+      },
+      "started_at": "2026-10-19T22:21:12.391Z",
+      "finished_at": "2026-10-19T22:21:12.391Z",
+      "run_id": "orch:a133d727-c6d6-54e1-995b-06fecf3f3fdf",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the focused frontend run and gateway Product suite."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire minimal-save scenario to the real UI and independent API readback",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i03.py"
+      ],
+      "note": "Production-route and in-process gateway checks remain intact.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove each Product journey with reproducible scenario checks"
+      },
+      "commits": [
+        "e8645c5"
+      ],
+      "started_at": "2026-10-19T22:21:12.391Z",
+      "finished_at": "2026-10-19T22:26:30.396Z",
+      "run_id": "orch:a133d727-c6d6-54e1-995b-06fecf3f3fdf",
+      "attempt": 1,
+      "checkpoint_note": "Production-route and in-process gateway checks remain intact."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run ui_minimal_save local integration scenario",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i03.py"
+      ],
+      "note": "Gateway scenario and frontend route tests pass separately; no browser-to-gateway acceptance claimed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove each Product journey with reproducible scenario checks"
+      },
+      "started_at": "2026-10-19T22:26:30.396Z",
+      "finished_at": "2026-10-19T22:26:30.396Z",
+      "run_id": "orch:a133d727-c6d6-54e1-995b-06fecf3f3fdf",
+      "attempt": 1,
+      "checkpoint_note": "Gateway scenario and frontend route tests pass separately; no browser-to-gateway acceptance claimed."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Wire shared-edit scenario to two-client revision behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i03.py"
+      ],
+      "note": "Four calls reformatted using Ruff 0.9.6; syntax-tree equivalence confirms unchanged behavior.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove each Product journey with reproducible scenario checks"
+      },
+      "commits": [
+        "20d9917"
+      ],
+      "started_at": "2026-10-19T22:26:30.396Z",
+      "finished_at": "2026-10-19T22:28:25.376Z",
+      "run_id": "orch:a133d727-c6d6-54e1-995b-06fecf3f3fdf",
+      "attempt": 1,
+      "checkpoint_note": "Four calls reformatted using Ruff 0.9.6; syntax-tree equivalence confirms unchanged behavior."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run ui_shared_edit local integration scenario",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i03.py"
+      ],
+      "note": "Two-client gateway scenario passes after formatting; frontend shared-edit tests also pass.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove each Product journey with reproducible scenario checks"
+      },
+      "started_at": "2026-10-19T22:28:25.376Z",
+      "finished_at": "2026-10-19T22:28:25.376Z",
+      "run_id": "orch:a133d727-c6d6-54e1-995b-06fecf3f3fdf",
+      "attempt": 1,
+      "checkpoint_note": "Two-client gateway scenario passes after formatting; frontend shared-edit tests also pass."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Wire input-recovery scenario to UI and receipt behavior",
+      "status": "in_progress",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i03.py",
+        "modules/gateway/frontend/tests/e2e/products.spec.ts"
+      ],
+      "note": "Prior unfinished reporting status retained. Local gateway and frontend checks pass. Operator supplied a revision-bound browser pass; no browser execution or story-acceptance completion is claimed by this repair run.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove each Product journey with reproducible scenario checks"
+      },
+      "commits": [
+        "607f4b0"
+      ],
+      "started_at": "2026-10-19T22:51:26.827Z",
+      "finished_at": null,
+      "run_id": "725bc489-db37-5d61-bcdc-3c8eabe3d686",
+      "attempt": 2,
+      "checkpoint_note": "Prior unfinished reporting status retained. Local gateway and frontend checks pass. Operator supplied a revision-bound browser pass; no browser execution or story-acceptance completion is claimed by this repair run."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run ui_input_recovery local integration scenario",
+      "status": "open",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i03.py",
+        "modules/gateway/frontend/tests/e2e/products.spec.ts"
+      ],
+      "note": "Gateway scenario passes locally. The operator reports all three browser tests passed at 28e774f7, including 390px and 1440px, resolving the former execution blocker. Left unmarked as locally completed because this run did not execute those browser tests; this is not a repair or merge blocker.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove each Product journey with reproducible scenario checks"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Gateway scenario passes locally. The operator reports all three browser tests passed at 28e774f7, including 390px and 1440px, resolving the former execution blocker. Left unmarked as locally completed because this run did not execute those browser tests; this is not a repair or merge blocker."
+    },
+    {
+      "id": "REPAIR-lint",
+      "kind": "code",
+      "criterion": "Required CI",
+      "title": "Correct the pinned Ruff formatting failure without changing behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i03.py"
+      ],
+      "note": "Reproduced the failure, applied Ruff 0.9.6 formatting, verified identical syntax trees, passed the full CI Ruff commands and reran all three affected scenarios.",
+      "planStep": {
+        "id": "R1",
+        "title": "Preserve both branches and clear the required formatting failure"
+      },
+      "started_at": "2026-10-19T22:51:26.827Z",
+      "finished_at": "2026-10-19T22:51:26.827Z",
+      "run_id": "725bc489-db37-5d61-bcdc-3c8eabe3d686",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the failure, applied Ruff 0.9.6 formatting, verified identical syntax trees, passed the full CI Ruff commands and reran all three affected scenarios."
+    }
+  ]
+}

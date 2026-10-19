@@ -64,6 +64,9 @@ export function Navigation() {
 
   // Dashboard link — all users see this, points to /runs (Issue #3634)
   navItems.push({ to: '/runs', label: 'Dashboard', icon: '📊' });
+  if (features.product_profile) {
+    navItems.push({ to: '/products', label: 'Products', icon: '📋' });
+  }
 
   // Platform admin sees org/pool/metrics links (now under /admin/system — Issue #3634).
   // These are anchors INTO the system dashboard, so they share its feature gate.
