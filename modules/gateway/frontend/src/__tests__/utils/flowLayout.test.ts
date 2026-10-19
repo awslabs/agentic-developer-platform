@@ -188,3 +188,47 @@ it('matches display metadata by epic and wave without changing layout', () => {
   expect(groups.map((e) => e.waves[0].description)).toEqual(['Freeze contracts.', 'Qualify release.']);
   expect(groups.map((e) => e.waves[0].waveRef)).toEqual(['wave-1', 'wave-1']);
 });
+
+describe('BOLT presentation', () => {
+  it('groups both phases without changing nodes, dependencies or scheduling boundaries', () => {
+    const build = node({ node_ref: 'build', wave_ref: 'b01-build', issue_ref: '10' });
+    const run = node({ node_ref: 'run', wave_ref: 'b01-live', issue_ref: '10', executor: { role: 'operate', persona: 'operations' } });
+    const next = node({ node_ref: 'next', wave_ref: 'b02-build' });
+    const nextRun = node({ node_ref: 'next-run', wave_ref: 'b02-live' });
+    const g = graph([nextRun, run, next, build], [
+      { from_node_id: build.id, to_node_id: run.id },
+      { from_node_id: run.id, to_node_id: next.id },
+      { from_node_id: next.id, to_node_id: nextRun.id },
+    ]);
+    g.wave_metadata = [{ epic_ref: 'epic-1', wave_ref: 'b01-build', title: 'B01: Build and review', description: 'Save a Product; native BOLT #100' }];
+    const before = JSON.stringify(g);
+    const [first, second] = groupIntoEpics(g)[0].waves;
+    expect(first.title).toBe('B01');
+    expect(first.description).toBe('Save a Product');
+    expect(first.phases?.map((phase) => phase.waveRef)).toEqual(['b01-build', 'b01-live']);
+    expect(first.nodes).toEqual([build, run]);
+    expect(first.stages).toEqual([[build], [run]]);
+    expect(first.dependsOn).toEqual([]);
+    expect(second.dependsOn).toEqual([{ epicRef: 'epic-1', waveRef: 'b01-live' }]);
+    expect(JSON.stringify(g)).toBe(before);
+    expect(first.nodes[1]).toBe(run);
+  });
+
+  it('keeps ordinary waves, unmatched phases and phases from different epics separate', () => {
+    const g = graph([
+      node({ node_ref: 'ordinary-build', wave_ref: 'build' }),
+      node({ node_ref: 'ordinary-live', wave_ref: 'live' }),
+      node({ node_ref: 'b1-build', wave_ref: 'b01-build' }),
+      node({ node_ref: 'b1-live', wave_ref: 'b01-live', epic_ref: 'epic-2' }),
+    ]);
+    expect(groupIntoEpics(g).flatMap((epic) => epic.waves).every((wave) => !wave.phases)).toBe(true);
+  });
+
+  it('preserves real waves whose ref would collide with a BOLT display group', () => {
+    const g = graph(['b01-build', 'b01-live', 'bolt-b01'].map((ref) => node({ node_ref: ref, wave_ref: ref })));
+    const waves = groupIntoEpics(g)[0].waves;
+    expect(waves).toHaveLength(3);
+    expect(waves.every((wave) => !wave.phases)).toBe(true);
+    expect(new Set(waves.map((wave) => wave.waveRef)).size).toBe(3);
+  });
+});

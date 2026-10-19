@@ -70,6 +70,11 @@ describe('the plan counts', () => {
 
     expect(screen.getByTestId('plan-summary')).toHaveTextContent('1 story across 1 wave');
   });
+
+  it('reports BOLTs and remaining standalone waves in a mixed plan', () => {
+    render(<PlanSummary {...COUNTS} bolts={1} waves={1} />);
+    expect(screen.getByTestId('plan-summary')).toHaveTextContent('6 stories across 1 BOLT and 1 wave');
+  });
 });
 
 describe('an unpolicied flow shows no policy at all', () => {

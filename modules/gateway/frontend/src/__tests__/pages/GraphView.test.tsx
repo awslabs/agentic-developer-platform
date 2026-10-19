@@ -1270,3 +1270,54 @@ it('shows the epic purpose directly below its readable heading', async () => {
   expect(heading.nextElementSibling).toHaveTextContent('preserving tenant isolation.');
   expect(heading.nextElementSibling).toBeVisible();
 });
+
+describe('one expandable card per BOLT', () => {
+  function boltGraph(review = false) {
+    const nodes = [1, 2].flatMap((number) => {
+      const bolt = `b0${number}`;
+      return [
+        makeNode({ id: `${bolt}-build`, node_ref: `${bolt}-build`, wave_ref: `${bolt}-build`, issue_ref: String(number), title: `Build ${number}`, state: 'passed' }),
+        makeNode({ id: `${bolt}-run`, node_ref: `${bolt}-run`, wave_ref: `${bolt}-live`, issue_ref: String(number), title: `Run ${number}` }),
+        makeNode({ id: `${bolt}-review`, node_ref: `${bolt}-review`, wave_ref: `${bolt}-live`, kind: 'eval', issue_ref: null, title: `Evidence review ${number}`, state: review && number === 2 ? 'awaiting_gate' : 'pending' }),
+      ];
+    });
+    return makeGraph({ nodes, edges: [1, 2].flatMap((number) => [
+      { from_node_id: `b0${number}-build`, to_node_id: `b0${number}-run` },
+      { from_node_id: `b0${number}-run`, to_node_id: `b0${number}-review` },
+    ]), wave_metadata: [1, 2].flatMap((number) => [
+      { epic_ref: 'epic-1', wave_ref: `b0${number}-build`, title: `B0${number}: Build and review`, description: `Outcome ${number}; native BOLT #${number}` },
+      { epic_ref: 'epic-1', wave_ref: `b0${number}-live`, title: `B0${number}: Deploy and verify` },
+    ]) });
+  }
+
+  it('shows one toggle per BOLT with internal phases and counts each source story once', async () => {
+    mockGetFlowGraph.mockResolvedValue(boltGraph());
+    renderGraph();
+    expect(await screen.findByTestId('plan-summary')).toHaveTextContent('2 stories across 2 BOLTs');
+    expect(document.querySelectorAll('[data-container="bolt"]')).toHaveLength(2);
+    expect(document.querySelectorAll('[data-container="phase"]')).toHaveLength(4);
+    expect(screen.getAllByRole('button', { name: /^B01/ })).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: /^B01: Build/ })).not.toBeInTheDocument();
+    expect(screen.getByTestId('node-b01-run')).toBeVisible();
+    expect(screen.getByTestId('node-b02-run')).not.toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: /^B01/ }));
+    expect(screen.getByTestId('node-b01-run')).not.toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Expand all groups' }));
+    expect(screen.getByTestId('node-b01-run')).toBeVisible();
+    expect(screen.getByTestId('node-b02-run')).toBeVisible();
+    expect(screen.getAllByText('Build → Review/repair → Deploy → Verify → Human evidence review')).toHaveLength(2);
+  });
+
+  it('opens the enclosing BOLT when following an evidence-review link', async () => {
+    mockGetFlowGraph.mockResolvedValue(boltGraph(true));
+    renderGraph();
+    await screen.findByTestId('open-gates');
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse all groups' }));
+    expect(screen.getByTestId('node-b02-run')).not.toBeVisible();
+    fireEvent.click(screen.getByRole('link', { name: 'Evidence review 2' }));
+    expect(screen.getByTestId('node-b02-run')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Evidence review 2' })).toHaveAttribute('href', '#wave-body-epic-1-b02-live-heading');
+    const ids = [...document.querySelectorAll('[id]')].map((element) => element.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+});

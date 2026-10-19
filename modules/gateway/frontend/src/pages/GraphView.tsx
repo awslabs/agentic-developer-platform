@@ -3,7 +3,7 @@ import { BudgetEnforcementControl } from '@/components/budget/BudgetEnforcementC
 import { FlowExecutionControl } from '@/components/orchestration/FlowExecutionControl';
 import { FlowArchiveControl } from '@/components/orchestration/FlowArchiveControl';
 import { openGates, shortTime } from '@/utils/openGates';
-/** Delivery flow: collapsible waves with dependency-ordered parallel groups. */
+/** Delivery flow: BOLTs contain their engine phases; other waves retain their cards. */
 import { useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useFlowGraph } from '@/hooks/useFlowGraph';
@@ -31,6 +31,8 @@ export function GraphView() {
   const activeGraphNodes = data?.nodes.filter((node) => node.state !== 'superseded') ?? [];
   const epics = data ? groupIntoEpics({ ...data, nodes: activeGraphNodes }) : [];
   const waves = epics.flatMap((epic) => epic.waves.map((wave) => ({ epicRef: epic.epicRef, wave })));
+  const boltCount = waves.filter(({ wave }) => wave.phases).length;
+  const standaloneWaveCount = waves.length - boltCount;
   const firstUnfinished = waves.find(({ wave }) => wave.nodes.some((node) => node.state !== 'passed'));
   const waveKey = (epicRef: string, waveRef: string) => JSON.stringify([flowId, epicRef, waveRef]);
   const waveExpanded = (epicRef: string, wave: typeof waves[number]['wave']) => {
@@ -87,7 +89,7 @@ export function GraphView() {
   const counts = countByDisplayState(data.nodes);
   const segmented = Object.values(counts).reduce((sum, n) => sum + n, 0);
   const activeNodes = activeGraphNodes;
-  const stories = countStories(activeNodes);
+  const stories = countStories(activeNodes, boltCount > 0);
   const historicalNodes = data.nodes.filter((node) => node.state === 'superseded');
   const changesRequested = activeNodes.filter((node) => node.state === 'rejected_at_gate');
   const displayGraph = data.activity_included === false ? {
@@ -162,7 +164,8 @@ export function GraphView() {
         <PlanSummary
           stories={stories.implementation}
           evaluationStories={stories.evaluation}
-          waves={new Set(activeNodes.map((node) => `${node.epic_ref}/${node.wave_ref}`)).size}
+          waves={standaloneWaveCount}
+          bolts={boltCount}
           gates={activeNodes.filter((node) => node.kind === 'gate').length}
           evaluations={activeNodes.filter((node) => node.kind === 'eval').length}
           policy={data.execution_policy}
@@ -182,7 +185,10 @@ export function GraphView() {
             <ul className="list-disc pl-5">
               {openGates(data).map(({ node, waveTitle, since }) => (
                 <li key={node.id} data-testid={`open-gate-${node.node_ref}`}>
-                  <a className="underline" href={`#wave-body-${encodeURIComponent(node.epic_ref)}-${encodeURIComponent(node.wave_ref)}-heading`}>{node.title}</a>
+                  <a className="underline" onClick={() => {
+                    const containing = waves.find(({ epicRef, wave }) => epicRef === node.epic_ref && wave.nodes.some((item) => item.id === node.id));
+                    if (containing) setExpandedWaves((current) => ({ ...current, [waveKey(containing.epicRef, containing.wave.waveRef)]: true }));
+                  }} href={`#wave-body-${encodeURIComponent(node.epic_ref)}-${encodeURIComponent(node.wave_ref)}-heading`}>{node.title}</a>
                   {' '}— {waveTitle}{since ? <> · presented at <time dateTime={since}>{shortTime(since)}</time></> : null}
                 </li>
               ))}
@@ -225,13 +231,13 @@ export function GraphView() {
       {waves.length > 0 && (
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="max-w-2xl space-y-1 text-sm text-gray-600 dark:text-gray-400">
-            <p className="font-medium text-gray-900 dark:text-gray-100">Read each wave from top to bottom.</p>
+            <p className="font-medium text-gray-900 dark:text-gray-100">{boltCount > 0 ? 'Each BOLT contains its build, deployment and evidence stages.' : 'Read each wave from top to bottom.'}</p>
             <p>Parallel paths can progress together. Each step starts after its own dependencies pass, subject to approvals and worker availability.</p>
-            <p className="text-xs">Wave cards group the plan. Their dependency links determine execution order.</p>
+            <p className="text-xs">{boltCount > 0 ? 'Open a BOLT to see its phases. Dependency links still determine when each step can run.' : 'Wave cards group the plan. Their dependency links determine execution order.'}</p>
           </div>
           <div className="flex shrink-0 gap-3 text-sm">
-            <button type="button" onClick={() => setAllExpanded(true)} className="text-blue-700 underline dark:text-blue-300">Expand all waves</button>
-            <button type="button" onClick={() => setAllExpanded(false)} className="text-blue-700 underline dark:text-blue-300">Collapse all waves</button>
+            <button type="button" onClick={() => setAllExpanded(true)} className="text-blue-700 underline dark:text-blue-300">{boltCount > 0 ? 'Expand all groups' : 'Expand all waves'}</button>
+            <button type="button" onClick={() => setAllExpanded(false)} className="text-blue-700 underline dark:text-blue-300">{boltCount > 0 ? 'Collapse all groups' : 'Collapse all waves'}</button>
           </div>
         </div>
       )}

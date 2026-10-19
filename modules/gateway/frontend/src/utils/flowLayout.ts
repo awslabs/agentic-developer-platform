@@ -12,6 +12,8 @@ export interface WaveGroup {
   /** Malformed dependencies stay visible, without suggesting execution order. */
   unordered: GraphNode[];
   dependsOn: { epicRef: string; waveRef: string }[];
+  /** Presentation only: the original build/live waves of one BOLT. */
+  phases?: WaveGroup[];
 }
 
 export interface EpicGroup {
@@ -130,7 +132,7 @@ export function groupIntoEpics(graph: FlowGraph): EpicGroup[] {
     epicRef,
     title: epicMetadata.get(epicRef)?.title,
     description: epicMetadata.get(epicRef)?.description,
-    waves: orderWaves(epicRef, [...waves.keys()], graph, byId).map((waveRef) => {
+    waves: groupBoltPhases(orderWaves(epicRef, [...waves.keys()], graph, byId).map((waveRef) => {
       const nodes = waves.get(waveRef)!;
       const ids = new Set(nodes.map((node) => node.id));
       const external = new Map<string, { epicRef: string; waveRef: string }>();
@@ -141,8 +143,47 @@ export function groupIntoEpics(graph: FlowGraph): EpicGroup[] {
       }
       const display = metadata.get(JSON.stringify([epicRef, waveRef]));
       return { waveRef, title: display?.title, description: display?.description, nodes, ...dependencyStages(nodes, graph), dependsOn: [...external.values()] };
-    }),
+    }), epicRef, graph),
   }));
+}
+
+/**
+ * The authored BOLT convention is bNN-build + bNN-live in the same epic.
+ * Keep unmatched/ordinary waves intact, and never rewrite node identities or
+ * edges. A card groups presentation; it is not a new scheduling barrier.
+ */
+function groupBoltPhases(waves: WaveGroup[], epicRef: string, graph: FlowGraph): WaveGroup[] {
+  const paired = new Set<string>();
+  const byRef = new Map(waves.map((wave) => [wave.waveRef, wave]));
+  const result: WaveGroup[] = [];
+  for (const wave of waves) {
+    if (paired.has(wave.waveRef)) continue;
+    const match = /^(b\d+)-(build|live)$/.exec(wave.waveRef);
+    const bolt = match?.[1];
+    const build = bolt && byRef.get(`${bolt}-build`);
+    const live = bolt && byRef.get(`${bolt}-live`);
+    const ref = `bolt-${bolt}`;
+    if (!build || !live || byRef.has(ref)) {
+      result.push(wave);
+      continue;
+    }
+    paired.add(build.waveRef);
+    paired.add(live.waveRef);
+    const nodes = [...build.nodes, ...live.nodes];
+    const ownWaves = new Set([build.waveRef, live.waveRef]);
+    const external = new Map<string, { epicRef: string; waveRef: string }>();
+    for (const dependency of [...build.dependsOn, ...live.dependsOn]) {
+      if (dependency.epicRef === epicRef && ownWaves.has(dependency.waveRef)) continue;
+      external.set(JSON.stringify([dependency.epicRef, dependency.waveRef]), dependency);
+    }
+    result.push({
+      waveRef: ref, title: bolt!.toUpperCase(),
+      description: build.description?.replace(/; native BOLT #\d+$/, ''),
+      nodes, ...dependencyStages(nodes, graph), dependsOn: [...external.values()],
+      phases: [build, live],
+    });
+  }
+  return result;
 }
 
 export function nodeDependencies(graph: FlowGraph, node: GraphNode): GraphNode[] {

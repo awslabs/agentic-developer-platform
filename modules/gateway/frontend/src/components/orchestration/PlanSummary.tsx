@@ -3,6 +3,8 @@ import type { ChildPersona, PolicyAction, PolicySummary } from '@/types/orchestr
 interface PlanSummaryProps {
   stories: number;
   waves: number;
+  /** Displayed BOLT cards; waves counts only the remaining standalone waves. */
+  bolts?: number;
   gates: number;
   evaluations: number;
   /** Issue-linked evaluations; absent on older list API responses. */
@@ -71,13 +73,15 @@ function expiryLabel(expiresAt: string): string {
  * Nothing here is a control: it describes authority that was already granted
  * elsewhere. Approving, amending and revoking stay on their existing surfaces.
  */
-export function PlanSummary({ stories, waves, gates, evaluations, evaluationStories, policy }: PlanSummaryProps) {
+export function PlanSummary({ stories, waves, bolts = 0, gates, evaluations, evaluationStories, policy }: PlanSummaryProps) {
   const totalStories = stories + (evaluationStories ?? 0);
   const checkpoints = evaluations - (evaluationStories ?? 0);
   return (
     <div className="text-sm text-gray-700 dark:text-gray-300" data-testid="plan-summary">
       <p className="font-medium">
-        {totalStories} {evaluationStories === undefined ? 'implementation ' : ''}{totalStories === 1 ? 'story' : 'stories'} across {waves} {waves === 1 ? 'wave' : 'waves'}
+        {totalStories} {evaluationStories === undefined ? 'implementation ' : ''}{totalStories === 1 ? 'story' : 'stories'} across{' '}
+        {bolts > 0 && <>{bolts} {bolts === 1 ? 'BOLT' : 'BOLTs'}{waves > 0 && ' and '}</>}
+        {(waves > 0 || bolts === 0) && <>{waves} {waves === 1 ? 'wave' : 'waves'}</>}
       </p>
       <p className="text-xs text-gray-500 dark:text-gray-400">
         {evaluationStories !== undefined && <>{stories} implementation · {evaluationStories} evaluation · </>}
