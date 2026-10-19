@@ -52,13 +52,21 @@ run "gateway_key_use_is_exact_and_preserves_lambda_isolation" {
   }
   assert {
     condition = (
-      one([for s in jsondecode(aws_iam_policy.tools_gateway_key[0].policy).Statement : s if s.Effect == "Allow"]) == {
-        Sid = "GatewayConfigurationEncryption", Effect = "Allow", Action = ["kms:Decrypt", "kms:GenerateDataKey"], Resource = var.tools_gateway_kms_key_arn,
+      one([for s in jsondecode(aws_iam_policy.tools_gateway_key[0].policy).Statement : s if s.Sid == "GatewayConfigurationDecrypt"]) == {
+        Sid = "GatewayConfigurationDecrypt", Effect = "Allow", Action = ["kms:Decrypt"], Resource = var.tools_gateway_kms_key_arn,
         Condition = { StringEquals = {
           "kms:ViaService"                                          = "bedrock-agentcore.us-east-1.amazonaws.com", "kms:CallerAccount" = "123456789012",
           "kms:EncryptionContext:aws:bedrock-agentcore-gateway:arn" = var.tools_gateway_arn
         } }
       } &&
+      one([for s in jsondecode(aws_iam_policy.tools_gateway_key[0].policy).Statement : s if s.Sid == "GatewayKeyValidation"]) == {
+        Sid = "GatewayKeyValidation", Effect = "Allow", Action = ["kms:GenerateDataKey"], Resource = var.tools_gateway_kms_key_arn,
+        Condition = {
+          StringEquals = { "kms:ViaService" = "bedrock-agentcore.us-east-1.amazonaws.com", "kms:CallerAccount" = "123456789012" }
+          Null         = { "kms:EncryptionContextKeys" = "true" }
+        }
+      } &&
+      length([for s in jsondecode(aws_iam_policy.tools_gateway_key[0].policy).Statement : s if s.Effect == "Allow"]) == 2 &&
       alltrue([for policy in [aws_iam_role_policy.tools_deployment[0].policy, aws_iam_role_policy.tools_deployment_ceiling[0].policy] :
         alltrue([for action in ["kms:Decrypt", "kms:GenerateDataKey"] : contains(one([for s in jsondecode(policy).Statement : s if s.Sid == "DenyOtherAPIs"]).NotAction, action)])
       ]) &&
@@ -72,11 +80,11 @@ run "gateway_key_use_is_exact_and_preserves_lambda_isolation" {
     # Evaluate each negative dimension against the rendered explicit denials,
     # including an independent key-policy Allow and missing context.
     condition = alltrue([for input in [
-      { action = "kms:GenerateDataKey", key = var.tools_gateway_kms_key_arn, service = local.tools_gateway_key_service, gateway = var.tools_gateway_arn, account = local.tools_account, function = "", deny = false },
+      { action = "kms:GenerateDataKey", key = var.tools_gateway_kms_key_arn, service = local.tools_gateway_key_service, gateway = "", account = local.tools_account, function = "", deny = false },
       { action = "kms:Decrypt", key = var.tools_gateway_kms_key_arn, service = local.tools_gateway_key_service, gateway = var.tools_gateway_arn, account = local.tools_account, function = "", deny = false },
-      { action = "kms:GenerateDataKey", key = var.tools_gateway_kms_key_arn, service = "", gateway = var.tools_gateway_arn, account = local.tools_account, function = "", deny = true },
+      { action = "kms:GenerateDataKey", key = var.tools_gateway_kms_key_arn, service = "", gateway = "", account = local.tools_account, function = "", deny = true },
       { action = "kms:Decrypt", key = var.tools_gateway_kms_key_arn, service = "lambda.us-east-1.amazonaws.com", gateway = var.tools_gateway_arn, account = local.tools_account, function = local.tools_function, deny = true },
-      { action = "kms:GenerateDataKey", key = var.tools_gateway_kms_key_arn, service = "bedrock-agentcore.us-west-2.amazonaws.com", gateway = var.tools_gateway_arn, account = local.tools_account, function = "", deny = true },
+      { action = "kms:GenerateDataKey", key = var.tools_gateway_kms_key_arn, service = "bedrock-agentcore.us-west-2.amazonaws.com", gateway = "", account = local.tools_account, function = "", deny = true },
       { action = "kms:Decrypt", key = var.tools_gateway_kms_key_arn, service = local.tools_gateway_key_service, gateway = "", account = local.tools_account, function = "", deny = true },
       { action = "kms:GenerateDataKey", key = var.tools_gateway_kms_key_arn, service = local.tools_gateway_key_service, gateway = "${var.tools_gateway_arn}-other", account = local.tools_account, function = "", deny = true },
       { action = "kms:Decrypt", key = var.tools_gateway_kms_key_arn, service = local.tools_gateway_key_service, gateway = var.tools_gateway_arn, account = "000000000000", function = "", deny = true },
@@ -86,6 +94,9 @@ run "gateway_key_use_is_exact_and_preserves_lambda_isolation" {
       { action = "kms:Decrypt", key = local.tools_lambda_environment_key, service = "lambda.us-east-1.amazonaws.com", gateway = "", account = local.tools_account, function = local.tools_shared_function, deny = false },
       { action = "kms:Decrypt", key = local.tools_lambda_environment_key, service = local.tools_gateway_key_service, gateway = var.tools_gateway_arn, account = local.tools_account, function = local.tools_function, deny = true },
       { action = "kms:Decrypt", key = local.tools_lambda_environment_key, service = "lambda.us-east-1.amazonaws.com", gateway = "", account = local.tools_account, function = "unrelated-function", deny = true },
+      { action = "kms:GenerateDataKey", key = var.tools_gateway_kms_key_arn, service = local.tools_gateway_key_service, gateway = "", account = "000000000000", function = "", deny = true },
+      { action = "kms:GenerateDataKey", key = var.tools_gateway_kms_key_arn, service = local.tools_gateway_key_service, gateway = var.tools_gateway_arn, account = local.tools_account, function = "", deny = true },
+      { action = "kms:GenerateDataKey", key = var.tools_gateway_kms_key_arn, service = local.tools_gateway_key_service, gateway = "", account = local.tools_account, function = "arbitrary-context", deny = true },
       ] : anytrue([for s in concat(jsondecode(aws_iam_policy.tools_gateway_key[0].policy).Statement, local.tools_environment_denials) : (
         s.Effect == "Deny" && contains(flatten([s.Action]), input.action) &&
         try(!contains(flatten([s.NotResource]), input.key), s.Resource == "*" || s.Resource == input.key) &&
@@ -95,6 +106,9 @@ run "gateway_key_use_is_exact_and_preserves_lambda_isolation" {
             "kms:EncryptionContext:aws:bedrock-agentcore-gateway:arn" = input.gateway,
             "kms:EncryptionContext:aws:lambda:FunctionArn"            = input.function
           }, key, ""))
+        ]), true) &&
+        try(alltrue([for key, expected in s.Condition.Null :
+          key == "kms:EncryptionContextKeys" && tostring(input.gateway == "" && input.function == "") == expected
         ]), true)
       )]) == input.deny
     ])
