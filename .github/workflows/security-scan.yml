@@ -517,6 +517,9 @@ jobs:
         uses: ./.github/actions/codebuild-run
         with:
           project_name: adp-${{ env.ENVIRONMENT }}-grype-scan
+          # SkyPilot cataloguing alone uses over 5 GiB; leave room for Docker
+          # and the CodeBuild agent instead of sharing a 7 GiB worker.
+          compute_type: BUILD_GENERAL1_LARGE
           region: ${{ env.AWS_REGION }}
           state_bucket: ${{ env.STATE_BUCKET }}
           source_revision: ${{ inputs.adp_source_revision }}
@@ -895,6 +898,7 @@ jobs:
         uses: ./.github/actions/codebuild-run
         with:
           project_name: adp-${{ env.ENVIRONMENT }}-syft-scan
+          compute_type: BUILD_GENERAL1_LARGE
           region: ${{ env.AWS_REGION }}
           state_bucket: ${{ env.STATE_BUCKET }}
           source_revision: ${{ inputs.adp_source_revision }}

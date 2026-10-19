@@ -103,6 +103,7 @@ locals {
     }
     "grype-scan" = {
       buildspec      = "codebuild/bs-grype-scan.yml"
+      compute_type   = "BUILD_GENERAL1_LARGE"
       build_timeout  = 150
       scan_upload    = true
       privileged     = true
@@ -110,6 +111,7 @@ locals {
     }
     "syft-scan" = {
       buildspec      = "codebuild/bs-syft-scan.yml"
+      compute_type   = "BUILD_GENERAL1_LARGE"
       build_timeout  = 150
       scan_upload    = true
       privileged     = true
