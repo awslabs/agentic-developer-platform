@@ -18,9 +18,14 @@ from src.agentauth.envelope import EnvelopeError, sign_envelope
 from src.crew.host_client_identity import gateway_client_identity
 from src.crew.targets import CrewOwner, ResolvedCrewTarget
 
+# The host custody mints the dashboard link by running kirocrew's CLI, whose start-up alone
+# takes ~6.4 s on an m6i.xlarge Dev Box (dev 2026-10-19, #8223). 5 s cut every mint off.
+# The custody allows 20 s for the CLI; this client waits long enough to receive its answer.
+CREW_MINT_TIMEOUT_SECONDS = 30
+
 
 def custody_client() -> httpx.AsyncClient:
-    return httpx.AsyncClient(trust_env=False, timeout=5)
+    return httpx.AsyncClient(trust_env=False, timeout=CREW_MINT_TIMEOUT_SECONDS)
 
 
 async def crew_host_context(target: ResolvedCrewTarget) -> ssl.SSLContext:
@@ -43,7 +48,7 @@ async def crew_host_context(target: ResolvedCrewTarget) -> ssl.SSLContext:
         bootstrap.load_cert_chain(certfile=client_identity.certificate_file, keyfile=client_identity.private_key_file)
         reader, writer = await asyncio.wait_for(
             asyncio.open_connection(str(address), 8443, ssl=bootstrap, server_hostname=str(address)),
-            timeout=5,
+            timeout=CREW_MINT_TIMEOUT_SECONDS,
         )
         try:
             peer = writer.get_extra_info("ssl_object").getpeercert(binary_form=True)
@@ -60,7 +65,7 @@ async def crew_host_context(target: ResolvedCrewTarget) -> ssl.SSLContext:
 
 
 async def crew_host_client(target: ResolvedCrewTarget) -> httpx.AsyncClient:
-    return httpx.AsyncClient(verify=await crew_host_context(target), trust_env=False, timeout=5)
+    return httpx.AsyncClient(verify=await crew_host_context(target), trust_env=False, timeout=CREW_MINT_TIMEOUT_SECONDS)
 
 
 async def deliver_model_token(owner: CrewOwner, target: ResolvedCrewTarget, *, now: int) -> None:

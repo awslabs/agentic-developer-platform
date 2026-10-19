@@ -13,12 +13,16 @@ const mintRequest = z.object({
 }).strict();
 const LINK_TTL_SECONDS = 300;
 
+export const MINT_TIMEOUT_MS = 20_000;
+
 export async function mintCrewLink(home: string, runner: typeof execFile = execFile,
   target: 'pod' | 'host' = 'pod'): Promise<string> {
   const binary = target === 'host' ? '/opt/adp/crew/current/venv/bin/kirocrew' : '/opt/kirocrew/venv/bin/kirocrew';
   const { stdout } = await runner(binary, ['token', '--ttl', '5m', '--port', '5476'], {
     cwd: home, env: { HOME: home, KIROCREW_HOME: home, PATH: `${binary.slice(0, -'/kirocrew'.length)}:/usr/bin:/bin` },
-    timeout: 5_000, maxBuffer: 4096,
+    // kirocrew's CLI start-up alone takes ~6.4 s on an m6i.xlarge host (dev 2026-10-19, #8223);
+    // the previous 5 s killed every mint and the gateway saw 503 "unavailable".
+    timeout: MINT_TIMEOUT_MS, maxBuffer: 4096,
   });
   const link = stdout.match(/https?:\/\/[^\s]+[?&]token=([A-Za-z0-9_.-]{16,4096})(?:[&#\s]|$)/);
   if (!link) throw new Error('Kiro Crew did not return a link token');

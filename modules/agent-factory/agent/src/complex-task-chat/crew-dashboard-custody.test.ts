@@ -81,7 +81,7 @@ test('calls the loopback Kiro Crew CLI with a five-minute TTL and returns only i
   const runner = jest.fn(async () => ({ stdout: `http://localhost:5476?token=${token}\n`, stderr: '' }));
   await expect(mintCrewLink('/tmp/workspace', runner as unknown as Parameters<typeof mintCrewLink>[1])).resolves.toBe(token);
   expect(runner).toHaveBeenCalledWith('/opt/kirocrew/venv/bin/kirocrew', ['token', '--ttl', '5m', '--port', '5476'],
-    expect.objectContaining({ cwd: '/tmp/workspace', timeout: 5_000 }));
+    expect.objectContaining({ cwd: '/tmp/workspace', timeout: 20_000 }));
 });
 
 
