@@ -121,9 +121,27 @@ def test_rejects_secret_or_owner_data_in_image_metadata(inputs, injected):
 def test_guest_does_not_receive_broad_cloud_or_network_grants():
     infrastructure = (IMAGE_DIR.parent / "infra" / "main.tf").read_text()
     base_image = (IMAGE_DIR / "base.pkr.hcl").read_text()
-    for forbidden in ('"0.0.0.0/0"', '"::/0"', '"bedrock:', '"ec2:*"', '"ssm:*"'):
+    for forbidden in ('"::/0"', '"bedrock:', '"ec2:*"', '"ssm:*"'):
         assert forbidden not in infrastructure
         assert forbidden not in base_image
+    assert '"0.0.0.0/0"' not in base_image
+    # The one internet egress is HTTPS to the gateway's Regional REST API, present only
+    # while a gateway is approved (#8223); any other 0.0.0.0/0, port or protocol is a
+    # regression of the owner-box fence.
+    assert infrastructure.count('"0.0.0.0/0"') == 1
+    internet_rule = re.search(
+        r'resource "aws_vpc_security_group_egress_rule" "api_gateway" \{\n(?P<body>(?:  [^\n]*\n)+)\}', infrastructure
+    )
+    assert internet_rule is not None
+    body = internet_rule.group("body")
+    assert '"0.0.0.0/0"' in body
+    for line in (
+        'count             = local.gateway_execute_arn != "" ? 1 : 0',
+        'ip_protocol       = "tcp"',
+        "from_port         = 443",
+        "to_port           = 443",
+    ):
+        assert line in body, line
     # The only user data the guest can receive is the Crew bootstrap (#8055), rendered by
     # crew_bootstrap.tf and null in the default image mode (tests/crew-bootstrap.tftest.hcl).
     assert "user_data" not in base_image

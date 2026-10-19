@@ -284,12 +284,15 @@ remain valid.
 Without both values the guest gets no model-route IAM grant, and no network path to
 the gateway API either: the guest group's only HTTPS egress is the gateway (EKS) and
 SSM endpoint groups plus, in user-data mode, the S3 prefix list. The gateway REST API
-is a Regional (public) endpoint that no VPC endpoint can serve, so an approved
-gateway also adds one 443 egress to a customer-managed prefix list of the API
-Gateway ranges AWS publishes for the region (`aws_ec2_managed_prefix_list.api_gateway`,
-refreshed on every apply; `runtime.py` requires exactly that rule, never a CIDR).
-Without it the Crew host bootstrap cannot fetch its restore scope and readiness never
-completes (dev 2026-10-19). The only additional
+is a Regional (public) endpoint that no VPC endpoint can serve, and its hostname
+resolves into the region's generic EC2 address space (not the published
+`API_GATEWAY` ranges, which are API Gateway's own outbound traffic), so no
+destination allowlist exists. An approved gateway therefore adds exactly one HTTPS
+egress to the internet through NAT (`aws_vpc_security_group_egress_rule.api_gateway`,
+tcp/443 to `0.0.0.0/0`; `runtime.py` requires exactly that rule and refuses any other
+port, protocol or IPv6 source). The gateway's identity check stays the control on what
+the box can obtain. Without the rule the Crew host bootstrap cannot fetch its restore
+scope and readiness never completes (dev 2026-10-19, #8223). The only additional
 guest grant is `execute-api:Invoke` on the native
 `POST /agent/model/*/invoke` route; no Bedrock, STS assume-role, other gateway
 routes, or controller permissions are granted. Register the guest role with the

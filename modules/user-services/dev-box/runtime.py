@@ -32,19 +32,26 @@ def _permissions(permissions: list, expected: set[tuple[int, str]]) -> bool:
     group come back merged), so pairs are flattened before comparing. A source is a
     security group id or, for the S3 gateway endpoint the user-data Crew bootstrap
     reads from (#8055), a managed prefix list id; the caller names which ones it
-    expects. Any CIDR or IPv6 source, non-TCP protocol, port range, duplicate pair
-    or unexpected pair field fails the check.
+    expects. An IPv4 CIDR is a source too, so the caller can expect exactly the one
+    internet HTTPS egress an approved gateway adds (#8223); an unexpected CIDR, any IPv6
+    source, non-TCP protocol, port range, duplicate pair or unexpected pair field fails
+    the check.
     """
     actual: list[tuple[int, str]] = []
     for permission in permissions:
         if permission.get("IpProtocol") != "tcp" or permission.get("FromPort") != permission.get("ToPort"):
             return False
-        if permission.get("IpRanges") or permission.get("Ipv6Ranges"):
+        if permission.get("Ipv6Ranges"):
             return False
         sources = permission.get("UserIdGroupPairs", [])
         prefix_lists = permission.get("PrefixListIds", [])
-        if not sources and not prefix_lists:
+        cidrs = permission.get("IpRanges", [])
+        if not sources and not prefix_lists and not cidrs:
             return False
+        for cidr in cidrs:
+            if set(cidr) - {"CidrIp", "Description"}:
+                return False
+            actual.append((permission["FromPort"], cidr.get("CidrIp")))
         for source in sources:
             if set(source) - {"GroupId", "UserId", "VpcId", "Description", "VpcPeeringConnectionId", "PeeringStatus", "GroupName"}:
                 return False
@@ -408,11 +415,9 @@ def verify_release(manifest: dict, outputs: dict, ec2, iam, controller=None) -> 
         require(prefix_list.startswith("pl-"), "Crew bootstrap S3 prefix list mismatch")
         egress.add((443, prefix_list))
     if manifest.get("gateway_execute_arn"):
-        # The guest reaches the gateway's Regional REST API through the published API
-        # Gateway ranges (customer-managed prefix list, main.tf); still no CIDR rule.
-        api_prefix_list = _output(outputs, "gateway_api_prefix_list_id")
-        require(api_prefix_list.startswith("pl-"), "gateway API prefix list mismatch")
-        egress.add((443, api_prefix_list))
+        # The gateway's Regional REST API is reached through NAT: exactly one HTTPS egress
+        # to the internet, no other port or protocol (main.tf, #8223).
+        egress.add((443, "0.0.0.0/0"))
     require(_permissions(groups[0].get("IpPermissions", []), ingress), "dashboard ingress mismatch")
     require(_permissions(groups[0].get("IpPermissionsEgress", []), egress), "private egress mismatch")
     _iam(manifest, outputs, iam)

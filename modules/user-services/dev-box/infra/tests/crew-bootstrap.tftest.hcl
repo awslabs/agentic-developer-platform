@@ -6,9 +6,6 @@ mock_provider "aws" {
   mock_resource "aws_iam_instance_profile" {
     defaults = { arn = "arn:aws:iam::000000000000:instance-profile/example-guest" }
   }
-  mock_data "aws_ip_ranges" {
-    defaults = { cidr_blocks = ["192.0.2.0/24", "198.51.100.0/24"], sync_token = "1234567890" }
-  }
   mock_data "aws_prefix_list" {
     defaults = { id = "pl-0123456789abcdef0" }
   }

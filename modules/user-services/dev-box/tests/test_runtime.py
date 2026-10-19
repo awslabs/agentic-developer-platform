@@ -484,7 +484,7 @@ RUN_TABLE_KEY_STATEMENT = {
 }
 
 
-API_GATEWAY_PREFIX_LIST = "pl-0fedcba9876543210"
+GATEWAY_HTTPS_EGRESS = {"IpProtocol": "tcp", "FromPort": 443, "ToPort": 443, "IpRanges": [{"CidrIp": "0.0.0.0/0"}]}
 
 
 def enable_host_policies(provider, *, gateway=True, run_table_key=False):
@@ -506,11 +506,8 @@ def enable_host_policies(provider, *, gateway=True, run_table_key=False):
     if gateway:
         provider.manifest["gateway_execute_arn"] = "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev"
         # The approved gateway comes with the one egress that lets the guest reach its
-        # Regional REST API: the published API Gateway ranges as a prefix list (dev 2026-10-19).
-        provider.ec2.group[0]["IpPermissionsEgress"].append(
-            {"IpProtocol": "tcp", "FromPort": 443, "ToPort": 443, "PrefixListIds": [{"PrefixListId": API_GATEWAY_PREFIX_LIST}]}
-        )
-        provider.outputs["gateway_api_prefix_list_id"] = {"value": API_GATEWAY_PREFIX_LIST}
+        # Regional REST API through NAT: HTTPS to the internet, nothing else (#8223).
+        provider.ec2.group[0]["IpPermissionsEgress"].append(GATEWAY_HTTPS_EGRESS.copy())
         provider.iam.policies["approved-model-route-only"] = {
             "Statement": [
                 {
@@ -540,39 +537,40 @@ def test_host_release_records_and_verifies_exact_scoped_policies(provider, gatew
 @pytest.mark.parametrize(
     "tamper,expected",
     [
-        ("no_api_gateway_egress", "private egress mismatch"),
-        ("api_gateway_cidr_egress", "private egress mismatch"),
-        ("open_egress_instead", "private egress mismatch"),
-        ("missing_api_prefix_list_output", "missing Terraform gateway_api_prefix_list_id"),
-        ("api_prefix_list_output_not_a_list", "gateway API prefix list mismatch"),
+        ("no_https_egress", "private egress mismatch"),
+        ("all_ports_egress", "private egress mismatch"),
+        ("all_protocols_egress", "private egress mismatch"),
+        ("narrower_cidr_egress", "private egress mismatch"),
+        ("ipv6_egress", "private egress mismatch"),
+        ("duplicate_https_egress", "private egress mismatch"),
     ],
 )
-def test_approved_gateway_requires_exactly_the_api_gateway_prefix_list_egress(provider, tamper, expected):
-    """The Crew host can only reach the gateway's Regional API through the published API Gateway
-    ranges (dev 2026-10-19: without the rule the bootstrap failed with a bare TypeError). The
-    readback refuses a release that lacks the rule, replaces it with a CIDR, or hides it behind
-    a wider rule, so the fence stays exactly {gateway SG, SSM SG, S3 list, API Gateway list}."""
+def test_approved_gateway_requires_exactly_one_https_egress_to_the_internet(provider, tamper, expected):
+    """The Crew host reaches the gateway's Regional REST API only through NAT (#8223: the
+    hostname resolves into generic EC2 space, so no prefix list can name it). The read-back
+    requires exactly one tcp/443 egress to 0.0.0.0/0 next to the gateway, SSM and S3 rules,
+    and refuses anything wider (ports, protocols, IPv6) or different."""
     enable_host_policies(provider, gateway=True)
     egress = provider.ec2.group[0]["IpPermissionsEgress"]
-    if tamper == "no_api_gateway_egress":
+    if tamper == "no_https_egress":
         egress.pop()
-    elif tamper == "api_gateway_cidr_egress":
-        egress[-1] = {"IpProtocol": "tcp", "FromPort": 443, "ToPort": 443, "IpRanges": [{"CidrIp": "3.216.136.0/21"}]}
-    elif tamper == "open_egress_instead":
-        egress[-1] = {"IpProtocol": "tcp", "FromPort": 443, "ToPort": 443, "IpRanges": [{"CidrIp": "0.0.0.0/0"}]}
-    elif tamper == "missing_api_prefix_list_output":
-        del provider.outputs["gateway_api_prefix_list_id"]
-    elif tamper == "api_prefix_list_output_not_a_list":
-        provider.outputs["gateway_api_prefix_list_id"] = {"value": "sg-0fedcba9876543210"}
+    elif tamper == "all_ports_egress":
+        egress[-1] = {"IpProtocol": "tcp", "FromPort": 0, "ToPort": 65535, "IpRanges": [{"CidrIp": "0.0.0.0/0"}]}
+    elif tamper == "all_protocols_egress":
+        egress[-1] = {"IpProtocol": "-1", "IpRanges": [{"CidrIp": "0.0.0.0/0"}]}
+    elif tamper == "narrower_cidr_egress":
+        egress[-1] = {"IpProtocol": "tcp", "FromPort": 443, "ToPort": 443, "IpRanges": [{"CidrIp": "52.20.0.0/14"}]}
+    elif tamper == "ipv6_egress":
+        egress[-1] = {"IpProtocol": "tcp", "FromPort": 443, "ToPort": 443, "Ipv6Ranges": [{"CidrIpv6": "::/0"}]}
+    elif tamper == "duplicate_https_egress":
+        egress.append(GATEWAY_HTTPS_EGRESS.copy())
     with pytest.raises(RUNTIME.VerificationError, match=expected):
         RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)
 
 
-def test_without_an_approved_gateway_the_api_gateway_egress_is_refused(provider):
+def test_without_an_approved_gateway_internet_https_egress_is_refused(provider):
     enable_host_policies(provider, gateway=False)
-    provider.ec2.group[0]["IpPermissionsEgress"].append(
-        {"IpProtocol": "tcp", "FromPort": 443, "ToPort": 443, "PrefixListIds": [{"PrefixListId": API_GATEWAY_PREFIX_LIST}]}
-    )
+    provider.ec2.group[0]["IpPermissionsEgress"].append(GATEWAY_HTTPS_EGRESS.copy())
     with pytest.raises(RUNTIME.VerificationError, match="private egress mismatch"):
         RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)
 
