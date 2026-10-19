@@ -1,4 +1,4 @@
-"""An ingestion-only build requires guarded image promotion, not a full rollout."""
+"""Single ingestion or DeepWiki builds require guarded image promotion."""
 
 import json
 import os
@@ -26,7 +26,7 @@ def requires_full_deployment(payload):
         if job["status"] != "completed" or job["conclusion"] != "success":
             raise ValueError("Build job did not succeed")
         builds.add(name)
-    return bool(builds - {"Build ingestion"})
+    return bool(builds) and builds not in ({"Build ingestion"}, {"Build deepwiki"})
 
 
 def main():
@@ -58,7 +58,7 @@ def main():
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
         output.write(f"full_deployment={str(full).lower()}\n")
     if not full:
-        print("No service image built. Use ingestion_only with exact digests for ingestion promotion.")
+        print("Use ingestion_only or deepwiki_only with exact digests for scoped image promotion.")
 
 
 if __name__ == "__main__":

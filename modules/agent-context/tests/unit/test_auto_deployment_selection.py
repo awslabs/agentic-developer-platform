@@ -21,6 +21,7 @@ def payload(*names):
 
 @pytest.mark.parametrize("names,expected", [
     (("Detect Changed Images", "Build ingestion"), False),
+    (("Detect Changed Images", "Build deepwiki"), False),
     (("Detect Changed Images",), False),
     (("Build context-mcp",), True),
     (("Build ingestion", "Build deepwiki"), True),

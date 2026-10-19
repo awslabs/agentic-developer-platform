@@ -114,6 +114,12 @@ COPY --from=curl-security /licenses/ /opt/adp-curl-security/
 COPY security/remove-unused-system-python.py /opt/deepwiki-security/remove-unused-system-python.py
 RUN python /opt/deepwiki-security/remove-unused-system-python.py
 
+# Upstream chat and RAG construct AdalFlow clients without constructor settings.
+# Honor OPENAI_BASE_URL for those calls while retaining explicit caller URLs.
+COPY proxy_openai.py /app/api/clients/proxy_openai.py
+COPY install-proxy-client.py /opt/deepwiki-security/install-proxy-client.py
+RUN python /opt/deepwiki-security/install-proxy-client.py
+
 # Override default config with our LiteLLM-proxy-aware configs
 # These point the "openai" provider at our LiteLLM proxy which routes to Bedrock
 COPY config/generator.json /app/api/config/generator.json

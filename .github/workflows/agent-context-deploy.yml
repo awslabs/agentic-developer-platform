@@ -14,9 +14,9 @@ name: Agent Context Deploy
 run-name: ${{ inputs.adp_correlation && format('ADP deployment {0}', inputs.adp_correlation) || '' }}
 
 on:
-  # Auto-deploy service images after a successful build on main. Ingestion-only
-  # builds require explicit guarded image promotion and must not rewrite Door
-  # or other service configuration.
+  # Auto-deploy service images after a successful build on main. Single-image
+  # ingestion or DeepWiki builds require explicit guarded image promotion and
+  # must not rewrite Door or other service configuration.
   # (Previously deploy was manual-only, so new images sat in ECR un-deployed.)
   # workflow_run carries no inputs, so the deploy job falls back to config /
   # IRSA for the account and "latest built image" for tags — the dev default.
