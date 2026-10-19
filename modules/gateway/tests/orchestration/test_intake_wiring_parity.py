@@ -203,6 +203,8 @@ class TestTheGrantIsReadOnlyAndNarrow:
       Crew host lease have write permission, asserted independently below;
     - delegated writes are restricted to their named statement, table and
       partition prefixes; legacy intake statements cannot gain those actions;
+    - Crew host leases can only be created and deleted under the crew partition
+      prefix in the chat-context table;
     - `dynamodb:Scan` would make a cross-tenant read a matter of forgetting a filter
       instead of a permission error, and `latest_for_user` filters tenant in code
       precisely because the GSI cannot;
@@ -256,6 +258,17 @@ class TestTheGrantIsReadOnlyAndNarrow:
         assert re.search(r'Action\s*=\s*\["dynamodb:PutItem"\]', grant)
         assert re.search(r"Resource\s*=\s*\[module.gateway_sessions.table_arn\]", grant)
         assert re.search(r'"ForAllValues:StringLike"\s*=\s*\{\s*"dynamodb:LeadingKeys"\s*=\s*\["chat-\*"\]\s*\}', grant)
+
+    def test_crew_lease_writes_have_exact_actions_resource_and_partition_bounds(self, intake_tf):
+        statements = re.split(r'Sid\s*=\s*"', _without_comments(intake_tf))
+        grants = [part for part in statements if part.startswith('CrewHostLeaseWrite"')]
+        assert len(grants) == 1
+        grant = grants[0]
+        actions = re.search(r"Action\s*=\s*\[(.*?)\]", grant, re.S).group(1)
+        assert set(re.findall(r'"([^"\n]+)"', actions)) == {"dynamodb:PutItem", "dynamodb:DeleteItem"}
+        assert re.search(r'Effect\s*=\s*"Allow"', grant)
+        assert re.search(r"Resource\s*=\s*\[aws_dynamodb_table.chat_context.arn\]", grant)
+        assert re.search(r'"ForAllValues:StringLike"\s*=\s*\{\s*"dynamodb:LeadingKeys"\s*=\s*\["crew#\*"\]\s*\}', grant)
 
     def test_delegated_chat_writes_have_exact_actions_resource_and_partition_bounds(self, intake_tf):
         statements = re.split(r'Sid\s*=\s*"', _without_comments(intake_tf))

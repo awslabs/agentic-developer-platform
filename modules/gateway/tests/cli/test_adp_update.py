@@ -149,6 +149,30 @@ def _listed_deployments(bin_dir: Path, home: Path) -> list[dict]:
 
 
 class TestUpdate:
+    def test_product_helper_updates_and_rolls_back_with_the_cli(self, installed, upstream):
+        bin_dir, home = installed
+        source = upstream.source_dir / "adp-product.py"
+        original = (bin_dir / "adp-product.py").read_bytes()
+        source.write_bytes(original.replace(b"Installed Product commands", b"Updated Product commands"))
+        assert source.read_bytes() != original
+
+        updated = _run_adp(bin_dir, home, ["update"])
+        assert updated.returncode == 0, updated.stderr
+        assert "/api/cli/adp-product.py" in upstream.requested
+        assert (bin_dir / "adp-product.py").read_bytes() == source.read_bytes()
+        assert (bin_dir / "adp-product.py.prev").read_bytes() == original
+        helper_help = subprocess.run(
+            ["python3", str(bin_dir / "adp-product.py"), "list", "--help"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert helper_help.returncode == 0 and "--limit" in helper_help.stdout
+
+        rolled_back = _run_adp(bin_dir, home, ["update", "--rollback"])
+        assert rolled_back.returncode == 0, rolled_back.stderr
+        assert (bin_dir / "adp-product.py").read_bytes() == original
+
     def test_pulls_the_new_cli_from_the_stored_gateway(self, installed) -> None:
         bin_dir, home = installed
 

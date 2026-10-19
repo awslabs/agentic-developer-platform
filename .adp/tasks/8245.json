@@ -1,0 +1,656 @@
+{
+  "version": 2,
+  "issue": 8245,
+  "updated_at": "2026-10-19T19:42:14.764Z",
+  "node_address": "product-onboarding-8141/epic-8141/b01-build/i04",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Manage Products through the existing installed CLI",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P2",
+      "title": "Deliver the same Product commands in clean installations and updates",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c-wire",
+        "AC-01-t2"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P3",
+      "title": "Reject unsafe writes clearly without prompting or leaking scope",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P4",
+      "title": "Retry uncertain writes safely and retain existing command behavior",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P5",
+      "title": "Prove the three published CLI scenarios independently",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "P6",
+      "title": "Pass required gateway lint without changing behavior",
+      "status": "done",
+      "taskIds": [
+        "CI-lint-c1",
+        "CI-lint-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P7",
+      "title": "Restore required shard checks while preserving permission boundaries",
+      "status": "done",
+      "taskIds": [
+        "CI-shard8-c1",
+        "CI-shard8-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P8",
+      "title": "Reconcile the updated base without losing verified behavior",
+      "status": "done",
+      "taskIds": [
+        "BASE-merge-c1",
+        "BASE-merge-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Implement Product create, list, show, update and archive/restore CLI operations",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-product.py",
+        "modules/gateway/cli/adp_common.py"
+      ],
+      "note": "Implementation unchanged; Product CLI tests pass in the combined tree.",
+      "planStep": {
+        "id": "P1",
+        "title": "Manage Products through the existing installed CLI"
+      },
+      "commits": [
+        "2ee9ec4"
+      ],
+      "started_at": "2026-10-19T18:18:48.445Z",
+      "finished_at": "2026-10-19T18:21:55.339Z",
+      "run_id": "orch:245f023b-b6c1-5a8d-affa-8ee7e2515e18",
+      "attempt": 1,
+      "checkpoint_note": "Implementation unchanged; Product CLI tests pass in the combined tree."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run local Product CLI success tests with an API test-instance fixture",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i04.py"
+      ],
+      "note": "Revalidated in the current 86-test run.",
+      "planStep": {
+        "id": "P1",
+        "title": "Manage Products through the existing installed CLI"
+      },
+      "started_at": "2026-10-19T18:21:55.339Z",
+      "finished_at": "2026-10-19T18:21:55.339Z",
+      "run_id": "orch:245f023b-b6c1-5a8d-affa-8ee7e2515e18",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the current 86-test run."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire Product dispatch and publish the helper through installed CLI artifacts",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp",
+        "modules/gateway/cli/install.sh",
+        "modules/gateway/cli/command-manifest.json",
+        "modules/gateway/src/cli_download/routes.py",
+        "modules/gateway/src/cli_capabilities/contract.py",
+        "modules/gateway/cli/README.md"
+      ],
+      "note": "Packaging unchanged; prior completion retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Deliver the same Product commands in clean installations and updates"
+      },
+      "commits": [
+        "7535927"
+      ],
+      "started_at": "2026-10-19T18:21:55.339Z",
+      "finished_at": "2026-10-19T18:27:50.300Z",
+      "run_id": "orch:245f023b-b6c1-5a8d-affa-8ee7e2515e18",
+      "attempt": 1,
+      "checkpoint_note": "Packaging unchanged; prior completion retained."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run clean-install, update and download checksum tests with local fixture",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i04.py",
+        "modules/gateway/tests/cli/test_adp_update.py",
+        "modules/gateway/tests/cli/test_command_manifest.py",
+        "modules/gateway/tests/test_cli_download.py"
+      ],
+      "note": "Clean-install scenario revalidated; prior updater, manifest and download-suite evidence retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Deliver the same Product commands in clean installations and updates"
+      },
+      "started_at": "2026-10-19T18:27:50.300Z",
+      "finished_at": "2026-10-19T18:27:50.300Z",
+      "run_id": "orch:245f023b-b6c1-5a8d-affa-8ee7e2515e18",
+      "attempt": 1,
+      "checkpoint_note": "Clean-install scenario revalidated; prior updater, manifest and download-suite evidence retained."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Enforce noninteractive input, revision and scope requirements with typed errors",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-product.py",
+        "modules/gateway/cli/adp_common.py"
+      ],
+      "note": "Implementation unchanged; error regression tests pass.",
+      "planStep": {
+        "id": "P3",
+        "title": "Reject unsafe writes clearly without prompting or leaking scope"
+      },
+      "commits": [
+        "89aee40"
+      ],
+      "started_at": "2026-10-19T18:27:50.300Z",
+      "finished_at": "2026-10-19T18:31:15.980Z",
+      "run_id": "orch:245f023b-b6c1-5a8d-affa-8ee7e2515e18",
+      "attempt": 1,
+      "checkpoint_note": "Implementation unchanged; error regression tests pass."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run missing-input rejection tests with local CLI/API fixture",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i04.py"
+      ],
+      "note": "Revalidated in the current 86-test run.",
+      "planStep": {
+        "id": "P3",
+        "title": "Reject unsafe writes clearly without prompting or leaking scope"
+      },
+      "started_at": "2026-10-19T18:31:15.980Z",
+      "finished_at": "2026-10-19T18:31:15.980Z",
+      "run_id": "orch:245f023b-b6c1-5a8d-affa-8ee7e2515e18",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the current 86-test run."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run stale-revision conflict tests with local API fixture",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i04.py"
+      ],
+      "note": "Revalidated in the current 86-test run.",
+      "planStep": {
+        "id": "P3",
+        "title": "Reject unsafe writes clearly without prompting or leaking scope"
+      },
+      "started_at": "2026-10-19T18:31:15.980Z",
+      "finished_at": "2026-10-19T18:31:15.980Z",
+      "run_id": "orch:245f023b-b6c1-5a8d-affa-8ee7e2515e18",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the current 86-test run."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run foreign-scope denial tests with local API fixture",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i04.py"
+      ],
+      "note": "Revalidated in the current 86-test run.",
+      "planStep": {
+        "id": "P3",
+        "title": "Reject unsafe writes clearly without prompting or leaking scope"
+      },
+      "started_at": "2026-10-19T18:31:15.980Z",
+      "finished_at": "2026-10-19T18:31:15.980Z",
+      "run_id": "orch:245f023b-b6c1-5a8d-affa-8ee7e2515e18",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the current 86-test run."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Preserve idempotency keys across retries and machine-readable output",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-product.py"
+      ],
+      "note": "Implementation unchanged; retry and JSON tests pass.",
+      "planStep": {
+        "id": "P4",
+        "title": "Retry uncertain writes safely and retain existing command behavior"
+      },
+      "commits": [
+        "8a9f626"
+      ],
+      "started_at": "2026-10-19T18:31:15.980Z",
+      "finished_at": "2026-10-19T18:33:49.503Z",
+      "run_id": "orch:245f023b-b6c1-5a8d-affa-8ee7e2515e18",
+      "attempt": 1,
+      "checkpoint_note": "Implementation unchanged; retry and JSON tests pass."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run dropped-response retry tests with local API fixture",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i04.py"
+      ],
+      "note": "Revalidated in the current 86-test run.",
+      "planStep": {
+        "id": "P4",
+        "title": "Retry uncertain writes safely and retain existing command behavior"
+      },
+      "started_at": "2026-10-19T18:33:49.503Z",
+      "finished_at": "2026-10-19T18:33:49.503Z",
+      "run_id": "orch:245f023b-b6c1-5a8d-affa-8ee7e2515e18",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the current 86-test run."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run existing-command compatibility and credential-redaction tests with CLI fixture",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i04.py"
+      ],
+      "note": "Revalidated in the current 86-test run.",
+      "planStep": {
+        "id": "P4",
+        "title": "Retry uncertain writes safely and retain existing command behavior"
+      },
+      "started_at": "2026-10-19T18:33:49.503Z",
+      "finished_at": "2026-10-19T18:33:49.503Z",
+      "run_id": "orch:245f023b-b6c1-5a8d-affa-8ee7e2515e18",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the current 86-test run."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Connect clean-install scenario to served helper and independent API readback",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-product.py",
+        "modules/gateway/tests/products/conftest.py",
+        "modules/gateway/tests/products/test_i04.py"
+      ],
+      "note": "Scenario preserved unchanged.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove the three published CLI scenarios independently"
+      },
+      "commits": [
+        "bc2a558"
+      ],
+      "started_at": "2026-10-19T18:33:49.503Z",
+      "finished_at": "2026-10-19T18:36:59.183Z",
+      "run_id": "orch:245f023b-b6c1-5a8d-affa-8ee7e2515e18",
+      "attempt": 1,
+      "checkpoint_note": "Scenario preserved unchanged."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run cli_install_and_create using an isolated test-instance fixture",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i04.py"
+      ],
+      "note": "Named scenario passes in the combined tree.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove the three published CLI scenarios independently"
+      },
+      "started_at": "2026-10-19T18:36:59.183Z",
+      "finished_at": "2026-10-19T18:36:59.183Z",
+      "run_id": "orch:245f023b-b6c1-5a8d-affa-8ee7e2515e18",
+      "attempt": 1,
+      "checkpoint_note": "Named scenario passes in the combined tree."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Connect error scenario to independent readback of rejected mutations",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i04.py"
+      ],
+      "note": "Scenario preserved unchanged.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove the three published CLI scenarios independently"
+      },
+      "commits": [
+        "b589990"
+      ],
+      "started_at": "2026-10-19T18:36:59.183Z",
+      "finished_at": "2026-10-19T18:38:41.244Z",
+      "run_id": "orch:245f023b-b6c1-5a8d-affa-8ee7e2515e18",
+      "attempt": 1,
+      "checkpoint_note": "Scenario preserved unchanged."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run cli_errors using an isolated test-instance fixture",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i04.py"
+      ],
+      "note": "Named scenario passes in the combined tree.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove the three published CLI scenarios independently"
+      },
+      "started_at": "2026-10-19T18:38:41.244Z",
+      "finished_at": "2026-10-19T18:38:41.244Z",
+      "run_id": "orch:245f023b-b6c1-5a8d-affa-8ee7e2515e18",
+      "attempt": 1,
+      "checkpoint_note": "Named scenario passes in the combined tree."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Connect retry scenario to independent write count and legacy dispatch readback",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i04.py"
+      ],
+      "note": "Scenario preserved unchanged.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove the three published CLI scenarios independently"
+      },
+      "commits": [
+        "101a2d1"
+      ],
+      "started_at": "2026-10-19T18:38:41.244Z",
+      "finished_at": "2026-10-19T18:42:58.798Z",
+      "run_id": "orch:245f023b-b6c1-5a8d-affa-8ee7e2515e18",
+      "attempt": 1,
+      "checkpoint_note": "Scenario preserved unchanged."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run cli_retry_compatibility using an isolated test-instance fixture",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i04.py"
+      ],
+      "note": "Named scenario passes in the combined tree.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove the three published CLI scenarios independently"
+      },
+      "started_at": "2026-10-19T18:42:58.798Z",
+      "finished_at": "2026-10-19T18:42:58.798Z",
+      "run_id": "orch:245f023b-b6c1-5a8d-affa-8ee7e2515e18",
+      "attempt": 1,
+      "checkpoint_note": "Named scenario passes in the combined tree."
+    },
+    {
+      "id": "CI-lint-c1",
+      "kind": "code",
+      "criterion": "Required Lint check",
+      "title": "Correct formatting in the two test files rejected by required CI",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/cli/test_adp_update.py",
+        "modules/gateway/tests/products/test_i04.py"
+      ],
+      "note": "Published formatting repair preserved.",
+      "planStep": {
+        "id": "P6",
+        "title": "Pass required gateway lint without changing behavior"
+      },
+      "started_at": "2026-10-19T19:09:42.681Z",
+      "finished_at": "2026-10-19T19:09:42.681Z",
+      "run_id": "a5c1616d-5005-5c29-8c23-7138e74bcf87",
+      "attempt": 1,
+      "checkpoint_note": "Published formatting repair preserved."
+    },
+    {
+      "id": "CI-lint-t1",
+      "kind": "test",
+      "criterion": "Required Lint check",
+      "title": "Verify the exact CI Ruff step and affected Product CLI and updater tests",
+      "status": "done",
+      "covers": [
+        "CI-lint-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_adp_update.py",
+        "modules/gateway/tests/products/test_i04.py"
+      ],
+      "note": "Both full Ruff checks pass across 2,175 files. Product tests rerun successfully; prior updater evidence retained.",
+      "planStep": {
+        "id": "P6",
+        "title": "Pass required gateway lint without changing behavior"
+      },
+      "started_at": "2026-10-19T19:09:42.681Z",
+      "finished_at": "2026-10-19T19:09:42.681Z",
+      "run_id": "a5c1616d-5005-5c29-8c23-7138e74bcf87",
+      "attempt": 1,
+      "checkpoint_note": "Both full Ruff checks pass across 2,175 files. Product tests rerun successfully; prior updater evidence retained."
+    },
+    {
+      "id": "CI-shard8-c1",
+      "kind": "code",
+      "criterion": "Required gateway Test check",
+      "title": "Align intake-policy assertions with the existing scoped Crew lease grant",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/orchestration/test_intake_wiring_parity.py"
+      ],
+      "note": "Prior exact-grant assertion and incoming base guards are both preserved. No permissions changed.",
+      "planStep": {
+        "id": "P7",
+        "title": "Restore required shard checks while preserving permission boundaries"
+      },
+      "started_at": "2026-10-19T19:37:29.397Z",
+      "finished_at": "2026-10-19T19:37:29.397Z",
+      "run_id": "a5c1616d-5005-5c29-8c23-7138e74bcf87",
+      "attempt": 1,
+      "checkpoint_note": "Prior exact-grant assertion and incoming base guards are both preserved. No permissions changed."
+    },
+    {
+      "id": "CI-shard8-t1",
+      "kind": "test",
+      "criterion": "Required gateway Test check",
+      "title": "Verify corrected parity checks and affected Crew target behavior",
+      "status": "done",
+      "covers": [
+        "CI-shard8-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_intake_wiring_parity.py",
+        "modules/gateway/tests/crew/test_ec2_targets.py",
+        "modules/gateway/tests/crew/test_targets.py"
+      ],
+      "note": "Parity checks pass in the combined tree; prior Crew target and negative-permission evidence retained. Full shard not rerun locally.",
+      "planStep": {
+        "id": "P7",
+        "title": "Restore required shard checks while preserving permission boundaries"
+      },
+      "started_at": "2026-10-19T19:37:29.397Z",
+      "finished_at": "2026-10-19T19:37:29.397Z",
+      "run_id": "a5c1616d-5005-5c29-8c23-7138e74bcf87",
+      "attempt": 1,
+      "checkpoint_note": "Parity checks pass in the combined tree; prior Crew target and negative-permission evidence retained. Full shard not rerun locally."
+    },
+    {
+      "id": "BASE-merge-c1",
+      "kind": "code",
+      "criterion": "Merge compatibility",
+      "title": "Resolve the prepared source conflict while preserving both sides’ assertions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/orchestration/test_intake_wiring_parity.py"
+      ],
+      "note": "Conflict markers removed; base wording retained. Index staging remains controller-owned.",
+      "planStep": {
+        "id": "P8",
+        "title": "Reconcile the updated base without losing verified behavior"
+      },
+      "started_at": "2026-10-19T19:42:14.764Z",
+      "finished_at": "2026-10-19T19:42:14.764Z",
+      "run_id": "a5c1616d-5005-5c29-8c23-7138e74bcf87",
+      "attempt": 1,
+      "checkpoint_note": "Conflict markers removed; base wording retained. Index staging remains controller-owned."
+    },
+    {
+      "id": "BASE-merge-t1",
+      "kind": "test",
+      "criterion": "Merge compatibility",
+      "title": "Verify Product CLI, policy guards and incoming budget-lineage behavior together",
+      "status": "done",
+      "covers": [
+        "BASE-merge-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i04.py",
+        "modules/gateway/tests/orchestration/test_intake_wiring_parity.py",
+        "modules/gateway/tests/orchestration/test_gate_budget_lineage.py",
+        "modules/gateway/tests/orchestration/test_plan_lineage_preserving.py",
+        "modules/gateway/tests/orchestration/test_policy_display_lineage.py"
+      ],
+      "note": "86 tests pass; full Ruff checks and whitespace checks pass. Structural comparison preserves all 16 base test methods and the prior Crew assertion.",
+      "planStep": {
+        "id": "P8",
+        "title": "Reconcile the updated base without losing verified behavior"
+      },
+      "started_at": "2026-10-19T19:42:14.764Z",
+      "finished_at": "2026-10-19T19:42:14.764Z",
+      "run_id": "a5c1616d-5005-5c29-8c23-7138e74bcf87",
+      "attempt": 1,
+      "checkpoint_note": "86 tests pass; full Ruff checks and whitespace checks pass. Structural comparison preserves all 16 base test methods and the prior Crew assertion."
+    }
+  ]
+}

@@ -34,6 +34,9 @@ ERROR_EXIT_CODES = {
     "request_timeout": 4,
     "stale_revision": 4,
     "unknown_mutation_outcome": 4,
+    "validation_error": 1,
+    "access_denied": 3,
+    "permission_denied": 3,
 }
 
 
@@ -204,12 +207,14 @@ class Api:
         self.base = gateway_url()
         self.opener = urllib.request.build_opener(NoRedirect())
 
-    def request(self, method, path, body=None, *, authenticated=True, token=None, timeout=120):
+    def request(self, method, path, body=None, *, authenticated=True, token=None, timeout=120, extra_headers=None):
         if not path.startswith("/") or path.startswith("//"):
             raise CliError("Invalid ADP API path.")
         headers = {"Content-Type": "application/json"}
         if authenticated:
             headers["Authorization"] = "Bearer " + (token or access_token())
+        if extra_headers:
+            headers.update(extra_headers)
         request = urllib.request.Request(
             self.base + path, data=json.dumps(body).encode() if body is not None else None, headers=headers, method=method
         )
@@ -234,7 +239,7 @@ class Api:
                 detail = payload.get("detail", {}) if isinstance(payload, dict) else {}
                 reason = payload.get("error", payload.get("reason", "")) if isinstance(payload, dict) else ""
                 if not reason and isinstance(detail, dict):
-                    reason = detail.get("error", detail.get("reason", ""))
+                    reason = detail.get("error", detail.get("reason", detail.get("code", "")))
                 if isinstance(reason, str) and re.fullmatch(r"[a-z_]{1,80}", reason):
                     code = normalize_error_code(reason)
                 if isinstance(detail, dict) and isinstance(detail.get("message"), str):
@@ -254,6 +259,10 @@ class Api:
             code_hints = {
                 "budget_exhausted": "The spending limit is blocking this operation. Check `adp doctor --checks budget`.",
                 "stale_revision": "Configuration changed. Read its current state before trying again.",
+                "validation_error": "Check the required fields and try again.",
+                "access_denied": "You are not permitted to perform this operation.",
+                "permission_denied": "You are not permitted to perform this operation.",
+                "not_found": "Check the target and your access; it may be unavailable.",
             }
             hint = code_hints.get(
                 code,

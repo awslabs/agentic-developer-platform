@@ -10898,6 +10898,71 @@
       "required_capabilities": [],
       "authentication": "native-cli-human-with-separate-browser-selection",
       "capability_source": "/auth/native-credentials/config"
+    },
+    {
+      "command": "adp product list",
+      "helper": "adp-product.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "product.list",
+      "flags": ["--cursor", "--json", "--limit"],
+      "arguments": [],
+      "request": {"kind": "http", "methods": ["GET"], "paths": ["/v1/products"], "schema": "Tenant-scoped Product list and cursor"},
+      "response": {"stream": "single-json", "schema": "Product summaries and next cursor in CLI envelope"},
+      "required_capabilities": ["product.list"],
+      "tests": ["tests/products/test_i04.py"]
+    },
+    {
+      "command": "adp product create",
+      "helper": "adp-product.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "product.create",
+      "flags": ["--existing-project", "--idempotency-key", "--input", "--intended-user", "--json", "--name", "--new-project", "--owner", "--purpose", "--starting-point", "--team"],
+      "arguments": [],
+      "request": {"kind": "http", "methods": ["POST"], "paths": ["/v1/products"], "schema": "Typed Product create and Idempotency-Key"},
+      "response": {"stream": "single-json", "schema": "Created Product and Project IDs and profile in CLI envelope"},
+      "required_capabilities": ["product.create"],
+      "tests": ["tests/products/test_i04.py"]
+    },
+    {
+      "command": "adp product show",
+      "helper": "adp-product.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "product.show",
+      "flags": ["--json", "--product", "--project", "--revision"],
+      "arguments": [],
+      "request": {"kind": "http", "methods": ["GET"], "paths": ["/v1/products/{product_id}/projects/{project_id}", "/v1/products/{product_id}/projects/{project_id}/revisions/{revision}"], "schema": "Exact Product and Project scope"},
+      "response": {"stream": "single-json", "schema": "Scoped Product profile in CLI envelope"},
+      "required_capabilities": ["product.show"],
+      "tests": ["tests/products/test_i04.py"]
+    },
+    {
+      "command": "adp product update",
+      "helper": "adp-product.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "product.update",
+      "flags": ["--idempotency-key", "--input", "--json", "--product", "--project", "--revision"],
+      "arguments": [],
+      "request": {"kind": "http", "methods": ["PATCH"], "paths": ["/v1/products/{product_id}/projects/{project_id}"], "schema": "Typed Product patch, Idempotency-Key and If-Profile-Revision"},
+      "response": {"stream": "single-json", "schema": "Updated Product profile in CLI envelope"},
+      "required_capabilities": ["product.update"],
+      "tests": ["tests/products/test_i04.py"]
+    },
+    {
+      "command": "adp product lifecycle",
+      "helper": "adp-product.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "product.lifecycle",
+      "flags": ["--action", "--idempotency-key", "--json", "--product", "--project", "--reason", "--revision", "--yes"],
+      "arguments": [],
+      "request": {"kind": "http", "methods": ["POST"], "paths": ["/v1/products/{product_id}/projects/{project_id}/lifecycle"], "schema": "Archive or restore, Idempotency-Key and If-Profile-Revision"},
+      "response": {"stream": "single-json", "schema": "Archived or restored Product profile in CLI envelope"},
+      "required_capabilities": ["product.lifecycle"],
+      "tests": ["tests/products/test_i04.py"]
     }
   ]
 }

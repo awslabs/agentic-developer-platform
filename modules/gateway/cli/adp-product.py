@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Installed Product commands backed by the gateway's scoped Product API."""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+from pathlib import Path
+from urllib.parse import quote, urlencode
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import adp_common as common
+
+
+def parser():
+    root = common.Parser(prog="adp product")
+    commands = root.add_subparsers(dest="verb", required=True, parser_class=common.Parser)
+    for name in ("list", "create", "show", "update", "lifecycle"):
+        command = commands.add_parser(name)
+        command.add_argument("--json", action="store_true")
+        if name == "list":
+            command.add_argument("--cursor")
+            command.add_argument("--limit", type=int, default=100)
+        if name == "create":
+            command.add_argument("--input")
+            command.add_argument("--name")
+            command.add_argument("--purpose")
+            command.add_argument("--intended-user", action="append")
+            command.add_argument("--starting-point")
+            selection = command.add_mutually_exclusive_group()
+            selection.add_argument("--new-project", action="store_true")
+            selection.add_argument("--existing-project")
+            command.add_argument("--owner")
+            command.add_argument("--team")
+        if name in ("show", "update", "lifecycle"):
+            command.add_argument("--product", required=True)
+            command.add_argument("--project", required=True)
+        if name == "show":
+            command.add_argument("--revision", type=int)
+        if name == "update":
+            command.add_argument("--input", required=True)
+        if name == "lifecycle":
+            command.add_argument("--action", choices=("archive", "restore"), required=True)
+            command.add_argument("--reason", required=True)
+            command.add_argument("--yes", action="store_true")
+        if name in ("create", "update", "lifecycle"):
+            command.add_argument("--idempotency-key", required=True)
+        if name in ("update", "lifecycle"):
+            command.add_argument("--revision", type=int, required=True)
+    return root
+
+
+def usage(message):
+    raise common.CliError(message, "usage_error", 1)
+
+
+def input_body(source):
+    try:
+        text = sys.stdin.read() if source == "-" else Path(source).read_text(encoding="utf-8")
+        value = json.loads(text)
+    except (OSError, UnicodeError, ValueError):
+        usage("--input must be a readable UTF-8 JSON object.")
+    if not isinstance(value, dict):
+        usage("--input must contain a JSON object.")
+    return value
+
+
+def identifier(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,160}", value):
+        usage("--product and --project must be exact IDs.")
+    return quote(value, safe="")
+
+
+def mutation_headers(args):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{16,128}", args.idempotency_key):
+        usage("--idempotency-key must contain 16–128 letters, digits, _ or -.")
+    headers = {"Idempotency-Key": args.idempotency_key}
+    if args.verb != "create":
+        if args.revision is None or not 1 <= args.revision <= 9007199254740991:
+            usage("--revision must be a positive profile revision.")
+        headers["If-Profile-Revision"] = str(args.revision)
+    return headers
+
+
+def create_body(args):
+    if args.input:
+        if any((args.name, args.purpose, args.intended_user, args.starting_point, args.new_project, args.existing_project, args.owner, args.team)):
+            usage("--input cannot be combined with inline create fields.")
+        return input_body(args.input)
+    if not all((args.name, args.purpose, args.intended_user, args.starting_point)) or not (args.new_project or args.existing_project):
+        usage("Supply --name, --purpose, --intended-user, --starting-point and --new-project or --existing-project.")
+    if args.starting_point != "idea" or args.existing_project or args.owner or args.team:
+        raise common.CliError(
+            "This gateway only supports creating an idea with a new Project; use --input only for the same supported shape.",
+            "unsupported_operation", 5,
+        )
+    return {
+        "name": args.name,
+        "purpose": args.purpose,
+        "intended_users": args.intended_user,
+        "starting_point": args.starting_point,
+        "project": {"mode": "create"},
+    }
+
+
+def execute(args, client):
+    path = "/v1/products"
+    command = "product " + args.verb
+    if args.verb == "list":
+        if args.limit < 1 or args.limit > 100:
+            usage("--limit must be between 1 and 100.")
+        query = {"limit": args.limit}
+        if args.cursor is not None:
+            query["cursor"] = args.cursor
+        result = client.request("GET", path + "?" + urlencode(query))
+    elif args.verb == "create":
+        headers = mutation_headers(args)
+        body = create_body(args)
+        common.ensure_can_mutate("product.create", request=client.request)
+        result = client.request("POST", path, body, extra_headers=headers)
+    else:
+        path += "/" + identifier(args.product) + "/projects/" + identifier(args.project)
+        if args.verb == "show":
+            if args.revision is not None:
+                if args.revision < 1:
+                    usage("--revision must be positive.")
+                path += "/revisions/" + str(args.revision)
+            result = client.request("GET", path)
+        else:
+            headers = mutation_headers(args)
+            if args.verb == "update":
+                body = input_body(args.input)
+                common.ensure_can_mutate("product.update", request=client.request)
+                result = client.request("PATCH", path, body, extra_headers=headers)
+            else:
+                if not args.yes or not args.reason.strip():
+                    usage("Supply --reason and --yes to confirm the lifecycle change.")
+                common.ensure_can_mutate("product.lifecycle", request=client.request)
+                result = client.request("POST", path + "/lifecycle", {"action": args.action, "reason": args.reason}, extra_headers=headers)
+    if not isinstance(result, dict):
+        raise common.CliError("Malformed Product response.", "invalid_response", 5)
+    return common.envelope("ok", command, result)
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    try:
+        args = parser().parse_args(argv)
+        return common.emit(execute(args, common.Api()), args.json)
+    except (common.CliError, OSError, ValueError, TypeError) as exc:
+        if isinstance(exc, common.CliError) and exc.code == "unknown_mutation_outcome":
+            exc = common.CliError(
+                "Product write outcome is unknown. Read the current Product first, then retry only the exact same "
+                "command with unchanged --idempotency-key, --revision and input; do not choose a new key.",
+                "unknown_mutation_outcome",
+                4,
+            )
+        return common.report_error(exc, "product", "--json" in argv)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
