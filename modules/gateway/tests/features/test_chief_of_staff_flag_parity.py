@@ -147,13 +147,15 @@ def test_namespace_key_is_decrypted_into_the_secret_and_a_partial_memory_target_
 
 
 def test_dev_tfvars_arms_only_the_switches_the_owner_turned_on():
-    """Dev enables the Crew dashboard in code (#7938, owner go 2026-10-16); checkpoints and
-    memory stay documented but commented until the operator flips them."""
+    """Dev enables the Crew dashboard in code (#7938, owner go 2026-10-16) and Crew checkpoints
+    (#8295, owner go 2026-10-19: the Crew host's restore-context route sits behind the switch,
+    #8223); memory stays documented but commented until the operator flips it."""
     source = DEV_TFVARS.read_text()
     active = [line.strip() for line in source.splitlines() if not line.lstrip().startswith("#")]
     assert any(line.startswith("crew_dashboard_enabled") and line.endswith("true") for line in active)
     assert any(line.startswith("crew_dashboard_edge") and line.endswith('"cloudfront"') for line in active)
-    for switch in ("crew_checkpoints_enabled", "agentcore_memory_enabled"):
+    assert any(line.startswith("crew_checkpoints_enabled") and line.endswith("true") for line in active)
+    for switch in ("agentcore_memory_enabled",):
         assert f"# {switch} = true" in source, switch
         assert not any(line.startswith(f"{switch} ") for line in active), f"{switch} must stay commented"
 

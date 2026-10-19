@@ -46,6 +46,10 @@ run "private_base" {
     error_message = "Without an approved gateway the guest gets no internet HTTPS egress."
   }
   assert {
+    condition     = length(aws_dynamodb_table_item.guest_agent) == 0 && output.guest_agent_registry_id == ""
+    error_message = "Without an approved gateway the guest role is not registered with the gateway."
+  }
+  assert {
     condition     = aws_iam_role_policy_attachment.guest_ssm.policy_arn == "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore" && !strcontains(aws_iam_role.guest.assume_role_policy, "bedrock")
     error_message = "Guest must not inherit the controller policy."
   }
@@ -68,6 +72,10 @@ run "approved_host_gateway" {
   assert {
     condition     = length(aws_vpc_security_group_egress_rule.api_gateway) == 1 && aws_vpc_security_group_egress_rule.api_gateway[0].cidr_ipv4 == "0.0.0.0/0" && aws_vpc_security_group_egress_rule.api_gateway[0].from_port == 443 && aws_vpc_security_group_egress_rule.api_gateway[0].to_port == 443 && aws_vpc_security_group_egress_rule.api_gateway[0].ip_protocol == "tcp" && aws_vpc_security_group_egress_rule.api_gateway[0].prefix_list_id == null && aws_vpc_security_group_egress_rule.api_gateway[0].referenced_security_group_id == null
     error_message = "An approved gateway adds exactly one egress: HTTPS to the internet for the Regional REST API, no other port or protocol."
+  }
+  assert {
+    condition     = length(aws_dynamodb_table_item.guest_agent) == 1 && jsondecode(aws_dynamodb_table_item.guest_agent[0].item).role_arn.S == aws_iam_role.guest.arn && jsondecode(aws_dynamodb_table_item.guest_agent[0].item).requires_host_identity.BOOL == true && jsondecode(aws_dynamodb_table_item.guest_agent[0].item).status.S == "active" && jsondecode(aws_dynamodb_table_item.guest_agent[0].item).scope.S == "internal" && output.guest_agent_registry_id == "dev-box-guest-example-deployment"
+    error_message = "An approved gateway registers exactly the guest role, host-bound, as an internal platform agent."
   }
 
   assert {

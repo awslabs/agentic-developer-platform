@@ -33,7 +33,8 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
 
-from src.auth.middleware import validate_cognito_jwt
+from src.auth.caller_provenance import has_caller_identity_assertion
+from src.auth.middleware import extract_iam_identity_from_headers, validate_cognito_jwt
 from src.chat_logging.service import ChatLoggingService, create_streaming_logging_wrapper
 from src.proxy.bedrock_streaming_response import BedrockStreamingResponse
 from src.proxy.client_tool import normalize_client_tool
@@ -310,6 +311,26 @@ async def get_token_context(
     # Issue #144: Time the auth segment
     auth_start = time.monotonic()
     try:
+        # API Gateway IAM callers (X-Caller-Identity, edge-verified) on paths the
+        # TokenContextMiddleware does not enforce: /crew/host-restore/* and
+        # /crew/model-token/refresh are reached by Crew hosts only through the AWS_IAM
+        # /agent/{proxy+} route and carry no bearer token, yet this dependency used to
+        # look for one and answer 401 missing_token (dev 2026-10-19, #8223). The same
+        # provenance helper and registry lookup the middleware uses apply here; a
+        # forged or unregistered assertion is terminal (403), never a fall-through.
+        if has_caller_identity_assertion(request):
+            from src.shared.exceptions import UnregisteredServiceAccountError
+
+            try:
+                token_context = extract_iam_identity_from_headers(request)
+            except UnregisteredServiceAccountError:
+                raise HTTPException(
+                    status_code=403,
+                    detail={"error": "agent_not_registered", "message": "Agent not registered. Contact your org administrator."},
+                ) from None
+            if token_context is not None:
+                request.state.token_context = token_context
+                return token_context
         # Validate Cognito JWT token from Authorization header
         if authorization:
             token_context = await validate_cognito_jwt(authorization)

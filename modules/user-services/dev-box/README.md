@@ -295,9 +295,12 @@ the box can obtain. Without the rule the Crew host bootstrap cannot fetch its re
 scope and readiness never completes (dev 2026-10-19, #8223). The only additional
 guest grant is `execute-api:Invoke` on the native
 `POST /agent/model/*/invoke` route; no Bedrock, STS assume-role, other gateway
-routes, or controller permissions are granted. Register the guest role with the
-existing gateway IAM agent registry for internal-scope model routing before
-allowing host enrollment; the host installer in #7222 must use SigV4 from the
+routes, or controller permissions are granted. The guest role's entry in the
+gateway IAM agent registry is owned by the module (`infra/agent-registry.tf`,
+`aws_dynamodb_table_item.guest_agent`, table from SSM
+`/adp/<env>/gateway/agent-registry-table`, `requires_host_identity=true`, created
+with the approved gateway; dev 2026-10-19 the entry was missing and the gateway
+refused the host, #8223); the host installer in #7222 must use SigV4 from the
 instance profile and pass only its controller-issued run ID. API Gateway must
 verify the signature and pass its edge-verified assumed-role session identity;
 the gateway compares both that instance ID and the approved guest role to the
