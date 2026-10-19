@@ -260,7 +260,13 @@ async def _host_restore_binding(
     return owner, box_id, generation, deployment_id
 
 
-@router.post("/agent/crew/host-restore/context", dependencies=[Depends(enabled)])
+# Host-facing routes are reached through the gateway REST API's ``/agent/{proxy+}`` method,
+# whose integration forwards ``/{proxy}`` to the gateway: the ``/agent`` prefix is stripped at
+# the edge, exactly as ``/agent/model/*/invoke`` arrives as ``/model/...`` and
+# ``/agent/crew/model-token/refresh`` as ``/crew/model-token/refresh``. Declaring these routes
+# with the prefix made every Crew host bootstrap 404 on dev (2026-10-19, #8223); the IAM grant
+# the guest holds names the edge path (``.../POST/agent/crew/host-restore/*``) and is unchanged.
+@router.post("/crew/host-restore/context", dependencies=[Depends(enabled)])
 async def host_restore_context(
     request: Request,
     context: Annotated[TokenContext, Depends(get_token_context)],
@@ -397,7 +403,7 @@ async def host_restore_context(
         )
 
 
-@router.post("/agent/crew/host-restore/grant", dependencies=[Depends(enabled)])
+@router.post("/crew/host-restore/grant", dependencies=[Depends(enabled)])
 async def host_restore_grant(
     request: Request,
     body: HostRestoreGrant,
@@ -438,7 +444,7 @@ class HostRestoreRelease(HostRestoreGrant):
     restore_token: str = Field(min_length=32, max_length=128)
 
 
-@router.post("/agent/crew/host-restore/release", dependencies=[Depends(enabled)])
+@router.post("/crew/host-restore/release", dependencies=[Depends(enabled)])
 async def host_restore_release(
     request: Request,
     body: HostRestoreRelease,

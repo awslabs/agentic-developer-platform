@@ -409,3 +409,14 @@ async def test_pin_refuses_foreign_owner_unverified_candidate_and_unobserved_hos
         instance.template_revision = "mismatched"
     with pytest.raises(CheckpointConflictError):
         await store.start_host_restore(owner, "verified-one", **scope)
+
+
+def test_host_restore_routes_are_declared_without_the_edge_prefix():
+    """The REST API's ``/agent/{proxy+}`` integration strips ``/agent`` before the gateway sees
+    the path (``/agent/model/*/invoke`` -> ``/model/...``). Declared with the prefix, the routes
+    were unreachable from every Crew host: dev 2026-10-19, 22 bootstraps -> 404 (#8223)."""
+    from src.crew import checkpoint_routes
+
+    paths = sorted(route.path for route in checkpoint_routes.router.routes if "host-restore" in route.path)
+    assert paths == ["/crew/host-restore/context", "/crew/host-restore/grant", "/crew/host-restore/release"]
+    assert not any(route.path.startswith("/agent/") for route in checkpoint_routes.router.routes)

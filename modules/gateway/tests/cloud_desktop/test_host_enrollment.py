@@ -137,7 +137,7 @@ async def test_current_instance_discovers_only_its_provisioning_run_without_ssm(
     monkeypatch.setattr(routes, "model_policy_keys", public_keys)
     caller = {"arn": "arn:aws:sts::000000000000:assumed-role/guest/i-0123456789abcdef0"}
     monkeypatch.setattr(routes, "verified_caller_identity", lambda _request: caller["arn"])
-    request = Request({"type": "http", "method": "POST", "path": "/agent/crew/host-restore/context", "headers": []})
+    request = Request({"type": "http", "method": "POST", "path": "/crew/host-restore/context", "headers": []})
     identity = worker_context()
     identity.requires_host_identity = True
     store = CrewCheckpointStore(factory)
@@ -199,11 +199,11 @@ async def test_mounted_host_context_requires_verified_iam_caller(pending_host, m
     app.dependency_overrides[routes.get_store] = lambda: CrewCheckpointStore(factory)
     app.dependency_overrides[routes.get_token_context] = lambda: identity
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        admitted = await client.post("/agent/crew/host-restore/context")
+        admitted = await client.post("/crew/host-restore/context")
         assert admitted.status_code == 200
         assert admitted.json()["run_id"] == run_id
         caller["arn"] = None
-        denied = await client.post("/agent/crew/host-restore/context")
+        denied = await client.post("/crew/host-restore/context")
         assert denied.status_code == 403
 
 
@@ -229,7 +229,7 @@ async def test_retired_host_cannot_discover_run(pending_host, monkeypatch, retir
         else:
             executor = await db.scalar(select(CrewExecutor).where(CrewExecutor.user_id == "alice"))
             executor.generation = 2
-    request = Request({"type": "http", "method": "POST", "path": "/agent/crew/host-restore/context", "headers": []})
+    request = Request({"type": "http", "method": "POST", "path": "/crew/host-restore/context", "headers": []})
     identity = worker_context()
     identity.requires_host_identity = True
     with pytest.raises(HTTPException) as denied:
@@ -409,7 +409,7 @@ async def test_provisioning_host_receives_only_its_pinned_restore_grant(pending_
     monkeypatch.setattr(routes, "current_crew_store", lambda: run_store)
     caller = {"arn": "arn:aws:sts::000000000000:assumed-role/guest/i-0123456789abcdef0"}
     monkeypatch.setattr(routes, "verified_caller_identity", lambda _request: caller["arn"])
-    request = Request({"type": "http", "method": "POST", "path": "/agent/crew/host-restore/grant", "headers": [(b"x-agent-runid", run_id.encode())]})
+    request = Request({"type": "http", "method": "POST", "path": "/crew/host-restore/grant", "headers": [(b"x-agent-runid", run_id.encode())]})
     context = worker_context()
     context.requires_host_identity = True
     store = CrewCheckpointStore(factory)
@@ -453,10 +453,10 @@ async def test_provisioning_host_receives_only_its_pinned_restore_grant(pending_
     app.dependency_overrides[routes.get_store] = lambda: store
     app.dependency_overrides[routes.get_objects] = lambda: storage
     async with AsyncClient(transport=ASGITransport(app=app), base_url="https://gateway.fixture") as client:
-        mounted = await client.post("/agent/crew/host-restore/grant", headers={"X-Agent-RunId": run_id}, json={"checkpoint_id": "verified-one"})
+        mounted = await client.post("/crew/host-restore/grant", headers={"X-Agent-RunId": run_id}, json={"checkpoint_id": "verified-one"})
         assert mounted.status_code == 200
         mounted_release = await client.post(
-            "/agent/crew/host-restore/release",
+            "/crew/host-restore/release",
             headers={"X-Agent-RunId": run_id},
             json={
                 "checkpoint_id": "verified-one",
@@ -3393,16 +3393,16 @@ async def test_first_host_context_is_fresh_and_cannot_take_a_restore_grant(pendi
     app.dependency_overrides[routes.get_token_context] = lambda: identity
     app.dependency_overrides[routes.get_objects] = lambda: None
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        fresh = await client.post("/agent/crew/host-restore/context")
+        fresh = await client.post("/crew/host-restore/context")
         assert fresh.status_code == 200, fresh.text
         body = fresh.json()
         assert body["run_id"] == run_id
         assert body["checkpoint_id"] is None and body["manifest_sha256"] is None and body["restore_manifest_version"] == 0
         assert "verified-one" not in fresh.text
         # Nothing to pin: a grant for the owner's stale checkpoint row, or for no checkpoint, is refused.
-        stale = await client.post("/agent/crew/host-restore/grant", headers={"X-Agent-RunId": run_id}, json={"checkpoint_id": "verified-one"})
+        stale = await client.post("/crew/host-restore/grant", headers={"X-Agent-RunId": run_id}, json={"checkpoint_id": "verified-one"})
         assert stale.status_code == 409
-        empty = await client.post("/agent/crew/host-restore/grant", headers={"X-Agent-RunId": run_id}, json={"checkpoint_id": None})
+        empty = await client.post("/crew/host-restore/grant", headers={"X-Agent-RunId": run_id}, json={"checkpoint_id": None})
         assert empty.status_code == 422
 
 
