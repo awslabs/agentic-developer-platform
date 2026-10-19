@@ -1,10 +1,12 @@
 """refresh-controller.sh converges the live controller with the checkout, or does nothing.
 
-Three paths matter and are proven here with a fake ``kubectl`` on PATH (no cluster):
-the no-op when Dev Box is not deployed, the exact sequence when it is, and the
-refusal of a floating image tag. Seen on dev 2026-10-18: #8208 merged, the gateway
-rolled twice, and the controller kept the old code and image for six hours because
-nothing called this path.
+Proven here with a fake ``kubectl`` on PATH (no cluster): the no-op when Dev Box is not
+deployed, the exact sequence when it is, the refusal of a floating image tag, and the
+two faults seen on dev 2026-10-19 — an unknown container name must be refused rather
+than silently added (``kubectl set image`` has that property; a strategic patch does
+not), and the stray ``dev-box-controller`` container that earlier bug created must be
+removed. Background: #8208 merged, the gateway rolled twice, and the controller kept
+old code and image for six hours because nothing called this path.
 """
 
 from __future__ import annotations
@@ -29,11 +31,14 @@ FAKE_KUBECTL = """#!/usr/bin/env bash
 # Records every invocation; answers the reads the script performs.
 echo "$*" >> "$FAKE_KUBECTL_LOG"
 case "$*" in
+  *"get deploy/dev-box-controller -o jsonpath={range .spec.template.spec.containers[*]}"*)
+    printf '%s\\n' $FAKE_CONTAINERS ;;
+  *"get deploy/dev-box-controller -o jsonpath"*) printf '%s' "$FAKE_GATEWAY_IMAGE" ;;
   *"get deploy/dev-box-controller"*) [ "$FAKE_CONTROLLER_PRESENT" = "1" ] && exit 0 || exit 1 ;;
   *"get deploy bedrockgateway"*) printf '%s' "$FAKE_GATEWAY_IMAGE" ;;
-  *"get deploy/dev-box-controller -o jsonpath"*) printf '%s' "$FAKE_GATEWAY_IMAGE" ;;
   *"create configmap"*) printf 'apiVersion: v1\\nkind: ConfigMap\\n' ;;
   *"apply -f -"*) cat >/dev/null ;;
+  *"set image deploy/dev-box-controller"*) ;;
   *"patch deploy/dev-box-controller"*) ;;
   *"rollout status"*) [ "$FAKE_ROLLOUT_OK" = "1" ] && exit 0 || exit 1 ;;
   *"logs deploy/dev-box-controller"*) echo "controller log line" ;;
@@ -52,7 +57,13 @@ def fake_kubectl(tmp_path):
     log = tmp_path / "kubectl.log"
     log.write_text("")
 
-    def run(*args, present=True, rollout_ok=True, gateway_image=GATEWAY_IMAGE):
+    def run(
+        *args,
+        present=True,
+        rollout_ok=True,
+        gateway_image=GATEWAY_IMAGE,
+        containers="controller",
+    ):
         env = {
             **os.environ,
             "PATH": f"{bindir}:{os.environ['PATH']}",
@@ -60,6 +71,7 @@ def fake_kubectl(tmp_path):
             "FAKE_CONTROLLER_PRESENT": "1" if present else "0",
             "FAKE_ROLLOUT_OK": "1" if rollout_ok else "0",
             "FAKE_GATEWAY_IMAGE": gateway_image,
+            "FAKE_CONTAINERS": containers,
         }
         result = subprocess.run(
             ["bash", str(SCRIPT), *args], env=env, capture_output=True, text=True
@@ -69,35 +81,49 @@ def fake_kubectl(tmp_path):
     return run
 
 
+WRITE_VERBS = ("apply", "set image", "patch", "rollout")
+
+
+def _verb(call):
+    """The kubectl verb of a recorded call, ignoring a leading ``-n <namespace>``."""
+    tokens = call.split()
+    if tokens[:1] == ["-n"]:
+        tokens = tokens[2:]
+    return "set image" if tokens[:2] == ["set", "image"] else tokens[0]
+
+
+def _writes(calls):
+    return [c for c in calls if _verb(c) in WRITE_VERBS]
+
+
 def test_no_controller_is_a_clean_no_op(fake_kubectl):
     result, calls = fake_kubectl(present=False)
     assert result.returncode == 0, result.stderr
     assert "nothing to refresh" in result.stdout
-    assert all("get deploy/dev-box-controller" in c for c in calls), calls
+    assert not _writes(calls), calls
 
 
-def test_refresh_applies_code_then_patches_image_and_revision_then_waits(fake_kubectl):
+def test_refresh_applies_code_then_sets_image_and_revision_then_waits(fake_kubectl):
     result, calls = fake_kubectl(
         "--image", RELEASED_IMAGE, "--source-revision", "f" * 40
     )
     assert result.returncode == 0, result.stderr
-    kinds = [c.split()[2] if c.startswith("-n") else c.split()[0] for c in calls]
-    assert (
-        "create" in kinds
-        and "apply" in kinds
-        and "patch" in kinds
-        and "rollout" in kinds
-    )
-    assert kinds.index("apply") < kinds.index("patch") < kinds.index("rollout"), kinds
-    patch = next(c for c in calls if " patch " in c)
-    body = json.loads(patch.split(" -p ", 1)[1])
-    containers = body["spec"]["template"]["spec"]["containers"]
-    assert containers == [{"name": "dev-box-controller", "image": RELEASED_IMAGE}]
+    writes = _writes(calls)
+    kinds = [_verb(c) for c in writes]
+    assert kinds == ["apply", "set image", "patch", "rollout"], kinds
+    set_image = next(c for c in calls if " set image " in c)
+    assert f"controller={RELEASED_IMAGE}" in set_image
+    merge = next(c for c in calls if " patch " in c)
+    assert "--type=merge" in merge
+    body = json.loads(merge.split(" -p ", 1)[1])
     assert (
         body["spec"]["template"]["metadata"]["annotations"][
             "adp.aws-e.io/source-revision"
         ]
         == "f" * 40
+    )
+    assert "containers" not in json.dumps(body), (
+        "the annotation patch must never touch containers"
     )
     assert RELEASED_IMAGE in result.stdout
 
@@ -105,8 +131,31 @@ def test_refresh_applies_code_then_patches_image_and_revision_then_waits(fake_ku
 def test_image_defaults_to_the_gateway_image_the_environment_runs(fake_kubectl):
     result, calls = fake_kubectl("--source-revision", "1" * 40)
     assert result.returncode == 0, result.stderr
-    patch = next(c for c in calls if " patch " in c)
-    assert GATEWAY_IMAGE in patch
+    assert any(f"controller={GATEWAY_IMAGE}" in c for c in calls if " set image " in c)
+
+
+def test_unknown_container_name_is_refused_before_any_write(fake_kubectl):
+    result, calls = fake_kubectl(
+        "--image", RELEASED_IMAGE, "--container", "dev-box-controller"
+    )
+    assert result.returncode == 2
+    assert "no container named dev-box-controller" in result.stderr
+    assert not _writes(calls), calls
+
+
+def test_stray_container_from_the_earlier_bug_is_removed(fake_kubectl):
+    result, calls = fake_kubectl(
+        "--image", RELEASED_IMAGE, containers="dev-box-controller controller"
+    )
+    assert result.returncode == 0, result.stderr
+    removal = next(c for c in calls if " patch " in c and "--type=json" in c)
+    ops = json.loads(removal.split(" -p ", 1)[1])
+    assert ops == [{"op": "remove", "path": "/spec/template/spec/containers/0"}]
+    assert "removing stray container dev-box-controller" in result.stdout
+    # The real controller still gets the image after the removal.
+    assert calls.index(removal) < next(
+        i for i, c in enumerate(calls) if " set image " in c
+    )
 
 
 def test_floating_tag_is_refused_before_any_write(fake_kubectl):
@@ -115,7 +164,7 @@ def test_floating_tag_is_refused_before_any_write(fake_kubectl):
     )
     assert result.returncode == 2
     assert "pinned by digest" in result.stderr
-    assert not any(" patch " in c or " apply " in c for c in calls), calls
+    assert not _writes(calls), calls
 
 
 def test_failed_rollout_prints_logs_and_fails(fake_kubectl):
@@ -129,6 +178,4 @@ def test_dry_run_reads_but_never_writes(fake_kubectl):
     result, calls = fake_kubectl("--dry-run", "--image", RELEASED_IMAGE)
     assert result.returncode == 0, result.stderr
     assert "dry-run" in result.stdout
-    assert not any(
-        " patch " in c or " apply " in c or " rollout " in c for c in calls
-    ), calls
+    assert not _writes(calls), calls
