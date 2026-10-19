@@ -21,7 +21,7 @@
  *
  * Host enrollment (#8140) runs automatically inside `openBox()`: it needs no owner input,
  * only the owner's browser (the device key is generated here and sealed to the box), so a
- * running box whose Crew target is missing is enrolled through the headless
+ * running box whose Crew target is missing or fenced (#8223: every restart) is enrolled through the headless
  * `services/crewHostEnrollment.enrollCrewHost` before readiness is awaited. A pending
  * enrollment is awaited, never re-submitted; refusals surface by name.
  */
@@ -378,8 +378,12 @@ export function useDevBox({ autoLoad = false }: { autoLoad?: boolean } = {}) {
           mark('crew_ready');
           return verified;
         }
-        if (target === 'crew_target_missing' && !enrollment.submitted) {
-          // No lease for this host yet: enroll it from this browser, once. The device key never leaves here.
+        if ((target === 'crew_target_missing' || target === 'lease_fenced') && !enrollment.submitted) {
+          // No usable lease for this host yet: enroll it from this browser, once. The device key never
+          // leaves here. `lease_fenced` is what the gateway answers after every stop/start (the previous
+          // generation's run is fenced, this host has none yet); treating it as "already enrolled" left
+          // the one-click flow waiting forever (dev 2026-10-19, #8223). A truly pending enrollment or
+          // active run is refused by the API itself and awaited through `enrollHost`'s 'pending'.
           mark('enrolling_host');
           setPhase('Enrolling this host from your browser…');
           const outcome = await enrollHost(latest.desktop_id, signal);

@@ -194,6 +194,34 @@ it('one click from stopped: start → running → enroll → Crew ready → reso
   expect(result.current.crewTarget).toBe('ready');
 }, 10000);
 
+it('a fenced lease after a restart is enrolled once, then awaited to ready (#8223)', async () => {
+  // After every stop/start the gateway answers lease_fenced for the previous generation's run;
+  // the one-click flow used to treat that as "already enrolled" and never enrol this host.
+  items = [box];
+  let enrolled = false;
+  const sequence: string[] = [];
+  vi.mocked(apiClient.get).mockImplementation(async endpoint => {
+    if (endpoint !== '/cloud-desktops/owned/resources') sequence.push(`GET ${endpoint}`);
+    if (endpoint === '/cloud-desktops') return { contract_version: 1, items };
+    if (endpoint === '/cloud-desktops/owned') return box;
+    if (endpoint === '/cloud-desktops/owned/resources') return { contract_version: 1, items: [] };
+    if (endpoint === '/crew/target') { if (!enrolled) throw { status: 409, detail: { error: 'lease_fenced' } }; return ready; }
+    throw new Error(`Unexpected endpoint: ${endpoint}`);
+  });
+  vi.mocked(apiClient.request).mockResolvedValue({ desktop_id: 'owned', operation_id: null, status: 'succeeded', progress: 'last_observed_running' });
+  vi.mocked(enrollCrewHost).mockImplementation(async desktopId => { sequence.push(`ENROLL ${desktopId}`); enrolled = true; });
+  vi.mocked(resolveCrewDashboardDestination).mockResolvedValue('https://crew.example.test/?token=test');
+  vi.mocked(window.open).mockImplementation(() => ({}) as Window);
+
+  const { result } = renderHook(() => useDevBox());
+  await act(async () => { await result.current.openBox(HANDOFF); });
+  expect(enrollCrewHost).toHaveBeenCalledTimes(1);
+  expect(sequence.filter(step => step.startsWith('ENROLL'))).toEqual(['ENROLL owned']);
+  expect(sequence.indexOf('ENROLL owned')).toBeGreaterThan(sequence.indexOf('GET /crew/target'));
+  expect(result.current.failure).toBeNull();
+  expect(result.current.crewTarget).toBe('ready');
+}, 10000);
+
 it('awaits a pending enrollment instead of re-submitting, and refuses by name when the API refuses', async () => {
   items = [box];
   let targetCalls = 0;
