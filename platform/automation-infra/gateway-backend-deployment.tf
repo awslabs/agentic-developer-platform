@@ -28,6 +28,18 @@ data "aws_kms_key" "gateway_backend_lambda" {
   key_id = "alias/aws/lambda"
 }
 
+# The agent-authority SecureString parameters the gateway deploy renders into the
+# ConfigMap (/adp/<env>/gateway/agent-authority-*, agent-task-source-*,
+# run-report-signing-key) are encrypted with webhook-ingress's DynamoDB CMK
+# (agent-authority-bootstrap.tf). Without decrypt on that key every ADP-managed
+# gateway deploy silently fell back to the renderer's defaults — authority disabled,
+# envelope key id "disabled" — and a ready Crew host could not be handed off (dev
+# 2026-10-19, #8223). Decrypt is bounded to SSM in this region.
+data "aws_kms_key" "gateway_backend_parameters" {
+  count  = var.enable_gateway_backend_deployment ? 1 : 0
+  key_id = "alias/adp-${var.environment}-webhook-dynamodb"
+}
+
 locals {
   gateway_backend_account = data.aws_caller_identity.current.account_id
   gateway_backend_cluster = "arn:aws:eks:${var.aws_region}:${local.gateway_backend_account}:cluster/${var.cluster_name}"
@@ -49,6 +61,8 @@ locals {
     "kms:ViaService"                  = "secretsmanager.${var.aws_region}.amazonaws.com"
     "kms:EncryptionContext:SecretARN" = local.gateway_backend_secret_arns
   } }
+  gateway_backend_parameter_key       = var.enable_gateway_backend_deployment ? data.aws_kms_key.gateway_backend_parameters[0].arn : ""
+  gateway_backend_parameter_condition = { StringEquals = { "kms:ViaService" = "ssm.${var.aws_region}.amazonaws.com" } }
   gateway_backend_api_id = var.enable_gateway_backend_deployment ? try(
     regex("^https://([a-z0-9]+)\\.execute-api\\.", nonsensitive(data.aws_ssm_parameter.gateway_backend_api_url[0].value))[0],
     "",
@@ -111,6 +125,7 @@ resource "aws_iam_policy" "gateway_backend_ceiling" {
     # The AWS-managed Secrets Manager key is shared across the account. Limit
     # decrypt to this key, this service, and the three stable gateway secrets.
     { Sid = "AllowGatewaySecretDecrypt", Effect = "Allow", Action = "kms:Decrypt", Resource = local.gateway_backend_kms_key, Condition = local.gateway_backend_kms_condition },
+    { Sid = "AllowGatewayParameterDecrypt", Effect = "Allow", Action = "kms:Decrypt", Resource = local.gateway_backend_parameter_key, Condition = local.gateway_backend_parameter_condition },
     { Sid = "AllowLambdaKeyDescription", Effect = "Allow", Action = "kms:DescribeKey", Resource = local.gateway_backend_lambda_key },
     { Sid = "DenyOtherSecrets", Effect = "Deny", Action = "secretsmanager:GetSecretValue", NotResource = local.gateway_backend_secret_arns },
     { Sid = "DenyOtherExecutables", Effect = "Deny", Action = ["lambda:UpdateFunctionCode", "lambda:InvokeFunction"], NotResource = local.gateway_backend_lambdas },
@@ -169,6 +184,7 @@ resource "aws_iam_role_policy" "gateway_backend" {
     { Effect = "Allow", Action = "ssm:PutParameter", Resource = local.gateway_backend_ssm_write },
     { Effect = "Allow", Action = "secretsmanager:GetSecretValue", Resource = local.gateway_backend_secret_arns },
     { Effect = "Allow", Action = "kms:Decrypt", Resource = local.gateway_backend_kms_key, Condition = local.gateway_backend_kms_condition },
+    { Effect = "Allow", Action = "kms:Decrypt", Resource = local.gateway_backend_parameter_key, Condition = local.gateway_backend_parameter_condition },
     { Effect = "Allow", Action = "kms:DescribeKey", Resource = local.gateway_backend_lambda_key },
     { Effect = "Allow", Action = "s3:PutObject", Resource = concat(
       ["arn:aws:s3:::adp-terraform-state-${local.gateway_backend_account}/codebuild/src/${var.name_prefix}-gateway-build/*"],
