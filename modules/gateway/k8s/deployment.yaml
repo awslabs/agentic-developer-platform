@@ -465,6 +465,10 @@ spec:
             # environment; the API resolves assistant_ui and crew_dashboard strictly.
             - name: FEATURE_CHAT_ENABLED
               value: "__FEATURE_CHAT_ENABLED__"
+            - name: BG_PRODUCT_PROFILE_ENABLED
+              value: "__BG_PRODUCT_PROFILE_ENABLED__"
+            - name: BG_PRODUCT_ONBOARDING_ENABLED
+              value: "__BG_PRODUCT_ONBOARDING_ENABLED__"
             - name: FEATURE_ASSISTANT_UI_ENABLED
               value: "__FEATURE_ASSISTANT_UI_ENABLED__"
             - name: FEATURE_CREW_DASHBOARD

@@ -1,0 +1,8 @@
+"""Collect Product scenario names used by the deployment acceptance inventory."""
+
+
+def pytest_configure(config):
+    config.addinivalue_line("python_functions", "deploy_core_receipt")
+    config.addinivalue_line("python_functions", "reject_false_green")
+    config.addinivalue_line("python_functions", "rollout_recovery")
+    config.addinivalue_line("python_functions", "automatic_release_handoff")

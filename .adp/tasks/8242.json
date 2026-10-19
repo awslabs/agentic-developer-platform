@@ -1,0 +1,621 @@
+{
+  "version": 2,
+  "issue": 8242,
+  "updated_at": "2026-10-19T21:42:55.976Z",
+  "node_address": "product-onboarding-8141/epic-8141/b01-build/d01",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Deliver the supported core capability with an auditable release",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "P2",
+      "title": "Prevent false-green release acceptance",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P3",
+      "title": "Recover safely without losing Product data or history",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "P4",
+      "title": "Automatically hand off only the right release for verification",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c-wire",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3",
+        "AC-04-t0"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "P5",
+      "title": "Make each deployment scenario independently checkable",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-04-c1",
+        "SCN-04-t1"
+      ],
+      "completed": 8,
+      "total": 8
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Keep unsupported onboarding disabled and bind core capability to the Gateway release receipt",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved exactly; candidate evidence is not runtime proof.",
+      "planStep": {
+        "id": "P1",
+        "title": "Deliver the supported core capability with an auditable release"
+      },
+      "commits": [
+        "a76e9a0"
+      ],
+      "started_at": "2026-10-19T20:16:45.896Z",
+      "finished_at": "2026-10-19T20:24:14.776Z",
+      "run_id": "orch:7f1de4d1-5ff2-5d1b-b979-695719ba9197",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved exactly; candidate evidence is not runtime proof."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run unit and workflow-fixture tests for capability flags and pinned API/CLI/schema receipts",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Relevant capability, Product, deployment and workflow tests passed on the prepared merge.",
+      "planStep": {
+        "id": "P1",
+        "title": "Deliver the supported core capability with an auditable release"
+      },
+      "started_at": "2026-10-19T20:24:14.776Z",
+      "finished_at": "2026-10-19T20:24:14.776Z",
+      "run_id": "orch:7f1de4d1-5ff2-5d1b-b979-695719ba9197",
+      "attempt": 1,
+      "checkpoint_note": "Relevant capability, Product, deployment and workflow tests passed on the prepared merge."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run live installed-CLI create/read and independent deployed-artifact readback",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Deferred to the assigned deployment owner; requires accepted dev scope, an eligible merged release and actual rollout. Not attempted in this repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Deliver the supported core capability with an auditable release"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred to the assigned deployment owner; requires accepted dev scope, an eligible merged release and actual rollout. Not attempted in this repair."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reject unselected, stale, or mismatched release evidence before acceptance",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved; rejection fixtures passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent false-green release acceptance"
+      },
+      "commits": [
+        "85a8cde"
+      ],
+      "started_at": "2026-10-19T20:24:14.776Z",
+      "finished_at": "2026-10-19T20:39:48.060Z",
+      "run_id": "orch:7f1de4d1-5ff2-5d1b-b979-695719ba9197",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; rejection fixtures passed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run preflight unit fixtures for a valid selected release",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Matching synthetic receipt and readback fixtures passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent false-green release acceptance"
+      },
+      "started_at": "2026-10-19T20:39:48.060Z",
+      "finished_at": "2026-10-19T20:39:48.060Z",
+      "run_id": "orch:7f1de4d1-5ff2-5d1b-b979-695719ba9197",
+      "attempt": 1,
+      "checkpoint_note": "Matching synthetic receipt and readback fixtures passed."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject empty or unknown Profile case selection in preflight fixture",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Missing, incomplete and unknown selection fixtures passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent false-green release acceptance"
+      },
+      "started_at": "2026-10-19T20:39:48.060Z",
+      "finished_at": "2026-10-19T20:39:48.060Z",
+      "run_id": "orch:7f1de4d1-5ff2-5d1b-b979-695719ba9197",
+      "attempt": 1,
+      "checkpoint_note": "Missing, incomplete and unknown selection fixtures passed."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject stale API or schema evidence in preflight fixture",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Stale source, schema and capability fixtures passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent false-green release acceptance"
+      },
+      "started_at": "2026-10-19T20:39:48.060Z",
+      "finished_at": "2026-10-19T20:39:48.060Z",
+      "run_id": "orch:7f1de4d1-5ff2-5d1b-b979-695719ba9197",
+      "attempt": 1,
+      "checkpoint_note": "Stale source, schema and capability fixtures passed."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject mismatched served artifact and health-only evidence in preflight fixture",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Artifact mismatch and health-only rejection fixtures passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent false-green release acceptance"
+      },
+      "started_at": "2026-10-19T20:39:48.060Z",
+      "finished_at": "2026-10-19T20:39:48.060Z",
+      "run_id": "orch:7f1de4d1-5ff2-5d1b-b979-695719ba9197",
+      "attempt": 1,
+      "checkpoint_note": "Artifact mismatch and health-only rejection fixtures passed."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Disable admissions before compatible rollback and retain recovery receipts",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing recovery implementation preserved; live readback remains pending.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover safely without losing Product data or history"
+      },
+      "commits": [
+        "f755a6a"
+      ],
+      "started_at": "2026-10-19T20:39:48.060Z",
+      "finished_at": "2026-10-19T20:56:46.115Z",
+      "run_id": "orch:7f1de4d1-5ff2-5d1b-b979-695719ba9197",
+      "attempt": 1,
+      "checkpoint_note": "Existing recovery implementation preserved; live readback remains pending."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run rollback-order and retained-receipt tests with owned fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Local recovery and rollback-order tests passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover safely without losing Product data or history"
+      },
+      "started_at": "2026-10-19T20:56:46.115Z",
+      "finished_at": "2026-10-19T20:56:46.115Z",
+      "run_id": "orch:7f1de4d1-5ff2-5d1b-b979-695719ba9197",
+      "attempt": 1,
+      "checkpoint_note": "Local recovery and rollback-order tests passed."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run live rollback/readback and durable owned-fixture cleanup",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Deferred to the assigned deployment owner; requires an actual first-slice Product and authorized compatible rollback. Not attempted in this repair.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover safely without losing Product data or history"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred to the assigned deployment owner; requires an actual first-slice Product and authorized compatible rollback. Not attempted in this repair."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Bind eligible automatic Gateway releases to their matching runtime verification",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing release-binding implementation preserved; manifest fixtures passed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Automatically hand off only the right release for verification"
+      },
+      "commits": [
+        "79e8e1b"
+      ],
+      "started_at": "2026-10-19T20:56:46.115Z",
+      "finished_at": "2026-10-19T21:00:35.047Z",
+      "run_id": "orch:7f1de4d1-5ff2-5d1b-b979-695719ba9197",
+      "attempt": 1,
+      "checkpoint_note": "Existing release-binding implementation preserved; manifest fixtures passed."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Connect the qualified release binding to the maintained Gateway workflow and verifier",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing workflow and runtime-reader wiring preserved.",
+      "planStep": {
+        "id": "P4",
+        "title": "Automatically hand off only the right release for verification"
+      },
+      "commits": [
+        "b08969f"
+      ],
+      "started_at": "2026-10-19T21:00:35.047Z",
+      "finished_at": "2026-10-19T21:04:39.809Z",
+      "run_id": "orch:7f1de4d1-5ff2-5d1b-b979-695719ba9197",
+      "attempt": 1,
+      "checkpoint_note": "Existing workflow and runtime-reader wiring preserved."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run release-binding unit and workflow-fixture tests for eligible deployment and adoption",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Local release-provider and workflow-provider suites passed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Automatically hand off only the right release for verification"
+      },
+      "started_at": "2026-10-19T21:04:39.809Z",
+      "finished_at": "2026-10-19T21:04:39.809Z",
+      "run_id": "orch:7f1de4d1-5ff2-5d1b-b979-695719ba9197",
+      "attempt": 1,
+      "checkpoint_note": "Local release-provider and workflow-provider suites passed."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Reject wrong-target or stale release evidence and reconcile retried runs",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Local refusal and retry fixtures passed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Automatically hand off only the right release for verification"
+      },
+      "commits": [
+        "3c6c6df"
+      ],
+      "started_at": "2026-10-19T21:04:39.809Z",
+      "finished_at": "2026-10-19T21:07:21.370Z",
+      "run_id": "orch:7f1de4d1-5ff2-5d1b-b979-695719ba9197",
+      "attempt": 1,
+      "checkpoint_note": "Local refusal and retry fixtures passed."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Qualify actual automatic dev deployment and correlated runtime receipt",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Deferred to the assigned deployment owner; requires the accepted-flow amendment, eligible merged release and actual runtime observation. Not attempted in this repair.",
+      "planStep": {
+        "id": "P4",
+        "title": "Automatically hand off only the right release for verification"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred to the assigned deployment owner; requires the accepted-flow amendment, eligible merged release and actual runtime observation. Not attempted in this repair."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Register the core deployment scenario in existing regression inventory",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing registration preserved; synthetic selection does not establish live acceptance.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make each deployment scenario independently checkable"
+      },
+      "commits": [
+        "dfc7486"
+      ],
+      "started_at": "2026-10-19T21:07:21.370Z",
+      "finished_at": "2026-10-19T21:10:57.034Z",
+      "run_id": "orch:7f1de4d1-5ff2-5d1b-b979-695719ba9197",
+      "attempt": 1,
+      "checkpoint_note": "Existing registration preserved; synthetic selection does not establish live acceptance."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run selected deploy_core_receipt scenario with pinned local fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Named local scenario passed; live verification remains AC-01-t2.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make each deployment scenario independently checkable"
+      },
+      "started_at": "2026-10-19T21:10:57.034Z",
+      "finished_at": "2026-10-19T21:10:57.034Z",
+      "run_id": "orch:7f1de4d1-5ff2-5d1b-b979-695719ba9197",
+      "attempt": 1,
+      "checkpoint_note": "Named local scenario passed; live verification remains AC-01-t2."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Register strict false-green rejection scenario",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing registration preserved.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make each deployment scenario independently checkable"
+      },
+      "commits": [
+        "e9feb66"
+      ],
+      "started_at": "2026-10-19T21:10:57.034Z",
+      "finished_at": "2026-10-19T21:12:59.720Z",
+      "run_id": "orch:7f1de4d1-5ff2-5d1b-b979-695719ba9197",
+      "attempt": 1,
+      "checkpoint_note": "Existing registration preserved."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run reject_false_green scenario with missing, stale, and mismatched fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Named scenario and negative fixtures passed.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make each deployment scenario independently checkable"
+      },
+      "started_at": "2026-10-19T21:12:59.720Z",
+      "finished_at": "2026-10-19T21:12:59.720Z",
+      "run_id": "orch:7f1de4d1-5ff2-5d1b-b979-695719ba9197",
+      "attempt": 1,
+      "checkpoint_note": "Named scenario and negative fixtures passed."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Register owned-fixture recovery scenario",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing registration preserved; live recovery remains pending.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make each deployment scenario independently checkable"
+      },
+      "commits": [
+        "a042885"
+      ],
+      "started_at": "2026-10-19T21:12:59.720Z",
+      "finished_at": "2026-10-19T21:15:25.066Z",
+      "run_id": "orch:7f1de4d1-5ff2-5d1b-b979-695719ba9197",
+      "attempt": 1,
+      "checkpoint_note": "Existing registration preserved; live recovery remains pending."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run rollout_recovery scenario against local fixture and preserved receipt",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Named local scenario passed; live recovery remains AC-03-t2.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make each deployment scenario independently checkable"
+      },
+      "started_at": "2026-10-19T21:15:25.066Z",
+      "finished_at": "2026-10-19T21:15:25.066Z",
+      "run_id": "orch:7f1de4d1-5ff2-5d1b-b979-695719ba9197",
+      "attempt": 1,
+      "checkpoint_note": "Named local scenario passed; live recovery remains AC-03-t2."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Register automatic release handoff scenario",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing registration preserved; not live-graded.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make each deployment scenario independently checkable"
+      },
+      "commits": [
+        "ac4bd06"
+      ],
+      "started_at": "2026-10-19T21:15:25.066Z",
+      "finished_at": "2026-10-19T21:19:33.351Z",
+      "run_id": "orch:7f1de4d1-5ff2-5d1b-b979-695719ba9197",
+      "attempt": 1,
+      "checkpoint_note": "Existing registration preserved; not live-graded."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run automatic_release_handoff scenario with correlated fixture",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Named local scenario passed; live qualification remains AC-04-t3.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make each deployment scenario independently checkable"
+      },
+      "started_at": "2026-10-19T21:19:33.351Z",
+      "finished_at": "2026-10-19T21:19:33.351Z",
+      "run_id": "orch:7f1de4d1-5ff2-5d1b-b979-695719ba9197",
+      "attempt": 1,
+      "checkpoint_note": "Named local scenario passed; live qualification remains AC-04-t3."
+    },
+    {
+      "id": "AC-04-t0",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Test exact dev manifest target, inputs, workflow pins and deployment refusals with unit fixtures",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Manifest and deployment-refusal fixtures passed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Automatically hand off only the right release for verification"
+      },
+      "started_at": "2026-10-19T21:00:35.047Z",
+      "finished_at": "2026-10-19T21:00:35.047Z",
+      "run_id": "orch:7f1de4d1-5ff2-5d1b-b979-695719ba9197",
+      "attempt": 1,
+      "checkpoint_note": "Manifest and deployment-refusal fixtures passed."
+    }
+  ]
+}

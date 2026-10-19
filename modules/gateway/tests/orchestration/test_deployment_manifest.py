@@ -1041,11 +1041,48 @@ class TestShippedManifest:
         assert entry.workflow.allowed_inputs["customer_account_id"] == frozenset({"879318057152"})
         assert entry.verification_adapter == "door-identity-verification"
 
+    def test_product_dev_gateway_binding_uses_verified_target_and_exact_pins(self):
+        manifest = load_packaged_manifest()
+        entry = manifest.entry("adp-dev-gateway")
+        assert entry.status is EntryStatus.ENABLED
+        assert entry.component_selectors == ("gateway-backend",)
+        assert entry.connection_id == "3cac43fc-f877-4cb0-9b36-9eb68244266c"
+        assert (entry.resource_kind, entry.resource_id) == ("eks-namespace", "adp-dev-eks-cluster/adp-gateway")
+        assert entry.workflow.path == ".github/workflows/gateway-deploy.yml"
+        assert entry.workflow.definition_revision == entry.artifact_revision == "8ccec3882c6ab9e9f4bf18cf148e5e0855aa0db4"
+        assert entry.workflow.allowed_inputs == {"environment": frozenset({"dev"})}
+        assert entry.verification_adapter == "gateway-health-verification"
+        assert manifest.entry("adp-dev-embark1-gateway").status is EntryStatus.UNRESOLVED
+        assert entry.workflow.correlation_input == "adp_correlation"
+
+        def resolve(**overrides):
+            arguments = dict(
+                entry_id=entry.entry_id,
+                component="gateway-backend",
+                policy_connection_ids=frozenset({entry.connection_id}),
+                target_lookup=lambda _: _target(resource_id=entry.resource_id),
+                requested_inputs={"environment": "dev"},
+                resolved_workflow_revision=entry.workflow.definition_revision,
+            )
+            arguments.update(overrides)
+            return resolve_manifest_entry(manifest, **arguments)
+
+        assert resolve().resolved
+        for overrides in (
+            {"policy_connection_ids": frozenset()},
+            {"component": "gateway-frontend"},
+            {"requested_inputs": {"environment": "prod"}},
+            {"requested_inputs": {"manual_source_revision": entry.artifact_revision}},
+            {"resolved_workflow_revision": "f" * 40},
+        ):
+            assert not resolve(**overrides).resolved
+
     def test_no_other_runtime_entry_is_enabled(self):
         """Runtime grants remain explicit after temporary flow-read verification is retired."""
         manifest = load_packaged_manifest()
         enabled = sorted(e.entry_id for e in manifest.entries if e.status is EntryStatus.ENABLED and not e.docs_only)
         assert enabled == [
+            "adp-dev-gateway",
             "adp-dev-knowledge-door",
             "adp-dev-tools-facade",
             "adp-dev-tools-interceptor",

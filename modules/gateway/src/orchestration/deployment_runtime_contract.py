@@ -99,6 +99,14 @@ class DevBoxRuntimeEvidence(StrictEvidence):
         return self
 
 
+class ProductRecoveryEvidence(StrictEvidence):
+    baseline_source_revision: Sha
+    baseline_image_digest: Digest
+    admissions_disabled_before_rollback: Literal[True]
+    migration_mode: Literal["retained"]
+    data_readback: Literal["pending"]
+
+
 class ReleaseArtifact(StrictEvidence):
     """Built artifact hashes published by the pinned workflow, before acceptance."""
 
@@ -114,6 +122,12 @@ class ReleaseArtifact(StrictEvidence):
     resource_id: Name
     component: Component
     image_digest: Digest | None = None
+    product_profile_enabled: bool | None = None
+    product_onboarding_enabled: bool | None = None
+    product_profile_schema_version: str | None = Field(default=None, pattern=r"^1\.0$")
+    migration_head: Name | None = None
+    cli_manifest_sha256: Hash | None = None
+    product_recovery: ProductRecoveryEvidence | None = None
     supervisor_image_digest: Digest | None = None
     manifests_sha256: Hash | None = None
     dev_box_receipt: DevBoxRuntimeEvidence | None = None
@@ -153,6 +167,10 @@ class ReleaseArtifact(StrictEvidence):
     def complete(self):
         if self.produced_at.tzinfo is None:
             raise ValueError("release evidence must carry an aware timestamp")
+        if self.product_recovery and (
+            self.component != "gateway-backend" or self.product_profile_enabled is not False or self.product_onboarding_enabled is not False
+        ):
+            raise ValueError("Product rollback must disable new admissions")
         if self.component == "dev-box":
             receipt = self.dev_box_receipt
             if (
@@ -265,6 +283,9 @@ class RuntimeComponent(StrictEvidence):
     observed_at: datetime
     # Actual SQL revision, compared with the heads in the verified running image.
     migration_head: Name | None = None
+    cli_manifest_sha256: Hash | None = None
+    product_profile_enabled: bool | None = None
+    product_onboarding_enabled: bool | None = None
     tick_digest: Digest | None = None
     pod_uids: list[Name] = Field(default_factory=list, max_length=100)
     asset_count: int = Field(default=0, ge=0, le=256)
@@ -312,6 +333,16 @@ class RuntimeComponent(StrictEvidence):
                 raise ValueError("insights runtime requires serving pods and infrastructure evidence")
         elif self.image_digest is None or not self.pod_uids or (self.component != "tools-facade" and not self.migration_head):
             raise ValueError("runtime requires serving pods and actual schema evidence")
+        if (
+            self.component == "gateway-backend"
+            and any(item is not None for item in (self.cli_manifest_sha256, self.product_profile_enabled, self.product_onboarding_enabled))
+            and (self.cli_manifest_sha256 is None or self.product_profile_enabled is None or self.product_onboarding_enabled is None)
+        ):
+            raise ValueError("Product runtime evidence must include both admission flags and the served CLI manifest")
+        if self.component != "gateway-backend" and any(
+            item is not None for item in (self.cli_manifest_sha256, self.product_profile_enabled, self.product_onboarding_enabled)
+        ):
+            raise ValueError("Product runtime evidence belongs to the Gateway backend")
         if self.component == "gateway-backend" and self.tick_digest != self.image_digest:
             raise ValueError("scheduled tick must match the gateway release digest")
         if self.component != "knowledge-door" and self.door_probe_path is not None:

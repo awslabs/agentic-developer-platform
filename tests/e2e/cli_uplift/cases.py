@@ -69,6 +69,7 @@ SUITES = (
     "github",
     "parity",
     "harness",
+    "product-profile",
     # #5413. One installed CLI serving three deployments at once, which no other
     # suite can express: every suite above runs a single deployment, so a crossed
     # endpoint, token or proxy is invisible to all of them.
@@ -566,6 +567,41 @@ DIAGNOSTICS = (
         "vault-lifecycle",
         "Owned synthetic credential and unverified identity lifecycle with cleanup",
         (EC2, PLATFORM, COGNITO, VAULT_LIFECYCLE),
+    ),
+    Case(
+        "PR01",
+        "#8242",
+        "product-profile",
+        "Pinned Product API, schema and installed CLI agree with the deployed release; unavailable cases cannot pass",
+        (EC2, PLATFORM),
+    ),
+    Case(
+        "PR01-C01",
+        "#8242",
+        "product-profile",
+        "SCN-01 deploy_core_receipt: selected API/CLI/schema evidence agrees with the release",
+        (EC2, PLATFORM),
+    ),
+    Case(
+        "PR01-C02",
+        "#8242",
+        "product-profile",
+        "SCN-02 reject_false_green: missing, stale or mismatched release evidence cannot pass",
+        (EC2, PLATFORM),
+    ),
+    Case(
+        "PR01-C03",
+        "#8242",
+        "product-profile",
+        "SCN-03 rollout_recovery: owned Product history survives disabled admissions and compatible rollback",
+        (EC2, PLATFORM),
+    ),
+    Case(
+        "PR01-C04",
+        "#8242",
+        "product-profile",
+        "SCN-04 automatic_release_handoff: eligible automatic Gateway run binds its runtime receipt to the accepted release",
+        (EC2, PLATFORM),
     ),
 )
 BY_ID = {case.id: case for case in (*CASES, LOGIN_CHECKPOINT, *DIAGNOSTICS)}

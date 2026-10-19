@@ -262,6 +262,85 @@ def check_served_cli_hashes(cfg, expected_hashes, record, *, fetch=None):
     return served
 
 
+PRODUCT_RELEASE_CASES = frozenset(
+    {
+        "deploy_core_receipt",
+        "reject_false_green",
+        "rollout_recovery",
+        "automatic_release_handoff",
+    }
+)
+
+
+def check_product_release(cfg, selected, receipt, runtime, record):
+    """Reject absent selections and release/runtime drift before Product acceptance."""
+    import re
+
+    require(
+        isinstance(selected, list | tuple | set)
+        and len(selected) == len(PRODUCT_RELEASE_CASES)
+        and set(selected) == PRODUCT_RELEASE_CASES,
+        "Product release case selection is missing, incomplete or unknown",
+    )
+    require(
+        isinstance(receipt, dict) and isinstance(runtime, dict),
+        "Product release requires a pinned receipt and independent runtime observation",
+    )
+    require(
+        re.fullmatch(r"[0-9a-f]{40}", str(receipt.get("source_revision", "")))
+        and receipt["source_revision"] == cfg["expected_revision"],
+        "Product release source is missing or stale",
+    )
+    require(
+        re.fullmatch(r"[0-9a-f]{40}", str(receipt.get("workflow_revision", "")))
+        and type(receipt.get("run_attempt")) is int
+        and receipt["run_attempt"] > 0,
+        "Product release workflow or attempt is not pinned",
+    )
+    require(
+        receipt.get("product_profile_enabled") is True
+        and receipt.get("product_onboarding_enabled") is False
+        and receipt.get("product_profile_schema_version") == "1.0",
+        "Product release capability is not the approved core slice",
+    )
+    require(
+        re.fullmatch(r"sha256:[0-9a-f]{64}", str(receipt.get("image_digest", "")))
+        and re.fullmatch(r"[0-9a-f]{64}", str(receipt.get("cli_manifest_sha256", "")))
+        and isinstance(receipt.get("migration_head"), str)
+        and receipt["migration_head"],
+        "Product release image, CLI or migration head is unpinned",
+    )
+    require(
+        runtime.get("source_revision") == receipt["source_revision"]
+        and runtime.get("image_digest") == receipt["image_digest"]
+        and runtime.get("migration_head") == receipt["migration_head"],
+        "Product runtime source, image or schema differs from the release",
+    )
+    require(
+        record.get("served_cli_hashes", {}).get("command-manifest.json")
+        == receipt["cli_manifest_sha256"],
+        "Product served CLI differs from the release",
+    )
+    api = runtime.get("api")
+    require(
+        isinstance(api, dict)
+        and api.get("authenticated") is True
+        and api.get("product_profile_schema_version")
+        == receipt["product_profile_schema_version"]
+        and api.get("product_profile_enabled") is True
+        and api.get("product_onboarding_enabled") is False,
+        "Product API capability readback is missing; health alone cannot pass",
+    )
+    record["product_release_check"] = {
+        "cases": sorted(PRODUCT_RELEASE_CASES),
+        "source_revision": receipt["source_revision"],
+        "image_digest": receipt["image_digest"],
+        "migration_head": receipt["migration_head"],
+        "cli_manifest_sha256": receipt["cli_manifest_sha256"],
+        "run_attempt": receipt["run_attempt"],
+    }
+
+
 def check_harness_isolation(auth_helper_text, record):
     """The BG_CONFIG_DIR contract.
 

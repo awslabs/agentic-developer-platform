@@ -155,7 +155,13 @@ gh workflow run eval-cli-uplift.yml --repo aws-e/adp --ref main \
 ```
 
 Suites: `assistant`, `capability-contrast`, `usage-exports`, `nightly`, `hosted-coding`, `hosted-chat`, `vault-lifecycle`, `hierarchy-lifecycle`, `knowledge-lifecycle`, `knowledge`, `machine-lifecycle`, `budget-lifecycle`, `story-reads`, `research`, `tenant-isolation`, `login`, `install`, `admin`, `personal-aws`, `routing`, `inference`,
-`github`, `parity`, `harness`, `multi-deployment`, `superplane`, `full`.
+`github`, `parity`, `harness`, `multi-deployment`, `superplane`, `product-profile`, `full`.
+
+The `product-profile` suite registers a non-passing Product release case. Its preflight
+requires all four D01 scenario selections, a pinned release receipt and separate API,
+schema, image and served CLI observations. Until a reviewed runtime evidence reader
+and the actual Product journey are registered, it refuses to run or leaves the case
+not-run; a healthy gateway or an installed CLI alone cannot accept the release.
 
 The `knowledge` checkpoint runs E01 installation, login and E32 knowledge command
 qualification only. It does not start indexing or inference. Engine dispatches

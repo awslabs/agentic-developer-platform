@@ -61,6 +61,8 @@ class TestFeaturesDefaults:
             "FEATURE_NEW_UI_ENABLED",
             "FEATURE_SUPERPLANE_ENABLED",
             "FEATURE_AGENT_MODELS_ENABLED",
+            "BG_PRODUCT_PROFILE_ENABLED",
+            "BG_PRODUCT_ONBOARDING_ENABLED",
             "AGENT_CONTEXT_ENABLED",
         ]:
             monkeypatch.delenv(var, raising=False)
@@ -70,6 +72,8 @@ class TestFeaturesDefaults:
         data = response.json()
         assert data == {
             "features": {
+                "product_profile": False,
+                "product_onboarding": False,
                 "chat": True,
                 "assistant_ui": False,
                 "crew_dashboard": False,

@@ -145,3 +145,31 @@ async def read_scope_denial(test_client, db_session, app, member, valid_token_co
     denied_replay = await test_client.post("/v1/products", json=REQUEST, headers=HEADERS)
     assert denied_replay.status_code == 403
     assert ids["product_id"] not in denied_replay.text
+
+
+@pytest.mark.asyncio
+async def test_disabled_product_admission_preserves_reads(test_client, monkeypatch, db_session, member):
+    monkeypatch.delenv("BG_PRODUCT_PROFILE_ENABLED")
+    response = await test_client.post("/v1/products", json=REQUEST, headers=HEADERS)
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "product_profile_disabled"
+    assert (await test_client.get("/v1/products")).status_code == 200
+    assert await counts(db_session) == [0, 0, 0, 0, 0]
+
+
+@pytest.mark.asyncio
+async def test_recovery_retains_product_history_and_replay_receipt(test_client, db_session, member, monkeypatch):
+    created = await test_client.post("/v1/products", json=REQUEST, headers=HEADERS)
+    assert created.status_code == 201
+    product_id, project_id = created.json()["product_id"], created.json()["project_id"]
+    original = await counts(db_session)
+    monkeypatch.setenv("BG_PRODUCT_PROFILE_ENABLED", "false")
+    assert (await test_client.post("/v1/products", json=REQUEST, headers=HEADERS)).status_code == 503
+    assert (await test_client.get(f"/v1/products/{product_id}/projects/{project_id}")).status_code == 200
+    assert (await test_client.get(f"/v1/products/{product_id}/projects/{project_id}/changes")).status_code == 200
+    assert (await test_client.get("/v1/products")).json()["items"][0]["id"] == product_id
+    assert await counts(db_session) == original
+    monkeypatch.setenv("BG_PRODUCT_PROFILE_ENABLED", "true")
+    replay = await test_client.post("/v1/products", json=REQUEST, headers=HEADERS)
+    assert replay.status_code == 201 and replay.json() == created.json()
+    assert await counts(db_session) == original

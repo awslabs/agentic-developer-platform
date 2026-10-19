@@ -40,6 +40,8 @@ def build():
         AWS_REGION="us-east-1",
         ENVIRONMENT="dev",
         AWS_SECRET_ACCESS_KEY="never-publish",
+        ADP_PRODUCT_PROFILE_ENABLED="false",
+        ADP_PRODUCT_ONBOARDING_ENABLED="false",
     )
     authenticated_account = env["ACCOUNT_ID"]
 
@@ -53,7 +55,30 @@ def test_producer_backend_hashes_actual_image_and_never_exports_credentials(buil
     env, read = build
     release = ReleaseArtifact.model_validate(producer.produce(env, "gateway-backend", read))
     assert release.image_digest == DIGEST and release.source_revision == SHA
+    assert release.product_profile_enabled is False
+    assert release.product_onboarding_enabled is False
+    assert release.product_profile_schema_version == "1.0"
+    assert release.migration_head == producer.migration_head(ROOT / "modules/gateway/alembic/versions")
+    assert release.cli_manifest_sha256 == hashlib.sha256((ROOT / "modules/gateway/cli/command-manifest.json").read_bytes()).hexdigest()
     assert "never-publish" not in release.model_dump_json()
+
+
+@pytest.mark.parametrize("flag", ["ADP_PRODUCT_PROFILE_ENABLED", "ADP_PRODUCT_ONBOARDING_ENABLED"])
+def test_backend_receipt_requires_resolved_rollout_flags(build, flag):
+    env, read = build
+    env.pop(flag)
+    with pytest.raises(ValueError, match="rollout flags"):
+        producer.produce(env, "gateway-backend", read)
+
+
+def test_migration_head_refuses_missing_parents_and_multiple_heads(tmp_path):
+    (tmp_path / "first.py").write_text('revision = "first"\ndown_revision = "missing"\n')
+    with pytest.raises(ValueError, match="complete head"):
+        producer.migration_head(tmp_path)
+    (tmp_path / "first.py").write_text('revision = "first"\ndown_revision = None\n')
+    (tmp_path / "other.py").write_text('revision = "other"\ndown_revision = None\n')
+    with pytest.raises(ValueError, match="complete head"):
+        producer.migration_head(tmp_path)
 
 
 def test_frontend_producer_hashes_exact_bytes_and_rejects_symlinks(build, tmp_path):
@@ -117,7 +142,7 @@ async def release_provider(build):
     env, read = build
     document = producer.produce(env, "gateway-backend", read)
     context = WorkflowContext(
-        **{k: v for k, v in document.items() if k not in {"component", "image_digest", "assets", "produced_at"}},
+        **{k: v for k, v in document.items() if k in WorkflowContext.model_fields},
         resource_kind="eks-namespace",
         inputs={"environment": "dev"},
         correlation="",
@@ -273,3 +298,60 @@ async def test_s3_release_read_falls_back_to_dev_when_the_context_environment_is
     ctx.provider.evidence_store = SimpleNamespace(read=read)
     await ctx.provider.release(ctx.binding, ctx.run, "gateway-backend")
     assert reads[0]["environment"] == "dev"
+
+
+def test_relocated_actions_producer_resolves_candidate_from_workflow_workspace(build, tmp_path):
+    env, read = build
+    env["GITHUB_WORKSPACE"] = str(ROOT)
+    relocated_path = tmp_path / "release-evidence.py"
+    relocated_path.write_bytes((ROOT / "modules/gateway/scripts/deployment-release-evidence.py").read_bytes())
+    selected = importlib.util.spec_from_file_location("relocated_release", relocated_path)
+    module = importlib.util.module_from_spec(selected)
+    selected.loader.exec_module(module)
+    release = ReleaseArtifact.model_validate(module.produce(env, "gateway-backend", read))
+    assert release.migration_head == producer.migration_head(ROOT / "modules/gateway/alembic/versions")
+
+
+def test_product_recovery_release_keeps_prior_receipt_and_pending_readback(build, tmp_path):
+    env, read = build
+    env.update(RUNNER_TEMP=str(tmp_path), ADP_PROFILE_ROLLBACK="true")
+    previous = {
+        "baseline_source_revision": "c" * 40,
+        "baseline_image_digest": "sha256:" + "d" * 64,
+        "admissions_disabled_before_rollback": True,
+        "migration_mode": "retained",
+        "data_readback": "pending",
+    }
+    (tmp_path / "product-recovery.json").write_text(json.dumps(previous))
+    release = ReleaseArtifact.model_validate(producer.produce(env, "gateway-backend", read))
+    assert release.product_recovery.baseline_source_revision == previous["baseline_source_revision"]
+    assert release.product_recovery.data_readback == "pending"
+    env["ADP_PRODUCT_PROFILE_ENABLED"] = "true"
+    with pytest.raises(ValueError, match="disabled"):
+        producer.produce(env, "gateway-backend", read)
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("migration_mode", "downgrade"),
+        ("admissions_disabled_before_rollback", False),
+        ("data_readback", "passed"),
+    ],
+)
+def test_product_recovery_receipt_cannot_claim_unobserved_result(build, tmp_path, field, value):
+    env, read = build
+    env.update(RUNNER_TEMP=str(tmp_path), ADP_PROFILE_ROLLBACK="true")
+    previous = {
+        "baseline_source_revision": "c" * 40,
+        "baseline_image_digest": "sha256:" + "d" * 64,
+        "admissions_disabled_before_rollback": True,
+        "migration_mode": "retained",
+        "data_readback": "pending",
+    }
+    previous[field] = value
+    (tmp_path / "product-recovery.json").write_text(json.dumps(previous))
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        ReleaseArtifact.model_validate(producer.produce(env, "gateway-backend", read))

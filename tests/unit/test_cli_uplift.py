@@ -3954,6 +3954,28 @@ class RunResult:
         return json.loads(self._path.read_text())
 
 
+@pytest.mark.parametrize(
+    "suite,case_id",
+    [
+        ("product-profile", "PR01"),
+        ("case:PR01-C01", "PR01-C01"),
+        ("case:PR01-C02", "PR01-C02"),
+        ("case:PR01-C03", "PR01-C03"),
+        ("case:PR01-C04", "PR01-C04"),
+    ],
+)
+def test_product_preflight_without_runtime_reader_stops_before_allocating(
+    tmp_path, suite, case_id
+):
+    result = run_live_stages(tmp_path, extra=("--suite", suite))
+    assert result.code == 1
+    assert result.document["stages"]["preflight"] == "failed"
+    assert result.document["matrix"][case_id]["status"] == cases.NOT_RUN
+    assert "product_release_check" not in result.document["preflight"]
+    assert not result.document.get("instance_id")
+    assert not any(call[1] == "run_instances" for call in result.ports["aws"].calls)
+
+
 def test_default_stages_are_the_live_implementations_not_an_empty_mapping():
     """The exact regression: no `stages` argument must mean live, never nothing.
 

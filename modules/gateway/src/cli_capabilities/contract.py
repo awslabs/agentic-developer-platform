@@ -145,6 +145,8 @@ _STRICT_FEATURES = frozenset(
         "FEATURE_SUPERPLANE_ENABLED",
         "FEATURE_GITLAB_ENABLED",
         "FEATURE_NEW_UI_ENABLED",
+        "BG_PRODUCT_PROFILE_ENABLED",
+        "BG_PRODUCT_ONBOARDING_ENABLED",
     }
 )
 
@@ -234,9 +236,9 @@ _READINESS = {
 OPERATIONS = (
     Operation("product.list", summary="List accessible Products"),
     Operation("product.show", summary="Read an accessible Product profile"),
-    Operation("product.create", summary="Create a Product and new Project", mutates=True),
-    Operation("product.update", summary="Update an accessible Product profile", mutates=True),
-    Operation("product.lifecycle", summary="Archive or restore an accessible Product", mutates=True),
+    Operation("product.create", summary="Create a Product and new Project", feature="BG_PRODUCT_PROFILE_ENABLED", mutates=True),
+    Operation("product.update", summary="Update an accessible Product profile", feature="BG_PRODUCT_PROFILE_ENABLED", mutates=True),
+    Operation("product.lifecycle", summary="Archive or restore an accessible Product", feature="BG_PRODUCT_PROFILE_ENABLED", mutates=True),
     Operation("access.self.read", summary="Read membership access separately from login"),
     Operation("devbox.ssh.access", summary="Request temporary SSH access to an owned running Dev Box", readiness="devbox_ssh", mutates=True),
     Operation("access.self.request", summary="Submit a pending request to join an existing tenant", mutates=True),

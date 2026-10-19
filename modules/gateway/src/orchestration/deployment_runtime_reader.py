@@ -25,7 +25,8 @@ AWS_BOUNDS = Config(connect_timeout=3, read_timeout=10, retries={"total_max_atte
 MAX_RESPONSE = 8 * 1024 * 1024
 # The pod's own cluster CA; equality with the described cluster CA proves co-location.
 SERVICE_ACCOUNT_CA = Path("/var/run/secrets/kubernetes.io/serviceaccount/ca.crt")
-SCHEMA_PROBE = """import asyncio,json
+SCHEMA_PROBE = """import asyncio,hashlib,json,os
+from pathlib import Path
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy import text
@@ -37,7 +38,14 @@ async def probe():
         await connection.execute(text("SET LOCAL statement_timeout = '8s'"))
         await connection.execute(text("SET LOCAL lock_timeout = '3s'"))
         rows=(await connection.execute(text('SELECT version_num FROM alembic_version'))).scalars().all()
-        print(json.dumps({'database_heads':sorted(rows),'image_heads':sorted(ScriptDirectory.from_config(Config('/app/alembic.ini')).get_heads())}))
+        manifest=Path('/app/cli/command-manifest.json')
+        print(json.dumps({
+            'database_heads':sorted(rows),
+            'image_heads':sorted(ScriptDirectory.from_config(Config('/app/alembic.ini')).get_heads()),
+            'cli_manifest_sha256':hashlib.sha256(manifest.read_bytes()).hexdigest() if manifest.is_file() else None,
+            'product_profile_enabled':os.getenv('BG_PRODUCT_PROFILE_ENABLED'),
+            'product_onboarding_enabled':os.getenv('BG_PRODUCT_ONBOARDING_ENABLED'),
+        }))
     await engine.dispose()
 asyncio.run(asyncio.wait_for(probe(), timeout=12))
 """
@@ -433,7 +441,7 @@ class KubernetesRuntime:
         proof = json.loads(output)
         return uid, proof.get("internal_allowed"), proof.get("external_denied")
 
-    def schema(self, pod):
+    def schema(self, pod, *, product=False):
         name, uid = pod["metadata"]["name"], pod["metadata"]["uid"]
         require(bool(re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,252}", name)), "deployment_pod_name_invalid")
         path = f"/api/v1/namespaces/{quote(self.namespace, safe='')}/pods/{quote(name, safe='')}/exec"
@@ -480,9 +488,18 @@ class KubernetesRuntime:
         heads = proof.get("database_heads")
         require(isinstance(heads, list) and len(heads) == 1 and heads == proof.get("image_heads"), "deployment_migration_not_at_single_head")
         require(isinstance(heads[0], str) and 1 <= len(heads[0]) <= 128, "deployment_migration_head_invalid")
+        if product:
+            require(
+                isinstance(proof.get("cli_manifest_sha256"), str)
+                and re.fullmatch(r"[0-9a-f]{64}", proof["cli_manifest_sha256"])
+                and proof.get("product_profile_enabled") in {"true", "false"}
+                and proof.get("product_onboarding_enabled") in {"true", "false"},
+                "deployment_product_probe_incomplete",
+            )
+            return proof
         return heads[0]
 
-    def gateway(self, *, digest, source_revision, account, region):
+    def gateway(self, *, digest, source_revision, account, region, product=None):
         ns = quote(self.namespace, safe="")
         deployment = self.get(f"/apis/apps/v1/namespaces/{ns}/deployments/bedrockgateway")
         desired, status, metadata = deployment["spec"].get("replicas", 1), deployment.get("status", {}), deployment["metadata"]
@@ -497,6 +514,14 @@ class KubernetesRuntime:
         expected = {registry + ":" + source_revision, registry + "@" + digest}
         containers = [c for c in deployment["spec"]["template"]["spec"]["containers"] if c["name"] == "bedrockgateway"]
         require(len(containers) == 1 and containers[0]["image"] in expected, "deployment_gateway_revision_mismatch")
+        if product is not None:
+            env = containers[0].get("env", [])
+            for name, enabled in (
+                ("BG_PRODUCT_PROFILE_ENABLED", product.product_profile_enabled),
+                ("BG_PRODUCT_ONBOARDING_ENABLED", product.product_onboarding_enabled),
+            ):
+                values = [item.get("value") for item in env if item.get("name") == name]
+                require(values == [str(enabled).lower()], "deployment_product_admissions_mismatch")
         replicas = self.resources(f"/apis/apps/v1/namespaces/{ns}/replicasets")
         owners = {
             row["metadata"]["uid"]
@@ -520,7 +545,18 @@ class KubernetesRuntime:
                 and any(c.get("type") == "Ready" and c.get("status") == "True" for c in pod.get("status", {}).get("conditions", [])),
                 "deployment_serving_pod_not_at_release",
             )
-            heads.add(self.schema(pod))
+            proof = self.schema(pod, product=True) if product is not None else self.schema(pod)
+            if product is not None:
+                require(
+                    isinstance(proof, dict)
+                    and proof.get("product_profile_enabled") == str(product.product_profile_enabled).lower()
+                    and proof.get("product_onboarding_enabled") == str(product.product_onboarding_enabled).lower()
+                    and proof.get("cli_manifest_sha256") == product.cli_manifest_sha256
+                    and proof.get("database_heads") == [product.migration_head],
+                    "deployment_product_runtime_mismatch",
+                )
+                proof = product.migration_head
+            heads.add(proof)
             uids.append(pod["metadata"]["uid"])
         require(len(heads) == 1, "deployment_migration_evidence_inconsistent")
         # No acceptance on an observation which raced another rollout.
@@ -819,13 +855,29 @@ class PilotRuntimeReader:
                 observed_at=datetime.now(UTC),
                 asset_count=count,
             )
+        product = artifact if artifact.component == "gateway-backend" and artifact.product_profile_schema_version is not None else None
+        if product is not None:
+            require(
+                product.product_profile_enabled is not None
+                and product.product_onboarding_enabled is not None
+                and product.migration_head is not None
+                and product.cli_manifest_sha256 is not None,
+                "deployment_product_release_incomplete",
+            )
         kube = self.kubernetes(scoped, description, namespace)
         try:
+            options = {"product": product} if product is not None else {}
             uids, head = kube.gateway(
-                digest=artifact.image_digest, source_revision=artifact.source_revision, account=artifact.account_id, region=artifact.region
+                digest=artifact.image_digest,
+                source_revision=artifact.source_revision,
+                account=artifact.account_id,
+                region=artifact.region,
+                **options,
             )
         finally:
             kube.close()
+        if product is not None:
+            require(head == product.migration_head, "deployment_product_schema_mismatch")
         tick_digest = None
         if artifact.component == "gateway-backend":
             function = scoped.client("lambda", config=AWS_BOUNDS).get_function(
@@ -850,6 +902,9 @@ class PilotRuntimeReader:
             evidence_ref=evidence_ref,
             observed_at=datetime.now(UTC),
             migration_head=head,
+            cli_manifest_sha256=product.cli_manifest_sha256 if product is not None else None,
+            product_profile_enabled=product.product_profile_enabled if product is not None else None,
+            product_onboarding_enabled=product.product_onboarding_enabled if product is not None else None,
             tick_digest=tick_digest,
             pod_uids=uids,
         )

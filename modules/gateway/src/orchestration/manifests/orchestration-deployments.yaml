@@ -212,6 +212,29 @@ entries:
     rollback_adapter: ~
     docs_only: false
 
+  # Verified dev Gateway namespace; separate from the unresolved embark1 pilot.
+  # The accepted plan must also name this connection and target. A changed
+  # workflow requires a verified definition predecessor in the release binding;
+  # neither this baseline pin nor a branch name approves later workflow edits.
+  - entry_id: adp-dev-gateway
+    status: enabled
+    connection_id: 3cac43fc-f877-4cb0-9b36-9eb68244266c
+    component_selectors:
+      - gateway-backend
+    resource_kind: eks-namespace
+    resource_id: adp-dev-eks-cluster/adp-gateway
+    workflow:
+      path: .github/workflows/gateway-deploy.yml
+      definition_revision: 8ccec3882c6ab9e9f4bf18cf148e5e0855aa0db4
+      correlation_input: adp_correlation
+      allowed_inputs:
+        environment:
+          - dev
+    artifact_revision: 8ccec3882c6ab9e9f4bf18cf148e5e0855aa0db4
+    verification_adapter: gateway-health-verification
+    rollback_adapter: gateway-revision-rollback
+    docs_only: false
+
   # --------------------------------------------------------------------------
   # The existing pilot environment's gateway deployment.
   # --------------------------------------------------------------------------

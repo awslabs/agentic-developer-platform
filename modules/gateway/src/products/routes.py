@@ -22,6 +22,7 @@ from src.admin.access_control import AccessControl
 from src.admin.config import Permission
 from src.admin.exceptions import AccessDeniedError
 from src.auth.dependencies import get_current_user
+from src.features.routes import _is_enabled_strict
 from src.products.models import Product, ProductChange, ProductOperation, ProductProjectBinding, Project
 from src.shared.config import get_settings
 from src.shared.database import get_db
@@ -47,6 +48,11 @@ class ProductRoute(APIRoute):
 
 router = APIRouter(prefix="/v1/products", tags=["products"], route_class=ProductRoute)
 KEY_PATTERN = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
+
+
+def require_profile_admission():
+    if not _is_enabled_strict("BG_PRODUCT_PROFILE_ENABLED"):
+        raise HTTPException(503, detail={"code": "product_profile_disabled"})
 
 
 class ProjectSelection(BaseModel):
@@ -155,7 +161,7 @@ def profile(product: Product, project: Project) -> dict:
     }
 
 
-@router.post("", status_code=201, operation_id="createProduct")
+@router.post("", status_code=201, operation_id="createProduct", dependencies=[Depends(require_profile_admission)])
 async def create_product(
     request: CreateProduct,
     response: Response,
@@ -266,7 +272,7 @@ async def create_product(
     return await replay(operation)
 
 
-@router.patch("/{product_id}/projects/{project_id}", operation_id="updateProduct")
+@router.patch("/{product_id}/projects/{project_id}", operation_id="updateProduct", dependencies=[Depends(require_profile_admission)])
 async def update_product(
     product_id: str,
     project_id: str,
@@ -459,7 +465,7 @@ async def scoped_product(db: AsyncSession, actor: TokenContext, product_id: str,
     return member, pair[0], pair[1]
 
 
-@router.post("/{product_id}/projects/{project_id}/lifecycle", operation_id="changeLifecycle")
+@router.post("/{product_id}/projects/{project_id}/lifecycle", operation_id="changeLifecycle", dependencies=[Depends(require_profile_admission)])
 async def change_lifecycle(
     product_id: str,
     project_id: str,

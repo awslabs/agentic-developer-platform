@@ -50,6 +50,11 @@ on:
         required: false
         type: string
         default: ''
+      product_rollback:
+        description: 'Restore an exact protected compatible Product artifact; retain the expanded schema.'
+        required: false
+        type: boolean
+        default: false
       manual_source_revision:
         description: 'Manual deployment of an exact reviewed main ancestor; cannot accompany engine delivery inputs.'
         required: false
@@ -238,15 +243,16 @@ jobs:
           git show "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/deployment-release-evidence.py" > "$RUNNER_TEMP/adp-gateway-control/release-evidence.py"
           git show "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/sync-gateway-writers.py" > "$RUNNER_TEMP/adp-gateway-control/writers.py"
           git show "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/apply-gateway-deployment.py" > "$RUNNER_TEMP/adp-gateway-control/apply-deployment.py"
+          git show "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/product-profile-recovery.py" > "$RUNNER_TEMP/adp-gateway-control/product-recovery.py"
 
       - name: Resolve last successfully deployed revision
         id: deployed
         # Dev does not require assistant approval or a deployment baseline.
         # Non-dev approvals are validated by the guard; otherwise resolve evidence.
         if: >-
-          ${{ (inputs.environment || 'dev') != 'dev' &&
+          ${{ inputs.product_rollback || ((inputs.environment || 'dev') != 'dev' &&
           !(github.event_name == 'workflow_dispatch' && inputs.adp_approved_revision != '') &&
-          !(vars.ADP_ASSISTANT_APPROVED_TARGET == format('adp-gateway-deploy-{0}', inputs.environment || 'dev') && vars.ADP_ASSISTANT_APPROVED_REVISION != '') }}
+          !(vars.ADP_ASSISTANT_APPROVED_TARGET == format('adp-gateway-deploy-{0}', inputs.environment || 'dev') && vars.ADP_ASSISTANT_APPROVED_REVISION != '')) }}
         env:
           GH_TOKEN: ${{ github.token }}
           ADP_RECEIPT_TARGET: adp-gateway-deploy-${{ inputs.environment || 'dev' }}
@@ -314,7 +320,7 @@ jobs:
         run: python3 "$RUNNER_TEMP/adp-deployment-evidence/scripts/publish-deployment-evidence.py" context gateway-deploy.yml "$RUNNER_TEMP/adp-deployment-context/deployment-context.json"
 
       - name: Deploy budget tracker and pricing code
-        if: needs.changes.outputs.budget_lambdas == 'true'
+        if: needs.changes.outputs.budget_lambdas == 'true' && !inputs.product_rollback
         # These functions are provisioned by Terraform, but their source changes
         # must ship with the gateway. Update code only, before enabling new event
         # producers in the backend. Keep both archives in sync with budget-lambda/main.tf.
@@ -925,6 +931,10 @@ jobs:
         id: release
         env:
           ADP_INPUT_3965067AD6: ${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}
+          ADP_PROFILE_ROLLBACK: ${{ inputs.product_rollback || 'false' }}
+          ADP_MANUAL_SOURCE: ${{ inputs.manual_source_revision }}
+          ADP_APPROVED_ROLLBACK_SOURCE: ${{ vars.ADP_PRODUCT_COMPATIBLE_ROLLBACK_SOURCE }}
+          ADP_DEPLOYED_BASELINE_SOURCE: ${{ steps.deployed.outputs.baseline }}
         run: |
           set -euo pipefail
           RENDERED_DEPLOYMENT=$(mktemp)
@@ -981,6 +991,13 @@ jobs:
           fi
           echo "new UI shell for ${ENVIRONMENT}: ${FEATURE_NEW_UI_ENABLED}"
 
+          BG_PRODUCT_PROFILE_ENABLED=$(get_ssm "/adp/${ENVIRONMENT}/gateway/product-profile-enabled" "false")
+          BG_PRODUCT_ONBOARDING_ENABLED=$(get_ssm "/adp/${ENVIRONMENT}/gateway/product-onboarding-enabled" "false")
+          [[ "$BG_PRODUCT_PROFILE_ENABLED" == "true" ]] || BG_PRODUCT_PROFILE_ENABLED="false"
+          [[ "$BG_PRODUCT_ONBOARDING_ENABLED" == "true" ]] || BG_PRODUCT_ONBOARDING_ENABLED="false"
+          echo "profile_enabled=$BG_PRODUCT_PROFILE_ENABLED" >> "$GITHUB_OUTPUT"
+          echo "onboarding_enabled=$BG_PRODUCT_ONBOARDING_ENABLED" >> "$GITHUB_OUTPUT"
+
           # Basic saved mappings ship enabled. An explicit environment UI
           # override remains authoritative; protected worker activation is separate.
           PERSONA_MODEL_MAPPING_ENABLED=$(get_ssm "/adp/${ENVIRONMENT}/gateway/persona-model-mapping-enabled" "true")
@@ -1026,6 +1043,8 @@ jobs:
               -e "s|__FEATURE_AGENT_EXPLANATIONS_ENABLED__|${FEATURE_AGENT_EXPLANATIONS_ENABLED}|g" \
               -e "s|__FEATURE_AGENT_CONTROL_ENABLED__|${FEATURE_AGENT_CONTROL_ENABLED}|g" \
               -e "s|__FEATURE_NEW_UI_ENABLED__|${FEATURE_NEW_UI_ENABLED}|g" \
+              -e "s|__BG_PRODUCT_PROFILE_ENABLED__|${BG_PRODUCT_PROFILE_ENABLED}|g" \
+              -e "s|__BG_PRODUCT_ONBOARDING_ENABLED__|${BG_PRODUCT_ONBOARDING_ENABLED}|g" \
               -e "s|__FEATURE_AGENT_MODELS_ENABLED__|${FEATURE_AGENT_MODELS_ENABLED}|g" \
               -e "s|__FEATURE_CHAT_ENABLED__|${FEATURE_CHAT_ENABLED}|g" \
               -e "s|__FEATURE_ASSISTANT_UI_ENABLED__|${FEATURE_ASSISTANT_UI_ENABLED}|g" \
@@ -1036,10 +1055,27 @@ jobs:
 
           # Nullable schema expansion must finish before the new ORM can serve.
           # A bounded lock/index failure leaves the previous release serving.
-          python3 modules/gateway/scripts/migrate-before-rollout.py \
-            --manifest "$RENDERED_DEPLOYMENT" \
-            --image "$RELEASE_IMAGE" \
-            --namespace "${{ env.NAMESPACE }}"
+          if [ "$ADP_PROFILE_ROLLBACK" = "true" ]; then
+            test -n "$ADP_MANUAL_SOURCE" && test "$ADP_MANUAL_SOURCE" = "$ADP_INPUT_3965067AD6"
+            test "$ENVIRONMENT" = "dev"
+            test -n "$ADP_DEPLOYED_BASELINE_SOURCE"
+            test "$(aws ssm get-parameter --name "/adp/${ENVIRONMENT}/gateway/product-profile-enabled" --query Parameter.Value --output text)" = "false"
+            test "$(aws ssm get-parameter --name "/adp/${ENVIRONMENT}/gateway/product-onboarding-enabled" --query Parameter.Value --output text)" = "false"
+            BASELINE_IMAGE=$(python3 platform/scripts/resolve-ecr-image.py \
+              "${REGISTRY}/adp-gateway:${ADP_DEPLOYED_BASELINE_SOURCE}")
+            python3 "$RUNNER_TEMP/adp-gateway-control/product-recovery.py" \
+              --namespace "$NAMESPACE" --baseline-image "$BASELINE_IMAGE" \
+              --baseline-source "$ADP_DEPLOYED_BASELINE_SOURCE" \
+              --rollback-source "$ADP_INPUT_3965067AD6" \
+              --approved-source "$ADP_APPROVED_ROLLBACK_SOURCE" \
+              --candidate-manifest "$RENDERED_DEPLOYMENT" \
+              --receipt "$RUNNER_TEMP/product-recovery.json"
+          else
+            python3 modules/gateway/scripts/migrate-before-rollout.py \
+              --manifest "$RENDERED_DEPLOYMENT" \
+              --image "$RELEASE_IMAGE" \
+              --namespace "$NAMESPACE"
+          fi
           # Observe capacity after migration and refuse concurrent scale changes.
           # The maintained helper retains apply pruning and the same pinned image.
           python3 "$RUNNER_TEMP/adp-gateway-control/apply-deployment.py" \
@@ -1239,6 +1275,9 @@ jobs:
 
       - name: Record gateway-backend build evidence
         env:
+          ADP_PRODUCT_PROFILE_ENABLED: ${{ steps.release.outputs.profile_enabled }}
+          ADP_PRODUCT_ONBOARDING_ENABLED: ${{ steps.release.outputs.onboarding_enabled }}
+          ADP_PROFILE_ROLLBACK: ${{ inputs.product_rollback || 'false' }}
           GITHUB_REPOSITORY_ID: ${{ github.repository_id }}
           ADP_RELEASE_SOURCE: ${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}
           ADP_RELEASE_DEFINITION: ${{ github.workflow_sha }}
@@ -1274,6 +1313,7 @@ jobs:
       github.ref == 'refs/heads/main' && (
       always() &&
       github.event_name == 'workflow_dispatch' &&
+      !inputs.product_rollback &&
       needs.changes.outputs.frontend == 'true' &&
       (needs.deploy-backend.result == 'success' || needs.deploy-backend.result == 'skipped')
       )

@@ -17,7 +17,7 @@ import httpx
 import pytest
 import yaml
 
-from src.orchestration.deployment_manifest import WorkflowRef
+from src.orchestration.deployment_manifest import WorkflowRef, load_packaged_manifest
 from src.orchestration.deployment_workflow_provider import WorkflowProvider
 from src.orchestration.review_cycle import CycleBlockedError
 
@@ -95,6 +95,8 @@ async def provider(monkeypatch):
             )
         if path.endswith("/actions/runs"):
             return httpx.Response(200, json={"workflow_runs": [ctx.run]})
+        if path.endswith("/actions/runs/42"):
+            return httpx.Response(200, json=ctx.run)
         if path.endswith("/actions/runs/42/artifacts"):
             return httpx.Response(
                 200,
@@ -138,6 +140,64 @@ async def observe(ctx, **kwargs):
         inputs={"environment": "dev"},
         **kwargs,
     )
+
+
+def qualified_gateway(ctx):
+    entry = load_packaged_manifest().entry("adp-dev-gateway")
+    ctx.workflow = entry.workflow
+    ctx.target.resource_id = entry.resource_id
+    ctx.document["resource_id"] = entry.resource_id
+    ctx.definition = replace(
+        ctx.definition,
+        approved_revision=entry.workflow.definition_revision,
+        evidence_transport="s3-oidc-v1",
+    )
+
+    def read(**expected):
+        assert expected["environment"] == "dev" and expected["workflow_path"] == entry.workflow.path
+        if expected["attempt"] != 1:
+            return None
+        payload = json.dumps(ctx.document).encode()
+        return payload, hashlib.sha256(payload).hexdigest(), "s3://fixture/context?versionId=one"
+
+    ctx.provider.evidence_store = SimpleNamespace(read=Mock(side_effect=read))
+    return entry
+
+
+@pytest.mark.parametrize("failure", ["wrong_target", "stale_source", "stale_workflow", "stale_run", "different_attempt"])
+async def test_qualified_gateway_refuses_wrong_or_stale_run_evidence(provider, failure):
+    ctx = provider
+    entry = qualified_gateway(ctx)
+    if failure == "wrong_target":
+        ctx.document["resource_id"] = "unapproved-cluster/namespace"
+    elif failure == "stale_source":
+        ctx.document["source_revision"] = "c" * 40
+    elif failure == "stale_workflow":
+        ctx.document["workflow_revision"] = entry.workflow.definition_revision
+    elif failure == "stale_run":
+        ctx.run["head_sha"] = "d" * 40
+    else:
+        ctx.document["run_attempt"] = 2
+    with pytest.raises(CycleBlockedError):
+        await observe(ctx, run_id=42)
+    assert not any(method == "POST" for method, _ in ctx.calls)
+
+
+async def test_qualified_gateway_adopts_same_automatic_run_after_lost_response(provider):
+    ctx = provider
+    entry = qualified_gateway(ctx)
+    first, _ = await observe(ctx, run_id=42)
+    second, _ = await observe(ctx, run_id=42)
+    assert first.run_id == second.run_id == 42
+    assert first.run_attempt == second.run_attempt == 1
+    assert first.artifact_digest == second.artifact_digest
+    assert first.artifact_ref == second.artifact_ref == "s3://fixture/context?versionId=one"
+    assert first.context == second.context
+    assert first.context.resource_id == entry.resource_id
+    assert not any(method == "POST" for method, _ in ctx.calls)
+    ctx.run["run_attempt"] = 2
+    pending, incomplete = await observe(ctx, run_id=42)
+    assert pending is None and incomplete
 
 
 async def test_matching_push_workflow_is_observed_without_dispatch(provider):

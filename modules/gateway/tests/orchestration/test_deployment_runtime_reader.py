@@ -152,6 +152,123 @@ def test_all_serving_replicas_are_owned_ready_at_digest_and_schema(cluster):
     cluster.kube.schema.assert_called_once_with(cluster.pod)
 
 
+def test_operations_release_requires_product_receipt_for_verified_gateway_target():
+    from src.orchestration.deployment_manifest import load_packaged_manifest
+    from src.orchestration.operations_runtime_evidence import require_product_release
+
+    entry = load_packaged_manifest().entry("adp-dev-gateway")
+    complete = artifact(
+        product_profile_enabled=True,
+        product_onboarding_enabled=False,
+        product_profile_schema_version="1.0",
+        migration_head="060_example",
+        cli_manifest_sha256="c" * 64,
+    )
+    require_product_release(entry, complete)
+    with pytest.raises(CycleBlockedError, match="product_release_incomplete"):
+        require_product_release(entry, artifact())
+    with pytest.raises(CycleBlockedError, match="product_release_incomplete"):
+        require_product_release(
+            entry,
+            artifact(
+                product_profile_enabled=True,
+                product_onboarding_enabled=True,
+                product_profile_schema_version="1.0",
+                migration_head="060_example",
+                cli_manifest_sha256="c" * 64,
+            ),
+        )
+
+
+def test_product_release_observes_cli_and_flags_on_ready_pods(cluster, pilot):
+    release = artifact(
+        product_profile_enabled=True,
+        product_onboarding_enabled=False,
+        product_profile_schema_version="1.0",
+        migration_head="060_example",
+        cli_manifest_sha256="c" * 64,
+    )
+    cluster.deployment["spec"]["template"]["spec"]["containers"][0]["env"] = [
+        {"name": "BG_PRODUCT_PROFILE_ENABLED", "value": "true"},
+        {"name": "BG_PRODUCT_ONBOARDING_ENABLED", "value": "false"},
+    ]
+    cluster.kube.schema.return_value = {
+        "database_heads": ["060_example"],
+        "product_profile_enabled": "true",
+        "product_onboarding_enabled": "false",
+        "cli_manifest_sha256": "c" * 64,
+    }
+    uids, head = gateway_product(cluster, release)
+    assert uids == ["pod-uid"] and head == release.migration_head
+    cluster.kube.schema.assert_called_once_with(cluster.pod, product=True)
+    result = inspect(pilot, release)
+    assert result.migration_head == release.migration_head
+    assert result.cli_manifest_sha256 == release.cli_manifest_sha256
+    assert result.product_profile_enabled is True and result.product_onboarding_enabled is False
+    assert pilot.kube.gateway.call_args.kwargs["product"] == release
+
+
+def gateway_product(cluster, release):
+    return cluster.kube.gateway(
+        digest=DIGEST,
+        source_revision=SHA,
+        account=ACCOUNT,
+        region=REGION,
+        product=release,
+    )
+
+
+@pytest.mark.parametrize("failure", ["missing_flags", "duplicate_flag", "wrong_flag", "missing_cli", "wrong_cli", "wrong_pod_flag"])
+def test_product_release_rejects_unverified_served_artifact(cluster, failure):
+    release = artifact(
+        product_profile_enabled=True,
+        product_onboarding_enabled=False,
+        product_profile_schema_version="1.0",
+        migration_head="060_example",
+        cli_manifest_sha256="c" * 64,
+    )
+    env = [
+        {"name": "BG_PRODUCT_PROFILE_ENABLED", "value": "true"},
+        {"name": "BG_PRODUCT_ONBOARDING_ENABLED", "value": "false"},
+    ]
+    cluster.deployment["spec"]["template"]["spec"]["containers"][0]["env"] = env
+    cluster.kube.schema.return_value = {
+        "database_heads": ["060_example"],
+        "product_profile_enabled": "true",
+        "product_onboarding_enabled": "false",
+        "cli_manifest_sha256": "c" * 64,
+    }
+    if failure == "missing_flags":
+        env.pop()
+    elif failure == "duplicate_flag":
+        env.append(env[0])
+    elif failure == "wrong_flag":
+        env[0]["value"] = "false"
+    elif failure == "missing_cli":
+        cluster.kube.schema.return_value.pop("cli_manifest_sha256")
+    elif failure == "wrong_cli":
+        cluster.kube.schema.return_value["cli_manifest_sha256"] = "d" * 64
+    else:
+        cluster.kube.schema.return_value["product_profile_enabled"] = "false"
+    with pytest.raises(CycleBlockedError):
+        gateway_product(cluster, release)
+
+
+def test_product_release_rejects_schema_drift_and_incomplete_receipt(pilot):
+    release = artifact(
+        product_profile_enabled=True,
+        product_onboarding_enabled=False,
+        product_profile_schema_version="1.0",
+        migration_head="060_example",
+        cli_manifest_sha256="c" * 64,
+    )
+    pilot.kube.gateway.return_value = (["pod-uid"], "old_schema")
+    with pytest.raises(CycleBlockedError, match="product_schema_mismatch"):
+        inspect(pilot, release)
+    with pytest.raises(CycleBlockedError, match="product_release_incomplete"):
+        inspect(pilot, artifact(product_profile_schema_version="1.0"))
+
+
 @pytest.mark.parametrize(
     "failure", ["no_replicas", "old_generation", "partial_rollout", "old_spec", "old_pod", "unready", "wrong_owner", "migration", "rollout_race"]
 )
@@ -208,6 +325,42 @@ def test_schema_probe_refuses_old_or_multiple_database_heads(heads):
             kube.schema({"metadata": {"name": "pod-one", "uid": "pod-uid"}})
     assert kube.websocket.call_args.kwargs["proxy"] is None
     assert "SET TRANSACTION READ ONLY" in SCHEMA_PROBE
+
+
+@pytest.mark.parametrize("missing", [None, "cli_manifest_sha256", "product_profile_enabled", "product_onboarding_enabled"])
+def test_product_probe_requires_observed_flags_and_cli_bytes(missing):
+    from contextlib import nullcontext
+    from unittest.mock import patch
+
+    kube = object.__new__(KubernetesRuntime)
+    kube.namespace, kube.endpoint, kube.tls = "namespace", "https://cluster.test", object()
+    kube.scoped, kube.description = object(), {"name": "cluster"}
+    kube.get = Mock(return_value={"metadata": {"uid": "pod-uid"}})
+    proof = {
+        "database_heads": ["head"],
+        "image_heads": ["head"],
+        "cli_manifest_sha256": "c" * 64,
+        "product_profile_enabled": "true",
+        "product_onboarding_enabled": "false",
+    }
+    if missing:
+        proof.pop(missing)
+    channel = Mock(subprotocol="v4.channel.k8s.io")
+    channel.recv.side_effect = [b"\x01" + json.dumps(proof).encode(), b'\x03{"status":"Success"}']
+    kube.websocket = Mock(return_value=nullcontext(channel))
+    with patch("src.orchestration.deployment_runtime_reader.eks_token", return_value="scoped-token"):
+        if missing:
+            with pytest.raises(CycleBlockedError, match="product_probe_incomplete"):
+                kube.schema({"metadata": {"name": "pod-one", "uid": "pod-uid"}}, product=True)
+        else:
+            assert kube.schema({"metadata": {"name": "pod-one", "uid": "pod-uid"}}, product=True) == proof
+    assert "/app/cli/command-manifest.json" in SCHEMA_PROBE
+
+
+def test_product_runtime_requires_complete_flags_and_served_cli_hash(pilot):
+    result = inspect(pilot)
+    with pytest.raises(ValueError, match="Product runtime evidence"):
+        RuntimeComponent.model_validate({**result.model_dump(mode="json"), "product_profile_enabled": True})
 
 
 def test_runtime_model_rejects_unproven_success():

@@ -221,6 +221,14 @@ def preflight_stage(cfg, ports):
         preflight.check_served_cli_hashes(
             cfg, expected_hashes, record, fetch=http.get_bytes
         )
+        if any(case_id.startswith("PR01") for case_id in ctx["matrix"]):
+            evidence = ports.get("product_release_evidence")
+            if evidence is None:
+                raise preflight.PreflightError(
+                    "Product release evidence reader is unavailable"
+                )
+            selection, receipt, runtime = evidence()
+            preflight.check_product_release(cfg, selection, receipt, runtime, record)
         # Carried into the instance payload so "the gateway serves the release"
         # and "the instance installed the release" are the same assertion.
         ctx["expected_hashes"] = expected_hashes
