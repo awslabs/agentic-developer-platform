@@ -14,6 +14,7 @@ BaseHTTPMiddleware hang bug when inner middleware short-circuits.
 """
 
 import logging
+import os
 import time
 import uuid
 
@@ -21,6 +22,7 @@ from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from src.shared.logging import clear_request_context, get_request_id, set_request_context
+from src.shared.performance_diagnostics import finish_pressure_capture, start_pressure_capture
 from src.shared.schemas.auth import TokenContext
 from src.shared.timing import get_timings
 
@@ -76,6 +78,7 @@ class LoggingMiddleware:
         request = Request(scope, receive, send)
 
         start_time = time.monotonic()
+        pressure_done = start_pressure_capture(os.getenv("BG_DIAGNOSTIC_DATABASE_URL"), request_id) if not should_skip else None
 
         if not should_skip:
             _log_request_start(request)
@@ -141,6 +144,7 @@ class LoggingMiddleware:
             )
             raise
         finally:
+            finish_pressure_capture(pressure_done)
             clear_request_context()
 
 

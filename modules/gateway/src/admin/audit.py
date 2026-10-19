@@ -15,6 +15,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.admin.audit_operation import current_operation
+from src.shared.accounting_health import AUDIT_WRITE_FAILURES, record_health_event
 from src.shared.models.audit import AuditLog
 from src.shared.schemas.auth import TokenContext
 
@@ -124,6 +125,7 @@ async def write_admin_audit(
         )
         await db.flush()
     except Exception:  # noqa: BLE001
+        record_health_event(AUDIT_WRITE_FAILURES)
         if not best_effort:
             raise
         logger.exception(
@@ -170,6 +172,7 @@ async def write_admin_audit_on_refusal(
         )
         await db.commit()
     except Exception:  # noqa: BLE001 — the refusal must survive an audit-write failure
+        record_health_event(AUDIT_WRITE_FAILURES)
         logger.exception(
             "Could not record admin audit refusal",
             extra={"action": action, "actor": actor.user_id},

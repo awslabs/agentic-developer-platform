@@ -432,6 +432,12 @@ spec:
                   name: bedrockgateway-secrets
                   key: BG_GITHUB_APP_PRIVATE_KEY
                   optional: true
+            - name: BG_DIAGNOSTIC_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: bedrockgateway-secrets
+                  key: diagnostic-database-url
+                  optional: true
             # Issue #144: Tracing configuration
             # X-Ray tracing via CloudWatch Observability addon's OTLP receiver
             - name: BG_OTEL_ENABLED

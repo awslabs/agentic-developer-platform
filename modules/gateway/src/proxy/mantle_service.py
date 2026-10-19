@@ -56,8 +56,10 @@ from src.proxy.bedrock_enforcement import RoutingDecision, resolve_routing_decis
 from src.proxy.mantle_auth import MantleAuth, SigV4MantleAuth
 from src.proxy.service import _current_client_tool
 from src.proxy.stream_handler import SSEBoundary
+from src.shared.accounting_health import METERING_UNCONFIRMED, METERING_WRITE_FAILURES, record_health_event
 from src.shared.database import get_session_factory
 from src.shared.exceptions import BedrockGatewayError
+from src.shared.metrics import emit_stream_outcome
 from src.shared.schemas.auth import TokenContext
 from src.usage.service import UsageService
 
@@ -744,6 +746,7 @@ class MantlePassthroughService:
                             "status_code": result_status,
                         },
                     )
+                    emit_stream_outcome(outcome)
                     if finalizer_task is None and not settled and outcome != "settlement_unconfirmed":
                         await finalize_usage(result_status)
 
@@ -907,6 +910,7 @@ class MantlePassthroughService:
                 session_factory=get_session_factory(),
             )
         except MissingUsageError:
+            record_health_event(METERING_UNCONFIRMED)
             logger.warning("Mantle response has absent or invalid usage; no settlement emitted", extra={"request_id": request_id, "model": model})
         except Exception as exc:
             # Session acquisition can fail before the helper's own guarded read.
@@ -980,7 +984,8 @@ class MantlePassthroughService:
                 )
                 persisted = True
         except Exception as exc:  # noqa: BLE001 - metering must not break the proxy
-            logger.warning("Failed to write mantle usage_logs row", extra={"error": str(exc), "model": model})
+            record_health_event(METERING_WRITE_FAILURES)
+            logger.warning("Failed to write mantle usage_logs row", extra={"error_type": type(exc).__name__})
             await reconcile_budget_reservation(
                 context=context,
                 request_id=request_id,

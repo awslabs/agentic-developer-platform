@@ -74,7 +74,7 @@ async def open_stream(service, context):
         (None, 502, "upstream_stream_incomplete"),
     ],
 )
-async def test_interrupted_stream_reports_error_without_replay_or_false_completion(context, caplog, error, status, code):
+async def test_interrupted_stream_reports_error_without_replay_or_false_completion(context, caplog, capsys, error, status, code):
     stream = ScriptedStream([DELTA], error)
     service, client = service_for(stream)
     with caplog.at_level(logging.INFO, logger="src.proxy.mantle_service"):
@@ -94,6 +94,27 @@ async def test_interrupted_stream_reports_error_without_replay_or_false_completi
     assert service._log_usage.call_args.kwargs["retain_failed_bound"] is True
     assert stream.closed
     assert "mantle stream completed" not in caplog.text
+    exported = [json.loads(line) for line in capsys.readouterr().out.splitlines() if '"StreamOutcome"' in line]
+    assert len(exported) == 1
+    expected = {"upstream_stream_timeout": "read_timeout", "upstream_stream_error": "transport_error", "upstream_stream_incomplete": "premature_eof"}
+    assert exported[0]["stream_outcome"] == expected[code]
+    assert exported[0]["_aws"]["CloudWatchMetrics"][0]["Dimensions"] == [["stream_outcome"]]
+
+
+async def test_incomplete_stream_metric_excludes_seeded_model_payload(context, caplog, capsys):
+    private_delta = DELTA.replace(b'"ok"', b'"test-private-prompt test-private-token test-private-tenant"')
+    stream = ScriptedStream([private_delta])
+    service, client = service_for(stream)
+    async with client:
+        received = [chunk async for chunk in await open_stream(service, context)]
+
+    assert received[0] == private_delta
+    assert b"upstream_stream_incomplete" in received[1]
+    metric_output = capsys.readouterr().out
+    assert json.loads(metric_output)["stream_outcome"] == "premature_eof"
+    for marker in ("test-private-prompt", "test-private-token", "test-private-tenant"):
+        assert marker not in metric_output
+        assert marker not in caplog.text
 
 
 @pytest.mark.parametrize("error", [None, httpx.ReadTimeout("quiet upstream")])

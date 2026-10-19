@@ -624,6 +624,9 @@ async def test_blocked_persistence_cannot_withhold_measured_settlement(metering,
 @pytest.mark.asyncio
 @pytest.mark.parametrize("path", ["/v1/messages", "/v1/chat/completions", "/bedrock/invoke"])
 async def test_unconfirmed_receipt_route_error_is_explicitly_nonretryable(metering, path):
+    from src.shared.accounting_health import METERING_WRITE_FAILURES
+
+    failures = METERING_WRITE_FAILURES._value.get()
     metering.usage.log_request.side_effect = RuntimeError("database unavailable")
     proxy = ProxyService(MockPoolService(Client(USAGE)))
     app = FastAPI()
@@ -637,6 +640,7 @@ async def test_unconfirmed_receipt_route_error_is_explicitly_nonretryable(meteri
     assert response.json()["detail"]["error"] == "usage_settlement_unconfirmed"
     assert response.json()["detail"]["details"] == {"retryable": False}
     metering.usage.log_request.assert_awaited_once()
+    assert METERING_WRITE_FAILURES._value.get() == failures + 1
 
 
 @pytest.mark.asyncio

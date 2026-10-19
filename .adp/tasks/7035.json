@@ -1,0 +1,509 @@
+{
+  "version": 2,
+  "issue": 7035,
+  "updated_at": "2026-10-19T19:33:11.460Z",
+  "node_address": "gateway-performance-7030/epic-7030/foundation/diagnostics",
+  "flow_id": "79251b14-80aa-4586-8152-c1292f52aba4",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Make missing metric delivery detectable without broadening permissions",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "P2",
+      "title": "Capture safe evidence while a database request or stream fails",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "P3",
+      "title": "Keep diagnostics bounded and separate from accounting",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4",
+        "AC-03-t5"
+      ],
+      "completed": 6,
+      "total": 7
+    },
+    {
+      "id": "P4",
+      "title": "Provide a reproducible operator verification and safe handoff",
+      "status": "blocked",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-01-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "P5",
+      "title": "Keep current-base integration checks accurate without broadening permissions",
+      "status": "done",
+      "taskIds": [
+        "BASE-t1"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Expose gateway metric-export delivery and failures without guessing IAM permissions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/shared/metrics.py"
+      ],
+      "note": "Existing implementation preserved; local emission only.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make missing metric delivery detectable without broadening permissions"
+      },
+      "started_at": "2026-10-19T19:33:11.460Z",
+      "finished_at": "2026-10-19T19:33:11.460Z",
+      "run_id": "d340f814-9873-521c-a122-9acb26515245",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; local emission only."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway metrics unit tests with failed-export fixture",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/shared/test_metrics.py"
+      ],
+      "note": "Prior 374-passed focused-run evidence retained; unchanged code.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make missing metric delivery detectable without broadening permissions"
+      },
+      "started_at": "2026-10-19T19:33:11.460Z",
+      "finished_at": "2026-10-19T19:33:11.460Z",
+      "run_id": "d340f814-9873-521c-a122-9acb26515245",
+      "attempt": 1,
+      "checkpoint_note": "Prior 374-passed focused-run evidence retained; unchanged code."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify live metric arrival and effective allowed/denied namespace policy",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Requires the selected deployed target, actual producer role and private live evidence; not performed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make missing metric delivery detectable without broadening permissions"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Requires the selected deployed target, actual producer role and private live evidence; not performed."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Capture a capped active database-blocker graph on a separate diagnostic connection",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/shared/performance_diagnostics.py"
+      ],
+      "note": "Existing implementation preserved; controlled real-PostgreSQL execution remains pending.",
+      "planStep": {
+        "id": "P2",
+        "title": "Capture safe evidence while a database request or stream fails"
+      },
+      "started_at": "2026-10-19T19:33:11.460Z",
+      "finished_at": "2026-10-19T19:33:11.460Z",
+      "run_id": "d340f814-9873-521c-a122-9acb26515245",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; controlled real-PostgreSQL execution remains pending."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Wire database pressure and incomplete-stream outcomes into correlated lifecycle diagnostics",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved; no pool-checkout-hook claim.",
+      "planStep": {
+        "id": "P2",
+        "title": "Capture safe evidence while a database request or stream fails"
+      },
+      "started_at": "2026-10-19T19:33:11.460Z",
+      "finished_at": "2026-10-19T19:33:11.460Z",
+      "run_id": "d340f814-9873-521c-a122-9acb26515245",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; no pool-checkout-hook claim."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway integration tests with controlled blocker and interrupted-stream fixtures",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/integration/test_performance_diagnostics.py"
+      ],
+      "note": "Prior simulated cases passed; real-lock case remains skipped without existing serving and diagnostic PostgreSQL connections.",
+      "planStep": {
+        "id": "P2",
+        "title": "Capture safe evidence while a database request or stream fails"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior simulated cases passed; real-lock case remains skipped without existing serving and diagnostic PostgreSQL connections."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run negative redaction tests with seeded secret, prompt, SQL-bind and tenant values",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior passing focused-run evidence retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Capture safe evidence while a database request or stream fails"
+      },
+      "started_at": "2026-10-19T19:33:11.460Z",
+      "finished_at": "2026-10-19T19:33:11.460Z",
+      "run_id": "d340f814-9873-521c-a122-9acb26515245",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing focused-run evidence retained."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run separate-connection sampler unit tests with timeout and concurrent-capture fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/shared/test_performance_diagnostics.py"
+      ],
+      "note": "Prior passing focused-run evidence retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Capture safe evidence while a database request or stream fails"
+      },
+      "started_at": "2026-10-19T19:33:11.460Z",
+      "finished_at": "2026-10-19T19:33:11.460Z",
+      "run_id": "d340f814-9873-521c-a122-9acb26515245",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing focused-run evidence retained."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run HTTP-path blocker and Responses-stream integration checks with simulated connection and interrupted stream",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior simulated-path and stream checks passed; not a real-lock pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Capture safe evidence while a database request or stream fails"
+      },
+      "started_at": "2026-10-19T19:33:11.460Z",
+      "finished_at": "2026-10-19T19:33:11.460Z",
+      "run_id": "d340f814-9873-521c-a122-9acb26515245",
+      "attempt": 1,
+      "checkpoint_note": "Prior simulated-path and stream checks passed; not a real-lock pass."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Bound optional diagnostic work and report exporter loss separately from inference",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved; health remains process-local.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep diagnostics bounded and separate from accounting"
+      },
+      "started_at": "2026-10-19T19:33:11.460Z",
+      "finished_at": "2026-10-19T19:33:11.460Z",
+      "run_id": "d340f814-9873-521c-a122-9acb26515245",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; health remains process-local."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Connect metering and audit failure-health signals to gateway outcomes",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved without changing required accounting authority.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep diagnostics bounded and separate from accounting"
+      },
+      "started_at": "2026-10-19T19:33:11.460Z",
+      "finished_at": "2026-10-19T19:33:11.460Z",
+      "run_id": "d340f814-9873-521c-a122-9acb26515245",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved without changing required accounting authority."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway tests with denied export and full diagnostic buffer fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/proxy/test_mantle_responses_settlement.py"
+      ],
+      "note": "Prior passing focused-run evidence retained.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep diagnostics bounded and separate from accounting"
+      },
+      "started_at": "2026-10-19T19:33:11.460Z",
+      "finished_at": "2026-10-19T19:33:11.460Z",
+      "run_id": "d340f814-9873-521c-a122-9acb26515245",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing focused-run evidence retained."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Compare matched local diagnostic-on/off latency with stated uncertainty",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/integration/test_diagnostic_latency.py"
+      ],
+      "note": "Prior local sensitivity result retained; it does not establish live overhead or throughput.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep diagnostics bounded and separate from accounting"
+      },
+      "started_at": "2026-10-19T19:33:11.460Z",
+      "finished_at": "2026-10-19T19:33:11.460Z",
+      "run_id": "d340f814-9873-521c-a122-9acb26515245",
+      "attempt": 1,
+      "checkpoint_note": "Prior local sensitivity result retained; it does not establish live overhead or throughput."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run guarded post-deployment campaign and measure export-failure overhead",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Requires a named live-validation owner, approved limits, deployed target and protected evidence; not performed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep diagnostics bounded and separate from accounting"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Requires a named live-validation owner, approved limits, deployed target and protected evidence; not performed."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run scoped export-health route and bounded-watcher tests with failed stdout and unauthorized callers",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior passing authorization and bounded-watcher checks retained.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep diagnostics bounded and separate from accounting"
+      },
+      "started_at": "2026-10-19T19:33:11.460Z",
+      "finished_at": "2026-10-19T19:33:11.460Z",
+      "run_id": "d340f814-9873-521c-a122-9acb26515245",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing authorization and bounded-watcher checks retained."
+    },
+    {
+      "id": "AC-03-t5",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run Bedrock and Responses metering failures and admin audit sink tests with required-reconciliation fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior passing focused-run evidence retained.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep diagnostics bounded and separate from accounting"
+      },
+      "started_at": "2026-10-19T19:33:11.460Z",
+      "finished_at": "2026-10-19T19:33:11.460Z",
+      "run_id": "d340f814-9873-521c-a122-9acb26515245",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing focused-run evidence retained."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Document the scoped namespace-verification and rollback procedure",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/runbooks/gateway-metric-export-verification.md",
+        "docs/runbooks/README.md"
+      ],
+      "note": "Existing public runbook preserved; no live operation performed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Provide a reproducible operator verification and safe handoff"
+      },
+      "started_at": "2026-10-19T19:33:11.460Z",
+      "finished_at": "2026-10-19T19:33:11.460Z",
+      "run_id": "d340f814-9873-521c-a122-9acb26515245",
+      "attempt": 1,
+      "checkpoint_note": "Existing public runbook preserved; no live operation performed."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Validate public documentation and verify the procedure against source policy",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "docs/runbooks/gateway-metric-export-verification.md"
+      ],
+      "note": "Previous source-policy verification and 1,616-file public-doc scan with zero findings retained; documentation unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Provide a reproducible operator verification and safe handoff"
+      },
+      "started_at": "2026-10-19T19:33:11.460Z",
+      "finished_at": "2026-10-19T19:33:11.460Z",
+      "run_id": "d340f814-9873-521c-a122-9acb26515245",
+      "attempt": 1,
+      "checkpoint_note": "Previous source-policy verification and 1,616-file public-doc scan with zero findings retained; documentation unchanged."
+    },
+    {
+      "id": "SCN-01-t2",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Execute scoped live-role allowed/denied namespace procedure and rollback check",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "docs/runbooks/gateway-metric-export-verification.md"
+      ],
+      "note": "Requires an operator-selected environment, actual role and private post-deployment evidence; not performed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Provide a reproducible operator verification and safe handoff"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Requires an operator-selected environment, actual role and private post-deployment evidence; not performed."
+    },
+    {
+      "id": "BASE-t1",
+      "kind": "test",
+      "criterion": "Prepared-base compatibility",
+      "title": "Correct stale IAM assertions while preserving narrowly scoped Crew lease permissions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/orchestration/test_intake_wiring_parity.py"
+      ],
+      "note": "Resolved the new base conflict while preserving exact permission bounds and removing the duplicate assertion. All 33 wiring tests and eight base-lineage regressions passed; six unsafe mutations rejected. Resolution staged, not committed.",
+      "planStep": {
+        "id": "P5",
+        "title": "Keep current-base integration checks accurate without broadening permissions"
+      },
+      "started_at": "2026-10-19T19:33:11.460Z",
+      "finished_at": "2026-10-19T19:33:11.460Z",
+      "run_id": "d340f814-9873-521c-a122-9acb26515245",
+      "attempt": 1,
+      "checkpoint_note": "Resolved the new base conflict while preserving exact permission bounds and removing the duplicate assertion. All 33 wiring tests and eight base-lineage regressions passed; six unsafe mutations rejected. Resolution staged, not committed."
+    }
+  ]
+}

@@ -10,17 +10,21 @@ exists" would replace a real hold with an understated charge. Issue #5226 routes
 that decision through the adapter that issued the bound.
 """
 
+import asyncio
 import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import fakeredis.aioredis
 import httpx
 import pytest
 
 from src.proxy import mantle_service
+from src.shared import metrics as metric_module
+from src.shared import performance_diagnostics as diagnostics
+from src.shared.accounting_health import METERING_UNCONFIRMED, METERING_WRITE_FAILURES
 from src.shared.schemas.auth import TokenContext
 
 MODEL = "openai.gpt-5.6-luna"
@@ -97,6 +101,90 @@ async def settled(settlement, usage, *, stream):
     logged = mantle_service.UsageService(None).log_request.await_args.kwargs
     assert logged["reservation_usage_known"] is kwargs["usage_known"]
     return kwargs
+
+
+async def test_usage_write_failure_retains_hold_and_reports_failure(settlement, caplog):
+    usage_service = mantle_service.UsageService(None)
+    usage_service.log_request.side_effect = RuntimeError("test-private-sql-bind")
+    failures = METERING_WRITE_FAILURES._value.get()
+
+    await call({"input_tokens": 500, "output_tokens": 16}, stream=False)
+
+    assert METERING_WRITE_FAILURES._value.get() == failures + 1
+    assert settlement.await_args.kwargs["usage_known"] is False
+    assert settlement.await_args.kwargs["retain_failed_bound"] is True
+    assert "test-private-sql-bind" not in caplog.text
+
+
+async def test_failed_optional_counter_cannot_skip_required_reservation_reconciliation(settlement, monkeypatch):
+    usage_service = mantle_service.UsageService(None)
+    usage_service.log_request.side_effect = RuntimeError("test-private-sql-bind")
+    monkeypatch.setattr(METERING_WRITE_FAILURES, "inc", MagicMock(side_effect=RuntimeError("test-telemetry-failure")))
+
+    await call({"input_tokens": 500, "output_tokens": 16}, stream=False)
+
+    settlement.assert_awaited_once()
+    assert settlement.await_args.kwargs["usage_known"] is False
+    assert settlement.await_args.kwargs["retain_failed_bound"] is True
+
+
+@pytest.mark.parametrize("metering_fails", [False, True])
+async def test_combined_export_denial_and_diagnostic_saturation_preserves_metering(settlement, monkeypatch, metering_fails):
+    class BrokenOutput:
+        def write(self, value):
+            raise OSError("test-private-export-error")
+
+        def flush(self):
+            raise OSError("test-private-export-error")
+
+    class DiagnosticConnection:
+        async def fetch(self, statement):
+            return [{"pid": pid, "blocker_pids": list(range(110)), "query_age_ms": 12} for pid in range(150)]
+
+        def terminate(self):
+            return None
+
+    monkeypatch.setattr(diagnostics.asyncpg, "connect", AsyncMock(return_value=DiagnosticConnection()))
+    observed = await diagnostics.capture_blockers("postgresql://private@localhost/fixture")
+    assert observed.status == "captured"
+    assert len(observed.blockers) == 100
+    assert len(observed.blockers[0].blocker_pids) == 100
+
+    service = mantle_service.UsageService(None)
+    if metering_fails:
+        service.log_request.side_effect = RuntimeError("test-private-sql-error")
+    monkeypatch.setattr(metric_module, "_last_export_warning_at", None)
+    before_export_attempts = metric_module.EMF_WRITE_ATTEMPTS._value.get()
+    before_export_failures = metric_module.EMF_WRITE_FAILURES._value.get()
+    before_drops = diagnostics.DIAGNOSTIC_DROPS._value.get()
+    before_metering_failures = METERING_WRITE_FAILURES._value.get()
+    watcher = diagnostics.start_pressure_capture("postgresql://private@localhost/fixture", "first")
+    assert watcher is not None
+    try:
+        assert diagnostics.start_pressure_capture("postgresql://private@localhost/fixture", "second") is None
+        with patch("sys.stdout", BrokenOutput()):
+            await call({"input_tokens": 500, "output_tokens": 16}, stream=True)
+    finally:
+        diagnostics.finish_pressure_capture(watcher)
+    await asyncio.sleep(0)
+
+    export_attempts = metric_module.EMF_WRITE_ATTEMPTS._value.get() - before_export_attempts
+    assert export_attempts >= 1
+    assert metric_module.EMF_WRITE_FAILURES._value.get() - before_export_failures == export_attempts
+    assert diagnostics.DIAGNOSTIC_DROPS._value.get() == before_drops + 1
+    assert METERING_WRITE_FAILURES._value.get() == before_metering_failures + int(metering_fails)
+    assert service.log_request.await_count == 1
+    assert settlement.await_args.kwargs["usage_known"] is not metering_fails
+    assert settlement.await_args.kwargs["retain_failed_bound"] is metering_fails
+
+
+async def test_missing_provider_usage_reports_unconfirmed_without_dropping_hold(settlement):
+    before = METERING_UNCONFIRMED._value.get()
+
+    await call(None, stream=False)
+
+    assert METERING_UNCONFIRMED._value.get() >= before + 1
+    assert settlement.await_args.kwargs["usage_known"] is False
 
 
 @pytest.mark.parametrize("stream", [False, True])

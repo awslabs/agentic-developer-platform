@@ -90,7 +90,10 @@ from src.admin.schemas import (
 from src.admin.service import AdminService
 from src.admin.team_membership_claims import commit_team_memberships
 from src.auth.dependencies import get_current_user  # Issue #133: Real Cognito JWT auth
+from src.shared.accounting_health import get_accounting_health
 from src.shared.database import get_db
+from src.shared.metrics import get_emf_export_health
+from src.shared.performance_diagnostics import get_diagnostic_health
 from src.shared.schemas.admin import (
     DepartmentCreateRequest,
     DepartmentListResponse,
@@ -745,6 +748,16 @@ async def query_logs(
 
 
 # Dashboard Endpoints
+
+
+@router.get("/diagnostics/export-health")
+async def get_export_health(
+    access: Annotated[AccessControl, Depends(get_access_control)],
+    current_user: Annotated[TokenContext, Depends(get_current_user)],
+) -> dict[str, float]:
+    """Expose only process-local, aggregate diagnostic health to platform admins."""
+    access.require_platform_admin(current_user)
+    return {**get_emf_export_health(), **get_diagnostic_health(), **get_accounting_health()}
 
 
 @router.get("/dashboard/platform", response_model=PlatformDashboardResponse)

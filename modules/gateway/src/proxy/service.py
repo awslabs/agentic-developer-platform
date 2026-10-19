@@ -38,6 +38,7 @@ from src.proxy.schemas import (
     OpenAIChatCompletionResponse,
 )
 from src.proxy.stream_handler import StreamHandler
+from src.shared.accounting_health import METERING_UNCONFIRMED, METERING_WRITE_FAILURES, record_health_event
 from src.shared.database import get_session_factory
 from src.shared.exceptions import BedrockGatewayError
 from src.shared.interfaces.pool import IPoolService
@@ -603,6 +604,7 @@ class ProxyService(IProxyService):
                     priced.usage["cache_creation_input_tokens"] if priced.usage["raw"]["cache_creation_input_tokens"] is not None else None
                 )
             except Exception as exc:
+                record_health_event(METERING_UNCONFIRMED)
                 logger.warning("Provider usage could not be priced", extra={"request_id": request_id, "error": str(exc)})
                 # Do not invent zero-token success or emit a legacy-priced event
                 # when the provider omitted usage or source verification failed.
@@ -680,9 +682,10 @@ class ProxyService(IProxyService):
                         destination_region=pricing_capture.routing.endpoint_region if pricing_capture and pricing_capture.routing else None,
                     )
             except Exception as exc:
+                record_health_event(METERING_WRITE_FAILURES)
                 logger.warning(
                     "Failed to write usage_logs row",
-                    extra={"error": str(exc), "model": model},
+                    extra={"error_type": type(exc).__name__},
                 )
                 await reconcile_budget_reservation(
                     context=context,
@@ -712,6 +715,7 @@ class ProxyService(IProxyService):
                 async with asyncio.timeout(CLAUDE_PERSISTENCE_TIMEOUT_SECONDS):
                     return await persist_usage()
             except TimeoutError:
+                record_health_event(METERING_UNCONFIRMED)
                 # The existing estimate remains held; never perform an unbounded
                 # second Redis attempt after this finalizer's deadline.
                 context._budget_accounting_incomplete = True

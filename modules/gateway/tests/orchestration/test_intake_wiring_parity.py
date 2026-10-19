@@ -229,7 +229,11 @@ class TestTheGrantIsReadOnlyAndNarrow:
         statements = re.split(r'Sid\s*=\s*"', _without_comments(intake_tf))
         # The chat plane and Crew lease have separate, bounded write grants.
         # Check their exact scope below, preserving the legacy-intake guard.
-        effective = "".join(part for part in statements if not part.startswith(('ChatDataPlaneWrite"', 'CrewHostLeaseWrite"')))
+        effective = "".join(
+            part
+            for part in statements
+            if not part.startswith('ChatDataPlaneWrite"') and not (action == "dynamodb:DeleteItem" and part.startswith('CrewHostLeaseWrite"'))
+        )
         assert action not in effective, (
             f"gateway-intake-access.tf grants {action}, which this path must not have. "
             "See the class docstring: each of these turns a tested invariant back into an accident."
