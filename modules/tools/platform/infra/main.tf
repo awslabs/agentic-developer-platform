@@ -233,7 +233,13 @@ resource "aws_bedrockagentcore_gateway" "tools" {
   kms_key_arn     = var.gateway_kms_key_arn
   protocol_configuration {
     mcp {
-      search_type = "SEMANTIC"
+      # AgentCore rejects DYNAMIC MCP targets when semantic tool search is on.
+      # ADP discovers via tools/list and invokes explicit names; websearch is
+      # an independent target and does not depend on semantic tool search.
+      search_type = anytrue([
+        var.knowledge_door_endpoint != "", var.github_mediator_endpoint != "",
+        var.jira_mediator_endpoint != "", var.slack_mediator_endpoint != "",
+      ]) ? null : "SEMANTIC"
       # No MCP session configuration: the façade signs every request with a
       # per-call assertion and the interceptor binds it to exactly that
       # tools/list or tools/call. A stateful gateway would demand an

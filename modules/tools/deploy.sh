@@ -172,16 +172,17 @@ done
 target_ids=$(jq -c '.target_ids.value | values | select(type == "object") | [.[]] | select(length > 0 and all(.[]; type == "string" and length > 0)) | sort' "$workdir/outputs.json")
 [[ -n "$target_ids" ]] || { echo 'No valid gateway target IDs in Terraform outputs' >&2; exit 1; }
 mapfile -t target_list < <(jq -r '.[]' <<<"$target_ids")
-# AgentCore only synchronizes MCP-server and OpenAPI targets; Lambda targets
-# (the shared tools) are READY without a synchronization and the API rejects
-# SynchronizeGatewayTargets for them ("Target type LAMBDA is not supported").
+# Only DEFAULT MCP-server and OpenAPI targets synchronize their cached schemas.
+# DYNAMIC MCP targets discover capabilities on tools/list; Lambda targets also
+# become READY without a synchronization. Do not require cached-schema evidence
+# from these targets; the authenticated discovery smoke still covers them.
 # Record which targets were synchronized so readiness can require a
 # synchronization timestamp only where one can exist.
 : > "$workdir/synchronized-target-ids"
 for target_id in "${target_list[@]}"; do
   aws bedrock-agentcore-control get-gateway-target --gateway-identifier "$gateway_id" \
     --target-id "$target_id" --region "$region" --output json > "$workdir/target.json"
-  if jq -e '.targetConfiguration.mcp.lambda? != null' "$workdir/target.json" >/dev/null; then
+  if jq -e '.targetConfiguration.mcp.lambda? != null or .targetConfiguration.mcp.mcpServer.listingMode? == "DYNAMIC"' "$workdir/target.json" >/dev/null; then
     continue
   fi
   aws bedrock-agentcore-control synchronize-gateway-targets --gateway-identifier "$gateway_id" \

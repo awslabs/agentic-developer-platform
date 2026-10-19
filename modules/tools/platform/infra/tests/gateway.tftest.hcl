@@ -46,6 +46,7 @@ run "gateway_uses_bootstrapped_authority" {
       aws_bedrockagentcore_gateway.tools.role_arn == var.gateway_role_arn &&
       aws_bedrockagentcore_gateway.tools.kms_key_arn == var.gateway_kms_key_arn &&
       aws_bedrockagentcore_gateway.tools.authorizer_type == "AWS_IAM" &&
+      aws_bedrockagentcore_gateway.tools.protocol_configuration[0].mcp[0].search_type == "SEMANTIC" &&
       length(aws_bedrockagentcore_gateway.tools.protocol_configuration[0].mcp[0].session_configuration) == 0 &&
       aws_bedrockagentcore_gateway.tools.protocol_configuration[0].mcp[0].streaming_configuration[0].enable_response_streaming == true &&
       length(aws_bedrockagentcore_gateway.tools.interceptor_configuration) == 0 &&
@@ -205,6 +206,7 @@ run "knowledge_requires_private_execute_api_mediator" {
     condition = (
       aws_bedrockagentcore_gateway_target.knowledge[0].credential_provider_configuration[0].gateway_iam_role[0].service == "execute-api" &&
       aws_bedrockagentcore_gateway_target.knowledge[0].target_configuration[0].mcp[0].mcp_server[0].listing_mode == "DYNAMIC" &&
+      aws_bedrockagentcore_gateway.tools.protocol_configuration[0].mcp[0].search_type == null &&
       aws_bedrockagentcore_gateway_target.knowledge[0].target_configuration[0].mcp[0].mcp_server[0].resource_priority == 1000
     )
     error_message = "Knowledge must use IAM-authenticated dynamic private mediation, not direct Door transport."

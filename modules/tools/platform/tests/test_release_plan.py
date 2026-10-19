@@ -39,6 +39,24 @@ class ReleasePlanTests(unittest.TestCase):
         with self.assertRaisesRegex(Refused, "disabled"):
             self.check(gateway_change(), knowledge_change(), binding=None)
 
+    def test_dynamic_target_requires_semantic_search_disabled_before_apply(self):
+        gateway = gateway_change(["update"])
+        gateway["change"]["before"]["protocol_configuration"][0]["mcp"][0]["search_type"] = "SEMANTIC"
+        self.check(gateway, knowledge_change())
+        gateway["change"]["after"]["protocol_configuration"][0]["mcp"][0]["search_type"] = "SEMANTIC"
+        with self.assertRaisesRegex(Refused, "without semantic tool search"):
+            self.check(gateway, knowledge_change())
+        # Existing static targets retain semantic search when no dynamic target exists.
+        self.check(gateway, binding=None)
+        for protocol in (None, [], [{"mcp": []}]):
+            gateway["change"]["after"]["protocol_configuration"] = protocol
+            with self.subTest(protocol=protocol), self.assertRaises(Refused):
+                self.check(gateway, knowledge_change())
+        gateway = gateway_change()
+        gateway["change"]["after_unknown"]["protocol_configuration"] = [{"mcp": [{"search_type": True}]}]
+        with self.assertRaises(Refused):
+            self.check(gateway, knowledge_change())
+
     def test_provider_resource_priority_must_be_explicit_service_default(self):
         # AWS provider 6.68.0 makes this optional+computed. An omitted value
         # produces this nested unknown on first creation, even with a known URL.

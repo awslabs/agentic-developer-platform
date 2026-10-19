@@ -164,6 +164,20 @@ def gateway_identity(resources, account, region, environment):
         require(before.get(field) == expected and after.get(field) == expected,
                 "the existing gateway account, identity, role and authorizer must be preserved")
         require(not unknown(change.get("after_unknown", {}).get(field)), "gateway authority must be known before apply")
+    dynamic_targets = any(
+        server.get("listing_mode") == "DYNAMIC"
+        for target in resources if target.get("type") == "aws_bedrockagentcore_gateway_target"
+        for configuration in (target["change"].get("after") or {}).get("target_configuration", []) or []
+        for mcp in configuration.get("mcp", []) or []
+        for server in mcp.get("mcp_server", []) or []
+    )
+    if dynamic_targets:
+        protocol = after.get("protocol_configuration")
+        require(not unknown(change.get("after_unknown", {}).get("protocol_configuration"))
+                and isinstance(protocol, list) and len(protocol) == 1
+                and isinstance(protocol[0].get("mcp"), list) and len(protocol[0]["mcp"]) == 1
+                and protocol[0]["mcp"][0].get("search_type") in (None, ""),
+                "dynamic MCP targets require known gateway configuration without semantic tool search")
     return gateway_id, arn
 
 

@@ -89,7 +89,9 @@ case "$1 $2" in
     fi ;;
   'bedrock-agentcore-control get-gateway-target')
     while [[ $# -gt 0 ]]; do if [[ "$1" == --target-id ]]; then target_id=$2; break; fi; shift; done
-    if [[ "${FAKE_TARGET_TYPE:-}" == lambda ]]; then
+    if [[ "$target_id" == "${FAKE_DYNAMIC_TARGET:-}" ]]; then
+      printf '{"targetId":"%s","gatewayArn":"%s","status":"%s","updatedAt":"2026-01-01T00:00:00+00:00","targetConfiguration":{"mcp":{"mcpServer":{"listingMode":"DYNAMIC"}}}}\\n' "$target_id" "$FAKE_GATEWAY_ARN" "${FAKE_TARGET_STATUS:-READY}"
+    elif [[ "${FAKE_TARGET_TYPE:-}" == lambda ]]; then
       printf '{"targetId":"%s","gatewayArn":"%s","status":"%s","updatedAt":"2026-01-01T00:00:00+00:00","targetConfiguration":{"mcp":{"lambda":{"lambdaArn":"arn:aws:lambda:us-east-1:123456789012:function:shared"}}}}\\n' "$target_id" "$FAKE_GATEWAY_ARN" "${FAKE_TARGET_STATUS:-READY}"
     else
       printf '{"targetId":"%s","gatewayArn":"%s","status":"%s","lastSynchronizedAt":"2026-01-01T00:00:00Z"}\\n' "$target_id" "$FAKE_GATEWAY_ARN" "${FAKE_TARGET_STATUS:-READY}"
@@ -462,6 +464,19 @@ else:
         self.env["FAKE_TARGET_STATUS"] = "CREATING"
         result = self.invoke()
         self.assertNotEqual(result.returncode, 0)
+
+    def test_dynamic_target_skips_sync_while_cached_targets_still_sync(self):
+        self.env["FAKE_DYNAMIC_TARGET"] = "code-target"
+        self.env["FAKE_SYNC_REJECT_TARGET"] = "code-target"
+        result = self.invoke()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        writes = self.aws_log.read_text()
+        sync = [line for line in writes.splitlines() if "synchronize-gateway-targets" in line]
+        self.assertEqual(len(sync), 2)
+        self.assertTrue(all("code-target" not in line for line in sync))
+        self.assertIn("--name /adp/dev/tools/release", writes)
+        self.env["FAKE_TARGET_STATUS"] = "CREATING"
+        self.assertNotEqual(self.invoke().returncode, 0)
 
     def test_smoke_failures_cannot_publish(self):
         for scenario in ("authentication-failure", "discovery-failure", "wrong-gateway", "old-facade",

@@ -15,13 +15,17 @@ def target_revision_values(targets):
     """Canonical revision for independently read target metadata, shared by release/evaluation."""
     values = []
     for target in targets:
-        # MCP-server and OpenAPI targets carry a synchronization timestamp;
-        # Lambda targets are never synchronized, so their last update is the
-        # revision of the tool schema the gateway serves.
+        # DYNAMIC MCP targets discover on tools/list; their last update binds
+        # configuration, while the release separately binds the live listing.
+        # DEFAULT MCP/OpenAPI targets bind their cached-schema synchronization.
+        # Lambda targets bind their last configuration update.
         try:
-            if target.get("lastSynchronizedAt"):
+            mcp = target.get("targetConfiguration", {}).get("mcp", {})
+            if mcp.get("mcpServer", {}).get("listingMode") == "DYNAMIC":
+                timestamp = datetime.fromisoformat(target["updatedAt"])
+            elif target.get("lastSynchronizedAt"):
                 timestamp = datetime.fromisoformat(target["lastSynchronizedAt"])
-            elif target.get("targetConfiguration", {}).get("mcp", {}).get("lambda"):
+            elif mcp.get("lambda"):
                 timestamp = datetime.fromisoformat(target["updatedAt"])
             else:
                 raise ValueError

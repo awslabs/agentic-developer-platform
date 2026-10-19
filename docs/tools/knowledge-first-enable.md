@@ -109,6 +109,18 @@ target updates remain supported under their existing gateway and target IDs.
 use separate protected per-target bindings on this same private network; a
 Knowledge binding alone cannot authorize their creation.
 
+AgentCore does not support `DYNAMIC` targets on a gateway with semantic tool
+search enabled. Configuring a private mediator therefore removes the gateway's
+`search_type = "SEMANTIC"` setting in the same saved plan, before target
+creation. ADP uses `tools/list` and explicit tool names; the websearch target is
+independent of semantic tool search. Gateways without private mediators retain
+their previous search setting. The plan validator rejects dynamic targets when
+the gateway still enables semantic tool search or its configuration is unknown.
+The release synchronizes cached DEFAULT MCP/OpenAPI targets. DYNAMIC targets
+instead require READY configuration and authenticated live discovery; their
+configuration revision uses `updatedAt`, with the discovered tool-list hash
+recorded separately. See AWS's [MCP target listing modes](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-target-MCPservers.html).
+
 Before assuming the deployment role, the protected workflow compares
 `modules/tools/deploy.sh`, `release_plan.py` and `knowledge_overlay.py` with the running workflow revision.
 An older `manual_source_revision` cannot resurrect an older plan validator after

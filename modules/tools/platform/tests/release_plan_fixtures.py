@@ -33,6 +33,7 @@ def gateway_change(actions=None):
     identity = {
         "gateway_id": "example", "gateway_arn": GATEWAY_ARN,
         "role_arn": f"arn:aws:iam::{ACCOUNT}:role/adp-tools-dev-gateway", "authorizer_type": "AWS_IAM",
+        "protocol_configuration": [{"mcp": [{"search_type": None, "streaming_configuration": [{"enable_response_streaming": True}]}]}],
     }
     return {
         "mode": "managed", "type": "aws_bedrockagentcore_gateway", "address": "aws_bedrockagentcore_gateway.tools",
