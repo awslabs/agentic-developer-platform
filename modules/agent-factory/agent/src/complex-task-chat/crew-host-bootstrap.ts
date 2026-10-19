@@ -5,7 +5,7 @@ import { defaultProvider } from '@aws-sdk/credential-provider-node';
 import { CREW_MODEL_SHA256, renderCrewConfig } from './crew-kirocrew';
 import { crewGatewayEndpoint, discoverCrewHostRestore, isFreshCrewHostScope, readCrewInstanceId,
   withCrewHostRestoreGrant, type HostRestoreGrant, type HostRestoreScope } from './crew-host-bootstrap-client';
-import { readTrustedJson } from './crew-host-entrypoint';
+import { readTrustedJson } from './crew-host-trusted';
 
 const ROOT = '/run/adp';
 const PROFILE = '/opt/adp/crew/current/profile.json';

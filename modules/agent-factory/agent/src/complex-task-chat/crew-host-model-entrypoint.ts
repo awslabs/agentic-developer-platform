@@ -6,7 +6,7 @@ import { defaultProvider } from '@aws-sdk/credential-provider-node';
 import { z } from 'zod';
 import { startCrewModelAdapter } from './crew-model-adapter';
 import { crewHostModelClient } from './crew-host-model-client';
-import { currentCrewHostAuthority, readTrustedJson } from './crew-host-entrypoint';
+import { currentCrewHostAuthority, readTrustedJson } from './crew-host-trusted';
 
 const modelConfigSchema = z.object({
   run_id: z.string().uuid(), lease_generation: z.number().int().positive(),
