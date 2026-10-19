@@ -3,6 +3,7 @@
 import base64
 import binascii
 import hashlib
+import hmac
 import json
 import re
 from datetime import UTC, datetime, timedelta
@@ -13,15 +14,20 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import and_, exists, or_, select
+from sqlalchemy import and_, exists, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.admin.access_control import AccessControl
+from src.admin.config import Permission
+from src.admin.exceptions import AccessDeniedError
 from src.auth.dependencies import get_current_user
 from src.products.models import Product, ProductChange, ProductOperation, ProductProjectBinding, Project
+from src.shared.config import get_settings
 from src.shared.database import get_db
 from src.shared.identity.product_scope import owner_scope, product_member
 from src.shared.models.base import new_uuid, utcnow
+from src.shared.models.organization import Team
 from src.shared.schemas.auth import TokenContext
 
 
@@ -65,6 +71,37 @@ class CreateProduct(BaseModel):
         return stripped
 
 
+class LifecycleRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    action: Literal["archive", "restore"]
+    reason: str = Field(min_length=1, max_length=10000)
+
+
+class ProductPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str = Field(default=None, min_length=1, max_length=200)
+    purpose: str = Field(default=None, min_length=1, max_length=10000)
+    intended_users: list[str] = Field(default=None, min_length=1, max_length=100)
+    starting_point: Literal["idea", "existing_assets", "running_product"] | None = None
+    lifecycle_status: Literal["draft", "active", "retired"] | None = None
+    owner_user_id: str | None = Field(default=None, min_length=1, max_length=255)
+    team_id: str | None = Field(default=None, min_length=1, max_length=255)
+    domain: str | None = Field(default=None, min_length=1, max_length=200)
+    goals: list[str] | None = Field(default=None, max_length=100)
+
+    @field_validator("intended_users")
+    @classmethod
+    def check_users(cls, users: list[str] | None) -> list[str] | None:
+        return CreateProduct.check_users(users) if users is not None else None
+
+    @field_validator("goals")
+    @classmethod
+    def check_goals(cls, goals: list[str] | None) -> list[str] | None:
+        if goals is not None and any(not goal.strip() or len(goal.strip()) > 10000 for goal in goals):
+            raise ValueError("goals must contain nonblank text of at most 10000 characters")
+        return [goal.strip() for goal in goals] if goals is not None else None
+
+
 async def current_owner(db: AsyncSession, actor: TokenContext):
     member = await product_member(
         db,
@@ -92,6 +129,8 @@ def profile(product: Product, project: Project) -> dict:
             "owner_ref": {"kind": "user", "id": product.owner_user_id},
             "starting_point": product.starting_point,
             "lifecycle_status": product.lifecycle_status,
+            **({"domain": product.domain} if product.domain is not None else {}),
+            "goals": product.goals,
         },
         "project": {
             "id": project.id,
@@ -112,6 +151,7 @@ def profile(product: Product, project: Project) -> dict:
             "next_steps": [],
         },
         "context_status": "unavailable",
+        **({"archived_at": product.archived_at.isoformat()} if product.archived_at is not None else {}),
     }
 
 
@@ -200,7 +240,7 @@ async def create_product(
         actor_id=member.id,
         operation_id=operation.id,
         changed_paths=["/product", "/project"],
-        snapshot=body,
+        snapshot={},
         relationship_versions=[
             {
                 "binding_id": binding.id,
@@ -214,6 +254,8 @@ async def create_product(
     operation.receipt = {"product_id": product.id, "project_id": project.id, "revision": 1}
     try:
         db.add_all([product, project, binding, operation, change])
+        await db.flush()
+        change.snapshot = profile(product, project)
         await db.commit()
     except IntegrityError:
         await db.rollback()
@@ -222,6 +264,468 @@ async def create_product(
             raise
         return await replay(existing)
     return await replay(operation)
+
+
+@router.patch("/{product_id}/projects/{project_id}", operation_id="updateProduct")
+async def update_product(
+    product_id: str,
+    project_id: str,
+    patch: ProductPatch,
+    response: Response,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    expected_revision: int | None = Header(default=None, alias="If-Profile-Revision"),
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    try:
+        member = await current_owner(db, actor)
+    except HTTPException:
+        raise HTTPException(404, detail={"code": "not_found"}) from None
+    pair = await db.execute(
+        select(Product, Project)
+        .join(
+            ProductProjectBinding,
+            (ProductProjectBinding.tenant_id == Product.tenant_id)
+            & (ProductProjectBinding.product_id == Product.id)
+            & (ProductProjectBinding.valid_to.is_(None)),
+        )
+        .join(Project, (Project.tenant_id == ProductProjectBinding.tenant_id) & (Project.id == ProductProjectBinding.project_id))
+        .where(owner_scope(member, actor.org_id), Product.id == product_id, Project.id == project_id)
+    )
+    found = pair.first()
+    if found is None:
+        raise HTTPException(404, detail={"code": "not_found"})
+    product, project = found
+    if idempotency_key is None or expected_revision is None:
+        raise HTTPException(428, detail={"code": "precondition_required"})
+    if not KEY_PATTERN.fullmatch(idempotency_key) or not 1 <= expected_revision <= 9007199254740991:
+        raise HTTPException(422, detail={"code": "validation_error"})
+    fields = patch.model_dump(exclude_unset=True)
+    if not fields or any(value is None for field, value in fields.items() if field not in {"domain", "team_id"}):
+        raise HTTPException(422, detail={"code": "validation_error"})
+    body = {"product_id": product_id, "project_id": project_id, "expected_revision": expected_revision, "patch": fields}
+    digest = hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    key_hash = hashlib.sha256(idempotency_key.encode()).hexdigest()
+    operation_query = select(ProductOperation).where(
+        ProductOperation.tenant_id == actor.org_id,
+        ProductOperation.actor_id == member.id,
+        ProductOperation.operation == "updateProduct",
+        ProductOperation.key_hash == key_hash,
+    )
+    existing = await db.scalar(operation_query)
+
+    async def replay(existing: ProductOperation):
+        if existing.request_hash != digest:
+            raise HTTPException(409, detail={"code": "idempotency_conflict"})
+        if existing.expires_at.replace(tzinfo=UTC) <= utcnow() or existing.receipt is None:
+            raise HTTPException(410, detail={"code": "operation_expired"})
+        response.headers["Profile-Revision"] = str(existing.receipt["revision"])
+        response.headers["Cache-Control"] = "no-store"
+        return existing.receipt["profile"]
+
+    if existing is not None:
+        return await replay(existing)
+    if product.archived_at is not None:
+        raise HTTPException(409, detail={"code": "product_archived"})
+
+    async def conflict_paths():
+        changes = (
+            await db.scalars(
+                select(ProductChange).where(
+                    ProductChange.tenant_id == actor.org_id,
+                    ProductChange.product_id == product_id,
+                    ProductChange.revision > expected_revision,
+                )
+            )
+        ).all()
+        return sorted({path for change in changes for path in change.changed_paths if path.startswith("/product/")})
+
+    if product.revision != expected_revision:
+        raise HTTPException(412, detail={"code": "stale_revision", "conflict_paths": await conflict_paths()})
+    changed = {field: value for field, value in fields.items() if getattr(product, field) != value}
+    if "owner_user_id" in changed or "team_id" in changed:
+        access = AccessControl(db)
+        try:
+            if "owner_user_id" in changed:
+                await access.check_permission(actor, Permission.USER_MANAGE, target_org_id=actor.org_id)
+            if "team_id" in changed:
+                await access.check_permission(actor, Permission.ORG_UPDATE, target_org_id=actor.org_id)
+        except AccessDeniedError:
+            raise HTTPException(403, detail={"code": "permission_denied"}) from None
+        if "owner_user_id" in changed and await product_member(db, user_id=changed["owner_user_id"], org_id=actor.org_id) is None:
+            raise HTTPException(404, detail={"code": "not_found"})
+        if "team_id" in changed and changed["team_id"] is not None:
+            team = await db.scalar(select(Team).where(Team.id == changed["team_id"], Team.org_id == actor.org_id))
+            if team is None:
+                raise HTTPException(404, detail={"code": "not_found"})
+    if not changed:
+        now = utcnow()
+        result = profile(product, project)
+        db.add(
+            ProductOperation(
+                tenant_id=actor.org_id,
+                actor_id=member.id,
+                operation="updateProduct",
+                key_hash=key_hash,
+                request_hash=digest,
+                request=body,
+                product_id=product_id,
+                project_id=project_id,
+                receipt={"revision": product.revision, "profile": result},
+                expires_at=now + timedelta(days=1),
+            )
+        )
+        try:
+            await db.commit()
+        except IntegrityError:
+            await db.rollback()
+            existing = await db.scalar(operation_query)
+            if existing is None:
+                raise
+            return await replay(existing)
+        response.headers["Profile-Revision"] = str(product.revision)
+        response.headers["Cache-Control"] = "no-store"
+        return result
+    now = utcnow()
+    applied = await db.execute(
+        update(Product)
+        .where(Product.tenant_id == actor.org_id, Product.id == product_id, Product.revision == expected_revision, Product.archived_at.is_(None))
+        .values(**changed, revision=expected_revision + 1, updated_at=now)
+    )
+    if applied.rowcount != 1:
+        await db.rollback()
+        existing = await db.scalar(operation_query)
+        if existing is not None:
+            return await replay(existing)
+        raise HTTPException(412, detail={"code": "stale_revision", "conflict_paths": await conflict_paths()})
+    await db.refresh(product)
+    result = profile(product, project)
+    operation = ProductOperation(
+        id=new_uuid(),
+        tenant_id=actor.org_id,
+        actor_id=member.id,
+        operation="updateProduct",
+        key_hash=key_hash,
+        request_hash=digest,
+        request=body,
+        product_id=product_id,
+        project_id=project_id,
+        receipt={"revision": product.revision, "profile": result},
+        expires_at=now + timedelta(days=1),
+    )
+    change = ProductChange(
+        tenant_id=actor.org_id,
+        product_id=product_id,
+        project_id=project_id,
+        revision=product.revision,
+        actor_id=member.id,
+        operation_id=operation.id,
+        changed_paths=[f"/product/{field}" for field in changed],
+        snapshot=result,
+    )
+    db.add_all([operation, change])
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        existing = await db.scalar(operation_query)
+        if existing is None:
+            raise
+        return await replay(existing)
+    response.headers["Profile-Revision"] = str(product.revision)
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+async def scoped_product(db: AsyncSession, actor: TokenContext, product_id: str, project_id: str):
+    try:
+        member = await current_owner(db, actor)
+    except HTTPException:
+        raise HTTPException(404, detail={"code": "not_found"}) from None
+    result = await db.execute(
+        select(Product, Project)
+        .join(
+            ProductProjectBinding,
+            (ProductProjectBinding.tenant_id == Product.tenant_id)
+            & (ProductProjectBinding.product_id == Product.id)
+            & (ProductProjectBinding.valid_to.is_(None)),
+        )
+        .join(Project, (Project.tenant_id == ProductProjectBinding.tenant_id) & (Project.id == ProductProjectBinding.project_id))
+        .where(owner_scope(member, actor.org_id), Product.id == product_id, Project.id == project_id)
+    )
+    pair = result.first()
+    if pair is None:
+        raise HTTPException(404, detail={"code": "not_found"})
+    return member, pair[0], pair[1]
+
+
+@router.post("/{product_id}/projects/{project_id}/lifecycle", operation_id="changeLifecycle")
+async def change_lifecycle(
+    product_id: str,
+    project_id: str,
+    request: LifecycleRequest,
+    response: Response,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    expected_revision: int | None = Header(default=None, alias="If-Profile-Revision"),
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    member, product, project = await scoped_product(db, actor, product_id, project_id)
+    if product.owner_user_id != member.id:
+        raise HTTPException(403, detail={"code": "permission_denied"})
+    if idempotency_key is None or expected_revision is None:
+        raise HTTPException(428, detail={"code": "precondition_required"})
+    if not KEY_PATTERN.fullmatch(idempotency_key) or not 1 <= expected_revision <= 9007199254740991:
+        raise HTTPException(422, detail={"code": "validation_error"})
+    body = {"product_id": product_id, "project_id": project_id, "expected_revision": expected_revision, **request.model_dump()}
+    digest = hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    key_hash = hashlib.sha256(idempotency_key.encode()).hexdigest()
+    operation_query = select(ProductOperation).where(
+        ProductOperation.tenant_id == actor.org_id,
+        ProductOperation.actor_id == member.id,
+        ProductOperation.operation == "changeLifecycle",
+        ProductOperation.key_hash == key_hash,
+    )
+
+    async def replay(existing: ProductOperation):
+        if existing.request_hash != digest:
+            raise HTTPException(409, detail={"code": "idempotency_conflict"})
+        if existing.expires_at.replace(tzinfo=UTC) <= utcnow() or existing.receipt is None:
+            raise HTTPException(410, detail={"code": "operation_expired"})
+        response.headers["Profile-Revision"] = str(existing.receipt["revision"])
+        response.headers["Cache-Control"] = "no-store"
+        return existing.receipt["profile"]
+
+    existing = await db.scalar(operation_query)
+    if existing is not None:
+        return await replay(existing)
+    if product.revision != expected_revision:
+        changes = (
+            await db.scalars(
+                select(ProductChange).where(
+                    ProductChange.tenant_id == actor.org_id,
+                    ProductChange.product_id == product_id,
+                    ProductChange.revision > expected_revision,
+                )
+            )
+        ).all()
+        paths = sorted({path for change in changes for path in change.changed_paths if path.startswith("/product/")})
+        raise HTTPException(412, detail={"code": "stale_revision", "conflict_paths": paths})
+    if (request.action == "archive") == (product.archived_at is not None):
+        raise HTTPException(409, detail={"code": "lifecycle_conflict"})
+    now = utcnow()
+    archived_at = now if request.action == "archive" else None
+    result = await db.execute(
+        update(Product)
+        .where(
+            Product.tenant_id == actor.org_id,
+            Product.id == product_id,
+            Product.revision == expected_revision,
+            Product.archived_at.is_not(None) if archived_at is None else Product.archived_at.is_(None),
+        )
+        .values(archived_at=archived_at, revision=expected_revision + 1, updated_at=now)
+    )
+    if result.rowcount != 1:
+        await db.rollback()
+        existing = await db.scalar(operation_query)
+        if existing is not None:
+            return await replay(existing)
+        raise HTTPException(412, detail={"code": "stale_revision", "conflict_paths": []})
+    if request.action == "archive":
+        await db.execute(
+            update(ProductOperation)
+            .where(
+                ProductOperation.tenant_id == actor.org_id,
+                ProductOperation.product_id == product_id,
+                ProductOperation.state.in_(["pending", "running", "waiting_external"]),
+            )
+            .values(state="cancelled", updated_at=now)
+        )
+    await db.refresh(product)
+    snapshot = profile(product, project)
+    operation = ProductOperation(
+        id=new_uuid(),
+        tenant_id=actor.org_id,
+        actor_id=member.id,
+        operation="changeLifecycle",
+        key_hash=key_hash,
+        request_hash=digest,
+        request=body,
+        product_id=product_id,
+        project_id=project_id,
+        receipt={"revision": product.revision, "profile": snapshot},
+        expires_at=now + timedelta(days=1),
+    )
+    change = ProductChange(
+        tenant_id=actor.org_id,
+        product_id=product_id,
+        project_id=project_id,
+        revision=product.revision,
+        actor_id=member.id,
+        operation_id=operation.id,
+        changed_paths=["/product/archived_at"],
+        snapshot=snapshot,
+    )
+    db.add_all([operation, change])
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        existing = await db.scalar(operation_query)
+        if existing is None:
+            raise
+        return await replay(existing)
+    response.headers["Profile-Revision"] = str(product.revision)
+    response.headers["Cache-Control"] = "no-store"
+    return snapshot
+
+
+def change_cursor(payload: list, secret: str) -> str:
+    encoded = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode().rstrip("=")
+    signature = hmac.new(secret.encode(), encoded.encode(), hashlib.sha256).hexdigest()
+    return f"{encoded}.{signature}"
+
+
+@router.get("/{product_id}/projects/{project_id}/changes", operation_id="listChanges")
+async def list_changes(
+    product_id: str,
+    project_id: str,
+    response: Response,
+    cursor: str | None = None,
+    limit: int = Query(50, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    member, product, _ = await scoped_product(db, actor, product_id, project_id)
+    secret = get_settings().token_secret_key
+    if not secret:
+        raise HTTPException(503, detail={"code": "dependency_unavailable"})
+    lower, upper = 0, product.revision
+    if cursor is not None:
+        try:
+            encoded, signature = cursor.split(".", 1)
+            if not hmac.compare_digest(change_cursor(json.loads(base64.urlsafe_b64decode(encoded + "==")), secret), cursor):
+                raise ValueError("invalid signature")
+            tenant, principal, product_key, project_key, lower, upper, expires = json.loads(base64.urlsafe_b64decode(encoded + "=="))
+            if (tenant, principal, product_key, project_key) != (actor.org_id, member.id, product_id, project_id):
+                raise ValueError("invalid scope")
+            if not (isinstance(lower, int) and isinstance(upper, int) and 0 <= lower < upper <= product.revision):
+                raise ValueError("invalid bounds")
+            if datetime.fromisoformat(expires) <= utcnow():
+                raise ValueError("expired")
+        except (ValueError, TypeError, UnicodeDecodeError, binascii.Error):
+            raise HTTPException(400, detail={"code": "invalid_cursor"}) from None
+    changes = (
+        await db.scalars(
+            select(ProductChange)
+            .where(
+                ProductChange.tenant_id == actor.org_id,
+                ProductChange.product_id == product_id,
+                or_(ProductChange.project_id == project_id, ProductChange.project_id.is_(None)),
+                ProductChange.revision > lower,
+                ProductChange.revision <= upper,
+            )
+            .order_by(ProductChange.revision)
+            .limit(limit + 1)
+        )
+    ).all()
+    visible = changes[:limit]
+    next_cursor = None
+    if len(changes) > limit:
+        next_cursor = change_cursor(
+            [
+                actor.org_id,
+                member.id,
+                product_id,
+                project_id,
+                visible[-1].revision,
+                upper,
+                (utcnow() + timedelta(minutes=15)).isoformat(),
+            ],
+            secret,
+        )
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "items": [
+            {
+                "schema_version": change.schema_version,
+                "event_id": change.id,
+                "tenant_id": actor.org_id,
+                "product_id": product_id,
+                "project_id": project_id,
+                "revision": change.revision,
+                "actor_ref": {"kind": "user", "id": change.actor_id},
+                "changed_paths": [path for path in change.changed_paths if path.startswith(("/product", "/project"))],
+                "recorded_at": change.recorded_at.replace(tzinfo=UTC).isoformat(),
+            }
+            for change in visible
+        ],
+        "next_cursor": next_cursor,
+    }
+
+
+@router.get("/{product_id}/projects/{project_id}/revisions/{revision}", operation_id="getRevision")
+async def get_revision(
+    product_id: str,
+    project_id: str,
+    revision: int,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    _, product, project = await scoped_product(db, actor, product_id, project_id)
+    change = await db.scalar(
+        select(ProductChange).where(
+            ProductChange.tenant_id == actor.org_id,
+            ProductChange.product_id == product_id,
+            ProductChange.revision == revision,
+        )
+    )
+    if change is None or revision < 1 or revision > product.revision:
+        raise HTTPException(404, detail={"code": "not_found"})
+    if not change.snapshot or change.recorded_at.replace(tzinfo=UTC) <= utcnow() - timedelta(days=90):
+        raise HTTPException(410, detail={"code": "revision_expired"})
+    snapshot = json.loads(json.dumps(change.snapshot))
+    if snapshot.get("project_id") != project_id:
+        legacy_fields = ("name", "purpose", "intended_users", "starting_point")
+        if not (
+            change.revision == 1
+            and change.project_id == project_id
+            and snapshot.get("project") == {"mode": "create"}
+            and all(field in snapshot for field in legacy_fields)
+        ):
+            raise HTTPException(410, detail={"code": "revision_expired"})
+        snapshot = {
+            "schema_version": "1.0",
+            "tenant_id": change.tenant_id,
+            "product_id": change.product_id,
+            "project_id": change.project_id,
+            "revision": 1,
+            "product": {
+                "name": snapshot["name"],
+                "purpose": snapshot["purpose"],
+                "intended_users": snapshot["intended_users"],
+                "owner_ref": {"kind": "user", "id": change.actor_id},
+                "starting_point": snapshot["starting_point"],
+                "lifecycle_status": "draft",
+                "goals": [],
+            },
+            "project": {
+                "id": change.project_id,
+                "tenant_id": change.tenant_id,
+                "name": snapshot["name"],
+                "owner_user_id": change.actor_id,
+                "state": "registered",
+            },
+            "configuration": {},
+            "provenance": [],
+        }
+    current = profile(product, project)
+    snapshot["progress"] = current["progress"]
+    snapshot["context_status"] = current["context_status"]
+    response.headers["Profile-Revision"] = str(revision)
+    response.headers["Cache-Control"] = "no-store"
+    return snapshot
 
 
 @router.get("/{product_id}/projects/{project_id}", operation_id="getProfile")

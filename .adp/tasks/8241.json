@@ -1,0 +1,637 @@
+{
+  "version": 2,
+  "issue": 8241,
+  "updated_at": "2026-10-19T17:15:33.903Z",
+  "node_address": "product-onboarding-8141/epic-8141/b01-build/i02",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "edit",
+      "title": "Prevent conflicting edits and preserve an attributed history",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-c2",
+        "AC-01-t3"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "retry",
+      "title": "Return the original result when a request is retried",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "history",
+      "title": "Archive safely and read only permitted retained history",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-c3",
+        "AC-03-t3"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "scenarios",
+      "title": "Prove the three requested Product journeys independently",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "ci-repair",
+      "title": "Restore required CI without changing Product behavior",
+      "status": "done",
+      "taskIds": [
+        "CI-lint-c1",
+        "CI-lint-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Condition Product edits on the expected revision and record an attributed snapshot atomically",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/routes.py",
+        "modules/gateway/src/shared/identity/product_scope.py"
+      ],
+      "note": "Prior completion preserved; formatting repair leaves the Python syntax tree unchanged.",
+      "planStep": {
+        "id": "edit",
+        "title": "Prevent conflicting edits and preserve an attributed history"
+      },
+      "commits": [
+        "e14ede3"
+      ],
+      "started_at": "2026-10-19T16:41:08.085Z",
+      "finished_at": "2026-10-19T16:43:47.885Z",
+      "run_id": "orch:ae98094f-1f4c-5b68-a79e-096bcf323a0c",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; formatting repair leaves the Python syntax tree unchanged."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Expose the conditional edit through the authorized Product API",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/routes.py"
+      ],
+      "note": "Prior completion preserved; Product tests pass after formatting.",
+      "planStep": {
+        "id": "edit",
+        "title": "Prevent conflicting edits and preserve an attributed history"
+      },
+      "started_at": "2026-10-19T16:43:47.885Z",
+      "finished_at": "2026-10-19T16:43:47.885Z",
+      "run_id": "orch:ae98094f-1f4c-5b68-a79e-096bcf323a0c",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; Product tests pass after formatting."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway integration tests for the winning edit and immutable actor snapshot",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i02.py"
+      ],
+      "note": "Passed again after the formatting repair.",
+      "planStep": {
+        "id": "edit",
+        "title": "Prevent conflicting edits and preserve an attributed history"
+      },
+      "started_at": "2026-10-19T16:43:47.885Z",
+      "finished_at": "2026-10-19T16:43:47.885Z",
+      "run_id": "orch:ae98094f-1f4c-5b68-a79e-096bcf323a0c",
+      "attempt": 1,
+      "checkpoint_note": "Passed again after the formatting repair."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway integration tests for stale edits and authorization-filtered conflict paths",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i02.py"
+      ],
+      "note": "Passed again after the formatting repair.",
+      "planStep": {
+        "id": "edit",
+        "title": "Prevent conflicting edits and preserve an attributed history"
+      },
+      "started_at": "2026-10-19T16:43:47.885Z",
+      "finished_at": "2026-10-19T16:43:47.885Z",
+      "run_id": "orch:ae98094f-1f4c-5b68-a79e-096bcf323a0c",
+      "attempt": 1,
+      "checkpoint_note": "Passed again after the formatting repair."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Persist edit receipts with changes and replay exact requests without a second mutation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/routes.py"
+      ],
+      "note": "Prior completion preserved; retry tests pass after formatting.",
+      "planStep": {
+        "id": "retry",
+        "title": "Return the original result when a request is retried"
+      },
+      "commits": [
+        "9c47d46"
+      ],
+      "started_at": "2026-10-19T16:43:47.885Z",
+      "finished_at": "2026-10-19T16:45:29.021Z",
+      "run_id": "orch:ae98094f-1f4c-5b68-a79e-096bcf323a0c",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; retry tests pass after formatting."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway integration tests for replay from a new service instance",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i02.py"
+      ],
+      "note": "Passed again after the formatting repair.",
+      "planStep": {
+        "id": "retry",
+        "title": "Return the original result when a request is retried"
+      },
+      "started_at": "2026-10-19T16:45:29.021Z",
+      "finished_at": "2026-10-19T16:45:29.021Z",
+      "run_id": "orch:ae98094f-1f4c-5b68-a79e-096bcf323a0c",
+      "attempt": 1,
+      "checkpoint_note": "Passed again after the formatting repair."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway integration tests for reused keys with a different request and revoked access",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i02.py"
+      ],
+      "note": "Passed again after the formatting repair.",
+      "planStep": {
+        "id": "retry",
+        "title": "Return the original result when a request is retried"
+      },
+      "started_at": "2026-10-19T16:45:29.021Z",
+      "finished_at": "2026-10-19T16:45:29.021Z",
+      "run_id": "orch:ae98094f-1f4c-5b68-a79e-096bcf323a0c",
+      "attempt": 1,
+      "checkpoint_note": "Passed again after the formatting repair."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Archive Products without deleting source assets and retain the change journal",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/routes.py"
+      ],
+      "note": "Prior completion preserved; archive tests pass after formatting.",
+      "planStep": {
+        "id": "history",
+        "title": "Archive safely and read only permitted retained history"
+      },
+      "commits": [
+        "9ae09de"
+      ],
+      "started_at": "2026-10-19T16:45:29.021Z",
+      "finished_at": "2026-10-19T16:48:44.702Z",
+      "run_id": "orch:ae98094f-1f4c-5b68-a79e-096bcf323a0c",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; archive tests pass after formatting."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Read frozen revisions with current access filtering and explicit expiration",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/routes.py"
+      ],
+      "note": "Prior completion preserved; history and expiration tests pass after formatting.",
+      "planStep": {
+        "id": "history",
+        "title": "Archive safely and read only permitted retained history"
+      },
+      "started_at": "2026-10-19T16:48:44.702Z",
+      "finished_at": "2026-10-19T16:48:44.702Z",
+      "run_id": "orch:ae98094f-1f4c-5b68-a79e-096bcf323a0c",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; history and expiration tests pass after formatting."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Expose lifecycle and revision reads through the authorized Product API",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/routes.py"
+      ],
+      "note": "Prior completion preserved; lifecycle and history tests pass after formatting.",
+      "planStep": {
+        "id": "history",
+        "title": "Archive safely and read only permitted retained history"
+      },
+      "started_at": "2026-10-19T16:48:44.702Z",
+      "finished_at": "2026-10-19T16:48:44.702Z",
+      "run_id": "orch:ae98094f-1f4c-5b68-a79e-096bcf323a0c",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; lifecycle and history tests pass after formatting."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway integration tests for archive, retained assets and permitted snapshots",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i02.py"
+      ],
+      "note": "Passed again after the formatting repair.",
+      "planStep": {
+        "id": "history",
+        "title": "Archive safely and read only permitted retained history"
+      },
+      "started_at": "2026-10-19T16:48:44.702Z",
+      "finished_at": "2026-10-19T16:48:44.702Z",
+      "run_id": "orch:ae98094f-1f4c-5b68-a79e-096bcf323a0c",
+      "attempt": 1,
+      "checkpoint_note": "Passed again after the formatting repair."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway integration tests for inaccessible and expired snapshots",
+      "status": "done",
+      "covers": [
+        "AC-03-c2",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i02.py"
+      ],
+      "note": "Passed again after the formatting repair.",
+      "planStep": {
+        "id": "history",
+        "title": "Archive safely and read only permitted retained history"
+      },
+      "started_at": "2026-10-19T16:48:44.702Z",
+      "finished_at": "2026-10-19T16:48:44.702Z",
+      "run_id": "orch:ae98094f-1f4c-5b68-a79e-096bcf323a0c",
+      "attempt": 1,
+      "checkpoint_note": "Passed again after the formatting repair."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Connect two-editor race fixtures to the real Product API",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i02.py"
+      ],
+      "note": "Prior completion preserved. HTTP requests overlap, but the SQLite fixture serializes database sessions.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the three requested Product journeys independently"
+      },
+      "commits": [
+        "9789451"
+      ],
+      "started_at": "2026-10-19T16:48:44.702Z",
+      "finished_at": "2026-10-19T16:50:54.048Z",
+      "run_id": "orch:ae98094f-1f4c-5b68-a79e-096bcf323a0c",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved. HTTP requests overlap, but the SQLite fixture serializes database sessions."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run edit_race integration scenario with independent readback",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i02.py"
+      ],
+      "note": "Passed after formatting; PostgreSQL contention remains untested.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the three requested Product journeys independently"
+      },
+      "started_at": "2026-10-19T16:50:54.048Z",
+      "finished_at": "2026-10-19T16:50:54.048Z",
+      "run_id": "orch:ae98094f-1f4c-5b68-a79e-096bcf323a0c",
+      "attempt": 1,
+      "checkpoint_note": "Passed after formatting; PostgreSQL contention remains untested."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Connect dropped-response and restart fixtures to durable Product receipts",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i02.py"
+      ],
+      "note": "Prior completion preserved; file-backed restart scenario passes after formatting.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the three requested Product journeys independently"
+      },
+      "commits": [
+        "c198ced"
+      ],
+      "started_at": "2026-10-19T16:50:54.048Z",
+      "finished_at": "2026-10-19T16:52:50.237Z",
+      "run_id": "orch:ae98094f-1f4c-5b68-a79e-096bcf323a0c",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; file-backed restart scenario passes after formatting."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run lost_response_replay integration scenario with independent readback",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i02.py"
+      ],
+      "note": "Passed again after the formatting repair.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the three requested Product journeys independently"
+      },
+      "started_at": "2026-10-19T16:52:50.237Z",
+      "finished_at": "2026-10-19T16:52:50.237Z",
+      "run_id": "orch:ae98094f-1f4c-5b68-a79e-096bcf323a0c",
+      "attempt": 1,
+      "checkpoint_note": "Passed again after the formatting repair."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Connect asset, archive, permission and expiration fixtures to revision reads",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i02.py"
+      ],
+      "note": "Prior completion preserved; archive scenario passes after formatting.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the three requested Product journeys independently"
+      },
+      "started_at": "2026-10-19T16:48:44.702Z",
+      "finished_at": "2026-10-19T16:48:44.702Z",
+      "run_id": "orch:ae98094f-1f4c-5b68-a79e-096bcf323a0c",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; archive scenario passes after formatting."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run archive_and_history integration scenario with independent readback",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i02.py"
+      ],
+      "note": "Passed again after the formatting repair.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the three requested Product journeys independently"
+      },
+      "started_at": "2026-10-19T16:48:44.702Z",
+      "finished_at": "2026-10-19T16:48:44.702Z",
+      "run_id": "orch:ae98094f-1f4c-5b68-a79e-096bcf323a0c",
+      "attempt": 1,
+      "checkpoint_note": "Passed again after the formatting repair."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Permit owner and team reassignment only under current administration rights",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/routes.py"
+      ],
+      "note": "Prior completion preserved; reassignment tests pass after formatting.",
+      "planStep": {
+        "id": "edit",
+        "title": "Prevent conflicting edits and preserve an attributed history"
+      },
+      "commits": [
+        "a977387"
+      ],
+      "started_at": "2026-10-19T16:52:50.237Z",
+      "finished_at": "2026-10-19T16:54:38.823Z",
+      "run_id": "orch:ae98094f-1f4c-5b68-a79e-096bcf323a0c",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; reassignment tests pass after formatting."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run Product integration tests for denied and authorized reassignment",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i02.py"
+      ],
+      "note": "Passed again after the formatting repair.",
+      "planStep": {
+        "id": "edit",
+        "title": "Prevent conflicting edits and preserve an attributed history"
+      },
+      "started_at": "2026-10-19T16:54:38.823Z",
+      "finished_at": "2026-10-19T16:54:38.823Z",
+      "run_id": "orch:ae98094f-1f4c-5b68-a79e-096bcf323a0c",
+      "attempt": 1,
+      "checkpoint_note": "Passed again after the formatting repair."
+    },
+    {
+      "id": "AC-03-c3",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Read predecessor creation revisions from immutable saved input without using current content",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/routes.py"
+      ],
+      "note": "Prior completion preserved; predecessor compatibility test passes after formatting.",
+      "planStep": {
+        "id": "history",
+        "title": "Archive safely and read only permitted retained history"
+      },
+      "commits": [
+        "26e6c9f"
+      ],
+      "started_at": "2026-10-19T16:54:38.823Z",
+      "finished_at": "2026-10-19T16:56:47.149Z",
+      "run_id": "orch:ae98094f-1f4c-5b68-a79e-096bcf323a0c",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; predecessor compatibility test passes after formatting."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway integration test for a predecessor-created revision after later edits",
+      "status": "done",
+      "covers": [
+        "AC-03-c3"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i02.py"
+      ],
+      "note": "Passed again after the formatting repair.",
+      "planStep": {
+        "id": "history",
+        "title": "Archive safely and read only permitted retained history"
+      },
+      "started_at": "2026-10-19T16:56:47.149Z",
+      "finished_at": "2026-10-19T16:56:47.149Z",
+      "run_id": "orch:ae98094f-1f4c-5b68-a79e-096bcf323a0c",
+      "attempt": 1,
+      "checkpoint_note": "Passed again after the formatting repair."
+    },
+    {
+      "id": "CI-lint-c1",
+      "kind": "code",
+      "criterion": "Required CI",
+      "title": "Make Product files conform to required Ruff formatting",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/routes.py",
+        "modules/gateway/tests/products/test_i02.py"
+      ],
+      "note": "Applied only Ruff-generated formatting; both Python syntax trees are unchanged.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required CI without changing Product behavior"
+      },
+      "started_at": "2026-10-19T17:15:33.903Z",
+      "finished_at": "2026-10-19T17:15:33.903Z",
+      "run_id": "d3f751bb-94e9-56e0-94f0-147a1920adbc",
+      "attempt": 1,
+      "checkpoint_note": "Applied only Ruff-generated formatting; both Python syntax trees are unchanged."
+    },
+    {
+      "id": "CI-lint-t1",
+      "kind": "test",
+      "criterion": "Required CI",
+      "title": "Verify the gateway Ruff gate and Product behavior after formatting",
+      "status": "done",
+      "covers": [
+        "CI-lint-c1"
+      ],
+      "files": [
+        "modules/gateway/src/products/routes.py",
+        "modules/gateway/tests/products/test_i02.py"
+      ],
+      "note": "Full gateway Ruff checks pass; 19 focused tests pass; diff check passes. Remote required CI remains controller-owned.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required CI without changing Product behavior"
+      },
+      "started_at": "2026-10-19T17:15:33.903Z",
+      "finished_at": "2026-10-19T17:15:33.903Z",
+      "run_id": "d3f751bb-94e9-56e0-94f0-147a1920adbc",
+      "attempt": 1,
+      "checkpoint_note": "Full gateway Ruff checks pass; 19 focused tests pass; diff check passes. Remote required CI remains controller-owned."
+    }
+  ]
+}
