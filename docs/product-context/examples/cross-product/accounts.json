@@ -486,6 +486,104 @@
           "observed_at": "2026-10-15T09:00:00Z"
         }
       ]
+    },
+    {
+      "tenant_id": "tenant-coordination-example",
+      "project_id": "project-accounts",
+      "source_connection_id": "adp-example",
+      "record_type": "portfolio",
+      "record_id": "portfolio-commerce",
+      "record_revision": "1",
+      "recorded_at": "2026-10-15T09:00:00Z",
+      "data": {
+        "name": "Commerce",
+        "objective": "Guide investment in the commerce products.",
+        "owner_ref": {
+          "kind": "team",
+          "id": "team-commerce-example"
+        },
+        "lifecycle_status": "active"
+      },
+      "provenance": [
+        {
+          "paths": [
+            "/data/name",
+            "/data/objective",
+            "/data/owner_ref",
+            "/data/lifecycle_status"
+          ],
+          "state": "accepted",
+          "method": "manual",
+          "source_refs": [
+            {
+              "tenant_id": "tenant-coordination-example",
+              "project_id": "project-accounts",
+              "source_connection_id": "adp-example",
+              "record_type": "source_observation",
+              "record_id": "input-portfolio-commerce",
+              "record_revision": "1"
+            }
+          ],
+          "authority_mapping_ref": {
+            "tenant_id": "tenant-coordination-example",
+            "project_id": "project-accounts",
+            "source_connection_id": "adp-example",
+            "record_type": "authority_mapping",
+            "record_id": "mapping-portfolio",
+            "record_revision": "1"
+          },
+          "observed_at": "2026-10-15T09:00:00Z"
+        }
+      ]
+    },
+    {
+      "tenant_id": "tenant-coordination-example",
+      "project_id": "project-accounts",
+      "source_connection_id": "adp-example",
+      "record_type": "portfolio",
+      "record_id": "portfolio-shared-services",
+      "record_revision": "1",
+      "recorded_at": "2026-10-15T09:00:00Z",
+      "data": {
+        "name": "Shared services",
+        "objective": "Coordinate reusable services across product areas.",
+        "owner_ref": {
+          "kind": "team",
+          "id": "team-platform-example"
+        },
+        "lifecycle_status": "active"
+      },
+      "provenance": [
+        {
+          "paths": [
+            "/data/name",
+            "/data/objective",
+            "/data/owner_ref",
+            "/data/lifecycle_status"
+          ],
+          "state": "accepted",
+          "method": "manual",
+          "source_refs": [
+            {
+              "tenant_id": "tenant-coordination-example",
+              "project_id": "project-accounts",
+              "source_connection_id": "adp-example",
+              "record_type": "source_observation",
+              "record_id": "input-portfolio-shared-services",
+              "record_revision": "1"
+            }
+          ],
+          "authority_mapping_ref": {
+            "tenant_id": "tenant-coordination-example",
+            "project_id": "project-accounts",
+            "source_connection_id": "adp-example",
+            "record_type": "authority_mapping",
+            "record_id": "mapping-portfolio",
+            "record_revision": "1"
+          },
+          "observed_at": "2026-10-15T09:00:00Z"
+        }
+      ]
     }
   ],
   "relationships": [
@@ -814,6 +912,76 @@
         },
         "requirements_revision": "pilot-scope-1"
       },
+      "source_connection_id": "adp-example",
+      "relationship_revision": "1"
+    },
+    {
+      "relationship_id": "link-portfolio-commerce-product-accounts",
+      "relationship_type": "portfolio_product",
+      "from_ref": {
+        "tenant_id": "tenant-coordination-example",
+        "project_id": "project-accounts",
+        "source_connection_id": "adp-example",
+        "record_type": "portfolio",
+        "record_id": "portfolio-commerce",
+        "record_revision": "1"
+      },
+      "to_ref": {
+        "tenant_id": "tenant-coordination-example",
+        "project_id": "project-accounts",
+        "source_connection_id": "adp-example",
+        "record_type": "product",
+        "record_id": "product-accounts",
+        "record_revision": "1"
+      },
+      "valid_from": "2026-10-15T09:00:00Z",
+      "recorded_at": "2026-10-15T09:00:00Z",
+      "mapping_version": "portfolio-membership-1",
+      "source_refs": [
+        {
+          "tenant_id": "tenant-coordination-example",
+          "project_id": "project-accounts",
+          "source_connection_id": "adp-example",
+          "record_type": "mapping_decision",
+          "record_id": "mapping-link-portfolio-commerce-product-accounts",
+          "record_revision": "1"
+        }
+      ],
+      "source_connection_id": "adp-example",
+      "relationship_revision": "1"
+    },
+    {
+      "relationship_id": "link-portfolio-shared-services-product-accounts",
+      "relationship_type": "portfolio_product",
+      "from_ref": {
+        "tenant_id": "tenant-coordination-example",
+        "project_id": "project-accounts",
+        "source_connection_id": "adp-example",
+        "record_type": "portfolio",
+        "record_id": "portfolio-shared-services",
+        "record_revision": "1"
+      },
+      "to_ref": {
+        "tenant_id": "tenant-coordination-example",
+        "project_id": "project-accounts",
+        "source_connection_id": "adp-example",
+        "record_type": "product",
+        "record_id": "product-accounts",
+        "record_revision": "1"
+      },
+      "valid_from": "2026-10-15T09:00:00Z",
+      "recorded_at": "2026-10-15T09:00:00Z",
+      "mapping_version": "portfolio-membership-1",
+      "source_refs": [
+        {
+          "tenant_id": "tenant-coordination-example",
+          "project_id": "project-accounts",
+          "source_connection_id": "adp-example",
+          "record_type": "mapping_decision",
+          "record_id": "mapping-link-portfolio-shared-services-product-accounts",
+          "record_revision": "1"
+        }
+      ],
       "source_connection_id": "adp-example",
       "relationship_revision": "1"
     }

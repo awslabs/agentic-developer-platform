@@ -88,6 +88,7 @@ Do not silently rewrite old events to satisfy this proposed managed-release path
 
 ```mermaid
 flowchart LR
+  Portfolio -. dated membership .-> Product
   Product --> Project
   Product -. optional attribution .-> Initiative
   Program -. optional grouping .-> Initiative
@@ -129,6 +130,12 @@ For downstream adapters, Product `record_id` supplies `product_id`, Project
 not mint a second identity for those entities. Preserve source-native revision
 and normalized record revision separately when normalization changes.
 
+Portfolio `record_id` similarly supplies the stable `portfolio_id`. Portfolio is
+an optional durable collection of Products for investment, ownership and reporting.
+Its catalog identity is independent of member Product IDs and execution Projects;
+the designated catalog/portfolio authority owns it, with governed direct ADP entry
+when no external authority exists. Names are labels, not identity keys.
+
 Tenant-level product identity can be shared through explicitly authorized Project
 projections. The project-scoped snapshots below repeat that stable identity; they
 are not independent products. Changes to shared product fields go to the catalog
@@ -139,12 +146,18 @@ Project. Coordinated multi-project promotion is a later explicit service contrac
 In this paragraph, v1 means this proposed **context model**, not Insights lineage
 v1. A context snapshot is never directly submitted as a lineage event.
 
-Programs and Initiatives use the same projection rule: one authoritative business
+Portfolios, Programs and Initiatives use the same projection rule: one authoritative business
 identity, with permitted views in each participating Project. A Program is an
 optional grouping of Initiatives; an Initiative is an objective that can span
 products without a Program. Keep v1 to one effective parent Program per Initiative
 and no nested Programs. Neither grouping becomes an execution Project or grants
 its owner access to participating Projects.
+
+Portfolio groups **Products**; Program groups **Initiatives**. An Initiative is a
+change objective with Contributions from Products, potentially across Portfolios.
+These are independent optional associations, not mandatory levels of one tree.
+V1 has no nested Portfolios or automatic Portfolio–Program/Initiative parent link.
+Derive related Initiatives through member Products' dated Contributions when useful.
 
 Cross-project context links are coordination associations evaluated by the context
 service with grants to both endpoints. They are **not** raw Insights v2 links:
@@ -172,7 +185,7 @@ is scoped to this document; it does not downgrade Insights v2. Records have type
 | `Timezone` | IANA zone name, validated by the service; required for schedule interpretation, not a source of authority. |
 | `Money` | `{amount: decimal-string, currency: ISO-4217-code}`; amount nonnegative for allocations, max 6 fractional digits. Never binary floating point. Currency allow-list and units validated by the finance adapter. |
 | `Ref` | The six-field qualified reference above, matching Insights v2 `record_ref`. Pins a revision; resolve current version explicitly when refreshing. |
-| `PrincipalRef` | `{kind: user|team|service, id: ID}`; resolved in the authenticated tenant. Display names/emails are not identity or permission. |
+| `PrincipalRef` | `{kind: user\|team\|service, id: ID}`; resolved in the authenticated tenant. Display names/emails are not identity or permission. |
 | `URI` | Absolute URI; user-facing links must be HTTPS. Validate scheme/host and credentials before fetch; an imported URL is not permission to fetch it. |
 | `List<T>` | JSON array; schema bounds apply. An observed empty list differs from an unobserved omitted list. |
 
@@ -184,7 +197,7 @@ be ignored. Required identity comes from services, not additional user questions
 |---|---|---|
 | `tenant_id`, `project_id` | `ID`, R | Resolve from session + registry and check membership/grants; never trust request IDs alone. |
 | `source_connection_id` | `ID`, R | Registered scoped namespace, including an ADP-owned namespace for direct entry. Credential vault remains separate. |
-| `record_type` | Enum, R | `product`, `project`, `connection`, `repository`, `component`, `environment`, `document`, `program`, `initiative`, `contribution`, `coordination_milestone`, `business_case`, `work_item`, `release`, `allocation`. |
+| `record_type` | Enum, R | `portfolio`, `product`, `project`, `connection`, `repository`, `component`, `environment`, `document`, `program`, `initiative`, `contribution`, `coordination_milestone`, `business_case`, `work_item`, `release`, `allocation`. |
 | `record_id`, `record_revision` | `ID`, R | Authoritative native ID + immutable normalized revision. Preserve native source revision in provenance; derive a content hash if source exposes no immutable revision. |
 | `recorded_at` | `Instant`, R | ADP capture time. Not proof of fresh provider observation. |
 | `source_url` | `URI`, O | Provider readback; omit if not entitled. |
@@ -208,13 +221,13 @@ partial/paginated reads cannot assert completeness.
 | Product.`purpose` | `Text`, R | Owner-confirmed brief; document extraction may propose, not silently approve. |
 | Product.`intended_users` | `List<Name>`, R, min 1 | Owner-confirmed brief; captured in the same purpose/users step. |
 | Product.`owner_ref` | `PrincipalRef`, R | Tenant member/team selection; default current authorized user. |
-| Product.`starting_point` | `idea|existing_assets|running_product`, R | User choice; not readiness or lifecycle state. |
-| Product.`lifecycle_status` | `draft|active|retired`, R | Catalog/owner; default draft. Active describes the offering, not permission to execute. |
+| Product.`starting_point` | `idea\|existing_assets\|running_product`, R | User choice; not readiness or lifecycle state. |
+| Product.`lifecycle_status` | `draft\|active\|retired`, R | Catalog/owner; default draft. Active describes the offering, not permission to execute. |
 | Product.`domain` | `Name`, O | Owner/catalog; no compulsory industry taxonomy in v1. |
 | Product.`goals` | `List<Text>`, O | Confirmed brief/business case; text goals are not measured metric targets. |
 | Project.`name` | `Name`, R | Registry; may default from Product. |
 | Project.`owner_ref` | `PrincipalRef`, R | Registry/tenant membership. |
-| Project.`state` | `registered|suspended|archived`, R | Registry lifecycle; registered does not enable agents/deployments. |
+| Project.`state` | `registered\|suspended\|archived`, R | Registry lifecycle; registered does not enable agents/deployments. |
 | Project.`execution_policy_ref` | `Ref`, C execution | Existing policy service; resolve effective authority at action time. |
 | Project.`budget_policy_ref` | `Ref`, C billable work | Existing budget controller; allocation is not a substitute. |
 
@@ -230,15 +243,15 @@ current `product_project` relationship is required for a usable profile projecti
 | Connection.`provider` | `Name`, R | Connector registry key, e.g. `github`, `jira`, `linear`, `aws`, `adp`. |
 | Connection.`namespace` | `ID`, R | Verified provider instance/workspace identity; not a user-typed URL. |
 | Connection.`capabilities` | `List<Name>`, R | Connector-supported operations intersected with entitlement, e.g. `repository.read`; not source claims. |
-| Connection.`health` | `unverified|healthy|degraded|revoked`, R | Connection service observation. |
+| Connection.`health` | `unverified\|healthy\|degraded\|revoked`, R | Connection service observation. |
 | Connection.`verified_at` | `Instant`, O | Successful provider verification time; required before claiming healthy. |
 | Repository.`name` | `Name`, R | GitHub `full_name` / GitLab `path_with_namespace`; rename does not change ID. |
-| Repository.`provider` | `github|gitlab|other`, R | Adapter identity. |
+| Repository.`provider` | `github\|gitlab\|other`, R | Adapter identity. |
 | Repository.`web_url` | `URI`, R | Provider repository URL. |
 | Repository.`default_branch` | `Name`, O | Provider readback; absent for an unobserved or empty repository. |
 | Repository.`archived` | Boolean, R | Provider archived flag. False must be observed, not assumed. |
 | Component.`name` | `Name`, R | Approved manifest/catalog or confirmed discovery. |
-| Component.`kind` | `service|library|frontend|worker|infrastructure|other`, R | Catalog type mapping or confirmed discovery. |
+| Component.`kind` | `service\|library\|frontend\|worker\|infrastructure\|other`, R | Catalog type mapping or confirmed discovery. |
 | Component.`owner_ref` | `PrincipalRef`, O | Catalog owner mapped to tenant identity. |
 | Document.`title` | `Name`, R | Wiki/document/repository source metadata. |
 | Document.`url` | `URI`, R | Source reference with preserved access. |
@@ -256,11 +269,11 @@ project/component relationships until their service owns a richer typed contract
 | Field | Type / required | Expected source and authority |
 |---|---|---|
 | `name` | `Name`, R | Owner-confirmed environment catalog. |
-| `environment_class` | `development|test|staging|production|other`, R | Owner/policy classification; do not infer production authority from a branch name. |
-| `provider` | `aws|azure|gcp|on_premises|other`, R | Connection provider or owner declaration while unconnected. |
+| `environment_class` | `development\|test\|staging\|production\|other`, R | Owner/policy classification; do not infer production authority from a branch name. |
+| `provider` | `aws\|azure\|gcp\|on_premises\|other`, R | Connection provider or owner declaration while unconnected. |
 | `connection_ref` | `Ref`, C cloud operations | Entitled connection, verified before operational readiness. |
 | `cloud_target` | Provider-discriminated object, O/C operations | Verified coordinates below; absence is allowed for planning. |
-| `cloud_target.provider` | `aws|azure|gcp`, R when target exists | Must equal Environment.provider; required discriminator. |
+| `cloud_target.provider` | `aws\|azure\|gcp`, R when target exists | Must equal Environment.provider; required discriminator. |
 | `cloud_target.account_id` | AWS: string `^[0-9]{12}$`, C AWS operations | STS `GetCallerIdentity.Account` through the chosen connection; stored as string. |
 | `cloud_target.regions` | AWS: unique `List<Name>`, min 1, C | Explicit configured targets confirmed by provider discovery. STS does not supply region or prove permission to deploy. |
 | `cloud_target.role_ref` | AWS: `ID`, C | Existing connection's role binding reference, not credentials or a session token. |
@@ -283,19 +296,19 @@ This shape is context, not a replacement for Insights `story_revision`/criteria.
 
 | Record.field | Type / required | Expected source and authority |
 |---|---|---|
-| WorkItem.`kind` | `epic|story|task|bug|other`, R | Configured mapping from native issue type; unclassified imports use other. |
+| WorkItem.`kind` | `epic\|story\|task\|bug\|other`, R | Configured mapping from native issue type; unclassified imports use other. |
 | WorkItem.`native_type` | `Name`, R | Provider type ID/name; mapping retains its namespace. |
 | WorkItem.`title` | `Name`, R | Tracker title/summary. |
 | WorkItem.`description` | `Text`, O | Tracker brief; large descriptions use `description_ref`. Never truncate acceptance silently. |
 | WorkItem.`description_ref` | `Ref`, O | Versioned document/brief; required instead when full brief exceeds Text limit. |
-| WorkItem.`status` | `backlog|planned|in_progress|done|canceled|unknown`, R | Versioned tracker status mapping. Done is tracker progress, not deployed/accepted. |
+| WorkItem.`status` | `backlog\|planned\|in_progress\|done\|canceled\|unknown`, R | Versioned tracker status mapping. Done is tracker progress, not deployed/accepted. |
 | WorkItem.`status_native` | `Name`, R | Native status retained even if unmapped. |
 | WorkItem.`assignee_ref` | `PrincipalRef`, O | Tracker actor mapped to tenant member; unresolved stays missing, no automatic grant. |
-| WorkItem.`estimate` | `{value: nonnegative decimal-string, unit: points|hours}`, O | Configured tracker estimate field; never add points across unrelated team scales. |
+| WorkItem.`estimate` | `{value: nonnegative decimal-string, unit: points\|hours}`, O | Configured tracker estimate field; never add points across unrelated team scales. |
 | Initiative.`name`, `.objective` | `Name`, R / `Text`, O | Portfolio source or owner entry. |
 | Initiative.`owner_ref`, `.status` | `PrincipalRef`, O / same work-status enum, R | Portfolio source; unknown status allowed. |
 | BusinessCase.`name`, `.objective` | `Name`, R / `Text`, O | Investment record or confirmed brief. |
-| BusinessCase.`approval_status` | `proposed|approved|rejected|withdrawn|unknown`, R | Designated approval system/authorized owner; AI extraction cannot set approved. |
+| BusinessCase.`approval_status` | `proposed\|approved\|rejected\|withdrawn\|unknown`, R | Designated approval system/authorized owner; AI extraction cannot set approved. |
 | BusinessCase.`funding_ref` | `Ref`, O | Finance system reference, not copied credentials or a new ledger row. |
 
 Native parent/sub-issue relationships own Epic → Story membership. Preserve their
@@ -307,6 +320,47 @@ More general dependencies use separate links; a board, sprint,
 Linear project or label is not automatically an epic. Work without an epic remains
 valid. Existing acceptance/scenario keys are preserved and qualified by issue and
 revision under the existing Insights v2 schemas.
+
+### Portfolios and Product membership
+
+| Record.field | Type / required | Expected source and authority |
+|---|---|---|
+| Portfolio.`name` | `Name`, R | Designated catalog/portfolio authority or confirmed direct entry. |
+| Portfolio.`objective` | `Text`, O | Purpose of the collection; optional for initial creation. |
+| Portfolio.`owner_ref` | `PrincipalRef`, R | Accountable owner; defaults may reuse the authorized creator. Ownership grants no access to member Products. |
+| Portfolio.`lifecycle_status` | `draft\|active\|retired`, R | Catalog lifecycle; retirement preserves identity and history. |
+
+`portfolio_product` is a dated many-to-many relationship. A Portfolio can contain
+zero or more Products; a Product can belong to zero or more Portfolios. Membership
+uses the existing qualified endpoints, independent relationship revision,
+effective interval and recorded time. Permit only one effective membership for
+the same logical Portfolio/Product pair at a time; authorized Project projections
+represent that same membership, not extra memberships. Corrections append versions.
+Removing membership does not delete the Product or alter its Project bindings.
+
+For example, **Commerce** contains Checkout and Accounts; **Shared services** also
+contains Accounts. The [Checkout](examples/cross-product/checkout.json) and
+[Accounts](examples/cross-product/accounts.json) snapshots include these same-project
+catalog projections. Shared identity is established by
+their registered `adp-example` catalog namespace/authority, not matching display
+names. Keep the original scoped references when composing the business view.
+
+A Portfolio is managed independently in the catalog/Context layer; no synthetic
+Project or Product is needed just to create one. The bounded Product Context
+snapshot emits only permitted Portfolio projections relevant to that Product's
+Project. A Product is usable without Portfolio membership. Portfolio selection is
+optional after first save; the three-field Product creation contract is unchanged.
+
+Report using memberships effective at the evidence's date and retain the mapping
+version and decision-time snapshot. Explicit current-portfolio regrouping is a
+separately labelled view. Deduplicate qualified Product/work/ledger identities
+across overlapping Portfolios and Project projections. Recompute metrics from
+eligible populations and use approved allocation/primary-attribution policies for
+additive totals; do not sum overlapping summaries. Current access checks suppress
+hidden members, counts and evidence; a partial view cannot assert full coverage.
+
+V1 adds collection/reporting context only. Membership supplies no budget, spend
+permission or financial approval, and does not add Portfolio to allocation targets.
 
 ### Cross-product Programs, Contributions and Milestones
 
@@ -331,7 +385,7 @@ integration. No new portfolio-management service is required by this proposal.
 | CoordinationMilestone.`name` | `Name`, R | Portfolio milestone name or direct entry. |
 | CoordinationMilestone.`scope_ref` | `Ref` to Program or Initiative, R | Owning business scope; Project-scoped projection, not an execution target. |
 | CoordinationMilestone.`owner_ref` | `PrincipalRef`, R | Accountable coordination owner; does not become release approver. |
-| CoordinationMilestone.`planning_status` | `draft|planned|canceled`, R | Milestone planning authority; actual completion is derived separately. |
+| CoordinationMilestone.`planning_status` | `draft\|planned\|canceled`, R | Milestone planning authority; actual completion is derived separately. |
 | CoordinationMilestone.`target_date`, `.target_at` | `Date` / `Instant`, O, mutually exclusive | Portfolio due date/time; one is required when planned. |
 | CoordinationMilestone.`target_timezone` | `Timezone`, C | Required for a planned date-only milestone; date deadline is end of that local date. |
 | CoordinationMilestone.`requirements_revision` | `ID`, C planned | Portfolio authority's immutable version of the complete required-outcome set, not a hash of the viewer's visible subset. |
@@ -358,7 +412,7 @@ release. Each link requires a typed `milestone_requirement`:
 |---|---|---|
 | `required` | Boolean, R | Whether this release outcome is necessary for the milestone; confirmed coordination plan. |
 | `requirements_revision` | `ID`, R | Version of the authoritative milestone outcome set; must match the milestone's requirements_revision. Separate from the link's mapping and record revisions. |
-| `outcome` | `published|deployed`, R | Required observed outcome, not the release's planning status. |
+| `outcome` | `published\|deployed`, R | Required observed outcome, not the release's planning status. |
 | `environment_ref` | `Ref` to Environment, C deployed | Exact target for a deployed requirement; prohibited for a publication-only requirement. |
 
 A planned milestone needs at least one required release outcome. It is met only
@@ -409,7 +463,7 @@ views consume existing budget enforcement rather than inventing a program-wide c
 | `name` | `Name`, R | Designated release registry; planning source name may initialize an ADP draft. |
 | `objective` | `Text`, O | Confirmed planning brief/document. |
 | `owner_ref` | `PrincipalRef`, O/C managed release | Selected release owner or mapped source owner. |
-| `planning_status` | `draft|planned|active|complete|canceled|unknown`, R | Designated planning authority; complete is not proof of deployment. |
+| `planning_status` | `draft\|planned\|active\|complete\|canceled\|unknown`, R | Designated planning authority; complete is not proof of deployment. |
 | `target_date` | `Date`, O | Jira version `releaseDate` / Linear `targetDate` / configured board field. |
 | `target_at` | `Instant`, O | Timestamp-bearing source such as GitHub milestone `due_on`. Mutually exclusive with target_date. |
 | `target_timezone` | `Timezone`, C scheduling a date | Owner/source configuration; do not infer it from agent location. |
@@ -442,7 +496,7 @@ evidence corrections append superseding revisions.
 | `name` | `Name`, R | Direct entry or designated allocation source. |
 | `target_ref` | `Ref`, R | Exactly one program, product, initiative, release or epic-work-item target; check kind/scope in service. |
 | `amount` | `Money`, R | Finance/planning allocation or confirmed proposal. |
-| `category` | `ai|cloud|other`, R | Source allocation policy; AI and cloud costs remain separately attributable. |
+| `category` | `ai\|cloud\|other`, R | Source allocation policy; AI and cloud costs remain separately attributable. |
 | `period_start`, `period_end` | `Date`, R | Inclusive period bounds, start ≤ end; supports a three-month release allocation. |
 | `approval_status` | BusinessCase approval enum, R | Designated approval authority. A confirmed extracted number can still be proposed. |
 | `owner_ref` | `PrincipalRef`, R | Authorized allocation owner. |
@@ -475,6 +529,7 @@ defined above; it is prohibited on other relationship types.
 
 | Relationship | Cardinality / authority |
 |---|---|
+| `portfolio_product` | Optional Portfolio n:m Products; catalog-owned dated membership. One effective membership per logical pair; Project projections retain the same source identity. No nested Portfolios in v1. |
 | `product_project` | Product 1..n Projects; explicit registry binding. Cross-project projections require separate grants. |
 | `product_work` | Product n:m work; approved attribution, not inferred from initiative membership alone. |
 | `product_initiative`, `initiative_work` | Optional n:m business associations; portfolio mapping. |
@@ -516,8 +571,8 @@ record's typed data. It has:
 
 | Field | Type / rule |
 |---|---|
-| `state` | `accepted|inferred|missing|conflicting|not_applicable`; describes knowledge, not permission. |
-| `method` | `manual|connector|derived|extracted`; how it was obtained. |
+| `state` | `accepted\|inferred\|missing\|conflicting\|not_applicable`; describes knowledge, not permission. |
+| `method` | `manual\|connector\|derived\|extracted`; how it was obtained. |
 | `source_refs` | `List<Ref>`; min 1 for accepted/inferred/conflicting; direct input references its recorded input/confirmation revision. |
 | `authority_mapping_ref` | `Ref`, R; versioned source/field authority configuration (§3.11 lineage), including direct-entry authority. |
 | `observed_at` | `Instant`, R; time input/source was actually observed; never reset by merely reading cache. |
@@ -592,13 +647,14 @@ Corrections create a fact/mapping revision and regenerate affected views.
 
 | View | Concrete output / rule |
 |---|---|
+| Portfolio | Authorized member Products and related Initiatives through Contributions; dated membership, source coverage and deduplicated investment/delivery evidence. A partial view cannot assert a complete member count or total. |
 | Understanding | Sections `purpose`, `delivery`, `operations`, `financials`; each claim contains text and record/field/revision citations. Unsupported text is explicitly inferred. |
 | Work | Epic/story scope, native/normalized status, dependencies, unassigned work and source freshness. “Done” stays distinct from acceptance and shipment. |
 | Release | Plan versus delivered stories, target date/time, relevant risks, budget references and observed deployment per environment. Unknown evidence is shown. |
 | Program/Initiative | Participating Contributions, existing work and dependencies; milestone required/observed outcomes with evidence and as-of revision. Financials deduplicate ledger facts. An access-limited view cannot assert overall completion or total spend. |
 | Completion | `completed_count`, `applicable_count`, nullable `percentage`, `criteria_version`, selected capabilities and missing prerequisite keys. Equal-weight criteria v1: floor(100 × completed/applicable); zero denominator yields null, not 100. |
-| Maturity | `draft|getting_started|advanced|pro` plus prerequisite-map revision. Connected authorized repo is required for Getting Started; higher-level rules are configured/versioned, never payment tiers or action grants. |
-| Capability | `unavailable|needs_context|ready_to_set_up|setting_up|operational|needs_attention|suspended`; prerequisite checks with source/field refs and last actual verification. Repo+AWS offers setup, not operational status. |
+| Maturity | `draft\|getting_started\|advanced\|pro` plus prerequisite-map revision. Connected authorized repo is required for Getting Started; higher-level rules are configured/versioned, never payment tiers or action grants. |
+| Capability | `unavailable\|needs_context\|ready_to_set_up\|setting_up\|operational\|needs_attention\|suspended`; prerequisite checks with source/field refs and last actual verification. Repo+AWS offers setup, not operational status. |
 | Next steps | At most two ranked actions: benefit, missing prerequisite keys, owner/action target. Hide actions and reasons that would reveal unauthorized sources. |
 | Finance | Allocation/actual/forecast separately, with currency/period/as-of/coverage and authority. No invented zero actuals when no feed exists. |
 
@@ -738,11 +794,14 @@ Before accepting writes/imports, service checks must additionally enforce:
    a source revision. Preserve raw hashes, method versions and supersession links.
 6. An initial profile is usable without optional business/execution records;
    confirmed source facts, proposed extraction and missing data remain distinguishable.
-7. Program/Initiative/Contribution/Milestone projections retain one source-owned
+7. Portfolio/Program/Initiative/Contribution/Milestone projections retain one source-owned
    business identity and coherent revisions; only the catalog authority edits
    shared fields. Reject duplicate active commitments for one initiative/product/
    Project, multiple effective Program parents or dependency cycles. Milestone
    assessments require the complete authorized outcome set and real evidence.
+8. Portfolio membership has Portfolio → Product endpoints, a valid effective
+   interval and one effective logical link per pair. Reject nested Portfolios;
+   Project projections cannot duplicate membership or bypass endpoint access.
 
 **Proposed API behavior:** reject invalid shape/enum with 422 and field paths;
 revision conflicts with 409 and current revision; unauthenticated requests with

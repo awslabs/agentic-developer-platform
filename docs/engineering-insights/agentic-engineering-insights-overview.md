@@ -115,30 +115,58 @@ Lineage starts with the **product or service** the work improves. It connects th
 ```text
 Scope around every record: Tenant + Insights Project
 
-Product → Initiative / delivery project (optional) → Epic → Story → Task
+Portfolio ↔ Product (optional durable collections)
+Initiative ↔ Product (optional, many-to-many)
+Contribution = Initiative × Product × governed Project commitment
+Contribution → selected Epic / Story
+Product ↔ Epic → Story → Task
 Business Case ── funds ──→ Initiative and/or Epic
 
-Without an initiative: Product → Epic → Story → Task
+Routine work can omit Initiative and Epic: Product ↔ Story → Task
 ```
 
 | Identifier | Meaning | Example |
 |---|---|---|
+| `portfolio_id` | Optional durable collection of Products for investment and reporting | Commerce contains Checkout and Accounts; Shared services also contains Accounts |
 | `product_id` | The enduring product or service whose delivery investment and outcomes we track | `PRD-CHECKOUT` — Checkout |
-| `initiative_id` | An optional delivery project with an objective and a defined duration | `INIT-2026-014` — Checkout modernisation |
-| `project_id` | The Insights evidence and access boundary containing the records | `INS-PROJ-01` — Digital commerce evidence |
+| `initiative_id` | An optional business objective that normally spans products | `INIT-2026-014` — Checkout modernisation |
+| Contribution reference | One Product's agreed outcome and existing work within a governed Project | Checkout: faster purchase flow; Accounts: sign-in changes |
+| `project_id` | Canonical persistent delivery/operating scope, also the Insights evidence and access boundary | `INS-PROJ-01` — Checkout delivery scope |
 
-The diagram is a reading path through relationships. An initiative can span products, and a product can have several initiatives and business cases. Routine product work can link directly to an epic. Product and initiative links support reporting; access remains governed by Tenant + Insights Project.
+These are relationships, not a required parent tree. Each Initiative can span
+Products, and each Product can join several Initiatives. Contributions connect the
+agreed Product outcome to existing work without creating another backlog. Routine
+work can link directly to a Product. Product and Initiative links support reporting;
+access remains governed by Tenant + Insights Project. The Profile registry's v1
+rule of one managing Product per Project governs configuration, not exclusive
+attribution of Stories or Releases.
+
+Portfolio membership is also optional and many-to-many, with dated history.
+Products can participate in Initiatives across Portfolio boundaries. A Program
+groups Initiatives and remains distinct from a Portfolio of Products. Portfolio
+views deduplicate shared work/cost and respect each Project's access; overlapping
+portfolio summaries cannot be added together. None of these groupings adds a
+required field to Product creation.
 
 | Evidence path | IDs that connect it | What the connection explains |
 |---|---|---|
-| Product and delivery work | Product → optional Initiative → Epic → Story → Task | Which product benefits, which delivery project groups the work and which session or agent run performed it |
+| Product and delivery work | Initiative ↔ Product via Contributions; explicit Product/Contribution ↔ Work; Story → Task | Which product benefits, what it contributes to the shared objective and which run performed the work |
 | Investment rationale | Business case ↔ Initiative and/or Epic | Which investment funds the work and which targets apply |
 | Spend and human effort | Call → Task → Story; effort records link to the relevant work | What the work consumed, using reconciled cost from the Budget Controller and approved human-effort estimates |
 | Acceptance and quality | Story revision → Acceptance criterion revision ↔ Scenario ↔ Test; Run → Planned tests → Results; test runs, scans and reviews link to the Commit or PR | Whether the code satisfies the requested behavior and quality checks |
-| Production delivery | Story ↔ Release → Deployment → linked Incident | When the complete story reached production and whether its deployment caused a failure |
+| Production delivery | Product ↔ Release; planned Story links separate from observed inclusion; Release → Deployment → linked Incident | Which products and work were planned, what artifacts reached each target, when the complete story reached production and whether deployment caused a failure |
 | Later business results | Release or feature reference shared with product analytics | Which delivered changes can be associated with externally measured adoption, conversion or revenue |
 
-**Example:** Checkout (`PRD-CHECKOUT`) has a modernisation initiative (`INIT-2026-014`) funded by `BC-2026-014`. Its epic `CHK-12` contains story `PROJ-123`. A call belongs to a task for that story. The task produces a commit, CI tests it, and a deployment manifest records its release. The Scorecard can trace the product's investment down to story-level cost and delivery evidence. A release can contain stories from several epics; it is not a parent of the epics.
+**Example:** The modernisation Initiative (`INIT-2026-014`), funded by `BC-2026-014`,
+has Contributions from Checkout and Accounts. Checkout's Contribution links its
+Product (`PRD-CHECKOUT`) and governed Project to epic `CHK-12`, including Story
+`PROJ-123`; Accounts links its own sign-in work in a separate authorized Project.
+A call belongs to a Task for the Checkout Story. The Task produces a commit, CI
+tests it, and a deployment manifest identifies what reached production. The
+Products can ship independently or coordinate releases through explicit links.
+A Release can involve several Products and Epics; partial artifact inclusion is
+not proof that a complete Story shipped. The Scorecard traces each Product's
+investment to its own work without counting every Initiative Story for both.
 
 Reuse the tools' identifiers within their source and tenant/project scope. Preserve aliases when source labels change, and keep dated parent links when stories move between epics. Missing links remain visible as evidence gaps. A shared release ID supports a business-outcome comparison; it does not by itself prove causation.
 
@@ -164,8 +192,10 @@ These are recommended ownership choices for onboarding, not a claim about a cust
 
 | ID | Recommended system of record | Typical enterprise examples / rule |
 |---|---|---|
-| **Product ID** | Enterprise product or service catalog | ServiceNow product/service portfolio or an established product catalog. Map application and service IDs to the product where they represent different entities. |
-| **Initiative / delivery project ID** | Portfolio and project management system | ServiceNow SPM, Planview, SAP EPPM or Jira Align. Owns the initiative's objective, dates and status. |
+| **Portfolio ID** | Product/portfolio catalog or governed direct Context entry | Stable collection identity; owns dated Product membership. No new execution scope or automatic financial authority. |
+| **Product ID** | Enterprise product/service catalog or governed Profile registry | ServiceNow product/service portfolio or an established catalog. Map imported identities explicitly; ADP mints an owned Product identity when no external catalog owns it. |
+| **Initiative ID** | Portfolio authority or governed direct entry | ServiceNow SPM, Planview, SAP EPPM or Jira Align. Owns the cross-product objective, dates and status; a source's delivery-project ID maps here only under an explicit rule. |
+| **Contribution ID** | Context/portfolio authority | One agreed Initiative × Product × Project commitment; links source-native work and preserves dated revisions. |
 | **Business Case ID** | Investment approval system | Existing portfolio/finance approval system. The AI Business Case Registry references its ID and maintains AI-specific baselines and targets. It can own the ID where no existing system does. |
 | **Funding code / WBS ID** | Finance ERP | SAP or Oracle. Owns financial allocation and posted actuals. |
 | **Epic ID** | Engineering work tracker | Jira, Azure Boards or the selected equivalent. |
@@ -179,10 +209,20 @@ These are recommended ownership choices for onboarding, not a claim about a cust
 | **Release ID** | Designated release registry | Enterprise release management or a governed repository release record. Owns the release identity and manifest. |
 | **Deployment ID** | Deployment execution system | Argo CD, AWS CodeDeploy or the delivery pipeline. A release can have multiple deployments. |
 | **Incident ID** | Designated incident-management system | ServiceNow ITSM or Jira Service Management; link PagerDuty alerts where applicable. |
-| **Insights Project ID** | Engineering Insights control plane | Owns the evidence and access boundary. |
+| **Governed Project ID** | Canonical ADP Project registry | Insights enforces this evidence/access scope; it does not mint a second Project ID. Source tracker/PMO project identifiers remain distinct mappings. |
 | **Tenant ID** | ADP tenant/organization authority | Mapped to enterprise identity providers through approved onboarding. |
 
-**Ownership rule:** source systems own their native records and IDs. Engineering Insights owns the cross-system mappings, provenance and derived measurements. If Insights creates an internal record ID for ingestion, retain the source-native ID alongside it.
+**Ownership rule:** source systems own their native records, IDs and business
+relationships. Engineering Insights owns ingestion mappings, evidence provenance
+and derived measurements, consuming the approved source-authority mappings. Profile
+owns its Product/Project bindings; Context/portfolio owns Contributions and work
+attribution; trackers and release systems own their respective facts. If Insights
+creates an internal ingestion ID, retain the source-native ID alongside it.
+
+The [Profile/Context integration contract](lineage-schema.md#52-profile-and-context-integration-contract)
+defines authorized change/revision reads, independent relationship and mapping
+versions, and the remaining registry-adapter admission work. Saving a simple
+Product does not require an Initiative, Release or operational Insights adapter.
 
 Record the business owner and conflict-resolution rule for each mapping. For example, if a branch name and Jira disagree about a story's epic, the work tracker's dated relationship takes precedence and the discrepancy remains visible. The AI Business Case Registry owns AI measurement targets; ERP owns posted financial actuals. A release approval or change ticket references the actual deployment record. See [schema section 3.11](lineage-schema.md#311-system-of-record-configuration) for the configuration and ownership checks.
 
@@ -334,7 +374,7 @@ Every core and detail metric can be split by **who did the work** (human session
 | Linked | Events with a valid story ID ÷ all events | 95% or more |
 | Spend captured | Cost represented in the reconciled ledger ÷ independently billed cost for the same scope and period; check AWS and non-AWS sources separately | At least 98% captured, with reconciliation variance explained |
 | Tests reported | Merged PRs with test results attached ÷ merged PRs | 95% or more |
-| Orphans | Tasks or stories with no parent | 2% or less |
+| Orphans | Records missing a required or expected parent; deliberately omitted optional Epic/Initiative links excluded | 2% or less |
 | Human effort covered | Share of in-scope delivery activity represented by the agreed effort estimate, checked against the calibration sample | Coverage and sampling uncertainty approved before a cost or capacity verdict |
 | Fresh | Time since the latest successful source sync or heartbeat, excluding the separately disclosed billing lag | Under 1 hour for operational event sources |
 
@@ -521,7 +561,7 @@ The enterprise systems establish the business context:
 | ServiceNow investment approval workflow | Approved business case | `BC-2026-014` |
 | SAP | Funding/WBS reference and posted financial actuals | `WBS-CHECKOUT-2026` |
 | ADP tenant authority | Tenant, with approved enterprise identity mapping | `TENANT-RETAILER` |
-| Engineering Insights control plane | Evidence and access boundary | `INS-PROJ-COMMERCE` |
+| Canonical ADP Project registry | Persistent delivery/operating Project; Insights enforces evidence access using the same ID | `INS-PROJ-COMMERCE` |
 
 Microsoft Entra ID supplies authenticated identities through the configured enterprise identity integration. ADP resolves their authorized tenant and project access. An Entra tenant or group identifier is mapped explicitly to ADP authority.
 

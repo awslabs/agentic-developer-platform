@@ -14,6 +14,15 @@ and delivery context into field-level contracts: types, source mappings, authori
 relationships, provenance and daily delivery examples, with a checkable JSON
 Schema. It is a design for review, not a deployed service or accepted implementation.
 
+The [Product Profile and Onboarding detailed design](design/README.md) for
+[#8153](https://github.com/aws-e/adp/issues/8153) adds the source audit, database/API
+contracts, UI/CLI journeys and phased delivery/evaluation backlog for #8141.
+It is proposed for review; it does not approve implementation or claim deployment.
+
+The [interactive HTML mockup](mockups/product-onboarding.html) and
+[placement and usage notes](mockups/product-onboarding.md) demonstrate the proposed
+experience. Download the HTML and open it in a browser; no build or server is needed.
+
 ## Product experience
 
 Start with name, purpose/intended users, an owner defaulted from authorized tenant

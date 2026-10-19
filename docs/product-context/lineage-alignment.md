@@ -8,6 +8,21 @@ validator were unchanged from the proposal's base. This review's corrections are
 part of the same draft PR; no runtime emitter, ingestion policy or existing lineage
 schema has been changed.
 
+**Profile alignment follow-up, 2026-10-19:** the
+[Profile shared model](../product-onboarding/design/data-model.md) and
+[Insights integration contract](../engineering-insights/lineage-schema.md#52-profile-and-context-integration-contract)
+now explicitly share cross-product Contributions, Product–Release relationships,
+canonical registry Project identity and independent record/link/mapping versions.
+The Insights overview and lineage tables distinguish planned work, observed
+artifact inclusion and completed production delivery. This follow-up updates the
+design in both directions; existing v1/v2 producer admission remains unchanged.
+
+The optional [Portfolio contract](README.md#portfolios-and-product-membership)
+adds a typed collection of Products and dated `portfolio_product` membership to
+Context. It is distinct from Program's grouping of Initiatives. Insights uses
+the same membership/identity/history rules for authorized reporting; this addition
+does not admit a Portfolio raw event or change the three-field Product first save.
+
 The [Context Model](README.md) owns product knowledge, source authority and
 coordination. [Lineage](../engineering-insights/lineage-schema.md) owns reproducible
 relationships between work, execution and outcomes. A context view reads actual
@@ -29,7 +44,7 @@ producer facts; a context summary cannot create an execution fact or an acceptan
 ## What already aligns
 
 - **Scope:** tenant and governed `project_id` remain the access/evidence boundary.
-  Product, Program and Initiative membership cannot expand it. Missing optional
+  Portfolio, Product, Program and Initiative membership cannot expand it. Missing optional
   business context does not invalidate a saved profile.
 - **Native identity:** repositories, issues, PRs, runs and releases retain source
   identity. Tracker project IDs never overwrite the governed Project ID. Parent
@@ -58,7 +73,7 @@ needs a visible mapping/schema decision, never silent truncation or a changed ID
 | `record_type`, native ID, normalized revision | Use the registered producer's exact type and immutable revision. A context `work_item` is not automatically `story_revision`; preserve a versioned mapping between those views. | No blind rename or ID regeneration. |
 | Context observation/snapshot | Adapter obtains `source_system`, scoped `source_event_id`, true source `event_time`, actual ingestion time and source bytes/revision. `recorded_at` is context capture; `observed_at` is a source read; neither automatically equals source event time. | Context snapshots are missing parts of the raw event envelope by design. Unavailable required metadata is an explicit ingestion gap, not invented timestamps. |
 | Product/Project/Initiative/context links | Emit via the owned registry/relationship adapter with namespace, relationship revision, mapping version and effective/recorded time. | Designed in lineage §§3.0–4, but not among the admitted record types in the checked-in validator. |
-| Program/Contribution/CoordinationMilestone | Preserve business IDs and catalog projections; adapt only through a new admitted context/relationship contract. | Proposed extension; no existing v2 record type accepts these. |
+| Portfolio/Program/Contribution/CoordinationMilestone | Preserve business IDs and catalog projections; adapt only through a new admitted context/relationship contract. Portfolio membership is dated and many-to-many. | Proposed extension; no existing v2 record type accepts these. |
 | Context cross-project association | Keep in the context coordination registry/view. Query each contributing Project separately, check grants and join through approved business mappings. | Not a valid cross-scope v2 raw record. Extending raw-event scope requires separate explicit design; this proposal does not do that. |
 | Work-item metadata | Existing v1 Story may remain legacy metadata. v2 needs brief, URL, source update/action, immutable source snapshot and criteria-extraction state, plus envelope. Preserve existing AC/scenario IDs. | A title/status import alone cannot produce a complete v2 story revision. |
 | `work_test` navigation | Resolve `story_revision → acceptance_criterion → coverage_definition → test_definition` through versioned mappings. Keep `test_run → run_test → test_result` and each result attempt. | Reuse v2 records; no new shortcut replaces them. |

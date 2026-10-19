@@ -16,7 +16,7 @@
 4. **The Story joins work and outcomes.** Metric denominators remain distinct: lead time and rework use story cohorts, change failure rate uses deployments, and throughput, unit cost and human effort use team-period totals. Recompute aggregates from their underlying populations; do not sum rates or medians.
 5. **Records are append-only.** Corrections are new records. Nothing is edited in place, so any number can be traced back and recalculated.
 6. **Every record carries its source and arrival time.** This lets the data trust panel show how complete and how fresh the data is.
-7. **Product and initiative describe business context.** `product_id` identifies an enduring product or service. Optional `initiative_id` identifies a delivery project. `project_id` retains its existing meaning: the Insights evidence and access boundary. Product and initiative membership cannot grant access to another Insights project.
+7. **Product and initiative describe business context.** `product_id` identifies an enduring product or service. Optional `initiative_id` identifies a business objective that normally spans products. A Contribution records one Product's commitment to that objective within its governed Project. `project_id` retains its existing meaning: the Insights evidence and access boundary. Business membership cannot grant access to another Insights project.
 
 ---
 
@@ -27,8 +27,12 @@ SCOPE AROUND EVERY RECORD
 Tenant + Insights Project
 
 BUSINESS CONTEXT AND EXECUTION
-Product → Initiative / delivery project (optional) → Epic → Story → Task
-Product → Epic                         (when no initiative is used)
+Portfolio ↔ Product                    (optional collections, many-to-many)
+Initiative ↔ Product                   (optional, many-to-many)
+Contribution = Initiative × Product × Project commitment
+Contribution → selected Epic / Story
+Product ↔ Epic → Story → Task
+Product ↔ Story → Task                  (work can omit Epic and Initiative)
 Business Case ── funds ──→ Initiative and/or Epic
 Task → Call record (cost, tokens)
 Task ↔ Commit SHA ↔ Pull Request
@@ -42,14 +46,17 @@ Commit SHA + Build → Test Run, Coverage, Scan finding
 Pull Request → Review, Quality gate result
 
 PRODUCTION AND LATER OUTCOMES
-Story ↔ Release → Deployment (per environment) → causally linked Incident
+Product ↔ Release
+Release ── planned scope ──→ Story
+Release ── observed artifact inclusion ──→ Story
+Release → Deployment attempts (per environment) → causally linked Incident
 Release / feature reference → Product analytics outcome feed
 
 MODEL EVALUATION
 Eval ID → Eval Run → Model version + dataset/prompt versions
 ```
 
-The business path is a simplified reading view. Product/initiative and funding relationships can be many-to-many and are stored as dated links. See section 4 for cardinalities, attribution and aggregation rules. Tenant + Insights Project scopes every endpoint, including product and initiative records.
+These are dated relationships, not a compulsory hierarchy. An Initiative coordinates Contributions from several Products; each Product can participate in several Initiatives. Work keeps its tracker identity, and routine work need not have an Initiative or Epic. See section 4 for cardinalities, attribution and aggregation rules. Tenant + Insights Project scopes every endpoint, including permitted projections of shared business records.
 
 **The two joins that matter:**
 - **Story revision → Criterion revision ↔ Scenario:** links the exact requirement to what was tested; section 11 defines the v2 contracts.
@@ -65,7 +72,7 @@ Every record also includes the standard fields in section 3.0. The [overview's s
 
 | Field | Type | Notes |
 |---|---|---|
-| `tenant_id`, `project_id` | string | Resolved by the shared service from current authority. `project_id` means the Insights evidence/access boundary; a delivery project uses `initiative_id`. Values supplied in a report cannot grant access |
+| `tenant_id`, `project_id` | string | Resolved from ADP tenant authority and the canonical Project registry. `project_id` is the persistent delivery/operating and Insights evidence/access scope. A source's business delivery project can map to Initiative under explicit authority; it cannot replace `project_id`. Report fields cannot grant access |
 | `source_connection_id` | string | Registered source namespace within the authorized project |
 | `source_system` | string | e.g. `jira`, `github`, `gateway`, `ci`, `pipeline` |
 | `source_event_id` | string | Source delivery/event ID. For snapshot APIs, include an immutable source revision or change marker so later updates are not discarded as duplicates |
@@ -77,9 +84,9 @@ Every record also includes the standard fields in section 3.0. The [overview's s
 
 Identifiers in the following tables are source-native examples. Canonical lookup and join keys include `(tenant_id, project_id, source_connection_id, entity_type, source-native ID)`. Cross-source relationships store both qualified endpoints. Source IDs and shared-service run IDs remain distinct and are mapped explicitly. Exact serialized key formats and per-entity required fields remain adapter-contract decisions.
 
-Product and initiative context is resolved through versioned relationships, rather than requiring every raw test or call event to repeat it. Derived records can expose `product_ids`, optional `initiative_ids`, `business_case_ids`, `context_mapping_version` and `attribution_status`. Preserve the qualified references behind those display fields. Missing product mapping is `unknown`; an initiative deliberately not used is `not_applicable`. A source tracker project can be retained as `source_project_id`; it must not overwrite the Insights `project_id`.
+Product and initiative context is resolved through versioned relationships, rather than requiring every raw test or call event to repeat it. Derived views can expose `product_ids`, optional `initiative_ids`, `contribution_refs`, `business_case_ids`, `context_mapping_version` and `attribution_status`. Preserve the qualified references behind display IDs; these are not additional raw producer fields. Missing product mapping is `unknown`; an initiative deliberately not used is `not_applicable`. A source tracker project can be retained as `source_project_id`; it must not overwrite the Insights `project_id`.
 
-The proposed [Context Model](../product-context/README.md) adds optional Program,
+The proposed [Context Model](../product-context/README.md) adds optional Portfolio, Program,
 Product Contribution and Coordination Milestone context. Its
 [alignment review](../product-context/lineage-alignment.md) distinguishes proposed
 registry/relationship adapters from currently admitted lineage records. These
@@ -94,11 +101,17 @@ rule in section 11.1 remains unchanged.
 | `product_id` | `PRD-CHECKOUT` | Stable product/service catalog identifier, or registered identity where no catalog exists |
 | `name` | Checkout | Product/service catalog |
 | `owner_team_id` | `TEAM-COMMERCE` | Dated ownership mapping |
-| `lifecycle_status` | `active`, `retired` | Product/service catalog; identity remains stable after retirement |
+| `lifecycle_status` | `draft`, `active`, `retired` | Product/service catalog/Profile registry; saving a draft is not activation, and identity remains stable after retirement |
 
 Product represents the enduring customer or internal capability. Its links to initiatives and epics live in the relationship records in section 4. A product may span repositories, teams and separately authorized Insights projects; cross-project comparisons require explicit mappings and access to every included project. A shared product label never merges evidence or permissions automatically.
 
-### 3.0.2 Initiative (optional delivery project)
+The [Profile v1 registry](../product-onboarding/design/data-model.md) has one optional
+current team mapping shared by its Projects and one managing Product per Project.
+Those are configuration/administration constraints. They neither restrict explicit
+many-to-many work/release attribution nor rewrite historical reporting teams when
+the current team changes. An accountable user is not automatically a reporting team.
+
+### 3.0.2 Initiative (optional cross-product objective)
 
 | Field | Example | Source |
 |---|---|---|
@@ -107,7 +120,55 @@ Product represents the enduring customer or internal capability. Its links to in
 | `status`, `owner_team_id` | `in_progress`, `TEAM-COMMERCE` | Dated tracker/ownership records |
 | `planned_start_at`, `planned_end_at`, `completed_at` | Dates or unknown | Tracker; actual completion remains distinct from the plan |
 
-An initiative groups work for a defined delivery objective and can span products. Omit this grouping for routine product work and link Product directly to Epic. The Business Case Registry links funding and outcome targets to the initiative or to individual epics through scoped relationship records.
+An initiative groups work for a defined business objective and normally spans
+products. Its identity is independent of any one Product. Omit this grouping for
+routine product work and link Product directly to Epic or Story. The Business Case
+Registry links funding and outcome targets to the initiative or to individual epics
+through scoped relationship records.
+
+### 3.0.3 Contribution (optional product commitment)
+
+Reuse the [Context Contribution](../product-context/README.md#cross-product-programs-contributions-and-milestones)
+record, rather than minting another Insights business entity or backlog.
+
+| Field | Meaning / authority |
+|---|---|
+| Qualified identity and `record_revision` | Source-owned Context/portfolio record in the participating Project; preserve the six-field reference |
+| `initiative_ref`, `product_ref` | Exact authorized projections of the shared Initiative and participating Product |
+| `objective`, `owner_ref` | Agreed Product outcome and accountable delivery owner; neither supplies an access grant |
+| `valid_from`, `valid_to` | Effective commitment interval; at most one current Contribution per Initiative × Product × Project tuple in Context v1 |
+| `planned_start_date`, `target_date` | Optional commitment dates, separate from observed completion |
+
+`contribution_work` links existing epics/stories. When Contributions exist, derive
+Product–Initiative and Initiative–Work views from their typed refs and work links;
+do not require a second set of manually maintained associations. Preserve explicit
+Product–Work attribution and story exceptions. A common Initiative never makes all
+of its work belong to every participating Product. Contribution is proposed context,
+not a type admitted by the existing v1/v2 producer schemas; section 5.2 defines the
+integration boundary.
+
+### 3.0.4 Portfolio (optional collection of Products)
+
+`portfolio_id` is the source-owned catalog identity, represented by `record_id` on
+Context's `portfolio` record. Reuse the
+[typed Portfolio and membership contract](../product-context/README.md#portfolios-and-product-membership):
+name, optional objective, accountable owner and catalog lifecycle. A Portfolio
+groups enduring Products; a Program groups Initiatives. Neither is a required
+onboarding parent, execution scope or source of access grants.
+
+`portfolio_product` is optional many-to-many dated membership. Commerce can contain
+Checkout and Accounts, while Shared services also contains Accounts. An Initiative
+can involve Products across both collections through their existing Contributions.
+Authorized Project projections retain one business identity and original qualified
+references under approved catalog mappings. No nested Portfolios in Context v1.
+
+Resolve membership at event effective time and preserve recorded-time history.
+Portfolio reports deduplicate work, Product projections and ledger facts before
+recomputing the existing metrics. Use approved allocation/primary-attribution rules
+for additive totals; never sum overlapping Portfolio summaries. Current-membership
+regrouping is a separately labelled view. Hidden members/counts stay hidden and
+access-limited coverage stays incomplete. Portfolio is context for the versioned
+registry adapter in section 5.2, not an admitted v1/v2 raw producer type.
 
 ### 3.1 Business Case
 
@@ -221,13 +282,26 @@ Session duration and `active_minutes` alone do not establish complete human deli
 | Field | Example | Source |
 |---|---|---|
 | `release_id` | `REL-2026.11.2` | Designated release registry or governed repository release record; a tag or pipeline propagates that identity under the configured authority |
-| `story_ids` | stories shipped | Calculated from commits in the release |
+| `story_ids` | Stories linked to this deployment's artifacts | Observed manifest/commit-to-work mapping; may include partial work and is not by itself a shipped-story verdict |
 | `deployment_id` | | Pipeline |
 | `environment` | `test`, `staging`, `canary`, `prod` | Pipeline |
 | `result` | `success`, `failed`, `rolled_back` | Pipeline |
 | `incident_id`, `caused_by_deployment_id`, `opened_at`, `resolved_at` | | Incident tool |
 
 A release does not sit above an epic. A story can appear in several releases; record which successful production deployment first satisfies its complete acceptance criteria. Release views aggregate the relevant evidence using each metric's denominator, not by summing story-level rates.
+
+Product ↔ Release is many-to-many. Keep Context's `release_plans_work` (versioned
+planned scope) separate from `release_delivers_work` (observed artifact inclusion).
+A release can contain only part of a Story; a plan, tag, published artifact or
+successful staging deployment cannot count it as shipped. Each deployment attempt
+retains its own identity, environment and result. Coordinated cross-Project views
+compose authorized records; release actions in the Context v1 design still execute
+in one Project.
+
+The table retains the existing v1 Deployment wire fields. Its optional `release_id`
+and `story_ids` can be absent in valid legacy evidence; record unresolved links
+without inventing them. Planned scope and the business relationship records are
+separate adapter inputs, not new fields silently added to that producer schema.
 
 ### 3.8 Scenario, Test, Test Run
 
@@ -300,7 +374,11 @@ Use the [approved enterprise mapping in overview section 5.5](agentic-engineerin
 
 | From | To | Cardinality | Stored as | Changes over time? |
 |---|---|---|---|---|
-| Product | Initiative | n → n | Scoped relationship records | Yes, with valid-from / valid-to dates |
+| Portfolio | Product | Optional n → n | Catalog-owned `portfolio_product`; one effective membership per logical pair, projected into authorized Projects | Yes, dated immutable versions |
+| Product | Project | 1 → n current Profile scopes | Registry `product_project`; v1 permits one managing Product per Project, not exclusive work attribution | Yes, immutable dated versions |
+| Product | Initiative | n → n | Scoped associations; derive from Contribution commitments when present | Yes, with valid-from / valid-to dates |
+| Initiative × Product × Project | Contribution | At most 1 current per tuple in Context v1 | Source-owned commitment with typed refs | Yes, append revisions |
+| Contribution | Epic / Story | n → n | `contribution_work` references the existing backlog | Yes, dated work links |
 | Product | Epic | n → n | Explicit product attribution links, including epics with no initiative | Yes, with dates |
 | Product | Story | n → n | Explicit attribution exceptions to the epic mapping, with precedence recorded | Yes, with dates |
 | Initiative | Epic | n → n | Delivery-grouping links; no link required when initiative is not applicable | Yes, with dates |
@@ -311,8 +389,10 @@ Use the [approved enterprise mapping in overview section 5.5](agentic-engineerin
 | Task | Call record | 1 → n | `task_id` on Call | No |
 | Task | Commit | n → n | Provenance links from trailers and PR/platform metadata; preserve mixed contributions | Corrections appended |
 | Commit | PR | n → n | Provider-qualified commit/PR links, including squash or cherry-pick provenance where available | Corrections appended |
-| Story | Release | n → n | calculated from commits in the release | No, once released |
-| Release | Deployment | 1 → n | `release_id` on Deployment | No |
+| Product | Release | n → n | `product_release`, authorized registry/plan associations | Yes, dated versions |
+| Release | Story (planned) | n → n | `release_plans_work`, exact plan revision | Yes, append plan changes |
+| Release | Story (observed) | n → n | `release_delivers_work`, observed manifest/artifact evidence; inclusion can be partial | Immutable evidence; append corrections |
+| Release | Deployment | 1 → n | `release_id` on each attempt when resolved; retain legacy unresolved links | Preserve attempts and results |
 | Deployment | Incident | 1 → n | `caused_by_deployment_id` | Set during the incident review |
 | Story revision | Criterion revision | 1 → n | Exact story reference; stable story-qualified criterion IDs | Append revisions |
 | Criterion revision | Scenario revision | n → n | v2 `coverage_mapping` | Append revisions |
@@ -324,13 +404,21 @@ Use the [approved enterprise mapping in overview section 5.5](agentic-engineerin
 
 ### 4.1 Business-context links and rollups
 
-Each product, initiative or funding link carries `relationship_id`, qualified `from_ref` and `to_ref`, `relationship_type`, `valid_from`, `valid_to`, source provenance and `mapping_version`. Corrections append a superseding version. Any cost allocation also records its policy version and allocation basis.
+Reuse Context's relationship contract: `relationship_id`, `source_connection_id`,
+`relationship_revision`, optional `supersedes_revision`, qualified `from_ref` and
+`to_ref`, `relationship_type`, `valid_from`, optional `valid_to`, `recorded_at`,
+`source_refs` and `mapping_version`. Corrections append a superseding version.
+Effective time says when a link applied; recorded time says when it became known.
+`mapping_version` versions the attribution/normalization rule, not the link, a
+Profile concurrency token or a normalized record revision. Any cost allocation
+also records its policy version and allocation basis.
 
 - **Product attribution:** resolve each epic's explicit product links, then its stories using dated Epic → Story membership. Initiative membership supplies delivery context; membership in an initiative spanning several products does not automatically attribute every story to every product. Record approved story-level exceptions as explicit scoped Product → Story links with the same dated fields.
 - **Optional initiative:** `not_applicable` is valid for routine work. Reserve `unknown` for an expected but unresolved mapping. Missing optional context must not quarantine otherwise valid execution evidence.
 - **Funding:** resolve direct epic funding and funding inherited through an initiative, retaining both paths. Deduplicate a case reached through several paths. A business-case relationship alone does not authorize charging the full cost to every case.
 - **Aggregation:** deduplicate facts by their canonical identities before computing metrics. Allocate shared cost and human effort once under an approved policy, with any unallocated remainder visible. Product/initiative views can overlap; label this and do not sum their counts, rates or benefits. For additive portfolio counts, choose a single primary product/initiative attribution for each story and retain secondary associations for filtering. Keep the overview's six metric definitions and denominators.
 - **History and access:** resolve context using the event's effective date and retain the mapping version. Publish restated history explicitly when mappings are corrected. Cross-project reporting checks access to every contributing Insights project; business links cannot widen access.
+- **Onboarding and finance:** Profile completeness, maturity, lifecycle and a proposed budget are context, not delivery acceptance, reconciled cost or spending authority. Missing optional links do not block a first save or invalidate otherwise admissible raw evidence.
 
 ---
 
@@ -357,11 +445,82 @@ is deployed.
 | ID | Minting authority | Current versus target attachment |
 |---|---|---|
 | `project_id` | Project registry (#5411); never minted by Insights or derived from a repository name | **Target (EI-S03):** bind each delivery flow to one registered project and inherit it on emitted records (EI-S04) |
+| Optional `portfolio_id` | Designated catalog/portfolio authority or governed direct Context entry | **Target (#8149, #7295):** dated Product membership for business views; no new mandatory producer field or evidence scope |
 | `product_id`, optional `initiative_id`, `business_case_id` | Product catalog or registry; tracker/PMO or registry; business-case registry, respectively (#5411 §11) | **Target (#5411):** dated product, initiative and funding links resolved at event time; `not_applicable` is valid for an unused initiative |
+| Contribution identity | Context/portfolio authority (#8149 and #5411 shared model) | **Target (#7295):** resolve the Product's commitment and selected native work through a versioned context adapter; no new mandatory producer field |
 | `epic_id`, `story_id` | Work tracker (source-native IDs) | **Current:** tracker issues and links exist. **Target (EI-S02):** typed node lineage carries `story_id` rather than relying on issue-body comments; retain qualified tracker identity |
 | `flow_id`, node ID; `task_id` | Delivery engine; gateway Task API (or gateway desktop session), respectively | **Current:** engine and gateway mint these IDs. **Target (EI-S03, EI-S04):** carry the registered project and story through flow, node, task and emission |
 | `call_id`; commit/PR IDs | Gateway usage ledger; source-control provider, respectively | **Current:** each owner records its native ID. **Target (EI-S04):** join the call and accepted commit/PR to the task with qualified source and project context |
 | `release_id`, `deployment_id` | Designated release registry; deployment receipt producer | **Current:** engine-dispatched deployments have receipts. **Target (#5411, EI-S04):** bind release and deployment evidence to the project and shipped stories |
+
+### 5.2 Profile and Context integration contract
+
+**Target design, not an admitted producer or deployed adapter.** The
+[Profile API](../product-onboarding/design/api.md),
+[shared model](../product-onboarding/design/data-model.md) and
+[Context alignment](../product-context/lineage-alignment.md) supply inputs for an
+Insights-owned, explicitly versioned registry/relationship adapter under #7295.
+The existing v1/v2 schemas continue to admit only their documented producer types.
+
+| Input owner | Source contract | Insights responsibility |
+|---|---|---|
+| Profile / registry (#8141) | Product/Project identity, scoped source selections, dated team context and immutable `product_project` versions | Read authorized changes/revisions; retain identities and resolve the correct historical projection |
+| Scope integration (#8148; EI-S03/EI-S04) | Exact canonical `project_id` inherited by flow, task and producer records | Validate scope without creating another Project ID or inferring it from a repository |
+| Context / portfolio (#8149; #5411) | Portfolio membership, Initiative, Contribution, work-attribution and authority mappings | Consume source-owned dated links; preserve native tracker IDs and explicit source-to-Insights revision mappings |
+| Release services (#7628) and deployment producers | Release plans, exact manifests/artifacts, attempts and observed outcomes | Keep planning and execution separate; apply the existing shipped-story/production definitions |
+| Finance / Budget Controller | Funding approval, allocation policy and reconciled ledger actuals | Deduplicate actual cost/effort using approved attribution; never substitute Profile planning amounts |
+
+The adapter must implement these rules before activation:
+
+1. **Read through owned APIs.** Use scoped `listChanges` and `getRevision`, not
+   gateway tables. A Profile change's `event_id` is its immutable
+   `product_changes.id`; pair it with the aggregate `revision` for frozen readback.
+   Profile's Product/Project exports use that change ID as `record_revision`.
+   Existing records keep their exact references. Any further adapter normalization
+   pins a separate normalized revision and preserves its source reference and
+   mapping version. Two Products' aggregate revision 1 cannot collide when a Project
+   changes managing Product.
+2. **Preserve relationship history.** Consume complete `relationship_versions`
+   from the change feed; never rebuild past links from current binding rows.
+   Resolve both effective time and what was known at the decision time. An unlink
+   or rebind does not move old execution facts, rewrite their Project IDs or infer
+   new business attribution. Snapshot expiry produces an explicit gap/410; retained
+   link versions do not authorize reconstruction of expired record content.
+3. **Version admission explicitly.** Before publication, #7295 must supply the
+   named registry/relationship producer schema, source-field mapping, endpoint/type
+   checks, publisher grant and compatibility tests. A Context snapshot, Profile
+   response or `Change` envelope is not an Insights event. Generic business records
+   cannot use v2 `coverage_mapping` or be admitted by matching `schema_version` alone.
+4. **Retain provenance and replay identity.** Preserve source namespace,
+   `source_event_id`, actual source `event_time`, ingestion time and mapping version.
+   For registry mutations the recorded commit is the source event; a backdated
+   `valid_from` remains separate. External source event times are not invented from
+   a context read. Deduplicate by tenant, Project, source event, type, logical ID
+   and immutable revision; same identity/revision with different bytes is a
+   conflict. Mapping-rule changes produce new normalized revisions, not rewrites.
+5. **Enforce current access.** Reauthorize every page, revision and replay; filter
+   revoked source details and withhold inaccessible records. A partially readable
+   snapshot cannot replace an emitted immutable record under the same reference.
+   Raw v2 references remain same-tenant and same-Project. Cross-Project business
+   views query each authorized scope and join approved namespace/alias mappings;
+   they do not clone execution facts or infer identity from matching labels.
+6. **Keep readiness honest.** Expose mapping/source coverage and adapter
+   unavailability. A pending Initiative or missing registry adapter does not block
+   saving a Product or ingesting otherwise valid producer evidence. Existing v1
+   Tasks still require Story; non-story execution needs its own versioned adapter,
+   never a fictional Story added to satisfy validation.
+
+Required integration acceptance includes the existing
+[Checkout](../product-context/examples/cross-product/checkout.json) and
+[Accounts](../product-context/examples/cross-product/accounts.json) Contributions
+to one Initiative, Project rebind/history replay, partial release inclusion,
+duplicate work/cost attribution, correction of a dated link, and loss of access to
+one participating Project. The last case must hide its identities/counts and mark
+the aggregate as incomplete; it cannot report an overall Initiative as delivered.
+Portfolio cases include a Product in two collections, the same Portfolio projected
+in two Projects, no Portfolio membership, and a corrected/moved membership without
+rewriting historical work or double-counting combined totals.
+These are adapter acceptance obligations, not claims of live verification.
 
 ---
 
@@ -375,7 +534,7 @@ is deployed.
 - **Sensible values:** no negative cost, no end before start, timestamps not in the future.
 
 ### 6.2 Daily
-- **Orphan and context checks:** Tasks with no Story, Stories with no Epic, epics without product attribution, and investment work with no direct or inherited Business Case. Distinguish a deliberately omitted initiative from an unresolved expected link. Show product, initiative and funding coverage separately from the story-linked rate.
+- **Orphan and context checks:** v1 Tasks with no required Story; unresolved expected Epic membership; work without expected Product attribution; investment work with missing direct/inherited funding. A Story deliberately authored without an Epic and routine work without an Initiative are valid. Show Product, Contribution, expected Initiative and funding coverage separately from the story-linked rate.
 - **Cost check:** reconcile AWS cost against the relevant AWS bill and non-AWS subscriptions against their own invoices. Include shared allocations once and disclose unlinked spend.
 - **Deployment check:** deployments recorded vs the pipeline's own history.
 - **Status check:** merged PRs vs story status in the tracker.
@@ -389,7 +548,7 @@ is deployed.
 | Business context | Share of eligible work with resolved product attribution, expected initiative context and funding links, reported separately | Agree coverage before product/initiative ROI verdicts; omit not-applicable initiatives from the expected-link denominator |
 | Spend captured | Reconciled ledger cost ÷ independently billed cost for the same scope and period; check AWS and non-AWS separately | ≥ 98%, with variance explained |
 | Tests reported | Merged PRs with test runs attached ÷ merged PRs | ≥ 95% |
-| Orphans | Tasks or Stories without a parent | ≤ 2% |
+| Orphans | Records missing a required or expected parent; deliberately omitted optional Epic/Initiative links excluded | ≤ 2% |
 | Human effort covered | Share of in-scope activity represented by the approved estimate, checked against a calibration sample | Coverage and uncertainty approved before a cost/capacity verdict |
 | Fresh | Time since the latest successful source sync or heartbeat, excluding disclosed billing lag | < 1 hour for operational sources |
 
@@ -442,9 +601,9 @@ This example shows the record-level evidence for a single story. For the complet
 ```
 Scope: tenant-example / INS-PROJ-01 (Insights evidence project)
 
-PRD-CHECKOUT Checkout
- └─ INIT-2026-014 Checkout modernisation
-     funded by BC-2026-014 Checkout and payments
+INIT-2026-014 Checkout modernisation, funded by BC-2026-014
+ ├─ Accounts Contribution (separate authorized Project; independent release)
+ └─ Checkout Contribution → PRD-CHECKOUT + INS-PROJ-01
      └─ CHK-12 Checkout redesign
          └─ PROJ-123 Add saved cards            shipped in REL-2026.11.2
              ├─ TSK-01 human_session  (developer-01, 52 min)    $4.10   commits a1f…, b7c…

@@ -52,7 +52,36 @@ interpreted as observed rollout or live acceptance.
 
 **Current:** The existing gateway supplies tenant authority and some delivery identifiers; ADP does not yet have a complete project-bound Insights lineage feed. The [project-registry design (#5411 §11)](https://github.com/aws-e/adp/issues/5411) specifies where each ID originates and how projects own their source connections. A design in an issue is not proof that the registry or project binding is deployed.
 
-**Target (EI-S03, EI-S04, EI-S00; #5411 §11):** The project registry, not Insights, mints the stable `project_id` and records product, optional initiative and business-case relationships and supporting-system connections. Tracker, CI and delivery sources retain their source-native identifiers. Flows inherit a single registered project; emitted facts carry `tenant_id` and `project_id`, plus story/task/source identifiers as applicable. Product, initiative and funding context is resolved from dated relationship records at the event's effective time, retaining `mapping_version`, rather than copied onto each event. Unknown projects are quarantined; optional `initiative_id=not_applicable` is not an error. A source connection or matching product name never extends access to another project.
+**Target (EI-S03, EI-S04, EI-S00; #5411 §11):** The canonical Project registry, not
+Insights, mints `project_id`. Profile owns Product/Project identity, managing
+bindings and selected source connections. Context/portfolio owns optional Portfolio
+collections and dated Product membership, cross-product Initiatives, Contributions
+and business attribution; the investment/finance
+authority owns funding links. The registry does not become a second owner of all
+those records. Tracker, CI and delivery sources retain their native identifiers.
+Flows inherit one registered Project; emitted facts carry its exact tenant/Project
+scope and applicable Story/Task/source identities.
+
+Resolve business context from source-owned dated relationships at event effective
+time and retain both relationship revision and mapping-policy version. The
+[Profile/Context integration contract](lineage-schema.md#52-profile-and-context-integration-contract)
+specifies change-feed/revision readback, immutable binding history, scoped replay,
+source ownership and #7295's pending versioned adapter admission. No gateway table
+reads or new generic v1/v2 producer types are implied. A missing optional Initiative
+is represented as a `not_applicable` context state, never a fabricated native ID;
+an unresolved required execution Project remains a quarantine condition.
+
+Product–Initiative and Product–Release attribution is many-to-many. Profile v1's
+one-managing-Product-per-Project rule only governs configuration and team mapping.
+Cross-Project reporting checks every participating scope and preserves each
+original execution fact; business links cannot widen access. Planned releases,
+observed artifact inclusion and deployment attempts remain separate evidence.
+An inaccessible Product's Contribution cannot be silently omitted while claiming
+overall Initiative completion. Initial Product onboarding remains usable before
+these optional analytics and coordination integrations are available.
+Portfolio views use the same authorized source facts and dated memberships;
+overlapping collections and repeated Project projections never multiply delivery
+or cost. Enabling Insights requires no Portfolio, Product or Initiative parent.
 
 **Target (EI-S04; EI-C01 for the wave-1 module; EI-E1 W2 store story pending):** The emitter publishes versioned JSON Lines records and manifests into the project's Evidence Lake namespace, `assurance/v1/tenant=<tenant>/project=<project>/insights/<record_type>/dt=<day>/`, with a separate quarantine prefix. EI-S04 describes an interim bucket/prefix; the later dedicated store must not be mistaken for an existing service. An object key supplied by an uploader does not confer authority to publish there.
 

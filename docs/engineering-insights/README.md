@@ -36,6 +36,15 @@ The proposed [ADP Context Model v1](../product-context/README.md) specifies the
 product/project, release and work-item context that feeds this lineage: field
 types, source authority and dated relationships. It reuses the qualified v2
 reference shape without replacing the Insights event or test-result contracts.
+The [Product Profile shared model](../product-onboarding/design/data-model.md) and
+[Insights integration contract](lineage-schema.md#52-profile-and-context-integration-contract)
+use the same optional Portfolio, Product, governed Project, cross-product Initiative, Contribution and
+Release relationships. Profile owns configuration/bindings; Context/portfolio owns
+business commitments; Insights consumes their dated revisions under current access.
+Portfolio groups Products through optional dated many-to-many membership; Program
+groups Initiatives. Both are reporting/coordination context, not access boundaries.
+Registry/relationship ingestion still needs its own versioned adapter admission;
+it is not part of the existing raw v1/v2 producer schemas.
 The proposed [AWS agent integrations](../product-context/aws-agent-capabilities.md)
 reuse provider knowledge, findings and recommendations through scoped adapters.
 Their generated summaries are sourced context; they become lineage evidence only
@@ -58,8 +67,8 @@ scope; it does not change the initial service scope or establish that those
 integrations and metrics are implemented.
 
 Start with the overview's [high-level lineage](agentic-engineering-insights-overview.md#53-lineage-at-a-glance).
-It starts with Product and optional Initiative, within the Tenant + Insights
-Project evidence scope. Use the [detailed lineage schema](lineage-schema.md) for
+It connects Products to optional cross-product Initiatives through Contributions,
+within each Tenant + governed Project evidence scope. Use the [detailed lineage schema](lineage-schema.md) for
 proposed record fields, relationships and the evidence required by each scorecard
 metric.
 
@@ -128,15 +137,22 @@ account or compute workspace. Reuse authoritative ADP identity, membership and
 revocation checks; do not create an Insights tenant directory. Tenant membership
 alone does not automatically grant access to every project's evidence.
 
-An Insights project is an independently administered evidence scope within that
-tenant. This is a proposed resource, not a claim that ADP already has a generic
-project model suitable for this purpose. Confirm reuse opportunities during
-implementation before adding a scoped project record to the Insights control
-plane integrated with ADP. A project may aggregate multiple repositories and CI connections. A
+An Insights project is the capability's configuration of an authorized canonical
+ADP Project, using the same `project_id` as Profile, Context and delivery flows.
+The [Project registry design](../product-onboarding/design/data-model.md) owns its
+identity; Insights owns capability settings and publisher/read grants keyed to it.
+Do not mint a second Project identity inside Insights. These are proposed registry
+and integration contracts, not a claim that shared registration is deployed.
+A Project may aggregate multiple repositories and CI connections. A
 repository may publish to different projects only through explicit authorized
 bindings. Forks, renamed repositories and transferred repositories must be
 resolved using provider identity plus current connection authorization, not a
 mutable repository name.
+
+An authorized unbound registry Project can enable Insights without a Product,
+Initiative or Release. Later Profile binding retains that Project identity and
+its evidence. Product team context does not replace current capability/source
+grants or move historical facts to another scope.
 
 Tenant and project authority comes from the authenticated identity and current
 grants. A requested project ID is a resource selector checked by the service;
@@ -151,6 +167,7 @@ procedure that creates new ownership and provenance if later required.
 |---|---|
 | Project-owned strategies, test code, catalogs and policy definitions | Consumer's versioned source/configuration system; GitHub for ADP's own consumer |
 | Tenant identity, membership and revocation | Existing ADP authority |
+| Canonical Project identity and Product managing bindings | Shared Project/Profile registry; Insights reuses the canonical ID |
 | Insights project settings, source bindings, grants, upload sessions, idempotency and run/publication state | Transactional ADP control plane; never inferred from analytical rows |
 | Logs, JUnit/JSON reports, screenshots, traces and coverage files | Private S3 general purpose artifact bucket |
 | Immutable accepted manifests, catalog snapshots and normalized input envelopes | Same artifact store, under service-controlled object keys |
@@ -175,12 +192,15 @@ URLs. Provider retention is a consumer setting, separate from Insights policy.
 
 An external project follows the same process as ADP:
 
-1. A tenant administrator enables the capability and creates an Insights project
-   with owners, data Region, retention classes and initial resource limits.
+1. An authorized administrator selects an existing canonical Project, or creates
+   one through the shared registry, and enables Insights for that same ID with
+   owners, data Region, retention classes and initial resource limits. Existing
+   Profile Projects are reused; capability enablement creates no second Project.
 2. A project administrator registers an authenticated source connection, such as
    a GitHub repository/workflow binding or a generic machine publisher. Registration
-   stores immutable provider identities where available; a label is not evidence
-   of repository ownership.
+   reuses existing organization connections and immutable provider identities where
+   available, adding explicit Project/capability grants. A Profile source selection
+   alone is not publisher authorization; a label is not evidence of ownership.
 3. Grant the publisher only run submission and upload permissions for that project.
    Grant people or services read/download/manage permissions separately.
 4. Configure the provider adapter or generic HTTPS client. Test execution stays in
@@ -230,7 +250,7 @@ Version the contracts and publish schemas before implementing integrations.
 
 | Proposed operation | Contract |
 |---|---|
-| `POST /engineering-insights/v1/projects` | Authorized project creation under the resolved ADP tenant |
+| `POST /engineering-insights/v1/projects` | Enable/configure Insights for a supplied authorized canonical `project_id` under the resolved tenant; new identity creation belongs to the shared Project registry |
 | `POST /engineering-insights/v1/projects/{project_id}/connections` | Register a source binding; manage grants through authorized control-plane operations |
 | `POST /engineering-insights/v1/projects/{project_id}/catalogs` | Validate and snapshot a versioned catalog; project-local IDs and typed parent links |
 | `POST /engineering-insights/v1/projects/{project_id}/requirements/artifacts` | Allocate a bounded project/connection-scoped source-snapshot upload independently of a test run |

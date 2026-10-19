@@ -984,7 +984,8 @@
             "environment",
             "program",
             "contribution",
-            "coordination_milestone"
+            "coordination_milestone",
+            "portfolio"
           ]
         },
         "recorded_at": {
@@ -1257,6 +1258,22 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "record_type": {
+                "const": "portfolio"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/portfolio_data"
+              }
+            }
+          }
         }
       ]
     },
@@ -1298,7 +1315,8 @@
             "contribution_work",
             "contribution_depends_on",
             "milestone_release",
-            "work_story_revision"
+            "work_story_revision",
+            "portfolio_product"
           ]
         },
         "from_ref": {
@@ -1603,6 +1621,47 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "relationship_type": {
+                "const": "portfolio_product"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "from_ref": {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/record_ref"
+                  },
+                  {
+                    "properties": {
+                      "record_type": {
+                        "const": "portfolio"
+                      }
+                    }
+                  }
+                ]
+              },
+              "to_ref": {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/record_ref"
+                  },
+                  {
+                    "properties": {
+                      "record_type": {
+                        "const": "product"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
         }
       ]
     },
@@ -1855,6 +1914,34 @@
           }
         }
       ]
+    },
+    "portfolio_data": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/name"
+        },
+        "objective": {
+          "$ref": "#/$defs/text"
+        },
+        "owner_ref": {
+          "$ref": "#/$defs/principal_ref"
+        },
+        "lifecycle_status": {
+          "type": "string",
+          "enum": [
+            "draft",
+            "active",
+            "retired"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "owner_ref",
+        "lifecycle_status"
+      ],
+      "additionalProperties": false
     }
   }
 }
