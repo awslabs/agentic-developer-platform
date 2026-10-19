@@ -25,7 +25,10 @@ operator-selected binding before applying that artifact.
    owner first and retain that owner; import only a previously unmanaged role
    into one reviewed bootstrap state. Do not create one copy per environment. `prevent_destroy` retains the
    shared role; keep this independent setting enabled after Knowledge withdrawal.
-   The tools release role continues to deny all IAM mutation.
+   AgentCore checks `iam:CreateServiceLinkedRole` during managed private target
+   creation even when this role exists. The optional creation policy below permits
+   only this exact role with `iam:AWSServiceName=bedrock-agentcore.amazonaws.com`;
+   other service-linked roles and IAM administration remain denied.
 3. In the **trusted automation** owner, explicitly set
    `tools_knowledge_target_creation` to the edge's actual `vpc_id`, `subnet_ids`
    and resource-gateway `security_group_ids`. Preserve `tools_gateway_arn`, the
@@ -51,8 +54,10 @@ operator-selected binding before applying that artifact.
    deletion and existing release restrictions remain enforced.
 
 The network service-linked role creates and manages AWS's tagged resource
-gateways and related service dependencies. The release caller receives no
-general VPC Lattice or service-linked-role creation permission.
+gateways and related service dependencies. Bootstrap retains ownership of it.
+The release caller receives no general VPC Lattice or IAM administration
+permission; its optional service-linked-role grant and explicit resource/service
+denials are installed together before both action ceilings admit that API.
 
 ## Bind the intended target in the protected workflow
 

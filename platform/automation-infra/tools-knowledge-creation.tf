@@ -32,9 +32,10 @@ locals {
   tools_knowledge_ec2_actions = [
     "ec2:CreateNetworkInterface", "ec2:DescribeVpcs", "ec2:DescribeSubnets", "ec2:DescribeSecurityGroups",
   ]
-  tools_knowledge_actions = local.tools_knowledge_create ? concat(["bedrock-agentcore:CreateGatewayTarget"], local.tools_knowledge_ec2_actions) : []
-  tools_knowledge_vpc     = local.tools_knowledge_create ? "arn:aws:ec2:${var.aws_region}:${local.tools_account}:vpc/${var.tools_knowledge_target_creation.vpc_id}" : ""
-  tools_knowledge_eni     = "arn:aws:ec2:${var.aws_region}:${local.tools_account}:network-interface/*"
+  tools_knowledge_actions      = local.tools_knowledge_create ? concat(["bedrock-agentcore:CreateGatewayTarget", "iam:CreateServiceLinkedRole"], local.tools_knowledge_ec2_actions) : []
+  tools_knowledge_network_role = "arn:aws:iam::${local.tools_account}:role/aws-service-role/bedrock-agentcore.amazonaws.com/AWSServiceRoleForBedrockAgentCoreGatewayNetwork"
+  tools_knowledge_vpc          = local.tools_knowledge_create ? "arn:aws:ec2:${var.aws_region}:${local.tools_account}:vpc/${var.tools_knowledge_target_creation.vpc_id}" : ""
+  tools_knowledge_eni          = "arn:aws:ec2:${var.aws_region}:${local.tools_account}:network-interface/*"
   tools_knowledge_network = local.tools_knowledge_create ? concat(
     [for id in sort(tolist(var.tools_knowledge_target_creation.subnet_ids)) : "arn:aws:ec2:${var.aws_region}:${local.tools_account}:subnet/${id}"],
     [for id in sort(tolist(var.tools_knowledge_target_creation.security_group_ids)) : "arn:aws:ec2:${var.aws_region}:${local.tools_account}:security-group/${id}"],
@@ -57,6 +58,14 @@ data "aws_security_group" "tools_knowledge" {
 locals {
   tools_knowledge_policy = jsonencode({ Version = "2012-10-17", Statement = [
     { Sid = "CreateKnowledgeOnSelectedGateway", Effect = "Allow", Action = "bedrock-agentcore:CreateGatewayTarget", Resource = var.tools_gateway_arn },
+    # Managed private target creation checks this permission even when the
+    # bootstrap-owned service-linked role already exists. Keep its exact grant
+    # and explicit fences atomic; no general role creation or IAM administration.
+    { Sid = "EnsureGatewayNetworkRole", Effect = "Allow", Action = "iam:CreateServiceLinkedRole", Resource = local.tools_knowledge_network_role,
+    Condition = { StringEquals = { "iam:AWSServiceName" = "bedrock-agentcore.amazonaws.com" } } },
+    { Sid = "DenyOtherServiceLinkedRoles", Effect = "Deny", Action = "iam:CreateServiceLinkedRole", NotResource = local.tools_knowledge_network_role },
+    { Sid = "DenyOtherNetworkRoleServices", Effect = "Deny", Action = "iam:CreateServiceLinkedRole", Resource = local.tools_knowledge_network_role,
+    Condition = { StringNotEquals = { "iam:AWSServiceName" = "bedrock-agentcore.amazonaws.com" } } },
     # A new interface ID is allocated by AWS. EC2 independently authorizes the
     # required subnet and optional supplied SG resources against the next grant.
     # ec2:Subnet/ec2:Vpc are NOT supported on the new interface resource for this

@@ -56,7 +56,7 @@ run "creation_is_default_off_in_both_action_ceilings" {
       length(data.aws_subnet.tools_knowledge) == 0 &&
       length(data.aws_security_group.tools_knowledge) == 0 &&
       alltrue([for policy in [aws_iam_role_policy.tools_deployment[0].policy, aws_iam_role_policy.tools_deployment_ceiling[0].policy] :
-        alltrue([for action in concat(["bedrock-agentcore:CreateGatewayTarget"], local.tools_knowledge_ec2_actions) :
+        alltrue([for action in concat(["bedrock-agentcore:CreateGatewayTarget", "iam:CreateServiceLinkedRole"], local.tools_knowledge_ec2_actions) :
           !contains(one([for statement in jsondecode(policy).Statement : statement if statement.Sid == "DenyOtherAPIs"]).NotAction, action)
         ])
       ])
@@ -117,7 +117,7 @@ run "knowledge_create_has_exact_gateway_network_and_preserved_denials" {
         toset(one([for s in jsondecode(policy).Statement : s if s.Sid == "DenyOtherAPIs"]).NotAction) == toset(local.tools_actions)
       ]) &&
       alltrue([for action in local.tools_knowledge_actions : contains(local.tools_actions, action)]) &&
-      !contains(local.tools_actions, "iam:CreateServiceLinkedRole") && !contains(local.tools_knowledge_actions, "iam:PassRole") &&
+      toset([for action in local.tools_actions : action if startswith(action, "iam:")]) == toset(["iam:PassRole", "iam:CreateServiceLinkedRole"]) && !contains(local.tools_knowledge_actions, "iam:PassRole") &&
       !contains(local.tools_actions, "ec2:DeleteNetworkInterface") && !contains(local.tools_actions, "vpc-lattice:CreateResourceGateway") &&
       !contains(local.tools_actions, "bedrock-agentcore:CreateGateway") && !contains(local.tools_actions, "bedrock-agentcore:DeleteGatewayTarget") &&
       one([for s in jsondecode(aws_iam_role_policy.tools_deployment[0].policy).Statement : s if s.Sid == "DenyOtherPassedRoles"]).NotResource == local.tools_gateway_role &&
@@ -126,6 +126,21 @@ run "knowledge_create_has_exact_gateway_network_and_preserved_denials" {
       length(aws_iam_policy.tools_knowledge_creation[0].policy) <= 6144
     )
     error_message = "Optional actions must update both ceilings, preserve IAM/deletion/other-gateway denies and fit policy quotas."
+  }
+  assert {
+    condition = (
+      one([for s in jsondecode(aws_iam_policy.tools_knowledge_creation[0].policy).Statement : s if s.Sid == "EnsureGatewayNetworkRole"]) == {
+        Sid       = "EnsureGatewayNetworkRole", Effect = "Allow", Action = "iam:CreateServiceLinkedRole",
+        Resource  = "arn:aws:iam::123456789012:role/aws-service-role/bedrock-agentcore.amazonaws.com/AWSServiceRoleForBedrockAgentCoreGatewayNetwork",
+        Condition = { StringEquals = { "iam:AWSServiceName" = "bedrock-agentcore.amazonaws.com" } }
+      } &&
+      one([for s in jsondecode(aws_iam_policy.tools_knowledge_creation[0].policy).Statement : s if s.Sid == "DenyOtherServiceLinkedRoles"]).NotResource == local.tools_knowledge_network_role &&
+      one([for s in jsondecode(aws_iam_policy.tools_knowledge_creation[0].policy).Statement : s if s.Sid == "DenyOtherNetworkRoleServices"]) == {
+        Sid       = "DenyOtherNetworkRoleServices", Effect = "Deny", Action = "iam:CreateServiceLinkedRole", Resource = local.tools_knowledge_network_role,
+        Condition = { StringNotEquals = { "iam:AWSServiceName" = "bedrock-agentcore.amazonaws.com" } }
+      }
+    )
+    error_message = "Only AgentCore's exact network service-linked role may be ensured; other roles and missing/foreign services must be explicitly denied."
   }
 }
 

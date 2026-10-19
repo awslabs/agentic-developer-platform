@@ -199,8 +199,8 @@ resource "aws_iam_role_policy" "tools_deployment" {
 # the existing inline ceiling, so the migration never drops its resource bounds.
 locals {
   tools_resource_denials = concat([
-    # Both action ceilings deny every IAM API except PassRole; its exact
-    # resource/service fences are atomic with the inline grant above.
+    # Both action ceilings deny IAM APIs outside exact PassRole and optional
+    # network service-linked-role creation. Each has atomic resource/service fences.
     { Sid = "DenyIdentityMutation", Effect = "Deny", Action = ["sts:AssumeRole", "sts:AssumeRoleWithWebIdentity"], Resource = "*" },
     { Sid = "DenyKeyMutation", Effect = "Deny", Action = ["kms:PutKeyPolicy", "kms:CreateKey", "kms:ScheduleKeyDeletion", "kms:DisableKey"], Resource = "*" },
     { Sid = "DenyOtherClusters", Effect = "Deny", Action = "eks:DescribeCluster", NotResource = local.tools_cluster },
