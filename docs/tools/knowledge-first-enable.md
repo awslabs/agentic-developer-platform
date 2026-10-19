@@ -32,6 +32,13 @@ operator-selected binding before applying that artifact.
    existing target bindings, all other owner inputs and the existing state key.
    Terraform checks that the selected subnets are private, in distinct AZs and
    in the same VPC as the security groups. The default `null` grants nothing.
+   If the existing gateway uses a customer-managed encryption key, also set
+   `tools_gateway_kms_key_arn` to its verified `kmsKeyArn`. Target creation
+   encrypts configuration on behalf of the release caller. This opt-in permits
+   only `Decrypt` and `GenerateDataKey` on that exact key, through the regional
+   AgentCore service with the selected gateway's encryption context. Direct key
+   use, other keys and gateways, key administration and grant creation remain
+   denied. Lambda environment decryption keeps its separate function bindings.
 4. Review the saved owner plans before applying them. The optional managed policy
    permits target creation only on the existing gateway and ENI creation only
    with the selected subnet/SG resources. New ENI IDs require an account/region
@@ -139,4 +146,5 @@ AWS references:
 - [AgentCore actions and resource constraints](https://docs.aws.amazon.com/service-authorization/latest/reference/list_bedrock-agentcore.html)
 - [Managed private endpoint prerequisites](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/vpc-egress-private-endpoints.html)
 - [Gateway service-linked role](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/service-linked-roles.html#gateway-service-linked-role)
+- [Gateway encryption permissions and context](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-encryption.html)
 - [EC2 action and resource constraints](https://docs.aws.amazon.com/service-authorization/latest/reference/list_ec2.html)

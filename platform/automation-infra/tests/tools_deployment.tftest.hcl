@@ -410,7 +410,7 @@ run "lambda_environment_decryption_is_exact_and_both_action_ceilings_allow_it" {
       ] : anytrue([
         for s in jsondecode(aws_iam_role_policy.tools_deployment[0].policy).Statement : (
           s.Effect == "Deny" && try(s.Action == "kms:Decrypt", false) &&
-          try(input.key != s.NotResource, s.Resource == "*" || s.Resource == input.key) &&
+          try(!contains(flatten([s.NotResource]), input.key), s.Resource == "*" || s.Resource == input.key) &&
           try(alltrue([for key, expected in s.Condition.StringNotEquals :
             !contains(flatten([expected]), lookup({ "kms:ViaService" = input.service, "kms:EncryptionContext:aws:lambda:FunctionArn" = input.function }, key, ""))
           ]), true)

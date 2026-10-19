@@ -131,15 +131,15 @@ locals {
     ], var.tools_inputs_secret_arn == "" ? [] : [
     { Sid = "ToolsInputsOnly", Effect = "Allow", Action = ["secretsmanager:GetSecretValue"], Resource = var.tools_inputs_secret_arn },
   ])
-  tools_actions = distinct(concat(flatten([for statement in local.tools_resource_grants : statement.Action]), local.tools_knowledge_actions))
+  tools_actions = distinct(concat(flatten([for statement in local.tools_resource_grants : statement.Action]), local.tools_knowledge_actions, local.tools_gateway_key_actions))
   # The AWS-managed key policy independently allows account-wide decryption.
   # Conditional Allow alone is insufficient: keep explicit fences in the same
   # inline document as its exception to the action ceiling, updated atomically.
   tools_environment_denials = [
-    { Sid = "DenyOtherEnvironmentKeys", Effect = "Deny", Action = "kms:Decrypt", NotResource = local.tools_lambda_environment_key },
-    { Sid = "DenyNonLambdaEnvironmentDecrypt", Effect = "Deny", Action = "kms:Decrypt", Resource = "*",
+    { Sid = "DenyOtherEnvironmentKeys", Effect = "Deny", Action = "kms:Decrypt", NotResource = concat([local.tools_lambda_environment_key], local.tools_gateway_key_enabled ? [var.tools_gateway_kms_key_arn] : []) },
+    { Sid = "DenyNonLambdaEnvironmentDecrypt", Effect = "Deny", Action = "kms:Decrypt", Resource = local.tools_lambda_environment_key,
     Condition = { StringNotEquals = { "kms:ViaService" = "lambda.${var.aws_region}.amazonaws.com" } } },
-    { Sid = "DenyOtherFunctionEnvironments", Effect = "Deny", Action = "kms:Decrypt", Resource = "*",
+    { Sid = "DenyOtherFunctionEnvironments", Effect = "Deny", Action = "kms:Decrypt", Resource = local.tools_lambda_environment_key,
     Condition = { StringNotEquals = { "kms:EncryptionContext:aws:lambda:FunctionArn" = local.tools_environment_functions } } },
   ]
 }
@@ -168,7 +168,7 @@ resource "aws_iam_role_policy" "tools_deployment" {
   policy = jsonencode({ Version = "2012-10-17", Statement = concat(local.tools_resource_grants, local.tools_environment_denials, [
     { Sid = "DenyOtherAPIs", Effect = "Deny", NotAction = local.tools_actions, Resource = "*" }
   ]) })
-  depends_on = [aws_iam_role_policy_attachment.tools_deployment_resource_ceiling, aws_iam_role_policy_attachment.tools_knowledge_creation]
+  depends_on = [aws_iam_role_policy_attachment.tools_deployment_resource_ceiling, aws_iam_role_policy_attachment.tools_knowledge_creation, aws_iam_role_policy_attachment.tools_gateway_key]
   lifecycle {
     precondition {
       condition     = var.tools_gateway_arn != "" && startswith(var.tools_gateway_arn, "arn:aws:bedrock-agentcore:${var.aws_region}:${local.tools_account}:gateway/")
