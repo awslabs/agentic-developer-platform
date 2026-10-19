@@ -5,6 +5,7 @@ on:
       - 'modules/user-services/dev-box/**'
       - '.github/workflows/dev-box-ci.yml'
       - '.github/workflows/dev-box-deploy.yml'
+      - '.github/workflows/dev-box-controller-deploy.yml'
       - '.github/workflows/dev-box-crew-image.yml'
       - 'modules/agent-factory/agent/Dockerfile.sandbox'
       - 'platform/scripts/codebuild-run.sh'
@@ -24,6 +25,7 @@ on:
       - 'modules/user-services/dev-box/**'
       - '.github/workflows/dev-box-ci.yml'
       - '.github/workflows/dev-box-deploy.yml'
+      - '.github/workflows/dev-box-controller-deploy.yml'
       - '.github/workflows/dev-box-crew-image.yml'
       - 'modules/agent-factory/agent/Dockerfile.sandbox'
       - 'platform/scripts/codebuild-run.sh'
@@ -49,8 +51,8 @@ jobs:
       - name: Test release and image fixtures
         run: |
           python -m pip install pytest ruff==0.9.6 PyYAML
-          ruff check modules/user-services/dev-box/image modules/user-services/dev-box/release.py modules/user-services/dev-box/runtime.py modules/user-services/dev-box/tests/test_image_template.py modules/user-services/dev-box/tests/test_release.py modules/user-services/dev-box/tests/test_release_workflow.py modules/user-services/dev-box/tests/test_runtime.py modules/user-services/dev-box/tests/test_crew_bootstrap.py modules/user-services/dev-box/tests/test_guest_python_compat.py
-          python -m pytest -q modules/user-services/dev-box/tests/test_image_template.py modules/user-services/dev-box/tests/test_release.py modules/user-services/dev-box/tests/test_release_workflow.py modules/user-services/dev-box/tests/test_runtime.py modules/user-services/dev-box/tests/test_crew_bootstrap.py modules/user-services/dev-box/tests/test_guest_python_compat.py
+          ruff check modules/user-services/dev-box/image modules/user-services/dev-box/release.py modules/user-services/dev-box/runtime.py modules/user-services/dev-box/tests/test_image_template.py modules/user-services/dev-box/tests/test_refresh_controller_script.py modules/user-services/dev-box/tests/test_release.py modules/user-services/dev-box/tests/test_release_workflow.py modules/user-services/dev-box/tests/test_runtime.py modules/user-services/dev-box/tests/test_crew_bootstrap.py modules/user-services/dev-box/tests/test_guest_python_compat.py
+          python -m pytest -q modules/user-services/dev-box/tests/test_image_template.py modules/user-services/dev-box/tests/test_release.py modules/user-services/dev-box/tests/test_release_workflow.py modules/user-services/dev-box/tests/test_runtime.py modules/user-services/dev-box/tests/test_crew_bootstrap.py modules/user-services/dev-box/tests/test_guest_python_compat.py modules/user-services/dev-box/tests/test_refresh_controller_script.py
           ruff check modules/user-services/dev-box/engine_evidence.py modules/user-services/dev-box/tests/test_engine_evidence.py
           python -m pytest -q modules/user-services/dev-box/tests/test_engine_evidence.py
           bash -n modules/user-services/dev-box/deploy.sh

@@ -675,6 +675,25 @@ runs inside a gateway pod with Terraform's `policy_spec` output and reports
 `BG_DEV_BOX_DEPLOYMENT_ID`; both renderers (gateway-deploy.yml and deploy-all.sh)
 read that value from `/adp/<env>/dev-box/deployment-id` on every deploy.
 
+### Keeping the controller current (refresh-controller.sh)
+
+The controller runs the gateway release image with `controller/*.py` mounted from the
+ConfigMap `dev-box-controller-code`. Two things drift it from `main` in a live
+environment, and both happened on dev on 2026-10-18 (#8208 merged, the gateway
+rolled twice, the controller kept six-hour-old code and image):
+
+| Drift | Cause | Converged by |
+|---|---|---|
+| image | a gateway deploy rolls `deploy/bedrockgateway` only | `gateway-deploy.yml` job `refresh-dev-box-controller`, after the backend rollout, off the critical path (`continue-on-error`, bounded wait) |
+| code | a merge touching `controller/**` runs `dev-box-ci.yml` (tests) only | `dev-box-controller-deploy.yml` on push to `main` (dev) |
+| either, by hand | operator on the box | `scripts/deploy-dev-box.sh --controller-only` |
+
+All three call `scripts/refresh-controller.sh`, which re-applies the ConfigMap from the
+checkout, pins the controller to a digest-addressed `adp-gateway` image (default: the one
+the gateway runs), records the source revision on the pod template and waits for the
+rollout. It exits 0 without changes where Dev Box is not deployed, so callers need no
+guard. A floating tag is refused; a failed rollout prints the controller log and exits 1.
+
 ### SSH access wiring (`adp devbox ssh`, #8001 / #8049)
 
 `POST /cloud-desktops/{id}/ssh-access` (`src/cloud_desktop/ssh_access.py`) assumes

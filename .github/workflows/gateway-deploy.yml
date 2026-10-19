@@ -1565,3 +1565,65 @@ jobs:
       customer_account_id: ${{ inputs.customer_account_id || '' }}
       customer_aws_label: ${{ inputs.customer_aws_label || '' }}
       customer_user_id: ${{ inputs.customer_user_id || '' }}
+
+  refresh-dev-box-controller:
+    permissions:
+      contents: read
+      id-token: write
+    name: Refresh Dev Box controller to the released gateway image
+    # The optional dev-box-controller runs the gateway image and imports gateway code
+    # from it, so it must follow every gateway release (dev 2026-10-18: it ran a
+    # six-hour-old image and code after the gateway had rolled twice). This job is
+    # deliberately OFF the gateway's critical path: it runs after deploy-backend in
+    # parallel with frontend/migrations/smoke, nothing depends on it, it is bounded
+    # to a short rollout wait, and continue-on-error keeps it from ever failing or
+    # delaying a gateway deploy. It is a no-op where Dev Box is not deployed. Code
+    # drift is handled by dev-box-controller-deploy.yml; both call the same script.
+    needs: [changes, deploy-backend]
+    if: github.ref == 'refs/heads/main' && needs.deploy-backend.result == 'success'
+    runs-on: arc-runner-org
+    environment: adp-gateway-deploy-${{ inputs.environment || 'dev' }}
+    continue-on-error: true
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}
+          fetch-depth: 0
+
+      - name: Verify source belongs to reviewed main history
+        shell: bash
+        env:
+          ADP_SELECTED_SOURCE: ${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$ADP_SELECTED_SOURCE"
+          git fetch --no-tags origin "$GITHUB_SHA"
+          git merge-base --is-ancestor HEAD FETCH_HEAD
+
+      - name: Establish trusted deployment identity
+        uses: ./.github/actions/trusted-deployment
+        with:
+          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+
+      - name: Load deployment config
+        uses: ./.github/actions/load-deploy-config
+        with:
+          account_id: ${{ inputs.account_id }}
+          environment: ${{ inputs.environment }}
+          region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+
+      - name: Refresh the controller to the digest this run released
+        env:
+          RELEASE_DIGEST: ${{ needs.deploy-backend.outputs.release_digest }}
+          SOURCE_REVISION: ${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}
+        run: |
+          set -euo pipefail
+          [ -n "$RELEASE_DIGEST" ] || { echo "no release digest from deploy-backend; nothing to refresh"; exit 0; }
+          export KUBECONFIG="${RUNNER_TEMP}/dev-box-controller-kubeconfig"
+          aws eks update-kubeconfig --name "adp-${ENVIRONMENT}-eks-cluster" --region "$AWS_REGION" --kubeconfig "$KUBECONFIG"
+          bash modules/user-services/dev-box/scripts/refresh-controller.sh \
+            --namespace adp-gateway \
+            --image "${ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/adp-gateway@${RELEASE_DIGEST}" \
+            --source-revision "$SOURCE_REVISION" --timeout 240s

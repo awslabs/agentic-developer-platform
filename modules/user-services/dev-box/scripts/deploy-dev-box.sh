@@ -33,11 +33,17 @@
 #                                 policy row + approved template + ec2-instance target
 #   [7/7] verify                  scripts/verify-dev-box.py when an operator token is
 #                                 available (ADP_TOKEN or `adp token`), else printed
+#   --controller-only             skip every stage and only bring the running controller
+#                                 up to this checkout's controller/*.py on the gateway image
+#                                 the environment already runs (scripts/refresh-controller.sh;
+#                                 the same path gateway-deploy.yml and
+#                                 dev-box-controller-deploy.yml use). Needs kubectl only.
 #
 # Usage:
 #   deploy-dev-box.sh [--env dev] [--region us-east-1] [--update] [--confirm-destructive]
 #                     [--build-image] [--skip-platform] [--skip-image] [--skip-foundation]
 #                     [--skip-controller] [--skip-seed] [--skip-verify] [--verify-live]
+#                     [--controller-only]
 #                     [--crew-bootstrap image|user-data] [--crew-bundle-sha <sha256>]
 #                     [--profile-revision <rev>] [--crew-model-id <id>]
 #                     [--dry-run]
@@ -62,6 +68,7 @@ SKIP_FOUNDATION=false
 SKIP_CONTROLLER=false
 SKIP_SEED=false
 SKIP_VERIFY=false
+CONTROLLER_ONLY=false
 VERIFY_LIVE="${ADP_DEV_BOX_VERIFY_LIVE:-auto}"
 CREW_BOOTSTRAP=""
 CREW_BUNDLE_SHA=""
@@ -84,6 +91,7 @@ while [[ $# -gt 0 ]]; do
     --skip-controller)     SKIP_CONTROLLER=true; shift ;;
     --skip-seed)           SKIP_SEED=true; shift ;;
     --skip-verify)         SKIP_VERIFY=true; shift ;;
+    --controller-only)     CONTROLLER_ONLY=true; shift ;;
     --verify-live)         VERIFY_LIVE=true; shift ;;
     --crew-bootstrap)      CREW_BOOTSTRAP="${2:?--crew-bootstrap requires image or user-data}"; shift 2 ;;
     --crew-bundle-sha)     CREW_BUNDLE_SHA="${2:?--crew-bundle-sha requires the bundle sha256}"; shift 2 ;;
@@ -104,6 +112,22 @@ fail() { echo -e "${RED}✗ $1${NC}" >&2; exit 1; }
 inputs_missing() { echo -e "${RED}✗ Dev Box inputs missing: $1${NC}" >&2; exit 2; }
 
 [[ "$ENVIRONMENT" =~ ^[a-z][a-z0-9-]{0,31}$ ]] || inputs_missing "--env must be a short lowercase name"
+
+if [ "$CONTROLLER_ONLY" = true ]; then
+  # Operator fast path: no Terraform, image, seed or verify — just converge the live
+  # controller with this checkout. Refuses to combine with stage flags so the two
+  # modes cannot be confused in a transcript.
+  for flag in "$UPDATE_MODE" "$BUILD_IMAGE" "$SKIP_PLATFORM" "$SKIP_IMAGE" "$SKIP_FOUNDATION" "$SKIP_CONTROLLER" "$SKIP_SEED" "$SKIP_VERIFY"; do
+    [ "$flag" = false ] || inputs_missing "--controller-only takes no stage flags"
+  done
+  step "controller refresh (--controller-only)"
+  command -v kubectl >/dev/null || inputs_missing "kubectl is required on the operator box"
+  REFRESH_ARGS=(--namespace "$CONTROLLER_NAMESPACE_DEFAULT")
+  [ "$DRY_RUN" = false ] || REFRESH_ARGS+=(--dry-run)
+  bash "$SCRIPT_DIR/refresh-controller.sh" "${REFRESH_ARGS[@]}" || fail "controller refresh failed; see the controller log printed above"
+  ok "Controller refreshed from $(git -C "$REPO_ROOT" rev-parse --short HEAD)"
+  exit 0
+fi
 [ -z "$CREW_BOOTSTRAP" ] || [[ "$CREW_BOOTSTRAP" =~ ^(image|user-data)$ ]] || inputs_missing "--crew-bootstrap must be image or user-data"
 [ -z "$CREW_BUNDLE_SHA" ] || [[ "$CREW_BUNDLE_SHA" =~ ^[0-9a-f]{64}$ ]] || inputs_missing "--crew-bundle-sha must be the lowercase hex sha256 of crew.tar.gz"
 [ -z "$CREW_PROFILE_REVISION" ] || [[ "$CREW_PROFILE_REVISION" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || inputs_missing "--profile-revision is not a valid revision"

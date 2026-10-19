@@ -19,6 +19,7 @@
   "cyber-infra-plan.yml",
   "cyber-k8s-deploy.yml",
   "cyber-windows-image-build.yml",
+  "dev-box-controller-deploy.yml",
   "engine-bridge-smoke-seed.yml",
   "eval-bedrock-routing.yml",
   "eval-budget-ratelimit.yml",
