@@ -190,10 +190,24 @@ def test_native_input_runner_delivery_is_exact_and_deployment_setup_follows_oidc
     # role. It is not a general exception for cloud setup or owner credentials.
     assert steps[native] == {
         "name": "Receive original owner approval and explicit native fixture",
+        "if": "env.ADP_TOOLS_RELEASE_QUALIFICATION == 'native'",
         "env": {"ADP_TOOLS_SMOKE_NATIVE_ACCESS_TOKEN": "${{ secrets.ADP_TOOLS_SMOKE_NATIVE_ACCESS_TOKEN }}"},
         "run": "python3 -m modules.tools.platform.scripts.native_smoke_inputs download",
     }
     assert native < identity < setup < apply
+    operational = next(i for i, step in enumerate(steps)
+                       if step.get("name") == "Validate protected operational policy and dedicated ordinary-user login")
+    assert steps[operational] == {
+        "name": "Validate protected operational policy and dedicated ordinary-user login",
+        "if": "env.ADP_TOOLS_RELEASE_QUALIFICATION == 'operational'",
+        "env": {
+            "ADP_TOOLS_OPERATIONAL_SMOKE_JSON": "${{ vars.ADP_TOOLS_OPERATIONAL_SMOKE_JSON }}",
+            "ADP_TOOLS_SMOKE_OPERATIONAL_ACCESS_TOKEN": "${{ secrets.ADP_TOOLS_SMOKE_OPERATIONAL_ACCESS_TOKEN }}",
+        },
+        "run": "python3 -m modules.tools.platform.scripts.operational_release",
+    }
+    assert operational < identity
+    assert job["env"]["ADP_TOOLS_RELEASE_QUALIFICATION"] == "${{ vars.ADP_TOOLS_RELEASE_QUALIFICATION || 'native' }}"
     assert any(step.get("name") == "Verify source belongs to reviewed main history"
                for step in steps[:native])
 

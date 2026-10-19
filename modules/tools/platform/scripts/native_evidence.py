@@ -7,13 +7,18 @@ from pathlib import Path
 
 from .native_smoke_inputs import aws, private_write, runner_environment
 from .native_test_session import AdmissionUnavailable, canonical, private_file
+from .operational_release import qualification
 
 
 def main():
+    mode = qualification(os.environ)
+    smoke_name = "operational-smoke.json" if mode == "operational" else "native-smoke.json"
+    evidence_name = "operational-tools-smoke" if mode == "operational" else "native-tools-smoke"
+    digest_name = "operational_smoke_sha256" if mode == "operational" else "native_smoke_sha256"
     env, account, role_name = runner_environment(os.environ)
     directory = Path(os.environ["ADP_TOOLS_SMOKE_EVIDENCE_DIR"])
     paths = []
-    for name in ("native-smoke.json", "input-delivery.json"):
+    for name in (smoke_name, "input-delivery.json"):
         path = directory / name
         if path.exists():
             private_file(path, 16384)
@@ -71,18 +76,18 @@ def main():
     # bundle, fixture query, login, capability or ambient credential files.
     os.environ.update(
         CI_EVIDENCE_PATH="\n".join(paths),
-        CI_EVIDENCE_NAME="native-tools-smoke",
+        CI_EVIDENCE_NAME=evidence_name,
         CI_EVIDENCE_RETENTION_DAYS="14",
         CI_EVIDENCE_ENVIRONMENT="dev",
         CI_EVIDENCE_IF_NO_FILES_FOUND="error",
     )
     manifest = module.main()
-    smoke = directory / "native-smoke.json"
+    smoke = directory / smoke_name
     if smoke.exists():
         record = canonical(
             {
                 "version": 1,
-                "native_smoke_sha256": hashlib.sha256(
+                digest_name: hashlib.sha256(
                     private_file(smoke, 16384)
                 ).hexdigest(),
                 "manifest": manifest,

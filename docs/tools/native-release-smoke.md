@@ -1,5 +1,11 @@
 # Native tools-platform release smoke
 
+Native all-in qualification remains the default. An explicitly authorized dev
+maintenance release may instead select the protected
+[operational smoke policy](operational-release-smoke.md). That policy establishes
+ordinary-user behavior and owned cleanup, with no native cost-bound or settlement
+claim. It cannot be selected for production or an engine-correlated deployment.
+
 The tools-platform release requires an original, protected `workflow_dispatch`
 on `main`, attempt 1. A push can run source checks but cannot release this
 component. The runner uses a dedicated fixture **access JWT** and the gateway's

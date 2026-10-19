@@ -233,6 +233,45 @@ else:
         return subprocess.run(["bash", str(SCRIPT), "--infra", "--targets"], env=self.env,
                               cwd=ROOT, capture_output=True, text=True, check=False)
 
+    def operational_inputs(self):
+        from time import time
+        from uuid import uuid4
+        self.env.update(ADP_CORRELATION="", ADP_TOOLS_RELEASE_QUALIFICATION="operational")
+        config = {"version": 1, "scope": "ordinary_user_behavior_only", "source_revision": "a" * 40,
+                  "definition_revision": "b" * 40, "gateway_origin": self.env["ADP_TOOLS_SMOKE_GATEWAY_URL"],
+                  "subject_id": str(uuid4()), "user_id": str(uuid4()), "tenant_id": "fixture-tenant",
+                  "team_id": "fixture-team", "query": "explicit operational fixture query",
+                  "authorized_at": int(time()) - 1, "expires_at": int(time()) + 1800}
+        claims = base64.urlsafe_b64encode(json.dumps({"sub": config["subject_id"], "token_use": "access",
+                                                   "exp": int(time()) + 3600}).encode()).decode().rstrip("=")
+        for name, body in (("ADP_TOOLS_OPERATIONAL_CONFIG_FILE", json.dumps(config)),
+                           ("ADP_TOOLS_OPERATIONAL_LOGIN_FILE", "header." + claims + ".signature")):
+            path = self.directory / name
+            path.write_text(body)
+            path.chmod(0o600)
+            self.env[name] = str(path)
+
+    def test_operational_release_keeps_plan_and_live_gates_without_cost_claim(self):
+        self.operational_inputs()
+        result = self.invoke()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        release = json.loads((self.release_dir / "release.json").read_text())
+        self.assertNotIn("native_smoke", release)
+        self.assertEqual(release["operational_smoke"]["behavioral_status"], "passed")
+        self.assertEqual(release["operational_smoke"]["cost_qualification"], "not_requested")
+        self.assertFalse(release["operational_smoke"]["governance_complete"])
+        self.assertIn(" apply ", self.tf_log.read_text())
+        self.assertIn("ssm put-parameter", self.aws_log.read_text())
+
+    def test_operational_failed_cleanup_stops_ssm_publication(self):
+        self.operational_inputs()
+        self.env["FAKE_OPERATIONAL_FAULT"] = "cleanup"
+        result = self.invoke()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("publication refused", result.stderr)
+        self.assertNotIn("ssm put-parameter", self.aws_log.read_text())
+        self.assertFalse(self.release_dir.exists())
+
     def test_unverified_interceptor_never_reaches_terraform(self):
         cases = [
             ("FAKE_INTERCEPTOR_SHA", "invalid", "version, hash or verification configuration"),

@@ -22,11 +22,14 @@ from .native_test_session import (
     canonical,
 )
 from .target_metadata import target_revision
+from . import operational_release
 
 
 def preflight(environ=None, *, now=None):
     """Validate all private inputs without network I/O or creating authority."""
     env = dict(os.environ if environ is None else environ)
+    if operational_release.qualification(env) == "operational":
+        return operational_release.preflight(env, now=now)
     job(env)
     required = (
         "ADP_TOOLS_SMOKE_APPROVAL_FILE",
@@ -79,6 +82,8 @@ def preflight(environ=None, *, now=None):
 
 def run(outputs, targets, environ=None, *, exchange=None):
     env = dict(os.environ if environ is None else environ)
+    if operational_release.qualification(env) == "operational":
+        return operational_release.run(outputs, targets, env)
     reference, fixture = preflight(env)
     evidence_dir = Path(env["ADP_TOOLS_SMOKE_EVIDENCE_DIR"])
     evidence_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -144,6 +149,8 @@ def run(outputs, targets, environ=None, *, exchange=None):
 def qualify(release_path, environ=None):
     """Qualify selected smoke only after the immutable native receipt is retained."""
     env = dict(os.environ if environ is None else environ)
+    if operational_release.qualification(env) == "operational":
+        return operational_release.qualify(release_path, env)
     job(env)
     directory = Path(env["ADP_TOOLS_SMOKE_EVIDENCE_DIR"])
     evidence = private_file(directory / "native-smoke.json", 16384)
@@ -209,13 +216,15 @@ def retain_failure():
     directory = os.environ.get("ADP_TOOLS_SMOKE_EVIDENCE_DIR")
     if not directory:
         return
-    path = Path(directory) / "native-smoke.json"
+    mode = operational_release.qualification(os.environ)
+    path = Path(directory) / ("operational-smoke.json" if mode == "operational" else "native-smoke.json")
     if not path.exists() and not path.is_symlink():
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         retain(
             path,
             {
                 "schema_version": "1.0",
+                "qualification_mode": mode,
                 "behavioral_status": "failed",
                 "governance_complete": False,
                 "failures": ["native_inputs_or_preflight_unconfirmed"],

@@ -15,6 +15,18 @@ from modules.tools.platform.scripts.native_test_session import canonical
 
 
 def main(arguments):
+    if os.environ.get("ADP_TOOLS_RELEASE_QUALIFICATION") == "operational":
+        from modules.tools.platform.tests.test_operational_release import Wire
+        config = json.loads(Path(os.environ["ADP_TOOLS_OPERATIONAL_CONFIG_FILE"]).read_text())
+        token = Path(os.environ["ADP_TOOLS_OPERATIONAL_LOGIN_FILE"]).read_text()
+        wire = Wire(config, token, os.environ["FAKE_GATEWAY_URL"], os.environ.get("FAKE_OPERATIONAL_FAULT"))
+        sys.argv = ["native_release", *arguments]
+        try:
+            with patch("urllib.request.OpenerDirector.open", side_effect=wire.open):
+                runpy.run_module("modules.tools.platform.scripts.native_release", run_name="__main__")
+        finally:
+            Path(os.environ["FAKE_SMOKE_LOG"]).write_text(json.dumps(wire.calls))
+        return
     scenario = os.environ.get("FAKE_SMOKE_SCENARIO", "success")
     calls = []
     execution = str(uuid4())

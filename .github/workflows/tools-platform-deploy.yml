@@ -105,6 +105,9 @@ jobs:
       ADP_TOOLS_SMOKE_GATEWAY_URL: ${{ vars.ADP_TOOLS_EVAL_GATEWAY_URL }}
       ADP_SOURCE_REVISION: ${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}
       ADP_DEFINITION_REVISION: ${{ github.workflow_sha }}
+      ADP_TOOLS_ENVIRONMENT: ${{ inputs.environment || 'dev' }}
+      ADP_CORRELATION: ${{ inputs.adp_correlation }}
+      ADP_TOOLS_RELEASE_QUALIFICATION: ${{ vars.ADP_TOOLS_RELEASE_QUALIFICATION || 'native' }}
     permissions:
       contents: read
       id-token: write
@@ -134,15 +137,22 @@ jobs:
           # Selecting an older main ancestor must not resurrect its weaker plan
           # validator after first-enable permissions have been granted.
           [[ "$ADP_WORKFLOW_REVISION" =~ ^[0-9a-f]{40}$ ]]
-          for file in modules/tools/deploy.sh modules/tools/platform/scripts/release_plan.py modules/tools/platform/scripts/knowledge_overlay.py; do
+          for file in modules/tools/deploy.sh modules/tools/platform/scripts/release_plan.py modules/tools/platform/scripts/knowledge_overlay.py modules/tools/platform/scripts/operational_release.py modules/tools/platform/scripts/native_release.py; do
             git show "$ADP_WORKFLOW_REVISION:$file" | cmp - "$file"
           done
 
       # Only bounded private input delivery uses existing runner IRSA before deployment OIDC.
       - name: Receive original owner approval and explicit native fixture
+        if: env.ADP_TOOLS_RELEASE_QUALIFICATION == 'native'
         env:
           ADP_TOOLS_SMOKE_NATIVE_ACCESS_TOKEN: ${{ secrets.ADP_TOOLS_SMOKE_NATIVE_ACCESS_TOKEN }}
         run: python3 -m modules.tools.platform.scripts.native_smoke_inputs download
+      - name: Validate protected operational policy and dedicated ordinary-user login
+        if: env.ADP_TOOLS_RELEASE_QUALIFICATION == 'operational'
+        env:
+          ADP_TOOLS_OPERATIONAL_SMOKE_JSON: ${{ vars.ADP_TOOLS_OPERATIONAL_SMOKE_JSON }}
+          ADP_TOOLS_SMOKE_OPERATIONAL_ACCESS_TOKEN: ${{ secrets.ADP_TOOLS_SMOKE_OPERATIONAL_ACCESS_TOKEN }}
+        run: python3 -m modules.tools.platform.scripts.operational_release
       - name: Assume environment-scoped deployment role
         uses: ./.github/actions/trusted-deployment
         with:
@@ -184,6 +194,8 @@ jobs:
             "$RUNNER_TEMP/adp-native-tools-inputs/bundle.json" \
             "$RUNNER_TEMP/adp-native-tools-inputs/approval.json" \
             "$RUNNER_TEMP/adp-native-tools-inputs/fixture.json"
+          rm -f -- "$RUNNER_TEMP/adp-operational-tools-inputs/login.jwt" \
+            "$RUNNER_TEMP/adp-operational-tools-inputs/config.json"
       - name: Qualify selected smoke after confirmed private evidence retention
         run: python3 -m modules.tools.platform.scripts.native_release qualify --release "$RUNNER_TEMP/adp-release-tools-platform/release.json"
       - name: Load deployment evidence publisher from workflow revision
@@ -265,7 +277,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$ADP_WORKFLOW_REVISION" =~ ^[0-9a-f]{40}$ ]]
-          for file in modules/tools/deploy.sh modules/tools/platform/scripts/release_plan.py modules/tools/platform/scripts/knowledge_overlay.py; do
+          for file in modules/tools/deploy.sh modules/tools/platform/scripts/release_plan.py modules/tools/platform/scripts/knowledge_overlay.py modules/tools/platform/scripts/operational_release.py modules/tools/platform/scripts/native_release.py; do
             git show "$ADP_WORKFLOW_REVISION:$file" | cmp - "$file"
           done
       - name: Assume environment-scoped role for live-state reads

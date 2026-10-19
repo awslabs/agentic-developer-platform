@@ -213,7 +213,7 @@ class ProtectedPlanWorkflowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
             subprocess.run(["git", "init", "-q", temp], check=True)
-            files = ("modules/tools/deploy.sh", "modules/tools/platform/scripts/release_plan.py", "modules/tools/platform/scripts/knowledge_overlay.py")
+            files = ("modules/tools/deploy.sh", "modules/tools/platform/scripts/release_plan.py", "modules/tools/platform/scripts/knowledge_overlay.py", "modules/tools/platform/scripts/operational_release.py", "modules/tools/platform/scripts/native_release.py")
             for name in files:
                 file = directory / name
                 file.parent.mkdir(parents=True, exist_ok=True)

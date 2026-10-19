@@ -107,7 +107,13 @@ remove this comparison to deploy an older source. Activate the optional role
 permissions only after this workflow definition is deployed and no older
 unguarded release job remains pending.
 
-Native release preflight still occurs before Terraform initialization and apply.
+Release preflight still occurs before Terraform initialization and apply.
+The default native qualification requires the prerequisites below. For an
+explicitly authorized dev maintenance release, the protected
+[operational smoke policy](operational-release-smoke.md) supplies a dedicated
+ordinary-user functional test without claiming native financial qualification.
+Both policies preserve the exact saved-plan, private network, source and target
+guards described above.
 Use the original owner approval, explicit fixture, dedicated native access
 session and matching protected job/source/definition/run delivery. Do not fake
 workflow environment variables, invent a correlation or retry an unknown
