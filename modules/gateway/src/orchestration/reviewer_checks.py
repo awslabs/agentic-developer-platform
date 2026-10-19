@@ -156,7 +156,11 @@ async def observe_reviewer_checks(session, *, credential=None, head_sha, for_mer
         session.expire_all()
         current, current_binding = await assigned()
         if (current.run_id, current_binding.id, current_binding.revision, current.dispatch_metadata) != assignment:
-            raise RunReportError("review_checks_assignment_changed", retryable=False)
+            # Both reads authenticated the current assignment, but this provider
+            # observation straddled a revision. Refuse it and use the existing
+            # bounded, model-free checks retry. The next request must authenticate
+            # and authorize again; revoked ownership still fails in assigned().
+            raise RunReportError("review_checks_unavailable", retryable=True)
     state = "failed" if EligibilityReason.REQUIRED_CHECK_FAILED in reasons else "pending" if reasons else "passed"
     result = {
         "contract_version": 1,

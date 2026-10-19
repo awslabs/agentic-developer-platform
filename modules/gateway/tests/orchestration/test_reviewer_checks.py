@@ -99,6 +99,55 @@ async def test_ci_observation_rechecks_current_assignment_after_provider_io(shar
             )
 
 
+@pytest.mark.parametrize("for_merge", [False, True])
+async def test_concurrent_binding_revision_requires_a_fresh_retry_not_worker_exit(shared, monkeypatch, for_merge):  # noqa: F811
+    from src.orchestration.models import OrchestrationPullRequestBinding
+
+    async with prepared_merge(shared, monkeypatch) as ctx:
+        envelope = ctx.calls[-1]
+        async with ctx.factory() as db:
+            report = await db.get(OrchestrationRunReport, envelope["message_id"])
+            report.terminal_receipt = None
+            report.worker_receipt = {"ownership_nonce": "a" * 32}
+            await db.commit()
+        observed = await GitHubMergeObserver(ctx.merge_services.provider.client, "scoped-test-token", lambda: datetime.now(UTC)).observe(ctx.binding)
+        observations = 0
+
+        async def observe(self, binding):
+            nonlocal observations
+            observations += 1
+            if observations == 1:
+                # The scheduler may reconcile the same published head while the
+                # reviewer is reading GitHub. The old observation must be refused.
+                async with ctx.factory() as db:
+                    current = await db.get(OrchestrationPullRequestBinding, binding.id)
+                    current.revision += 1
+                    await db.commit()
+            return observed
+
+        monkeypatch.setattr("src.orchestration.reviewer_checks.GitHubMergeObserver.observe", observe)
+        arguments = dict(
+            credential=envelope["run_report"]["credential"],
+            head_sha=ctx.head,
+            for_merge=for_merge,
+            provider=ctx.merge_services.provider,
+            storage=ctx.merge_services.storage,
+        )
+        async with ctx.factory() as db:
+            with pytest.raises(RunReportError) as refused:
+                await observe_reviewer_checks(db, **arguments)
+            assert refused.value.code == "review_checks_unavailable"
+            assert refused.value.retryable
+        # A new request rereads the assignment, authority and provider evidence.
+        async with ctx.factory() as db:
+            result = await observe_reviewer_checks(db, **arguments)
+            assert result["head_sha"] == ctx.head and result["state"] == "passed"
+            if for_merge:
+                assert result["merge_state"] == "eligible"
+            assert (await db.get(OrchestrationRunReport, envelope["message_id"])).terminal_receipt is None
+        assert observations == 2 and ctx.mutations == []
+
+
 @pytest.mark.parametrize("missing_evidence", [False, True])
 async def test_active_reviewer_merge_permission_requires_accepted_evidence_and_never_merges(shared, monkeypatch, missing_evidence):  # noqa: F811
     from sqlalchemy import delete
