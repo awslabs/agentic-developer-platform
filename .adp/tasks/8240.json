@@ -1,0 +1,530 @@
+{
+  "version": 2,
+  "issue": 8240,
+  "updated_at": "2026-10-19T15:55:58.295Z",
+  "node_address": "product-onboarding-8141/epic-8141/b01-build/i01",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "create",
+      "title": "Create a minimal Product and default Project exactly once",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire",
+        "AC-01-t1"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "validate",
+      "title": "Reject invalid Product requests without side effects",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "read",
+      "title": "Show only Products accessible to current members",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "scenarios",
+      "title": "Prove the three onboarding scenarios through the real API",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Add Product, default Project, binding and receipt/revision persistence",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/models.py",
+        "modules/gateway/alembic/versions/112_product_profile_foundation.py"
+      ],
+      "note": "Preserved; schema test and offline PostgreSQL SQL generation passed.",
+      "planStep": {
+        "id": "create",
+        "title": "Create a minimal Product and default Project exactly once"
+      },
+      "commits": [
+        "87585b7"
+      ],
+      "started_at": "2026-10-19T13:07:04.065Z",
+      "finished_at": "2026-10-19T13:19:43.780Z",
+      "run_id": "orch:909fa7a0-42e8-501d-bd39-8cf3d5a65df3",
+      "attempt": 1,
+      "checkpoint_note": "Preserved; schema test and offline PostgreSQL SQL generation passed."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Create the Product, Project and dated binding atomically with idempotent replay",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/routes.py"
+      ],
+      "note": "Preserved; local create/replay scenario passed.",
+      "planStep": {
+        "id": "create",
+        "title": "Create a minimal Product and default Project exactly once"
+      },
+      "started_at": "2026-10-19T13:19:43.780Z",
+      "finished_at": "2026-10-19T13:19:43.780Z",
+      "run_id": "orch:909fa7a0-42e8-501d-bd39-8cf3d5a65df3",
+      "attempt": 1,
+      "checkpoint_note": "Preserved; local create/replay scenario passed."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect Product creation to the authenticated gateway API",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/app.py",
+        "modules/gateway/src/products/routes.py"
+      ],
+      "note": "Preserved; HTTP creation passed with synthetic authenticated actors.",
+      "planStep": {
+        "id": "create",
+        "title": "Create a minimal Product and default Project exactly once"
+      },
+      "started_at": "2026-10-19T13:19:43.780Z",
+      "finished_at": "2026-10-19T13:19:43.780Z",
+      "run_id": "orch:909fa7a0-42e8-501d-bd39-8cf3d5a65df3",
+      "attempt": 1,
+      "checkpoint_note": "Preserved; HTTP creation passed with synthetic authenticated actors."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway integration test for atomic creation, independent counts and replay",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i01.py"
+      ],
+      "note": "minimal_create_replay passed on the prepared merge.",
+      "planStep": {
+        "id": "create",
+        "title": "Create a minimal Product and default Project exactly once"
+      },
+      "commits": [
+        "13cdd5a"
+      ],
+      "started_at": "2026-10-19T13:19:43.780Z",
+      "finished_at": "2026-10-19T13:19:43.780Z",
+      "run_id": "orch:909fa7a0-42e8-501d-bd39-8cf3d5a65df3",
+      "attempt": 1,
+      "checkpoint_note": "minimal_create_replay passed on the prepared merge."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reject invalid or unexpected creation fields before any database writes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/routes.py"
+      ],
+      "note": "Preserved; invalid-request scenarios passed with zero persisted rows.",
+      "planStep": {
+        "id": "validate",
+        "title": "Reject invalid Product requests without side effects"
+      },
+      "started_at": "2026-10-19T13:19:43.780Z",
+      "finished_at": "2026-10-19T13:19:43.780Z",
+      "run_id": "orch:909fa7a0-42e8-501d-bd39-8cf3d5a65df3",
+      "attempt": 1,
+      "checkpoint_note": "Preserved; invalid-request scenarios passed with zero persisted rows."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway integration test asserting 422 validation and unchanged state",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i01.py"
+      ],
+      "note": "All invalid_create_atomic parameters passed.",
+      "planStep": {
+        "id": "validate",
+        "title": "Reject invalid Product requests without side effects"
+      },
+      "started_at": "2026-10-19T13:19:43.780Z",
+      "finished_at": "2026-10-19T13:19:43.780Z",
+      "run_id": "orch:909fa7a0-42e8-501d-bd39-8cf3d5a65df3",
+      "attempt": 1,
+      "checkpoint_note": "All invalid_create_atomic parameters passed."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Test missing purpose causes no persisted records",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i01.py"
+      ],
+      "note": "Existing completion retained; the current test's null-purpose parameter passed. Omitted purpose was not separately exercised.",
+      "planStep": {
+        "id": "validate",
+        "title": "Reject invalid Product requests without side effects"
+      },
+      "started_at": "2026-10-19T13:19:43.780Z",
+      "finished_at": "2026-10-19T13:19:43.780Z",
+      "run_id": "orch:909fa7a0-42e8-501d-bd39-8cf3d5a65df3",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; the current test's null-purpose parameter passed. Omitted purpose was not separately exercised."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Test 101 distinct intended users causes no persisted records",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i01.py"
+      ],
+      "note": "101-user parameter passed.",
+      "planStep": {
+        "id": "validate",
+        "title": "Reject invalid Product requests without side effects"
+      },
+      "started_at": "2026-10-19T13:19:43.780Z",
+      "finished_at": "2026-10-19T13:19:43.780Z",
+      "run_id": "orch:909fa7a0-42e8-501d-bd39-8cf3d5a65df3",
+      "attempt": 1,
+      "checkpoint_note": "101-user parameter passed."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Test unknown input key causes no persisted records",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i01.py"
+      ],
+      "note": "Unknown-key parameter passed.",
+      "planStep": {
+        "id": "validate",
+        "title": "Reject invalid Product requests without side effects"
+      },
+      "started_at": "2026-10-19T13:19:43.780Z",
+      "finished_at": "2026-10-19T13:19:43.780Z",
+      "run_id": "orch:909fa7a0-42e8-501d-bd39-8cf3d5a65df3",
+      "attempt": 1,
+      "checkpoint_note": "Unknown-key parameter passed."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Resolve Product access from current live workspace membership",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/shared/identity/product_scope.py"
+      ],
+      "note": "Preserved; Product revocation and workspace authorization tests passed.",
+      "planStep": {
+        "id": "read",
+        "title": "Show only Products accessible to current members"
+      },
+      "commits": [
+        "6850339"
+      ],
+      "started_at": "2026-10-19T13:19:43.780Z",
+      "finished_at": "2026-10-19T13:19:43.780Z",
+      "run_id": "orch:909fa7a0-42e8-501d-bd39-8cf3d5a65df3",
+      "attempt": 1,
+      "checkpoint_note": "Preserved; Product revocation and workspace authorization tests passed."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Connect scoped Product profile and list reads to the gateway API",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/routes.py",
+        "modules/gateway/src/app.py"
+      ],
+      "note": "Preserved; scoped profile, list and replay tests passed.",
+      "planStep": {
+        "id": "read",
+        "title": "Show only Products accessible to current members"
+      },
+      "commits": [
+        "ae0673d"
+      ],
+      "started_at": "2026-10-19T13:19:43.780Z",
+      "finished_at": "2026-10-19T13:19:43.780Z",
+      "run_id": "orch:909fa7a0-42e8-501d-bd39-8cf3d5a65df3",
+      "attempt": 1,
+      "checkpoint_note": "Preserved; scoped profile, list and replay tests passed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway integration test for authorized profile and filtered list reads",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i01.py"
+      ],
+      "note": "Authorized reads and cursor pagination passed.",
+      "planStep": {
+        "id": "read",
+        "title": "Show only Products accessible to current members"
+      },
+      "started_at": "2026-10-19T13:19:43.780Z",
+      "finished_at": "2026-10-19T13:19:43.780Z",
+      "run_id": "orch:909fa7a0-42e8-501d-bd39-8cf3d5a65df3",
+      "attempt": 1,
+      "checkpoint_note": "Authorized reads and cursor pagination passed."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Test cross-tenant reads return 404 and list counts conceal foreign Products",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i01.py"
+      ],
+      "note": "Two-tenant read_scope_denial assertions passed.",
+      "planStep": {
+        "id": "read",
+        "title": "Show only Products accessible to current members"
+      },
+      "started_at": "2026-10-19T13:19:43.780Z",
+      "finished_at": "2026-10-19T13:19:43.780Z",
+      "run_id": "orch:909fa7a0-42e8-501d-bd39-8cf3d5a65df3",
+      "attempt": 1,
+      "checkpoint_note": "Two-tenant read_scope_denial assertions passed."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Test revoked membership immediately removes profile and list access",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i01.py"
+      ],
+      "note": "Revoked GET, list and replay assertions passed.",
+      "planStep": {
+        "id": "read",
+        "title": "Show only Products accessible to current members"
+      },
+      "started_at": "2026-10-19T13:19:43.780Z",
+      "finished_at": "2026-10-19T13:19:43.780Z",
+      "run_id": "orch:909fa7a0-42e8-501d-bd39-8cf3d5a65df3",
+      "attempt": 1,
+      "checkpoint_note": "Revoked GET, list and replay assertions passed."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire run-owned create/replay fixture and independent database observations",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/conftest.py",
+        "modules/gateway/tests/products/test_i01.py"
+      ],
+      "note": "Preserved; fixture and independent row-count assertions executed successfully.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the three onboarding scenarios through the real API"
+      },
+      "started_at": "2026-10-19T13:19:43.780Z",
+      "finished_at": "2026-10-19T13:19:43.780Z",
+      "run_id": "orch:909fa7a0-42e8-501d-bd39-8cf3d5a65df3",
+      "attempt": 1,
+      "checkpoint_note": "Preserved; fixture and independent row-count assertions executed successfully."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run minimal_create_replay gateway integration selector",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i01.py"
+      ],
+      "note": "Passed locally on the prepared merge.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the three onboarding scenarios through the real API"
+      },
+      "started_at": "2026-10-19T13:19:43.780Z",
+      "finished_at": "2026-10-19T13:19:43.780Z",
+      "run_id": "orch:909fa7a0-42e8-501d-bd39-8cf3d5a65df3",
+      "attempt": 1,
+      "checkpoint_note": "Passed locally on the prepared merge."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Wire run-owned invalid-request fixture and independent no-write observations",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i01.py"
+      ],
+      "note": "Preserved; invalid-request fixtures and independent zero-row assertions passed.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the three onboarding scenarios through the real API"
+      },
+      "started_at": "2026-10-19T13:19:43.780Z",
+      "finished_at": "2026-10-19T13:19:43.780Z",
+      "run_id": "orch:909fa7a0-42e8-501d-bd39-8cf3d5a65df3",
+      "attempt": 1,
+      "checkpoint_note": "Preserved; invalid-request fixtures and independent zero-row assertions passed."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run invalid_create_atomic gateway integration selector",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i01.py"
+      ],
+      "note": "All three parameters passed locally on the prepared merge.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the three onboarding scenarios through the real API"
+      },
+      "started_at": "2026-10-19T13:19:43.780Z",
+      "finished_at": "2026-10-19T13:19:43.780Z",
+      "run_id": "orch:909fa7a0-42e8-501d-bd39-8cf3d5a65df3",
+      "attempt": 1,
+      "checkpoint_note": "All three parameters passed locally on the prepared merge."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Wire two-tenant and revocation fixtures to live-access API checks",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i01.py"
+      ],
+      "note": "Preserved; synthetic tenant and membership-revocation fixtures executed successfully.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the three onboarding scenarios through the real API"
+      },
+      "started_at": "2026-10-19T13:19:43.780Z",
+      "finished_at": "2026-10-19T13:19:43.780Z",
+      "run_id": "orch:909fa7a0-42e8-501d-bd39-8cf3d5a65df3",
+      "attempt": 1,
+      "checkpoint_note": "Preserved; synthetic tenant and membership-revocation fixtures executed successfully."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run read_scope_denial gateway integration selector",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i01.py"
+      ],
+      "note": "Passed locally on the prepared merge.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the three onboarding scenarios through the real API"
+      },
+      "started_at": "2026-10-19T13:19:43.780Z",
+      "finished_at": "2026-10-19T13:19:43.780Z",
+      "run_id": "orch:909fa7a0-42e8-501d-bd39-8cf3d5a65df3",
+      "attempt": 1,
+      "checkpoint_note": "Passed locally on the prepared merge."
+    }
+  ]
+}

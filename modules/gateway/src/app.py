@@ -133,6 +133,7 @@ UNIT_MODULES = [
     "src.admin.tenants.routes",  # Issue #2954: Multi-org-to-tenant linking (rule 3)
     "src.admin.onboarding.handler",  # Issue #538: Self-serve onboarding flow
     "src.pool.routes",
+    "src.products.routes",
     "src.budget.routes",
     "src.budget.enforcement_routes",
     # Issue #4397: own-scope budget read API (GET /me/budget). A SEPARATE module
