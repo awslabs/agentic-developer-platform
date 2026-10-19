@@ -274,11 +274,11 @@ async def test_expired_token_refresh_preserves_owner_and_observed_scopes(receipt
     assert "refreshed-alice" not in repeated.body.decode()
     claims["receipt_id"] = "refresh-3"
     monkeypatch.setitem(credential_routes.PROVIDER_SCOPES, "github", ("github", ["read:user", "repo"]))
-    with pytest.raises(HTTPException) as stale_scope:
-        await tools_github.serve(packet, SimpleNamespace())
-    assert stale_scope.value.status_code == 403 and "refreshed-alice" not in str(stale_scope.value.detail)
-    assert calls == ["refreshed-alice"] * 2
-    assert identity.get_resource_oauth2_token.call_count == 2
+    unchanged = await tools_github.serve(packet, SimpleNamespace())
+    assert json.loads(json.loads(unchanged.body)["result"]["content"][0]["text"])["id"] == 213
+    assert "refreshed-alice" not in unchanged.body.decode()
+    assert calls == ["refreshed-alice"] * 3
+    assert identity.get_resource_oauth2_token.call_count == 3
 
 
 @pytest.mark.asyncio

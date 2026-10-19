@@ -56,12 +56,12 @@ def require_transport(request: Request, *, namespace="knowledge") -> None:
     expected = os.environ.get("ADP_TOOLS_GATEWAY_ROLE_ARN", "")
     if not expected or parse_assumed_role_arn(caller or "") != expected:
         raise HTTPException(403, "knowledge transport refused")
-    if namespace not in {"knowledge", "github"} or os.environ.get(f"ADP_TOOLS_{namespace.upper()}_MEDIATOR_ENABLED") != "true":
+    if namespace not in {"knowledge", "github", "slack"} or os.environ.get(f"ADP_TOOLS_{namespace.upper()}_MEDIATOR_ENABLED") != "true":
         raise HTTPException(503, "knowledge mediator unavailable")
 
 
 def current_binding(*, metadata_only=False, namespace="knowledge") -> dict:
-    if namespace not in {"knowledge", "github"}:
+    if namespace not in {"knowledge", "github", "slack"}:
         raise ValueError("unsupported private target")
     prefix = f"ADP_TOOLS_{namespace.upper()}"
     gateway_id = os.environ.get(prefix + "_GATEWAY_ID", "")
@@ -138,7 +138,7 @@ async def verify_facade(token: str, operation: str, arguments: dict, request_id:
             or not isinstance(principal, dict)
             or claims.get("caller_role_arn") != facade
             or claims.get("method") != "tools/call"
-            or namespace not in {"knowledge", "github"}
+            or namespace not in {"knowledge", "github", "slack"}
             or claims.get("tool") != namespace + "___" + operation
             or type(request_id) not in {str, int}
             or not str(request_id)
@@ -257,7 +257,7 @@ async def locked_human_identity(principal):
 async def check_policy(claims, operation, db, runtime, *, namespace="knowledge"):
     check_fresh(claims)
     principal = claims["principal"]
-    if namespace not in {"knowledge", "github"}:
+    if namespace not in {"knowledge", "github", "slack"}:
         raise HTTPException(403, "unsupported private authority")
     permission = namespace + "." + operation
     policy = await asyncio.to_thread(

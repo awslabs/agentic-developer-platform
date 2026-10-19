@@ -141,6 +141,7 @@ describe('Connections Page', () => {
       const accounts = await screen.findByRole('region', { name: 'Third-party accounts' });
       expect(accounts).toHaveTextContent('SlackConnected');
       expect(accounts).toHaveTextContent('Agent access: Disabled');
+      expect(screen.queryByRole('button', { name: 'Re-consent Slack test-channel posting' })).not.toBeInTheDocument();
     });
 
     it('does not present a failed pointer lookup as disconnected', async () => {
@@ -213,6 +214,31 @@ describe('Connections Page', () => {
       expect(JSON.parse(window.sessionStorage.getItem('oauth_connection_pending')!)).toEqual({
         state: 'nonce', session_uri: 'opaque', service: 'jira',
       });
+      locationSpy.mockRestore();
+    });
+
+    it('offers Slack write re-consent separately without disconnecting the read connection', async () => {
+      vi.mocked(listCredentials).mockResolvedValue([{
+        id: 'slack-read', scope: 'user', service: 'slack', credential_type: 'oauth_token',
+        label: 'AgentCore OAuth', provider: 'agentcore-identity', agent_consent: true,
+        scopes: { oauth_scopes: ['users:read'] },
+      }] as never);
+      const locationSpy = vi.spyOn(window, 'location', 'get');
+      const location = { ...window.location, href: '' };
+      locationSpy.mockReturnValue(location as Location);
+      vi.mocked(startOAuthConnection).mockResolvedValue({
+        authorization_url: 'https://slack.com/authorize', state: 'write-state', session_uri: 'write-session',
+      });
+      renderConnections();
+      expect(await screen.findByRole('button', { name: 'Disconnect Slack' })).toBeInTheDocument();
+      expect(screen.getByText('Scopes: users:read')).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Re-consent Slack test-channel posting' }));
+      expect(startOAuthConnection).toHaveBeenCalledExactlyOnceWith('slack', true);
+      expect(disconnectOAuthConnection).not.toHaveBeenCalled();
+      expect(JSON.parse(window.sessionStorage.getItem('oauth_connection_pending')!)).toEqual({
+        state: 'write-state', session_uri: 'write-session', service: 'slack',
+      });
+      expect(location.href).toBe('https://slack.com/authorize');
       locationSpy.mockRestore();
     });
 

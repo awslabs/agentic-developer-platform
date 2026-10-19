@@ -44,7 +44,7 @@ def canonical(value):
 def target_binding(gateway_id: str, target: dict, gateway: dict, *, metadata_only=False) -> dict:
     """Require the reviewed private mediator, not an arbitrary dynamic URL."""
     namespace = target.get("name")
-    if namespace not in {"knowledge", "github"}:
+    if namespace not in {"knowledge", "github", "slack"}:
         raise ValueError("unsupported private target")
     prefix = f"ADP_TOOLS_{namespace.upper()}"
     if os.environ.get(prefix + "_MEDIATOR_ENABLED") != "true":

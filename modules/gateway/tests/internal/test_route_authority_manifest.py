@@ -162,7 +162,7 @@ def test_named_inline_route_refuses_absent_independent_proof(path, handler, monk
         else MagicMock()
         for name in inspect.signature(endpoint).parameters
     }
-    if path in {"/internal/v1/tools/knowledge/mcp", "/internal/v1/tools/github/mcp"}:
+    if path in {"/internal/v1/tools/knowledge/mcp", "/internal/v1/tools/github/mcp", "/internal/v1/tools/slack/mcp"}:
         request.headers = Headers({})
         with pytest.raises(HTTPException) as error:
             asyncio.run(endpoint(**kwargs))

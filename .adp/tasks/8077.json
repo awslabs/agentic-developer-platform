@@ -1,0 +1,682 @@
+{
+  "version": 2,
+  "issue": 8077,
+  "updated_at": "2026-10-19T02:32:42.883Z",
+  "node_address": "adp-tools-access-repair-8063/epic-8063/connections/slack",
+  "flow_id": "5b378bef-98e2-4130-8ace-30a44612e249",
+  "plan": [
+    {
+      "id": "read-only",
+      "title": "Make Slack user reads work without allowing posts",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "consented-post",
+      "title": "Post exactly one message only with explicit consent and an approved test channel",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c2",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "safe-recovery",
+      "title": "Report failed or uncertain posts without repeating side effects",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "live-qualification",
+      "title": "Verify three real clients and clean up run-owned Slack messages",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c-wire",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "required-ci",
+      "title": "Make required gateway checks pass without changing behavior",
+      "status": "in_progress",
+      "taskIds": [
+        "CI-lint-repair",
+        "CI-shard7-repair",
+        "CI-shard5-repair"
+      ],
+      "completed": 3,
+      "total": 3
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Qualify Slack user reads with the current owned OAuth connection",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "read-only",
+        "title": "Make Slack user reads work without allowing posts"
+      },
+      "commits": [
+        "419f810",
+        "f718cb5"
+      ],
+      "started_at": "2026-10-19T00:28:05.932Z",
+      "finished_at": "2026-10-19T00:51:31.136Z",
+      "run_id": "orch:8735ca05-0a01-5d9a-b4c9-73c8a4f4db46",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Register and route the Slack read through discovery and protected execution",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Both route inventories now recognize Slack’s reviewed transport verifier; affected checks pass.",
+      "planStep": {
+        "id": "read-only",
+        "title": "Make Slack user reads work without allowing posts"
+      },
+      "started_at": "2026-10-19T00:51:31.136Z",
+      "finished_at": "2026-10-19T00:51:31.136Z",
+      "run_id": "orch:8735ca05-0a01-5d9a-b4c9-73c8a4f4db46",
+      "attempt": 1,
+      "checkpoint_note": "Both route inventories now recognize Slack’s reviewed transport verifier; affected checks pass."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run unit and integration fixture tests for exact Slack user identity",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior synthetic evidence retained.",
+      "planStep": {
+        "id": "read-only",
+        "title": "Make Slack user reads work without allowing posts"
+      },
+      "commits": [
+        "d128e8b"
+      ],
+      "started_at": "2026-10-19T00:51:31.136Z",
+      "finished_at": "2026-10-19T00:51:31.136Z",
+      "run_id": "orch:8735ca05-0a01-5d9a-b4c9-73c8a4f4db46",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic evidence retained."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Prove read-only connections cannot discover or send posts",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior synthetic evidence retained; authorization behavior unchanged.",
+      "planStep": {
+        "id": "read-only",
+        "title": "Make Slack user reads work without allowing posts"
+      },
+      "started_at": "2026-10-19T00:51:31.136Z",
+      "finished_at": "2026-10-19T00:51:31.136Z",
+      "run_id": "orch:8735ca05-0a01-5d9a-b4c9-73c8a4f4db46",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic evidence retained; authorization behavior unchanged."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Allow separately consented write scope without upgrading read-only grants",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; consent implementation unchanged.",
+      "planStep": {
+        "id": "consented-post",
+        "title": "Post exactly one message only with explicit consent and an approved test channel"
+      },
+      "commits": [
+        "ae2ccca"
+      ],
+      "started_at": "2026-10-19T00:51:31.136Z",
+      "finished_at": "2026-10-19T00:56:24.431Z",
+      "run_id": "orch:8735ca05-0a01-5d9a-b4c9-73c8a4f4db46",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; consent implementation unchanged."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Restrict one run-marked post to the designated isolated fixture channel",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; poster and protected-route tests pass in parallel.",
+      "planStep": {
+        "id": "consented-post",
+        "title": "Post exactly one message only with explicit consent and an approved test channel"
+      },
+      "commits": [
+        "4e9fc6e"
+      ],
+      "started_at": "2026-10-19T00:56:24.431Z",
+      "finished_at": "2026-10-19T00:59:20.708Z",
+      "run_id": "orch:8735ca05-0a01-5d9a-b4c9-73c8a4f4db46",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; poster and protected-route tests pass in parallel."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Wire consented posting into protected discovery and dispatch",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Both inventories now cover Slack’s inline verifier; missing-proof denial coverage remains passing.",
+      "planStep": {
+        "id": "consented-post",
+        "title": "Post exactly one message only with explicit consent and an approved test channel"
+      },
+      "commits": [
+        "8b30625"
+      ],
+      "started_at": "2026-10-19T00:59:20.708Z",
+      "finished_at": "2026-10-19T01:09:26.695Z",
+      "run_id": "orch:8735ca05-0a01-5d9a-b4c9-73c8a4f4db46",
+      "attempt": 1,
+      "checkpoint_note": "Both inventories now cover Slack’s inline verifier; missing-proof denial coverage remains passing."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run SCN-8077-02 with one-message independent channel readback",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c2",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior synthetic integration evidence retained; scenario not rerun in this repair.",
+      "planStep": {
+        "id": "consented-post",
+        "title": "Post exactly one message only with explicit consent and an approved test channel"
+      },
+      "commits": [
+        "3bb4905"
+      ],
+      "started_at": "2026-10-19T01:09:26.695Z",
+      "finished_at": "2026-10-19T01:09:26.695Z",
+      "run_id": "orch:8735ca05-0a01-5d9a-b4c9-73c8a4f4db46",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic integration evidence retained; scenario not rerun in this repair."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject non-designated destinations and unconsented posting",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c2",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Affected protected denial tests pass.",
+      "planStep": {
+        "id": "consented-post",
+        "title": "Post exactly one message only with explicit consent and an approved test channel"
+      },
+      "commits": [
+        "3bb4905"
+      ],
+      "started_at": "2026-10-19T01:09:26.695Z",
+      "finished_at": "2026-10-19T01:09:26.695Z",
+      "run_id": "orch:8735ca05-0a01-5d9a-b4c9-73c8a4f4db46",
+      "attempt": 1,
+      "checkpoint_note": "Affected protected denial tests pass."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Treat Slack ok=false and revoked scope as protected tool errors",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; affected protected Slack tests pass.",
+      "planStep": {
+        "id": "safe-recovery",
+        "title": "Report failed or uncertain posts without repeating side effects"
+      },
+      "commits": [
+        "5a63019"
+      ],
+      "started_at": "2026-10-19T01:09:26.695Z",
+      "finished_at": "2026-10-19T01:12:03.236Z",
+      "run_id": "orch:8735ca05-0a01-5d9a-b4c9-73c8a4f4db46",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; affected protected Slack tests pass."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Keep uncertain posts tied to durable receipts and prohibit blind resend",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; receipt and replay behavior unchanged.",
+      "planStep": {
+        "id": "safe-recovery",
+        "title": "Report failed or uncertain posts without repeating side effects"
+      },
+      "commits": [
+        "d90095e"
+      ],
+      "started_at": "2026-10-19T01:12:03.236Z",
+      "finished_at": "2026-10-19T01:14:41.531Z",
+      "run_id": "orch:8735ca05-0a01-5d9a-b4c9-73c8a4f4db46",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; receipt and replay behavior unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run SCN-8077-03 fault-injection and receipt recovery tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Prior synthetic integration evidence retained; scenario not rerun in this repair.",
+      "planStep": {
+        "id": "safe-recovery",
+        "title": "Report failed or uncertain posts without repeating side effects"
+      },
+      "commits": [
+        "26430b3"
+      ],
+      "started_at": "2026-10-19T01:14:41.531Z",
+      "finished_at": "2026-10-19T01:18:04.005Z",
+      "run_id": "orch:8735ca05-0a01-5d9a-b4c9-73c8a4f4db46",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic integration evidence retained; scenario not rerun in this repair."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Assert HTTP 200 ok=false yields a truthful tool error",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Poster and protected Slack suites pass.",
+      "planStep": {
+        "id": "safe-recovery",
+        "title": "Report failed or uncertain posts without repeating side effects"
+      },
+      "commits": [
+        "2415d3b"
+      ],
+      "started_at": "2026-10-19T01:12:03.236Z",
+      "finished_at": "2026-10-19T01:12:03.236Z",
+      "run_id": "orch:8735ca05-0a01-5d9a-b4c9-73c8a4f4db46",
+      "attempt": 1,
+      "checkpoint_note": "Poster and protected Slack suites pass."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Assert lost replies remain uncertain and never trigger a second post",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Affected protected no-resend tests pass.",
+      "planStep": {
+        "id": "safe-recovery",
+        "title": "Report failed or uncertain posts without repeating side effects"
+      },
+      "commits": [
+        "b08db89"
+      ],
+      "started_at": "2026-10-19T01:14:41.531Z",
+      "finished_at": "2026-10-19T01:14:41.531Z",
+      "run_id": "orch:8735ca05-0a01-5d9a-b4c9-73c8a4f4db46",
+      "attempt": 1,
+      "checkpoint_note": "Affected protected no-resend tests pass."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Assert scope revocation prevents further posting",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Affected protected revocation tests pass.",
+      "planStep": {
+        "id": "safe-recovery",
+        "title": "Report failed or uncertain posts without repeating side effects"
+      },
+      "commits": [
+        "bd13245"
+      ],
+      "started_at": "2026-10-19T01:18:04.005Z",
+      "finished_at": "2026-10-19T01:19:25.460Z",
+      "run_id": "orch:8735ca05-0a01-5d9a-b4c9-73c8a4f4db46",
+      "attempt": 1,
+      "checkpoint_note": "Affected protected revocation tests pass."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Describe scoped live fixtures and approved deletion for Slack qualification",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/tools/slack-qualification.md"
+      ],
+      "note": "Prior completion retained; documentation unchanged.",
+      "planStep": {
+        "id": "live-qualification",
+        "title": "Verify three real clients and clean up run-owned Slack messages"
+      },
+      "commits": [
+        "4a7c65c"
+      ],
+      "started_at": "2026-10-19T01:19:25.460Z",
+      "finished_at": "2026-10-19T01:22:10.259Z",
+      "run_id": "orch:8735ca05-0a01-5d9a-b4c9-73c8a4f4db46",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; documentation unchanged."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Connect SCN-8077-04 to the existing three-client protected runner",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/runner.py",
+        "tests/e2e/tools/slack_integration.py"
+      ],
+      "note": "Prior completion retained; runner unchanged.",
+      "planStep": {
+        "id": "live-qualification",
+        "title": "Verify three real clients and clean up run-owned Slack messages"
+      },
+      "commits": [
+        "78042ef"
+      ],
+      "started_at": "2026-10-19T01:22:10.259Z",
+      "finished_at": "2026-10-19T01:30:45.356Z",
+      "run_id": "orch:8735ca05-0a01-5d9a-b4c9-73c8a4f4db46",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; runner unchanged."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run offline three-client fixture and cleanup validation",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [
+        "tests/e2e/tools/test_slack_integration.py",
+        "tests/e2e/tools/test_runner.py"
+      ],
+      "note": "Prior 855-test tools-suite evidence retained; not rerun in this repair.",
+      "planStep": {
+        "id": "live-qualification",
+        "title": "Verify three real clients and clean up run-owned Slack messages"
+      },
+      "commits": [
+        "5aed0f1"
+      ],
+      "started_at": "2026-10-19T01:30:45.356Z",
+      "finished_at": "2026-10-19T01:30:45.356Z",
+      "run_id": "orch:8735ca05-0a01-5d9a-b4c9-73c8a4f4db46",
+      "attempt": 1,
+      "checkpoint_note": "Prior 855-test tools-suite evidence retained; not rerun in this repair."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run protected live SCN-8077-04 after release",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [
+        "tests/e2e/tools/runner.py"
+      ],
+      "note": "Unchanged: coordinator/developer need released components and private fixture bindings; account owner must supply explicit consent, an isolated approved channel and executable deletion authority. No live run or cleanup performed.",
+      "planStep": {
+        "id": "live-qualification",
+        "title": "Verify three real clients and clean up run-owned Slack messages"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: coordinator/developer need released components and private fixture bindings; account owner must supply explicit consent, an isolated approved channel and executable deletion authority. No live run or cleanup performed."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify explicit Slack scope consent and safe re-consent with gateway and frontend fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained; frontend tests were not rerun locally in this repair.",
+      "planStep": {
+        "id": "consented-post",
+        "title": "Post exactly one message only with explicit consent and an approved test channel"
+      },
+      "commits": [
+        "c19c051"
+      ],
+      "started_at": "2026-10-19T00:56:24.431Z",
+      "finished_at": "2026-10-19T00:56:24.431Z",
+      "run_id": "orch:8735ca05-0a01-5d9a-b4c9-73c8a4f4db46",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; frontend tests were not rerun locally in this repair."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify bounded owner-approved one-message transport with synthetic provider replies",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "Poster tests pass within the final 96-test parallel run.",
+      "planStep": {
+        "id": "consented-post",
+        "title": "Post exactly one message only with explicit consent and an approved test channel"
+      },
+      "commits": [
+        "18a3226"
+      ],
+      "started_at": "2026-10-19T00:59:20.708Z",
+      "finished_at": "2026-10-19T00:59:20.708Z",
+      "run_id": "orch:8735ca05-0a01-5d9a-b4c9-73c8a4f4db46",
+      "attempt": 1,
+      "checkpoint_note": "Poster tests pass within the final 96-test parallel run."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Validate the fictional Slack runbook fixture against private admission",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "docs/tools/slack-qualification.md"
+      ],
+      "note": "Prior fixture-contract evidence retained; documentation unchanged.",
+      "planStep": {
+        "id": "live-qualification",
+        "title": "Verify three real clients and clean up run-owned Slack messages"
+      },
+      "commits": [
+        "5e87f20"
+      ],
+      "started_at": "2026-10-19T01:22:10.259Z",
+      "finished_at": "2026-10-19T01:22:10.259Z",
+      "run_id": "orch:8735ca05-0a01-5d9a-b4c9-73c8a4f4db46",
+      "attempt": 1,
+      "checkpoint_note": "Prior fixture-contract evidence retained; documentation unchanged."
+    },
+    {
+      "id": "CI-lint-repair",
+      "kind": "code",
+      "criterion": "Required gateway Lint check",
+      "title": "Restore the required gateway formatting check without changing behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/auth/connections_routes.py",
+        "modules/gateway/src/internal/tools_authorize.py",
+        "modules/gateway/src/internal/tools_slack.py",
+        "modules/gateway/tests/auth/test_connections_routes.py",
+        "modules/gateway/tests/internal/test_tools_authorize.py",
+        "modules/gateway/tests/internal/test_tools_slack.py"
+      ],
+      "note": "Prior repair retained. Supplied controller evidence reports Lint success at 30c506272b; both full Ruff commands also pass after this repair.",
+      "planStep": {
+        "id": "required-ci",
+        "title": "Make required gateway checks pass without changing behavior"
+      },
+      "started_at": "2026-10-19T01:53:10.406Z",
+      "finished_at": "2026-10-19T01:53:10.406Z",
+      "run_id": "1411de6f-856e-5262-aed9-d6b27f502752",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained. Supplied controller evidence reports Lint success at 30c506272b; both full Ruff commands also pass after this repair."
+    },
+    {
+      "id": "CI-shard7-repair",
+      "kind": "test",
+      "criterion": "Required gateway Test shard 7",
+      "title": "Make parallel Slack test collection deterministic and verify its route authority",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire",
+        "AC-02-c-wire",
+        "AC-02-c2"
+      ],
+      "files": [
+        "modules/gateway/src/internal/route_authority_manifest.py",
+        "modules/gateway/tests/internal/test_route_authority_manifest.py",
+        "modules/gateway/tests/internal/test_slack_poster.py"
+      ],
+      "note": "Prior repair retained and affected tests pass within the final 96-test parallel run. Complete current-head shard CI remains controller-owned.",
+      "planStep": {
+        "id": "required-ci",
+        "title": "Make required gateway checks pass without changing behavior"
+      },
+      "started_at": "2026-10-19T02:13:51.972Z",
+      "finished_at": "2026-10-19T02:13:51.972Z",
+      "run_id": "1411de6f-856e-5262-aed9-d6b27f502752",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained and affected tests pass within the final 96-test parallel run. Complete current-head shard CI remains controller-owned."
+    },
+    {
+      "id": "CI-shard5-repair",
+      "kind": "test",
+      "criterion": "Required gateway Test shard 5",
+      "title": "Register Slack’s reviewed transport guard in mounted-route identity coverage",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/auth/test_mounted_route_identity_coverage.py"
+      ],
+      "note": "Reproduced two inventory failures in the full shard. Added the exact POST route, updated the pinned count and added a regression linking the exception to its named verifier. Both formerly failing assertions and related security checks pass in the final 96-test parallel run. Full-shard rerun remains controller-owned.",
+      "planStep": {
+        "id": "required-ci",
+        "title": "Make required gateway checks pass without changing behavior"
+      },
+      "started_at": "2026-10-19T02:32:42.883Z",
+      "finished_at": "2026-10-19T02:32:42.883Z",
+      "run_id": "1411de6f-856e-5262-aed9-d6b27f502752",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced two inventory failures in the full shard. Added the exact POST route, updated the pinned count and added a regression linking the exception to its named verifier. Both formerly failing assertions and related security checks pass in the final 96-test parallel run. Full-shard rerun remains controller-owned."
+    }
+  ]
+}

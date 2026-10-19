@@ -241,6 +241,16 @@ variable "github_mediator_endpoint" {
   }
 }
 
+variable "slack_mediator_endpoint" {
+  description = "Protected IAM private-edge endpoint for the owned Slack user reader; empty disables its gateway target."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.slack_mediator_endpoint == "" || can(regex("^https://[A-Za-z0-9-]+\\.execute-api\\.[a-z0-9-]+\\.amazonaws\\.com/[A-Za-z0-9_-]+/internal/v1/tools/slack/mcp$", var.slack_mediator_endpoint))
+    error_message = "Slack mediator must use the exact private IAM edge route."
+  }
+}
+
 variable "gateway_verifier_role_arns" {
   description = <<-EOT
     Additional IAM role ARNs in the target account permitted to invoke this gateway

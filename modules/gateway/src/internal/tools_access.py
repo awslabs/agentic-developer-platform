@@ -1,6 +1,5 @@
 """Read-only effective tool access for a verified tenant user."""
 
-from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 
 from fastapi import HTTPException
@@ -8,13 +7,11 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from src.agentauth.task_tool_policy import valid_tools
-from src.internal.tools_authorize import VENDOR_TOOL_SCOPES
+from src.internal.tools_connection import connection_scopes
 from src.internal.tools_platform import implicitly_allowed, is_platform_tool
 from src.shared.config import get_settings
-from src.shared.identity.oauth_providers import PROVIDER_SCOPES
 from src.shared.identity.workspaces import primary_team_for_workspace
 from src.shared.models.tool_entitlement import ToolEntitlement
-from src.shared.models.vault import UserCredential
 
 
 async def tool_access_report(db, *, tenant_id, owner, policy, catalogue):
@@ -117,35 +114,11 @@ async def tool_access_report(db, *, tenant_id, owner, policy, catalogue):
 
 
 async def connection_reason(db, *, tenant_id, owner_id, tool):
-    required = VENDOR_TOOL_SCOPES.get(tool)
-    if required is None:
-        return "missing_scope"
-    provider = "atlassian" if tool.startswith("jira___") else tool.split("___", 1)[0]
-    service, expected_scopes = PROVIDER_SCOPES[provider]
-    try:
-        credential = await db.scalar(
-            select(UserCredential).where(
-                UserCredential.org_id == tenant_id,
-                UserCredential.user_id == owner_id,
-                UserCredential.team_id.is_(None),
-                UserCredential.domain_app_id.is_(None),
-                UserCredential.service == service,
-                UserCredential.provider == "agentcore-identity",
-                UserCredential.credential_type == "oauth_token",
-            )
-        )
-    except SQLAlchemyError:
-        raise HTTPException(503, "tool connection unavailable") from None
-    workload = get_settings().oauth_workload_name
-    if (
-        credential is None
-        or credential.agent_consent is not True
-        or not workload.endswith("-oauth-user")
-        or credential.secret_arn != f"agentcore-identity:{workload}:{provider}"
-        or credential.expires_at is not None
-        and credential.expires_at.replace(tzinfo=UTC) <= datetime.now(UTC)
-    ):
-        return "disconnected"
-    if credential.scopes != {"oauth_scopes": expected_scopes} or required not in expected_scopes:
-        return "missing_scope"
-    return None
+    _, reason = await connection_scopes(
+        db,
+        tenant_id=tenant_id,
+        owner_id=owner_id,
+        tool=tool,
+        workload_name=get_settings().oauth_workload_name,
+    )
+    return reason

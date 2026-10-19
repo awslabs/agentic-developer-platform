@@ -436,6 +436,32 @@ def test_github_requires_signed_observed_binding_before_private_dispatch(kms, mo
     assert_denied(legacy_pat, "connection_binding_required")
 
 
+def test_slack_write_forwards_only_signed_owned_binding_and_exact_arguments(kms, monkeypatch):
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    binding = {
+        "connection_id": "00000000-0000-4000-8000-000000000001",
+        "revision": "00000000-0000-4000-8000-000000000002",
+        "account_id": "T00000001:U00000001",
+        "scopes_sha256": "a" * 64,
+        "credential_sha256": "b" * 64,
+    }
+    arguments = {"channel": "C00000001", "text": "ADP isolated fixture message. [run:7d787d28-5c0e-4c86-b56f-fc13bb332b00]",
+                 "run_marker": "7d787d28-5c0e-4c86-b56f-fc13bb332b00"}
+    bound = {"connection_scopes": ["users:read", "chat:write"], "connection_id": binding["connection_id"],
+             "slack_connection": binding, "rpc_id": 1}
+    event = signed_event("request.json", claims_update=bound,
+                         body_update={"method": "tools/call", "params": {"name": "slack___post_message", "arguments": arguments}})
+    forwarded = handler(event, None)["mcp"]["transformedGatewayRequest"]["body"]["params"]["arguments"]
+    assert {key: value for key, value in forwarded.items() if key != "adp_assertion"} == arguments
+    assert forwarded["adp_assertion"] == event["mcp"]["gatewayRequest"]["headers"]["x-adp-assertion"]
+    for changed in ({"connection_id": "other-owner"}, {"slack_connection": None}, {"connection_scopes": ["users:read"]}):
+        denied = signed_event("request.json", claims_update={**bound, **changed},
+                              body_update={"method": "tools/call", "params": {"name": "slack___post_message", "arguments": arguments}})
+        result = handler(denied, None)["mcp"]
+        assert "transformedGatewayRequest" not in result
+        assert result["transformedGatewayResponse"]["statusCode"] == 403
+
+
 @pytest.mark.parametrize("tool,scopes,expected", [
     ("jira___get_issue", ["read:jira-work"], True),
     ("jira___get_issue", [], False),
@@ -448,10 +474,11 @@ def test_github_requires_signed_observed_binding_before_private_dispatch(kms, mo
 ])
 def test_vendor_scope_is_checked_before_forwarding(kms, monkeypatch, tool, scopes, expected):
     monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
-    event = signed_event("request.json", claims_update={"connection_scopes": scopes},
+    event = signed_event("request.json", claims_update={"connection_scopes": scopes, "rpc_id": 1},
                          body_update={"method": "tools/call", "params": {"name": tool, "arguments": {}}})
     result = handler(event, None)["mcp"]
     assert result["transformedGatewayResponse"]["body"]["error"]["message"] == (
+        "connection_binding_required" if expected and tool.startswith("slack___") else
         "user_bound_target_unavailable" if expected else "scope_not_granted"
     )
     assert "transformedGatewayRequest" not in result
@@ -472,7 +499,7 @@ def test_forged_vendor_scopes_never_forward(kms, monkeypatch):
 
 def test_unscoped_slack_post_never_invokes_gateway_provider(kms, monkeypatch):
     monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
-    event = signed_event("request.json", claims_update={"connection_scopes": ["users:read"]},
+    event = signed_event("request.json", claims_update={"connection_scopes": ["users:read"], "rpc_id": 1},
                          body_update={"method": "tools/call", "params": {
                              "name": "slack___post_message", "arguments": {"channel": "C123", "text": "hello"},
                          }})

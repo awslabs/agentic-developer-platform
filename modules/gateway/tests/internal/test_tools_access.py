@@ -126,7 +126,17 @@ async def test_diagnostic_priority_distinguishes_deployment_tenant_team_consent_
 async def test_diagnostic_reports_disconnected_and_missing_oauth_scope(monkeypatch, resolved_team):
     monkeypatch.setattr(tools_access, "get_settings", lambda: SimpleNamespace(oauth_workload_name="adp-oauth-user"))
     credential = SimpleNamespace(
-        agent_consent=True, secret_arn="agentcore-identity:adp-oauth-user:github", scopes={"oauth_scopes": ["not-a-scope"]}, expires_at=None
+        org_id="tenant-one",
+        user_id="owner-one",
+        team_id=None,
+        domain_app_id=None,
+        service="github",
+        provider="agentcore-identity",
+        credential_type="oauth_token",
+        agent_consent=True,
+        secret_arn="agentcore-identity:adp-oauth-user:github",
+        scopes={"oauth_scopes": ["not-a-scope"]},
+        expires_at=None,
     )
     db = SimpleNamespace(
         scalars=AsyncMock(return_value=SimpleNamespace(all=lambda: [grant("github.get_user")])),
@@ -257,3 +267,52 @@ async def test_first_party_platform_tools_need_entitlement_and_consent_but_no_pe
     # No policy row at all: entitled first-party tools are still reported, waiting only on consent.
     report = await tools_access.tool_access_report(db, tenant_id="tenant-one", owner=owner, policy=None, catalogue=catalogue)
     assert {tool["name"]: tool["reason"] for tool in report["tools"]}["platform.my_work_items"] == "not_consented"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "scopes,reasons",
+    [
+        (["users:read"], {"slack.get_user": None, "slack.post_message": "missing_scope"}),
+        (["users:read", "chat:write"], {"slack.get_user": None, "slack.post_message": None}),
+        (["chat:write"], {"slack.get_user": "missing_scope", "slack.post_message": None}),
+        (["users:read", "admin"], {"slack.get_user": "missing_scope", "slack.post_message": "missing_scope"}),
+    ],
+)
+async def test_access_report_uses_required_subset_of_actual_slack_grant(monkeypatch, resolved_team, scopes, reasons):
+    monkeypatch.setattr(tools_access, "get_settings", lambda: SimpleNamespace(oauth_workload_name="adp-oauth-user"))
+    credential = SimpleNamespace(
+        org_id="tenant-one",
+        user_id="owner-one",
+        team_id=None,
+        domain_app_id=None,
+        service="slack",
+        provider="agentcore-identity",
+        credential_type="oauth_token",
+        agent_consent=True,
+        secret_arn="agentcore-identity:adp-oauth-user:slack",
+        scopes={"oauth_scopes": scopes},
+        expires_at=None,
+    )
+    db = SimpleNamespace(
+        scalars=AsyncMock(return_value=SimpleNamespace(all=lambda: [grant(name) for name in reasons])), scalar=AsyncMock(return_value=credential)
+    )
+    policy = {
+        "status": "active",
+        "allowed_tools": list(reasons),
+        "consented_tools": list(reasons),
+        "tool_max_cost_usd": {name: "0.05" for name in reasons},
+        "catalog": [{"name": name.replace(".", "___")} for name in reasons],
+    }
+    args = dict(
+        tenant_id="tenant-one",
+        owner=SimpleNamespace(id="owner-one", team_id="team-x"),
+        policy=policy,
+        catalogue={"tools": [{"name": name} for name in reasons]},
+    )
+    report = await tools_access.tool_access_report(db, **args)
+    assert {row["name"]: row["reason"] for row in report["tools"]} == reasons
+    assert all(row["ready"] == (reasons[row["name"]] is None) for row in report["tools"])
+    credential.agent_consent = False
+    revoked = await tools_access.tool_access_report(db, **args)
+    assert all(row["reason"] == "disconnected" and row["ready"] is False for row in revoked["tools"])

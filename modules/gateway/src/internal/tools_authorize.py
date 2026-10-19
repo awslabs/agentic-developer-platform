@@ -38,24 +38,17 @@ from src.budget.enforcement_service import BudgetEnforcementService
 from src.internal.tool_entitlements import effective_entitlement
 from src.internal.tools_admissions import ToolCallAdmission
 from src.internal.tools_catalogue import gateway_catalogue
+from src.internal.tools_connection import connection_scopes as owned_connection_scopes
 from src.internal.tools_platform import is_platform_tool
 from src.internal.tools_policy import ToolsPolicyStore
 from src.ratelimit.routes import get_rate_limit_service
 from src.shared.config import get_settings
 from src.shared.database import get_db
-from src.shared.identity.oauth_providers import PROVIDER_SCOPES
 from src.shared.models.organization import User
-from src.shared.models.vault import UserCredential
 from src.shared.schemas.auth import TokenContext
 from src.shared.schemas.budget import DenyReason
 
 router = APIRouter(dependencies=[Depends(require_agent_transport)])
-VENDOR_TOOL_SCOPES = {
-    "github___get_user": "read:user",
-    "jira___get_issue": "read:jira-work",
-    "slack___get_user": "users:read",
-    "slack___post_message": "chat:write",
-}
 
 
 class ToolsAuthorizationBody(BaseModel):
@@ -455,6 +448,10 @@ async def tools_authorize(
     catalogue = await run_in_threadpool(gateway_catalogue)
     deployed = {entry["name"] for entry in catalogue["tools"]}
     entitlements = {}
+    current_connection_scopes = {}
+    github_connection = None
+    slack_connection = None
+    slack_post_ready = False
 
     async def entitlement(permission):
         if permission not in entitlements:
@@ -489,7 +486,62 @@ async def tools_authorize(
             return None, "tool_cost_policy_missing"
         if grant_ceiling is not None:
             ceiling = min(ceiling, grant_ceiling)
+        if tool.split("___", 1)[0] in {"github", "jira", "slack"}:
+            if tool in current_connection_scopes:
+                scopes = current_connection_scopes[tool]
+                reason = None
+            else:
+                scopes, reason = await owned_connection_scopes(
+                    db,
+                    tenant_id=tenant_id,
+                    owner_id=human_id,
+                    tool=tool,
+                    workload_name=get_settings().oauth_workload_name,
+                )
+            if reason is not None:
+                return None, "scope_not_granted"
+            current_connection_scopes[tool] = scopes
         return ceiling, None
+
+    if (
+        os.environ.get("ADP_TOOLS_SLACK_MEDIATOR_ENABLED") == "true"
+        and bearer
+        and (body.action == "list" or body.tool in {"slack___get_user", "slack___post_message"})
+    ):
+        from src.internal.slack_oauth import selected_slack_connection
+        from src.internal.slack_poster import approved_post_fixture
+
+        try:
+            slack_credential, slack_binding, slack_connection = await selected_slack_connection(db, user_id=human_id, tenant_id=tenant_id)
+            current_connection_scopes["slack___get_user"] = slack_credential.scopes["oauth_scopes"]
+            if "chat:write" in slack_credential.scopes["oauth_scopes"] and "chat:write" in slack_binding.observed_scopes:
+                try:
+                    approved_post_fixture(owner_id=human_id, team_id=slack_binding.provider_account_id.split(":", 1)[0])
+                    current_connection_scopes["slack___post_message"] = slack_credential.scopes["oauth_scopes"]
+                    slack_post_ready = True
+                except HTTPException as exc:
+                    if exc.status_code != 403:
+                        raise
+        except HTTPException as exc:
+            if exc.status_code != 403:
+                raise
+    if os.environ.get("ADP_TOOLS_GITHUB_MEDIATOR_ENABLED") == "true" and bearer and (body.action == "list" or body.tool == "github___get_user"):
+        from src.internal.github_oauth import selected_github_connection
+
+        try:
+            github_credential, _, github_connection = await selected_github_connection(db, user_id=human_id, tenant_id=tenant_id)
+            current_connection_scopes["github___get_user"] = github_credential.scopes["oauth_scopes"]
+        except HTTPException as exc:
+            if exc.status_code != 403:
+                raise
+    if body.action == "call" and body.tool.startswith("github___") and (body.tool != "github___get_user" or github_connection is None):
+        raise HTTPException(403, "GitHub connection unqualified")
+    if (
+        body.action == "call"
+        and body.tool.startswith("slack___")
+        and not (slack_connection is not None and (body.tool == "slack___get_user" or body.tool == "slack___post_message" and slack_post_ready))
+    ):
+        raise HTTPException(403, "Slack connection unqualified")
 
     preflight = None
     if body.action == "call":
@@ -538,61 +590,15 @@ async def tools_authorize(
             raise HTTPException(503, "tool budget unavailable", headers={"Retry-After": "5"})
         return ceiling if budget.allowed else None
 
-    connection_scopes = []
-    connection_id = None
-    github_connection = None
-    if os.environ.get("ADP_TOOLS_GITHUB_MEDIATOR_ENABLED") == "true" and bearer and (body.action == "list" or body.tool == "github___get_user"):
-        from src.internal.github_oauth import selected_github_connection
-
-        try:
-            _, _, github_connection = await selected_github_connection(db, user_id=human_id, tenant_id=tenant_id)
-        except HTTPException as exc:
-            if exc.status_code != 403:
-                raise
-    if body.action == "call" and body.tool.startswith("github___") and (body.tool != "github___get_user" or github_connection is None):
-        raise HTTPException(403, "GitHub connection unqualified")
-    if (
-        body.action == "call"
-        and body.tool.split("___", 1)[0] in {"github", "jira", "slack"}
-        and body.tool.replace("___", ".", 1) in allowed_tools
-        and body.tool.replace("___", ".", 1) in consented_tools
-    ):
-        required_scope = VENDOR_TOOL_SCOPES.get(body.tool)
-        if required_scope is None:
-            raise HTTPException(403, "scope_not_granted")
-        provider = "atlassian" if body.tool.startswith("jira___") else body.tool.split("___", 1)[0]
-        service, expected_scopes = PROVIDER_SCOPES[provider]
-        credential = await db.scalar(
-            select(UserCredential).where(
-                UserCredential.org_id == tenant_id,
-                UserCredential.user_id == human_id,
-                UserCredential.team_id.is_(None),
-                UserCredential.domain_app_id.is_(None),
-                UserCredential.service == service,
-                UserCredential.provider == "agentcore-identity",
-                UserCredential.credential_type == "oauth_token",
-            )
-        )
-        workload_name = get_settings().oauth_workload_name
-        if (
-            credential is not None
-            and credential.org_id == tenant_id
-            and credential.user_id == human_id
-            and credential.team_id is None
-            and credential.domain_app_id is None
-            and credential.agent_consent is True
-            and isinstance(credential.id, str)
-            and credential.id
-            and (body.tool != "github___get_user" or github_connection is not None and credential.id == github_connection["connection_id"])
-            and workload_name.endswith("-oauth-user")
-            and credential.secret_arn == f"agentcore-identity:{workload_name}:{provider}"
-            and credential.scopes == {"oauth_scopes": expected_scopes}
-            and (credential.expires_at is None or credential.expires_at.replace(tzinfo=UTC) > datetime.now(UTC))
-        ):
-            connection_scopes = expected_scopes
-            connection_id = credential.id
-        if required_scope not in connection_scopes:
-            raise HTTPException(403, "scope_not_granted")
+    connection_scopes = current_connection_scopes.get(body.tool, [])
+    connection = (
+        github_connection
+        if body.tool == "github___get_user"
+        else slack_connection
+        if body.tool in {"slack___get_user", "slack___post_message"}
+        else None
+    )
+    connection_id = connection["connection_id"] if connection and body.action == "call" else None
     if body.action == "list":
         catalog = policy.get("catalog", [])
         if not isinstance(catalog, list) or len(catalog) > 64:
@@ -603,12 +609,12 @@ async def tools_authorize(
         catalog = [
             entry
             for entry in catalog
-            if not isinstance(entry, dict) or not str(entry.get("name", "")).startswith(("knowledge___", "credentials___", "github___"))
+            if not isinstance(entry, dict) or not str(entry.get("name", "")).startswith(("knowledge___", "credentials___", "github___", "slack___"))
         ]
         catalog.extend(
             {"name": entry["name"].replace(".", "___", 1), "description": entry["description"], "inputSchema": entry["inputSchema"]}
             for entry in catalogue["tools"]
-            if entry.get("connector") in {"knowledge", "credentials", "github"}
+            if entry.get("connector") in {"knowledge", "credentials", "github", "slack"}
         )
         try:
             tools = [ToolDescription.model_validate(entry) for entry in catalog]
@@ -617,7 +623,15 @@ async def tools_authorize(
         listing = [
             tool.model_dump(by_alias=True)
             for tool in tools
-            if (not tool.name.startswith("github___") or github_connection is not None) and await permitted(tool.name)
+            if (not tool.name.startswith("github___") or github_connection is not None)
+            and (
+                not tool.name.startswith("slack___")
+                or tool.name == "slack___get_user"
+                and slack_connection is not None
+                or tool.name == "slack___post_message"
+                and slack_post_ready
+            )
+            and await permitted(tool.name)
         ]
     else:
         table_name = os.environ.get("WEBHOOK_EVENTS_TABLE")
@@ -676,6 +690,7 @@ async def tools_authorize(
         "connection_scopes": connection_scopes,
         "connection_id": connection_id,
         "github_connection": github_connection if body.tool == "github___get_user" else None,
+        "slack_connection": slack_connection if body.tool in {"slack___get_user", "slack___post_message"} else None,
     }
     if body.action == "list":
         decision["tools"] = listing

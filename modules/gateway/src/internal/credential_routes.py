@@ -51,7 +51,7 @@ from src.internal.credential_injector import FILE_CREDENTIAL_TYPES, inject_crede
 from src.internal.tools_credential_auth import assert_tools_credential_fresh
 from src.shared.config import Settings, get_settings
 from src.shared.database import get_db
-from src.shared.identity.oauth_providers import PROVIDER_SCOPES
+from src.shared.identity.oauth_providers import PROVIDER_SCOPES, approved_oauth_scopes
 from src.shared.models.audit import AuditLog
 from src.shared.models.organization import User
 from src.shared.models.vault import UserCredential
@@ -218,9 +218,9 @@ async def _identity_access_token(cred: UserCredential, user: User, client) -> st
     """Exchange the owned pointer for a user token after broker authority and egress checks."""
     provider = cred.secret_arn.rsplit(":", 1)[-1]
     expected = PROVIDER_SCOPES.get(provider)
+    scopes = approved_oauth_scopes(provider, cred.scopes)
     settings = get_settings()
     workload_name = settings.oauth_workload_name
-    requested_scopes = cred.scopes.get("oauth_scopes") if isinstance(cred.scopes, dict) else None
     if (
         expected is None
         or cred.user_id != user.id
@@ -230,12 +230,12 @@ async def _identity_access_token(cred: UserCredential, user: User, client) -> st
         or cred.agent_consent is not True
         or cred.expires_at is not None
         and cred.expires_at.replace(tzinfo=UTC) <= datetime.now(UTC)
-        or cred.scopes != {"oauth_scopes": expected[1]}
+        or scopes is None
         or not workload_name.endswith("-oauth-user")
         or cred.secret_arn != f"agentcore-identity:{workload_name}:{provider}"
     ):
         raise HTTPException(status_code=403, detail={"error": "not_connected"})
-    scope_snapshot = tuple(requested_scopes)
+    scope_snapshot = tuple(scopes)
     try:
         workload = await asyncio.to_thread(
             client.get_workload_access_token_for_user_id,

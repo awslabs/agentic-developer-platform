@@ -13,6 +13,14 @@ describe('OAuth connection routes', () => {
     expect(apiClient.post).toHaveBeenCalledWith('/auth/connections/oauth/atlassian/start');
   });
 
+  it('requests optional Slack write only after an explicit selection', async () => {
+    vi.mocked(apiClient.post).mockResolvedValue({ authorization_url: 'https://example.com', state: 'state', session_uri: 'opaque' });
+    await startOAuthConnection('slack');
+    expect(apiClient.post).toHaveBeenCalledWith('/auth/connections/oauth/slack/start');
+    await startOAuthConnection('slack', true);
+    expect(apiClient.post).toHaveBeenLastCalledWith('/auth/connections/oauth/slack/start', { chat_write: true });
+  });
+
   it('completes consent with the retained state and opaque session', async () => {
     await completeOAuthConnection('state', 'opaque');
     expect(apiClient.post).toHaveBeenCalledWith('/auth/connections/oauth/return', { state: 'state', session_uri: 'opaque' });

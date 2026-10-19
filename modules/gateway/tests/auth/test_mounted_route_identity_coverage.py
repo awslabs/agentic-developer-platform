@@ -30,6 +30,7 @@ from src.agentauth.routes import require_agent_transport
 from src.crew.checkpoint_routes import helper_identity, restore_identity
 from src.internal.auth_deps import verify_internal_or_irsa
 from src.internal.persona_model_probe_routes import verify_model_probe_irsa
+from src.internal.route_authority_manifest import classify_internal_route
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -72,6 +73,7 @@ REVIEWED_EXCEPTIONS: frozenset[tuple[frozenset[str], str]] = frozenset(
     {
         (frozenset({"POST"}), "/internal/v1/tools/knowledge/mcp"),
         (frozenset({"POST"}), "/internal/v1/tools/github/mcp"),
+        (frozenset({"POST"}), "/internal/v1/tools/slack/mcp"),
         # knowledge_assets_internal.py: signed asset/tenant/attempt grant,
         # verified against the stored grant digest and current attempt before writes.
         (frozenset({"POST"}), "/internal/v1/knowledge-assets/status-callback"),
@@ -268,11 +270,20 @@ class TestReviewedExceptionsAreStable:
         Checkpoint rejection cases live in tests/crew/test_checkpoint_identity.py
         and tests/crew/test_checkpoint_routes.py; the test below pins each mounted
         checkpoint route to its reviewed identity dependency.
+        Slack MCP verifies private edge provenance and the registered gateway
+        role before reading the request body. Tool calls additionally verify
+        the signed facade assertion and current owned Slack connection.
         Updating this count requires reviewing the
         new route's authentication mechanism."""
-        assert len(REVIEWED_EXCEPTIONS) == 34, (
-            f"REVIEWED_EXCEPTIONS has {len(REVIEWED_EXCEPTIONS)} entries, expected 34. If a new exception was reviewed and added, update this count."
+        assert len(REVIEWED_EXCEPTIONS) == 35, (
+            f"REVIEWED_EXCEPTIONS has {len(REVIEWED_EXCEPTIONS)} entries, expected 35. If a new exception was reviewed and added, update this count."
         )
+
+    def test_slack_exception_keeps_reviewed_transport_verifier(self, internal_routes):
+        routes = [route for route in internal_routes if route.path == "/internal/v1/tools/slack/mcp" and route.methods == {"POST"}]
+        assert len(routes) == 1
+        assert _classify_route(routes[0]) == "exception"
+        assert classify_internal_route(routes[0]).verifier == "require_transport"
 
     @pytest.mark.parametrize(
         ("operation", "identity_guard"),

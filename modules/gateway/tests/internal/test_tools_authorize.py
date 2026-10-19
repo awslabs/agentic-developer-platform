@@ -1,5 +1,6 @@
 """A worker identity comes from a live run, not façade-supplied JSON."""
 
+import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -108,6 +109,245 @@ def decision_api(monkeypatch):
     app.dependency_overrides[routes.get_agent_runtime] = lambda: runtime
     app.dependency_overrides[get_db] = lambda: db
     return TestClient(app), runtime, read, policy, budget, db
+
+
+def owned_connector(provider="slack", scopes=None, **changes):
+    return SimpleNamespace(
+        **{
+            "id": "owned-connection",
+            "org_id": "tenant-one",
+            "user_id": HUMAN,
+            "team_id": None,
+            "domain_app_id": None,
+            "service": "jira" if provider == "atlassian" else provider,
+            "provider": "agentcore-identity",
+            "credential_type": "oauth_token",
+            "secret_arn": f"agentcore-identity:adp-tools-dev-oauth-user:{provider}",
+            "scopes": {"oauth_scopes": scopes if scopes is not None else ["users:read"]},
+            "agent_consent": True,
+            "expires_at": None,
+            **changes,
+        }
+    )
+
+
+def slack_policy(policy):
+    permissions = ["slack.get_user", "slack.post_message"]
+    policy.update(
+        allowed_tools=permissions,
+        consented_tools=permissions,
+        tool_max_cost_usd={permission: "0.05" for permission in permissions},
+        catalog=[
+            {"name": permission.replace(".", "___"), "description": "Offline connector fixture", "inputSchema": {"type": "object"}}
+            for permission in permissions
+        ],
+    )
+
+
+def test_slack_post_requires_approved_owner_fixture_and_current_write_grant(decision_api, monkeypatch):
+    from src.internal import slack_oauth
+
+    client, _, _, policy, budget, db = decision_api
+    slack_policy(policy)
+    catalogue = routes.gateway_catalogue()
+    for entry in catalogue["tools"]:
+        if entry["name"].startswith("slack."):
+            entry.update(connector="slack", description="Private Slack fixture", inputSchema={"type": "object"})
+    monkeypatch.setattr(routes, "gateway_catalogue", lambda: catalogue)
+    monkeypatch.setattr(routes, "get_settings", lambda: SimpleNamespace(oauth_workload_name="adp-tools-dev-oauth-user"))
+    monkeypatch.setenv("ADP_TOOLS_SLACK_MEDIATOR_ENABLED", "true")
+    monkeypatch.setenv("ADP_TOOLS_SLACK_POST_ENABLED", "true")
+    fixture = {
+        "owner_id": HUMAN,
+        "team_id": "T00000001",
+        "channel_id": "C00000001",
+        "message": "ADP isolated fixture message.",
+        "run_marker": "7d787d28-5c0e-4c86-b56f-fc13bb332b00",
+        "approved": True,
+        "isolated": True,
+        "cleanup_method": "chat.delete",
+    }
+    monkeypatch.setenv("ADP_TOOLS_SLACK_POST_FIXTURE", json.dumps(fixture))
+    context = SimpleNamespace(account_type="human", auth_source="jwt", org_id="tenant-one", user_id=HUMAN)
+    owner = SimpleNamespace(id=HUMAN, team_id="team-one", user_kind="human", is_shadow=False)
+    monkeypatch.setattr(routes, "authenticate_human", AsyncMock(return_value=(context, owner, "team-one")))
+    binding = SimpleNamespace(observed_scopes=["chat:write", "users:read"], provider_account_id="T00000001:U00000001")
+    credential = owned_connector(scopes=["users:read", "chat:write"])
+    connection = {"connection_id": credential.id, "revision": "binding-revision"}
+    selected = AsyncMock(return_value=(credential, binding, connection))
+    monkeypatch.setattr(slack_oauth, "selected_slack_connection", selected)
+    user = db.scalar.return_value
+    headers = {"x-adp-user-authorization": "Bearer synthetic-owner-jwt"}
+
+    def listing():
+        db.scalar.side_effect = [user, credential, credential]
+        return client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "action": "list"}, headers=headers)
+
+    def call():
+        db.scalar.side_effect = [user, credential]
+        return client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "tool": "slack___post_message"}, headers=headers)
+
+    assert {entry["name"] for entry in listing().json()["tools"]} == {"slack___get_user", "slack___post_message"}
+    allowed = call()
+    assert allowed.status_code == 200, allowed.text
+    assert allowed.json()["connection_id"] == credential.id
+    assert allowed.json()["slack_connection"] == connection
+    assert allowed.json()["connection_scopes"] == ["users:read", "chat:write"]
+    assert budget.call_args.kwargs["reserve"] is True
+    for change in ({"approved": False}, {"channel_id": "D00000001"}, {"owner_id": "other-owner"}):
+        monkeypatch.setenv("ADP_TOOLS_SLACK_POST_FIXTURE", json.dumps({**fixture, **change}))
+        assert [entry["name"] for entry in listing().json()["tools"]] == ["slack___get_user"]
+        budget.reset_mock()
+        refused = call()
+        assert refused.status_code == 403 and budget.await_count == 0
+    monkeypatch.setenv("ADP_TOOLS_SLACK_POST_FIXTURE", json.dumps(fixture))
+    credential.scopes = {"oauth_scopes": ["users:read"]}
+    assert [entry["name"] for entry in listing().json()["tools"]] == ["slack___get_user"]
+    budget.reset_mock()
+    assert call().status_code == 403 and budget.await_count == 0
+
+
+@pytest.mark.parametrize(
+    "scopes,visible",
+    [
+        (None, []),
+        (["users:read"], ["slack___get_user"]),
+        (["users:read", "chat:write"], ["slack___get_user"]),
+        (["chat:write"], []),
+        (["users:read", "admin"], []),
+        (["read:user"], []),
+        (["users:read", "users:read"], []),
+    ],
+)
+def test_slack_discovery_and_call_use_actual_owned_grants(decision_api, monkeypatch, scopes, visible):
+    from src.internal import slack_oauth
+
+    client, _, _, policy, budget, db = decision_api
+    slack_policy(policy)
+    catalogue = routes.gateway_catalogue()
+    for entry in catalogue["tools"]:
+        if entry["name"].startswith("slack."):
+            entry.update(connector="slack", description="Private Slack fixture", inputSchema={"type": "object"})
+    monkeypatch.setattr(routes, "gateway_catalogue", lambda: catalogue)
+    monkeypatch.setenv("ADP_TOOLS_SLACK_MEDIATOR_ENABLED", "true")
+    monkeypatch.setattr(routes, "get_settings", lambda: SimpleNamespace(oauth_workload_name="adp-tools-dev-oauth-user"))
+    context = SimpleNamespace(account_type="human", auth_source="jwt", org_id="tenant-one", user_id=HUMAN)
+    owner = SimpleNamespace(id=HUMAN, team_id="team-one", user_kind="human", is_shadow=False)
+    monkeypatch.setattr(routes, "authenticate_human", AsyncMock(return_value=(context, owner, "team-one")))
+    headers = {"x-adp-user-authorization": "Bearer synthetic-owner-jwt"}
+    user = db.scalar.return_value
+    credential = owned_connector(scopes=scopes) if scopes is not None else None
+    selected = AsyncMock()
+    if visible:
+        selected.return_value = (
+            credential,
+            SimpleNamespace(observed_scopes=scopes, provider_account_id="T00000001:U00000001"),
+            {"connection_id": credential.id, "revision": "bound"},
+        )
+    else:
+        selected.side_effect = HTTPException(403, "Slack connection unqualified")
+    monkeypatch.setattr(slack_oauth, "selected_slack_connection", selected)
+    db.scalar.side_effect = [user, credential, credential]
+    listed = client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "action": "list"}, headers=headers)
+    assert listed.status_code == 200
+    assert [tool["name"] for tool in listed.json()["tools"]] == visible
+    assert budget.await_count == len(visible)
+    assert all(call.kwargs["reserve"] is False for call in budget.call_args_list)
+    client.app.state.tool_activity_recorder.assert_not_called()
+    for tool in ("slack___get_user", "slack___post_message"):
+        budget.reset_mock()
+        db.scalar.side_effect = [user, credential]
+        response = client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "tool": tool}, headers=headers)
+        assert response.status_code == (200 if tool in visible else 403)
+        if tool not in visible:
+            assert response.json()["detail"] == "Slack connection unqualified"
+            budget.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"user_id": "another-owner"},
+        {"org_id": "another-tenant"},
+        {"team_id": "shared-team"},
+        {"domain_app_id": "shared-domain"},
+        {"agent_consent": False},
+        {"secret_arn": "agentcore-identity:another-oauth-user:slack"},
+        {"expires_at": datetime.now(UTC) - timedelta(seconds=1)},
+    ],
+)
+def test_discovery_never_advertises_unowned_disconnected_or_expired_write_grant(decision_api, monkeypatch, change):
+    client, _, _, policy, budget, db = decision_api
+    slack_policy(policy)
+    monkeypatch.setattr(routes, "get_settings", lambda: SimpleNamespace(oauth_workload_name="adp-tools-dev-oauth-user"))
+    user = db.scalar.return_value
+    credential = owned_connector(scopes=["users:read", "chat:write"], **change)
+    db.scalar.side_effect = [user, credential, credential]
+    response = client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "action": "list"}, headers=HEADERS)
+    assert response.status_code == 200 and response.json()["tools"] == []
+    budget.assert_not_awaited()
+    client.app.state.tool_activity_recorder.assert_not_called()
+
+
+def test_discovery_reloads_connection_after_disconnect_and_keeps_tool_consent_required(decision_api, monkeypatch):
+    from src.internal import slack_oauth
+
+    client, _, _, policy, budget, _ = decision_api
+    slack_policy(policy)
+    catalogue = routes.gateway_catalogue()
+    for entry in catalogue["tools"]:
+        if entry["name"].startswith("slack."):
+            entry.update(connector="slack", description="Private Slack fixture", inputSchema={"type": "object"})
+    monkeypatch.setattr(routes, "gateway_catalogue", lambda: catalogue)
+    monkeypatch.setenv("ADP_TOOLS_SLACK_MEDIATOR_ENABLED", "true")
+    context = SimpleNamespace(account_type="human", auth_source="jwt", org_id="tenant-one", user_id=HUMAN)
+    owner = SimpleNamespace(id=HUMAN, team_id="team-one", user_kind="human", is_shadow=False)
+    monkeypatch.setattr(routes, "authenticate_human", AsyncMock(return_value=(context, owner, "team-one")))
+    credential = owned_connector(scopes=["users:read", "chat:write"])
+    selected = AsyncMock(
+        return_value=(
+            credential,
+            SimpleNamespace(observed_scopes=["users:read", "chat:write"], provider_account_id="T00000001:U00000001"),
+            {"connection_id": credential.id},
+        )
+    )
+    monkeypatch.setattr(slack_oauth, "selected_slack_connection", selected)
+    headers = {"x-adp-user-authorization": "Bearer synthetic-owner-jwt"}
+    listing = {"schema_version": "1.0", "action": "list"}
+
+    def listed():
+        return [row["name"] for row in client.post("/internal/v1/tools/authorize", json=listing, headers=headers).json()["tools"]]
+
+    assert listed() == ["slack___get_user"]
+    policy["consented_tools"] = ["slack.post_message"]
+    assert listed() == []
+    policy["consented_tools"] = ["slack.get_user"]
+    selected.side_effect = HTTPException(403, "Slack connection unqualified")
+    budget.reset_mock()
+    assert listed() == []
+    budget.assert_not_awaited()
+
+
+@pytest.mark.parametrize("action", ["list", "call"])
+def test_connection_read_failure_refuses_before_budget_or_activity(decision_api, monkeypatch, action):
+    from src.internal import slack_oauth
+
+    client, _, _, policy, budget, db = decision_api
+    slack_policy(policy)
+    monkeypatch.setenv("ADP_TOOLS_SLACK_MEDIATOR_ENABLED", "true")
+    context = SimpleNamespace(account_type="human", auth_source="jwt", org_id="tenant-one", user_id=HUMAN)
+    owner = SimpleNamespace(id=HUMAN, team_id="team-one", user_kind="human", is_shadow=False)
+    monkeypatch.setattr(routes, "authenticate_human", AsyncMock(return_value=(context, owner, "team-one")))
+    selected = AsyncMock(side_effect=HTTPException(503, "tool connection unavailable"))
+    monkeypatch.setattr(slack_oauth, "selected_slack_connection", selected)
+    body = {"schema_version": "1.0", "action": action}
+    if action == "call":
+        body["tool"] = "slack___get_user"
+    response = client.post("/internal/v1/tools/authorize", json=body, headers={"x-adp-user-authorization": "Bearer synthetic-owner-jwt"})
+    assert response.status_code == 503 and response.json()["detail"] == "tool connection unavailable"
+    assert "private" not in response.text
+    budget.assert_not_awaited()
+    client.app.state.tool_activity_recorder.assert_not_called()
 
 
 @mock_aws
@@ -259,9 +499,6 @@ def test_signed_tool_outcome_requires_original_owner_and_cannot_claim_settlement
     [
         ("github___get_user", "github", ["read:user"], None),
         ("jira___get_issue", "atlassian", ["read:jira-work"], ["read:jira-work"]),
-        ("slack___get_user", "slack", ["users:read"], ["users:read"]),
-        ("slack___post_message", "slack", ["users:read"], None),
-        ("slack___post_message", "slack", ["chat:write"], None),
     ],
 )
 def test_decision_uses_only_owned_connection_scopes(decision_api, monkeypatch, tool, provider, scopes, expected, agent_consent):
@@ -278,6 +515,9 @@ def test_decision_uses_only_owned_connection_scopes(decision_api, monkeypatch, t
         user_id=HUMAN,
         team_id=None,
         domain_app_id=None,
+        service="jira" if provider == "atlassian" else provider,
+        provider="agentcore-identity",
+        credential_type="oauth_token",
         secret_arn=f"agentcore-identity:adp-tools-dev-oauth-user:{provider}",
         scopes={"oauth_scopes": scopes},
         expires_at=None,
@@ -289,7 +529,7 @@ def test_decision_uses_only_owned_connection_scopes(decision_api, monkeypatch, t
     assert reply.status_code == (200 if allowed_scopes else 403)
     if allowed_scopes:
         assert reply.json()["connection_scopes"] == expected
-        assert reply.json()["connection_id"] == "connection-alice"
+        assert reply.json()["connection_id"] is None
         budget.assert_awaited_once()
         assert budget.call_args.kwargs["reserve"] is True
     else:
@@ -335,7 +575,7 @@ def test_github_decision_signs_current_owned_provider_observation(decision_api, 
     monkeypatch.setenv("ADP_TOOLS_GITHUB_MEDIATOR_ENABLED", "true")
     monkeypatch.setattr(routes, "get_settings", lambda: SimpleNamespace(oauth_workload_name="adp-tools-dev-oauth-user"))
     binding = {"connection_id": "owned-id", "revision": "revision-one", "account_id": "213"}
-    selected = AsyncMock(return_value=(object(), object(), binding))
+    selected = AsyncMock()
     monkeypatch.setattr(github_oauth, "selected_github_connection", selected)
     context = SimpleNamespace(account_type="human", auth_source="jwt", org_id="tenant-one", user_id=HUMAN)
     user = SimpleNamespace(id=HUMAN, team_id="team-one", user_kind="human", is_shadow=False)
@@ -351,6 +591,7 @@ def test_github_decision_signs_current_owned_provider_observation(decision_api, 
         scopes={"oauth_scopes": ["read:user"]},
         expires_at=None,
     )
+    selected.return_value = (credential, object(), binding)
     db.scalar.side_effect = [credential]
     result = client.post(
         "/internal/v1/tools/authorize",
@@ -389,7 +630,7 @@ def test_disconnected_or_other_user_connection_never_grants_scope(decision_api, 
         db.scalar.side_effect = [user, credential]
         reply = client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "tool": tool}, headers=HEADERS)
         assert reply.status_code == 403
-        assert reply.json()["detail"] == "scope_not_granted"
+        assert reply.json()["detail"] == "Slack connection unqualified"
         budget.assert_not_awaited()
 
 
@@ -1080,7 +1321,11 @@ def test_missing_cost_policy_hides_only_affected_tool_on_list(decision_api):
     ],
 )
 def test_connector_parameters_survive_policy_and_discovery(decision_api, monkeypatch, connector, operation, properties):
-    client, _, _, policy, _, _ = decision_api
+    client, _, _, policy, _, db = decision_api
+    monkeypatch.setattr(routes, "get_settings", lambda: SimpleNamespace(oauth_workload_name="adp-tools-dev-oauth-user"))
+    provider = "atlassian" if connector == "jira" else connector
+    scopes = ["read:jira-work"] if connector == "jira" else ["users:read", "chat:write"]
+    db.scalar.side_effect = [db.scalar.return_value, owned_connector(provider, scopes)]
     control = Mock()
     monkeypatch.setenv("ADP_TOOLS_GATEWAY_ROLE_ARN", "test-tools-role")
     control.get_gateway.return_value = {"roleArn": "test-tools-role"}
@@ -1123,7 +1368,7 @@ def test_connector_parameters_survive_policy_and_discovery(decision_api, monkeyp
     policy["consented_tools"] = [tool_name]
     response = client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "action": "list"}, headers=HEADERS)
     assert response.status_code == 200
-    assert response.json()["tools"] == catalog
+    assert response.json()["tools"] == ([] if tool_name.startswith("slack.") else catalog)
 
 
 def test_fresh_user_policy_catalogue_becomes_discoverable_only_after_consent(decision_api):
@@ -1331,32 +1576,35 @@ def test_github_mediator_denies_foreign_owner_or_missing_authority_before_budget
     context = SimpleNamespace(account_type="human", auth_source="jwt", org_id="tenant-one", user_id=HUMAN)
     user = SimpleNamespace(id=HUMAN, team_id="team-one", user_kind="human", is_shadow=False)
     monkeypatch.setattr(routes, "authenticate_human", AsyncMock(return_value=(context, user, "team-one")))
-    selected = AsyncMock(return_value=(object(), object(), {"connection_id": "owned-id", "account_id": "213"}))
+    credential = SimpleNamespace(
+        id="owned-id",
+        org_id="tenant-one",
+        user_id="user-bob" if fault == "wrong_user" else HUMAN,
+        agent_consent=fault != "withdrawn_oauth_consent",
+        scopes={"oauth_scopes": ["repo"] if fault == "missing_scope" else ["read:user"]},
+    )
+
+    async def selected_connection(db, *, user_id, tenant_id):
+        if (
+            credential.user_id != user_id
+            or tenant_id != credential.org_id
+            or credential.agent_consent is not True
+            or credential.scopes != {"oauth_scopes": ["read:user"]}
+        ):
+            raise HTTPException(403, "GitHub connection unqualified")
+        return credential, object(), {"connection_id": credential.id, "account_id": "213"}
+
+    selected = AsyncMock(side_effect=selected_connection)
     monkeypatch.setattr(github_oauth, "selected_github_connection", selected)
-    db.scalar.side_effect = [
-        SimpleNamespace(
-            id="owned-id",
-            org_id="tenant-one",
-            user_id="user-bob" if fault == "wrong_user" else HUMAN,
-            team_id=None,
-            domain_app_id=None,
-            provider="agentcore-identity",
-            credential_type="oauth_token",
-            agent_consent=fault != "withdrawn_oauth_consent",
-            secret_arn="agentcore-identity:adp-tools-dev-oauth-user:github",
-            scopes={"oauth_scopes": ["repo"] if fault == "missing_scope" else ["read:user"]},
-            expires_at=None,
-        )
-    ]
     reply = client.post(
         "/internal/v1/tools/authorize",
         json={"schema_version": "1.0", "tool": "github___get_user"},
         headers={"x-adp-user-authorization": "Bearer synthetic-owner-jwt"},
     )
     assert reply.status_code == 403
-    assert reply.json()["detail"] == ("tool_not_consented" if fault == "withdrawn_tool_consent" else "scope_not_granted")
-    assert selected.await_count == (0 if fault == "withdrawn_tool_consent" else 1)
-    assert db.scalar.await_count == (0 if fault == "withdrawn_tool_consent" else 1)
+    assert reply.json()["detail"] == ("tool_not_consented" if fault == "withdrawn_tool_consent" else "GitHub connection unqualified")
+    selected.assert_awaited_once_with(db, user_id=HUMAN, tenant_id="tenant-one")
+    db.scalar.assert_not_awaited()
     budget.assert_not_awaited()
     client.app.state.tool_activity_recorder.assert_not_called()
 

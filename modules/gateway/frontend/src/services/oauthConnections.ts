@@ -6,8 +6,11 @@ export interface OAuthStartResponse {
   session_uri: string;
 }
 
-export function startOAuthConnection(provider: string): Promise<OAuthStartResponse> {
-  return apiClient.post<OAuthStartResponse>(`/auth/connections/oauth/${encodeURIComponent(provider)}/start`);
+export function startOAuthConnection(provider: string, chatWrite = false): Promise<OAuthStartResponse> {
+  const url = `/auth/connections/oauth/${encodeURIComponent(provider)}/start`;
+  return chatWrite
+    ? apiClient.post<OAuthStartResponse>(url, { chat_write: true })
+    : apiClient.post<OAuthStartResponse>(url);
 }
 
 export function completeOAuthConnection(state: string, sessionUri: string): Promise<void> {

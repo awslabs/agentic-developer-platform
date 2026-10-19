@@ -22,6 +22,7 @@ refresh remain unverified.
 |---|---|
 | [architecture.md](architecture.md) | end-to-end design: identity, authorization, execution lifecycle/recovery, tools, credentials, deployment and live gates — epic [#7245 `TLS-E1`](https://github.com/aws-e/adp/issues/7245) |
 | [deployment.md](deployment.md) | owner-approved dev bootstrap, protected environment, release evidence and rollback; **not a live deployment record** |
+| [slack-qualification.md](slack-qualification.md) | private Slack test-channel consent, exact posting, independent readback and owner-approved deletion; **not live evidence** |
 | [shared-agentcore-tools.md](shared-agentcore-tools.md) | historical direct-Task REST integration (retired in source; not current worker setup) |
 | [agentcore-integration.md](agentcore-integration.md) | AgentCore Browser / Code Interpreter / Web Search integration notes |
 

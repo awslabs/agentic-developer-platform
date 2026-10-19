@@ -60,6 +60,12 @@ async def _human_caller(caller, db):
     return caller
 
 
+class StartConsent(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    chat_write: bool = False
+
+
 class CompleteConsent(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -81,6 +87,7 @@ def _scope_snapshot(value):
 @router.post("/{provider}/start")
 async def start_connection(
     provider: str,
+    body: StartConsent | None = None,
     caller=Depends(get_current_user_context),
     db: AsyncSession = Depends(get_db),
     identity=Depends(get_identity_client),
@@ -90,7 +97,12 @@ async def start_connection(
         raise HTTPException(status_code=404, detail={"error": "unknown_provider"})
     workload_name, return_url = _identity_config()
     service, configured_scopes = PROVIDER_SCOPES[provider]
-    scopes = _scope_snapshot(configured_scopes)
+    wants_write = body is not None and body.chat_write
+    if wants_write and provider != "slack":
+        raise HTTPException(status_code=400, detail={"error": "unsupported_write_consent"})
+    if wants_write and os.environ.get("ADP_TOOLS_SLACK_MEDIATOR_ENABLED") != "true":
+        raise HTTPException(status_code=503, detail={"error": "oauth_unavailable"})
+    scopes = _scope_snapshot((["users:read", "chat:write"] if wants_write else ["users:read"]) if provider == "slack" else configured_scopes)
     if scopes is None:
         raise HTTPException(status_code=503, detail={"error": "oauth_unavailable"})
     existing = await db.scalar(
@@ -101,8 +113,12 @@ async def start_connection(
             UserCredential.provider == "agentcore-identity",
         )
     )
-    if existing:
+    if existing and not wants_write:
         raise HTTPException(status_code=409, detail={"error": "already_connected"})
+    if existing:
+        from src.internal.slack_oauth import selected_slack_connection
+
+        await selected_slack_connection(db, user_id=caller.user_id, tenant_id=caller.org_id)
     state = secrets.token_urlsafe(32)
     provider_name = f"{workload_name.removesuffix('-oauth-user')}-{provider}-user"
     try:
@@ -170,24 +186,35 @@ async def complete_connection(
     scopes = _scope_snapshot(attempt.requested_scopes)
     if scopes is None or attempt.provider not in PROVIDER_SCOPES:
         raise HTTPException(status_code=403, detail={"error": "invalid_consent"})
+    write_consent = attempt.provider == "slack" and scopes == ["users:read", "chat:write"]
+    if attempt.provider == "slack" and scopes not in (["users:read"], ["users:read", "chat:write"]):
+        raise HTTPException(status_code=403, detail={"error": "invalid_consent"})
+    if write_consent and os.environ.get("ADP_TOOLS_SLACK_MEDIATOR_ENABLED") != "true":
+        raise HTTPException(status_code=503, detail={"error": "oauth_unavailable"})
     service, _ = PROVIDER_SCOPES[attempt.provider]
     existing = await db.scalar(
-        select(UserCredential.id).where(
+        select(UserCredential)
+        .where(
             UserCredential.org_id == caller.org_id,
             UserCredential.user_id == caller.user_id,
             UserCredential.service == service,
             UserCredential.provider == "agentcore-identity",
         )
+        .with_for_update()
     )
+    previous_binding = None
     if existing:
-        raise HTTPException(status_code=409, detail={"error": "already_connected"})
+        if not write_consent:
+            raise HTTPException(status_code=409, detail={"error": "already_connected"})
+        from src.internal.slack_oauth import selected_slack_connection
+
+        _, previous_binding, _ = await selected_slack_connection(db, user_id=caller.user_id, tenant_id=caller.org_id)
     try:
         await run_in_threadpool(identity.complete_resource_token_auth, userIdentifier={"userId": caller.user_id}, sessionUri=attempt.session_uri)
     except Exception:
         raise HTTPException(status_code=502, detail={"error": "identity_unavailable"}) from None
-    attempt.consumed_at = datetime.now(UTC)
     credential = UserCredential(
-        id=new_uuid(),
+        id=existing.id if existing else new_uuid(),
         org_id=caller.org_id,
         user_id=caller.user_id,
         service=service,
@@ -199,7 +226,8 @@ async def complete_connection(
         strict=True,
         agent_consent=True,
     )
-    db.add(credential)
+    if not existing:
+        db.add(credential)
     if attempt.provider == "github" and os.environ.get("ADP_TOOLS_GITHUB_MEDIATOR_ENABLED") == "true":
         from src.internal.credential_routes import _identity_access_token
         from src.internal.github_oauth import new_github_binding, observe_github_user
@@ -211,11 +239,38 @@ async def complete_connection(
         token = await _identity_access_token(credential, owner, identity)
         observation = await observe_github_user(token)
         db.add(new_github_binding(credential, observation))
+    if attempt.provider == "slack" and os.environ.get("ADP_TOOLS_SLACK_MEDIATOR_ENABLED") == "true":
+        from src.internal.credential_routes import _identity_access_token
+        from src.internal.slack_oauth import new_slack_binding
+        from src.internal.slack_reader import observe_slack_identity
+        from src.shared.models.organization import User
+
+        owner = await db.scalar(select(User).where(User.id == caller.user_id, User.org_id == caller.org_id, User.user_kind == "human"))
+        if owner is None:
+            raise HTTPException(403, "current human required")
+        token = await _identity_access_token(credential, owner, identity)
+        observation = await observe_slack_identity(token)
+        if write_consent and "chat:write" not in observation.scopes:
+            raise HTTPException(status_code=403, detail={"error": "write_scope_not_granted"})
+        if previous_binding and previous_binding.provider_account_id != f"{observation.team_id}:{observation.user_id}":
+            raise HTTPException(status_code=403, detail={"error": "slack_account_changed"})
+        if existing:
+            existing.scopes = {"oauth_scopes": scopes}
+            credential = existing
+        updated_binding = new_slack_binding(credential, observation)
+        if previous_binding:
+            previous_binding.revision = updated_binding.revision
+            previous_binding.credential_digest = updated_binding.credential_digest
+            previous_binding.observed_scopes = updated_binding.observed_scopes
+            previous_binding.verified_at = updated_binding.verified_at
+        else:
+            db.add(updated_binding)
+    attempt.consumed_at = datetime.now(UTC)
     db.add(
         AuditLog(
             org_id=caller.org_id,
             actor_id=caller.user_id,
-            event_type="oauth_connection_created",
+            event_type="oauth_connection_reconsented" if existing else "oauth_connection_created",
             details={"service": service, "provider": attempt.provider, "user_id": caller.user_id, "connection_id": credential.id},
         )
     )

@@ -1,5 +1,6 @@
 """Identity consent is bound to a signed-in ADP owner, not a caller-supplied ID."""
 
+import hashlib
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -190,6 +191,150 @@ async def test_missing_or_invalid_scope_snapshot_requires_new_consent(api, sessi
         response = client.post("/auth/connections/oauth/return", json={"state": started["state"], "session_uri": started["session_uri"]})
         assert response.status_code == 403
         assert response.json()["detail"]["error"] == "invalid_consent"
+    identity.complete_resource_token_auth.assert_not_called()
+    assert (await session.execute(select(UserCredential))).scalars().all() == []
+
+
+@pytest.mark.asyncio
+async def test_slack_read_consent_records_provider_identity_and_disconnect_clears_binding(api, session, monkeypatch):
+    from src.internal import credential_routes, slack_reader
+
+    monkeypatch.setenv("ADP_TOOLS_SLACK_MEDIATOR_ENABLED", "true")
+    token_exchange = AsyncMock(return_value="synthetic-owner-token")
+    observe = AsyncMock(return_value=slack_reader.SlackIdentityObservation("U00000001", "T00000001", ("users:read",)))
+    monkeypatch.setattr(credential_routes, "_identity_access_token", token_exchange)
+    monkeypatch.setattr(slack_reader, "observe_slack_identity", observe)
+    client, _, identity = api
+    started = client.post("/auth/connections/oauth/slack/start").json()
+    assert identity.get_resource_oauth2_token.call_args.kwargs["scopes"] == ["users:read"]
+    connected = client.post("/auth/connections/oauth/return", json={"state": started["state"], "session_uri": started["session_uri"]})
+    assert connected.status_code == 201, connected.text
+    binding = (await session.execute(select(OAuthConnectionBinding))).scalar_one()
+    assert binding.user_id == "user-alice" and binding.provider_account_id == "T00000001:U00000001"
+    assert binding.observed_scopes == ["users:read"] and binding.credential_id == connected.json()["id"]
+    token_exchange.assert_awaited_once()
+    observe.assert_awaited_once_with("synthetic-owner-token")
+    assert "synthetic-owner-token" not in connected.text
+    assert client.delete("/auth/connections/oauth/slack").status_code == 200
+    assert (await session.execute(select(OAuthConnectionBinding))).scalars().all() == []
+
+
+@pytest.mark.asyncio
+async def test_slack_write_first_connection_requires_explicit_request_and_vendor_grant(api, session, monkeypatch):
+    from src.internal import credential_routes, slack_reader
+
+    monkeypatch.setenv("ADP_TOOLS_SLACK_MEDIATOR_ENABLED", "true")
+    monkeypatch.setattr(credential_routes, "_identity_access_token", AsyncMock(return_value="synthetic-owner-token"))
+    observe = AsyncMock(return_value=slack_reader.SlackIdentityObservation("U00000001", "T00000001", ("chat:write", "users:read")))
+    monkeypatch.setattr(slack_reader, "observe_slack_identity", observe)
+    client, _, identity = api
+    monkeypatch.setitem(connections_routes.PROVIDER_SCOPES, "slack", ("slack", ["users:read", "chat:write"]))
+    read_start = client.post("/auth/connections/oauth/slack/start")
+    assert read_start.status_code == 200
+    assert identity.get_resource_oauth2_token.call_args.kwargs["scopes"] == ["users:read"]
+    write_start = client.post("/auth/connections/oauth/slack/start", json={"chat_write": True})
+    assert write_start.status_code == 200
+    assert identity.get_resource_oauth2_token.call_args.kwargs["scopes"] == ["users:read", "chat:write"]
+    callback = {"state": write_start.json()["state"], "session_uri": write_start.json()["session_uri"]}
+    connected = client.post("/auth/connections/oauth/return", json=callback)
+    assert connected.status_code == 201, connected.text
+    pointer = (await session.execute(select(UserCredential))).scalar_one()
+    binding = (await session.execute(select(OAuthConnectionBinding))).scalar_one()
+    assert pointer.scopes == {"oauth_scopes": ["users:read", "chat:write"]}
+    assert binding.observed_scopes == ["chat:write", "users:read"]
+    assert binding.credential_id == connected.json()["id"]
+    observe.assert_awaited_once_with("synthetic-owner-token")
+    assert "synthetic-owner-token" not in connected.text
+
+
+@pytest.mark.asyncio
+async def test_slack_write_reconsent_requires_explicit_request_and_renews_owned_binding(api, session, monkeypatch):
+    from src.internal import credential_routes, slack_oauth, slack_reader
+    from src.internal.tools_connection import connection_scopes
+
+    monkeypatch.setenv("ADP_TOOLS_SLACK_MEDIATOR_ENABLED", "true")
+    monkeypatch.setattr(slack_oauth, "get_settings", connections_routes.get_settings)
+    monkeypatch.setattr(credential_routes, "_identity_access_token", AsyncMock(return_value="synthetic-owner-token"))
+    observation = AsyncMock(return_value=slack_reader.SlackIdentityObservation("U00000001", "T00000001", ("users:read",)))
+    monkeypatch.setattr(slack_reader, "observe_slack_identity", observation)
+    client, _, identity = api
+    started = client.post("/auth/connections/oauth/slack/start").json()
+    original = client.post("/auth/connections/oauth/return", json={"state": started["state"], "session_uri": started["session_uri"]})
+    assert original.status_code == 201, original.text
+    old_id = original.json()["id"]
+    binding = (await session.execute(select(OAuthConnectionBinding))).scalar_one()
+    old_revision = binding.revision
+    old_grant = binding.observed_scopes[:]
+    assert client.post("/auth/connections/oauth/slack/start").status_code == 409
+    assert client.post("/auth/connections/oauth/github/start", json={"chat_write": True}).status_code == 400
+    assert client.post("/auth/connections/oauth/slack/start", json={"chat_write": "true"}).status_code == 422
+    write_start = client.post("/auth/connections/oauth/slack/start", json={"chat_write": True})
+    assert write_start.status_code == 200, write_start.text
+    assert identity.get_resource_oauth2_token.call_args.kwargs["scopes"] == ["users:read", "chat:write"]
+    assert identity.get_resource_oauth2_token.call_args.kwargs["forceAuthentication"] is True
+    state_digest = hashlib.sha256(write_start.json()["state"].encode()).hexdigest()
+    pending = (await session.execute(select(OAuthConnectionAttempt).where(OAuthConnectionAttempt.state_digest == state_digest))).scalar_one()
+    assert pending.requested_scopes == ["users:read", "chat:write"]
+    pointer = (await session.execute(select(UserCredential))).scalar_one()
+    assert pointer.scopes == {"oauth_scopes": ["users:read"]} and binding.revision == old_revision
+    connection = {"tenant_id": "org-acme", "owner_id": "user-alice", "workload_name": "adp-tools-dev-oauth-user"}
+    read, reason = await connection_scopes(session, tool="slack___get_user", **connection)
+    denied, missing = await connection_scopes(session, tool="slack___post_message", **connection)
+    assert read == ["users:read"] and reason is None and denied == [] and missing == "missing_scope"
+    observation.return_value = slack_reader.SlackIdentityObservation("U00000001", "T00000001", ("chat:write", "users:read"))
+    callback = {"state": write_start.json()["state"], "session_uri": write_start.json()["session_uri"]}
+    completed = client.post("/auth/connections/oauth/return", json=callback)
+    assert completed.status_code == 201, completed.text
+    assert completed.json()["id"] == old_id
+    assert pointer.scopes == {"oauth_scopes": ["users:read", "chat:write"]}
+    assert binding.revision != old_revision and binding.observed_scopes == ["chat:write", "users:read"]
+    assert binding.provider_account_id == "T00000001:U00000001" and old_grant == ["users:read"]
+    assert binding.credential_digest == slack_oauth.credential_digest(pointer)
+    audited = (await session.execute(select(AuditLog).where(AuditLog.event_type == "oauth_connection_reconsented"))).scalar_one()
+    assert audited.details["connection_id"] == old_id
+    assert client.post("/auth/connections/oauth/return", json=callback).status_code == 403
+    assert "synthetic-owner-token" not in completed.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fault", ("scope_missing", "changed_account"))
+async def test_slack_write_consent_refuses_provider_downgrade_or_account_switch(api, session, monkeypatch, fault):
+    from src.internal import credential_routes, slack_oauth, slack_reader
+
+    monkeypatch.setenv("ADP_TOOLS_SLACK_MEDIATOR_ENABLED", "true")
+    monkeypatch.setattr(slack_oauth, "get_settings", connections_routes.get_settings)
+    monkeypatch.setattr(credential_routes, "_identity_access_token", AsyncMock(return_value="synthetic-owner-token"))
+    observation = AsyncMock(return_value=slack_reader.SlackIdentityObservation("U00000001", "T00000001", ("users:read",)))
+    monkeypatch.setattr(slack_reader, "observe_slack_identity", observation)
+    client, _, identity = api
+    read_start = client.post("/auth/connections/oauth/slack/start").json()
+    callback = {"state": read_start["state"], "session_uri": read_start["session_uri"]}
+    assert client.post("/auth/connections/oauth/return", json=callback).status_code == 201
+    credential = (await session.execute(select(UserCredential))).scalar_one()
+    binding = (await session.execute(select(OAuthConnectionBinding))).scalar_one()
+    prior_revision = binding.revision
+    write_start = client.post("/auth/connections/oauth/slack/start", json={"chat_write": True}).json()
+    observation.return_value = slack_reader.SlackIdentityObservation(
+        "U00000002" if fault == "changed_account" else "U00000001",
+        "T00000001",
+        ("chat:write", "users:read") if fault == "changed_account" else ("users:read",),
+    )
+    refused = client.post("/auth/connections/oauth/return", json={"state": write_start["state"], "session_uri": write_start["session_uri"]})
+    assert refused.status_code == 403
+    assert refused.json()["detail"]["error"] == ("write_scope_not_granted" if fault == "scope_missing" else "slack_account_changed")
+    assert credential.scopes == {"oauth_scopes": ["users:read"]} and binding.revision == prior_revision
+    assert binding.observed_scopes == ["users:read"] and identity.complete_resource_token_auth.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_slack_write_consent_is_unavailable_without_mediator(api, session, monkeypatch):
+    client, _, identity = api
+    assert client.post("/auth/connections/oauth/slack/start", json={"chat_write": True}).status_code == 503
+    identity.get_resource_oauth2_token.assert_not_called()
+    monkeypatch.setenv("ADP_TOOLS_SLACK_MEDIATOR_ENABLED", "true")
+    started = client.post("/auth/connections/oauth/slack/start", json={"chat_write": True}).json()
+    monkeypatch.delenv("ADP_TOOLS_SLACK_MEDIATOR_ENABLED")
+    assert client.post("/auth/connections/oauth/return", json={"state": started["state"], "session_uri": started["session_uri"]}).status_code == 503
     identity.complete_resource_token_auth.assert_not_called()
     assert (await session.execute(select(UserCredential))).scalars().all() == []
 

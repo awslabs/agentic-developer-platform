@@ -52,6 +52,20 @@ class OAuthProviderTests(unittest.TestCase):
             self.assertRegex(schema, r"url: https://[a-z.]+")
             self.assertEqual(set(re.findall(r"operationId: ([a-z_]+)", schema)), operations)
 
+    def test_slack_private_reader_replaces_legacy_target_only_when_configured(self):
+        source = (INFRA / "main.tf").read_text()
+        variables = (INFRA / "variables.tf").read_text()
+        outputs = (INFRA / "outputs.tf").read_text()
+        target = source.split('resource "aws_bedrockagentcore_gateway_target" "slack_user" {', 1)[1].split('\nresource ', 1)[0]
+        self.assertIn('vendor != "slack" || var.slack_mediator_endpoint == ""', source)
+        self.assertIn('count              = var.slack_mediator_endpoint == "" ? 0 : 1', target)
+        self.assertIn('gateway_iam_role { service = "execute-api" }', target)
+        self.assertIn('endpoint     = var.slack_mediator_endpoint', target)
+        self.assertIn('private_endpoint {', target)
+        self.assertIn('variable "slack_mediator_endpoint"', variables)
+        self.assertIn('/internal/v1/tools/slack/mcp$', variables)
+        self.assertIn('aws_bedrockagentcore_gateway_target.slack_user[0].target_id', outputs)
+
     def test_gateway_oauth_policy_references_cross_the_bootstrap_boundary(self):
         outputs = (INFRA / "outputs.tf").read_text().split('output "gateway_oauth" {', 1)[1]
         self.assertIn('length(var.oauth_provider_secret_ids) == 0 ? null', outputs)

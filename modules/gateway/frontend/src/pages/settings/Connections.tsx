@@ -182,10 +182,10 @@ export default function Connections() {
       .finally(() => setOauthBusy(null));
   }, [loadOauthCredentials, searchParams, setSearchParams, toast]);
 
-  const handleOAuthConnect = async (provider: string, service: string) => {
+  const handleOAuthConnect = async (provider: string, service: string, chatWrite = false) => {
     setOauthBusy(service);
     try {
-      const started = await startOAuthConnection(provider);
+      const started = chatWrite ? await startOAuthConnection(provider, true) : await startOAuthConnection(provider);
       if (!started.authorization_url.startsWith("https://") || !started.state || !started.session_uri) {
         throw new Error("Consent could not be started. Please try again.");
       }
@@ -608,6 +608,17 @@ export default function Connections() {
                 {credential && <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">
                   Agent access: {credential.agent_consent ? "Enabled" : "Disabled"}
                 </p>}
+                {provider === "slack" && credential?.agent_consent && <div className="mt-2">
+                  <button type="button" disabled={oauthBusy !== null}
+                    onClick={() => handleOAuthConnect(provider, service, true)}
+                    className="rounded border px-3 py-1 text-sm disabled:opacity-50"
+                  >
+                    {oauthBusy === service ? "Working…" : "Re-consent Slack test-channel posting"}
+                  </button>
+                  <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
+                    Requests optional chat:write permission. Posting remains restricted to an approved test channel and is not enabled by consent alone.
+                  </p>
+                </div>}
                 <p className="text-sm text-gray-600 dark:text-gray-300">
                   Scopes: {credential && Array.isArray(scopes) ? scopes.join(", ") : "None granted"}
                 </p>

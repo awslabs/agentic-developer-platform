@@ -1824,6 +1824,89 @@ async def test_identity_pointer_proxies_jira_as_user_without_exposing_token(db):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "scopes,allowed",
+    [
+        ({"oauth_scopes": ["users:read"]}, True),
+        ({"oauth_scopes": ["users:read", "chat:write"]}, True),
+        ({"oauth_scopes": ["chat:write", "users:read"]}, True),
+        ({"oauth_scopes": ["users:read", "admin"]}, False),
+        ({"oauth_scopes": ["read:user"]}, False),
+        ({"oauth_scopes": ["users:read", "users:read"]}, False),
+        ({"oauth_scopes": ["users:read", ["chat:write"]]}, False),
+        ({"oauth_scopes": "users:read"}, False),
+        ({"oauth_scopes": []}, False),
+        ({"oauth_scopes": ["users:read"], "requested_scopes": ["chat:write"]}, False),
+        ({}, False),
+    ],
+)
+async def test_slack_broker_uses_only_actual_allowlisted_grants(db, scopes, allowed):
+    """Combined approved grants retain read; defaults or malformed grants cannot add authority."""
+    credential = await _seed_credential(
+        db,
+        cred_id="slack-scopes",
+        service="slack",
+        label="AgentCore OAuth",
+        credential_type="oauth_token",
+        secret_arn="agentcore-identity:adp-tools-dev-oauth-user:slack",
+    )
+    credential.provider = "agentcore-identity"
+    credential.scopes = scopes
+    credential.agent_consent = True
+    await db.commit()
+    identity = MagicMock()
+    identity.get_workload_access_token_for_user_id.return_value = {"workloadAccessToken": "private-workload"}
+    identity.get_resource_oauth2_token.return_value = {"accessToken": "private-slack-token"}
+    sm = MagicMock()
+    upstream = AsyncMock()
+    upstream.__aenter__ = AsyncMock(return_value=upstream)
+    upstream.__aexit__ = AsyncMock(return_value=None)
+    upstream.request = AsyncMock(return_value=MagicMock(status_code=200, headers={}, text='{"ok":true}'))
+    upstream.stream = lambda **kwargs: stream_from_request(upstream, **kwargs)
+    settings = _settings_mock(enforce_host_binding=True)
+    settings.oauth_workload_name = "adp-tools-dev-oauth-user"
+    client = _make_app(db, sm)
+    with (
+        patch("src.internal.credential_routes.get_settings", return_value=settings),
+        patch("src.internal.credential_routes.get_identity_client", return_value=identity),
+        patch("src.internal.credential_routes.socket.getaddrinfo", _fake_getaddrinfo_public),
+        patch("httpx.AsyncClient", return_value=upstream),
+        # A future consent default change must never expand an existing grant.
+        patch.dict("src.internal.credential_routes.PROVIDER_SCOPES", {"slack": ("slack", ["users:read", "chat:write"])}),
+    ):
+        result = client.post(
+            "/internal/v1/proxy-request",
+            json={
+                "user_id": "user-alice",
+                "invocation_id": "delivery-run",
+                "agent_id": "agent-001",
+                "task_id": "task-001",
+                "service": "slack",
+                "method": "GET",
+                "url": "https://slack.com/api/users.info?user=U001",
+            },
+            headers={"X-Internal-Api-Key": _VALID_KEY},
+        )
+    assert result.status_code == (200 if allowed else 403), result.text
+    if allowed:
+        identity.get_workload_access_token_for_user_id.assert_called_once_with(workloadName="adp-tools-dev-oauth-user", userId="user-alice")
+        identity.get_resource_oauth2_token.assert_called_once_with(
+            workloadIdentityToken="private-workload",
+            resourceCredentialProviderName="adp-tools-dev-slack-user",
+            scopes=scopes["oauth_scopes"],
+            oauth2Flow="USER_FEDERATION",
+        )
+        assert upstream.request.call_args.kwargs["headers"]["Authorization"] == "Bearer private-slack-token"
+    else:
+        assert result.json()["detail"]["error"] == "not_connected"
+        identity.get_workload_access_token_for_user_id.assert_not_called()
+        identity.get_resource_oauth2_token.assert_not_called()
+        upstream.request.assert_not_awaited()
+    assert "private-slack-token" not in result.text
+    sm.get_secret.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_identity_pointer_cannot_fetch_token_before_egress_or_owner_checks(db):
     credential = await _seed_credential(
         db,
