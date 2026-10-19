@@ -21,6 +21,7 @@ from src.shared.models.dev_box import (
     DevBoxDevice,
     DevBoxInstance,
     DevBoxPolicy,
+    DevBoxResource,
 )
 from src.shared.models.onboarding import TenantMembership
 
@@ -82,6 +83,37 @@ def host_profile_command(launch_template):
         return crew_profile_command(launch_template.profile_revision, crew_source_revision(launch_template),
                                     bundle_sha256=launch_template.crew_bundle_sha256)
     return crew_profile_command(launch_template.profile_revision, crew_source_revision(launch_template))
+
+
+WORKSPACE_HOME = "/mnt/crew"
+WORKSPACE_LABEL = "adp-crew"
+
+
+def workspace_mount_command(volume_id):
+    """Shell that makes the owner's retained workspace disk the Crew home before readiness.
+
+    The controller attaches the disk (storage.py, /dev/xvdf) but nothing on the guest ever
+    formatted or mounted it: dev 2026-10-19 the 100 GB volume sat on the box as a blank nvme
+    device, /mnt/crew did not exist, and restore_crew_host.py failed before Crew could start
+    (#8223). The device is addressed by its EBS volume id (Nitro exposes it as the NVMe
+    serial), so a wrong disk can never be touched. It is formatted ONLY when it carries no
+    filesystem at all; any other filesystem fails the chain and nothing is overwritten. The
+    mount is idempotent and recorded in fstab (nofail) so a reboot keeps it. Prints nothing
+    on success so the readiness readback stays exactly "crew-profile-ok..." lines.
+    """
+    if not re.fullmatch(r"vol-[0-9a-f]{8,17}", volume_id or ""):
+        return "false"
+    device = f"/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_{volume_id.replace('-', '', 1)}"
+    fstab = f"LABEL={WORKSPACE_LABEL} {WORKSPACE_HOME} xfs noatime,nodev,nosuid,nofail 0 2"
+    return (
+        f"WS={shlex.quote(device)}; test -b \"$WS\""
+        f" && {{ [ \"$(blkid -o value -s TYPE \"$WS\")\" = xfs ] || {{ [ -z \"$(blkid -o value -s TYPE \"$WS\")\" ]"
+        f" && mkfs.xfs -q -L {WORKSPACE_LABEL} \"$WS\" >/dev/null; }}; }}"
+        f" && mkdir -p -m 0755 {WORKSPACE_HOME}"
+        f" && {{ mountpoint -q {WORKSPACE_HOME} || mount -t xfs -o noatime,nodev,nosuid \"$WS\" {WORKSPACE_HOME}; }}"
+        f" && {{ grep -q ' {WORKSPACE_HOME} ' /etc/fstab || printf '%s\\n' {shlex.quote(fstab)} >> /etc/fstab; }}"
+        f" && [ \"$(stat -c %u {WORKSPACE_HOME})\" = 0 ]"
+    )
 
 
 def crew_key_command():
@@ -304,8 +336,15 @@ async def reconcile_host_readiness(session_factory, ec2, ssm, store, instance_id
             f" --gateway-arn {shlex.quote(launch_template.gateway_execute_arn)}"
             f" --model-id {shlex.quote(launch_template.crew_model_id)}"
         )
+        # The Crew home is the owner's retained workspace disk; it must be mounted before the
+        # bootstrap restores into it. Without a recorded disk the chain runs as before.
+        workspace = await db.scalar(select(DevBoxResource.provider_resource_id).where(
+            DevBoxResource.box_id == box.id, DevBoxResource.resource_kind == "workspace_disk",
+            DevBoxResource.retention_state == "retained",
+        ).order_by(DevBoxResource.machine_generation.desc()).limit(1))
+        mount = f"{workspace_mount_command(workspace)} && " if workspace else ""
         command_text = (
-            f"{host_profile_command(launch_template)}"
+            f"{mount}{host_profile_command(launch_template)}"
             f" && (test -e /run/adp/crew-ready || {bootstrap})"
             f" && python3 /opt/adp/crew/verify_crew_ready.py --scope {shlex.quote(json.dumps(public_scope))}"
         )

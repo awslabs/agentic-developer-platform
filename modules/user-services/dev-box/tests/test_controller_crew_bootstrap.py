@@ -24,6 +24,7 @@ from controller.identity import (  # noqa: E402
     crew_profile_command,
     crew_source_revision,
     host_profile_command,
+    workspace_mount_command,
 )
 from controller.launch import LaunchTemplate  # noqa: E402
 from controller.worker import validate_release  # noqa: E402
@@ -210,3 +211,25 @@ def test_validate_release_carries_user_data_pins_when_the_foundation_agrees():
 def test_validate_release_fails_closed_on_unpinned_or_disagreeing_bootstrap(manifest_changes, output_changes, message):
     with pytest.raises(ValueError, match=message):
         validate_release(manifest(**manifest_changes), outputs(**output_changes), "test-deployment")
+
+
+def test_workspace_mount_command_addresses_the_disk_by_volume_id_and_never_formats_a_used_disk():
+    """The owner's retained workspace disk is the Crew home (#8223: it sat blank and unmounted on dev).
+    The command names the device by EBS volume id, formats only a disk with no filesystem, mounts
+    idempotently, records fstab with nofail and prints nothing to stdout."""
+    command = workspace_mount_command("vol-09b67859b1a446c98")
+    assert subprocess.run(["bash", "-n", "-c", command], capture_output=True).returncode == 0
+    assert "/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_vol09b67859b1a446c98" in command
+    assert "/dev/xvdf" not in command and "nvme1n1" not in command
+    # format guard: only when blkid reports no TYPE at all; an xfs disk is reused untouched
+    assert 'blkid -o value -s TYPE "$WS"' in command and "mkfs.xfs -q -L adp-crew" in command
+    assert command.index("= xfs ]") < command.index("mkfs.xfs")
+    assert "mountpoint -q /mnt/crew || mount -t xfs -o noatime,nodev,nosuid" in command
+    assert "LABEL=adp-crew /mnt/crew xfs noatime,nodev,nosuid,nofail 0 2" in command
+    assert command.endswith('[ "$(stat -c %u /mnt/crew)" = 0 ]'), "the restore helper requires a root-owned home"
+    assert "echo" not in command and "printf 'crew" not in command
+
+
+@pytest.mark.parametrize("volume_id", ["", None, "vol-XYZ", "vol-09b67859b1a446c98; rm -rf /", "i-0123456789abcdef0"])
+def test_workspace_mount_command_refuses_anything_but_a_volume_id(volume_id):
+    assert workspace_mount_command(volume_id) == "false"

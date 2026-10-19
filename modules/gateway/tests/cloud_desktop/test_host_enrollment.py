@@ -22,7 +22,7 @@ from sqlalchemy import func, select
 from src.agentauth.chat_crew_run import CrewRunStore
 from src.shared.models.crew_checkpoint import CrewCheckpoint
 from src.shared.models.crew_executor import CrewExecutor
-from src.shared.models.dev_box import DevBox, DevBoxAccessSession, DevBoxDevice, DevBoxInstance
+from src.shared.models.dev_box import DevBox, DevBoxAccessSession, DevBoxDevice, DevBoxInstance, DevBoxResource
 from src.shared.models.organization import Organization
 from tests.cloud_desktop.test_routes import client, context
 
@@ -266,6 +266,7 @@ async def test_controller_promotes_only_verified_current_host_readback(pending_h
             assert subprocess.run(["bash", "-n", "-c", shell], capture_output=True).returncode == 0
             assert run_id not in shell and "--gateway-arn" in shell and "--model-id" in shell
             assert "crew-host-bootstrap.js" in shell and "test -e /run/adp/crew-ready ||" in shell
+            assert "mkfs" not in shell and "/mnt/crew" not in shell, "no recorded workspace disk: no mount step"
             command = shlex.split(shell)
             scope = json.loads(command[-1])
             assert scope["run_id_sha256"] == hashlib.sha256(run_id.encode()).hexdigest()
@@ -3312,6 +3313,25 @@ async def test_first_host_without_checkpoint_is_verified_with_a_fresh_scope(pend
     async with factory.begin() as db:
         executor = await db.scalar(select(CrewExecutor).where(CrewExecutor.user_id == "alice"))
         executor.latest_verified_checkpoint_id = None
+        box = await db.get(DevBox, "host-box")
+        # The owner's retained workspace disk (storage.py attaches it as /dev/xvdf): readiness
+        # must mount it as the Crew home first, addressed by volume id (#8223).
+        db.add(
+            DevBoxResource(
+                id="disk-ws",
+                box_id=box.id,
+                user_id=box.user_id,
+                org_id=box.org_id,
+                deployment_id=box.deployment_id,
+                machine_generation=box.machine_generation,
+                resource_kind="workspace_disk",
+                provider_resource_id="vol-09b67859b1a446c98",
+                size_gb=100,
+                encrypted=True,
+                retention_state="retained",
+                deletion_state="present",
+            )
+        )
 
     class Owned(Instance):
         def describe_instances(self, **kwargs):
@@ -3323,6 +3343,10 @@ async def test_first_host_without_checkpoint_is_verified_with_a_fresh_scope(pend
         def send_command(self, **kwargs):
             shell = kwargs["Parameters"]["commands"][0]
             assert subprocess.run(["bash", "-n", "-c", shell], capture_output=True).returncode == 0
+            assert shell.startswith("WS=/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_vol09b67859b1a446c98;")
+            # the profile readback names crew-host-bootstrap.js among its required files, so order
+            # against the bootstrap *invocation* guard rather than the file name
+            assert shell.index("mount -t xfs") < shell.index("crew-profile-ok") < shell.index("test -e /run/adp/crew-ready ||")
             assert "crew-host-bootstrap.js" in shell and "test -e /run/adp/crew-ready ||" in shell
             scope = json.loads(shlex.split(shell)[-1])
             assert scope["run_id_sha256"] == hashlib.sha256(run_id.encode()).hexdigest()

@@ -480,7 +480,12 @@ owner must supply the approved bundle and profile to the selected host; an
 arbitrary guest manifest or unverified image is not approval. The installer
 extracts to an immutable revision, validates its contents, switches the
 `current` link atomically and reports its revision and checksum. It does not
-write to `/mnt/crew`. The local-only `adp-crew.service` runs as `agent` and
+write to `/mnt/crew`. `/mnt/crew` is the owner's retained workspace disk: the
+controller attaches it (`/dev/xvdf`) and, since #8223, the readiness command
+first mounts it there (`identity.workspace_mount_command`: device addressed by
+EBS volume id, formatted xfs only when it carries no filesystem, mounted
+`noatime,nodev,nosuid`, recorded in fstab with `nofail`), so the restore helper
+finds an empty, root-owned home. The local-only `adp-crew.service` runs as `agent` and
 will not start without `/run/adp/crew-ready`; provisioning this profile alone
 is **not** host enrollment, checkpoint restoration or dashboard readiness.
 
