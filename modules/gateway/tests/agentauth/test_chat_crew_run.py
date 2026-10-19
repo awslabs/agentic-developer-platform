@@ -915,3 +915,34 @@ def test_ec2_run_renewal_requires_current_owner_generation_and_live_marker(regis
     assert store.revoke_for_lease(tenant_id="tenant", session_id="session-a", lease_generation=2, expected_run_id=run_id)
     with pytest.raises(CrewRunConflictError):
         store.renew_for_lease(**arguments)
+
+
+def test_host_activation_declares_only_the_expression_values_each_item_uses(registry):
+    """DynamoDB (unlike moto) refuses a TransactWriteItems item whose ExpressionAttributeValues
+    carries a placeholder its expressions never reference. The run item passed the whole value
+    map including :run and :arrived, so every real activation failed with ValidationException and
+    GET /crew/target answered 500 for a ready Dev Box host (dev 2026-10-19, #8223)."""
+    import re
+
+    store, arguments = prepared_host(registry)
+    client = store.table.meta.client
+    real = client.transact_write_items
+    seen = []
+
+    def validating(**kwargs):
+        for item in kwargs["TransactItems"]:
+            update = item["Update"]
+            expressions = " ".join(update.get(field, "") for field in ("UpdateExpression", "ConditionExpression"))
+            referenced = set(re.findall(r":[A-Za-z_][A-Za-z0-9_]*", expressions))
+            declared = set(update.get("ExpressionAttributeValues", {}))
+            assert declared == referenced, (update["Key"], sorted(declared - referenced), sorted(referenced - declared))
+            seen.append(update["Key"])
+        return real(**kwargs)
+
+    client.transact_write_items = validating
+    try:
+        store.activate_for_host(**arguments)
+    finally:
+        client.transact_write_items = real
+    assert len(seen) == 2
+    assert store.read_run(arguments["run_id"])["status"] == "active"

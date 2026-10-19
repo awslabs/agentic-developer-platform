@@ -231,7 +231,12 @@ class CrewRunStore:
                                 "AND lease_expires_at > :now"
                             ),
                             "ExpressionAttributeNames": {"#status": "status", "#kind": "kind"},
-                            "ExpressionAttributeValues": values,
+                            # Only the placeholders this item's expressions use: DynamoDB rejects a
+                            # transaction whose item declares an unused value (ValidationException
+                            # "Value provided in ExpressionAttributeValues unused in expressions"),
+                            # which is what every GET /crew/target hit once a Dev Box host became
+                            # ready on dev 2026-10-19 (#8223). moto does not enforce this.
+                            "ExpressionAttributeValues": {key: value for key, value in values.items() if key not in (":run", ":arrived")},
                         }
                     },
                 ]
