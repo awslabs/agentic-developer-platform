@@ -1,0 +1,506 @@
+{
+  "version": 2,
+  "issue": 8078,
+  "updated_at": "2026-10-19T00:51:21.344Z",
+  "node_address": "adp-tools-access-repair-8063/epic-8063/qualification/governance",
+  "flow_id": "5b378bef-98e2-4130-8ace-30a44612e249",
+  "plan": [
+    {
+      "id": "limits",
+      "title": "Stop unbudgeted tool calls before they reach a provider",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "replay",
+      "title": "Keep one reservation across retries and uncertain outcomes",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c2",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "records",
+      "title": "Make cost records attributable, private and honest about uncertainty",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "matrix",
+      "title": "Reconcile every bounded fixture operation against independent evidence",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c-wire",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "ci-repair",
+      "title": "Restore the required gateway test check without weakening its guards",
+      "status": "done",
+      "taskIds": [
+        "CI-shard8"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Enforce rate and cap denial before provider dispatch for each tool family",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/tools_authorize.py"
+      ],
+      "note": "Prior completion preserved; no production changes in this repair.",
+      "planStep": {
+        "id": "limits",
+        "title": "Stop unbudgeted tool calls before they reach a provider"
+      },
+      "commits": [
+        "10ab9ea"
+      ],
+      "started_at": "2026-10-18T22:19:10.965Z",
+      "finished_at": "2026-10-18T22:25:46.845Z",
+      "run_id": "orch:dd949640-1422-5d21-8ed4-9474b1f151d5",
+      "attempt": 2,
+      "checkpoint_note": "Prior completion preserved; no production changes in this repair."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Pass priced operation and driver-run envelopes through facade authorization",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion and pricing evidence preserved; unchanged pricing implementation was not reopened.",
+      "planStep": {
+        "id": "limits",
+        "title": "Stop unbudgeted tool calls before they reach a provider"
+      },
+      "commits": [
+        "91c5aa0"
+      ],
+      "started_at": "2026-10-18T22:25:46.845Z",
+      "finished_at": "2026-10-18T22:30:54.723Z",
+      "run_id": "orch:dd949640-1422-5d21-8ed4-9474b1f151d5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and pricing evidence preserved; unchanged pricing implementation was not reopened."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run isolated admission tests for zero remaining caps with provider-call counters",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior evidence preserved; gateway authorization tests also passed in the 280-test focused run.",
+      "planStep": {
+        "id": "limits",
+        "title": "Stop unbudgeted tool calls before they reach a provider"
+      },
+      "started_at": "2026-10-18T22:25:46.845Z",
+      "finished_at": "2026-10-18T22:25:46.845Z",
+      "run_id": "orch:dd949640-1422-5d21-8ed4-9474b1f151d5",
+      "attempt": 1,
+      "checkpoint_note": "Prior evidence preserved; gateway authorization tests also passed in the 280-test focused run."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run isolated exceeded-rate and missing-price refusal tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completion preserved. No live provider or pricing qualification ran.",
+      "planStep": {
+        "id": "limits",
+        "title": "Stop unbudgeted tool calls before they reach a provider"
+      },
+      "started_at": "2026-10-18T22:30:54.723Z",
+      "finished_at": "2026-10-18T22:30:54.723Z",
+      "run_id": "orch:dd949640-1422-5d21-8ed4-9474b1f151d5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved. No live provider or pricing qualification ran."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reuse one atomic admission and reservation for concurrent same-ID requests",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/tools_admissions.py"
+      ],
+      "note": "Prior completion preserved; implementation unchanged.",
+      "planStep": {
+        "id": "replay",
+        "title": "Keep one reservation across retries and uncertain outcomes"
+      },
+      "commits": [
+        "95f866d"
+      ],
+      "started_at": "2026-10-18T22:30:54.723Z",
+      "finished_at": "2026-10-18T22:34:45.057Z",
+      "run_id": "orch:dd949640-1422-5d21-8ed4-9474b1f151d5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; implementation unchanged."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Retain unknown usage and allow owned result and cleanup recovery",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/tools_admissions.py",
+        "modules/gateway/src/internal/tools_authorize.py",
+        "modules/tools/facade/tools_facade/server.py"
+      ],
+      "note": "Prior completion preserved; no recovery behavior changed.",
+      "planStep": {
+        "id": "replay",
+        "title": "Keep one reservation across retries and uncertain outcomes"
+      },
+      "commits": [
+        "d333f13"
+      ],
+      "started_at": "2026-10-18T22:34:45.057Z",
+      "finished_at": "2026-10-18T22:41:13.477Z",
+      "run_id": "orch:dd949640-1422-5d21-8ed4-9474b1f151d5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; no recovery behavior changed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run concurrent duplicate-request tests against atomic reservation fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior Moto-based concurrent-admission evidence preserved; not live infrastructure evidence.",
+      "planStep": {
+        "id": "replay",
+        "title": "Keep one reservation across retries and uncertain outcomes"
+      },
+      "started_at": "2026-10-18T22:34:45.057Z",
+      "finished_at": "2026-10-18T22:34:45.057Z",
+      "run_id": "orch:dd949640-1422-5d21-8ed4-9474b1f151d5",
+      "attempt": 1,
+      "checkpoint_note": "Prior Moto-based concurrent-admission evidence preserved; not live infrastructure evidence."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run uncertain-outcome and owned-recovery fault tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_tools_authorize.py",
+        "modules/tools/facade/tests/test_laptop.py"
+      ],
+      "note": "Prior completion preserved; gateway authorization regressions passed in the focused run. Façade tests were not rerun for this inventory-only repair.",
+      "planStep": {
+        "id": "replay",
+        "title": "Keep one reservation across retries and uncertain outcomes"
+      },
+      "started_at": "2026-10-18T22:41:13.477Z",
+      "finished_at": "2026-10-18T22:41:13.477Z",
+      "run_id": "orch:dd949640-1422-5d21-8ed4-9474b1f151d5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; gateway authorization regressions passed in the focused run. Façade tests were not rerun for this inventory-only repair."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Record owned tool identity and distinct estimate, usage and settlement states",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/activity/service.py",
+        "modules/gateway/src/activity/schemas.py",
+        "modules/gateway/src/internal/tools_authorize.py"
+      ],
+      "note": "Prior completion preserved; accounting implementation unchanged.",
+      "planStep": {
+        "id": "records",
+        "title": "Make cost records attributable, private and honest about uncertainty"
+      },
+      "commits": [
+        "e36a96b"
+      ],
+      "started_at": "2026-10-18T22:41:13.477Z",
+      "finished_at": "2026-10-18T22:44:13.643Z",
+      "run_id": "orch:dd949640-1422-5d21-8ed4-9474b1f151d5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; accounting implementation unchanged."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Connect execution results and cleanup to owner-scoped activity export",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/activity/service.py",
+        "modules/gateway/src/internal/tools_authorize.py",
+        "modules/tools/facade/tools_facade/server.py",
+        "modules/tools/facade/tools_facade/executions.py"
+      ],
+      "note": "Prior completion preserved. Reinspected outcome reporting for the route-inventory repair: status-only, owner-bound updates do not access release-approval state.",
+      "planStep": {
+        "id": "records",
+        "title": "Make cost records attributable, private and honest about uncertainty"
+      },
+      "commits": [
+        "10ab11b"
+      ],
+      "started_at": "2026-10-18T22:44:13.643Z",
+      "finished_at": "2026-10-18T22:52:37.890Z",
+      "run_id": "orch:dd949640-1422-5d21-8ed4-9474b1f151d5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved. Reinspected outcome reporting for the route-inventory repair: status-only, owner-bound updates do not access release-approval state."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run owned-receipt and export attribution tests on isolated fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/activity/test_service.py",
+        "modules/gateway/tests/activity/test_tool_export.py",
+        "modules/gateway/tests/activity/test_routes.py",
+        "modules/gateway/tests/internal/test_tools_authorize.py"
+      ],
+      "note": "Prior activity evidence preserved; authorization and export tests passed within the 280-test focused verification.",
+      "planStep": {
+        "id": "records",
+        "title": "Make cost records attributable, private and honest about uncertainty"
+      },
+      "started_at": "2026-10-18T22:44:13.643Z",
+      "finished_at": "2026-10-18T22:44:13.643Z",
+      "run_id": "orch:dd949640-1422-5d21-8ed4-9474b1f151d5",
+      "attempt": 1,
+      "checkpoint_note": "Prior activity evidence preserved; authorization and export tests passed within the 280-test focused verification."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run foreign-read, unknown-settlement and secret-redaction tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/activity/test_tool_export.py",
+        "modules/gateway/tests/internal/test_tools_authorize.py",
+        "modules/tools/facade/tests/test_laptop.py",
+        "modules/tools/facade/tests/test_workload.py"
+      ],
+      "note": "Gateway outcome and export checks passed, including foreign-owner rejection, forbidden private fields, caller identity and nullable settlement. Prior façade evidence preserved.",
+      "planStep": {
+        "id": "records",
+        "title": "Make cost records attributable, private and honest about uncertainty"
+      },
+      "started_at": "2026-10-18T22:52:37.890Z",
+      "finished_at": "2026-10-18T22:52:37.890Z",
+      "run_id": "orch:dd949640-1422-5d21-8ed4-9474b1f151d5",
+      "attempt": 1,
+      "checkpoint_note": "Gateway outcome and export checks passed, including foreign-owner rejection, forbidden private fields, caller identity and nullable settlement. Prior façade evidence preserved."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Implement bounded cross-family result and cost reconciliation scenarios",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/governance_integration.py",
+        "tests/e2e/tools/runner.py"
+      ],
+      "note": "Prior completion preserved; scenario registry and live-run restrictions unchanged.",
+      "planStep": {
+        "id": "matrix",
+        "title": "Reconcile every bounded fixture operation against independent evidence"
+      },
+      "commits": [
+        "bbb3a95"
+      ],
+      "started_at": "2026-10-18T22:52:37.890Z",
+      "finished_at": "2026-10-18T23:01:21.119Z",
+      "run_id": "orch:dd949640-1422-5d21-8ed4-9474b1f151d5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; scenario registry and live-run restrictions unchanged."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Link provider observation, exported receipt and cleanup by operation identity",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/governance_integration.py",
+        "tests/e2e/tools/runner.py"
+      ],
+      "note": "Prior completion preserved; reconciliation implementation unchanged.",
+      "planStep": {
+        "id": "matrix",
+        "title": "Reconcile every bounded fixture operation against independent evidence"
+      },
+      "commits": [
+        "6cfb2d9"
+      ],
+      "started_at": "2026-10-18T23:01:21.119Z",
+      "finished_at": "2026-10-18T23:05:55.713Z",
+      "run_id": "orch:dd949640-1422-5d21-8ed4-9474b1f151d5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; reconciliation implementation unchanged."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run local fixture tests for complete and missing reconciliation rows",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/test_governance_integration.py",
+        "tests/e2e/tools/test_runner.py"
+      ],
+      "note": "Prior 822-test offline tools result preserved; not rerun for the gateway inventory-only change.",
+      "planStep": {
+        "id": "matrix",
+        "title": "Reconcile every bounded fixture operation against independent evidence"
+      },
+      "started_at": "2026-10-18T23:01:21.119Z",
+      "finished_at": "2026-10-18T23:01:21.119Z",
+      "run_id": "orch:dd949640-1422-5d21-8ed4-9474b1f151d5",
+      "attempt": 1,
+      "checkpoint_note": "Prior 822-test offline tools result preserved; not rerun for the gateway inventory-only change."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run released bounded dev matrix and verify independent provider and export evidence",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Deferred post-deployment acceptance remains with coordinator and developer. Requires authorized private bindings, approved pricing and quantities, a released target and independent accounting evidence. No live test ran; this does not block the merge repair.",
+      "planStep": {
+        "id": "matrix",
+        "title": "Reconcile every bounded fixture operation against independent evidence"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred post-deployment acceptance remains with coordinator and developer. Requires authorized private bindings, approved pricing and quantities, a released target and independent accounting evidence. No live test ran; this does not block the merge repair."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run local provider-observation, receipt and cleanup correlation tests",
+      "status": "done",
+      "covers": [
+        "AC-04-c-wire"
+      ],
+      "files": [
+        "tests/e2e/tools/test_governance_integration.py"
+      ],
+      "note": "Prior passing offline correlation evidence preserved; remains synthetic.",
+      "planStep": {
+        "id": "matrix",
+        "title": "Reconcile every bounded fixture operation against independent evidence"
+      },
+      "started_at": "2026-10-18T23:05:55.713Z",
+      "finished_at": "2026-10-18T23:05:55.713Z",
+      "run_id": "orch:dd949640-1422-5d21-8ed4-9474b1f151d5",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing offline correlation evidence preserved; remains synthetic."
+    },
+    {
+      "id": "CI-shard8",
+      "kind": "test",
+      "criterion": "Required gateway CI",
+      "title": "Repair and verify the internal-route inventory failure",
+      "status": "done",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_internal_plane_guard.py"
+      ],
+      "note": "Mechanical one-line inventory repair after inspecting the route's state access. All 280 focused tests, gateway lint, formatting and diff checks passed. Full-shard reproduction also identified three local missing-interpreter failures in an unchanged fixture; required CI remains controller-owned.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore the required gateway test check without weakening its guards"
+      },
+      "started_at": "2026-10-19T00:51:21.344Z",
+      "finished_at": "2026-10-19T00:51:21.344Z",
+      "run_id": "348bd292-05c1-5f1f-b5a2-6fcd1a349780",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical one-line inventory repair after inspecting the route's state access. All 280 focused tests, gateway lint, formatting and diff checks passed. Full-shard reproduction also identified three local missing-interpreter failures in an unchanged fixture; required CI remains controller-owned."
+    }
+  ]
+}

@@ -628,6 +628,8 @@ def test_repair_registry_keeps_both_story_families_and_local_acceptance_mapping(
     expected["SCN-8073-02"] = (8073, 2, "broker_ac02")
     expected["SCN-8073-03"] = (8073, 3, "broker_ac03")
     expected["SCN-8073-04"] = (8073, 4, "broker_ac04")
+    for number in range(1, 5):
+        expected[f"SCN-8078-{number:02}"] = (8078, number, f"governance_ac{number:02}")
     expected["SCN-8074-01"] = (8074, 1, "oauth_ac01")
     expected["SCN-8074-02"] = (8074, 2, "oauth_ac02")
     expected["SCN-8074-03"] = (8074, 3, "oauth_ac03")
@@ -649,7 +651,7 @@ def test_repair_registry_keeps_both_story_families_and_local_acceptance_mapping(
     assert not success and report["live_attestation"] is False
     assert set(report["selected_scenario_ids"]) == set(expected)
     rows = report["scenarios"]
-    assert len(rows) == 188
+    assert len(rows) == 188 + len(runner.GOVERNANCE_FAMILIES) + 2 + 3 * len(runner.CLIENTS)
     assert {row["scenario_id"] for row in rows} == set(expected)
     for row in rows:
         issue, number, _ = expected[row["scenario_id"]]
@@ -657,8 +659,8 @@ def test_repair_registry_keeps_both_story_families_and_local_acceptance_mapping(
         assert row["local_scenario_id"] == f"SCN-{number:02}"
         assert row["tags"] == [f"@scenario {row['scenario_id']}", f"@story {issue}",
                                 f"@acceptance AC-{number:02}"]
-        assert row["status"] == ("blocked" if issue in {8068, 8073, 8074, 8075} else "not-run") and row["reason"]
-        if issue == 8068:
+        assert row["status"] == ("blocked" if issue in {8068, 8073, 8074, 8075, 8078} else "not-run") and row["reason"]
+        if issue in {8068, 8078}:
             assert row["evidence_scope"] == "repository-integration"
     assert {row["client"] for row in rows if row["scenario_id"] == "SCN-8064-04"} == set(runner.CLIENTS)
     suite = ElementTree.parse(tmp_path / "junit.xml").getroot()
@@ -689,7 +691,9 @@ def test_live_repair_selection_retains_every_id_and_requires_separate_bounded_ac
     } | {"SCN-8068-01", "SCN-8068-02", "SCN-8068-03", "SCN-8068-04",
          "SCN-8069-01", "SCN-8069-02", "SCN-8069-03", "SCN-8069-04",
          "SCN-8070-01", "SCN-8070-02", "SCN-8070-03", "SCN-8070-04",
-         "SCN-8071-01", "SCN-8071-02", "SCN-8071-03", "SCN-8071-04", "SCN-8072-01", "SCN-8072-02", "SCN-8072-03", "SCN-8072-04", "SCN-8073-01", "SCN-8073-02", "SCN-8073-03", "SCN-8073-04", "SCN-8074-01", "SCN-8074-02", "SCN-8074-03", "SCN-8074-04"}
+         "SCN-8071-01", "SCN-8071-02", "SCN-8071-03", "SCN-8071-04", "SCN-8072-01", "SCN-8072-02", "SCN-8072-03", "SCN-8072-04", "SCN-8073-01", "SCN-8073-02", "SCN-8073-03", "SCN-8073-04",
+         "SCN-8074-01", "SCN-8074-02", "SCN-8074-03", "SCN-8074-04",
+         "SCN-8078-01", "SCN-8078-02", "SCN-8078-03", "SCN-8078-04"}
     assert "SCN-8065-04 must run alone" in report["selection_error"]
     assert "qualification must enumerate every repair case" in report["selection_error"]
 

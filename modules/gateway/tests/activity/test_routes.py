@@ -152,6 +152,12 @@ class TestGetMyInvocations:
                 "tool_name": "websearch___search",
                 "receipt_id": "receipt-one",
                 "estimated_cost_usd": 0.05,
+                "settled_cost_usd": None,
+                "accounting_status": "estimate_only",
+                "observed_usage_status": "not_observed",
+                "reservation_status": "estimated_hold",
+                "request_id": "request-one",
+                "execution_id": "execution-one",
             }
         )
         mock_service.query_by_user.return_value = InvocationListResponse(items=[item], count=1, last_key=None)
@@ -164,6 +170,9 @@ class TestGetMyInvocations:
             0.05,
         )
         assert row["total_cost_usd"] is None and row["liveness"] is None
+        assert row["settled_cost_usd"] is None and row["accounting_status"] == "estimate_only"
+        assert row["reservation_status"] == "estimated_hold" and row["observed_usage_status"] == "not_observed"
+        assert row["request_id"] == "request-one" and row["execution_id"] == "execution-one"
         assert mock_service.query_by_user.call_args.kwargs["user_id"] == CANONICAL_USER_ID
         model_costs.assert_not_awaited()
 

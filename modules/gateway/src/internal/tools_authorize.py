@@ -36,6 +36,7 @@ from src.auth.middleware import validate_cognito_jwt
 from src.auth.tenant_context import membership
 from src.budget.enforcement_service import BudgetEnforcementService
 from src.internal.tool_entitlements import effective_entitlement
+from src.internal.tools_admissions import ToolCallAdmission
 from src.internal.tools_catalogue import gateway_catalogue
 from src.internal.tools_platform import is_platform_tool
 from src.internal.tools_policy import ToolsPolicyStore
@@ -89,6 +90,21 @@ class ToolsAuthorizationBody(BaseModel):
         ):
             raise ValueError("invalid tools operation")
         return self
+
+
+class ToolOutcomeBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal["1.0"]
+    receipt_id: UUID
+    tenant_id: str = Field(min_length=1)
+    user_id: str = Field(min_length=1)
+    team_id: str = Field(min_length=1)
+    run_id: str | None = None
+    tool: str = Field(pattern=r"^[a-z][a-z0-9_]{0,63}___[a-z][a-z0-9_]{0,63}$")
+    request_id: UUID
+    execution_id: UUID
+    result_status: Literal["unknown", "confirmed", "failed"]
+    cleanup_status: Literal["unknown", "confirmed"] | None = None
 
 
 class ToolDescription(BaseModel):
@@ -301,6 +317,33 @@ async def native_dispatch(body: NativeDispatchBody, request: Request, db: AsyncS
     return JSONResponse(reply, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
 
 
+@router.post("/tools/outcome")
+async def tools_outcome(body: ToolOutcomeBody, request: Request):
+    require_facade(request)
+    table_name = os.environ.get("WEBHOOK_EVENTS_TABLE")
+    if not table_name:
+        raise HTTPException(503, "tool activity unavailable")
+    try:
+        await run_in_threadpool(
+            ActivityService(table_name=table_name).record_tool_outcome,
+            receipt_id=str(body.receipt_id),
+            tenant_id=body.tenant_id,
+            user_id=body.user_id,
+            team_id=body.team_id,
+            run_id=body.run_id,
+            tool=body.tool,
+            request_id=str(body.request_id),
+            execution_id=str(body.execution_id),
+            result_status=body.result_status,
+            cleanup_status=body.cleanup_status,
+        )
+    except ValueError:
+        raise HTTPException(404, "tool activity not found") from None
+    except (ClientError, BotoCoreError):
+        raise HTTPException(503, "tool activity unavailable") from None
+    return JSONResponse({"status": "recorded"}, headers={"Cache-Control": "no-store"})
+
+
 @router.post("/tools/authorize")
 @contract_errors
 async def tools_authorize(
@@ -455,6 +498,7 @@ async def tools_authorize(
             raise HTTPException(403, preflight[1])
 
     receipt_id = str(uuid4())
+    admission_store = None
     budget_context = TokenContext(
         user_id=human_id,
         org_id=tenant_id,
@@ -474,6 +518,8 @@ async def tools_authorize(
             except (TimeoutError, OSError, RuntimeError):
                 raise HTTPException(503, "tool rate limit unavailable") from None
             if not rate.allowed:
+                if admission_store is not None:
+                    await run_in_threadpool(admission_store.cancel_before_reservation)
                 raise HTTPException(
                     429,
                     detail="tool_rate_limit_exceeded",
@@ -574,6 +620,36 @@ async def tools_authorize(
             if (not tool.name.startswith("github___") or github_connection is not None) and await permitted(tool.name)
         ]
     else:
+        table_name = os.environ.get("WEBHOOK_EVENTS_TABLE")
+        if not table_name:
+            raise HTTPException(503, "tool activity unavailable")
+        if body.request_id is not None:
+            admission_store = ToolCallAdmission(
+                table=runtime.store.table,
+                client=runtime.store.client,
+                tenant_id=tenant_id,
+                user_id=human_id,
+                team_id=team_id,
+                run_id=run_id,
+                workload_id=workload_id,
+                body=body,
+            )
+            if not await run_in_threadpool(admission_store.claim):
+                return JSONResponse(
+                    status_code=202,
+                    content={
+                        "schema_version": "1.0",
+                        "tool_status": {
+                            "status": "pending",
+                            "replay": True,
+                            "receipt_id": admission_store.receipt_id,
+                            "reservation_status": "estimated_hold" if admission_store.status == "admitted" else "unknown",
+                            "recovery_path": "/agent/tools/operations/recover",
+                        },
+                    },
+                    headers={"Cache-Control": "no-store"},
+                )
+            receipt_id = admission_store.receipt_id
         estimated_cost = await permitted(body.tool)
         if not estimated_cost:
             raise HTTPException(403, "tool authority refused")
@@ -607,9 +683,6 @@ async def tools_authorize(
             connector.get("dynamic") and connector.get("discovery_status") != "ready" for connector in catalogue.get("connectors", [])
         )
     else:
-        table_name = os.environ.get("WEBHOOK_EVENTS_TABLE")
-        if not table_name:
-            raise HTTPException(503, "tool activity unavailable")
         try:
             await run_in_threadpool(
                 ActivityService(table_name=table_name).record_tool_call,
@@ -620,11 +693,15 @@ async def tools_authorize(
                 tool=body.tool,
                 estimated_cost_usd=estimated_cost,
                 run_id=run_id,
+                request_id=str(body.request_id) if body.request_id is not None else None,
+                execution_id=str(body.execution_id) if body.execution_id is not None else None,
                 task_id=task_id,
                 story_id=story_id,
             )
         except (ClientError, BotoCoreError):
             raise HTTPException(503, "tool activity unavailable") from None
+        if admission_store is not None:
+            await run_in_threadpool(admission_store.finish)
         # Activity persistence is awaited and may overlap a new designation.
         # Read again as the last awaited work before returning an allow receipt.
         await check_native_designation()

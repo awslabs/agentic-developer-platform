@@ -60,6 +60,14 @@ class InvocationItem(BaseModel):
     tool_name: str | None = None
     receipt_id: str | None = None
     estimated_cost_usd: float | None = None
+    settled_cost_usd: float | None = None
+    accounting_status: str | None = None
+    observed_usage_status: str | None = None
+    reservation_status: str | None = None
+    request_id: str | None = None
+    execution_id: str | None = None
+    result_status: str | None = None
+    cleanup_status: str | None = None
     status_updated_at: str | None = None
     topic: str | None = None
     persona: str | None = None

@@ -9,6 +9,8 @@ import json
 import math
 import re
 import time
+from decimal import Decimal, InvalidOperation
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -25,6 +27,9 @@ class NativeAdmission(BaseModel):
     operation_id: str
     proof: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$", repr=False)
     reservation_id: str
+    quoted_usd: str = Field(min_length=1, max_length=80)
+    reserved_usd: str = Field(min_length=1, max_length=80)
+    run_cap_usd: Literal["20"]
     request_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     execution_id: str
     new_execution: bool
@@ -54,6 +59,13 @@ class NativeFacadeHandoff:
         self.clock = clock or time.time
         self.used, self.submitted, self.deadline = False, False, None
         self.decision_binding = self._binding(decision)
+        try:
+            quoted = Decimal(admission.quoted_usd)
+            reserved = Decimal(admission.reserved_usd)
+            if not quoted.is_finite() or quoted <= 0 or quoted != reserved or quoted > Decimal(admission.run_cap_usd):
+                raise ValueError("Native tool quote or reservation unavailable")
+        except (InvalidOperation, TypeError) as exc:
+            raise ValueError("Native tool quote or reservation unavailable") from exc
         if (
             str(UUID(admission.operation_id)) != admission.operation_id
             or str(UUID(admission.execution_id)) != admission.execution_id

@@ -3603,7 +3603,11 @@ class TestDateBoundZeroRowRegression:
         assert item["tool_name"] == "websearch___search"
         assert item["estimated_cost_usd"] == Decimal("0.05")
         assert item["run_id"] == "run-one"
-        assert not {"arguments", "result", "settled_cost_usd"} & item.keys()
+        assert item["settled_cost_usd"] is None
+        assert item["accounting_status"] == "estimate_only"
+        assert item["observed_usage_status"] == "not_observed"
+        assert item["reservation_status"] == "estimated_hold"
+        assert not {"arguments", "result", "credential", "payload"} & item.keys()
 
     def test_until_only_includes_late_in_day_row(self, seeded_table):
         """A bare-date upper bound must not drop the end day."""

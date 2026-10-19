@@ -37,6 +37,155 @@ def export_service():
         yield ActivityService(table_name="tool-export-test", dynamodb_resource=resource)
 
 
+def test_owned_tool_admission_has_correlation_and_unsettled_cost_without_payload(export_service):
+    export_service.record_tool_call(
+        receipt_id="receipt-one",
+        request_id="request-one",
+        execution_id="execution-one",
+        user_id="person-one",
+        tenant_id="tenant-one",
+        team_id="team-one",
+        tool="browser___start",
+        estimated_cost_usd=Decimal("0.05"),
+        run_id="run-one",
+    )
+    item = export_service._table.scan()["Items"][0]
+    assert {
+        name: item[name]
+        for name in (
+            "tenant_id",
+            "team_id",
+            "user_id",
+            "run_id",
+            "tool_name",
+            "receipt_id",
+            "request_id",
+            "execution_id",
+        )
+    } == {
+        "tenant_id": "tenant-one",
+        "team_id": "team-one",
+        "user_id": "person-one",
+        "run_id": "run-one",
+        "tool_name": "browser___start",
+        "receipt_id": "receipt-one",
+        "request_id": "request-one",
+        "execution_id": "execution-one",
+    }
+    assert item["estimated_cost_usd"] == Decimal("0.05")
+    assert item["settled_cost_usd"] is None
+    assert item["accounting_status"] == "estimate_only"
+    assert item["observed_usage_status"] == "not_observed"
+    assert item["reservation_status"] == "estimated_hold"
+    assert not {"arguments", "result", "credential", "payload"} & item.keys()
+
+    owned = ActivityService._map_item(item)
+    assert owned.receipt_id == "receipt-one" and owned.request_id == "request-one"
+    assert owned.execution_id == "execution-one" and owned.accounting_status == "estimate_only"
+    assert owned.settled_cost_usd is None and owned.observed_usage_status == "not_observed"
+
+    today = datetime.now(UTC).date()
+    csv_bytes = export_service.export_tool_calls(tenant_id="tenant-one", since=today, until=today, format="csv")
+    row = list(csv.DictReader(io.StringIO(csv_bytes.decode("utf-8"))))[0]
+    assert row["request_id"] == "request-one" and row["execution_id"] == "execution-one"
+    assert row["estimated_cost_usd"] == "0.05" and row["settled_cost_usd"] == ""
+    assert row["accounting_status"] == "estimate_only" and row["reservation_status"] == "estimated_hold"
+    assert not {"arguments", "result", "credential", "payload"} & row.keys()
+    parquet_row = parquet.read_table(
+        io.BytesIO(
+            export_service.export_tool_calls(
+                tenant_id="tenant-one",
+                since=today,
+                until=today,
+                format="parquet",
+            )
+        )
+    ).to_pylist()[0]
+    assert parquet_row["settled_cost_usd"] is None
+    assert parquet_row["estimated_cost_usd"] == Decimal("0.0500000000")
+
+
+@pytest.mark.parametrize(
+    "foreign_field",
+    [
+        "receipt_id",
+        "tenant_id",
+        "user_id",
+        "team_id",
+        "run_id",
+        "tool",
+        "request_id",
+        "execution_id",
+    ],
+)
+def test_tool_result_updates_only_original_owned_receipt_without_settling_cost(export_service, foreign_field):
+    export_service.record_tool_call(
+        receipt_id="receipt-one",
+        request_id="request-one",
+        execution_id="execution-one",
+        user_id="person-one",
+        tenant_id="tenant-one",
+        team_id="team-one",
+        tool="websearch___search",
+        estimated_cost_usd=Decimal("0.05"),
+        run_id="run-one",
+    )
+    outcome = {
+        "receipt_id": "receipt-one",
+        "request_id": "request-one",
+        "execution_id": "execution-one",
+        "tenant_id": "tenant-one",
+        "user_id": "person-one",
+        "team_id": "team-one",
+        "run_id": "run-one",
+        "tool": "websearch___search",
+        "result_status": "unknown",
+    }
+    with pytest.raises(ValueError, match="not found"):
+        export_service.record_tool_outcome(**{**outcome, foreign_field: "foreign"})
+    assert "result_status" not in export_service._table.scan()["Items"][0]
+    export_service.record_tool_outcome(**outcome)
+    export_service.record_tool_outcome(**{**outcome, "result_status": "confirmed", "cleanup_status": "unknown"})
+    export_service.record_tool_outcome(**{**outcome, "cleanup_status": "confirmed"})
+    export_service.record_tool_outcome(**outcome)
+    item = export_service._table.scan()["Items"][0]
+    assert item["result_status"] == item["cleanup_status"] == "confirmed"
+    assert item["accounting_status"] == "estimate_only" and item["settled_cost_usd"] is None
+    assert item["observed_usage_status"] == "not_observed" and item["reservation_status"] == "estimated_hold"
+    assert item["execution_id"] == "execution-one"
+    assert not {"arguments", "result", "payload", "credential"} & item.keys()
+
+    today = datetime.now(UTC).date()
+    csv_row = list(
+        csv.DictReader(
+            io.StringIO(
+                export_service.export_tool_calls(
+                    tenant_id="tenant-one",
+                    since=today,
+                    until=today,
+                    format="csv",
+                ).decode("utf-8")
+            )
+        )
+    )[0]
+    assert csv_row["result_status"] == csv_row["cleanup_status"] == "confirmed"
+    assert csv_row["settled_cost_usd"] == "" and csv_row["observed_usage_status"] == "not_observed"
+    parquet_row = parquet.read_table(
+        io.BytesIO(
+            export_service.export_tool_calls(
+                tenant_id="tenant-one",
+                since=today,
+                until=today,
+                format="parquet",
+            )
+        )
+    ).to_pylist()[0]
+    assert parquet_row["result_status"] == "confirmed" and parquet_row["settled_cost_usd"] is None
+    owned = ActivityService._map_item(item)
+    assert owned.result_status == owned.cleanup_status == "confirmed"
+    assert owned.settled_cost_usd is None
+
+
 def test_export_rows_are_scoped_to_tenant_and_day_in_both_formats(export_service):
     today = datetime.now(UTC).date()
     export_service.record_tool_call(

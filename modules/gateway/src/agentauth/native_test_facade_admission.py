@@ -12,7 +12,7 @@ import hashlib
 import hmac
 import secrets
 from dataclasses import asdict
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from uuid import UUID
 
 from starlette.concurrency import run_in_threadpool
@@ -28,6 +28,24 @@ from src.shared.schemas.auth import TokenContext
 
 def native_interpreter_request_key(store, tenant, user_id, request_id):
     return store.key(tenant, "REQUEST", digest({"user_id": user_id, "request_id": request_id}))
+
+
+def _priced_hold(prepared):
+    try:
+        quoted = prepared.receipt.quoted_usd
+        reserved = prepared.receipt.reserved_usd
+        cap = prepared._authority["cap_usd"]
+        if (
+            cap != "20"
+            or not isinstance(quoted, str)
+            or quoted != reserved
+            or not (Decimal("0") < Decimal(quoted) <= Decimal(cap))
+            or Decimal(quoted) != prepared._quote.total_usd
+        ):
+            raise ValueError
+    except (AttributeError, InvalidOperation, KeyError, TypeError, ValueError):
+        raise AdmissionRefusedError("native_test_facade_price_unavailable") from None
+    return quoted, reserved, cap
 
 
 class _FacadeEffectAdmission(NativeTestEffectAdmission):
@@ -307,6 +325,7 @@ class NativeFacadeAdmission:
         prepared = await service.prepare_effect(context=context, credential=credential, operation_id=operation_id, body=body)
         if isinstance(prepared, AdmissionReceipt):
             return {"schema_version": "1.0", "native_status": asdict(prepared)}
+        quoted_usd, reserved_usd, run_cap_usd = _priced_hold(prepared)
         dispatch = prepared._operation["facade_dispatch"]
         decision = {
             "schema_version": "1.0",
@@ -325,6 +344,9 @@ class NativeFacadeAdmission:
                 "operation_id": operation_id,
                 "proof": proof,
                 "reservation_id": prepared.receipt.reservation_id,
+                "quoted_usd": quoted_usd,
+                "reserved_usd": reserved_usd,
+                "run_cap_usd": run_cap_usd,
                 "request_sha256": hashlib.sha256(body).hexdigest(),
                 **{key: value for key, value in dispatch.items() if key not in {"proof_sha256", "stateful_session", "interpreter_step"}},
                 "frozen_grants": sorted({effect.tool.replace(".", "___", 1) for effect in approval.effects if effect.action == "call"}),

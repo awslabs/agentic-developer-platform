@@ -273,7 +273,7 @@ def internal_plane(monkeypatch, *, status=200, decision=None, response_headers=N
 
     def sign(url, body, service, region, extra_headers=None):
         assert service == "execute-api" and region == "us-east-1"
-        assert url.endswith("/internal/v1/tools/authorize")
+        assert url.endswith(("/internal/v1/tools/authorize", "/internal/v1/tools/outcome"))
         assert "authorization" not in (extra_headers or {})
         return {"authorization": "AWS4-HMAC-SHA256 signed", **(extra_headers or {})}
 
@@ -288,6 +288,10 @@ def internal_plane(monkeypatch, *, status=200, decision=None, response_headers=N
             return False
 
         async def post(self, url, content, headers):
+            if url.endswith("/tools/outcome"):
+                assert "x-adp-user-authorization" not in headers
+                assert not {"arguments", "result", "payload"} & json.loads(content).keys()
+                return httpx.Response(200, json={"status": "recorded"}, request=httpx.Request("POST", url))
             calls.append((json.loads(content), headers))
             return httpx.Response(
                 status, json=decision or {}, headers=response_headers, request=httpx.Request("POST", url),
@@ -369,14 +373,204 @@ def test_real_facade_authorizer_calls_versioned_plane_before_provider(monkeypatc
     assert len(provider.calls) == 1
 
 
+@pytest.mark.parametrize("unknown", [False, True])
+def test_facade_reports_original_result_and_cleanup_without_payload_or_second_dispatch(monkeypatch, unknown):
+    decision = FakeGateway().decision({"authorization": BEARER["Authorization"]})
+    decision["receipt_id"] = "00000000-0000-4000-8000-000000000088"
+    outcomes = []
+
+    async def authorize(self, body, headers, *, closing=False):
+        if headers.get("authorization") != BEARER["Authorization"]:
+            raise HTTPException(403, "tool authority refused")
+        return decision
+
+    async def recover(self, tool, headers, **kwargs):
+        if headers.get("authorization") != BEARER["Authorization"]:
+            raise HTTPException(403, "tool authority refused")
+        return decision
+
+    async def close_authority(self, tool, headers, execution_id=None):
+        if headers.get("authorization") != BEARER["Authorization"]:
+            raise HTTPException(403, "tool authority refused")
+        return decision
+
+    async def report(self, payload):
+        outcomes.append(payload)
+        return {"status": "recorded"}
+
+    class Provider(FakeAgentCore):
+        async def invoke(self, tool, arguments, authority):
+            if unknown:
+                self.calls.append((tool, arguments, authority))
+                raise RuntimeError("provider response lost")
+            return await super().invoke(tool, arguments, authority)
+
+    monkeypatch.setattr(GatewayAuthorizer, "authorize_call", authorize)
+    monkeypatch.setattr(GatewayAuthorizer, "recover", recover)
+    monkeypatch.setattr(GatewayAuthorizer, "close", close_authority)
+    monkeypatch.setattr(GatewayAuthorizer, "record_outcome", report)
+    provider = Provider()
+    client = TestClient(create_app(agentcore=provider))
+    first = client.post("/agent/tools/call", json=CALL, headers=BEARER)
+    assert first.status_code == (202 if unknown else 200)
+    assert outcomes[0]["result_status"] == ("unknown" if unknown else "confirmed")
+    assert outcomes[0]["request_id"] == CALL["request_id"]
+    assert outcomes[0]["execution_id"] == first.json()["execution_id"]
+    assert outcomes[0]["receipt_id"] == decision["receipt_id"]
+    assert outcomes[0]["tenant_id"] == "tenant-one" and outcomes[0]["user_id"] == "person-one"
+    assert "example" not in json.dumps(outcomes)
+    close = client.post(f'/agent/tools/executions/{first.json()["execution_id"]}/close',
+        params={"tool": CALL["tool"]}, headers=BEARER)
+    assert close.status_code == (202 if unknown else 200)
+    assert outcomes[-1]["cleanup_status"] == ("unknown" if unknown else "confirmed")
+    assert len(provider.calls) == 1
+    foreign = client.post("/agent/tools/call", json=CALL, headers={"Authorization": "Bearer foreign"})
+    assert foreign.status_code == 403 and len(provider.calls) == 1
+
+
+def test_lost_outcome_report_keeps_owned_result_and_retries_without_provider_replay(monkeypatch):
+    decision = FakeGateway().decision({"authorization": BEARER["Authorization"]})
+    decision["receipt_id"] = "00000000-0000-4000-8000-000000000088"
+    delivered = []
+    available = False
+
+    async def authorize(self, body, headers, *, closing=False):
+        return decision
+
+    async def recover(self, tool, headers, **kwargs):
+        if headers.get("authorization") != BEARER["Authorization"]:
+            raise HTTPException(403, "tool authority refused")
+        return decision
+
+    async def report(self, payload):
+        if not available:
+            raise httpx.ConnectError("report transport unavailable")
+        delivered.append(payload)
+        return {"status": "recorded"}
+
+    monkeypatch.setattr(GatewayAuthorizer, "authorize_call", authorize)
+    monkeypatch.setattr(GatewayAuthorizer, "recover", recover)
+    monkeypatch.setattr(GatewayAuthorizer, "record_outcome", report)
+    provider = FakeAgentCore()
+    client = TestClient(create_app(agentcore=provider))
+    first = client.post("/agent/tools/call", json=CALL, headers=BEARER)
+    assert first.status_code == 200 and delivered == [] and len(provider.calls) == 1
+    available = True
+    path = f'/agent/tools/executions/{first.json()["execution_id"]}/operations/{CALL["request_id"]}'
+    recovered = TestClient(create_app(agentcore=provider)).get(path, params={"tool": CALL["tool"]}, headers=BEARER)
+    assert recovered.status_code == 200 and recovered.json() == first.json()
+    assert len(delivered) == 1 and delivered[0]["result_status"] == "confirmed"
+    assert len(provider.calls) == 1
+
+
+def test_provider_error_is_reported_as_result_failure_not_settled_cost(monkeypatch):
+    decision = FakeGateway().decision({"authorization": BEARER["Authorization"]})
+    decision["receipt_id"] = "00000000-0000-4000-8000-000000000088"
+    outcomes = []
+
+    async def authorize(self, body, headers, *, closing=False):
+        return decision
+
+    async def report(self, payload):
+        outcomes.append(payload)
+        return {"status": "recorded"}
+
+    class ErrorProvider(FakeAgentCore):
+        async def invoke(self, tool, arguments, authority):
+            self.calls.append((tool, arguments, authority))
+            return {"jsonrpc": "2.0", "error": {"code": -32000, "message": "provider failed"}}
+
+    monkeypatch.setattr(GatewayAuthorizer, "authorize_call", authorize)
+    monkeypatch.setattr(GatewayAuthorizer, "record_outcome", report)
+    provider = ErrorProvider()
+    response = TestClient(create_app(agentcore=provider)).post("/agent/tools/call", json=CALL, headers=BEARER)
+    assert response.status_code == 200 and response.json()["result_status"] == "error"
+    assert len(outcomes) == 1 and outcomes[0]["result_status"] == "failed"
+    assert not {"settled_cost_usd", "result", "arguments"} & outcomes[0].keys()
+    assert len(provider.calls) == 1
+
+
 @pytest.mark.parametrize("reason", ["tool_rate_limit_exceeded", "tool_budget_exceeded"])
-def test_gateway_tool_limit_is_returned_before_provider_dispatch(monkeypatch, reason):
+@pytest.mark.parametrize(
+    "tool", [
+        "websearch___search",
+        "browser___start",
+        "code_interpreter___start",
+        "github___get_user",
+        "jira___get_issue",
+        "slack___get_user",
+    ],
+)
+def test_gateway_tool_limit_is_returned_before_provider_dispatch(monkeypatch, reason, tool):
     calls = internal_plane(monkeypatch, status=429, decision={"detail": reason}, response_headers={"Retry-After": "12"})
     provider = FakeAgentCore()
-    response = TestClient(create_app(agentcore=provider)).post("/agent/tools/call", json=CALL, headers=BEARER)
+    response = TestClient(create_app(agentcore=provider)).post(
+        "/agent/tools/call", json={**CALL, "tool": tool}, headers=BEARER,
+    )
     assert response.status_code == 429 and response.json() == {"detail": reason}
     assert response.headers["retry-after"] == "12"
     assert len(calls) == 1 and provider.calls == []
+
+
+def test_gateway_same_id_replay_returns_pending_without_provider_dispatch(monkeypatch):
+    receipt_id = "00000000-0000-4000-8000-000000000088"
+    pending = {"schema_version": "1.0", "tool_status": {
+        "status": "pending", "replay": True, "receipt_id": receipt_id,
+        "reservation_status": "unknown", "recovery_path": "/agent/tools/operations/recover",
+    }}
+    calls = internal_plane(
+        monkeypatch, status=202, decision=pending,
+    )
+    provider = FakeAgentCore()
+    response = TestClient(create_app(agentcore=provider)).post("/agent/tools/call", json=CALL, headers=BEARER)
+    assert response.status_code == 202
+    assert response.json() == pending
+    assert len(calls) == 1 and provider.calls == []
+
+
+@pytest.mark.parametrize("unknown", [False, True])
+def test_replay_recovers_original_without_new_dispatch_after_cap_exhaustion(monkeypatch, unknown):
+    decision = FakeGateway().decision({"authorization": BEARER["Authorization"]})
+    decision["receipt_id"] = "00000000-0000-4000-8000-000000000088"
+    admissions = []
+    recoveries = []
+
+    async def authorize(self, body, headers, *, closing=False):
+        if headers.get("authorization") != BEARER["Authorization"]:
+            raise HTTPException(403, "tool authority refused")
+        admissions.append(body.request_id)
+        if len(admissions) == 1:
+            return decision
+        return {"schema_version": "1.0", "tool_status": {
+            "status": "pending", "replay": True, "receipt_id": decision["receipt_id"],
+            "reservation_status": "estimated_hold", "recovery_path": "/agent/tools/operations/recover",
+        }}
+
+    async def recover(self, tool, headers, **kwargs):
+        recoveries.append((tool, kwargs["call"].request_id))
+        return decision
+
+    class Provider(FakeAgentCore):
+        async def invoke(self, tool, arguments, authority):
+            if unknown:
+                self.calls.append((tool, arguments, authority))
+                raise RuntimeError("provider reply lost")
+            return await super().invoke(tool, arguments, authority)
+
+    monkeypatch.setattr(GatewayAuthorizer, "authorize_call", authorize)
+    monkeypatch.setattr(GatewayAuthorizer, "recover", recover)
+    provider = Provider()
+    client = TestClient(create_app(agentcore=provider))
+    first = client.post("/agent/tools/call", json=CALL, headers=BEARER)
+    assert first.status_code == (202 if unknown else 200)
+    assert first.json()["receipt_id"] == decision["receipt_id"]
+    repeated = TestClient(create_app(agentcore=provider)).post("/agent/tools/call", json=CALL, headers=BEARER)
+    assert repeated.status_code == first.status_code and repeated.json() == first.json()
+    assert len(admissions) == 2 and recoveries == [(CALL["tool"], server.UUID(CALL["request_id"]))]
+    assert len(provider.calls) == 1
+    foreign = client.post("/agent/tools/call", json=CALL, headers={"Authorization": "Bearer foreign"})
+    assert foreign.status_code == 403 and decision["receipt_id"] not in foreign.text
+    assert len(provider.calls) == 1
 
 
 def test_gateway_limit_cannot_inject_retry_header_or_detail(monkeypatch):

@@ -198,6 +198,10 @@ def test_lease_end_at_internal_plane_refuses_next_call_without_forwarding(monkey
     gateway_calls = []
 
     def gateway(request):
+        if request.url.path.endswith("/tools/outcome"):
+            assert "x-adp-run-credential" not in request.headers
+            assert not {"arguments", "result"} & json.loads(request.content).keys()
+            return httpx.Response(200, json={"status": "recorded"})
         gateway_calls.append(json.loads(request.content))
         assert request.headers["x-adp-run-credential"] == HEADERS["x-adp-run-credential"]
         if not lease_active:
@@ -232,8 +236,11 @@ def test_crew_proofs_are_signed_for_authorization_and_receipts_remain_owner_boun
     revoked = False
 
     def sign(url, body, service, region, extra_headers):
-        signed_proofs.append(extra_headers)
-        assert extra_headers == headers
+        if url.endswith("/tools/outcome"):
+            assert extra_headers == {}
+        else:
+            signed_proofs.append(extra_headers)
+            assert extra_headers == headers
         return {"authorization": "AWS4-HMAC-SHA256 synthetic", **extra_headers}
 
     monkeypatch.setattr(server, "signed_headers", sign)
@@ -242,6 +249,9 @@ def test_crew_proofs_are_signed_for_authorization_and_receipts_remain_owner_boun
     def authorize(request):
         assert request.headers["authorization"] == "AWS4-HMAC-SHA256 synthetic"
         assert "x-adp-user-authorization" not in request.headers
+        if request.url.path.endswith("/tools/outcome"):
+            assert not {"arguments", "result"} & json.loads(request.content).keys()
+            return httpx.Response(200, json={"status": "recorded"})
         action = json.loads(request.content).get("action", "call")
         if revoked and action == "call":
             return httpx.Response(403, json={"detail": "tool_not_consented"})

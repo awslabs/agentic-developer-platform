@@ -197,6 +197,7 @@ class ExecutionStore:
         if execution_id is None:
             execution_item = self._execution_item(identifier, tool, owner, operation["binding"]["S"],
                                                   deadline, frozen_grants)
+            execution_item["original_request_id"] = {"S": str(request_id)}
             execution_item["accepted_operations"] = {"N": "1"}
             execution_item["unresolved_operations"] = {"N": "1"}
             if native is not None:
@@ -390,6 +391,21 @@ class ExecutionStore:
         )) or not self._permits(item, tool):
             raise HTTPException(404, "not found")
         return item["tool"]["S"]
+
+    def original_operation(self, execution_id: UUID, tool: str, decision):
+        original_tool = self.root_tool(execution_id, tool, decision)
+        try:
+            root = self._client().get_item(TableName=self._table(),
+                Key={"execution_id": {"S": str(execution_id)}}, ConsistentRead=True).get("Item", {})
+            request_id = root.get("original_request_id", {}).get("S")
+        except (ClientError, BotoCoreError):
+            raise HTTPException(503, "tool execution store unavailable") from None
+        if not request_id:
+            return None
+        try:
+            return self.lookup(execution_id, UUID(request_id), original_tool, decision)
+        except ValueError:
+            raise HTTPException(503, "tool execution store unavailable") from None
 
     def close(self, execution_id: UUID, tool: str, decision):
         owner = decision.principal

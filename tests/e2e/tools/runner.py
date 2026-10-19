@@ -37,6 +37,8 @@ from tests.e2e.tools.access_scenarios import ACCESS_LIVE_FIXTURE, access_verdict
 from tests.e2e.tools.cleanup_integration import cleanup_ac01, cleanup_ac02, cleanup_ac03, cleanup_ac04
 from tests.e2e.tools.knowledge_integration import KNOWLEDGE_OPERATIONS, knowledge_ac01, knowledge_ac02, knowledge_ac03, knowledge_ac04
 from tests.e2e.tools.credential_integration import broker_ac01, broker_ac02, broker_ac03, broker_ac04
+from tests.e2e.tools.governance_integration import FAMILIES as GOVERNANCE_FAMILIES
+from tests.e2e.tools.governance_integration import governance_ac01, governance_ac02, governance_ac03, governance_ac04_link
 from tests.e2e.tools.oauth_integration import oauth_ac01, oauth_ac02, oauth_ac03, oauth_ac04
 from tests.e2e.tools.github_integration import github_ac01, github_ac02, github_ac03, github_ac04
 from tests.e2e.tools.release_observer import from_environment as release_observer_from_environment, private_json
@@ -108,6 +110,10 @@ SCENARIOS = tuple(
     Scenario("SCN-8073-02", ("AC-02",), "broker_ac02"),
     Scenario("SCN-8073-03", ("AC-03",), "broker_ac03"),
     Scenario("SCN-8073-04", ("AC-04",), "broker_ac04"),
+    Scenario("SCN-8078-01", ("AC-01",), "governance_ac01"),
+    Scenario("SCN-8078-02", ("AC-02",), "governance_ac02"),
+    Scenario("SCN-8078-03", ("AC-03",), "governance_ac03"),
+    Scenario("SCN-8078-04", ("AC-04",), "governance_ac04"),
     Scenario("SCN-8074-01", ("AC-01",), "oauth_ac01"),
     Scenario("SCN-8074-02", ("AC-02",), "oauth_ac02"),
     Scenario("SCN-8074-03", ("AC-03",), "oauth_ac03"),
@@ -1138,7 +1144,8 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
              cleanup_driver_factory=None, cleanup_observer=None, live=False,
              contract_fixture=None, pinned_client_factory=None, release_manifest=None, release_observer=None,
              release_source_revision=None, release_account=None, client_fixture=None,
-             client_refresh_file=None, cell_filter=None, recovery_root=None):
+             client_refresh_file=None, cell_filter=None, recovery_root=None, governance_fixture=None,
+             governance_observer=None):
     if not IMAGE.fullmatch(facade_image) or not IMAGE.fullmatch(gateway_image) or not REVISION.fullmatch(gateway_revision):
         raise ValueError("verified gateway and façade images and expected revision required")
     report = {"evidence_schema": "workflow-evaluation/v1", "schema_version": 1,
@@ -1197,6 +1204,11 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
                            else [("cli", "search")] if case.action in {"knowledge_ac02", "knowledge_ac03"}
                            else [(client_name, "broker") for client_name in CLIENTS] if case.action == "broker_ac04"
                            else [("cli", "broker")] if case.action in {"broker_ac01", "broker_ac02", "broker_ac03"}
+                           else [("cli", family) for family in GOVERNANCE_FAMILIES] if case.action == "governance_ac01"
+                           else [("cli", "replay")] if case.action == "governance_ac02"
+                           else [("cli", "activity")] if case.action == "governance_ac03"
+                           else [(client_name, tool) for client_name in CLIENTS for tool in ("search", "interpreter", "browser")]
+                                if case.action == "governance_ac04"
                            else [("cli", "github")] if case.action in {"oauth_ac01", "oauth_ac02", "oauth_ac03", "github_ac01", "github_ac02", "github_ac03"}
                            else [(client_name, "github") for client_name in CLIENTS] if case.action in {"oauth_ac04", "github_ac04"}
                            else [("cli", "gateway")] if case.action == "access_live"
@@ -1215,9 +1227,11 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
                 row.update({"issue_number": int(match[1]), "local_scenario_id": "SCN-" + match[2]})
                 row["tags"].insert(1, "@story " + match[1])
         release_only = all(case.action in {"release_ac01", "release_ac02", "release_ac03", "release_ac04"} for case in selected)
+        governance_only = all(case.action.startswith("governance_ac") for case in selected)
         client_only = all(case.action in {"client_install", "client_matrix", "client_faults", "client_evidence",
-                                          "search_ac04", "interpreter_ac04"} for case in selected)
-        if not release_only:
+                                          "search_ac04", "interpreter_ac04", "governance_ac01",
+                                          "governance_ac02", "governance_ac03", "governance_ac04"} for case in selected)
+        if not release_only and not governance_only:
             verify_gateway(gateway_url)
         reserved_cost_usd = 0
         estimated_all_in = Decimal("0")
@@ -1226,6 +1240,26 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
                 if client is not None and client_name == "cli" and case.action != "contract_ac04":
                     row["client_version"] = client.version
                 try:
+                    if case.action.startswith("governance_ac"):
+                        row["evidence_scope"] = "deployed-target" if live else "repository-integration"
+                        report["live_attestation"] = False
+                        if live:
+                            row["status"] = "blocked"
+                            row["reason"] = "approved all-in envelope and independent provider/export/cleanup readback unavailable"
+                            continue
+                        observation = (governance_fixture or {}).get(case.action, {}).get(
+                            client_name + ":" + tool if case.action == "governance_ac04" else tool)
+                        if observation is None:
+                            row["status"] = "blocked"
+                            row["reason"] = "isolated governance observation unavailable"
+                            continue
+                        row["observations"] = (governance_ac01(tool, observation)
+                                               if case.action == "governance_ac01"
+                                               else governance_ac02(observation) if case.action == "governance_ac02"
+                                               else governance_ac03(observation) if case.action == "governance_ac03"
+                                               else governance_ac04_link(client_name, tool, observation, governance_observer))
+                        row["status"] = "pass"
+                        continue
                     if case.action in {"release_ac01", "release_ac02", "release_ac03"}:
                         row["evidence_scope"] = "repository-integration"
                         row["cleanup"] = {"status": "not-required", "provider_termination": "not-started"}

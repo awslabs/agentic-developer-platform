@@ -131,6 +131,8 @@ class ActivityService:
         task_id: str | None = None,
         story_id: str | None = None,
         team_id: str | None = None,
+        request_id: str | None = None,
+        execution_id: str | None = None,
     ) -> None:
         item = {
             "event_id": f"tool#{receipt_id}",
@@ -144,7 +146,15 @@ class ActivityService:
             "receipt_id": receipt_id,
             "call_id": receipt_id,
             "estimated_cost_usd": estimated_cost_usd,
+            "settled_cost_usd": None,
+            "accounting_status": "estimate_only",
+            "observed_usage_status": "not_observed",
+            "reservation_status": "estimated_hold",
         }
+        if request_id:
+            item["request_id"] = request_id
+        if execution_id:
+            item["execution_id"] = execution_id
         if run_id:
             item["run_id"] = run_id
         if team_id:
@@ -154,6 +164,77 @@ class ActivityService:
         if story_id:
             item["story_id"] = story_id
         self._table.put_item(Item=item, ConditionExpression="attribute_not_exists(event_id)")
+
+    def record_tool_outcome(
+        self,
+        *,
+        receipt_id: str,
+        tenant_id: str,
+        user_id: str,
+        team_id: str,
+        run_id: str | None,
+        tool: str,
+        request_id: str,
+        execution_id: str,
+        result_status: str,
+        cleanup_status: str | None = None,
+    ) -> None:
+        response = self._table.query(
+            KeyConditionExpression=Key("event_id").eq(f"tool#{receipt_id}"),
+            ConsistentRead=True,
+            Limit=2,
+        )
+        items = response.get("Items", [])
+        if len(items) != 1:
+            raise ValueError("tool activity not found")
+        item = items[0]
+        identity = {
+            "channel": "tool",
+            "status": "tool_authorized",
+            "receipt_id": receipt_id,
+            "tenant_id": tenant_id,
+            "user_id": user_id,
+            "team_id": team_id,
+            "run_id": run_id,
+            "tool_name": tool,
+            "request_id": request_id,
+        }
+        if any(item.get(key) != value for key, value in identity.items()):
+            raise ValueError("tool activity not found")
+        if item.get("execution_id") not in (None, execution_id):
+            raise ValueError("tool activity not found")
+
+        previous_result = item.get("result_status")
+        previous_cleanup = item.get("cleanup_status")
+        terminal = {"confirmed", "failed"}
+        if previous_result in terminal and result_status != previous_result:
+            result_status = previous_result
+        if previous_cleanup == "confirmed":
+            cleanup_status = "confirmed"
+        if cleanup_status is None:
+            cleanup_status = previous_cleanup
+        condition = Attr("event_id").exists()
+        for key, value in identity.items():
+            condition &= Attr(key).eq(value) if value is not None else Attr(key).not_exists()
+        condition &= Attr("execution_id").eq(execution_id) if item.get("execution_id") else Attr("execution_id").not_exists()
+        for key, value in (("result_status", previous_result), ("cleanup_status", previous_cleanup)):
+            condition &= Attr(key).eq(value) if value is not None else Attr(key).not_exists()
+
+        updates = {"execution_id": execution_id, "result_status": result_status}
+        if cleanup_status is not None:
+            updates["cleanup_status"] = cleanup_status
+        try:
+            self._table.update_item(
+                Key={"event_id": item["event_id"], "arrived_at": item["arrived_at"]},
+                UpdateExpression="SET " + ", ".join(f"#{key} = :{key}" for key in updates),
+                ExpressionAttributeNames={f"#{key}": key for key in updates},
+                ExpressionAttributeValues={f":{key}": value for key, value in updates.items()},
+                ConditionExpression=condition,
+            )
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                raise ValueError("tool activity changed") from None
+            raise
 
     def export_tool_calls(self, *, tenant_id: str, since: date, until: date, format: str) -> bytes:
         if until < since:
@@ -173,6 +254,14 @@ class ActivityService:
             "run_id",
             "occurred_at",
             "decision",
+            "settled_cost_usd",
+            "accounting_status",
+            "observed_usage_status",
+            "reservation_status",
+            "request_id",
+            "execution_id",
+            "result_status",
+            "cleanup_status",
         )
         rows = []
         query = {
@@ -197,6 +286,14 @@ class ActivityService:
                         "team_id": item.get("team_id"),
                         "tool": item["tool_name"],
                         "estimated_cost_usd": item.get("estimated_cost_usd"),
+                        "settled_cost_usd": item.get("settled_cost_usd"),
+                        "accounting_status": item.get("accounting_status", "unknown"),
+                        "observed_usage_status": item.get("observed_usage_status", "unknown"),
+                        "reservation_status": item.get("reservation_status", "unknown"),
+                        "request_id": item.get("request_id"),
+                        "execution_id": item.get("execution_id"),
+                        "result_status": item.get("result_status", "unknown"),
+                        "cleanup_status": item.get("cleanup_status", "unknown"),
                         "receipt_id": item["receipt_id"],
                         "run_id": item.get("run_id"),
                         "occurred_at": item["arrived_at"],
@@ -217,7 +314,9 @@ class ActivityService:
         import pyarrow as pa
         import pyarrow.parquet as pq
 
-        schema = pa.schema([pa.field(name, pa.decimal128(20, 10) if name == "estimated_cost_usd" else pa.string()) for name in fields])
+        schema = pa.schema(
+            [pa.field(name, pa.decimal128(20, 10) if name in {"estimated_cost_usd", "settled_cost_usd"} else pa.string()) for name in fields]
+        )
         stream = io.BytesIO()
         pq.write_table(pa.Table.from_pylist(rows, schema=schema), stream)
         return stream.getvalue()
@@ -585,6 +684,14 @@ class ActivityService:
             tool_name=item.get("tool_name") if item.get("channel") == "tool" else None,
             receipt_id=item.get("receipt_id") if item.get("channel") == "tool" else None,
             estimated_cost_usd=item.get("estimated_cost_usd") if item.get("channel") == "tool" else None,
+            settled_cost_usd=item.get("settled_cost_usd") if item.get("channel") == "tool" else None,
+            accounting_status=item.get("accounting_status", "unknown") if item.get("channel") == "tool" else None,
+            observed_usage_status=item.get("observed_usage_status", "unknown") if item.get("channel") == "tool" else None,
+            reservation_status=item.get("reservation_status", "unknown") if item.get("channel") == "tool" else None,
+            request_id=item.get("request_id") if item.get("channel") == "tool" else None,
+            execution_id=item.get("execution_id") if item.get("channel") == "tool" else None,
+            result_status=item.get("result_status", "unknown") if item.get("channel") == "tool" else None,
+            cleanup_status=item.get("cleanup_status", "unknown") if item.get("channel") == "tool" else None,
             # Issue #4176: derived, not stored. "unverifiable" means we could not
             # learn whether this run is alive — it is NOT a claim that it exited.
             # Issue #4235: dated from `status_updated_at` (last signal) so a

@@ -32,6 +32,9 @@ def fixture():
         execution_id=execution,
         proof="a" * 43,
         reservation_id=decision.receipt_id,
+        quoted_usd="8",
+        reserved_usd="8",
+        run_cap_usd="20",
         request_sha256=hashlib.sha256(
             canonical_call({"schema_version": "1.0", "action": "call", **call.model_dump(mode="json")})
         ).hexdigest(),
@@ -61,6 +64,21 @@ def fixture():
         clock=lambda: 1000,
     )
     return handoff, call, decision
+
+
+@pytest.mark.parametrize("change", [
+    {"quoted_usd": None}, {"quoted_usd": "0"}, {"quoted_usd": "NaN"},
+    {"quoted_usd": "21"}, {"reserved_usd": "7"}, {"run_cap_usd": "100"},
+])
+async def test_native_handoff_refuses_unpriced_or_unreserved_dispatch(change):
+    handoff, call, decision = fixture()
+    with pytest.raises(ValueError):
+        admission = NativeAdmission.model_validate({**handoff.admission.model_dump(), **change})
+        NativeFacadeHandoff(
+            gateway=handoff.gateway, admission=admission, call=call,
+            headers=handoff.headers, decision=decision, clock=lambda: 1000,
+        )
+    handoff.gateway.dispatch_native.assert_not_awaited()
 
 
 async def test_exact_door_arguments_and_separate_signed_native_descriptor():

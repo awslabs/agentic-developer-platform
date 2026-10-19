@@ -5,14 +5,18 @@ from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
+from uuid import uuid4
 
+import boto3
 import pytest
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
+from moto import mock_aws
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from src.activity.service import ActivityService
 from src.agentauth.bootstrap import BootstrapRefusedError
 from src.agentauth.execution import ExecutionStateError
 from src.agentauth.native_test_enrollment import NativeTestStore
@@ -24,6 +28,7 @@ from src.budget.reservations import ReservationOutcome
 from src.internal import tools_authorize as routes
 from src.internal import tools_catalogue
 from src.internal.tool_entitlements import effective_entitlement as real_effective_entitlement
+from src.internal.tools_admissions import ToolCallAdmission
 from src.internal.tools_policy import ToolsPolicyStore
 from src.shared.database import get_db
 from src.shared.models.budget import BudgetUsage
@@ -103,6 +108,149 @@ def decision_api(monkeypatch):
     app.dependency_overrides[routes.get_agent_runtime] = lambda: runtime
     app.dependency_overrides[get_db] = lambda: db
     return TestClient(app), runtime, read, policy, budget, db
+
+
+@mock_aws
+def test_same_id_gateway_retry_reuses_first_budget_and_receipt(decision_api, monkeypatch):
+    client, runtime, _, _, budget, _ = decision_api
+    store = boto3.client("dynamodb", region_name="us-east-1")
+    store.create_table(
+        TableName="authority",
+        BillingMode="PAY_PER_REQUEST",
+        KeySchema=[{"AttributeName": "pk", "KeyType": "HASH"}, {"AttributeName": "sk", "KeyType": "RANGE"}],
+        AttributeDefinitions=[{"AttributeName": "pk", "AttributeType": "S"}, {"AttributeName": "sk", "AttributeType": "S"}],
+    )
+    runtime.store.client = store
+    client.app.state.native_test_runtime.store.document = Mock(return_value=None)
+    rate = AsyncMock(return_value=SimpleNamespace(allowed=True))
+    monkeypatch.setattr(routes, "get_rate_limit_service", lambda request: SimpleNamespace(consume_tool_rate_limit=rate))
+    payload = {**BODY, "request_id": str(uuid4())}
+    first = client.post("/internal/v1/tools/authorize", json=payload, headers=HEADERS)
+    rate.return_value = SimpleNamespace(allowed=False, retry_after_seconds=12)
+    budget.return_value = SimpleNamespace(allowed=False, deny_reason=DenyReason.BUDGET_EXCEEDED)
+    repeated = client.post("/internal/v1/tools/authorize", json=payload, headers=HEADERS)
+    assert first.status_code == 200 and repeated.status_code == 202
+    assert repeated.json() == {
+        "schema_version": "1.0",
+        "tool_status": {
+            "status": "pending",
+            "replay": True,
+            "receipt_id": first.json()["receipt_id"],
+            "reservation_status": "estimated_hold",
+            "recovery_path": "/agent/tools/operations/recover",
+        },
+    }
+    assert budget.await_count == rate.await_count == 1
+    assert budget.await_args.kwargs["request_id"] == first.json()["receipt_id"]
+    client.app.state.tool_activity_recorder.assert_called_once()
+    assert client.app.state.tool_activity_recorder.call_args.kwargs["request_id"] == payload["request_id"]
+    assert client.app.state.tool_activity_recorder.call_args.kwargs["execution_id"] is None
+    changed = client.post("/internal/v1/tools/authorize", json={**payload, "arguments": {"query": "other"}}, headers=HEADERS)
+    assert changed.status_code == 409
+    assert budget.await_count == rate.await_count == 1
+
+
+@mock_aws
+def test_lost_admission_reply_retains_original_hold_and_rejects_foreign_run(decision_api, monkeypatch):
+    client, runtime, _, _, budget, _ = decision_api
+    store = boto3.client("dynamodb", region_name="us-east-1")
+    store.create_table(
+        TableName="authority",
+        BillingMode="PAY_PER_REQUEST",
+        KeySchema=[{"AttributeName": "pk", "KeyType": "HASH"}, {"AttributeName": "sk", "KeyType": "RANGE"}],
+        AttributeDefinitions=[{"AttributeName": "pk", "AttributeType": "S"}, {"AttributeName": "sk", "AttributeType": "S"}],
+    )
+    runtime.store.client = store
+    client.app.state.native_test_runtime.store.document = Mock(return_value=None)
+    rate = AsyncMock(return_value=SimpleNamespace(allowed=True))
+    monkeypatch.setattr(routes, "get_rate_limit_service", lambda request: SimpleNamespace(consume_tool_rate_limit=rate))
+
+    def lost_reply(self):
+        raise HTTPException(503, "tool admission unavailable")
+
+    monkeypatch.setattr(ToolCallAdmission, "finish", lost_reply)
+    payload = {**BODY, "request_id": str(uuid4())}
+    first = client.post("/internal/v1/tools/authorize", json=payload, headers=HEADERS)
+    assert first.status_code == 503
+    retained = store.get_item(
+        TableName="authority",
+        Key={
+            "pk": {"S": "TENANT#tenant-one"},
+            "sk": {"S": f"TOOLS_CALL#{HUMAN}#{payload['request_id']}"},
+        },
+        ConsistentRead=True,
+    )["Item"]
+    receipt_id = retained["receipt_id"]["S"]
+    assert retained["status"]["S"] == "claimed"
+    assert budget.await_args.kwargs["request_id"] == receipt_id
+    repeated = client.post("/internal/v1/tools/authorize", json=payload, headers=HEADERS)
+    assert repeated.status_code == 202
+    assert repeated.json()["tool_status"] == {
+        "status": "pending",
+        "replay": True,
+        "receipt_id": receipt_id,
+        "reservation_status": "unknown",
+        "recovery_path": "/agent/tools/operations/recover",
+    }
+    assert budget.await_count == rate.await_count == 1
+    runtime.authenticate.return_value[1].invocation_id = "foreign-run"
+    foreign = client.post("/internal/v1/tools/authorize", json=payload, headers=HEADERS)
+    assert foreign.status_code in (403, 404, 409) and receipt_id not in foreign.text
+    assert budget.await_count == rate.await_count == 1
+
+
+@mock_aws
+def test_signed_tool_outcome_requires_original_owner_and_cannot_claim_settlement(decision_api, monkeypatch):
+    client = decision_api[0]
+    resource = boto3.resource("dynamodb", region_name="us-east-1")
+    resource.create_table(
+        TableName="tool-outcome-test",
+        BillingMode="PAY_PER_REQUEST",
+        KeySchema=[{"AttributeName": "event_id", "KeyType": "HASH"}, {"AttributeName": "arrived_at", "KeyType": "RANGE"}],
+        AttributeDefinitions=[{"AttributeName": "event_id", "AttributeType": "S"}, {"AttributeName": "arrived_at", "AttributeType": "S"}],
+    )
+    service = ActivityService(table_name="tool-outcome-test", dynamodb_resource=resource)
+    receipt_id, request_id, execution_id = str(uuid4()), str(uuid4()), str(uuid4())
+    service.record_tool_call(
+        receipt_id=receipt_id,
+        request_id=request_id,
+        user_id=HUMAN,
+        tenant_id="tenant-one",
+        team_id="team-one",
+        tool="websearch___search",
+        estimated_cost_usd=Decimal("0.05"),
+        run_id="run-one",
+    )
+    monkeypatch.setenv("WEBHOOK_EVENTS_TABLE", "tool-outcome-test")
+    monkeypatch.setattr(routes, "ActivityService", lambda **kwargs: service)
+    payload = {
+        "schema_version": "1.0",
+        "receipt_id": receipt_id,
+        "tenant_id": "tenant-one",
+        "user_id": HUMAN,
+        "team_id": "team-one",
+        "run_id": "run-one",
+        "tool": "websearch___search",
+        "request_id": request_id,
+        "execution_id": execution_id,
+        "result_status": "unknown",
+    }
+    path = "/internal/v1/tools/outcome"
+    for changed in ({"tenant_id": "foreign"}, {"request_id": str(uuid4())}, {"run_id": "foreign"}):
+        refused = client.post(path, json={**payload, **changed})
+        assert refused.status_code == 404 and receipt_id not in refused.text
+    for invalid in ({"settled_cost_usd": "0"}, {"result": {"private": "secret"}}):
+        assert client.post(path, json={**payload, **invalid}).status_code == 422
+    assert client.post(path, json=payload).json() == {"status": "recorded"}
+    confirmed = client.post(path, json={**payload, "result_status": "confirmed", "cleanup_status": "confirmed"})
+    assert confirmed.status_code == 200
+    item = service._table.scan()["Items"][0]
+    assert item["result_status"] == item["cleanup_status"] == "confirmed"
+    assert item["settled_cost_usd"] is None and item["execution_id"] == execution_id
+    assert not {"result", "arguments", "credential"} & item.keys()
+    monkeypatch.setattr(routes, "verified_caller_identity", lambda request, settings: None)
+    assert client.post(path, json=payload).status_code == 403
+    assert service._table.scan()["Items"][0]["result_status"] == "confirmed"
 
 
 @pytest.mark.parametrize("agent_consent", [True, False, None])
@@ -271,6 +419,8 @@ def test_verified_run_receives_only_server_resolved_principal(decision_api):
         tool=BODY["tool"],
         estimated_cost_usd=Decimal("0.05"),
         run_id="run-one",
+        request_id=None,
+        execution_id=None,
         task_id=None,
         story_id=None,
     )
@@ -347,7 +497,7 @@ def test_tool_activity_store_must_be_configured(decision_api, monkeypatch):
     monkeypatch.delenv("WEBHOOK_EVENTS_TABLE")
     reply = client.post("/internal/v1/tools/authorize", json=BODY, headers=HEADERS)
     assert reply.status_code == 503 and reply.json() == {"detail": "tool activity unavailable"}
-    assert budget.await_count == 1
+    budget.assert_not_awaited()
     client.app.state.tool_activity_recorder.assert_not_called()
 
 
@@ -668,6 +818,22 @@ def test_missing_or_invalid_provider_ceiling_refused(decision_api):
         policy["tool_max_cost_usd"] = ceiling
         assert client.post("/internal/v1/tools/authorize", json=BODY, headers=HEADERS).status_code == 403
     budget.assert_not_awaited()
+
+
+@pytest.mark.parametrize("tool", ["websearch___search", "browser___start", "code_interpreter___start"])
+def test_budget_denial_covers_paid_tool_families(decision_api, tool):
+    client, _, _, policy, budget, _ = decision_api
+    permission = tool.replace("___", ".", 1)
+    policy["allowed_tools"] = [permission]
+    policy["consented_tools"] = [permission]
+    policy["tool_max_cost_usd"] = {permission: "0.05"}
+    budget.return_value = SimpleNamespace(allowed=False, deny_reason=DenyReason.BUDGET_EXCEEDED)
+    reply = client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "tool": tool}, headers=HEADERS)
+    assert reply.status_code == 429 and reply.json() == {"detail": "tool_budget_exceeded"}
+    assert reply.headers["retry-after"] == "60"
+    budget.assert_awaited_once()
+    assert budget.await_args.kwargs["reserve"] is True
+    client.app.state.tool_activity_recorder.assert_not_called()
 
 
 def test_budget_denial_and_wrong_tenant_fail_closed(decision_api):

@@ -4,6 +4,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import logging
 import os
 import re
 import time
@@ -187,12 +188,19 @@ class GatewayAuthorizer:
     async def dispatch_native(self, payload, proof, headers):
         return await self._request({"call": payload, "proof": proof}, headers, dispatch=True)
 
-    async def _request(self, payload, headers, *, dispatch=False):
+    async def record_outcome(self, payload):
+        return await self._request(payload, {}, outcome=True)
+
+    async def _request(self, payload, headers, *, dispatch=False, outcome=False):
         url = os.environ["ADP_TOOLS_INTERNAL_AUTH_URL"]
         if dispatch:
             if not url.endswith("/tools/authorize"):
                 raise ValueError("Invalid native dispatch URL")
             url = url.removesuffix("/tools/authorize") + "/tools/native-dispatch"
+        if outcome:
+            if not url.endswith("/tools/authorize"):
+                raise ValueError("Invalid tool outcome URL")
+            url = url.removesuffix("/tools/authorize") + "/tools/outcome"
         body = canonical(payload)
         proofs = {}
         for name in ("x-adp-run-credential", "x-adp-workload-token", "x-adp-chat-capability",
@@ -538,6 +546,38 @@ def create_app(*, gateway=None, agentcore=None):
             if isinstance(authorizer, GatewayAuthorizer) and "native_status" in authorized:
                 return JSONResponse(status_code=202, content=authorized,
                                     headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
+            if isinstance(authorizer, GatewayAuthorizer) and "tool_status" in authorized:
+                status = authorized["tool_status"]
+                if (native_requested or authorized.get("schema_version") != "1.0"
+                        or set(authorized) != {"schema_version", "tool_status"}
+                        or not isinstance(status, dict)
+                        or set(status) != {"status", "replay", "receipt_id", "reservation_status", "recovery_path"}
+                        or status["status"] != "pending" or status["replay"] is not True
+                        or status["reservation_status"] not in {"unknown", "estimated_hold"}
+                        or status["recovery_path"] != "/agent/tools/operations/recover"
+                        or type(status["receipt_id"]) is not str
+                        or str(UUID(status["receipt_id"])) != status["receipt_id"]):
+                    raise HTTPException(503, "tool authority unavailable")
+                if status["reservation_status"] == "estimated_hold":
+                    ownership = await recover(request, body.tool, body)
+                    try:
+                        original = await asyncio.to_thread(
+                            executions.recover_request, body.request_id, body.tool, body.arguments,
+                            ownership, body.ttl_seconds, body.execution_id,
+                        )
+                    except HTTPException as exc:
+                        if exc.status_code != 404:
+                            raise
+                    else:
+                        if original["receipt_id"]["S"] != status["receipt_id"]:
+                            raise HTTPException(503, "tool admission receipt mismatch")
+                        original_receipt = await operation_receipt(original, body.tool, ownership)
+                        return JSONResponse(
+                            status_code=200 if original_receipt["status"] == "confirmed" else 202,
+                            content=original_receipt, headers={"Cache-Control": "no-store"},
+                        )
+                return JSONResponse(status_code=202, content=authorized,
+                                    headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
             decision = Decision.model_validate(authorized)
             native_interpreter_close = (
                 native_requested and closing and body.tool == INTERPRETER_CLOSE
@@ -691,12 +731,13 @@ def create_app(*, gateway=None, agentcore=None):
                                                     body.request_id, body.tool, decision, operation)
             receipt = await operation_receipt(operation, body.tool, decision)
             if body.tool == "websearch___search" and receipt["status"] != "confirmed":
-                return search_unknown_response(operation)
+                return await search_unknown_response(operation, decision)
             return JSONResponse(status_code=200 if receipt["status"] == "confirmed" else 202, content=receipt)
         if body.tool in {INTERPRETER_START, BROWSER_START}:
             decision = decision.model_copy(update={"execution_deadline_at": int(
                 operation["execution_deadline_at"]["N"])})
         await asyncio.to_thread(executions.dispatched, operation_key)
+        operation["dispatch_intent"] = {"S": "dispatched"}
         operation["status"] = {"S": "unknown"}
         try:
             arguments = body.arguments
@@ -716,6 +757,7 @@ def create_app(*, gateway=None, agentcore=None):
                     await asyncio.to_thread(executions.close, body.execution_id, BROWSER_START, decision)
             result = await provider.invoke(body.tool, arguments, decision)
         except (httpx.HTTPError, BotoCoreError, ClientError, ValueError, KeyError, RuntimeError):
+            await record_operation(operation, executions.receipt(operation), decision)
             return JSONResponse(status_code=202, content=executions.receipt(operation))
         tool_result = result.get("result") if isinstance(result, dict) else None
         search_result = tool_result.get("result") if isinstance(tool_result, dict) else None
@@ -725,7 +767,7 @@ def create_app(*, gateway=None, agentcore=None):
                     or search_result.get("request_id") != str(body.request_id)
                     or search_result.get("receipt_id") != operation["receipt_id"]["S"]
                     or not search_artifact_valid(search_result)):
-                return search_unknown_response(operation, search_result)
+                return await search_unknown_response(operation, decision, search_result)
         if interpreter_operation is not None:
             if (not isinstance(search_result, dict) or not isinstance(tool_result, dict) or
                     not interpreter_receipt_matches(operation["operation_execution_id"]["S"],
@@ -741,6 +783,7 @@ def create_app(*, gateway=None, agentcore=None):
                     (interpreter_operation == "close" and
                      (search_result.get("termination_confirmed") is not True or
                       search_result.get("status") != "confirmed"))):
+                await record_operation(operation, executions.receipt(operation), decision)
                 return JSONResponse(status_code=202, content=executions.receipt(operation))
             if search_result["status"] == "failed":
                 result = {**result, "result": {**tool_result, "isError": True}}
@@ -756,12 +799,14 @@ def create_app(*, gateway=None, agentcore=None):
                      (search_result["status"] != "confirmed" or
                       not isinstance(search_result.get("result"), dict) or
                       search_result["result"].get("termination_confirmed") is not True))):
+                await record_operation(operation, executions.receipt(operation), decision)
                 return JSONResponse(status_code=202, content=executions.receipt(operation))
             if search_result["status"] == "failed":
                 result = {**result, "result": {**tool_result, "isError": True}}
         try:
             confirmed = await asyncio.to_thread(executions.confirmed, operation_key, result)
         except HTTPException:
+            await record_operation(operation, executions.receipt(operation), decision)
             return JSONResponse(status_code=202, content=executions.receipt(operation))
         if interpreter_operation == "close":
             await asyncio.to_thread(executions.confirm_closed, body.execution_id, INTERPRETER_START, decision,
@@ -783,6 +828,43 @@ def create_app(*, gateway=None, agentcore=None):
             result = result.get("result")
         return None
 
+    async def record_operation(operation, receipt, decision):
+        if (not isinstance(authorizer, GatewayAuthorizer) or decision.native_admission is not None
+                or decision.native_cleanup is not None
+                or operation.get("dispatch_intent", {}).get("S") != "dispatched"):
+            return
+        payload = {
+            "schema_version": "1.0", "receipt_id": operation["receipt_id"]["S"],
+            "tenant_id": decision.principal.tenant_id,
+            "user_id": decision.principal.user_id,
+            "team_id": decision.principal.team_id,
+            "run_id": decision.run_id,
+            "tool": operation["tool"]["S"],
+            "request_id": operation["request_id"]["S"],
+            "execution_id": operation["operation_execution_id"]["S"],
+            "result_status": ("failed" if receipt.get("result_status") == "error" else
+                              "confirmed" if receipt["status"] == "confirmed" else "unknown"),
+            **({"cleanup_status": receipt["cleanup_status"]} if "cleanup_status" in receipt else {}),
+        }
+        try:
+            await authorizer.record_outcome(payload)
+        except (HTTPException, httpx.HTTPError, BotoCoreError, ValueError, KeyError):
+            logging.getLogger(__name__).warning("tool outcome not recorded; owner recovery can retry")
+
+    async def record_original_cleanup(execution_id, tool, decision, cleanup_status):
+        if (not isinstance(authorizer, GatewayAuthorizer) or decision.native_admission is not None
+                or decision.native_cleanup is not None):
+            return
+        try:
+            original = await asyncio.to_thread(executions.original_operation, execution_id, tool, decision)
+        except HTTPException:
+            logging.getLogger(__name__).warning("tool cleanup outcome not recorded; owner recovery can retry")
+            return
+        if original is not None:
+            await record_operation(
+                original, {**executions.receipt(original), "cleanup_status": cleanup_status}, decision,
+            )
+
     async def operation_receipt(operation, tool, decision):
         receipt = executions.receipt(operation)
         if tool in {"browser___start", "browser___step", "browser___inspect"} and receipt["status"] == "confirmed":
@@ -792,10 +874,14 @@ def create_app(*, gateway=None, agentcore=None):
         if tool in {"code_interpreter___close", "browser___close"} and receipt["status"] == "confirmed":
             current = await asyncio.to_thread(executions.close, UUID(receipt["execution_id"]),
                                              tool.replace("___close", "___start"), decision)
+            await record_original_cleanup(UUID(receipt["execution_id"]),
+                                          tool.replace("___close", "___start"), decision,
+                                          current["cleanup_status"])
             if current["cleanup_status"] != "confirmed":
                 # Keep the original operation evidence, but never report a
                 # successful close while the execution lacks terminal proof.
                 receipt = {**receipt, "status": "unknown", "cleanup_status": "unknown"}
+        await record_operation(operation, receipt, decision)
         return receipt
 
     def search_artifact_valid(receipt):
@@ -810,8 +896,9 @@ def create_app(*, gateway=None, agentcore=None):
                 type(artifact.get("byte_length")) is int and artifact["byte_length"] == len(content) and
                 artifact.get("content_sha256") == hashlib.sha256(content).hexdigest())
 
-    def search_unknown_response(operation, provider_receipt=None):
+    async def search_unknown_response(operation, decision, provider_receipt=None):
         receipt = executions.receipt(operation)
+        await record_operation(operation, receipt, decision)
         seconds = operation.get("retry_after_seconds", {}).get("N")
         if isinstance(provider_receipt, dict) and all(provider_receipt.get(key) == value for key, value in (
                 ("status", "unknown"), ("execution_id", operation["operation_execution_id"]["S"]),
@@ -903,6 +990,7 @@ def create_app(*, gateway=None, agentcore=None):
             except (httpx.HTTPError, BotoCoreError, ClientError, HTTPException,
                     ValueError, KeyError, RuntimeError, AttributeError):
                 pass
+        await record_original_cleanup(execution_id, root_tool, decision, receipt["cleanup_status"])
         return receipt
 
     async def confirm_native_close(operation_key, operation, current, decision):

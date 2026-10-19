@@ -8,6 +8,7 @@ import asyncio
 import gzip
 import hashlib
 import json
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -118,12 +119,39 @@ async def dispatch(f, offered, **kwargs):
     )
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"quoted_usd": None},
+        {"reserved_usd": None},
+        {"reserved_usd": "5"},
+        {"quoted_usd": "21"},
+    ],
+)
+async def test_native_quote_and_hold_required_before_facade_allow(facade, monkeypatch, change):
+    from src.agentauth import native_test_facade_admission as admission_module
+
+    original = admission_module._FacadeEffectAdmission.prepare_effect
+
+    async def missing_price(service, **kwargs):
+        prepared = await original(service, **kwargs)
+        return replace(prepared, receipt=replace(prepared.receipt, **change))
+
+    monkeypatch.setattr(admission_module._FacadeEffectAdmission, "prepare_effect", missing_price)
+    with pytest.raises(AdmissionRefusedError, match="native_test_facade_price_unavailable"):
+        await prepare(facade)
+    assert (await facade.f.fixture.reservations.snapshot(facade.f.service._target(facade.approval.authority()))).total_usd == 8
+
+
 async def test_one_shot_proof_survives_worker_boundary_without_resetting_original_meter(facade):
     f = facade
     offered = await prepare(f)
     operation = f.f.store.read_operation("tenant-one", f.approval.run_id, f.operation)
     assert offered["native_admission"]["proof"] not in canonical(operation)
     assert operation["facade_dispatch"]["proof_sha256"] == hashlib.sha256(offered["native_admission"]["proof"].encode()).hexdigest()
+    assert offered["native_admission"]["quoted_usd"] == operation["quote"]["total_usd"]
+    assert offered["native_admission"]["reserved_usd"] == offered["native_admission"]["quoted_usd"]
+    assert offered["native_admission"]["run_cap_usd"] == f.approval.authority()["cap_usd"] == "20"
     # An independently constructed service restores only the original durable
     # quote/targets; no in-memory prepared authority crosses this boundary.
     f.adapter = NativeFacadeAdmission(enrollment=f.f.issuer, budget=f.f.fixture.budget)
