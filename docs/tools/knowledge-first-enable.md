@@ -105,6 +105,11 @@ the exact private mediator URL and exact IPv4 managed network. Unknown authority
 fields, unrelated target creation, extra credential/forwarding configurations,
 replacement, deletion, state imports and state moves are refused. Existing
 target updates remain supported under their existing gateway and target IDs.
+Do not set `resource_priority` on DYNAMIC targets: AWS rejects it. The provider
+marks this unsupported optional/computed field unknown during creation; the
+validator permits only that exact unknown leaf while requiring its configured
+value to be absent. Endpoint, listing mode, credentials and network must remain
+fully known and match the protected binding.
 [Connections targets](provider-onboarding-automation.md#protected-tool-activation)
 use separate protected per-target bindings on this same private network; a
 Knowledge binding alone cannot authorize their creation.

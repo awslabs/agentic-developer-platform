@@ -40,8 +40,7 @@ resource "aws_bedrockagentcore_gateway_target" "github_user" {
       mcp_server {
         endpoint     = var.github_mediator_endpoint
         listing_mode = "DYNAMIC"
-        # Pin the service default so the protected plan has no unknown authority.
-        resource_priority = 1000
+        # resource_priority is unsupported by AgentCore for DYNAMIC targets.
       }
     }
   }
@@ -81,8 +80,7 @@ resource "aws_bedrockagentcore_gateway_target" "slack_user" {
       mcp_server {
         endpoint     = var.slack_mediator_endpoint
         listing_mode = "DYNAMIC"
-        # Pin the service default so the protected plan has no unknown authority.
-        resource_priority = 1000
+        # resource_priority is unsupported by AgentCore for DYNAMIC targets.
       }
     }
   }
@@ -122,8 +120,7 @@ resource "aws_bedrockagentcore_gateway_target" "jira_user" {
       mcp_server {
         endpoint     = var.jira_mediator_endpoint
         listing_mode = "DYNAMIC"
-        # Pin the service default so the protected plan has no unknown authority.
-        resource_priority = 1000
+        # resource_priority is unsupported by AgentCore for DYNAMIC targets.
       }
     }
   }
@@ -191,8 +188,7 @@ resource "aws_bedrockagentcore_gateway_target" "knowledge" {
       mcp_server {
         endpoint     = var.knowledge_door_endpoint
         listing_mode = "DYNAMIC"
-        # Pin the service default so the protected plan has no unknown authority.
-        resource_priority = 1000
+        # resource_priority is unsupported by AgentCore for DYNAMIC targets.
       }
     }
   }

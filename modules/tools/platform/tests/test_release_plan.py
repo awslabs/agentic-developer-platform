@@ -57,7 +57,7 @@ class ReleasePlanTests(unittest.TestCase):
         with self.assertRaises(Refused):
             self.check(gateway, knowledge_change())
 
-    def test_provider_resource_priority_must_be_explicit_service_default(self):
+    def test_dynamic_priority_must_be_omitted_and_only_its_computed_leaf_can_be_unknown(self):
         # AWS provider 6.68.0 makes this optional+computed. An omitted value
         # produces this nested unknown on first creation, even with a known URL.
         target = knowledge_change()
@@ -66,15 +66,23 @@ class ReleasePlanTests(unittest.TestCase):
         target["change"]["after_unknown"]["target_configuration"] = [
             {"mcp": [{"mcp_server": [{"resource_priority": True}]}]}
         ]
-        with self.assertRaisesRegex(Refused, "authority fields must be known"):
-            self.check(gateway_change(), target)
-        target["change"]["after_unknown"].pop("target_configuration")
-        for value in (None, 0, 999, 1001, "1000", True):
+        self.check(gateway_change(), target)
+        for value in (0, 999, 1000, 1001, "1000", True):
             with self.subTest(value=value), self.assertRaisesRegex(Refused, "exact DYNAMIC"):
                 server["resource_priority"] = value
                 self.check(gateway_change(), target)
-        server["resource_priority"] = 1000
+        server["resource_priority"] = None
         self.check(gateway_change(), target)
+        unresolved = target["change"]["after_unknown"]["target_configuration"][0]["mcp"][0]["mcp_server"][0]
+        for field in ("endpoint", "listing_mode", "mcp_tool_schema"):
+            unresolved[field] = True
+            with self.subTest(field=field), self.assertRaisesRegex(Refused, "authority fields must be known"):
+                self.check(gateway_change(), target)
+            del unresolved[field]
+        # The exception cannot hide another target configuration or server.
+        target["change"]["after_unknown"]["target_configuration"].append({"mcp": True})
+        with self.assertRaises(Refused):
+            self.check(gateway_change(), target)
 
     def test_noop_and_output_only_plans_remain_supported(self):
         self.check(gateway_change(), binding=None)

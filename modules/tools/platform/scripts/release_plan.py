@@ -9,6 +9,7 @@ the release role, including when an older main source is selected.
 from __future__ import annotations
 
 import argparse
+from copy import deepcopy
 import json
 import os
 from pathlib import Path
@@ -189,14 +190,24 @@ def private_target(resource, binding, gateway_id, *, target="knowledge", creatin
         require("before" in change and change["before"] is None, "only first creation of a private target is permitted")
     after = change.get("after")
     require(isinstance(after, dict), "Private target target values are missing")
-    require(not any(unknown(change.get("after_unknown", {}).get(field)) for field in AUTHORITY_FIELDS),
+    unresolved = deepcopy(change.get("after_unknown", {}))
+    # AWS rejects resourcePriority for DYNAMIC targets, while the provider marks
+    # this optional+computed field unknown on creation. Only that exact leaf may
+    # be unresolved; the known projection below must still omit any priority.
+    try:
+        server = unresolved["target_configuration"][0]["mcp"][0]["mcp_server"][0]
+        if server.get("resource_priority") is True:
+            del server["resource_priority"]
+    except (KeyError, IndexError, TypeError, AttributeError):
+        pass
+    require(not any(unknown(unresolved.get(field)) for field in AUTHORITY_FIELDS),
             "Private target authority fields must be known before apply")
     require(after.get("name") == target and after.get("gateway_identifier") == gateway_id,
             "Private target target name or gateway does not match")
     require(compact(after.get("credential_provider_configuration")) == [{"gateway_iam_role": [{"service": "execute-api"}]}],
             "Private target requires only execute-api gateway IAM credentials")
     require(compact(after.get("target_configuration")) == [{"mcp": [{"mcp_server": [{
-        "endpoint": binding["endpoint"], "listing_mode": "DYNAMIC", "resource_priority": 1000,
+        "endpoint": binding["endpoint"], "listing_mode": "DYNAMIC",
     }]}]}], "Private target requires the exact DYNAMIC mediator endpoint")
     network = compact(after.get("private_endpoint"))
     require(isinstance(network, list) and len(network) == 1 and set(network[0]) == {"managed_vpc_resource"},

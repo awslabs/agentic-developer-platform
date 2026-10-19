@@ -49,7 +49,7 @@ def knowledge_change():
             "after": {
                 "name": "knowledge", "gateway_identifier": "example",
                 "credential_provider_configuration": [{"gateway_iam_role": [{"service": "execute-api"}], "oauth": [], "api_key": []}],
-                "target_configuration": [{"mcp": [{"mcp_server": [{"endpoint": BINDING["endpoint"], "listing_mode": "DYNAMIC", "resource_priority": 1000}], "lambda": [], "open_api_schema": []}]}],
+                "target_configuration": [{"mcp": [{"mcp_server": [{"endpoint": BINDING["endpoint"], "listing_mode": "DYNAMIC", "resource_priority": None}], "lambda": [], "open_api_schema": []}]}],
                 "private_endpoint": [{"managed_vpc_resource": [{
                     "vpc_identifier": BINDING["vpc_id"], "subnet_ids": BINDING["subnet_ids"][:],
                     "security_group_ids": BINDING["security_group_ids"][:], "endpoint_ip_address_type": "IPV4",

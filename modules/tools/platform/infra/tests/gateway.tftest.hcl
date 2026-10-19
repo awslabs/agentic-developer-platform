@@ -206,8 +206,7 @@ run "knowledge_requires_private_execute_api_mediator" {
     condition = (
       aws_bedrockagentcore_gateway_target.knowledge[0].credential_provider_configuration[0].gateway_iam_role[0].service == "execute-api" &&
       aws_bedrockagentcore_gateway_target.knowledge[0].target_configuration[0].mcp[0].mcp_server[0].listing_mode == "DYNAMIC" &&
-      aws_bedrockagentcore_gateway.tools.protocol_configuration[0].mcp[0].search_type == null &&
-      aws_bedrockagentcore_gateway_target.knowledge[0].target_configuration[0].mcp[0].mcp_server[0].resource_priority == 1000
+      aws_bedrockagentcore_gateway.tools.protocol_configuration[0].mcp[0].search_type == null
     )
     error_message = "Knowledge must use IAM-authenticated dynamic private mediation, not direct Door transport."
   }
@@ -232,8 +231,7 @@ run "jira_uses_private_target_without_taking_over_connections_app" {
       length(aws_bedrockagentcore_oauth2_credential_provider.user_connection) == 0 &&
       length(aws_bedrockagentcore_workload_identity.oauth_user) == 0 &&
       aws_bedrockagentcore_gateway_target.jira_user[0].credential_provider_configuration[0].gateway_iam_role[0].service == "execute-api" &&
-      aws_bedrockagentcore_gateway_target.jira_user[0].target_configuration[0].mcp[0].mcp_server[0].listing_mode == "DYNAMIC" &&
-      aws_bedrockagentcore_gateway_target.jira_user[0].target_configuration[0].mcp[0].mcp_server[0].resource_priority == 1000
+      aws_bedrockagentcore_gateway_target.jira_user[0].target_configuration[0].mcp[0].mcp_server[0].listing_mode == "DYNAMIC"
     )
     error_message = "Jira must use the private IAM mediator and leave Connections app ownership unchanged."
   }
