@@ -195,9 +195,14 @@ def agent_factory_retirement(resource, plan, account):
         # key prefixes, and the per-session artifact object path. Accepted only as a
         # complete set with exactly these actions, resources and conditions.
         chat_store_sids = chat_data_sids | {"ChatMemoryStore", "ChatArtifactCatalog", "ChatArtifactObjects"}
-        if (set(old_by_sid) not in (legacy_sids, current_sids, chat_data_sids, chat_store_sids)
+        # Crew on an EC2 Dev Box (#8223) adds one bounded lease grant on the chat-context
+        # table's crew# partition; accepted with or without the chat stores.
+        lease_sids = {"CrewHostLeaseWrite"}
+        accepted_sids = (legacy_sids, current_sids, chat_data_sids, chat_store_sids,
+                         chat_data_sids | lease_sids, chat_store_sids | lease_sids)
+        if (set(old_by_sid) not in accepted_sids
                 or len(old_by_sid) != len(statements) or len(new_by_sid) != len(new_statements)
-                or set(new_by_sid) not in (current_sids, chat_data_sids, chat_store_sids)
+                or set(new_by_sid) not in accepted_sids[1:]
                 or set(old_by_sid) - set(new_by_sid)
                 or replacement.get("Version") != document["Version"]):
             return False
@@ -211,6 +216,10 @@ def agent_factory_retirement(resource, plan, account):
             "ChatArtifactCatalog": ({"dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:ConditionCheckItem"},
                                     [chat_artifacts], {"ForAllValues:StringLike": {"dynamodb:LeadingKeys": ["session#*"]}}),
             "ChatArtifactObjects": ({"s3:GetObject", "s3:PutObject"}, [artifact_objects], None),
+            # Crew host lease on the chat-context table (#8223): exactly the conditional put
+            # and the retiring delete under the owner's crew# partition.
+            "CrewHostLeaseWrite": ({"dynamodb:PutItem", "dynamodb:DeleteItem"}, [chat_context],
+                                   {"ForAllValues:StringLike": {"dynamodb:LeadingKeys": ["crew#*"]}}),
         }
         for sid, (actions, resource, condition) in chat_store_grants.items():
             grant = new_by_sid.get(sid)

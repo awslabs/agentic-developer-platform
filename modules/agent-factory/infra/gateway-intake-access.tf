@@ -110,6 +110,21 @@ locals {
         }
       },
       {
+        # Crew on an EC2 Dev Box (#8223): once the controller has verified the host,
+        # GET /crew/target records the owner's lease at PK crew#<tenant>#<user>, SK executor
+        # (src/crew/host_lease.py: a conditional PutItem keyed by tenant and owner) and
+        # retires it with DeleteItem when the host is replaced or released. GetItem on the
+        # partition is covered by IntakeDraftRead. Dev 2026-10-19: the first ready host
+        # answered 500 (AccessDeniedException on PutItem) because no statement named it.
+        Sid    = "CrewHostLeaseWrite"
+        Effect = "Allow"
+        Action = ["dynamodb:PutItem", "dynamodb:DeleteItem"]
+        Resource = [aws_dynamodb_table.chat_context.arn]
+        Condition = {
+          "ForAllValues:StringLike" = { "dynamodb:LeadingKeys" = ["crew#*"] }
+        }
+      },
+      {
         # Delegated chat memory (#8028): src/agentauth/chat_memory.py keeps each
         # record at PK memory#<id> / SK record, and the owner's index rows
         # (SK mem#<created>#<id>) and write receipts (SK write#<digest>) at

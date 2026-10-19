@@ -90,6 +90,14 @@ class PlanPolicyTests(unittest.TestCase):
                       "Resource": ["arn:aws:dynamodb:us-east-1:123456789012:table/adp-dev-chat-context"],
                       "Condition": {"ForAllValues:StringLike": {"dynamodb:LeadingKeys": ["chat-input#*", "session#*"]}}}
         with_chat = copy.deepcopy(replacement) + [chat_grant]
+        # Crew host lease (#8223): one bounded crew# write grant is routine; widening it is not.
+        lease_grant = {"Sid": "CrewHostLeaseWrite", "Effect": "Allow",
+                       "Action": ["dynamodb:PutItem", "dynamodb:DeleteItem"],
+                       "Resource": ["arn:aws:dynamodb:us-east-1:123456789012:table/adp-dev-chat-context"],
+                       "Condition": {"ForAllValues:StringLike": {"dynamodb:LeadingKeys": ["crew#*"]}}}
+        with_lease = copy.deepcopy(with_chat) + [lease_grant]
+        widened_lease = copy.deepcopy(with_chat) + [{**lease_grant, "Action": ["dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:UpdateItem"]}]
+        unbounded_lease = copy.deepcopy(with_chat) + [{**lease_grant, "Condition": {"ForAllValues:StringLike": {"dynamodb:LeadingKeys": ["crew#*", "session#*"]}}}]
 
         def managed_entry(candidate):
             return next(item for item in candidate["resource_changes"] if item["address"] == "aws_iam_policy.gateway_intake_access[0]")
@@ -115,6 +123,11 @@ class PlanPolicyTests(unittest.TestCase):
             widened["Statement"][-1].update(widen)
             managed_entry(wide)["change"]["before"]["policy"] = json.dumps(widened)
             self.assertEqual(policy.evaluate(wide, "agent-factory", "123456789012")["blocked"], [retired["address"]], widen)
+        for candidate, outcome in ((with_lease, "routine"), (widened_lease, "blocked"), (unbounded_lease, "blocked")):
+            leased = copy.deepcopy(plan)
+            for side in ("before", "after"):
+                managed_entry(leased)["change"][side]["policy"] = doc(candidate)
+            self.assertEqual(policy.evaluate(leased, "agent-factory", "123456789012")[outcome], [retired["address"]], candidate[-1])
         # The chat memory/artifact stores (#8028) add exactly three bounded grants as a set;
         # the retirement stays routine with them and refuses any widened or partial variant.
         memory_grant = {"Sid": "ChatMemoryStore", "Effect": "Allow",
