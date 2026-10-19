@@ -35,10 +35,11 @@ operator-selected binding before applying that artifact.
    If the existing gateway uses a customer-managed encryption key, also set
    `tools_gateway_kms_key_arn` to its verified `kmsKeyArn`. Target creation
    validates that key on behalf of the release caller using `GenerateDataKey`
-   without encryption context, then encrypts configuration under the gateway
-   service role. This opt-in permits only that context-free validation and
-   `Decrypt` with the selected gateway's encryption context, on the exact key
-   through the regional AgentCore service and selected caller account. Direct key
+   and `Decrypt` without encryption context, and `ListGrants` for existing grant
+   metadata. Actual configuration encryption uses the gateway service role.
+   This opt-in permits only that validation sequence on the exact key through
+   the regional AgentCore service and selected caller account. Caller data-key
+   use with any encryption context is denied. Direct key
    use, other keys and gateways, key administration and grant creation remain
    denied. Lambda environment decryption keeps its separate function bindings.
 4. Review the saved owner plans before applying them. The optional managed policy

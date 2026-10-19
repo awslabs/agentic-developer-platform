@@ -2,9 +2,9 @@
 # the gateway service role to encrypt target configuration.
 # https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-encryption.html
 # The bootstrap owner retains key administration; this optional grant is only
-# key validation and bound reads through AgentCore for the existing gateway.
+# key validation through AgentCore for the existing gateway.
 variable "tools_gateway_kms_key_arn" {
-  description = "Optional exact customer-managed encryption key ARN verified against the selected existing tools gateway. No key creation or policy/grant administration."
+  description = "Optional exact customer-managed key ARN verified against the existing tools gateway. Only AgentCore key validation and grant metadata reads; no key or grant administration."
   type        = string
   default     = ""
   validation {
@@ -18,33 +18,28 @@ variable "tools_gateway_kms_key_arn" {
 
 locals {
   tools_gateway_key_enabled = var.enable_tools_deployment && var.tools_gateway_kms_key_arn != ""
-  tools_gateway_key_actions = local.tools_gateway_key_enabled ? ["kms:Decrypt", "kms:GenerateDataKey"] : []
+  tools_gateway_key_actions = local.tools_gateway_key_enabled ? ["kms:Decrypt", "kms:GenerateDataKey", "kms:ListGrants"] : []
   tools_gateway_key_service = "bedrock-agentcore.${var.aws_region}.amazonaws.com"
   tools_gateway_key_policy = jsonencode({ Version = "2012-10-17", Statement = [
-    { Sid = "GatewayConfigurationDecrypt", Effect = "Allow", Action = ["kms:Decrypt"], Resource = var.tools_gateway_kms_key_arn,
-      Condition = { StringEquals = {
-        "kms:ViaService"                                          = local.tools_gateway_key_service
-        "kms:CallerAccount"                                       = local.tools_account
-        "kms:EncryptionContext:aws:bedrock-agentcore-gateway:arn" = var.tools_gateway_arn
-      } }
-    },
-    # CreateGatewayTarget probes GenerateDataKey without encryption context as
-    # its caller. This is distinct from service-role configuration encryption.
-    { Sid = "GatewayKeyValidation", Effect = "Allow", Action = ["kms:GenerateDataKey"], Resource = var.tools_gateway_kms_key_arn,
+    # CreateGatewayTarget generates and decrypts a test key without encryption
+    # context as its caller, then reads existing grant metadata. Actual target
+    # encryption/decryption runs under the separately governed gateway role.
+    { Sid = "GatewayKeyValidation", Effect = "Allow", Action = ["kms:Decrypt", "kms:GenerateDataKey"], Resource = var.tools_gateway_kms_key_arn,
       Condition = {
         StringEquals = { "kms:ViaService" = local.tools_gateway_key_service, "kms:CallerAccount" = local.tools_account }
         Null         = { "kms:EncryptionContextKeys" = "true" }
       }
     },
-    # Explicit fences also constrain any independent key-policy Allow.
-    { Sid = "DenyOtherGatewayDataKeys", Effect = "Deny", Action = "kms:GenerateDataKey", NotResource = var.tools_gateway_kms_key_arn },
-    { Sid = "DenyNonAgentCoreGatewayKeyUse", Effect = "Deny", Action = ["kms:Decrypt", "kms:GenerateDataKey"], Resource = var.tools_gateway_kms_key_arn,
+    { Sid = "GatewayGrantRead", Effect = "Allow", Action = ["kms:ListGrants"], Resource = var.tools_gateway_kms_key_arn,
+    Condition = { StringEquals = { "kms:ViaService" = local.tools_gateway_key_service, "kms:CallerAccount" = local.tools_account } } },
+    # Explicit fences also constrain any independent key-policy Allow. The
+    # shared inline Decrypt fence retains the separate Lambda environment key.
+    { Sid = "DenyOtherGatewayKeyResources", Effect = "Deny", Action = ["kms:GenerateDataKey", "kms:ListGrants"], NotResource = var.tools_gateway_kms_key_arn },
+    { Sid = "DenyNonAgentCoreGatewayKeyUse", Effect = "Deny", Action = ["kms:Decrypt", "kms:GenerateDataKey", "kms:ListGrants"], Resource = var.tools_gateway_kms_key_arn,
     Condition = { StringNotEquals = { "kms:ViaService" = local.tools_gateway_key_service } } },
-    { Sid = "DenyOtherGatewayKeyContext", Effect = "Deny", Action = ["kms:Decrypt"], Resource = var.tools_gateway_kms_key_arn,
-    Condition = { StringNotEquals = { "kms:EncryptionContext:aws:bedrock-agentcore-gateway:arn" = var.tools_gateway_arn } } },
-    { Sid = "DenyGatewayDataKeyEncryptionContext", Effect = "Deny", Action = ["kms:GenerateDataKey"], Resource = var.tools_gateway_kms_key_arn,
+    { Sid = "DenyGatewayKeyEncryptionContext", Effect = "Deny", Action = ["kms:Decrypt", "kms:GenerateDataKey"], Resource = var.tools_gateway_kms_key_arn,
     Condition = { Null = { "kms:EncryptionContextKeys" = "false" } } },
-    { Sid = "DenyOtherGatewayKeyCaller", Effect = "Deny", Action = ["kms:Decrypt", "kms:GenerateDataKey"], Resource = var.tools_gateway_kms_key_arn,
+    { Sid = "DenyOtherGatewayKeyCaller", Effect = "Deny", Action = ["kms:Decrypt", "kms:GenerateDataKey", "kms:ListGrants"], Resource = var.tools_gateway_kms_key_arn,
     Condition = { StringNotEquals = { "kms:CallerAccount" = local.tools_account } } },
   ] })
 }
