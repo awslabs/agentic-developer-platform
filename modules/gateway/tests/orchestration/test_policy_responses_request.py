@@ -66,7 +66,7 @@ def responses_body(**overrides) -> bytes:
 @pytest.fixture
 async def model_path(session, assignment, monkeypatch):
     @asynccontextmanager
-    async def sessions():
+    async def sessions(**_kwargs):
         yield session
 
     caller = SimpleNamespace(tenant_id=assignment.grant.tenant_id, invocation_id="worker")

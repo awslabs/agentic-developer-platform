@@ -66,7 +66,7 @@ def metering(monkeypatch, token_context):
     def factory():
         return AsyncMock()
 
-    monkeypatch.setattr(pricing_decisions, "get_session_factory", lambda: factory)
+    monkeypatch.setattr(pricing_decisions, "get_accounting_session_factory", lambda: factory)
     monkeypatch.setattr("src.proxy.service.get_session_factory", lambda: factory)
     usage_service = SimpleNamespace(log_request=AsyncMock())
     monkeypatch.setattr("src.proxy.service.UsageService", lambda _: usage_service)

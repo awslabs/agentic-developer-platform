@@ -33,7 +33,7 @@ class ReviewChecksRequest(BaseModel):
 
 
 async def observe_reviewer_checks(session, *, credential=None, head_sha, for_merge=False, provider=None, storage=None, protected=None):
-    async def assigned():
+    async def assigned(*, check_review=True):
         if protected is None:
             row = await authenticate_run_report(session, credential, lock=False)
             execution, identity = await validate_current_report_assignment(session, row)
@@ -97,9 +97,10 @@ async def observe_reviewer_checks(session, *, credential=None, head_sha, for_mer
                     raise CycleBlockedError(decision.reason.value)
             else:
                 await authority.authorize(session, context, node, binding, row.run_id, Action.REVIEW)
-        if for_merge:
+        if for_merge and check_review:
             # Read-only authorization of an accepted review. The worker performs
             # the merge; this endpoint neither mutates GitHub nor schedules work.
+            before_review = (row.run_id, binding.id, binding.revision, copy.deepcopy(row.dispatch_metadata))
             await load_merge_review(
                 session,
                 context=SimpleNamespace(execution=execution, identity=identity),
@@ -109,11 +110,19 @@ async def observe_reviewer_checks(session, *, credential=None, head_sha, for_mer
                 raw_execution={"current_attempt": {"N": "1"}},
                 head_sha=head_sha,
                 storage=storage,
+                release_before_io=True,
             )
+            session.expunge_all()
+            await session.rollback()
+            row, binding = await assigned(check_review=False)
+            if (row.run_id, binding.id, binding.revision, row.dispatch_metadata) != before_review:
+                raise RunReportError("review_checks_unavailable", retryable=True)
         return row, binding
 
     row, binding = await assigned()
     assignment = (row.run_id, binding.id, binding.revision, copy.deepcopy(row.dispatch_metadata))
+    session.expunge_all()
+    await session.rollback()
     provider = provider or MergeProvider()
     actions_available = True
     try:

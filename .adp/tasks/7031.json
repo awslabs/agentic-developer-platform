@@ -1,0 +1,466 @@
+{
+  "version": 2,
+  "issue": 7031,
+  "updated_at": "2026-10-19T23:10:17.975Z",
+  "node_address": "gateway-performance-7030/epic-7030/reliability/database-isolation",
+  "flow_id": "79251b14-80aa-4586-8152-c1292f52aba4",
+  "plan": [
+    {
+      "id": "diagnose",
+      "title": "Identify the lock responsible for stalled requests",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "recover",
+      "title": "Restore healthy traffic after lock contention",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "scenarios",
+      "title": "Prove contention and recovery through controlled scenarios",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "handoff",
+      "title": "Prepare safe rollout and preserve live acceptance ownership",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "membership-recovery",
+      "title": "Keep membership authorization responsive without weakening revocation",
+      "status": "done",
+      "taskIds": [
+        "R1-c1",
+        "R1-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Identify the blocking transaction and its lifetime on the serving path",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/proxy/service.py",
+        "modules/gateway/src/budget/settlement.py",
+        "modules/gateway/src/shared/performance_diagnostics.py"
+      ],
+      "note": "The current membership-read blocker was reproduced and repaired locally. This does not identify the historical 200-session incident; that attribution remains operator-owned.",
+      "planStep": {
+        "id": "diagnose",
+        "title": "Identify the lock responsible for stalled requests"
+      },
+      "commits": [
+        "5cd8c3a"
+      ],
+      "started_at": "2026-10-19T20:56:45.576Z",
+      "finished_at": null,
+      "run_id": "orch:7cedb511-8847-59b0-b04c-0cbfd0f42afa",
+      "attempt": 1,
+      "checkpoint_note": "The current membership-read blocker was reproduced and repaired locally. This does not identify the historical 200-session incident; that attribution remains operator-owned."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run barrier-controlled PostgreSQL blocker and waiter graph integration test",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/integration/test_performance_contention.py"
+      ],
+      "note": "Revalidated in the 573-pass affected-suite run.",
+      "planStep": {
+        "id": "diagnose",
+        "title": "Identify the lock responsible for stalled requests"
+      },
+      "commits": [
+        "8332ab3",
+        "0e51cb5"
+      ],
+      "started_at": "2026-10-19T21:09:12.816Z",
+      "finished_at": "2026-10-19T21:09:12.816Z",
+      "run_id": "orch:7cedb511-8847-59b0-b04c-0cbfd0f42afa",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the 573-pass affected-suite run."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run PostgreSQL denied-caller and distinct-tenant contention assertions",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/integration/test_performance_contention.py"
+      ],
+      "note": "Existing denial and unrelated-tenant assertions passed; new membership-specific regressions also passed.",
+      "planStep": {
+        "id": "diagnose",
+        "title": "Identify the lock responsible for stalled requests"
+      },
+      "started_at": "2026-10-19T21:09:12.816Z",
+      "finished_at": "2026-10-19T21:09:12.816Z",
+      "run_id": "orch:7cedb511-8847-59b0-b04c-0cbfd0f42afa",
+      "attempt": 1,
+      "checkpoint_note": "Existing denial and unrelated-tenant assertions passed; new membership-specific regressions also passed."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Bound checkout and SQL waits with cancellation-safe transaction cleanup",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/shared/database.py",
+        "modules/gateway/src/shared/config.py"
+      ],
+      "note": "Existing database factories preserved; their focused tests and PostgreSQL recovery scenarios passed.",
+      "planStep": {
+        "id": "recover",
+        "title": "Restore healthy traffic after lock contention"
+      },
+      "commits": [
+        "e0964c0"
+      ],
+      "started_at": "2026-10-19T21:09:12.816Z",
+      "finished_at": "2026-10-19T21:15:49.416Z",
+      "run_id": "orch:7cedb511-8847-59b0-b04c-0cbfd0f42afa",
+      "attempt": 1,
+      "checkpoint_note": "Existing database factories preserved; their focused tests and PostgreSQL recovery scenarios passed."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Route serving and accounting transactions to separately bounded pools",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/proxy/service.py",
+        "modules/gateway/src/proxy/mantle_service.py",
+        "modules/gateway/src/proxy/bedrock_routing.py",
+        "modules/gateway/src/budget/pricing_decisions.py",
+        "modules/gateway/src/budget/enforcement_service.py"
+      ],
+      "note": "Existing implementation and prior verification retained unchanged; no accounting-route edits in this repair.",
+      "planStep": {
+        "id": "recover",
+        "title": "Restore healthy traffic after lock contention"
+      },
+      "commits": [
+        "4c1af6a"
+      ],
+      "started_at": "2026-10-19T21:22:18.288Z",
+      "finished_at": "2026-10-19T21:27:48.835Z",
+      "run_id": "orch:7cedb511-8847-59b0-b04c-0cbfd0f42afa",
+      "attempt": 2,
+      "checkpoint_note": "Existing implementation and prior verification retained unchanged; no accounting-route edits in this repair."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run IAM, password, SQLite, pool-budget and default-off unit tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/shared/test_database_iam.py",
+        "modules/gateway/tests/proxy/test_mantle_route.py",
+        "modules/gateway/tests/budget/test_pricing_read_timeout.py",
+        "modules/gateway/tests/orchestration/test_policy_model_request.py",
+        "modules/gateway/tests/orchestration/test_policy_responses_request.py"
+      ],
+      "note": "IAM and pool-budget subsets revalidated; unchanged route evidence retained from the prior run. Container-only CA bundle presence check skipped.",
+      "planStep": {
+        "id": "recover",
+        "title": "Restore healthy traffic after lock contention"
+      },
+      "commits": [
+        "0707ed0"
+      ],
+      "started_at": "2026-10-19T21:27:48.835Z",
+      "finished_at": "2026-10-19T21:27:48.835Z",
+      "run_id": "orch:7cedb511-8847-59b0-b04c-0cbfd0f42afa",
+      "attempt": 2,
+      "checkpoint_note": "IAM and pool-budget subsets revalidated; unchanged route evidence retained from the prior run. Container-only CA bundle presence check skipped."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run PostgreSQL owner and waiter cancellation with healthy-traffic recovery",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/integration/test_performance_contention.py"
+      ],
+      "note": "Existing cancellation and recovery tests passed alongside new membership-writer and request cancellation regressions.",
+      "planStep": {
+        "id": "recover",
+        "title": "Restore healthy traffic after lock contention"
+      },
+      "commits": [
+        "3e34a50"
+      ],
+      "started_at": "2026-10-19T21:15:49.416Z",
+      "finished_at": "2026-10-19T21:15:49.416Z",
+      "run_id": "orch:7cedb511-8847-59b0-b04c-0cbfd0f42afa",
+      "attempt": 1,
+      "checkpoint_note": "Existing cancellation and recovery tests passed alongside new membership-writer and request cancellation regressions."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Expose bounded sanitized PostgreSQL blocker diagnostics",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/shared/performance_diagnostics.py"
+      ],
+      "note": "Existing implementation preserved; blocker-graph integration passed.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove contention and recovery through controlled scenarios"
+      },
+      "started_at": "2026-10-19T21:09:12.816Z",
+      "finished_at": "2026-10-19T21:09:12.816Z",
+      "run_id": "orch:7cedb511-8847-59b0-b04c-0cbfd0f42afa",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; blocker-graph integration passed."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run two-tenant real-PostgreSQL barrier and blocker-graph scenario",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/integration/test_performance_contention.py"
+      ],
+      "note": "Disposable PostgreSQL scenario revalidated. No configured-target or historical incident evidence collected.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove contention and recovery through controlled scenarios"
+      },
+      "started_at": "2026-10-19T21:09:12.816Z",
+      "finished_at": "2026-10-19T21:09:12.816Z",
+      "run_id": "orch:7cedb511-8847-59b0-b04c-0cbfd0f42afa",
+      "attempt": 1,
+      "checkpoint_note": "Disposable PostgreSQL scenario revalidated. No configured-target or historical incident evidence collected."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Add controlled cancellation, timeout and connection-fault fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/integration/test_performance_contention.py"
+      ],
+      "note": "Existing fixtures preserved and exercised successfully.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove contention and recovery through controlled scenarios"
+      },
+      "started_at": "2026-10-19T21:15:49.416Z",
+      "finished_at": "2026-10-19T21:22:18.288Z",
+      "run_id": "orch:7cedb511-8847-59b0-b04c-0cbfd0f42afa",
+      "attempt": 1,
+      "checkpoint_note": "Existing fixtures preserved and exercised successfully."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run real-PostgreSQL bounded recovery and pool-baseline scenario",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/integration/test_performance_contention.py"
+      ],
+      "note": "Connection replacement, retryable 503, single-debit replay and pool-baseline scenarios passed.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove contention and recovery through controlled scenarios"
+      },
+      "commits": [
+        "51fd316"
+      ],
+      "started_at": "2026-10-19T21:22:18.288Z",
+      "finished_at": "2026-10-19T21:22:18.288Z",
+      "run_id": "orch:7cedb511-8847-59b0-b04c-0cbfd0f42afa",
+      "attempt": 1,
+      "checkpoint_note": "Connection replacement, retryable 503, single-debit replay and pool-baseline scenarios passed."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Prepare default-off canary configuration and compatible combined-mode rollback",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/k8s/deployment.yaml",
+        "docs/performance/gateway-database-pooling.md"
+      ],
+      "note": "Default-off configuration and rollback behavior preserved. No deployment or activation occurred.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Prepare safe rollout and preserve live acceptance ownership"
+      },
+      "commits": [
+        "22c9c7b"
+      ],
+      "started_at": "2026-10-19T21:27:48.835Z",
+      "finished_at": "2026-10-19T21:31:29.554Z",
+      "run_id": "orch:7cedb511-8847-59b0-b04c-0cbfd0f42afa",
+      "attempt": 1,
+      "checkpoint_note": "Default-off configuration and rollback behavior preserved. No deployment or activation occurred."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify default-off and rollback connection budgets locally",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/infra/test_gateway_database_pool_budget.py"
+      ],
+      "note": "Budget and rollback tests passed; public-documentation checker reported zero findings.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Prepare safe rollout and preserve live acceptance ownership"
+      },
+      "started_at": "2026-10-19T21:31:29.554Z",
+      "finished_at": "2026-10-19T21:31:29.554Z",
+      "run_id": "orch:7cedb511-8847-59b0-b04c-0cbfd0f42afa",
+      "attempt": 1,
+      "checkpoint_note": "Budget and rollback tests passed; public-documentation checker reported zero findings."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run deployed shared-identity and distinct-identity 200-session ramps",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Remains with the operator/coordinator and human live-acceptance owner. No live campaign performed.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Prepare safe rollout and preserve live acceptance ownership"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Remains with the operator/coordinator and human live-acceptance owner. No live campaign performed."
+    },
+    {
+      "id": "R1-c1",
+      "kind": "code",
+      "criterion": "R1",
+      "title": "Remove membership-reader locks and release reviewer SQL transactions before external waits",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/admin/team_memberships.py",
+        "modules/gateway/src/orchestration/reviewer_checks.py",
+        "modules/gateway/src/orchestration/merge_review.py"
+      ],
+      "note": "Local repair retains writer serialization, checks revocation after lock acquisition, and revalidates reviewer assignment and authority after external I/O. Publication remains controller-owned.",
+      "planStep": {
+        "id": "membership-recovery",
+        "title": "Keep membership authorization responsive without weakening revocation"
+      },
+      "started_at": "2026-10-19T23:10:17.975Z",
+      "finished_at": "2026-10-19T23:10:17.975Z",
+      "run_id": "caf992e3-de9b-521e-af44-890be6901258",
+      "attempt": 1,
+      "checkpoint_note": "Local repair retains writer serialization, checks revocation after lock acquisition, and revalidates reviewer assignment and authority after external I/O. Publication remains controller-owned."
+    },
+    {
+      "id": "R1-t1",
+      "kind": "test",
+      "criterion": "R1",
+      "title": "Verify PostgreSQL concurrency, cancellation and current-authority rechecks",
+      "status": "done",
+      "covers": [
+        "R1-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/integration/test_membership_contention.py",
+        "modules/gateway/tests/orchestration/test_reviewer_checks.py"
+      ],
+      "note": "Final 18-case PostgreSQL regression suite passed, including concurrent same-caller HTTP progress. Affected suites passed 573 tests with one container-only skip; protected reviewer pool-release assertions passed.",
+      "planStep": {
+        "id": "membership-recovery",
+        "title": "Keep membership authorization responsive without weakening revocation"
+      },
+      "started_at": "2026-10-19T23:10:17.975Z",
+      "finished_at": "2026-10-19T23:10:17.975Z",
+      "run_id": "caf992e3-de9b-521e-af44-890be6901258",
+      "attempt": 1,
+      "checkpoint_note": "Final 18-case PostgreSQL regression suite passed, including concurrent same-caller HTTP progress. Affected suites passed 573 tests with one container-only skip; protected reviewer pool-release assertions passed."
+    }
+  ]
+}

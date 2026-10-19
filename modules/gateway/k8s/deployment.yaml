@@ -326,6 +326,18 @@ spec:
               value: "2"
             - name: BG_RDS_POOL_MAX_OVERFLOW
               value: "1"
+            - name: BG_RDS_SPLIT_POOL_ENABLED
+              value: "false"
+            - name: BG_RDS_REQUEST_POOL_SIZE
+              value: "6"
+            - name: BG_RDS_ACCOUNTING_POOL_SIZE
+              value: "4"
+            - name: BG_RDS_CONNECT_TIMEOUT_SECONDS
+              value: "5"
+            - name: BG_RDS_LOCK_TIMEOUT_MS
+              value: "1000"
+            - name: BG_RDS_STATEMENT_TIMEOUT_MS
+              value: "8000"
             # Shared service keys stay in the gateway; protected workers receive
             # only authenticated own-run service results (#5195/#5210).
             - name: ADP_MARKER_SIGNING_KEY

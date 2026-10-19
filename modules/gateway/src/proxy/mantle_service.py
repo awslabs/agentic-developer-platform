@@ -57,7 +57,7 @@ from src.proxy.mantle_auth import MantleAuth, SigV4MantleAuth
 from src.proxy.service import _current_client_tool
 from src.proxy.stream_handler import SSEBoundary
 from src.shared.accounting_health import METERING_UNCONFIRMED, METERING_WRITE_FAILURES, record_health_event
-from src.shared.database import get_session_factory
+from src.shared.database import get_accounting_session_factory as get_session_factory
 from src.shared.exceptions import BedrockGatewayError
 from src.shared.metrics import emit_stream_outcome
 from src.shared.schemas.auth import TokenContext

@@ -24,7 +24,17 @@ async def test_slow_request_samples_blocker_while_request_is_active(monkeypatch,
         async def fetch(self, statement):
             self.query = statement
             observed.set()
-            return [{"pid": 20, "blocker_pids": [31], "query_age_ms": 250}]
+            return [
+                {
+                    "pid": 20,
+                    "blocker_pids": [31],
+                    "query_age_ms": 250,
+                    "waiter_xact_age_ms": 300,
+                    "blocker_xact_age_ms": 500,
+                    "waiter_query_id": None,
+                    "blocker_query_ids": [None],
+                }
+            ]
 
         def terminate(self):
             self.terminated = True
@@ -55,7 +65,17 @@ async def test_slow_request_samples_blocker_while_request_is_active(monkeypatch,
     diagnostic_records = [record for record in caplog.records if record.name == diagnostics.__name__]
     assert len(diagnostic_records) == 1
     assert diagnostic_records[0].request_id == response.headers["x-request-id"]
-    assert diagnostic_records[0].blocker_graph == [{"waiter_pid": 20, "blocker_pids": (31,), "query_age_ms": 250}]
+    assert diagnostic_records[0].blocker_graph == [
+        {
+            "waiter_pid": 20,
+            "blocker_pids": (31,),
+            "query_age_ms": 250,
+            "waiter_xact_age_ms": 300,
+            "blocker_xact_age_ms": 500,
+            "waiter_query_id": None,
+            "blocker_query_ids": (None,),
+        }
+    ]
     assert "private-password" not in str(diagnostic_records[0].__dict__)
 
 
@@ -130,7 +150,19 @@ async def test_diagnostics_exclude_seeded_sql_bind_prompt_tenant_and_credentials
     assert len(diagnostic_records) == 1
     assert diagnostic_records[0].diagnostic_status == ("failed" if connection_failed else "captured")
     assert diagnostic_records[0].request_id == response.headers["x-request-id"]
-    assert all(set(row) == {"waiter_pid", "blocker_pids", "query_age_ms"} for row in diagnostic_records[0].blocker_graph)
+    assert all(
+        set(row)
+        == {
+            "waiter_pid",
+            "blocker_pids",
+            "query_age_ms",
+            "waiter_xact_age_ms",
+            "blocker_xact_age_ms",
+            "waiter_query_id",
+            "blocker_query_ids",
+        }
+        for row in diagnostic_records[0].blocker_graph
+    )
     for marker in markers:
         assert marker not in str(diagnostic_records[0].__dict__)
         assert marker not in response.text

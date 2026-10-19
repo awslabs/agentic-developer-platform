@@ -21,7 +21,7 @@ from sqlalchemy import and_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.shared.database import get_session_factory, reset_engine
+from src.shared.database import get_accounting_session_factory, get_session_factory, reset_engine
 from src.shared.logging import get_logger
 from src.shared.metrics import (
     emit_budget_check_failure,
@@ -360,7 +360,7 @@ class BudgetEnforcementService:
         return os.environ.get("BG_ENVIRONMENT", "dev")
 
     @asynccontextmanager
-    async def _get_session(self) -> AsyncIterator[AsyncSession]:
+    async def _get_session(self, *, accounting: bool = False) -> AsyncIterator[AsyncSession]:
         """Get database session as async context manager.
 
         For IAM auth, resets the engine before each session to ensure
@@ -376,7 +376,7 @@ class BudgetEnforcementService:
             settings = get_settings()
             if settings.rds_iam_auth and settings.rds_host and settings.rds_pool_enabled is not True:
                 reset_engine()
-            factory = get_session_factory()
+            factory = get_accounting_session_factory() if accounting else get_session_factory()
             async with factory() as session:
                 yield session
 
@@ -1343,7 +1343,7 @@ class BudgetEnforcementService:
         """
         if not context._budget_enforcement_enabled and (not usage_known or (context._policy_flow_target is not None and actual_cost_usd is None)):
             # Preserve all unbounded markers. No missing receipt becomes $0.
-            async with self._get_session() as session:
+            async with self._get_session(accounting=True) as session:
                 if await session.get(BudgetAccountingGap, request_id) is None:
                     session.add(BudgetAccountingGap(request_id=request_id, scope_key=context._budget_observation_scope or "global"))
                     await session.commit()

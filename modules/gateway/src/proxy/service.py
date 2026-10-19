@@ -39,7 +39,7 @@ from src.proxy.schemas import (
 )
 from src.proxy.stream_handler import StreamHandler
 from src.shared.accounting_health import METERING_UNCONFIRMED, METERING_WRITE_FAILURES, record_health_event
-from src.shared.database import get_session_factory
+from src.shared.database import get_accounting_session_factory as get_session_factory
 from src.shared.exceptions import BedrockGatewayError
 from src.shared.interfaces.pool import IPoolService
 from src.shared.interfaces.proxy import IProxyService

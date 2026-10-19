@@ -10,7 +10,15 @@ from prometheus_client import Counter
 
 _BLOCKER_QUERY = """
 SELECT waiter.pid, pg_blocking_pids(waiter.pid) AS blocker_pids,
-       GREATEST(0, EXTRACT(EPOCH FROM (clock_timestamp() - waiter.query_start)) * 1000) AS query_age_ms
+       GREATEST(0, EXTRACT(EPOCH FROM (clock_timestamp() - waiter.query_start)) * 1000) AS query_age_ms,
+       GREATEST(0, EXTRACT(EPOCH FROM (clock_timestamp() - waiter.xact_start)) * 1000) AS waiter_xact_age_ms,
+       waiter.query_id AS waiter_query_id,
+       (SELECT GREATEST(0, EXTRACT(EPOCH FROM (clock_timestamp() - blocker.xact_start)) * 1000)
+        FROM pg_stat_activity AS blocker
+        WHERE blocker.pid = ANY(pg_blocking_pids(waiter.pid))
+        ORDER BY blocker.xact_start NULLS LAST LIMIT 1) AS blocker_xact_age_ms,
+       ARRAY(SELECT blocker.query_id FROM pg_stat_activity AS blocker
+             WHERE blocker.pid = ANY(pg_blocking_pids(waiter.pid)) ORDER BY blocker.pid) AS blocker_query_ids
 FROM pg_stat_activity AS waiter
 WHERE waiter.datname = current_database()
   AND waiter.wait_event_type = 'Lock'
@@ -41,6 +49,10 @@ class Blocker:
     waiter_pid: int
     blocker_pids: tuple[int, ...]
     query_age_ms: int
+    waiter_xact_age_ms: int | None = None
+    blocker_xact_age_ms: int | None = None
+    waiter_query_id: int | None = None
+    blocker_query_ids: tuple[int | None, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -78,7 +90,16 @@ def start_pressure_capture(diagnostic_dsn: str | None, request_id: str) -> async
                     "request_id": request_id,
                     "diagnostic_status": sample.status,
                     "blocker_graph": [
-                        {"waiter_pid": row.waiter_pid, "blocker_pids": row.blocker_pids, "query_age_ms": row.query_age_ms} for row in sample.blockers
+                        {
+                            "waiter_pid": row.waiter_pid,
+                            "blocker_pids": row.blocker_pids,
+                            "query_age_ms": row.query_age_ms,
+                            "waiter_xact_age_ms": row.waiter_xact_age_ms,
+                            "blocker_xact_age_ms": row.blocker_xact_age_ms,
+                            "waiter_query_id": row.waiter_query_id,
+                            "blocker_query_ids": row.blocker_query_ids,
+                        }
+                        for row in sample.blockers
                     ],
                 },
             )
@@ -128,7 +149,16 @@ async def capture_blockers(diagnostic_dsn: str | None) -> BlockerSample:
                 return BlockerSample(
                     "captured",
                     tuple(
-                        Blocker(int(row["pid"]), tuple(int(pid) for pid in row["blocker_pids"][:100]), int(row["query_age_ms"])) for row in rows[:100]
+                        Blocker(
+                            int(row["pid"]),
+                            tuple(int(pid) for pid in row["blocker_pids"][:100]),
+                            int(row["query_age_ms"]),
+                            int(row["waiter_xact_age_ms"]) if row.get("waiter_xact_age_ms") is not None else None,
+                            int(row["blocker_xact_age_ms"]) if row.get("blocker_xact_age_ms") is not None else None,
+                            int(row["waiter_query_id"]) if row.get("waiter_query_id") is not None else None,
+                            tuple(int(query_id) if query_id is not None else None for query_id in row.get("blocker_query_ids", ())[:100]),
+                        )
+                        for row in rows[:100]
                     ),
                 )
         except Exception:

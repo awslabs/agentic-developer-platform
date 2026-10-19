@@ -24,6 +24,21 @@ class Settings(BaseSettings):
     rds_pool_max_overflow: int = Field(default=5, ge=0, le=20)
     rds_pool_timeout_seconds: int = Field(default=10, ge=1, le=60)
     rds_pool_recycle_seconds: int = Field(default=600, ge=60, le=3600)
+    rds_split_pool_enabled: bool = False
+    rds_request_pool_size: int = Field(default=6, ge=1, le=6)
+    rds_accounting_pool_size: int = Field(default=4, ge=1, le=4)
+    rds_connect_timeout_seconds: int = Field(default=5, ge=1, le=10)
+    rds_lock_timeout_ms: int = Field(default=1000, ge=100, le=5000)
+    rds_statement_timeout_ms: int = Field(default=8000, ge=1000, le=20000)
+
+    @model_validator(mode="after")
+    def validate_split_pool(self) -> "Settings":
+        if self.rds_split_pool_enabled:
+            if not self.rds_pool_enabled:
+                raise ValueError("split RDS pooling requires RDS pooling to be enabled")
+            if self.rds_lock_timeout_ms >= self.rds_statement_timeout_ms:
+                raise ValueError("RDS lock timeout must be shorter than statement timeout")
+        return self
 
     # Redis (optional)
     redis_url: str | None = None

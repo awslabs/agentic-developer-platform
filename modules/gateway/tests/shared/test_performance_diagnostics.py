@@ -9,7 +9,19 @@ from src.shared import performance_diagnostics as diagnostics
 async def test_active_blocker_capture_is_bounded_and_uses_separate_read_only_connection(monkeypatch):
     class FakeConnection:
         def __init__(self):
-            self.fetch = AsyncMock(return_value=[{"pid": 22, "blocker_pids": [33], "query_age_ms": 24}])
+            self.fetch = AsyncMock(
+                return_value=[
+                    {
+                        "pid": 22,
+                        "blocker_pids": [33],
+                        "query_age_ms": 24,
+                        "waiter_xact_age_ms": 32,
+                        "blocker_xact_age_ms": 91,
+                        "waiter_query_id": 123,
+                        "blocker_query_ids": [456],
+                    }
+                ]
+            )
             self.terminated = False
 
         def terminate(self):
@@ -21,9 +33,10 @@ async def test_active_blocker_capture_is_bounded_and_uses_separate_read_only_con
 
     result = await diagnostics.capture_blockers("postgresql://diagnostic-role:private@localhost/fixture")
 
-    assert result == diagnostics.BlockerSample("captured", (diagnostics.Blocker(22, (33,), 24),))
+    assert result == diagnostics.BlockerSample("captured", (diagnostics.Blocker(22, (33,), 24, 32, 91, 123, (456,)),))
     assert "LIMIT 100" in connection.fetch.await_args.args[0]
-    assert "query" not in connection.fetch.await_args.args[0].split("FROM")[0].lower().replace("query_age_ms", "")
+    assert "waiter.query AS" not in connection.fetch.await_args.args[0]
+    assert "blocker.query AS" not in connection.fetch.await_args.args[0]
     assert connect.await_args.kwargs["server_settings"]["default_transaction_read_only"] == "on"
     assert connect.await_args.kwargs["server_settings"]["statement_timeout"] == "500"
     assert connection.terminated

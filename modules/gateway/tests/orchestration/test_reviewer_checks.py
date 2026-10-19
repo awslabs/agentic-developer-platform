@@ -256,6 +256,7 @@ async def test_protected_reviewer_uses_same_checks_and_rechecks_ownership(cycle,
     monkeypatch.setattr("src.orchestration.reviewer_checks.get_session_factory", lambda: cycle.factory)
 
     async def observe(self, binding):
+        assert cycle.factory.kw["bind"].pool.checkedout() == 0
         if change == "claim":
             async with cycle.factory() as db:
                 claim = await db.get(OrchestrationWorkClaim, cycle.identity.claim_id)
@@ -264,10 +265,13 @@ async def test_protected_reviewer_uses_same_checks_and_rechecks_ownership(cycle,
         return observation(cycle.head)
 
     monkeypatch.setattr("src.orchestration.reviewer_checks.GitHubMergeObserver.observe", observe)
+
+    async def token(*args, **kwargs):
+        assert cycle.factory.kw["bind"].pool.checkedout() == 0
+        return "scoped-token"
+
     async with cycle.factory() as db:
-        call = observe_reviewer_checks(
-            db, head_sha=cycle.head, protected=(object(), runtime), provider=SimpleNamespace(token=AsyncMock(return_value="scoped-token"))
-        )
+        call = observe_reviewer_checks(db, head_sha=cycle.head, protected=(object(), runtime), provider=SimpleNamespace(token=token))
         if change == "claim":
             with pytest.raises((CycleBlockedError, RunReportError)):
                 await call

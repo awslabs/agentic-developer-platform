@@ -92,12 +92,15 @@ def read_review_document(reference, *, org_id, reviewer_run_id, attempt, storage
     return json.loads(data)
 
 
-async def load_merge_review(session, *, context, node, binding, reviewer_run_id, raw_execution, head_sha, storage=None):
+async def load_merge_review(session, *, context, node, binding, reviewer_run_id, raw_execution, head_sha, storage=None, release_before_io=False):
     """Revalidate the exact bytes that authenticated R1 ingestion accepted.
 
     The succeeded ledger row and digest authenticate historical artifact-reference
     validation. M1 separately reobserves current provider rules, checks and reviews.
     An arbitrary upload or an own-prefix string alone cannot reach this path.
+
+    Read-only session owners may release SQL before storage I/O. They must
+    revalidate current assignment and authority after this function returns.
     """
     rows = list(
         (
@@ -130,6 +133,9 @@ async def load_merge_review(session, *, context, node, binding, reviewer_run_id,
                 ci_snapshot_skipped = True
                 continue
             raise CycleBlockedError("review_incomplete")
+        if release_before_io:
+            session.expunge_all()
+            await session.rollback()
         document = await asyncio.to_thread(
             read_review_document,
             row.artifact_ref,
