@@ -14,8 +14,9 @@ name: Agent Context Deploy
 run-name: ${{ inputs.adp_correlation && format('ADP deployment {0}', inputs.adp_correlation) || '' }}
 
 on:
-  # Auto-deploy: chain off a successful image build on main so a merge that
-  # rebuilds context-mcp / ingestion images actually rolls out to the cluster.
+  # Auto-deploy service images after a successful build on main. Ingestion-only
+  # builds require explicit guarded image promotion and must not rewrite Door
+  # or other service configuration.
   # (Previously deploy was manual-only, so new images sat in ECR un-deployed.)
   # workflow_run carries no inputs, so the deploy job falls back to config /
   # IRSA for the account and "latest built image" for tags — the dev default.
@@ -120,13 +121,32 @@ env:
   ADP_DEPLOYMENT_EVIDENCE_STORE: s3-oidc-v1
 
 jobs:
+  select-deployment:
+    name: Select deployment scope
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    runs-on: arc-runner-org
+    timeout-minutes: 2
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      full_deployment: ${{ steps.select.outputs.full_deployment }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Select actual built services
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 modules/agent-context/scripts/select-auto-deployment.py
+
   deploy:
     name: Deploy Services
+    needs: select-deployment
     runs-on: arc-runner-org
     environment: adp-context-deploy-${{ inputs.environment || 'dev' }}
     timeout-minutes: 30
     # Manual dispatch always runs; auto (workflow_run) only on a successful build.
-    if: github.ref == 'refs/heads/main' && (inputs.manual_source_revision != '' || (inputs.deepwiki_only != true && inputs.ingestion_only != true)) && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    if: needs.select-deployment.outputs.full_deployment == 'true' && github.ref == 'refs/heads/main' && (inputs.manual_source_revision != '' || (inputs.deepwiki_only != true && inputs.ingestion_only != true)) && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
 
     permissions:
       contents: read

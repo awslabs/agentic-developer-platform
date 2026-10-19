@@ -93,6 +93,17 @@ def main():
     for script in ["sqs-worker.py", "refresh-repos.py", "scan-vulns.py", "ingest-repo.py"]:
         imports[script] = runpy.run_path("/app/" + script, run_name="image_validation")
     importlib.import_module("personal_context.synthesis")
+    # These imports are deferred until repository ingestion actually starts.
+    # Entrypoint --help/import checks alone cannot catch missing image files.
+    from source_snapshot import source_snapshot
+
+    importlib.import_module("isolated_runner")
+    importlib.import_module("isolated_parser")
+    with source_snapshot("/tmp", ("/platform-data",)) as snapshot:
+        snapshot_parent = Path(snapshot).parent
+        Path(snapshot).mkdir()
+        (Path(snapshot) / "README.md").write_text("temporary source snapshot\n")
+    assert not snapshot_parent.exists(), "Source snapshot did not clean up its owned directory"
     # Load the real Alembic environment and generate SQL without connecting to DB.
     run(
         "alembic",

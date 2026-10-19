@@ -163,6 +163,8 @@ RUN crawl4ai-setup && python -m playwright install chromium
 COPY config.py telemetry.py tracing.py metrics.py s3_store.py wiki_store.py code_embedder.py sbom_parser.py db.py stage_tracker.py github_auth.py scope.py status_callback.py registry_reader.py lang_go.py url_denylist.py url_fetch.py browser_fetch.py s3_source_guard.py source_admission.py repo_acl.py /app/
 COPY scip_ingester.py scip_indexer.py scip_neptune_csv.py scip_neptune_loader.py /app/
 COPY iac_terraform_parser.py iac_neptune_csv.py /app/
+COPY source_snapshot.py isolated_runner.py isolated_parser.py dep_preparation.py \
+     parser_capability.py parser_manifest.py parser_publisher.py /app/
 COPY scip_proto/ /app/scip_proto/
 COPY ingest-repo.py ingest-url.py ingest-doc.py refresh-repos.py \
      discover-infra.py sqs-worker.py publish-ingestion.py \
@@ -175,7 +177,8 @@ COPY ingest-repo.py ingest-url.py ingest-doc.py refresh-repos.py \
 # shipped in source but never copied, silently breaking the daily refresh (#2800).
 # Only pure-import modules (no env/DB needed at import time) are listed here.
 RUN cd /app && python -c "import registry_reader, scope, status_callback, lang_go" \
-    && python -c "import url_denylist, url_fetch, browser_fetch, s3_source_guard, source_admission, repo_acl"
+    && python -c "import url_denylist, url_fetch, browser_fetch, s3_source_guard, source_admission, repo_acl" \
+    && python -c "import source_snapshot, isolated_runner, isolated_parser"
 
 # Vulnerability scanner pipeline package (used by scan-vulns.py, #2536)
 COPY pipeline/ /app/pipeline/
