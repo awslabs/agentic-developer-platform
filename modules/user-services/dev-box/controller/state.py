@@ -110,6 +110,13 @@ async def reconcile_state(session_factory, ec2, operation_id, worker_id, launch_
             instance.private_address = private_host_address(observed) if target == "running" else None
             instance.readiness_class = "machine_running" if target == "running" else None
             instance.enrollment_public_key = None
+            # /run/adp is tmpfs: a stop/start wipes the host enrollment key AND the host
+            # certificate the first boot generated (write_host_certificate.py). The key was
+            # already forgotten here; the certificate pin was not, so reconcile_host_fingerprint
+            # never re-ran and every later Crew bootstrap failed "certificate unavailable"
+            # (dev 2026-10-19, gen 13 after its third start; #8223). Forget the pin too, so the
+            # next tick writes a fresh certificate and store_host_fingerprint re-pins it.
+            instance.certificate_fingerprint = None
             box.observed_state = target
             box.status = target
             current_operation.status = "succeeded"

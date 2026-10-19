@@ -653,7 +653,8 @@ async def test_wake_rebinds_private_address_and_stop_removes_old_route(controlle
         session.add(DevBoxInstance(box_id=box.id, user_id=box.user_id, org_id=box.org_id,
                                    deployment_id=box.deployment_id, machine_generation=1,
                                    template_revision="r1", provider_instance_id="i-owned-example",
-                                   observed_state="stopped", private_address="10.4.0.2"))
+                                   observed_state="stopped", private_address="10.4.0.2",
+                                   enrollment_public_key=b"stale-key", certificate_fingerprint="a" * 64))
         await session.commit()
 
     assert await state.reconcile_state(controller_database, provider, "operation", "worker")
@@ -661,6 +662,10 @@ async def test_wake_rebinds_private_address_and_stop_removes_old_route(controlle
         instance = await session.scalar(select(DevBoxInstance))
         assert instance.private_address == "10.4.0.3"
         assert instance.readiness_class == "machine_running"
+        # The host's /run/adp (tmpfs) is empty after a start: both the enrollment key and the
+        # certificate pin must be forgotten so the controller re-provisions them (#8223).
+        assert instance.enrollment_public_key is None
+        assert instance.certificate_fingerprint is None
         operation = await session.get(DevBoxOperation, "operation")
         operation.action = "stop"
         operation.status = "pending"
