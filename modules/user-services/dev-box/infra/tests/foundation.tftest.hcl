@@ -2,6 +2,9 @@ mock_provider "aws" {
   mock_resource "aws_iam_instance_profile" {
     defaults = { arn = "arn:aws:iam::000000000000:instance-profile/example-guest" }
   }
+  mock_data "aws_ip_ranges" {
+    defaults = { cidr_blocks = ["192.0.2.0/24", "198.51.100.0/24"], sync_token = "1234567890" }
+  }
 }
 
 variables {
@@ -42,6 +45,10 @@ run "private_base" {
     error_message = "Dashboard is default-off; outbound SSM is private."
   }
   assert {
+    condition     = length(aws_vpc_security_group_egress_rule.api_gateway) == 0 && length(aws_ec2_managed_prefix_list.api_gateway) == 0 && output.gateway_api_prefix_list_id == ""
+    error_message = "Without an approved gateway the guest gets no API Gateway egress."
+  }
+  assert {
     condition     = aws_iam_role_policy_attachment.guest_ssm.policy_arn == "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore" && !strcontains(aws_iam_role.guest.assume_role_policy, "bedrock")
     error_message = "Guest must not inherit the controller policy."
   }
@@ -59,6 +66,15 @@ run "approved_host_gateway" {
     gateway_execute_arn   = "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev"
     crew_profile_revision = "crew-r1"
     crew_model_id         = "example-model"
+  }
+
+  assert {
+    condition     = length(aws_vpc_security_group_egress_rule.api_gateway) == 1 && aws_vpc_security_group_egress_rule.api_gateway[0].prefix_list_id == aws_ec2_managed_prefix_list.api_gateway[0].id && aws_vpc_security_group_egress_rule.api_gateway[0].from_port == 443 && aws_vpc_security_group_egress_rule.api_gateway[0].to_port == 443 && aws_vpc_security_group_egress_rule.api_gateway[0].ip_protocol == "tcp" && aws_vpc_security_group_egress_rule.api_gateway[0].cidr_ipv4 == null
+    error_message = "An approved gateway adds exactly one 443 egress: the API Gateway prefix list, never a CIDR."
+  }
+  assert {
+    condition     = [for entry in aws_ec2_managed_prefix_list.api_gateway[0].entry : entry.cidr] == ["192.0.2.0/24", "198.51.100.0/24"] && aws_ec2_managed_prefix_list.api_gateway[0].max_entries == 32 && output.gateway_api_prefix_list_id == aws_ec2_managed_prefix_list.api_gateway[0].id
+    error_message = "The prefix list carries exactly the published API Gateway ranges of the region and is exported for runtime.py."
   }
 
   assert {

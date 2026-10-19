@@ -407,6 +407,12 @@ def verify_release(manifest: dict, outputs: dict, ec2, iam, controller=None) -> 
         prefix_list = _output(outputs, "crew_bootstrap_s3_prefix_list_id")
         require(prefix_list.startswith("pl-"), "Crew bootstrap S3 prefix list mismatch")
         egress.add((443, prefix_list))
+    if manifest.get("gateway_execute_arn"):
+        # The guest reaches the gateway's Regional REST API through the published API
+        # Gateway ranges (customer-managed prefix list, main.tf); still no CIDR rule.
+        api_prefix_list = _output(outputs, "gateway_api_prefix_list_id")
+        require(api_prefix_list.startswith("pl-"), "gateway API prefix list mismatch")
+        egress.add((443, api_prefix_list))
     require(_permissions(groups[0].get("IpPermissions", []), ingress), "dashboard ingress mismatch")
     require(_permissions(groups[0].get("IpPermissionsEgress", []), egress), "private egress mismatch")
     _iam(manifest, outputs, iam)

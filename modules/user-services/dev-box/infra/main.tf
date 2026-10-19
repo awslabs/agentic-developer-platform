@@ -110,6 +110,55 @@ resource "aws_vpc_security_group_egress_rule" "ssm" {
   to_port                      = 443
 }
 
+# The guest's gateway calls (host-restore context/grant/release, model-token refresh,
+# model invoke) are SigV4 requests to the gateway's REST API, whose identity check needs
+# the API-Gateway-verified caller. That API is a REGIONAL (public) endpoint: a private
+# subnet reaches it only through NAT, and an execute-api VPC endpoint cannot serve a
+# public API (private DNS on such an endpoint disables the default public hostnames).
+# There is no AWS-managed prefix list for API Gateway, so the guest group gets exactly
+# one more 443 egress: a customer-managed prefix list of the API Gateway ranges AWS
+# publishes for this region (ip-ranges.json, service API_GATEWAY), refreshed on every
+# apply. Without it the Crew host bootstrap fails on the box (dev 2026-10-19:
+# "Crew host bootstrap refused: TypeError", readiness never completes).
+data "aws_ip_ranges" "api_gateway" {
+  count    = local.gateway_execute_arn != "" ? 1 : 0
+  regions  = [var.region]
+  services = ["api_gateway"]
+}
+
+resource "aws_ec2_managed_prefix_list" "api_gateway" {
+  count          = local.gateway_execute_arn != "" ? 1 : 0
+  name           = "${var.deployment_id}-api-gateway-${var.region}"
+  address_family = "IPv4"
+  # Each slot counts against the group's rule quota (60 egress rules by default):
+  # 3 group/prefix rules + 32 slots stays inside it. us-east-1 publishes 16 today.
+  max_entries = 32
+  dynamic "entry" {
+    for_each = toset(data.aws_ip_ranges.api_gateway[0].cidr_blocks)
+    content {
+      cidr        = entry.value
+      description = "API Gateway ${var.region}"
+    }
+  }
+  tags = merge(local.tags, { Name = "${var.deployment_id}-api-gateway-${var.region}" })
+  lifecycle {
+    precondition {
+      condition     = length(data.aws_ip_ranges.api_gateway[0].cidr_blocks) > 0 && length(data.aws_ip_ranges.api_gateway[0].cidr_blocks) <= 32
+      error_message = "The published API Gateway ranges for the region must be non-empty and fit the prefix list (raise max_entries deliberately)."
+    }
+  }
+}
+
+resource "aws_vpc_security_group_egress_rule" "api_gateway" {
+  count             = local.gateway_execute_arn != "" ? 1 : 0
+  security_group_id = aws_security_group.guest.id
+  prefix_list_id    = aws_ec2_managed_prefix_list.api_gateway[0].id
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
+  description       = "Gateway REST API (Regional endpoint; published API Gateway ranges)"
+}
+
 resource "aws_vpc_security_group_ingress_rule" "dashboard" {
   count                        = local.dashboard_enabled ? 1 : 0
   security_group_id            = aws_security_group.guest.id
@@ -247,6 +296,7 @@ resource "aws_iam_role_policy" "controller" {
 
 output "launch_template_id" { value = aws_launch_template.guest.id }
 output "guest_security_group_id" { value = aws_security_group.guest.id }
+output "gateway_api_prefix_list_id" { value = local.gateway_execute_arn != "" ? aws_ec2_managed_prefix_list.api_gateway[0].id : "" }
 output "guest_role_arn" { value = aws_iam_role.guest.arn }
 resource "aws_iam_role_policy" "controller_run_registry" {
   count = var.run_table_arn == "" ? 0 : 1

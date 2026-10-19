@@ -484,6 +484,9 @@ RUN_TABLE_KEY_STATEMENT = {
 }
 
 
+API_GATEWAY_PREFIX_LIST = "pl-0fedcba9876543210"
+
+
 def enable_host_policies(provider, *, gateway=True, run_table_key=False):
     table = "arn:aws:dynamodb:us-east-1:000000000000:table/example-runs"
     provider.manifest["run_table_arn"] = table
@@ -502,6 +505,12 @@ def enable_host_policies(provider, *, gateway=True, run_table_key=False):
         provider.iam.policies["owner-bound-host-runs"]["Statement"].append(dict(RUN_TABLE_KEY_STATEMENT))
     if gateway:
         provider.manifest["gateway_execute_arn"] = "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev"
+        # The approved gateway comes with the one egress that lets the guest reach its
+        # Regional REST API: the published API Gateway ranges as a prefix list (dev 2026-10-19).
+        provider.ec2.group[0]["IpPermissionsEgress"].append(
+            {"IpProtocol": "tcp", "FromPort": 443, "ToPort": 443, "PrefixListIds": [{"PrefixListId": API_GATEWAY_PREFIX_LIST}]}
+        )
+        provider.outputs["gateway_api_prefix_list_id"] = {"value": API_GATEWAY_PREFIX_LIST}
         provider.iam.policies["approved-model-route-only"] = {
             "Statement": [
                 {
@@ -526,6 +535,46 @@ def test_host_release_records_and_verifies_exact_scoped_policies(provider, gatew
     receipt = RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)
     assert receipt["run_table_arn"] == provider.manifest["run_table_arn"]
     assert receipt["gateway_execute_arn"] == provider.manifest.get("gateway_execute_arn")
+
+
+@pytest.mark.parametrize(
+    "tamper,expected",
+    [
+        ("no_api_gateway_egress", "private egress mismatch"),
+        ("api_gateway_cidr_egress", "private egress mismatch"),
+        ("open_egress_instead", "private egress mismatch"),
+        ("missing_api_prefix_list_output", "missing Terraform gateway_api_prefix_list_id"),
+        ("api_prefix_list_output_not_a_list", "gateway API prefix list mismatch"),
+    ],
+)
+def test_approved_gateway_requires_exactly_the_api_gateway_prefix_list_egress(provider, tamper, expected):
+    """The Crew host can only reach the gateway's Regional API through the published API Gateway
+    ranges (dev 2026-10-19: without the rule the bootstrap failed with a bare TypeError). The
+    readback refuses a release that lacks the rule, replaces it with a CIDR, or hides it behind
+    a wider rule, so the fence stays exactly {gateway SG, SSM SG, S3 list, API Gateway list}."""
+    enable_host_policies(provider, gateway=True)
+    egress = provider.ec2.group[0]["IpPermissionsEgress"]
+    if tamper == "no_api_gateway_egress":
+        egress.pop()
+    elif tamper == "api_gateway_cidr_egress":
+        egress[-1] = {"IpProtocol": "tcp", "FromPort": 443, "ToPort": 443, "IpRanges": [{"CidrIp": "3.216.136.0/21"}]}
+    elif tamper == "open_egress_instead":
+        egress[-1] = {"IpProtocol": "tcp", "FromPort": 443, "ToPort": 443, "IpRanges": [{"CidrIp": "0.0.0.0/0"}]}
+    elif tamper == "missing_api_prefix_list_output":
+        del provider.outputs["gateway_api_prefix_list_id"]
+    elif tamper == "api_prefix_list_output_not_a_list":
+        provider.outputs["gateway_api_prefix_list_id"] = {"value": "sg-0fedcba9876543210"}
+    with pytest.raises(RUNTIME.VerificationError, match=expected):
+        RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)
+
+
+def test_without_an_approved_gateway_the_api_gateway_egress_is_refused(provider):
+    enable_host_policies(provider, gateway=False)
+    provider.ec2.group[0]["IpPermissionsEgress"].append(
+        {"IpProtocol": "tcp", "FromPort": 443, "ToPort": 443, "PrefixListIds": [{"PrefixListId": API_GATEWAY_PREFIX_LIST}]}
+    )
+    with pytest.raises(RUNTIME.VerificationError, match="private egress mismatch"):
+        RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)
 
 
 @pytest.mark.parametrize("gateway", [False, True])

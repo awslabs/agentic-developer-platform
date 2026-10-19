@@ -281,7 +281,15 @@ the DynamoDB-only KMS statement for that key, and only the table statement when 
 receipt names no key (`deployment_dev_box_run_policy_changed` /
 `deployment_dev_box_run_key_policy_changed` otherwise). Receipts without the field
 remain valid.
-Without both values the guest gets no model-route IAM grant. The only additional
+Without both values the guest gets no model-route IAM grant, and no network path to
+the gateway API either: the guest group's only HTTPS egress is the gateway (EKS) and
+SSM endpoint groups plus, in user-data mode, the S3 prefix list. The gateway REST API
+is a Regional (public) endpoint that no VPC endpoint can serve, so an approved
+gateway also adds one 443 egress to a customer-managed prefix list of the API
+Gateway ranges AWS publishes for the region (`aws_ec2_managed_prefix_list.api_gateway`,
+refreshed on every apply; `runtime.py` requires exactly that rule, never a CIDR).
+Without it the Crew host bootstrap cannot fetch its restore scope and readiness never
+completes (dev 2026-10-19). The only additional
 guest grant is `execute-api:Invoke` on the native
 `POST /agent/model/*/invoke` route; no Bedrock, STS assume-role, other gateway
 routes, or controller permissions are granted. Register the guest role with the
