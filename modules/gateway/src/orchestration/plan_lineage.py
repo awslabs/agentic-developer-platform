@@ -433,6 +433,7 @@ async def _supplement_ancestor(session, plan, version, *, _lookups=None):
     """Bridge only human amendments preserving the original policy authority."""
     if plan is None or type(version) is not int or version < 1 or plan.version - version > MAX_HOPS:
         return None
+    from .genesis import APPROVAL_DECISION_KINDS
     from .shared_budget import accepted_document_hash
 
     while plan.version > version:
@@ -478,7 +479,10 @@ async def _supplement_ancestor(session, plan, version, *, _lookups=None):
             predecessor is None
             or predecessor.org_id != base.org_id
             or predecessor.flow_id != base.flow_id
-            or predecessor.kind not in {"plan_accepted", "plan_amended"}
+            # The normal draft start gate also accepts a policy-bearing version.
+            # Use the same approval kinds that can root its worker authority;
+            # the accepted-plan link, tenant, actor and policy checks still apply.
+            or predecessor.kind not in APPROVAL_DECISION_KINDS
             or predecessor.actor_kind != "human"
             or not predecessor.actor_id
         ):

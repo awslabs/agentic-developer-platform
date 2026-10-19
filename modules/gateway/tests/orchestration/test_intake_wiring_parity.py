@@ -199,9 +199,9 @@ class TestTheGrantIsReadOnlyAndNarrow:
     from a plan they cannot run, and because every item here is a boundary some other
     test depends on rather than a preference:
 
-    - legacy intake remains read-only; the separately scoped chat-* Task journal
-      has standing PutItem permission, asserted independently below;
-    - delegated chat writes are restricted to their named statement, table and
+    - legacy intake remains read-only; the separately scoped Task journal and
+      Crew host lease have write permission, asserted independently below;
+    - delegated writes are restricted to their named statement, table and
       partition prefixes; legacy intake statements cannot gain those actions;
     - `dynamodb:Scan` would make a cross-tenant read a matter of forgetting a filter
       instead of a permission error, and `latest_for_user` filters tenant in code
@@ -227,22 +227,23 @@ class TestTheGrantIsReadOnlyAndNarrow:
         # Against the effective policy, not the prose: the file names every one of
         # these to explain its absence.
         statements = re.split(r'Sid\s*=\s*"', _without_comments(intake_tf))
-        # The delegated chat plane has a separate, bounded write grant. Check its
-        # exact scope below, while preserving the negative legacy-intake guard.
-        effective = "".join(part for part in statements if not part.startswith('ChatDataPlaneWrite"'))
+        # The chat plane and Crew lease have separate, bounded write grants.
+        # Check their exact scope below, preserving the legacy-intake guard.
+        effective = "".join(part for part in statements if not part.startswith(('ChatDataPlaneWrite"', 'CrewHostLeaseWrite"')))
         assert action not in effective, (
             f"gateway-intake-access.tf grants {action}, which this path must not have. "
             "See the class docstring: each of these turns a tested invariant back into an accident."
         )
 
-    def test_put_item_is_only_for_the_scoped_chat_journals(self, intake_tf):
+    def test_put_item_is_only_for_the_scoped_journals_and_lease(self, intake_tf):
         effective = _without_comments(intake_tf)
         statements = re.split(r'Sid\s*=\s*"', effective)
         writes = [part for part in statements if "dynamodb:PutItem" in part]
-        assert len(writes) == 4
+        assert len(writes) == 5
         assert {part.split('"', 1)[0] for part in writes} == {
             "HostedTaskChatSessionsWrite",
             "ChatDataPlaneWrite",
+            "CrewHostLeaseWrite",
             "ChatMemoryStore",
             "ChatArtifactCatalog",
         }
@@ -276,7 +277,12 @@ class TestTheGrantIsReadOnlyAndNarrow:
     # Delegated chat memory/artifact stores (#8028): the gateway's key scheme, read from
     # src/agentauth/chat_memory.py and chat_artifact.py, pinned here so a grant cannot
     # quietly widen past the partitions and the object path the gateway actually uses.
-    _CHAT_STORE_GRANTS = {
+    _SCOPED_STORE_GRANTS = {
+        "CrewHostLeaseWrite": (
+            {"dynamodb:PutItem", "dynamodb:DeleteItem"},
+            r"Resource\s*=\s*\[aws_dynamodb_table.chat_context.arn\]",
+            r'"ForAllValues:StringLike"\s*=\s*\{\s*"dynamodb:LeadingKeys"\s*=\s*\["crew#\*"\]\s*\}',
+        ),
         "ChatMemoryStore": (
             {"dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem"},
             r"Resource\s*=\s*\[aws_dynamodb_table.agent_memory.arn\]",
@@ -294,9 +300,9 @@ class TestTheGrantIsReadOnlyAndNarrow:
         ),
     }
 
-    @pytest.mark.parametrize("sid", sorted(_CHAT_STORE_GRANTS))
-    def test_chat_store_grants_have_exact_actions_resource_and_key_bounds(self, intake_tf, sid):
-        actions, resource, condition = self._CHAT_STORE_GRANTS[sid]
+    @pytest.mark.parametrize("sid", sorted(_SCOPED_STORE_GRANTS))
+    def test_scoped_store_grants_have_exact_actions_resource_and_key_bounds(self, intake_tf, sid):
+        actions, resource, condition = self._SCOPED_STORE_GRANTS[sid]
         statements = re.split(r'Sid\s*=\s*"', _without_comments(intake_tf))
         grants = [part for part in statements if part.startswith(f'{sid}"')]
         assert len(grants) == 1, f"expected exactly one {sid} statement"
