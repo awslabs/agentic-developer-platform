@@ -39,6 +39,25 @@ class ReleasePlanTests(unittest.TestCase):
         with self.assertRaisesRegex(Refused, "disabled"):
             self.check(gateway_change(), knowledge_change(), binding=None)
 
+    def test_provider_resource_priority_must_be_explicit_service_default(self):
+        # AWS provider 6.68.0 makes this optional+computed. An omitted value
+        # produces this nested unknown on first creation, even with a known URL.
+        target = knowledge_change()
+        server = target["change"]["after"]["target_configuration"][0]["mcp"][0]["mcp_server"][0]
+        server.pop("resource_priority")
+        target["change"]["after_unknown"]["target_configuration"] = [
+            {"mcp": [{"mcp_server": [{"resource_priority": True}]}]}
+        ]
+        with self.assertRaisesRegex(Refused, "authority fields must be known"):
+            self.check(gateway_change(), target)
+        target["change"]["after_unknown"].pop("target_configuration")
+        for value in (None, 0, 999, 1001, "1000", True):
+            with self.subTest(value=value), self.assertRaisesRegex(Refused, "exact DYNAMIC"):
+                server["resource_priority"] = value
+                self.check(gateway_change(), target)
+        server["resource_priority"] = 1000
+        self.check(gateway_change(), target)
+
     def test_noop_and_output_only_plans_remain_supported(self):
         self.check(gateway_change(), binding=None)
         with self.assertRaises(Refused):

@@ -182,7 +182,7 @@ def private_target(resource, binding, gateway_id, *, target="knowledge", creatin
     require(compact(after.get("credential_provider_configuration")) == [{"gateway_iam_role": [{"service": "execute-api"}]}],
             "Private target requires only execute-api gateway IAM credentials")
     require(compact(after.get("target_configuration")) == [{"mcp": [{"mcp_server": [{
-        "endpoint": binding["endpoint"], "listing_mode": "DYNAMIC",
+        "endpoint": binding["endpoint"], "listing_mode": "DYNAMIC", "resource_priority": 1000,
     }]}]}], "Private target requires the exact DYNAMIC mediator endpoint")
     network = compact(after.get("private_endpoint"))
     require(isinstance(network, list) and len(network) == 1 and set(network[0]) == {"managed_vpc_resource"},
