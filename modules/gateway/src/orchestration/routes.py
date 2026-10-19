@@ -76,6 +76,7 @@ from src.admin.config import Permission
 from src.auth.dependencies import get_current_user
 from src.orchestration.amend import AmendmentContext, FlowNotFoundError, amend_plan
 from src.orchestration.amendment_review_routes import router as amendment_review_router
+from src.orchestration.build_completion_routes import router as build_completion_router
 from src.orchestration.compile import ApprovalContext, ProposalRejectedError, TenantMismatchError, compile_proposal
 from src.orchestration.continuation_activity import current_continuations
 from src.orchestration.continuation_routes import router as continuation_router
@@ -2232,6 +2233,7 @@ router.include_router(shared_concurrency_router)
 router.include_router(shared_retry_router)
 router.include_router(shared_window_router)
 router.include_router(evaluation_acceptance_router)
+router.include_router(build_completion_router)
 router.include_router(evaluation_waiver_router)
 
 router.include_router(draft_revision_router)

@@ -517,6 +517,11 @@ class TestOrchestrationRouterIsOperatorPlane:
             # Pause/resume changes execution authority; visibility alone cannot
             # grant control. The handler also requires a live human session.
             ("/orchestration/flows/{flow_id}/execution", "POST"): "Permission.PLAN_APPROVE",
+            # Build completion changes the accepted completion boundary while
+            # retaining deployment and human acceptance. Both routes require
+            # explicit plan approval and an authenticated human session.
+            ("/orchestration/flows/{flow_id}/build-completion/preview", "POST"): "Permission.PLAN_APPROVE",
+            ("/orchestration/flows/{flow_id}/build-completion/accept", "POST"): "Permission.PLAN_APPROVE",
             # Read-only acknowledgment projection; no worker capability,
             # acceptance identity, ownership nonce or raw envelope is exposed.
             ("/orchestration/flows/{flow_id}/run-reports", "GET"): "Permission.USAGE_READ",

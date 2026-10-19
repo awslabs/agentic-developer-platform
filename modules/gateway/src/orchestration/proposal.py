@@ -185,11 +185,23 @@ class ProposedNode(BaseModel):
     required_inputs: list[NamedInputPrerequisite] = Field(default_factory=list, max_length=32)
     evidence_expectations: list[str] = Field(default_factory=list, max_length=64)
 
+    # An explicit node completion boundary, independent of the flow's maximum
+    # authority. Absence preserves the existing merge/deploy pipeline.
+    delivery_mode: Literal["code_only"] | None = None
+
     # Executor identity is covered by the plan hash, separately from authority.
     executor: ExecutorAssignment | None = None
 
     @model_validator(mode="after")
     def _supported_executor(self):
+        if self.delivery_mode is not None and not (
+            self.kind == "story"
+            and self.executor is not None
+            and self.executor.kind == "agent"
+            and self.executor.role == "develop"
+            and self.evidence_expectations == ["verified-merge"]
+        ):
+            raise ValueError("code_only delivery requires a develop story with verified-merge evidence")
         if self.executor is not None:
             # Plans remain readable/editable before rollout or after disabling
             # operations. Actual executor selection still requires the flag.
@@ -205,6 +217,8 @@ class ProposedNode(BaseModel):
             document.pop("lineage", None)
         if not self.labels:
             document.pop("labels", None)
+        if self.delivery_mode is None:
+            document.pop("delivery_mode", None)
         return document
 
 

@@ -88,6 +88,10 @@ async def code_only_delivery(session, context, node):
             current_version=admission.plan_version,
         ):
             raise CycleBlockedError("code_delivery_contract_changed")
+        from .build_completion import explicit_code_only
+
+        if policy is not None and Action.MERGE in policy.allowed_actions and await explicit_code_only(session, plan=plan, node=node):
+            return True
         # Deployment authority is what keeps the full delivery pipeline: a
         # `deploy` permission or gate, or a registered environment connection.
         # Other non-code actions (`operate`, `evaluate`, `coordinate`) do not

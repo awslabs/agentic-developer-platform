@@ -164,7 +164,15 @@ def definition_change_refusal(
 def _execution_definition(document: dict) -> dict:
     definition = {
         key: document.get(key)
-        for key in ("repository_identity", "provider_repository_id", "execution_owner", "execution_adapter", "executor", "evaluation")
+        for key in (
+            "repository_identity",
+            "provider_repository_id",
+            "execution_owner",
+            "execution_adapter",
+            "executor",
+            "evaluation",
+            "delivery_mode",
+        )
     }
     definition.update({key: sorted(set(document.get(key) or [])) for key in ("criteria", "evidence_expectations")})
     definition["required_inputs"] = sorted({item["source"].strip() for item in document.get("required_inputs") or []})
