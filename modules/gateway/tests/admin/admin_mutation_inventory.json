@@ -183,6 +183,13 @@
   },
   {
     "method": "POST",
+    "path": "/admin/connections/oauth/{provider}/app",
+    "module": "src.admin.connections.oauth_apps",
+    "endpoint": "register_oauth_app",
+    "classification": "durable-operation"
+  },
+  {
+    "method": "POST",
     "path": "/admin/connections/switch-tenant",
     "module": "src.admin.connections.routes",
     "endpoint": "switch_tenant",

@@ -23,3 +23,18 @@ def test_identity_policy_limits_user_token_and_consent_to_gateway_service():
     assert "workload-identity/adp-tools-${var.environment}-oauth-user" in policy
     assert "oauth2credentialprovider/adp-tools-${var.environment}-*-user" in policy
     assert 'Resource = "*"' not in policy
+
+
+def test_registration_does_not_allow_replacement_or_general_secret_access():
+    from tests.infra.test_gateway_role_iam_budget import DEV, consolidated_documents
+
+    policy = consolidated_documents(*DEV, everything_on=True)["identity"]
+    additions = {row["Sid"]: row for row in policy["Statement"] if row["Sid"].startswith("OauthApp")}
+    assert set(additions) == {"OauthAppExternalSecrets", "OauthAppRegistration", "OauthAppWorkloadSetup"}
+    assert additions["OauthAppExternalSecrets"]["Action"] == ["secretsmanager:CreateSecret", "secretsmanager:GetSecretValue"]
+    assert len(additions["OauthAppExternalSecrets"]["Resource"]) == 3
+    for arn in additions["OauthAppExternalSecrets"]["Resource"]:
+        assert ":connections/" not in arn
+        assert "/connections/oauth/" in arn and arn.endswith("-??????")
+    for row in additions.values():
+        assert all(not any(word in action for word in ["Delete", "Update", "Put", "*"]) for action in row["Action"])

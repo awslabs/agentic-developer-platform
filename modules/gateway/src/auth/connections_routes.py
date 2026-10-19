@@ -20,6 +20,7 @@ from starlette.concurrency import run_in_threadpool
 from src.shared.config import get_settings
 from src.shared.database import get_db
 from src.shared.identity.oauth_providers import PROVIDER_SCOPES
+from src.shared.identity.oauth_setup import get_oauth_setup
 from src.shared.models.audit import AuditLog
 from src.shared.models.base import new_uuid
 from src.shared.models.vault import OAuthConnectionAttempt, OAuthConnectionBinding, UserCredential
@@ -71,6 +72,23 @@ class CompleteConsent(BaseModel):
 
     state: str
     session_uri: str
+
+
+@router.get("/providers")
+async def provider_status(
+    caller=Depends(get_current_user_context),
+    db: AsyncSession = Depends(get_db),
+    setup=Depends(get_oauth_setup),
+):
+    await _human_caller(caller, db)
+    providers = []
+    for provider, (service, _) in PROVIDER_SCOPES.items():
+        try:
+            status = await run_in_threadpool(setup.status, provider)
+        except Exception:
+            status = {"provider": provider, "service": service, "status": "unavailable"}
+        providers.append(status)
+    return {"providers": providers}
 
 
 def _scope_snapshot(value):
@@ -134,7 +152,13 @@ async def start_connection(
             customState=state,
         )
     except Exception:
-        raise HTTPException(status_code=502, detail={"error": "identity_unavailable"}) from None
+        raise HTTPException(
+            status_code=502,
+            detail={
+                "error": "identity_unavailable",
+                "message": "Account connection is unavailable. Check the app setup in Connections and try again.",
+            },
+        ) from None
     if not response.get("authorizationUrl") or not response.get("sessionUri"):
         raise HTTPException(status_code=502, detail={"error": "identity_unavailable"})
     db.add(

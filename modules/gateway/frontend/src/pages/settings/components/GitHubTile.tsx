@@ -11,7 +11,7 @@
  * - any admin + registered → existing install/connect UI (unchanged)
  */
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/Button';
 import { type GitHubConnectionItem } from '@/services/connections';
 import type {
@@ -24,6 +24,7 @@ import { InstallationCard } from './InstallationCard';
 import { VerificationRow, hasUnhealthyCheck } from './VerificationRow';
 
 interface GitHubTileProps {
+  personalAccount?: ReactNode;
   connections: GitHubConnectionItem[];
   isLoading: boolean;
   onInstall: () => void;
@@ -82,6 +83,7 @@ export function GitHubTile({
   onRegisterManual,
   platformVerification = null,
   onRevalidateApp,
+  personalAccount,
 }: GitHubTileProps) {
   const [existingInstallationId, setExistingInstallationId] = useState('');
   const parsedInstallationId = Number(existingInstallationId);
@@ -247,6 +249,13 @@ export function GitHubTile({
           ) : null}
         </>
       )}
+      {personalAccount && <details className="mt-4 border-t border-gray-200 pt-4 dark:border-gray-700">
+        <summary className="cursor-pointer text-sm font-medium">Personal account access (optional)</summary>
+        <p className="my-3 text-sm text-gray-600 dark:text-gray-400">
+          Lets agents read your GitHub profile. Repository automation uses the GitHub App above.
+        </p>
+        {personalAccount}
+      </details>}
     </section>
   );
 }

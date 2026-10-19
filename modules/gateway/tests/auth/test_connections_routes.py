@@ -496,3 +496,26 @@ async def test_refused_callback_never_exchanges_or_observes_another_token(api, s
     assert (identity.complete_resource_token_auth.call_count, token_exchange.await_count, provider.await_count) == before
     assert provider.await_count == (1 if fault == "replayed_callback" else 0)
     assert "synthetic-owner-token" not in refused.text
+
+
+@pytest.mark.asyncio
+async def test_provider_readiness_is_authenticated_and_distinguishes_failed_checks(api):
+    client, app, _ = api
+    from src.shared.identity.oauth_setup import get_oauth_setup
+
+    setup = MagicMock()
+    setup.status.side_effect = [
+        {"provider": "github", "service": "github", "status": "registered"},
+        {"provider": "atlassian", "service": "jira", "status": "setup_required"},
+        RuntimeError("private provider error"),
+    ]
+    app.dependency_overrides[get_oauth_setup] = lambda: setup
+    result = client.get("/auth/connections/oauth/providers")
+    assert result.status_code == 200
+    assert [item["status"] for item in result.json()["providers"]] == ["registered", "setup_required", "unavailable"]
+    assert "private" not in result.text
+    setup.register.assert_not_called()
+    app.dependency_overrides[get_current_user_context] = lambda: caller(account_type="service")
+    setup.reset_mock()
+    assert client.get("/auth/connections/oauth/providers").status_code == 403
+    setup.status.assert_not_called()

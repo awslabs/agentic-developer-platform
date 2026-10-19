@@ -122,6 +122,7 @@ UNIT_MODULES = [
     "src.admin.identity.github_enrollment_routes",
     "src.admin.identity.recovery_routes",  # Native Cognito recovery: no legacy /api prefix.
     "src.admin.connections.routes",  # Issue #465: GitHub App install + connections
+    "src.admin.connections.oauth_apps",  # Reusable provider-app setup for user OAuth
     # Issue #4842: platform-admin attach/detach of an ORG's GitHub connection.
     # Separate from src.admin.connections.routes on purpose — that router is the
     # self-serve path (a user installs the App and it binds to their own tenant);

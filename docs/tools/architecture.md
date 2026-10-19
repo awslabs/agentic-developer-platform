@@ -710,11 +710,14 @@ during its tenant's migration grace period; AWS roles, API keys and SSH keys rem
 existing vault paths. Mocked tests establish broker
 behavior but do not prove that deployed Identity refreshes a vendor token or that a released connector works.
 
-**GitHub PAT migration [TLS-S16, source only].** A user with a stored GitHub PAT sees
-“Migrate to GitHub connection” in Settings → Credentials. The action starts user-bound OAuth and
-retains the same tab-scoped pending session used by Settings → Connections. That page completes
-the provider return using the signed-in user's session; the old PAT remains until the user removes it. New PAT registration
-is no longer offered on this page, but the general vault registration API is unchanged. The
+**GitHub PAT compatibility [TLS-S16, source only].** Settings has no GitHub PAT
+setup form or dedicated legacy-token section. The GitHub App is the primary
+GitHub connection; optional profile-only OAuth is inside the same card in
+Settings → Connections. Existing bearer credentials in other deployments remain
+manageable through the ordinary credential list, and the general vault
+registration API is unchanged. Profile-only OAuth does not grant repository
+access. See
+[Connections onboarding](connections-onboarding.md) for provider app setup. The
 first GitHub PAT tool delivery for a tenant persists `github_pat_grace_started_at` in that tenant's
 organization settings. `BG_GITHUB_PAT_GRACE_DAYS` defaults to 30; setting it to zero denies that
 first and subsequent deliveries. The persisted start prevents a gateway restart from extending

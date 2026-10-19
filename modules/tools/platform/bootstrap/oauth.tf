@@ -11,13 +11,13 @@ variable "gateway_oauth" {
   validation {
     condition = var.gateway_oauth == null ? true : (
       can(regex("^arn:aws:bedrock-agentcore:${var.aws_region}:${var.aws_account_id}:workload-identity-directory/default/workload-identity/adp-tools-[A-Za-z0-9_-]+$", var.gateway_oauth.workload_identity_arn)) &&
-      toset(keys(var.gateway_oauth.providers)) == toset(["github", "atlassian", "slack"]) &&
+      length(var.gateway_oauth.providers) > 0 && alltrue([for provider in keys(var.gateway_oauth.providers) : contains(["github", "atlassian", "slack"], provider)]) &&
       alltrue([for vendor, provider in var.gateway_oauth.providers :
         provider.provider_arn == "arn:aws:bedrock-agentcore:${var.aws_region}:${var.aws_account_id}:token-vault/default/oauth2credentialprovider/adp-tools-${var.environment}-${vendor}-user" &&
         (can(regex("^[A-Za-z0-9/_+=.@-]+$", provider.secret_id)) || can(regex("^arn:aws:secretsmanager:${var.aws_region}:${var.aws_account_id}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$", provider.secret_id)))
       ])
     )
-    error_message = "Supply this gateway's workload identity and all three environment-specific OAuth providers with same-account, same-region secret names or full ARNs."
+    error_message = "Supply this gateway's workload identity and the configured environment-specific OAuth providers with same-account, same-region secret names or full ARNs."
   }
 }
 

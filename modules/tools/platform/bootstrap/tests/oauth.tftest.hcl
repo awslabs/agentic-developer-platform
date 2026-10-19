@@ -150,3 +150,31 @@ run "reject_foreign_secret" {
   }
   expect_failures = [var.gateway_oauth]
 }
+
+run "single_provider_does_not_grant_other_providers" {
+  command = apply
+  variables {
+    gateway_oauth = merge(var.gateway_oauth, {
+      providers = { atlassian = var.gateway_oauth.providers.atlassian }
+    })
+  }
+  assert {
+    condition = (
+      length(data.aws_secretsmanager_secret.gateway_oauth) == 1 &&
+      jsondecode(aws_iam_role_policy.gateway_oauth[0].policy).Statement[1].Resource == [
+        "arn:aws:bedrock-agentcore:us-east-1:123456789012:token-vault/default/oauth2credentialprovider/adp-tools-dev-atlassian-user"
+      ]
+    )
+    error_message = "Jira must be configurable independently without granting GitHub or Slack access."
+  }
+}
+
+run "reject_unknown_provider" {
+  command = plan
+  variables {
+    gateway_oauth = merge(var.gateway_oauth, {
+      providers = { unknown = var.gateway_oauth.providers.github }
+    })
+  }
+  expect_failures = [var.gateway_oauth]
+}

@@ -3,66 +3,71 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import SettingsCredentials from '@/pages/settings/SettingsCredentials';
-import { listCredentials } from '@/services/credentials';
-import { startOAuthConnection } from '@/services/oauthConnections';
+import { deleteCredential, listCredentials } from '@/services/credentials';
 
 vi.mock('@/services/credentials', () => ({
   listCredentials: vi.fn(), deleteCredential: vi.fn(),
   extractCredentialError: (error: Error) => error.message,
   getToolsConsent: vi.fn(), setCredentialAgentConsent: vi.fn(), setToolsConsent: vi.fn(),
 }));
-vi.mock('@/services/oauthConnections', () => ({ startOAuthConnection: vi.fn() }));
 vi.mock('@/components/aws/BedrockAccountSelector', () => ({ BedrockAccountSelector: () => null }));
 
-const mockOpen = vi.fn();
-Object.defineProperty(window, 'open', { value: mockOpen, configurable: true });
 const pat = {
   id: 'legacy-pat', service: 'github', label: 'github-pat', credential_type: 'bearer',
   scope: 'user', scopes: null, expires_at: null, last_used_at: null,
   strict: true, agent_consent: false, created_at: '2026-01-01', updated_at: null,
 };
-function renderPage(path = '/settings/credentials') {
-  return render(<MemoryRouter initialEntries={[path]}><SettingsCredentials /></MemoryRouter>);
+function renderPage() {
+  return render(<MemoryRouter><SettingsCredentials /></MemoryRouter>);
 }
 
-describe('GitHub PAT migration', () => {
+describe('Credentials and service connections', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    sessionStorage.clear();
     vi.mocked(listCredentials).mockResolvedValue([pat]);
-    vi.mocked(startOAuthConnection).mockResolvedValue({
-      authorization_url: 'https://github.example.test/authorize', state: 'one-time-state', session_uri: 'one-time-session',
-    });
   });
 
-  it('starts one-click consent for a PAT without deleting it or putting its secret in the URL', async () => {
-    const user = userEvent.setup();
+  it('keeps any stored bearer credential manageable in the ordinary list', async () => {
     renderPage();
-    await user.click(await screen.findByRole('button', { name: 'Migrate to GitHub connection' }));
-    await waitFor(() => expect(mockOpen).toHaveBeenCalledWith('https://github.example.test/authorize', '_self'));
-    expect(startOAuthConnection).toHaveBeenCalledWith('github');
-    expect(JSON.parse(sessionStorage.getItem('oauth_connection_pending')!)).toEqual({
-      state: 'one-time-state', session_uri: 'one-time-session', service: 'github',
-    });
-    expect(screen.getByRole('button', { name: 'Remove' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '+ Register GitHub PAT' })).not.toBeInTheDocument();
+    await screen.findByText('Other Credentials');
+    expect(screen.queryByText('Legacy GitHub tokens')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Connections' })).toHaveAttribute('href', '/settings/connections');
+    expect(screen.queryByRole('button', { name: /Connect GitHub|Migrate/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove' })).toBeVisible();
+    expect(screen.getByRole('checkbox', { name: 'Available to agents: github-pat' })).toBeVisible();
+    expect(deleteCredential).not.toHaveBeenCalled();
   });
 
-  it('retains the PAT and reports a failed consent start without redirecting', async () => {
-    vi.mocked(startOAuthConnection).mockRejectedValue(new Error('Provider unavailable'));
+  it('does not offer tokens or duplicate connection controls to new users', async () => {
+    vi.mocked(listCredentials).mockResolvedValue([]);
     renderPage();
-    await userEvent.click(await screen.findByRole('button', { name: 'Migrate to GitHub connection' }));
-    expect(await screen.findByText('Provider unavailable')).toBeInTheDocument();
-    expect(mockOpen).not.toHaveBeenCalled();
-    expect(sessionStorage.getItem('oauth_connection_pending')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Remove' })).toBeInTheDocument();
+    await screen.findByText(/No credentials registered/);
+    expect(screen.queryByText('Legacy GitHub tokens')).not.toBeInTheDocument();
+    expect(screen.queryByText('GitHub Personal Access Token')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /GitHub/ })).not.toBeInTheDocument();
   });
 
-  it('does not offer migration for an existing connection', async () => {
-    vi.mocked(listCredentials).mockResolvedValue([{ ...pat, id: 'user-oauth', label: 'AgentCore OAuth', credential_type: 'oauth_token' }, pat]);
+  it('manages OAuth on Connections without deleting another stored credential', async () => {
+    vi.mocked(listCredentials).mockResolvedValue([
+      { ...pat, id: 'user-oauth', label: 'AgentCore OAuth', credential_type: 'oauth_token', provider: 'agentcore-identity' }, pat,
+    ]);
     renderPage();
-    await screen.findByText('GitHub connection is active. Remove your old PAT when ready.');
-    expect(startOAuthConnection).not.toHaveBeenCalled();
-    expect(screen.queryByRole('button', { name: 'Migrate to GitHub connection' })).not.toBeInTheDocument();
+    await screen.findByText('Other Credentials');
+    expect(screen.getByText('github-pat')).toBeVisible();
+    expect(screen.queryByText('AgentCore OAuth')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Remove your old PAT when ready/)).not.toBeInTheDocument();
+    expect(deleteCredential).not.toHaveBeenCalled();
+  });
+
+  it('removes only the explicitly selected credential', async () => {
+    vi.mocked(listCredentials).mockResolvedValue([pat, { ...pat, id: 'second-pat' }]);
+    vi.mocked(deleteCredential).mockResolvedValue(undefined);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    renderPage();
+    await screen.findByText('Other Credentials');
+    await userEvent.click(screen.getAllByRole('button', { name: 'Remove' })[0]);
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Remove' })).toHaveLength(1));
+    expect(deleteCredential).toHaveBeenCalledExactlyOnceWith('legacy-pat');
+    confirm.mockRestore();
   });
 });

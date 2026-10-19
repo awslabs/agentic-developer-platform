@@ -109,39 +109,6 @@ export async function setToolsConsent(consentedTools: string[], expectedRevision
   return apiClient.put<ToolsConsent>('/auth/tools/consent', { consented_tools: consentedTools, expected_revision: expectedRevision });
 }
 
-// ---------------------------------------------------------------------------
-// GitHub PAT registration
-// ---------------------------------------------------------------------------
-
-export interface RegisterGitHubPatRequest {
-  pat: string;
-  expires_at?: string; // ISO date string (YYYY-MM-DD)
-}
-
-/**
- * Register a GitHub Personal Access Token in the vault.
- *
- * Uses fixed conventions per design note §2:
- *   service = "github"
- *   credential_type = "bearer"
- *   label = "github-pat"
- *   strict = true
- *   scope_hint = "user"
- */
-export async function registerGitHubPat(
-  data: RegisterGitHubPatRequest,
-): Promise<CredentialItem> {
-  return apiClient.post<CredentialItem>('/auth/credentials', {
-    service: 'github',
-    credential_type: 'bearer',
-    label: 'github-pat',
-    value: data.pat,
-    strict: true,
-    scope_hint: 'user',
-    ...(data.expires_at ? { expires_at: data.expires_at } : {}),
-  });
-}
-
 /**
  * Extract a user-friendly error message from the API error shape.
  *

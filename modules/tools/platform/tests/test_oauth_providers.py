@@ -21,9 +21,9 @@ class OAuthProviderTests(unittest.TestCase):
         self.assertNotIn("client_secret_wo", source)
         self.assertIn('for_each                   = var.oauth_provider_secret_ids', source)
 
-    def test_optional_provider_setup_requires_all_three_apps(self):
+    def test_optional_provider_setup_accepts_independent_apps(self):
         source = (INFRA / "variables.tf").read_text()
-        self.assertIn('toset(["github", "atlassian", "slack"])', source)
+        self.assertIn('alltrue([for provider in keys(var.oauth_provider_secret_ids) : contains(["github", "atlassian", "slack"], provider)])', source)
         self.assertIn('variable "oauth_provider_credentials_version"', source)
         self.assertIn('variable "oauth_return_url"', source)
         self.assertIn('(api/)?auth/connections/oauth/return', source)

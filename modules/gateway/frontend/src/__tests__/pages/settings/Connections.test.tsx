@@ -7,11 +7,10 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { StrictMode } from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import Connections from '@/pages/settings/Connections';
-import SettingsCredentials from '@/pages/settings/SettingsCredentials';
 import { ToastProvider } from '@/contexts/ToastContext';
 
 vi.mock('@/hooks/useFeatures', () => ({ useRevalidatingFeaturesQuery: () => ({ data: { assistant_ui: false } }) }));
@@ -30,11 +29,11 @@ vi.mock('@/services/connections', () => ({
 
 vi.mock('@/services/workspaces', () => ({ switchWorkspace: vi.fn() }));
 vi.mock('@/components/aws/BedrockAccountSelector', () => ({ BedrockAccountSelector: () => null }));
-vi.mock('@/services/credentials', async (importOriginal) => ({ ...await importOriginal<typeof import('@/services/credentials')>(), listCredentials: vi.fn(), deleteCredential: vi.fn() }));
-vi.mock('@/services/oauthConnections', () => ({ startOAuthConnection: vi.fn(), completeOAuthConnection: vi.fn(), disconnectOAuthConnection: vi.fn() }));
+vi.mock('@/services/credentials', async (importOriginal) => ({ ...await importOriginal<typeof import('@/services/credentials')>(), listCredentials: vi.fn(), deleteCredential: vi.fn(), setCredentialAgentConsent: vi.fn() }));
+vi.mock('@/services/oauthConnections', () => ({ startOAuthConnection: vi.fn(), completeOAuthConnection: vi.fn(), disconnectOAuthConnection: vi.fn(), getOAuthProviders: vi.fn(), getOAuthApp: vi.fn(), registerOAuthApp: vi.fn() }));
 import { switchWorkspace } from '@/services/workspaces';
-import { deleteCredential, listCredentials } from '@/services/credentials';
-import { startOAuthConnection, completeOAuthConnection, disconnectOAuthConnection } from '@/services/oauthConnections';
+import { deleteCredential, listCredentials, setCredentialAgentConsent } from '@/services/credentials';
+import { startOAuthConnection, completeOAuthConnection, disconnectOAuthConnection, getOAuthProviders, getOAuthApp, registerOAuthApp } from '@/services/oauthConnections';
 
 // Connections calls useAuth() to read the current user (free-tier banner gating)
 // and hasRole for platform_admin check. Mock both.
@@ -52,6 +51,7 @@ import {
   listConnections,
   deleteGitHubConnection,
   getGitHubAppStatus,
+  startGitHubAppRegistration,
   registerManualGitHubApp,
 } from '@/services/connections';
 
@@ -74,6 +74,12 @@ function renderConnections(initialEntries: string[] = ['/settings/connections'])
 describe('Connections Page', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockUseAuth.mockReturnValue({ user: { orgId: 'org-test' }, hasRole: () => false });
+    vi.mocked(getOAuthProviders).mockResolvedValue({ providers: [
+      { provider: 'github', service: 'github', status: 'registered' },
+      { provider: 'atlassian', service: 'jira', status: 'registered' },
+      { provider: 'slack', service: 'slack', status: 'registered' },
+    ] });
     mockListConnections.mockResolvedValue({ connections: [] });
     vi.mocked(listCredentials).mockResolvedValue([]);
     window.sessionStorage.clear();
@@ -105,10 +111,10 @@ describe('Connections Page', () => {
 
       await waitFor(() => {
         expect(screen.getByRole('heading', { name: 'Slack' })).toBeInTheDocument();
-        expect(screen.getByText('Google')).toBeInTheDocument();
+        expect(screen.queryByText('Google')).not.toBeInTheDocument();
       });
       expect(screen.getAllByText('Not connected')).toHaveLength(3);
-      expect(screen.getAllByText('Coming soon')).toHaveLength(1);
+      expect(screen.queryByText('Coming soon')).not.toBeInTheDocument();
     });
 
     it('renders user-owned OAuth pointer scopes and last-used metadata without confusing PATs or App installs', async () => {
@@ -123,12 +129,12 @@ describe('Connections Page', () => {
       ] as never);
       renderConnections();
 
-      const accounts = await screen.findByRole('region', { name: 'Third-party accounts' });
+      const accounts = await screen.findByRole('region', { name: 'Service connections' });
       expect(accounts).toHaveTextContent('Atlassian (Jira)Connected');
       expect(accounts).toHaveTextContent('read:jira-work');
-      expect(accounts).toHaveTextContent('Agent access: Enabled');
+      expect(screen.getByRole('checkbox', { name: 'Allow agents to use Atlassian (Jira)' })).toBeChecked();
       expect(accounts).toHaveTextContent(new Date('2026-10-12T12:00:00Z').toLocaleString());
-      expect(accounts).toHaveTextContent('GitHubNot connected');
+      expect(accounts).toHaveTextContent('Your accountNot connected');
       expect(accounts).toHaveTextContent('SlackNot connected');
     });
 
@@ -138,10 +144,51 @@ describe('Connections Page', () => {
         provider: 'agentcore-identity', agent_consent: false, scopes: { oauth_scopes: ['users:read'] },
       }] as never);
       renderConnections();
-      const accounts = await screen.findByRole('region', { name: 'Third-party accounts' });
+      const accounts = await screen.findByRole('region', { name: 'Service connections' });
       expect(accounts).toHaveTextContent('SlackConnected');
-      expect(accounts).toHaveTextContent('Agent access: Disabled');
+      expect(screen.getByRole('checkbox', { name: 'Allow agents to use Slack' })).not.toBeChecked();
       expect(screen.queryByRole('button', { name: 'Re-consent Slack test-channel posting' })).not.toBeInTheDocument();
+    });
+
+    it('shows setup required instead of a broken connect action', async () => {
+      vi.mocked(getOAuthProviders).mockResolvedValue({ providers: [
+        { provider: 'atlassian', service: 'jira', status: 'setup_required' },
+      ] });
+      renderConnections();
+      await screen.findByText('A platform administrator needs to set up Atlassian (Jira) before you can connect.');
+      expect(screen.queryByRole('button', { name: 'Connect Atlassian (Jira)' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Set up Atlassian (Jira)' })).not.toBeInTheDocument();
+      expect(startOAuthConnection).not.toHaveBeenCalled();
+    });
+
+    it('does not offer app creation when readiness is unknown', async () => {
+      mockUseAuth.mockReturnValue({ user: { orgId: 'org-test' }, hasRole: () => true });
+      vi.mocked(getOAuthProviders).mockRejectedValue(new Error('Unavailable'));
+      renderConnections();
+      await screen.findAllByText('Unavailable');
+      expect(screen.queryByRole('button', { name: 'Set up Atlassian (Jira)' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Connect Atlassian (Jira)' })).not.toBeInTheDocument();
+    });
+
+    it('registers an app inside its existing card and shows the exact provider callback', async () => {
+      mockUseAuth.mockReturnValue({ user: { orgId: 'org-test' }, hasRole: () => true });
+      const app = { provider: 'atlassian', service: 'jira', status: 'setup_required' as const,
+        developer_url: 'https://developer.atlassian.com/console/myapps/', scopes: ['read:jira-work'] };
+      vi.mocked(getOAuthProviders).mockResolvedValue({ providers: [app] });
+      vi.mocked(getOAuthApp).mockResolvedValue(app);
+      const registered = { ...app, status: 'registered' as const,
+        callback_url: 'https://bedrock-agentcore.us-east-1.amazonaws.com/identities/oauth2/callback/unique' };
+      vi.mocked(registerOAuthApp).mockResolvedValue(registered);
+      renderConnections();
+      await userEvent.click(await screen.findByRole('button', { name: 'Set up Atlassian (Jira)' }));
+      await userEvent.type(await screen.findByLabelText('Client ID'), 'client-id');
+      await userEvent.type(screen.getByLabelText('Client secret'), 'private-secret');
+      vi.mocked(getOAuthProviders).mockResolvedValue({ providers: [registered] });
+      await userEvent.click(screen.getByRole('button', { name: 'Register Atlassian (Jira) app' }));
+      expect(registerOAuthApp).toHaveBeenCalledExactlyOnceWith('atlassian', 'client-id', 'private-secret');
+      expect(await screen.findByLabelText('Callback URL')).toHaveValue(registered.callback_url);
+      expect(screen.queryByLabelText('Client secret')).not.toBeInTheDocument();
+      expect(await screen.findByRole('button', { name: 'Connect Atlassian (Jira)' })).toBeInTheDocument();
     });
 
     it('does not present a failed pointer lookup as disconnected', async () => {
@@ -173,14 +220,9 @@ describe('Connections Page', () => {
       vi.mocked(startOAuthConnection).mockResolvedValue({
         authorization_url: 'https://github.example.test/authorize', state: 'migration-state', session_uri: 'migration-session',
       });
-      const open = vi.spyOn(window, 'open').mockImplementation(() => null);
-      const credentialsPage = render(<MemoryRouter><SettingsCredentials /></MemoryRouter>);
-      await userEvent.click(await screen.findByRole('button', { name: 'Migrate to GitHub connection' }));
-      await waitFor(() => expect(open).toHaveBeenCalledWith('https://github.example.test/authorize', '_self'));
-      expect(startOAuthConnection).toHaveBeenCalledWith('github');
-      expect(completeOAuthConnection).not.toHaveBeenCalled();
-      expect(screen.getByRole('button', { name: 'Remove' })).toBeInTheDocument();
-      credentialsPage.unmount();
+      window.sessionStorage.setItem('oauth_connection_pending', JSON.stringify({
+        state: 'migration-state', session_uri: 'migration-session', service: 'github',
+      }));
 
       if (consent === 'returned') {
         vi.mocked(listCredentials).mockResolvedValue([pat, { ...pointer, service: 'github' }] as never);
@@ -189,6 +231,7 @@ describe('Connections Page', () => {
       if (consent === 'returned') {
         expect(await screen.findByText('Third-party account connected.')).toBeInTheDocument();
         expect(completeOAuthConnection).toHaveBeenCalledExactlyOnceWith('migration-state', 'migration-session');
+        await userEvent.click(screen.getByText('Personal account access (optional)'));
         expect(await screen.findByRole('button', { name: 'Disconnect GitHub' })).toBeInTheDocument();
       } else {
         expect(await screen.findByText(/Consent was cancelled or expired/)).toBeInTheDocument();
@@ -197,7 +240,6 @@ describe('Connections Page', () => {
       }
       expect(window.sessionStorage.getItem('oauth_connection_pending')).toBeNull();
       expect(deleteCredential).not.toHaveBeenCalled();
-      open.mockRestore();
     });
 
     it('starts provider consent and keeps the opaque session in this browser tab', async () => {
@@ -232,6 +274,8 @@ describe('Connections Page', () => {
       renderConnections();
       expect(await screen.findByRole('button', { name: 'Disconnect Slack' })).toBeInTheDocument();
       expect(screen.getByText('Scopes: users:read')).toBeInTheDocument();
+      const slackCard = screen.getByRole('heading', { name: 'Slack' }).parentElement!.parentElement!;
+      await userEvent.click(within(slackCard).getByText('Connection details'));
       await userEvent.click(screen.getByRole('button', { name: 'Re-consent Slack test-channel posting' }));
       expect(startOAuthConnection).toHaveBeenCalledExactlyOnceWith('slack', true);
       expect(disconnectOAuthConnection).not.toHaveBeenCalled();
@@ -240,6 +284,21 @@ describe('Connections Page', () => {
       });
       expect(location.href).toBe('https://slack.com/authorize');
       locationSpy.mockRestore();
+    });
+
+    it('lets users change account consent from Connections and preserves saved state on failure', async () => {
+      vi.mocked(listCredentials).mockResolvedValue([pointer] as never);
+      vi.mocked(setCredentialAgentConsent).mockResolvedValueOnce({ ...pointer, agent_consent: false } as never)
+        .mockRejectedValueOnce(new Error('Could not save consent'));
+      renderConnections();
+      const toggle = await screen.findByRole('checkbox', { name: 'Allow agents to use Atlassian (Jira)' });
+      expect(toggle).toBeChecked();
+      await userEvent.click(toggle);
+      await waitFor(() => expect(toggle).not.toBeChecked());
+      expect(setCredentialAgentConsent).toHaveBeenCalledWith('pointer', false);
+      await userEvent.click(toggle);
+      await screen.findByText('Could not save consent');
+      expect(toggle).not.toBeChecked();
     });
 
     it('finishes returned consent and reports connected only after the pointer is visible', async () => {
@@ -403,6 +462,23 @@ describe('Connections Page', () => {
         expect(mockListConnections).toHaveBeenCalled();
       });
     });
+  });
+
+  it('preserves the GitHub App manifest registration action and callback state', async () => {
+    mockUseAuth.mockReturnValue({ user: { orgId: 'org-test' }, hasRole: () => true });
+    mockGetGitHubAppStatus.mockResolvedValue({ registered: false });
+    vi.mocked(startGitHubAppRegistration).mockResolvedValue({
+      post_url: 'https://github.com/settings/apps/new', manifest: { name: 'ADP' }, state: 'registration-state',
+    } as never);
+    const submitted: { action: string; manifest: FormDataEntryValue | null; state: FormDataEntryValue | null }[] = [];
+    const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(function(this: HTMLFormElement) {
+      const data = new FormData(this);
+      submitted.push({ action: this.action, manifest: data.get('manifest'), state: data.get('state') });
+    });
+    renderConnections();
+    await userEvent.click(await screen.findByRole('button', { name: 'Create on GitHub' }));
+    expect(submitted).toEqual([{ action: 'https://github.com/settings/apps/new', manifest: '{"name":"ADP"}', state: 'registration-state' }]);
+    submit.mockRestore();
   });
 
   describe('App registered callback (query param ?github_app=registered)', () => {

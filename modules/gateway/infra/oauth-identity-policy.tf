@@ -25,3 +25,38 @@ locals {
     }
   ]
 }
+
+# Deployment-owned provider apps: the human platform-admin route can create
+# only the three named apps and their dedicated external secrets. No update or
+# delete permission: registration cannot replace an existing connection.
+locals {
+  gateway_oauth_app_statements = [
+    {
+      Sid    = "OauthAppWorkloadSetup"
+      Effect = "Allow"
+      Action = ["bedrock-agentcore:GetWorkloadIdentity", "bedrock-agentcore:CreateWorkloadIdentity"]
+      Resource = [
+        "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:workload-identity-directory/default",
+        "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:workload-identity-directory/default/workload-identity/adp-tools-${var.environment}-oauth-user"
+      ]
+    },
+    {
+      Sid    = "OauthAppRegistration"
+      Effect = "Allow"
+      Action = ["bedrock-agentcore:GetOauth2CredentialProvider", "bedrock-agentcore:CreateOauth2CredentialProvider"]
+      Resource = concat([
+        "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:token-vault/default"
+        ], [for provider in ["github", "atlassian", "slack"] :
+        "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:token-vault/default/oauth2credentialprovider/adp-tools-${var.environment}-${provider}-user"
+      ])
+    },
+    {
+      Sid    = "OauthAppExternalSecrets"
+      Effect = "Allow"
+      Action = ["secretsmanager:CreateSecret", "secretsmanager:GetSecretValue"]
+      Resource = [for provider in ["github", "atlassian", "slack"] :
+        "arn:aws:secretsmanager:${var.aws_region}:${data.aws_caller_identity.current.account_id}:secret:adp/${var.environment}/connections/oauth/${provider}-??????"
+      ]
+    }
+  ]
+}

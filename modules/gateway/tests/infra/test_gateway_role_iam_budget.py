@@ -405,7 +405,9 @@ class TestStatementsSurviveTheMove:
         documents = consolidated_documents(*WORST, everything_on=True)
         for group, expected in RETIRED_SIDS.items():
             sids = [statement["Sid"] for statement in documents[group]["Statement"]]
-            assert sorted(sids) == sorted(expected), f"{group}: {sorted(set(sids) ^ expected)}"
+            # New app-registration grants were not part of the historical move.
+            added = {"OauthAppExternalSecrets", "OauthAppRegistration", "OauthAppWorkloadSetup"} if group == "identity" else set()
+            assert sorted(sids) == sorted(expected | added), f"{group}: {sorted(set(sids) ^ (expected | added))}"
             assert len(sids) == len(set(sids)), f"{group} repeats a Sid: {sids}"
 
     def test_switch_gated_statements_disappear_with_their_switches(self):

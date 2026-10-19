@@ -20,7 +20,6 @@ vi.mock('@/components/aws/AwsConnectionRow', () => ({
   AwsConnectionRow: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }));
 vi.mock('@/components/aws/BedrockAccountSelector', () => ({ BedrockAccountSelector: () => null }));
-vi.mock('@/components/RegisterGitHubPat', () => ({ default: () => null }));
 
 const credential: CredentialItem = {
   id: 'cred-1', label: 'Production role', service: 'aws', credential_type: 'aws_role',

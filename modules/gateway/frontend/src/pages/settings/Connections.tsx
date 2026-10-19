@@ -37,9 +37,10 @@ import {
   type RegisterManualResponse,
 } from "@/services/connections";
 import { GitHubTile } from "./components/GitHubTile";
-import { listCredentials, type CredentialItem } from "@/services/credentials";
+import { OAuthAppSetup } from "./components/OAuthAppSetup";
+import { listCredentials, setCredentialAgentConsent, type CredentialItem } from "@/services/credentials";
 import { extractCredentialError } from "@/services/credentials";
-import { startOAuthConnection, completeOAuthConnection, disconnectOAuthConnection } from "@/services/oauthConnections";
+import { startOAuthConnection, completeOAuthConnection, disconnectOAuthConnection, getOAuthProviders, type OAuthProviderStatus } from "@/services/oauthConnections";
 
 /** Well-known org ID for the adp-default free-tier workspace. */
 const ADP_DEFAULT_ORG_ID = "00000000-0000-4000-a000-000000000001";
@@ -63,6 +64,9 @@ export default function Connections() {
   const [oauthLoading, setOauthLoading] = useState(true);
   const [oauthError, setOauthError] = useState(false);
   const [oauthBusy, setOauthBusy] = useState<string | null>(null);
+  const [oauthProviders, setOauthProviders] = useState<OAuthProviderStatus[]>([]);
+  const [providersLoading, setProvidersLoading] = useState(true);
+  const [setupProvider, setSetupProvider] = useState<string | null>(null);
   // Issue #4016: deployment-wide onboarding checks. The API omits this for
   // callers who cannot manage connections, so null means "not shown to me"
   // rather than "everything is fine".
@@ -145,6 +149,20 @@ export default function Connections() {
     if (!initialOAuthReturn) loadOauthCredentials().catch(() => {});
   }, [initialOAuthReturn, loadOauthCredentials]);
 
+  const loadOAuthProviders = useCallback(async () => {
+    setProvidersLoading(true);
+    try {
+      const result = await getOAuthProviders();
+      setOauthProviders(result.providers);
+    } catch {
+      setOauthProviders([]);
+    } finally {
+      setProvidersLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { loadOAuthProviders(); }, [loadOAuthProviders]);
+
   useEffect(() => {
     const consent = searchParams.get("oauth_consent");
     if (!consent || handledOAuthReturn.current) return;
@@ -206,6 +224,18 @@ export default function Connections() {
       await disconnectOAuthConnection(provider);
       await loadOauthCredentials();
       toast.success("Third-party account disconnected from ADP. Provider consent may remain active.");
+    } catch (error: unknown) {
+      toast.error(extractCredentialError(error));
+    } finally {
+      setOauthBusy(null);
+    }
+  };
+
+  const handleOAuthConsent = async (credential: CredentialItem) => {
+    setOauthBusy(credential.service);
+    try {
+      const updated = await setCredentialAgentConsent(credential.id, !credential.agent_consent);
+      setOauthCredentials((previous) => previous.map((item) => item.id === credential.id ? updated : item));
     } catch (error: unknown) {
       toast.error(extractCredentialError(error));
     } finally {
@@ -476,6 +506,62 @@ export default function Connections() {
     }
   };
 
+  const renderOAuthAccount = ({ service, provider, name }: typeof OAUTH_PROVIDERS[number]) => {
+    const credential = oauthCredentials.find((item) => item.service === service);
+    const scopes = (credential?.scopes as Record<string, unknown> | null)?.oauth_scopes;
+    const status = oauthProviders.find((item) => item.provider === provider)?.status;
+    const registered = !providersLoading && status === "registered";
+    const needsSetup = !providersLoading && status === "setup_required";
+    return (
+      <div key={service} className={service === "github" ? "space-y-2" : "rounded-xl border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-700 dark:bg-gray-900"}>
+        <div className="flex items-center justify-between">
+          <h3 className="font-semibold text-gray-900 dark:text-gray-100">{service === "github" ? "Your account" : name}</h3>
+          <span>{credential ? "Connected" : providersLoading ? "Checking setup…" : needsSetup ? "Setup required" : registered ? "Not connected" : "Unavailable"}</span>
+        </div>
+        {(credential || registered) && <button type="button" disabled={oauthBusy !== null} onClick={() => credential
+          ? handleOAuthDisconnect(provider, service)
+          : handleOAuthConnect(provider, service)}
+          className="mt-2 rounded border px-3 py-1 text-sm disabled:opacity-50"
+        >
+          {oauthBusy === service ? "Working…" : credential ? `Disconnect ${name}` : `Connect ${name}`}
+        </button>}
+        {needsSetup && !isPlatformAdmin && <p className="mt-2 text-sm text-gray-600 dark:text-gray-400">A platform administrator needs to set up {name} before you can connect.</p>}
+        {!providersLoading && !registered && !needsSetup && <p className="mt-2 text-sm text-gray-600 dark:text-gray-400">
+          Connection setup is unavailable. <button type="button" onClick={loadOAuthProviders} className="underline">Check again</button>
+        </p>}
+        {isPlatformAdmin && needsSetup && <button type="button" className="mt-2 rounded border px-3 py-1 text-sm"
+          onClick={() => setSetupProvider(setupProvider === provider ? null : provider)}>Set up {name}</button>}
+        {credential && <label className="mt-2 flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
+          <input type="checkbox" checked={credential.agent_consent} disabled={oauthBusy !== null}
+            onChange={() => handleOAuthConsent(credential)} aria-label={`Allow agents to use ${name}`} />
+          Allow agents to use this account
+        </label>}
+        {(credential || (isPlatformAdmin && !needsSetup)) && <details className="mt-3 text-sm"><summary className="cursor-pointer">Connection details</summary>
+        {provider === "slack" && credential?.agent_consent && <div className="mt-2">
+          <button type="button" disabled={oauthBusy !== null || !registered}
+            onClick={() => handleOAuthConnect(provider, service, true)}
+            className="rounded border px-3 py-1 text-sm disabled:opacity-50"
+          >
+            {oauthBusy === service ? "Working…" : "Re-consent Slack test-channel posting"}
+          </button>
+          <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
+            Requests optional chat:write permission. Posting remains restricted to an approved test channel and is not enabled by consent alone.
+          </p>
+        </div>}
+        <p className="text-sm text-gray-600 dark:text-gray-300">
+          Scopes: {credential && Array.isArray(scopes) ? scopes.join(", ") : "None granted"}
+        </p>
+        <p className="text-sm text-gray-600 dark:text-gray-300">
+          Last used: {credential?.last_used_at ? new Date(credential.last_used_at).toLocaleString() : "Never"}
+        </p>
+        {isPlatformAdmin && !needsSetup && <button type="button" className="mt-2 underline"
+          onClick={() => setSetupProvider(setupProvider === provider ? null : provider)}>App settings</button>}
+        </details>}
+        {isPlatformAdmin && setupProvider === provider && <OAuthAppSetup provider={provider} name={name} onRegistered={loadOAuthProviders} />}
+      </div>
+    );
+  };
+
   // -------------------------------------------------------------------------
   // Render
   // -------------------------------------------------------------------------
@@ -565,7 +651,7 @@ export default function Connections() {
       )}
 
       {/* GitHub section */}
-      <div className="space-y-6">
+      <section aria-label="Service connections" className="space-y-6">
         <GitHubTile
           connections={connections}
           isLoading={isLoading}
@@ -583,86 +669,19 @@ export default function Connections() {
           onRegisterManual={isPlatformAdmin ? handleRegisterManual : undefined}
           platformVerification={platformVerification}
           onRevalidateApp={isPlatformAdmin ? handleRevalidateApp : undefined}
+          personalAccount={!oauthLoading && !oauthError ? renderOAuthAccount(OAUTH_PROVIDERS[0]) : null}
         />
 
-        <section aria-label="Third-party accounts" className="space-y-3">
-          <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100">Third-party accounts for agents</h2>
+        <div className="space-y-3">
           {oauthError && <p role="alert">Could not load third-party connections. Refresh to try again.</p>}
           {oauthLoading && <p role="status">Loading third-party connections…</p>}
-          {!oauthLoading && !oauthError && OAUTH_PROVIDERS.map(({ service, provider, name }) => {
-            const credential = oauthCredentials.find((item) => item.service === service);
-            const scopes = (credential?.scopes as Record<string, unknown> | null)?.oauth_scopes;
-            return (
-              <div key={service} className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-700 dark:bg-gray-900">
-                <div className="flex items-center justify-between">
-                  <h3 className="font-semibold text-gray-900 dark:text-gray-100">{name}</h3>
-                  <span>{credential ? "Connected" : "Not connected"}</span>
-                </div>
-                <button type="button" disabled={oauthBusy !== null} onClick={() => credential
-                  ? handleOAuthDisconnect(provider, name)
-                  : handleOAuthConnect(provider, service)}
-                  className="mt-2 rounded border px-3 py-1 text-sm disabled:opacity-50"
-                >
-                  {oauthBusy === service ? "Working…" : credential ? `Disconnect ${name}` : `Connect ${name}`}
-                </button>
-                {credential && <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">
-                  Agent access: {credential.agent_consent ? "Enabled" : "Disabled"}
-                </p>}
-                {provider === "slack" && credential?.agent_consent && <div className="mt-2">
-                  <button type="button" disabled={oauthBusy !== null}
-                    onClick={() => handleOAuthConnect(provider, service, true)}
-                    className="rounded border px-3 py-1 text-sm disabled:opacity-50"
-                  >
-                    {oauthBusy === service ? "Working…" : "Re-consent Slack test-channel posting"}
-                  </button>
-                  <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
-                    Requests optional chat:write permission. Posting remains restricted to an approved test channel and is not enabled by consent alone.
-                  </p>
-                </div>}
-                <p className="text-sm text-gray-600 dark:text-gray-300">
-                  Scopes: {credential && Array.isArray(scopes) ? scopes.join(", ") : "None granted"}
-                </p>
-                <p className="text-sm text-gray-600 dark:text-gray-300">
-                  Last used: {credential?.last_used_at ? new Date(credential.last_used_at).toLocaleString() : "Never"}
-                </p>
-              </div>
-            );
-          })}
-        </section>
-        <ComingSoonTile name="Google" icon="&#128309;" />
-      </div>
+          {!oauthLoading && !oauthError && OAUTH_PROVIDERS.filter(({ service }) => service !== "github").map(renderOAuthAccount)}
+        </div>
+      </section>
     </div>
   );
 }
 
-// ---------------------------------------------------------------------------
-// ComingSoonTile — placeholder for future integrations
-// ---------------------------------------------------------------------------
-
-function ComingSoonTile({ name, icon }: { name: string; icon: string }) {
-  return (
-    <section className="rounded-xl border border-gray-200 bg-white p-6 opacity-60 shadow-sm dark:border-gray-700 dark:bg-gray-900">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <span className="text-2xl" aria-hidden="true">
-            {icon}
-          </span>
-          <div>
-            <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100">
-              {name}
-            </h2>
-            <p className="mt-0.5 text-sm text-gray-500 dark:text-gray-400">
-              Connect your {name} workspace to enable agent integrations.
-            </p>
-          </div>
-        </div>
-        <span className="rounded-full bg-gray-100 px-3 py-1 text-xs font-medium text-gray-500 dark:bg-gray-700 dark:text-gray-400">
-          Coming soon
-        </span>
-      </div>
-    </section>
-  );
-}
 
 // ---------------------------------------------------------------------------
 // Helper: submit manifest to GitHub via form POST (same tab)

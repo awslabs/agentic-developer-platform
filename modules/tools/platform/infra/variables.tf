@@ -198,12 +198,12 @@ variable "shared_tools_function_name" {
 }
 
 variable "oauth_provider_secret_ids" {
-  description = "Secrets Manager IDs containing client_id and client_secret JSON keys for GitHub, Atlassian, and Slack OAuth applications. Empty until the operator registers all three apps."
+  description = "Secrets Manager IDs containing client_id and client_secret JSON keys for GitHub, Atlassian, and Slack OAuth applications. Register each provider independently; leave unconfigured providers out of the map."
   type        = map(string)
   default     = {}
   validation {
-    condition     = length(var.oauth_provider_secret_ids) == 0 || toset(keys(var.oauth_provider_secret_ids)) == toset(["github", "atlassian", "slack"])
-    error_message = "Configure all three OAuth provider secret IDs together, or leave them all unset."
+    condition     = alltrue([for provider in keys(var.oauth_provider_secret_ids) : contains(["github", "atlassian", "slack"], provider)])
+    error_message = "Only GitHub, Atlassian and Slack OAuth provider secret IDs are supported."
   }
   validation {
     condition     = alltrue([for secret_id in values(var.oauth_provider_secret_ids) : length(trimspace(secret_id)) > 0])

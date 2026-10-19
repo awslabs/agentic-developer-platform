@@ -205,6 +205,7 @@ locals {
     ],
     local.gateway_user_identity_index_statements,
     local.gateway_user_oauth_statements,
+    local.gateway_oauth_app_statements,
   )
 
   # ---------------------------------------------------------------------------

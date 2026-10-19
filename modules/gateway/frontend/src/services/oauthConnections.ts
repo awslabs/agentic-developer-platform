@@ -1,5 +1,29 @@
 import { apiClient } from './api';
 
+export interface OAuthProviderStatus {
+  provider: string;
+  service: string;
+  status: 'setup_required' | 'deployment_incomplete' | 'registered' | 'unavailable';
+}
+
+export interface OAuthAppStatus extends OAuthProviderStatus {
+  developer_url: string;
+  scopes: string[];
+  callback_url?: string;
+}
+
+export function getOAuthProviders(): Promise<{ providers: OAuthProviderStatus[] }> {
+  return apiClient.get('/auth/connections/oauth/providers');
+}
+
+export function getOAuthApp(provider: string): Promise<OAuthAppStatus> {
+  return apiClient.get(`/admin/connections/oauth/${encodeURIComponent(provider)}/app`);
+}
+
+export function registerOAuthApp(provider: string, clientId: string, clientSecret: string): Promise<OAuthAppStatus> {
+  return apiClient.post(`/admin/connections/oauth/${encodeURIComponent(provider)}/app`, { client_id: clientId, client_secret: clientSecret });
+}
+
 export interface OAuthStartResponse {
   authorization_url: string;
   state: string;
