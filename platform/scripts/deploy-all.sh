@@ -1356,8 +1356,8 @@ print(value[0]["address"] if isinstance(value, list) and value else value or "lo
   # bucket parameter exists only while crew_checkpoints_enabled is on (absent => "").
   CREW_PROXY_KEEPALIVE_SECONDS=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/crew-proxy-keepalive-seconds" "25")
   [[ "$CREW_PROXY_KEEPALIVE_SECONDS" =~ ^[0-9]+$ ]] || CREW_PROXY_KEEPALIVE_SECONDS="25"
-  CREW_PROXY_MAX_CONN_PER_USER=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/crew-proxy-max-conn-per-user" "20")
-  [[ "$CREW_PROXY_MAX_CONN_PER_USER" =~ ^[0-9]+$ ]] || CREW_PROXY_MAX_CONN_PER_USER="20"
+  CREW_PROXY_MAX_CONN_PER_USER=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/crew-proxy-max-conn-per-user" "64")
+  [[ "$CREW_PROXY_MAX_CONN_PER_USER" =~ ^[0-9]+$ ]] || CREW_PROXY_MAX_CONN_PER_USER="64"
   ADP_CREW_CHECKPOINTS_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/crew-checkpoints-enabled" "false")
   [ "$ADP_CREW_CHECKPOINTS_ENABLED" = "true" ] || ADP_CREW_CHECKPOINTS_ENABLED="false"
   ADP_CREW_CHECKPOINT_BUCKET=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/crew-checkpoint-bucket" "")

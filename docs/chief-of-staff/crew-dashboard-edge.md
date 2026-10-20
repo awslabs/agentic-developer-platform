@@ -75,7 +75,7 @@ and both gateway renderers (`platform/scripts/deploy-all.sh` Step 4,
 ConfigMap's `CREW_PROXY_KEEPALIVE_SECONDS` and the Deployment's
 `UVICORN_WS_PING_INTERVAL`; at `0` the uvicorn variable is removed from the
 manifest rather than set to `0`, which uvicorn would treat as a tight ping loop.
-`crew-proxy-max-conn-per-user` (`CREW_PROXY_MAX_CONN_PER_USER`, default 20) and
+`crew-proxy-max-conn-per-user` (`CREW_PROXY_MAX_CONN_PER_USER`, default 64 — the Kiro Crew SPA fetches ~28 chunks concurrently on first load) and
 the checkpoint parameters from `crew-checkpoints.tf` (`ADP_CREW_CHECKPOINTS_ENABLED`,
 `ADP_CREW_CHECKPOINT_BUCKET`, `ADP_CREW_CHECKPOINT_RETENTION_SECONDS`) are rendered
 the same way, so flipping `crew_dashboard_enabled` / `crew_checkpoints_enabled` and

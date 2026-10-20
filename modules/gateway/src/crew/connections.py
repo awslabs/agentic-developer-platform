@@ -14,7 +14,10 @@ from src.shared.redis_client import create_redis_client
 LEASE_SECONDS = 45
 RENEW_SECONDS = 10
 REDIS_TIMEOUT_SECONDS = 2
-MAX_CONNECTIONS_PER_USER = 20
+# The Kiro Crew dashboard is a code-split SPA: a browser fetches ~28 chunks at once
+# over HTTP/2 on first load, on top of its SSE/websocket streams, so a cap of 20
+# refused a normal first load (dev, 2026-10-20, #8223).
+MAX_CONNECTIONS_PER_USER = 64
 
 _ACQUIRE = """
 local now = redis.call('TIME')
@@ -116,7 +119,7 @@ def crew_connection_registry() -> CrewConnectionRegistry:
     if not settings.redis_url:
         raise CrewConnectionUnavailableError
     try:
-        limit = min(int(os.environ.get("CREW_PROXY_MAX_CONN_PER_USER", "20")), MAX_CONNECTIONS_PER_USER)
+        limit = min(int(os.environ.get("CREW_PROXY_MAX_CONN_PER_USER", "64")), MAX_CONNECTIONS_PER_USER)
         if limit < 1:
             raise ValueError("invalid Crew connection limit")
         endpoint = urlsplit(settings.redis_url)

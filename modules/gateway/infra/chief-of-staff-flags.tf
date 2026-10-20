@@ -194,7 +194,7 @@ resource "aws_ssm_parameter" "model_root_bindings" {
 # CREW_PROXY_KEEPALIVE_SECONDS (SSE comment / pod-hop ping interval; the browser
 # hop is uvicorn's protocol ping, UVICORN_WS_PING_INTERVAL, from the same value
 # — omit it when 0) and CREW_PROXY_MAX_CONN_PER_USER (src/crew/connections.py
-# caps it at 20). Keep the keepalive below CloudFront's 60-second VPC-origin read
+# caps it at 64; the Kiro Crew SPA fetches ~28 chunks concurrently on first load). Keep the keepalive below CloudFront's 60-second VPC-origin read
 # timeout when crew_dashboard_edge = "cloudfront".
 variable "crew_proxy_keepalive_seconds" {
   description = "Seconds of silence before the Crew proxy emits an SSE keepalive comment or pings the pod; 0 disables."
@@ -207,12 +207,12 @@ variable "crew_proxy_keepalive_seconds" {
 }
 
 variable "crew_proxy_max_conn_per_user" {
-  description = "Concurrent Crew proxy connections admitted per user (CREW_PROXY_MAX_CONN_PER_USER); the gateway caps this at 20."
+  description = "Concurrent Crew proxy connections admitted per user (CREW_PROXY_MAX_CONN_PER_USER); the gateway caps this at 64."
   type        = number
-  default     = 20
+  default     = 64
   validation {
-    condition     = var.crew_proxy_max_conn_per_user >= 1 && var.crew_proxy_max_conn_per_user <= 20
-    error_message = "crew_proxy_max_conn_per_user must be between 1 and 20."
+    condition     = var.crew_proxy_max_conn_per_user >= 1 && var.crew_proxy_max_conn_per_user <= 64
+    error_message = "crew_proxy_max_conn_per_user must be between 1 and 64."
   }
 }
 

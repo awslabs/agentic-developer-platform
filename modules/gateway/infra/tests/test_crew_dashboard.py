@@ -278,8 +278,8 @@ class CrewProxyParameterTests(unittest.TestCase):
     def test_keepalive_and_connection_cap_parameters_follow_the_flag_pattern(self):
         flags = (INFRA / "chief-of-staff-flags.tf").read_text()
         self.assertRegex(flags, r'variable "crew_proxy_keepalive_seconds" \{[^}]*default\s+= 25')
-        self.assertRegex(flags, r'variable "crew_proxy_max_conn_per_user" \{[^}]*default\s+= 20')
-        self.assertIn("var.crew_proxy_max_conn_per_user >= 1 && var.crew_proxy_max_conn_per_user <= 20", flags)
+        self.assertRegex(flags, r'variable "crew_proxy_max_conn_per_user" \{[^}]*default\s+= 64')
+        self.assertIn("var.crew_proxy_max_conn_per_user >= 1 && var.crew_proxy_max_conn_per_user <= 64", flags)
         self.assertIn('name  = "/adp/${var.environment}/gateway/crew-proxy-keepalive-seconds"', flags)
         self.assertIn("value = tostring(var.crew_proxy_keepalive_seconds)", flags)
         self.assertIn('name  = "/adp/${var.environment}/gateway/crew-proxy-max-conn-per-user"', flags)

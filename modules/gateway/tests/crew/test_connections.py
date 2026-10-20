@@ -29,7 +29,7 @@ async def test_per_user_connection_cap_is_atomic_across_gateway_clients():
         await other_user.release()
 
 
-async def test_configured_connection_cap_never_exceeds_twenty(monkeypatch):
+async def test_configured_connection_cap_never_exceeds_sixty_four(monkeypatch):
     class Settings:
         redis_url = "redis://localhost/0"
         redis_cache_name = "crew-test"
@@ -38,5 +38,5 @@ async def test_configured_connection_cap_never_exceeds_twenty(monkeypatch):
     monkeypatch.setattr(connections, "create_redis_client", lambda *args, **kwargs: fakeredis.aioredis.FakeRedis())
     monkeypatch.setenv("CREW_PROXY_MAX_CONN_PER_USER", "200")
     registry = connections.crew_connection_registry()
-    assert registry.limit == 20
+    assert registry.limit == 64
     await registry.client.aclose()

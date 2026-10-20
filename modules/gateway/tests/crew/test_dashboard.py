@@ -196,6 +196,40 @@ async def test_dashboard_host_gates_every_http_path_and_method(dashboard, monkey
     assert upstream == ["ordinary"]
 
 
+async def test_proxy_releases_the_owner_lookup_connection_before_streaming(dashboard, monkeypatch):
+    """Each proxied request returns its pooled DB connection before the upstream stream starts.
+
+    FastAPI >= 0.118 runs yield-dependency teardown after the response is sent, so a
+    session left in its owner-lookup transaction pinned one of the 2+1 pooled
+    connections per worker for the whole proxied stream; a 28-chunk SPA asset burst
+    then timed out at pool_timeout and failed with 500s (dev, 2026-10-20, #8223).
+    """
+    app, host_app, resolved, upstream = dashboard
+    audit_db = host_app.dependency_overrides[get_db]()
+    host_app.dependency_overrides[crew_identity] = lambda: identity("user-a")
+    rollbacks_at_upstream = []
+
+    async def fake_pod(request):
+        rollbacks_at_upstream.append(audit_db.rollbacks)
+        return httpx.Response(200, content=b"console.log('chunk')", headers={"content-type": "text/javascript"})
+
+    monkeypatch.setattr(
+        dashboard_module,
+        "crew_http_client",
+        lambda: httpx.AsyncClient(transport=httpx.MockTransport(fake_pod), trust_env=False),
+    )
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="https://crew.example.test") as client:
+        for index, (method, path) in enumerate((("GET", "/assets/index-abc123.js"), ("POST", "/api/chat/slots")), start=1):
+            response = await client.request(method, path, headers={"Cookie": signed_cookie()})
+            assert response.status_code == 200, (method, path, response.text)
+            # The lookup transaction ended before the pod was contacted, so the pooled
+            # connection was free while the body streamed.
+            assert rollbacks_at_upstream[-1] == index
+            assert audit_db.rollbacks == index
+    assert resolved and all(owner.user_id == "user-a" for owner in resolved)
+    assert upstream == []
+
+
 def test_dashboard_websocket_passes_through_same_owner_gate(dashboard):
     app, host_app, resolved, upstream = dashboard
     host_app.dependency_overrides[crew_identity] = lambda: identity("user-a")
@@ -690,7 +724,10 @@ async def test_new_handoff_after_pod_replacement_establishes_kiro_owner_session(
         assert row.event_type == "crew_dashboard_handoff"
         assert row.details == {"target_ref": f"pod-{generation}", "lease_generation": generation}
         assert "link-token" not in json.dumps(row.details)
-    assert audit_db.rollbacks == 0
+    # Both handoff audits committed (nothing left pending, so no audit rollback). The
+    # proxied dashboard requests above each rolled back their read-only owner lookup
+    # by design, to free the pooled connection before streaming.
+    assert audit_db.pending == []
 
 
 async def test_privileged_routes_are_denied_but_dashboard_gets_reach_fake_pod(dashboard, monkeypatch):

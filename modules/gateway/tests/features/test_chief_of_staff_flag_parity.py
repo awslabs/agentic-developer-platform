@@ -106,7 +106,7 @@ def test_both_renderers_apply_the_same_defaults_when_a_parameter_is_absent(rende
     """Absent parameter => the code's own default (25 s, 20 connections, checkpoints off, 30 days)."""
     source = renderer.read_text()
     assert '/gateway/crew-proxy-keepalive-seconds" "25")' in source
-    assert '/gateway/crew-proxy-max-conn-per-user" "20")' in source
+    assert '/gateway/crew-proxy-max-conn-per-user" "64")' in source
     assert '/gateway/crew-checkpoints-enabled" "false")' in source
     assert '/gateway/crew-checkpoint-bucket" "")' in source
     assert '/gateway/crew-checkpoint-retention-seconds" "2592000")' in source

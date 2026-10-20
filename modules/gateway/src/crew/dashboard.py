@@ -133,6 +133,15 @@ async def crew_access(
     resolver: Annotated[CrewTargetResolver, Depends(get_target_resolver)],
 ) -> ResolvedCrewTarget:
     owner: CrewOwner = await current_crew_owner(identity, db)
+    # End the read-only owner lookup here so its pooled connection returns before the
+    # proxied stream runs. FastAPI >= 0.118 (0.136 live) runs yield-dependency teardown
+    # after the response is sent, so without this every in-flight proxied request --
+    # including long-lived SSE/websocket streams -- pins one of the 2+1 pooled
+    # connections per worker; a 28-file SPA asset burst then times out at pool_timeout
+    # (10 s) and the dashboard fails with 500s (dev, 2026-10-20 05:34 UTC, #8223).
+    # The session stays usable: record_crew_developer_activity opens its own
+    # transaction and commits.
+    await db.rollback()
     require_dashboard_path(connection.scope)
     target = await active_crew_target(owner, resolver)
     cookie = connection.cookies.get("adp_crew")
