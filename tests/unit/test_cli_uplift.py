@@ -1741,7 +1741,9 @@ def test_a_real_report_satisfies_the_published_schema():
     assert report.validate(published_report()) == []
 
 
-@pytest.mark.parametrize("suite", cases.SUITES)
+@pytest.mark.parametrize(
+    "suite", (*cases.SUITES, "case:PR04-C01", "case:PR04-C02", "case:PR04-C03")
+)
 @pytest.mark.parametrize(
     "status", (cases.PASSED, cases.FAILED, cases.BLOCKED, cases.NOT_RUN)
 )

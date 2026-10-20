@@ -221,7 +221,9 @@ def preflight_stage(cfg, ports):
         preflight.check_served_cli_hashes(
             cfg, expected_hashes, record, fetch=http.get_bytes
         )
-        if any(case_id.startswith(("PR01", "PR03")) for case_id in ctx["matrix"]):
+        if any(
+            case_id.startswith(("PR01", "PR03", "PR04")) for case_id in ctx["matrix"]
+        ):
             evidence = ports.get("product_release_evidence")
             if evidence is None:
                 raise preflight.PreflightError(
@@ -892,6 +894,9 @@ JOURNEY_DRIVERS = {
     "E11": "github_login",
     "E12": "agent_task",
     "E13": "api_parity",
+    "PR04-C01": "product_scope_isolation",
+    "PR04-C02": "product_scope_denials",
+    "PR04-C03": "product_scope_history",
     "PR03-C01": "product_profile_roundtrip",
     "PR03-C02": "product_profile_denial_retry",
     "E14": "update_rollback",
@@ -957,6 +962,105 @@ def journeys_stage(cfg, ports):
         for case_id, purpose in JOURNEY_DRIVERS.items():
             if not selected(ctx, case_id):
                 continue
+            if case_id in {"PR04-C01", "PR04-C02", "PR04-C03"} and not (
+                cfg.get("product_scopes") or {}
+            ).get("owned_fixture"):
+                record_selected(
+                    ctx,
+                    case_id,
+                    cases.BLOCKED,
+                    {
+                        "detail": "Protected run-owned two-scope CLI fixture is unavailable"
+                    },
+                )
+                continue
+            if case_id in {"PR04-C02", "PR04-C03"}:
+                fixture = cfg.get("product_scopes") or {}
+                manifest = ctx.get("manifest")
+                session = ctx["document"].get("session") or {}
+                deleters = ports.get("deleters") or {}
+                if callable(deleters):
+                    deleters = deleters(cfg, ctx)
+                recovery = deleters.get("product_fixture")
+                project_ids = [
+                    scope.get("project_id") for scope in fixture.get("scopes") or []
+                ]
+                recovery_plan = {
+                    "evaluation_id": ctx.get("evaluation_id"),
+                    "tenant_id": fixture.get("tenant_id"),
+                    "product_id": fixture.get("product_id"),
+                    "project_ids": project_ids,
+                }
+                owned_record = (
+                    next(
+                        (
+                            entry
+                            for entry in manifest.read().get("resources", [])
+                            if entry.get("kind") == "product_fixture"
+                            and entry.get("id") == fixture.get("recovery_manifest_ref")
+                            and entry.get("prefix") == ctx.get("evaluation_id")
+                            and entry.get("status") == cleanup.PENDING
+                            and entry.get("detail") == recovery_plan
+                        ),
+                        None,
+                    )
+                    if manifest
+                    else None
+                )
+                actor_ready = (
+                    all(
+                        fixture.get(key)
+                        for key in (
+                            "editor_fixture_name",
+                            "foreign_fixture_name",
+                            "editor_user_id",
+                            "foreign_user_id",
+                            "foreign_project_id",
+                            "foreign_tenant_id",
+                        )
+                    )
+                    if case_id == "PR04-C02"
+                    else all(
+                        (fixture.get("history") or {}).get(key)
+                        for key in (
+                            "project_id",
+                            "relationship_id",
+                            "linked_revision",
+                            "valid_from",
+                            "unbound_at",
+                            "rebound_at",
+                        )
+                    )
+                    and type((fixture.get("history") or {}).get("linked_revision"))
+                    is int
+                    and (fixture.get("history") or {}).get("project_id")
+                    == (project_ids[1] if len(project_ids) == 2 else None)
+                )
+                if not (
+                    actor_ready
+                    and fixture.get("owned_fixture") is True
+                    and fixture.get("run_id") == ctx.get("evaluation_id")
+                    and fixture.get("recovery_manifest_ref") == ctx.get("evaluation_id")
+                    and fixture.get("tenant_id") == session.get("org_id")
+                    and fixture.get("login_user_id") == session.get("user_id")
+                    and len(project_ids) == 2
+                    and all(project_ids)
+                    and project_ids[0] != project_ids[1]
+                    and owned_record is not None
+                    and callable(recovery)
+                    and getattr(recovery, "available", True)
+                    and getattr(manifest, "on_change", None)
+                ):
+                    record_selected(
+                        ctx,
+                        case_id,
+                        cases.BLOCKED,
+                        {
+                            "detail": "Product scope writes require protected actors or dated history and durable run-owned recovery"
+                        },
+                    )
+                    continue
+                manifest.record_diagnostic(case_id, recovery_plan)
             if case_id.startswith("PR03-"):
                 if case_id == "PR03-C02" and (
                     ctx["matrix"].get("PR03-C01", {}).get("status") != cases.PASSED
@@ -1055,6 +1159,202 @@ def journeys_stage(cfg, ports):
                     record_selected(ctx, case_id, cases.BLOCKED, {"detail": str(error)})
                     continue
                 raise
+            if case_id == "PR04-C01":
+                scope_fixture = cfg.get("product_scopes") or {}
+                scopes = scope_fixture.get("scopes") or []
+                expected_ids = [
+                    scope.get("project_id")
+                    for scope in scopes
+                    if isinstance(scope, dict)
+                ]
+                cli_events = evidence.get("cli_events") or []
+                api_reads = evidence.get("api_readback") or []
+                hashes = evidence.get("installed_hashes") or {}
+                expected_hashes = (
+                    ctx.get("expected_hashes")
+                    or (ctx.get("preflight") or {}).get("served_cli_hashes")
+                    or {}
+                )
+                valid = (
+                    len(expected_ids) == 2
+                    and expected_ids[0] != expected_ids[1]
+                    and len(cli_events) == len(api_reads) == 3
+                    and isinstance(hashes, dict)
+                    and isinstance(expected_hashes, dict)
+                    and all(
+                        isinstance(event, dict)
+                        and isinstance(read, dict)
+                        and event.get("exit_code") == 0
+                        and event.get("argv")
+                        == [
+                            "adp",
+                            "product",
+                            "show",
+                            "--product",
+                            scope_fixture.get("product_id"),
+                            "--project",
+                            (expected_ids[0], expected_ids[1], expected_ids[0])[index],
+                            "--json",
+                        ]
+                        and isinstance(event.get("output"), dict)
+                        and event["output"].get("status") == "ok"
+                        and read.get("product_id") == scope_fixture.get("product_id")
+                        and read.get("project_id")
+                        == (expected_ids[0], expected_ids[1], expected_ids[0])[index]
+                        and read.get("status") == 200
+                        and type(read.get("revision")) is int
+                        and read["revision"] >= 1
+                        for index, (event, read) in enumerate(
+                            zip(cli_events, api_reads)
+                        )
+                    )
+                    and all(
+                        hashes.get(name) == expected_hashes.get(name)
+                        and hashes.get(name)
+                        for name in ("adp", "adp-product.py")
+                    )
+                )
+                attempt = {
+                    "case_id": case_id,
+                    "attempt_id": ctx.get("attempt_id"),
+                    "source_revision": cfg.get("expected_revision"),
+                    "status": "passed"
+                    if evidence.get("success") and valid
+                    else "failed",
+                    "cli_events": cli_events,
+                    "api_readback": api_reads,
+                    "installed_hashes": hashes,
+                }
+                ctx["document"].setdefault("product_scope_attempts", []).append(attempt)
+                if evidence.get("success") and not valid:
+                    evidence = {
+                        **evidence,
+                        "success": False,
+                        "detail": {
+                            "oracle_error": "Installed scope CLI or independent readback evidence missing"
+                        },
+                    }
+            if case_id == "PR04-C02":
+                denials = evidence.get("denials") or []
+                reads = evidence.get("api_readback") or []
+                hashes = evidence.get("installed_hashes") or {}
+                expected_hashes = (
+                    ctx.get("expected_hashes")
+                    or (ctx.get("preflight") or {}).get("served_cli_hashes")
+                    or {}
+                )
+                expected_ids = [
+                    scope.get("project_id")
+                    for scope in (cfg.get("product_scopes") or {}).get("scopes") or []
+                ]
+                valid = (
+                    len(expected_ids) == 2
+                    and expected_ids[0] != expected_ids[1]
+                    and len(denials) == 8
+                    and len(reads) == 4
+                    and [entry.get("project_id") for entry in reads]
+                    == expected_ids + expected_ids
+                    and all(
+                        entry.get("status") == 200
+                        and type(entry.get("revision")) is int
+                        for entry in reads
+                    )
+                    and sum(
+                        entry.get("error_code") == "not_found"
+                        and entry.get("exit_code") == 5
+                        for entry in denials
+                    )
+                    == 7
+                    and sum(
+                        entry.get("error_code") == "permission_denied"
+                        and entry.get("exit_code") == 3
+                        for entry in denials
+                    )
+                    == 1
+                    and isinstance(hashes, dict)
+                    and isinstance(expected_hashes, dict)
+                    and all(
+                        hashes.get(name) and hashes[name] == expected_hashes.get(name)
+                        for name in ("adp", "adp-product.py")
+                    )
+                    and len(evidence.get("cli_events") or []) >= 12
+                )
+                ctx["document"].setdefault("product_scope_attempts", []).append(
+                    {
+                        "case_id": case_id,
+                        "attempt_id": ctx.get("attempt_id"),
+                        "source_revision": cfg.get("expected_revision"),
+                        "status": "passed"
+                        if evidence.get("success") and valid
+                        else "failed",
+                        "denials": denials,
+                        "api_readback": reads,
+                        "installed_hashes": hashes,
+                    }
+                )
+                if evidence.get("success") and not valid:
+                    evidence = {
+                        **evidence,
+                        "success": False,
+                        "detail": {
+                            "oracle_error": "Installed denial or independent readback evidence missing"
+                        },
+                    }
+            if case_id == "PR04-C03":
+                fixture = cfg.get("product_scopes") or {}
+                history = fixture.get("history") or {}
+                revisions = evidence.get("binding_history") or []
+                reads = evidence.get("api_readback") or []
+                hashes = evidence.get("installed_hashes") or {}
+                expected_hashes = (
+                    ctx.get("expected_hashes")
+                    or (ctx.get("preflight") or {}).get("served_cli_hashes")
+                    or {}
+                )
+                valid = (
+                    len(revisions) == 3
+                    and len(reads) == 3
+                    and all(isinstance(entry, dict) for entry in (*revisions, *reads))
+                    and [entry.get("revision") for entry in revisions]
+                    == [
+                        history.get("linked_revision"),
+                        history.get("linked_revision", 0) + 1,
+                        history.get("linked_revision", 0) + 2,
+                    ]
+                    and [entry.get("status") for entry in reads] == [200, 404, 200]
+                    and all(
+                        entry.get("project_id") == history.get("project_id")
+                        for entry in reads
+                    )
+                    and isinstance(hashes, dict)
+                    and isinstance(expected_hashes, dict)
+                    and all(
+                        hashes.get(name) and hashes[name] == expected_hashes.get(name)
+                        for name in ("adp", "adp-product.py")
+                    )
+                    and len(evidence.get("cli_events") or []) >= 5
+                )
+                ctx["document"].setdefault("product_scope_attempts", []).append(
+                    {
+                        "case_id": case_id,
+                        "attempt_id": ctx.get("attempt_id"),
+                        "source_revision": cfg.get("expected_revision"),
+                        "status": "passed"
+                        if evidence.get("success") and valid
+                        else "failed",
+                        "binding_history": revisions,
+                        "api_readback": reads,
+                        "installed_hashes": hashes,
+                    }
+                )
+                if evidence.get("success") and not valid:
+                    evidence = {
+                        **evidence,
+                        "success": False,
+                        "detail": {
+                            "oracle_error": "Installed history or independent readback evidence missing"
+                        },
+                    }
             if case_id.startswith("PR03-"):
                 attempt = {
                     "case_id": case_id,

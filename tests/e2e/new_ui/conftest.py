@@ -156,6 +156,25 @@ def product_run_fixture(request, product_provider):
         yield fixture
 
 
+@pytest.fixture
+def product_scope_fixture(product_provider):
+    import json
+
+    fixture_path = Path(os.environ["PRODUCT_SCOPE_FIXTURE_PATH"])
+    if fixture_path.stat().st_mode & 0o077:
+        raise ValueError("Protected scope fixture must not be group or world readable")
+    fixture = json.loads(fixture_path.read_text())
+    binding = product_provider.binding
+    if any(fixture.get(key) != binding[key] for key in ("run_id", "source_revision", "tenant_id", "actor_id")):
+        raise ValueError("Scope fixture differs from the protected browser run")
+    if fixture["source_revision"] != os.environ["PRODUCT_EXPECTED_REVISION"] or fixture.get("owned_fixture") is not True:
+        raise ValueError("Scope fixture requires pinned source and run ownership")
+    scopes = fixture.get("scopes")
+    if not isinstance(scopes, list) or len(scopes) != 2 or len({scope["project_id"] for scope in scopes}) != 2:
+        raise ValueError("Exactly two distinct run-owned delivery scopes are required")
+    return fixture
+
+
 @pytest.hookimpl(tryfirst=True, hookwrapper=True)
 def pytest_runtest_makereport(item, call):
     outcome = yield

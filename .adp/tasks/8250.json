@@ -1,0 +1,844 @@
+{
+  "version": 2,
+  "issue": 8250,
+  "updated_at": "2026-10-20T09:27:21.533Z",
+  "node_address": "product-onboarding-8141/epic-8141/b03-build/v04",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "scope-isolation",
+      "title": "Keep shared Product identity separate from each delivery scope’s data",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "AC-01-t4"
+      ],
+      "completed": 7,
+      "total": 8
+    },
+    {
+      "id": "scope-permissions",
+      "title": "Prove unauthorized actors cannot change or discover another scope",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "AC-02-t5"
+      ],
+      "completed": 8,
+      "total": 9
+    },
+    {
+      "id": "scope-history",
+      "title": "Preserve binding history and clean only resources owned by the run",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "review-history-route"
+      ],
+      "completed": 6,
+      "total": 7
+    },
+    {
+      "id": "review-packet",
+      "title": "Publish complete evidence for the combined human acceptance decision",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3",
+        "SCN-04-c1",
+        "SCN-04-t1",
+        "review-scope-report"
+      ],
+      "completed": 6,
+      "total": 7
+    },
+    {
+      "id": "ci-repair",
+      "title": "Pass required CI checks without changing scope-verification behavior",
+      "status": "done",
+      "taskIds": [
+        "review-ci-format"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Check shared Product identity and isolated delivery data across two selected scopes",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "scope-isolation",
+        "title": "Keep shared Product identity separate from each delivery scope’s data"
+      },
+      "commits": [
+        "97c42ff"
+      ],
+      "started_at": "2026-10-20T08:14:41.086Z",
+      "finished_at": "2026-10-20T08:20:09.205Z",
+      "run_id": "orch:c1dc1c16-b9b3-5f46-a44d-6afbb9d2e289",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect installed-CLI scope reads to independent API and browser observations",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; live execution remains pending.",
+      "planStep": {
+        "id": "scope-isolation",
+        "title": "Keep shared Product identity separate from each delivery scope’s data"
+      },
+      "commits": [
+        "7baee95"
+      ],
+      "started_at": "2026-10-20T08:20:09.205Z",
+      "finished_at": "2026-10-20T08:24:26.780Z",
+      "run_id": "orch:c1dc1c16-b9b3-5f46-a44d-6afbb9d2e289",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; live execution remains pending."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run local scope-isolation fixture and selector tests for browser and API cases",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Focused V04 and gateway scope tests passed again.",
+      "planStep": {
+        "id": "scope-isolation",
+        "title": "Keep shared Product identity separate from each delivery scope’s data"
+      },
+      "commits": [
+        "18f6fa2"
+      ],
+      "started_at": "2026-10-20T08:20:09.205Z",
+      "finished_at": "2026-10-20T08:20:09.205Z",
+      "run_id": "orch:c1dc1c16-b9b3-5f46-a44d-6afbb9d2e289",
+      "attempt": 1,
+      "checkpoint_note": "Focused V04 and gateway scope tests passed again."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject wrong-scope connection, plan, or progress disclosure in controlled tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Controlled scope-disclosure tests passed again.",
+      "planStep": {
+        "id": "scope-isolation",
+        "title": "Keep shared Product identity separate from each delivery scope’s data"
+      },
+      "commits": [
+        "25f460e"
+      ],
+      "started_at": "2026-10-20T08:24:26.780Z",
+      "finished_at": "2026-10-20T08:27:24.265Z",
+      "run_id": "orch:c1dc1c16-b9b3-5f46-a44d-6afbb9d2e289",
+      "attempt": 1,
+      "checkpoint_note": "Controlled scope-disclosure tests passed again."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run live browser and installed-CLI isolation with independent API readback",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Assigned verification owner: matched deployment, protected fixtures, installed CLI, and served UI remain unverified. Deferred live acceptance, not a repair blocker.",
+      "planStep": {
+        "id": "scope-isolation",
+        "title": "Keep shared Product identity separate from each delivery scope’s data"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Assigned verification owner: matched deployment, protected fixtures, installed CLI, and served UI remain unverified. Deferred live acceptance, not a repair blocker."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Exercise foreign-Project and revoked-member denials alongside editor updates",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Gateway scope-denial tests passed again.",
+      "planStep": {
+        "id": "scope-permissions",
+        "title": "Prove unauthorized actors cannot change or discover another scope"
+      },
+      "commits": [
+        "a09e9b6"
+      ],
+      "started_at": "2026-10-20T08:27:24.265Z",
+      "finished_at": "2026-10-20T08:30:07.308Z",
+      "run_id": "orch:c1dc1c16-b9b3-5f46-a44d-6afbb9d2e289",
+      "attempt": 1,
+      "checkpoint_note": "Gateway scope-denial tests passed again."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Wire denial cases to actual bind, administration, read, history, and list routes",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Previous route repair retained and tested; live recovery prerequisites remain.",
+      "planStep": {
+        "id": "scope-permissions",
+        "title": "Prove unauthorized actors cannot change or discover another scope"
+      },
+      "commits": [
+        "d519121"
+      ],
+      "started_at": "2026-10-20T08:30:07.308Z",
+      "finished_at": "2026-10-20T08:36:22.037Z",
+      "run_id": "orch:c1dc1c16-b9b3-5f46-a44d-6afbb9d2e289",
+      "attempt": 1,
+      "checkpoint_note": "Previous route repair retained and tested; live recovery prerequisites remain."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run local owned-actor and ordinary-editor fixture tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Gateway scope tests passed again.",
+      "planStep": {
+        "id": "scope-permissions",
+        "title": "Prove unauthorized actors cannot change or discover another scope"
+      },
+      "commits": [
+        "d0fccfb"
+      ],
+      "started_at": "2026-10-20T08:30:07.308Z",
+      "finished_at": "2026-10-20T08:30:07.308Z",
+      "run_id": "orch:c1dc1c16-b9b3-5f46-a44d-6afbb9d2e289",
+      "attempt": 1,
+      "checkpoint_note": "Gateway scope tests passed again."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject implicit ownership transfer and partial updates after denied operations",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Gateway and synthetic CLI denied-write checks passed again.",
+      "planStep": {
+        "id": "scope-permissions",
+        "title": "Prove unauthorized actors cannot change or discover another scope"
+      },
+      "commits": [
+        "312426a"
+      ],
+      "started_at": "2026-10-20T08:36:22.037Z",
+      "finished_at": "2026-10-20T08:39:36.321Z",
+      "run_id": "orch:c1dc1c16-b9b3-5f46-a44d-6afbb9d2e289",
+      "attempt": 1,
+      "checkpoint_note": "Gateway and synthetic CLI denied-write checks passed again."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject foreign list-count and history disclosure in controlled tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Controlled disclosure tests passed again.",
+      "planStep": {
+        "id": "scope-permissions",
+        "title": "Prove unauthorized actors cannot change or discover another scope"
+      },
+      "commits": [
+        "de12c7d"
+      ],
+      "started_at": "2026-10-20T08:39:36.321Z",
+      "finished_at": "2026-10-20T08:42:10.129Z",
+      "run_id": "orch:c1dc1c16-b9b3-5f46-a44d-6afbb9d2e289",
+      "attempt": 1,
+      "checkpoint_note": "Controlled disclosure tests passed again."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run live foreign-Project, editor, and revoked-member route assertions",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Assigned verification owner: verified deployment, authorized actors, and durable fixture recovery required. Deferred live acceptance, not a repair blocker.",
+      "planStep": {
+        "id": "scope-permissions",
+        "title": "Prove unauthorized actors cannot change or discover another scope"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Assigned verification owner: verified deployment, authorized actors, and durable fixture recovery required. Deferred live acceptance, not a repair blocker."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Verify dated unbind and rebind history with run-owned fixture recovery",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Previous history-route repair retained; dated CLI and gateway scope tests passed.",
+      "planStep": {
+        "id": "scope-history",
+        "title": "Preserve binding history and clean only resources owned by the run"
+      },
+      "commits": [
+        "73808e4"
+      ],
+      "started_at": "2026-10-20T08:42:10.129Z",
+      "finished_at": "2026-10-20T08:46:02.591Z",
+      "run_id": "orch:c1dc1c16-b9b3-5f46-a44d-6afbb9d2e289",
+      "attempt": 1,
+      "checkpoint_note": "Previous history-route repair retained; dated CLI and gateway scope tests passed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run local dated-binding and recovery-manifest tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Dated-history and synthetic recovery tests passed again.",
+      "planStep": {
+        "id": "scope-history",
+        "title": "Preserve binding history and clean only resources owned by the run"
+      },
+      "started_at": "2026-10-20T08:46:02.591Z",
+      "finished_at": "2026-10-20T08:46:02.591Z",
+      "run_id": "orch:c1dc1c16-b9b3-5f46-a44d-6afbb9d2e289",
+      "attempt": 1,
+      "checkpoint_note": "Dated-history and synthetic recovery tests passed again."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject stale historical revisions and removal of unowned Project assets",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Stale-history and asset-preservation regression tests passed again.",
+      "planStep": {
+        "id": "scope-history",
+        "title": "Preserve binding history and clean only resources owned by the run"
+      },
+      "commits": [
+        "414cc01"
+      ],
+      "started_at": "2026-10-20T08:46:02.591Z",
+      "finished_at": "2026-10-20T08:48:29.049Z",
+      "run_id": "orch:c1dc1c16-b9b3-5f46-a44d-6afbb9d2e289",
+      "attempt": 1,
+      "checkpoint_note": "Stale-history and asset-preservation regression tests passed again."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run live historical readback and verify owned-fixture cleanup",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Assigned verification owner: verified binding routes, durable run-owned manifest, and supported Product cleanup required. No live cleanup performed.",
+      "planStep": {
+        "id": "scope-history",
+        "title": "Preserve binding history and clean only resources owned by the run"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Assigned verification owner: verified binding routes, durable run-owned manifest, and supported Product cleanup required. No live cleanup performed."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Assemble versioned scope evidence with separate API, browser, and CLI attempts",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Synthetic evidence-packet tests passed; no live publication claimed.",
+      "planStep": {
+        "id": "review-packet",
+        "title": "Publish complete evidence for the combined human acceptance decision"
+      },
+      "commits": [
+        "067a2ea"
+      ],
+      "started_at": "2026-10-20T08:48:29.049Z",
+      "finished_at": "2026-10-20T08:51:36.081Z",
+      "run_id": "orch:c1dc1c16-b9b3-5f46-a44d-6afbb9d2e289",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic evidence-packet tests passed; no live publication claimed."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run local versioned-packet and attempt-map tests",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Synthetic packet tests passed again.",
+      "planStep": {
+        "id": "review-packet",
+        "title": "Publish complete evidence for the combined human acceptance decision"
+      },
+      "started_at": "2026-10-20T08:51:36.081Z",
+      "finished_at": "2026-10-20T08:51:36.081Z",
+      "run_id": "orch:c1dc1c16-b9b3-5f46-a44d-6afbb9d2e289",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic packet tests passed again."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Reject missing, failed, stale, skipped, or cleanup-failed required evidence",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Required-evidence and forged-status tests passed again.",
+      "planStep": {
+        "id": "review-packet",
+        "title": "Publish complete evidence for the combined human acceptance decision"
+      },
+      "commits": [
+        "320527e"
+      ],
+      "started_at": "2026-10-20T08:51:36.081Z",
+      "finished_at": "2026-10-20T08:53:15.170Z",
+      "run_id": "orch:c1dc1c16-b9b3-5f46-a44d-6afbb9d2e289",
+      "attempt": 1,
+      "checkpoint_note": "Required-evidence and forged-status tests passed again."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Publish actual attempt packet after deployed runs and cleanup",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Assigned verification owner: live results, protected artifact storage, supported cleanup, and verified receipts required. No packet publication or human acceptance claimed.",
+      "planStep": {
+        "id": "review-packet",
+        "title": "Publish complete evidence for the combined human acceptance decision"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Assigned verification owner: live results, protected artifact storage, supported cleanup, and verified receipts required. No packet publication or human acceptance claimed."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Bind the scope-isolation scenario to exact API, browser, and CLI selectors",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/new_ui/test_product_scopes.py",
+        "tests/e2e/product_onboarding/test_v04.py",
+        "tests/e2e/product_onboarding/product_v04_evidence.py"
+      ],
+      "note": "Selector checks passed; collection is not live execution.",
+      "planStep": {
+        "id": "scope-isolation",
+        "title": "Keep shared Product identity separate from each delivery scope’s data"
+      },
+      "commits": [
+        "d914d39"
+      ],
+      "started_at": "2026-10-20T08:53:15.170Z",
+      "finished_at": "2026-10-20T08:57:06.160Z",
+      "run_id": "orch:c1dc1c16-b9b3-5f46-a44d-6afbb9d2e289",
+      "attempt": 1,
+      "checkpoint_note": "Selector checks passed; collection is not live execution."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Collect exact isolation selectors and reject mismatches locally",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v04.py",
+        "tests/e2e/product_onboarding/test_product_v04_evidence.py"
+      ],
+      "note": "Collection and mismatch tests passed again.",
+      "planStep": {
+        "id": "scope-isolation",
+        "title": "Keep shared Product identity separate from each delivery scope’s data"
+      },
+      "started_at": "2026-10-20T08:57:06.160Z",
+      "finished_at": "2026-10-20T08:57:06.160Z",
+      "run_id": "orch:c1dc1c16-b9b3-5f46-a44d-6afbb9d2e289",
+      "attempt": 1,
+      "checkpoint_note": "Collection and mismatch tests passed again."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Bind foreign-Project and revoked-member denial selectors",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/new_ui/test_product_scopes.py",
+        "tests/e2e/product_onboarding/test_v04.py",
+        "tests/e2e/product_onboarding/product_v04_evidence.py"
+      ],
+      "note": "Prior completion retained; selector checks passed.",
+      "planStep": {
+        "id": "scope-permissions",
+        "title": "Prove unauthorized actors cannot change or discover another scope"
+      },
+      "commits": [
+        "f00950e"
+      ],
+      "started_at": "2026-10-20T08:57:06.160Z",
+      "finished_at": "2026-10-20T08:59:05.540Z",
+      "run_id": "orch:c1dc1c16-b9b3-5f46-a44d-6afbb9d2e289",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; selector checks passed."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Collect denial selectors and reject mismatched actors locally",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v04.py",
+        "tests/e2e/product_onboarding/test_product_v04_evidence.py"
+      ],
+      "note": "Actor and selector mismatch tests passed again.",
+      "planStep": {
+        "id": "scope-permissions",
+        "title": "Prove unauthorized actors cannot change or discover another scope"
+      },
+      "started_at": "2026-10-20T08:59:05.540Z",
+      "finished_at": "2026-10-20T08:59:05.540Z",
+      "run_id": "orch:c1dc1c16-b9b3-5f46-a44d-6afbb9d2e289",
+      "attempt": 1,
+      "checkpoint_note": "Actor and selector mismatch tests passed again."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Bind dated-history and cleanup scenario selectors",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/cases.py",
+        "tests/e2e/cli_uplift/remote/dispatcher.py",
+        "tests/e2e/cli_uplift/stages.py",
+        "tests/e2e/product_onboarding/test_v04.py",
+        "tests/e2e/product_onboarding/product_v04_evidence.py"
+      ],
+      "note": "Formatting changed only; local scenario and recovery-gate tests passed.",
+      "planStep": {
+        "id": "scope-history",
+        "title": "Preserve binding history and clean only resources owned by the run"
+      },
+      "commits": [
+        "3c61d75"
+      ],
+      "started_at": "2026-10-20T08:59:05.540Z",
+      "finished_at": "2026-10-20T09:02:13.860Z",
+      "run_id": "orch:c1dc1c16-b9b3-5f46-a44d-6afbb9d2e289",
+      "attempt": 1,
+      "checkpoint_note": "Formatting changed only; local scenario and recovery-gate tests passed."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Collect history selectors and reject unowned cleanup locally",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v04.py",
+        "tests/e2e/product_onboarding/test_product_v04_evidence.py",
+        "tests/unit/test_product_scopes_cli.py"
+      ],
+      "note": "Selector, unsafe-recovery, and incomplete-readback checks passed again.",
+      "planStep": {
+        "id": "scope-history",
+        "title": "Preserve binding history and clean only resources owned by the run"
+      },
+      "started_at": "2026-10-20T09:02:13.860Z",
+      "finished_at": "2026-10-20T09:02:13.860Z",
+      "run_id": "orch:c1dc1c16-b9b3-5f46-a44d-6afbb9d2e289",
+      "attempt": 1,
+      "checkpoint_note": "Selector, unsafe-recovery, and incomplete-readback checks passed again."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Bind the published packet revision to one existing BOLT decision path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/product_v04_evidence.py"
+      ],
+      "note": "Local decision-reference checks passed; this is not a human decision.",
+      "planStep": {
+        "id": "review-packet",
+        "title": "Publish complete evidence for the combined human acceptance decision"
+      },
+      "commits": [
+        "605d79e"
+      ],
+      "started_at": "2026-10-20T09:02:13.860Z",
+      "finished_at": "2026-10-20T09:04:18.418Z",
+      "run_id": "orch:c1dc1c16-b9b3-5f46-a44d-6afbb9d2e289",
+      "attempt": 1,
+      "checkpoint_note": "Local decision-reference checks passed; this is not a human decision."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Verify local packet-to-decision reference and incomplete-packet rejection",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_v04_evidence.py"
+      ],
+      "note": "Missing, failed, cleanup-failed, stale, and altered-packet tests passed again.",
+      "planStep": {
+        "id": "review-packet",
+        "title": "Publish complete evidence for the combined human acceptance decision"
+      },
+      "started_at": "2026-10-20T09:04:18.418Z",
+      "finished_at": "2026-10-20T09:04:18.418Z",
+      "run_id": "orch:c1dc1c16-b9b3-5f46-a44d-6afbb9d2e289",
+      "attempt": 1,
+      "checkpoint_note": "Missing, failed, cleanup-failed, stale, and altered-packet tests passed again."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run local installed-CLI scope-selector and independent-readback tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Synthetic CLI checks passed; no installed-client live result claimed.",
+      "planStep": {
+        "id": "scope-isolation",
+        "title": "Keep shared Product identity separate from each delivery scope’s data"
+      },
+      "started_at": "2026-10-20T08:24:26.780Z",
+      "finished_at": "2026-10-20T08:24:26.780Z",
+      "run_id": "orch:c1dc1c16-b9b3-5f46-a44d-6afbb9d2e289",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic CLI checks passed; no installed-client live result claimed."
+    },
+    {
+      "id": "AC-02-t5",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run local installed-CLI denial-route and editor-fixture checks",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Synthetic denial and recovery-gate tests passed again.",
+      "planStep": {
+        "id": "scope-permissions",
+        "title": "Prove unauthorized actors cannot change or discover another scope"
+      },
+      "started_at": "2026-10-20T08:36:22.037Z",
+      "finished_at": "2026-10-20T08:36:22.037Z",
+      "run_id": "orch:c1dc1c16-b9b3-5f46-a44d-6afbb9d2e289",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic denial and recovery-gate tests passed again."
+    },
+    {
+      "id": "review-history-route",
+      "kind": "code",
+      "criterion": "AC-02 / AC-03",
+      "title": "Reconcile Project-history verification with the current base route",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire",
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i06.py",
+        "tests/e2e/cli_uplift/remote/product_scopes.py",
+        "tests/unit/test_product_scopes_cli.py"
+      ],
+      "note": "Previous mechanical repair retained. Affected dated-history and gateway scope tests passed after formatting.",
+      "planStep": {
+        "id": "scope-history",
+        "title": "Preserve binding history and clean only resources owned by the run"
+      },
+      "started_at": "2026-10-20T09:21:28.463Z",
+      "finished_at": "2026-10-20T09:21:28.463Z",
+      "run_id": "86beda56-f99d-5186-88c0-935fc0fb4c73",
+      "attempt": 1,
+      "checkpoint_note": "Previous mechanical repair retained. Affected dated-history and gateway scope tests passed after formatting."
+    },
+    {
+      "id": "review-scope-report",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Allow scope-suite and individual-case results to satisfy the publication schema",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "SCN-01-c1",
+        "SCN-02-c1",
+        "SCN-03-c1"
+      ],
+      "files": [
+        "tests/e2e/cli_uplift/report.schema.json",
+        "tests/unit/test_cli_uplift.py",
+        "docs/regression-testing/cli-uplift-evaluation.md"
+      ],
+      "note": "Previous schema repair retained; suite and individual-case publication tests passed after formatting.",
+      "planStep": {
+        "id": "review-packet",
+        "title": "Publish complete evidence for the combined human acceptance decision"
+      },
+      "started_at": "2026-10-20T09:21:28.463Z",
+      "finished_at": "2026-10-20T09:21:28.463Z",
+      "run_id": "86beda56-f99d-5186-88c0-935fc0fb4c73",
+      "attempt": 1,
+      "checkpoint_note": "Previous schema repair retained; suite and individual-case publication tests passed after formatting."
+    },
+    {
+      "id": "review-ci-format",
+      "kind": "test",
+      "criterion": "Required CI",
+      "title": "Restore required formatting checks without changing verification behavior",
+      "status": "done",
+      "covers": [
+        "review-history-route",
+        "review-scope-report",
+        "AC-02-c-wire",
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i06.py",
+        "tests/e2e/cli_uplift/remote/product_scopes.py",
+        "tests/e2e/cli_uplift/stages.py",
+        "tests/unit/test_cli_uplift.py"
+      ],
+      "note": "Reproduced both required format-check failures, applied Ruff 0.9.6 formatting, and verified identical Python ASTs against HEAD. Exact gateway and CLI workflow lint/format commands pass; 1,040 V04/CLI tests and four gateway scope tests pass. Remote CI remains controller-owned.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Pass required CI checks without changing scope-verification behavior"
+      },
+      "started_at": "2026-10-20T09:27:21.533Z",
+      "finished_at": "2026-10-20T09:27:21.533Z",
+      "run_id": "86beda56-f99d-5186-88c0-935fc0fb4c73",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced both required format-check failures, applied Ruff 0.9.6 formatting, and verified identical Python ASTs against HEAD. Exact gateway and CLI workflow lint/format commands pass; 1,040 V04/CLI tests and four gateway scope tests pass. Remote CI remains controller-owned."
+    }
+  ]
+}

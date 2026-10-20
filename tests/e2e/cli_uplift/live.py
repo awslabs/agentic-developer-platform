@@ -1324,6 +1324,7 @@ def _journey_payload(cfg, ctx):
         "test_user_id": session.get("user_id") or session.get("username", ""),
         "org_id": session.get("org_id", ""),
         "product_profile": cfg.get("product_profile") or {},
+        "product_scopes": cfg.get("product_scopes") or {},
         "owned_product": ctx.get("owned_product") or {},
         "destination_label": f"{ctx['evaluation_id']}-dest",
         "unprovisioned_label": f"{ctx['evaluation_id']}-unprov",

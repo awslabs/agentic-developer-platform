@@ -70,6 +70,7 @@ SUITES = (
     "parity",
     "harness",
     "product-profile",
+    "product-scopes",
     # #5413. One installed CLI serving three deployments at once, which no other
     # suite can express: every suite above runs a single deployment, so a crossed
     # endpoint, token or proxy is invisible to all of them.
@@ -567,6 +568,27 @@ DIAGNOSTICS = (
         "vault-lifecycle",
         "Owned synthetic credential and unverified identity lifecycle with cleanup",
         (EC2, PLATFORM, COGNITO, VAULT_LIFECYCLE),
+    ),
+    Case(
+        "PR04-C02",
+        "#8250",
+        "product-scopes",
+        "SCN-02: installed editor and foreign sessions exercise scoped route denial without changing Product state",
+        (EC2, PLATFORM, COGNITO),
+    ),
+    Case(
+        "PR04-C01",
+        "#8250",
+        "product-scopes",
+        "SCN-01: installed Product CLI reads two run-owned scopes with independent API binding and profile readback",
+        (EC2, PLATFORM, COGNITO),
+    ),
+    Case(
+        "PR04-C03",
+        "#8250",
+        "product-scopes",
+        "SCN-03: installed Product CLI unbinds and rebinds a dated run-owned Project with independent API history readback",
+        (EC2, PLATFORM, COGNITO),
     ),
     Case(
         "PR03-C01",

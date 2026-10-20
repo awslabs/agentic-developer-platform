@@ -83,6 +83,9 @@ PURPOSES = {
     # E13 — the live API run through its own CLI consumers and checked against
     # the browser's declared wire types.
     "api_parity": ("api_parity", {}),
+    "product_scope_isolation": ("product_scopes", {"mode": "isolation"}),
+    "product_scope_denials": ("product_scopes", {"mode": "denials"}),
+    "product_scope_history": ("product_scopes", {"mode": "history"}),
     "product_profile_roundtrip": ("product_profile", {"mode": "roundtrip"}),
     "product_profile_denial_retry": ("product_profile", {"mode": "denial_retry"}),
     # E14 — `adp update`, `adp update --rollback`, an interrupted install, and

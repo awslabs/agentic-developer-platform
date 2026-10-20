@@ -155,7 +155,13 @@ gh workflow run eval-cli-uplift.yml --repo aws-e/adp --ref main \
 ```
 
 Suites: `assistant`, `capability-contrast`, `usage-exports`, `nightly`, `hosted-coding`, `hosted-chat`, `vault-lifecycle`, `hierarchy-lifecycle`, `knowledge-lifecycle`, `knowledge`, `machine-lifecycle`, `budget-lifecycle`, `story-reads`, `research`, `tenant-isolation`, `login`, `install`, `admin`, `personal-aws`, `routing`, `inference`,
-`github`, `parity`, `harness`, `multi-deployment`, `superplane`, `product-profile`, `full`.
+`github`, `parity`, `harness`, `multi-deployment`, `superplane`, `product-profile`, `product-scopes`, `full`.
+
+The `product-scopes` suite covers two-scope isolation (`PR04-C01`), access
+denials (`PR04-C02`) and dated Project binding history (`PR04-C03`). Each case
+also supports its `case:PR04-C01`, `case:PR04-C02` or `case:PR04-C03` selector.
+Protected run-owned fixtures and pinned release evidence are required; denial
+and history mutations remain blocked without durable, authorized fixture recovery.
 
 ### Product installed-CLI handoff (#8247)
 
