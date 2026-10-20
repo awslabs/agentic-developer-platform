@@ -162,8 +162,8 @@ async def test_real_edge_proof_and_signature_forward_only_current_owned_identity
     [
         ("missing", "assertion_presence", None),
         ("malformed", "envelope", None),
-        ("rpc_id", "request_binding", "rpc_id_matches"),
-        ("rpc_type", "request_binding", "rpc_id_type_matches"),
+        ("rpc_id", "request_binding", "upstream_rpc_id_valid"),
+        ("rpc_type", "request_binding", "upstream_rpc_id_valid"),
         ("arguments", "request_binding", "arguments_match"),
         ("signature", "signature", None),
         ("expired", "freshness", None),
@@ -179,9 +179,9 @@ async def test_assertion_denial_diagnostics_expose_only_fixed_checks(bridge, cap
     elif fault == "malformed":
         arguments["adp_assertion"] = "private-invalid-token!"
     elif fault == "rpc_id":
-        body["id"] = "private-other-request"
+        arguments["adp_assertion"] = assertion("search", {"query": "private-query-sentinel"}, rpc_id=None)
     elif fault == "rpc_type":
-        body["id"] = 1
+        arguments["adp_assertion"] = assertion("search", {"query": "private-query-sentinel"}, rpc_id=True)
     elif fault == "arguments":
         arguments["query"] = "private-changed-query"
     elif fault == "signature":
@@ -200,8 +200,7 @@ async def test_assertion_denial_diagnostics_expose_only_fixed_checks(bridge, cap
     assert len(records) == 1 and records[0].stage == stage
     checks = getattr(records[0], "binding_checks", {})
     assert set(checks) <= {
-        "rpc_id_type_matches",
-        "rpc_id_matches",
+        "upstream_rpc_id_valid",
         "arguments_match",
         "tool_matches",
         "caller_role_matches",
@@ -259,9 +258,10 @@ async def test_valid_assertion_claims_once_and_denies_replay_before_door(bridge)
     assert len(bridge.forwards) == len(bridge.deployed.writes) == 1
 
 
-async def test_concurrent_replay_claims_only_one_request_before_retrieval(bridge):
+async def test_concurrent_replay_claims_once_even_when_relay_ids_and_metadata_differ(bridge):
     body = packet()
-    responses = await asyncio.gather(*(bridge.client.post(mediator.PATH, json=body, headers=HEADERS) for _ in range(4)))
+    requests = [{**body, "id": f"relay-{i}", "params": {**body["params"], "_meta": {"progressToken": i}}} for i in range(4)]
+    responses = await asyncio.gather(*(bridge.client.post(mediator.PATH, json=request, headers=HEADERS) for request in requests))
     assert sorted(response.status_code for response in responses) == [200, 403, 403, 403]
     assert len(bridge.checks) == 4
     assert len(bridge.forwards) == len(bridge.deployed.writes) == 1
@@ -299,7 +299,12 @@ async def test_replay_store_failure_fails_closed_before_door(bridge, monkeypatch
 
 
 @pytest.mark.parametrize(
-    "namespace,operation,arguments", [("github", "get_user", {}), ("jira", "get_issue", {"cloudId": "site", "issueIdOrKey": "EXAMPLE-1"})]
+    "namespace,operation,arguments",
+    [
+        ("github", "get_user", {}),
+        ("jira", "get_issue", {"cloudId": "site", "issueIdOrKey": "EXAMPLE-1"}),
+        ("slack", "get_user", {"user": "U00000000"}),
+    ],
 )
 @pytest.mark.asyncio
 async def test_vendor_private_assertion_has_its_own_signed_namespace(bridge, monkeypatch, namespace, operation, arguments):
@@ -315,8 +320,8 @@ async def test_vendor_private_assertion_has_its_own_signed_namespace(bridge, mon
     assert claims["tool"] == namespace + "___" + operation
     with pytest.raises(HTTPException):
         await mediator.verify_facade(token, operation, arguments, "request-one", namespace="knowledge")
-    with pytest.raises(HTTPException):
-        await mediator.verify_facade(token, operation, arguments, "other-request", namespace=namespace)
+    relayed = await mediator.verify_facade(token, operation, arguments, "other-request", namespace=namespace)
+    assert relayed == claims and relayed["rpc_id"] == "request-one"
 
 
 @pytest.mark.parametrize(
@@ -359,37 +364,87 @@ async def test_unbound_facade_assertion_is_denied_before_identity_or_door(bridge
     assert not bridge.forwards and not bridge.identities
 
 
-@pytest.mark.parametrize("change", ("different_id", "missing_binding"))
-async def test_signed_knowledge_request_id_must_match_before_any_identity_or_door_call(bridge, change):
-    body = packet()
-    if change == "different_id":
-        body["id"] = "different-request"
-    else:
-        body["params"]["arguments"]["adp_assertion"] = assertion("search", {"query": "own-sentinel"}, rpc_id=None)
+@pytest.mark.parametrize("signed_id", [None, True, 1.0, "", "x" * 257, [], {}])
+async def test_signed_ingress_request_id_must_be_present_and_valid_before_retrieval(bridge, signed_id):
+    body = packet(rpc_id=signed_id)
+    body["id"] = "relay-request"
     response = await bridge.client.post(mediator.PATH, json=body, headers=HEADERS)
     assert response.status_code == 403
     assert not bridge.forwards and not bridge.identities and not bridge.checks
 
 
 @pytest.mark.parametrize(
-    "signed_id,request_id",
-    [(1, True), (1, 1.0), (True, 1), (1.0, 1), ("1", 1), (1, "1")],
+    "request_id",
+    [True, 1.0, None, [], {}, "", "x" * 257],
 )
-async def test_signed_knowledge_request_id_type_must_match_before_retrieval(bridge, signed_id, request_id):
-    body = packet(rpc_id=signed_id)
+async def test_relay_request_id_must_still_be_a_valid_protocol_id(bridge, request_id):
+    body = packet()
     body["id"] = request_id
     response = await bridge.client.post(mediator.PATH, json=body, headers=HEADERS)
-    assert response.status_code == (400 if type(request_id) not in {str, int} else 403)
+    assert response.status_code == (403 if request_id == "" else 400)
     assert not bridge.forwards and not bridge.identities and not bridge.checks and not bridge.deployed.writes
 
 
-async def test_exact_integer_request_id_remains_callable(bridge):
-    body = packet(rpc_id=1)
-    body["id"] = 1
+@pytest.mark.parametrize("signed_id,request_id", [("ingress", "relay"), (1, 2), ("1", 1), (1, "1"), (0, 0)])
+async def test_relay_id_can_differ_while_signed_ingress_authority_is_preserved(bridge, signed_id, request_id):
+    body = packet(rpc_id=signed_id)
+    body["id"] = request_id
     response = await bridge.client.post(mediator.PATH, json=body, headers=HEADERS)
     assert response.status_code == 200
+    assert response.json()["id"] == request_id
+    assert json.loads(bridge.forwards[0][3])["id"] == request_id
+    assert json.loads(bridge.checks[0]["Message"])["rpc_id"] == signed_id
     assert response.json()["result"]["content"] == [{"type": "text", "text": "own-sentinel citation:fixture/repo:7"}]
     assert len(bridge.forwards) == len(bridge.identities) == len(bridge.deployed.writes) == 1
+
+
+async def test_changing_signed_ingress_id_still_fails_signature_before_retrieval(bridge):
+    body = packet()
+    body["id"] = "relay-request"
+    token = body["params"]["arguments"]["adp_assertion"]
+    envelope = json.loads(base64.urlsafe_b64decode(token + "=" * (-len(token) % 4)))
+    envelope["claims"]["rpc_id"] = "tampered-ingress"
+    body["params"]["arguments"]["adp_assertion"] = base64.urlsafe_b64encode(mediator.canonical(envelope)).decode().rstrip("=")
+    response = await bridge.client.post(mediator.PATH, json=body, headers=HEADERS)
+    assert response.status_code == 403
+    assert len(bridge.checks) == 1 and not bridge.forwards and not bridge.identities and not bridge.deployed.writes
+
+
+async def test_interceptor_binds_ingress_then_mediator_accepts_only_one_relay(bridge, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3] / "tools" / "interceptor"))
+    from tools_interceptor.handler import handler
+
+    body = packet()
+    token = body["params"]["arguments"]["adp_assertion"]
+    ingress = {
+        **body,
+        "params": {"name": "knowledge___search", "arguments": {"query": "own-sentinel"}},
+    }
+    event = {
+        "mcp": {
+            "gatewayRequest": {
+                "body": ingress,
+                "headers": {"x-adp-assertion": token, "x-adp-tenant": PRINCIPAL["tenant_id"]},
+            }
+        }
+    }
+    transformed = handler(event, None)["mcp"]["transformedGatewayRequest"]["body"]
+    assert transformed["id"] == "request-one"
+    assert transformed["params"]["arguments"]["adp_assertion"] == token
+    relayed = json.loads(json.dumps(transformed))
+    relayed["id"] = "target-request-one"
+    relayed["params"]["name"] = "search"
+    response = await bridge.client.post(mediator.PATH, json=relayed, headers=HEADERS)
+    assert response.status_code == 200 and response.json()["id"] == "target-request-one"
+
+    ingress["id"] = "forged-ingress"
+    denied = handler(event, None)["mcp"]["transformedGatewayResponse"]
+    assert denied["statusCode"] == 403 and denied["body"]["error"]["message"] == "tool_mismatch"
+
+    relayed["id"] = "target-request-two"
+    replay = await bridge.client.post(mediator.PATH, json=relayed, headers=HEADERS)
+    assert replay.status_code == 403 and "already used" in replay.text
+    assert len(bridge.forwards) == len(bridge.deployed.writes) == 1
 
 
 @pytest.mark.parametrize("failure", ("http_error", "rpc_error", "tool_error", "backend_error", "empty_result", "missing_result"))

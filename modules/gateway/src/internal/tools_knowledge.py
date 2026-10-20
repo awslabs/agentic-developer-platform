@@ -136,12 +136,16 @@ async def verify_facade(token: str, operation: str, arguments: dict, request_id:
         principal = claims["principal"]
         facade = os.environ.get("ADP_TOOLS_FACADE_ROLE_ARN", "")
         key = os.environ.get("ADP_TOOLS_ASSERTION_KEY_ARN", "")
+        # The interceptor binds this signed ingress ID before AgentCore opens
+        # a separate MCP request to its server target. That relay may assign a
+        # different transport ID; it is not a new source of caller authority.
+        upstream_rpc_id = claims.get("rpc_id")
+        upstream_rpc_id_valid = type(upstream_rpc_id) in {str, int} and 0 < len(str(upstream_rpc_id)) <= 256
         stage = "request_binding"
         # Fixed field names and booleans only: no assertions, IDs, arguments,
         # identity data, or exception text belong in diagnostic logs.
         binding_checks = {
-            "rpc_id_type_matches": type(claims.get("rpc_id")) is type(request_id),
-            "rpc_id_matches": claims.get("rpc_id") == request_id,
+            "upstream_rpc_id_valid": upstream_rpc_id_valid,
             "arguments_match": claims.get("arguments_sha256") == hashlib.sha256(canonical(arguments)).hexdigest(),
             "tool_matches": claims.get("tool") == namespace + "___" + operation,
             "caller_role_matches": claims.get("caller_role_arn") == facade,
@@ -159,8 +163,8 @@ async def verify_facade(token: str, operation: str, arguments: dict, request_id:
             or claims.get("tool") != namespace + "___" + operation
             or type(request_id) not in {str, int}
             or not str(request_id)
-            or type(claims.get("rpc_id")) is not type(request_id)
-            or claims["rpc_id"] != request_id
+            or len(str(request_id)) > 256
+            or not upstream_rpc_id_valid
             or claims.get("arguments_sha256") != hashlib.sha256(canonical(arguments)).hexdigest()
             or not all(isinstance(principal.get(field), str) and 0 < len(principal[field]) <= 256 for field in ("user_id", "tenant_id", "team_id"))
             or claims.get("root_human_id") != principal["user_id"]

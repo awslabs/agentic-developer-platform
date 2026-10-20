@@ -23,8 +23,8 @@ protected deployment configuration, never through public documentation or tools.
 
 For calls, the interceptor injects the verified facade assertion into the
 internal `adp_assertion` argument. The mediator verifies the pinned KMS key,
-facade role, human/root identity, tool name, JSON-RPC request ID, exact canonical
-argument hash and 30-second validity. Before Door dispatch, it atomically claims
+facade role, human/root identity, tool name, signed ingress JSON-RPC request ID,
+exact canonical argument hash and 30-second validity. Before Door dispatch, it atomically claims
 the signed request in the existing authority table; a second delivery of the
 same claims is refused across pods. An unavailable replay store fails closed.
 Only a digest, not the claims or private content, is persisted. A dedicated
@@ -33,6 +33,15 @@ TTL deletion is asynchronous, not an immediate cleanup guarantee. The transport
 argument is stripped before Door dispatch. Any run or
 workload binding is refused until the original run authority can be revalidated;
 no human or worker identity is synthesized.
+
+JSON-RPC IDs identify requests on each MCP hop. The interceptor checks the exact
+ingress ID and its type against the facade's signed claim before forwarding.
+AgentCore may assign a different ID when it calls an MCP server target. The
+private mediator validates the signed ingress ID, verifies the entire assertion,
+and uses the target-side ID for protocol responses and its downstream Door call.
+It does not require IDs from different hops to match. The signature continues to
+bind the original ID, tool, arguments and identity; changing the relay ID cannot
+bypass the atomic claim of the signed request or provider receipt.
 
 Private Knowledge, GitHub, Jira and Slack mediators accept the optional MCP
 `params._meta` object (or a serialized null) for transport metadata such as
