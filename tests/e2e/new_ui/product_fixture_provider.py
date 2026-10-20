@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from copy import deepcopy
+from functools import partial
 import hashlib
 import json
 import os
@@ -182,7 +183,7 @@ class BrowserFixtureProvider:
 def deployment_context(selection, frontend, config, session, request, base_url, directory, *, onboarding_enabled=False):
     from modules.gateway.deployment_evidence.store import EvidenceStore
     from src.orchestration.deployment_runtime_contract import ReleaseArtifact
-    from src.orchestration.deployment_runtime_reader import PilotRuntimeReader
+    from src.orchestration.deployment_runtime_reader import KubernetesRuntime, PilotRuntimeReader
 
     selected = config["backend_release"]
     source = selection["source_revision"]
@@ -208,8 +209,9 @@ def deployment_context(selection, frontend, config, session, request, base_url, 
         raise ValueError("Product backend release differs from the selected fixture source")
     cluster, namespace = artifact.resource_id.split("/")
     description = session.client("eks").describe_cluster(name=cluster)["cluster"]
-    observed = PilotRuntimeReader().inspect(session, description, namespace, artifact=artifact, artifact_hash=digest,
-                                           evidence_ref=reference, environment=selection["environment"])
+    reader = PilotRuntimeReader(kubernetes=partial(KubernetesRuntime, proof_invoke_url=config["internal_invoke_url"]))
+    observed = reader.inspect(session, description, namespace, artifact=artifact, artifact_hash=digest,
+                              evidence_ref=reference, environment=selection["environment"])
     if observed.product_onboarding_enabled is not onboarding_enabled:
         raise ValueError("Observed onboarding admission differs from the selected release")
     check_served_assets(request, base_url, frontend, source)

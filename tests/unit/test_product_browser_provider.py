@@ -444,7 +444,8 @@ def builder(tmp_path, monkeypatch):
         assert description["name"] == "test-cluster" and namespace == "test-namespace"
         artifact = kwargs["artifact"]
         values = {"migration_head": "profile-head", "image_digest": artifact.image_digest,
-                  "cli_manifest_sha256": "f" * 64, "product_profile_enabled": True}
+                  "cli_manifest_sha256": "f" * 64, "product_profile_enabled": True,
+                  "product_onboarding_enabled": False}
         return SimpleNamespace(**values, model_dump=lambda **kwargs: values)
 
     monkeypatch.setattr(boto3, "Session", lambda **kwargs: SimpleNamespace(
@@ -469,6 +470,47 @@ def test_production_builder_binds_verified_releases_and_authenticated_fixture(bu
     assert any(event[0] == "runtime" for event in calls)
     assert any(event[0] == "assets" for event in calls)
     assert selected.state.document["binding"]["retirement_role"] == config["retirement_role"]
+    selected.recover()
+
+
+@pytest.mark.parametrize("ambient_origin", [None, "https://unselected.execute-api.us-east-1.amazonaws.com/dev"])
+def test_browser_runtime_probe_uses_protected_fixture_origin(builder, monkeypatch, ambient_origin):
+    from datetime import datetime, timezone
+    import httpx
+    from src.orchestration.deployment_runtime_reader import KubernetesRuntime, PilotRuntimeReader
+
+    module, environment, config, frontend, backend, api, s3, calls = builder
+    if ambient_origin is None:
+        monkeypatch.delenv("ADP_RUNTIME_PROOF_INVOKE_URL", raising=False)
+    else:
+        monkeypatch.setenv("ADP_RUNTIME_PROOF_INVOKE_URL", ambient_origin)
+    observed = []
+
+    def respond(request):
+        assert str(request.url) == config["internal_invoke_url"] + "/internal/v1/runtime-proof/schema"
+        assert request.headers["Authorization"].startswith("AWS4-HMAC-SHA256 ")
+        payload = json.loads(request.content)
+        assert payload["namespace"] == "test-namespace" and payload["pod_uid"] == "serving-pod"
+        observed.append(str(request.url))
+        return httpx.Response(200, json={**payload, "observed_at": datetime.now(timezone.utc).isoformat()})
+
+    client = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **kwargs: client(transport=httpx.MockTransport(respond), **kwargs))
+
+    def initialize(runtime, scoped, description, namespace, *, proof_invoke_url=None):
+        runtime.scoped, runtime.namespace, runtime.proof_invoke_url = scoped, namespace, proof_invoke_url
+
+    monkeypatch.setattr(KubernetesRuntime, "__init__", initialize)
+    original_inspect = PilotRuntimeReader.inspect
+
+    def inspect(reader, session, description, namespace, **kwargs):
+        runtime = reader.kubernetes(session, description, namespace)
+        runtime.protected_schema({"metadata": {"uid": "serving-pod"}})
+        return original_inspect(reader, session, description, namespace, **kwargs)
+
+    monkeypatch.setattr(PilotRuntimeReader, "inspect", inspect)
+    selected = module.build_provider(environment, config["base_url"], api, {"access_token": "control"})
+    assert observed == [config["internal_invoke_url"] + "/internal/v1/runtime-proof/schema"]
     selected.recover()
 
 

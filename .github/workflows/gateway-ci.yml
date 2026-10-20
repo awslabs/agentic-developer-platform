@@ -56,6 +56,8 @@ on:
       - '.github/workflows/gateway-live-tests.yml'
       - '.github/workflows/gateway-smoke.yml'
       - 'modules/gateway/tests/**'
+      - 'tests/e2e/new_ui/product_fixture_provider.py'
+      - 'tests/unit/test_product_browser_provider.py'
       # Issue #4145: tests/cli/ exercises the shell helpers in cli/, but a CLI-only
       # edit used to trigger no workflow at all — so bg-cognito-auth.sh changes
       # shipped untested. Keep cli/ in lockstep with the suite that covers it.
@@ -141,6 +143,8 @@ on:
       - main
   push:
     paths:
+      - 'tests/e2e/new_ui/product_fixture_provider.py'
+      - 'tests/unit/test_product_browser_provider.py'
       - 'platform/scripts/adversarial-test-assert.py'
       - 'platform/scripts/adversarial-e2e-config.json'
       - 'modules/gateway/src/**'
@@ -234,6 +238,14 @@ jobs:
         run: |
           ruff check src/ tests/ pricing_policy/ deployment_evidence/
           ruff format --check src/ tests/ pricing_policy/ deployment_evidence/
+
+      - name: Check Product browser fixture integration offline
+        env:
+          AWS_EC2_METADATA_DISABLED: 'true'
+          PYTHONPATH: .:modules/gateway:.github/scripts
+        run: |
+          pip install pytest-socket
+          python -m pytest tests/unit/test_product_browser_provider.py -q --timeout=60 --disable-socket --allow-unix-socket
 
       # Issue #5420 (PMM-03): the gateway serves the persona catalogue from a
       # generated staged copy (src/admin/persona_models/_personas.py) of the
