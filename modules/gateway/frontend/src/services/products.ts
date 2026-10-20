@@ -1,10 +1,25 @@
 import { apiClient } from './api';
 
+export interface RecordReference {
+  tenant_id: string; project_id: string; source_connection_id: string;
+  record_type: string; record_id: string; record_revision: string;
+}
+
+export interface FinancialAllocation {
+  id: string; name: string; target_ref: RecordReference;
+  amount: { amount: string; currency: string }; category: 'ai' | 'cloud' | 'other';
+  period_start: string; period_end: string; approval_status: 'proposed';
+  owner_ref: { kind: 'user'; id: string };
+}
+
 export interface ProductProfile {
   product_id: string;
   project_id: string;
   revision: number;
-  project?: { id: string; name: string };
+  project?: { id: string; name: string; owner_user_id: string };
+  tenant_id: string;
+  configuration: { financials?: { allocations?: FinancialAllocation[]; initiatives?: RecordReference[]; release_target_date?: string } };
+  provenance?: { state: string; method: string; paths: string[]; source_refs: RecordReference[]; observed_at?: string; stale_after?: string }[];
   product: {
     name: string;
     purpose: string;
@@ -127,3 +142,24 @@ export const startOnboarding = (productId: string, projectId: string, revision: 
 
 export const getOnboarding = (productId: string, projectId: string, sessionId: string) =>
   apiClient.get<OnboardingSession>(`/v1${productPath(productId, projectId)}/onboarding-sessions/${encodeURIComponent(sessionId)}`);
+
+export const listProductChanges = (productId: string, projectId: string) =>
+  apiClient.get<{ items: { event_id: string; revision: number }[] }>(`/v1${productPath(productId, projectId)}/changes`);
+
+export const saveFinancialsStep = (
+  productId: string, projectId: string, sessionId: string, revision: number,
+  financials: NonNullable<ProductProfile['configuration']['financials']>, receipt = productReceipt(),
+) => apiClient.request<OnboardingSession>(`/v1${productPath(productId, projectId)}/onboarding-sessions/${encodeURIComponent(sessionId)}/steps/financials`, {
+  method: 'PUT',
+  headers: { 'Idempotency-Key': receipt, 'If-Profile-Revision': String(revision) },
+  body: { action: 'save', configuration: { financials } },
+});
+
+export const setFinancialsApplicabilityStep = (
+  productId: string, projectId: string, sessionId: string, revision: number,
+  action: 'later' | 'not_applicable', reason: string, receipt = productReceipt(),
+) => apiClient.request<OnboardingSession>(`/v1${productPath(productId, projectId)}/onboarding-sessions/${encodeURIComponent(sessionId)}/steps/financials`, {
+  method: 'PUT',
+  headers: { 'Idempotency-Key': receipt, 'If-Profile-Revision': String(revision) },
+  body: { action, reason },
+});

@@ -24,7 +24,7 @@ from src.admin.exceptions import AccessDeniedError
 from src.auth.dependencies import get_current_user
 from src.features.routes import _is_enabled_strict
 from src.product_onboarding.progress import profile_progress, required_checks
-from src.products.configuration import ProjectConfiguration
+from src.products.configuration import Financials, ProjectConfiguration
 from src.products.models import Product, ProductChange, ProductOperation, ProductProjectBinding, Project
 from src.shared.config import get_settings
 from src.shared.database import get_db
@@ -648,6 +648,116 @@ def authorized_profile_ref(reference: dict, tenant_id: str, project_id: str) -> 
     )
 
 
+async def validate_financial_targets(db: AsyncSession, financials: Financials | None, product: Product, project: Project):
+    if financials is None:
+        return
+    for initiative in financials.initiatives or []:
+        reference = initiative.model_dump()
+        if (
+            initiative.tenant_id != product.tenant_id
+            or initiative.project_id != project.id
+            or initiative.record_type != "initiative"
+            or initiative.source_connection_id == "adp.profile"
+        ):
+            raise HTTPException(422, detail={"code": "validation_error", "field": "financials.initiatives"})
+        authorized = False
+        for proof in project.provenance or []:
+            if (
+                proof.get("state") != "accepted"
+                or proof.get("method") not in ("connector", "manual")
+                or "/configuration/financials/initiatives" not in proof.get("paths", [])
+                or (
+                    reference not in proof.get("source_refs", [])
+                    and not (proof.get("method") == "manual" and reference in (project.configuration.get("financials") or {}).get("initiatives", []))
+                )
+            ):
+                continue
+            try:
+                observed = datetime.fromisoformat(proof["observed_at"].replace("Z", "+00:00"))
+                expires = datetime.fromisoformat(proof["stale_after"].replace("Z", "+00:00"))
+                now = utcnow()
+                authorized = observed.tzinfo is not None and expires.tzinfo is not None and observed <= now < expires
+            except (KeyError, TypeError, ValueError, AttributeError):
+                continue
+            if authorized:
+                break
+        if not authorized:
+            raise HTTPException(422, detail={"code": "validation_error", "field": "financials.initiatives"})
+    for allocation in financials.allocations or []:
+        target = allocation.target_ref
+        if not (
+            target.tenant_id == product.tenant_id
+            and target.project_id == project.id
+            and target.source_connection_id == "adp.profile"
+            and target.record_type == "product"
+            and target.record_id == product.id
+        ):
+            raise HTTPException(422, detail={"code": "validation_error", "field": "financials.allocations.target_ref"})
+        version = await db.scalar(
+            select(ProductChange.id).where(
+                ProductChange.tenant_id == product.tenant_id,
+                ProductChange.product_id == product.id,
+                ProductChange.project_id == project.id,
+                ProductChange.id == target.record_revision,
+            )
+        )
+        if version is None:
+            raise HTTPException(422, detail={"code": "validation_error", "field": "financials.allocations.target_ref"})
+
+
+def record_financial_edits(project: Project, product: Product, previous: dict, updated: dict, actor_id: str, revision: int):
+    old_financials = previous.get("financials") or {}
+    new_financials = updated.get("financials") or {}
+    changed = {
+        f"/configuration/financials/{field}"
+        for field in old_financials.keys() | new_financials.keys()
+        if old_financials.get(field) != new_financials.get(field)
+    }
+    if not changed:
+        return
+    retained = []
+    for proof in project.provenance or []:
+        paths = [path for path in proof.get("paths", []) if path not in changed]
+        if paths:
+            retained.append({**proof, "paths": paths})
+    timestamp = utcnow().isoformat().replace("+00:00", "Z")
+    reference = {
+        "tenant_id": project.tenant_id,
+        "project_id": project.id,
+        "source_connection_id": "adp.profile",
+        "record_type": "product",
+        "record_id": product.id,
+        "record_revision": str(revision),
+    }
+    for path in sorted(changed):
+        selected_refs = (new_financials.get("initiatives") or []) if path.endswith("/initiatives") else []
+        expiry = next(
+            (
+                proof.get("stale_after")
+                for proof in project.provenance or []
+                if proof.get("state") == "accepted"
+                and proof.get("method") == "connector"
+                and path in proof.get("paths", [])
+                and any(ref in proof.get("source_refs", []) for ref in selected_refs)
+            ),
+            None,
+        )
+        retained.append(
+            {
+                "paths": [path],
+                "state": "accepted",
+                "method": "manual",
+                "source_refs": [reference],
+                "authority_mapping_ref": {**reference, "record_type": "authority_mapping", "record_id": "manual-editor", "record_revision": "1"},
+                "observed_at": timestamp,
+                "confirmed_by": {"kind": "user", "id": actor_id},
+                "confirmed_at": timestamp,
+                **({"stale_after": expiry} if expiry else {}),
+            }
+        )
+    project.provenance = retained
+
+
 def has_unverified_source(value, tenant_id: str, project_id: str) -> bool:
     if isinstance(value, list):
         return any(has_unverified_source(item, tenant_id, project_id) for item in value)
@@ -1237,7 +1347,11 @@ async def update_project(
         raise HTTPException(409, detail={"code": "product_archived"})
     if product.revision != expected_revision:
         raise HTTPException(412, detail={"code": "stale_revision"})
+    if patch.configuration is not None:
+        await validate_financial_targets(db, patch.configuration.financials, product, project)
     changed = {field: value for field, value in fields.items() if getattr(project, field) != value}
+    if "configuration" in changed:
+        record_financial_edits(project, product, project.configuration, changed["configuration"], member.id, expected_revision + 1)
     now = utcnow()
     if changed:
         applied = await db.execute(

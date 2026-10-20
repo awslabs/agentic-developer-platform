@@ -1,0 +1,440 @@
+{
+  "version": 2,
+  "issue": 8262,
+  "updated_at": "2026-10-20T06:59:54.413Z",
+  "node_address": "product-onboarding-8141/epic-8141/b08-build/i14",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Save and display an exact Project financial plan without approving funding",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P2",
+      "title": "Reject invalid or foreign planning data before saving",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P3",
+      "title": "Keep manual values intact when Projects or applicability change",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P4",
+      "title": "Prove the named scenarios independently on existing test surfaces",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "P5",
+      "title": "Restore required lint checks while preserving Financials behavior",
+      "status": "done",
+      "taskIds": [
+        "CI-RUFF-c1",
+        "CI-RUFF-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Store and expose a proposed, scoped financial allocation with exact monetary and period fields",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/configuration.py",
+        "modules/gateway/src/products/routes.py"
+      ],
+      "note": "Behavior preserved; financial_roundtrip passes on the repaired working tree.",
+      "planStep": {
+        "id": "P1",
+        "title": "Save and display an exact Project financial plan without approving funding"
+      },
+      "commits": [
+        "676ff45"
+      ],
+      "started_at": "2026-10-20T06:01:39.735Z",
+      "finished_at": "2026-10-20T06:05:29.909Z",
+      "run_id": "orch:6432935d-6e63-57ea-ad73-7c7f714204ac",
+      "attempt": 1,
+      "checkpoint_note": "Behavior preserved; financial_roundtrip passes on the repaired working tree."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect Financials editing and CLI submission to the existing Project-scoped save and read paths",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/ProductOnboarding.tsx",
+        "modules/gateway/frontend/src/services/products.ts",
+        "modules/gateway/src/product_onboarding/routes.py"
+      ],
+      "note": "CLI/API round-trip revalidated. Frontend unchanged; prior UI evidence retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Save and display an exact Project financial plan without approving funding"
+      },
+      "started_at": "2026-10-20T06:05:29.909Z",
+      "finished_at": "2026-10-20T06:05:29.909Z",
+      "run_id": "orch:6432935d-6e63-57ea-ad73-7c7f714204ac",
+      "attempt": 1,
+      "checkpoint_note": "CLI/API round-trip revalidated. Frontend unchanged; prior UI evidence retained."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run local API, CLI and UI round-trip tests with a Project-owned 75.00 USD fixture",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i14.py",
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductOnboarding.test.tsx"
+      ],
+      "note": "API/CLI scenario passed in this repair run. Prior passing UI tests retained; UI tests were not rerun.",
+      "planStep": {
+        "id": "P1",
+        "title": "Save and display an exact Project financial plan without approving funding"
+      },
+      "started_at": "2026-10-20T06:05:29.909Z",
+      "finished_at": "2026-10-20T06:05:29.909Z",
+      "run_id": "orch:6432935d-6e63-57ea-ad73-7c7f714204ac",
+      "attempt": 1,
+      "checkpoint_note": "API/CLI scenario passed in this repair run. Prior passing UI tests retained; UI tests were not rerun."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reject malformed money or dates, non-proposed status and unauthorized Initiative references atomically",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/configuration.py",
+        "modules/gateway/src/products/routes.py"
+      ],
+      "note": "Validation logic unchanged; financial_validation passes with synthetic local connector-proof fixtures.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject invalid or foreign planning data before saving"
+      },
+      "commits": [
+        "f781f3d"
+      ],
+      "started_at": "2026-10-20T06:05:29.909Z",
+      "finished_at": "2026-10-20T06:08:34.079Z",
+      "run_id": "orch:6432935d-6e63-57ea-ad73-7c7f714204ac",
+      "attempt": 1,
+      "checkpoint_note": "Validation logic unchanged; financial_validation passes with synthetic local connector-proof fixtures."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run local rejection and unchanged-configuration tests for invalid fields and foreign references",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i14.py"
+      ],
+      "note": "Rejection and unchanged-state assertions pass on the repaired working tree.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject invalid or foreign planning data before saving"
+      },
+      "started_at": "2026-10-20T06:08:34.079Z",
+      "finished_at": "2026-10-20T06:08:34.079Z",
+      "run_id": "orch:6432935d-6e63-57ea-ad73-7c7f714204ac",
+      "attempt": 1,
+      "checkpoint_note": "Rejection and unchanged-state assertions pass on the repaired working tree."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Preserve separate Project plans and manual field provenance across edits and applicability changes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/routes.py",
+        "modules/gateway/src/product_onboarding/routes.py",
+        "modules/gateway/frontend/src/pages/products/ProductOnboarding.tsx",
+        "modules/gateway/frontend/src/services/products.ts"
+      ],
+      "note": "Scope, provenance and replacement logic preserved; affected backend tests pass.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep manual values intact when Projects or applicability change"
+      },
+      "commits": [
+        "07eafe4",
+        "dd3a222"
+      ],
+      "started_at": "2026-10-20T06:08:34.079Z",
+      "finished_at": "2026-10-20T06:13:07.640Z",
+      "run_id": "orch:6432935d-6e63-57ea-ad73-7c7f714204ac",
+      "attempt": 1,
+      "checkpoint_note": "Scope, provenance and replacement logic preserved; affected backend tests pass."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run local two-Project and Later/Not Applicable persistence and mandatory-check tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i14.py",
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductOnboarding.test.tsx"
+      ],
+      "note": "Backend scenario revalidated; prior passing UI evidence retained for unchanged frontend code.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep manual values intact when Projects or applicability change"
+      },
+      "started_at": "2026-10-20T06:13:07.640Z",
+      "finished_at": "2026-10-20T06:13:07.640Z",
+      "run_id": "orch:6432935d-6e63-57ea-ad73-7c7f714204ac",
+      "attempt": 1,
+      "checkpoint_note": "Backend scenario revalidated; prior passing UI evidence retained for unchanged frontend code."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire the named financial round-trip scenario to the existing surface test harness",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/conftest.py",
+        "modules/gateway/tests/products/test_i14.py"
+      ],
+      "note": "Scenario registration preserved; explicit fixture binding passes Ruff and pytest.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the named scenarios independently on existing test surfaces"
+      },
+      "commits": [
+        "d3566b6"
+      ],
+      "started_at": "2026-10-20T06:13:07.640Z",
+      "finished_at": "2026-10-20T06:14:35.884Z",
+      "run_id": "orch:6432935d-6e63-57ea-ad73-7c7f714204ac",
+      "attempt": 1,
+      "checkpoint_note": "Scenario registration preserved; explicit fixture binding passes Ruff and pytest."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run financial_roundtrip with a scoped local fixture and independent readback",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i14.py"
+      ],
+      "note": "financial_roundtrip passed in this repair run.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the named scenarios independently on existing test surfaces"
+      },
+      "started_at": "2026-10-20T06:14:35.884Z",
+      "finished_at": "2026-10-20T06:14:35.884Z",
+      "run_id": "orch:6432935d-6e63-57ea-ad73-7c7f714204ac",
+      "attempt": 1,
+      "checkpoint_note": "financial_roundtrip passed in this repair run."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Wire the named financial validation scenario to the existing surface test harness",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/conftest.py",
+        "modules/gateway/tests/products/test_i14.py"
+      ],
+      "note": "Scenario registration and assertions preserved; selector executes successfully.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the named scenarios independently on existing test surfaces"
+      },
+      "commits": [
+        "108c766",
+        "aca5383"
+      ],
+      "started_at": "2026-10-20T06:14:35.884Z",
+      "finished_at": "2026-10-20T06:15:47.065Z",
+      "run_id": "orch:6432935d-6e63-57ea-ad73-7c7f714204ac",
+      "attempt": 1,
+      "checkpoint_note": "Scenario registration and assertions preserved; selector executes successfully."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run financial_validation with invalid and foreign-reference fixtures and unchanged-state readback",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i14.py"
+      ],
+      "note": "financial_validation passed. Provider authorization remains synthetic local coverage, not live verification.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the named scenarios independently on existing test surfaces"
+      },
+      "started_at": "2026-10-20T06:15:47.065Z",
+      "finished_at": "2026-10-20T06:15:47.065Z",
+      "run_id": "orch:6432935d-6e63-57ea-ad73-7c7f714204ac",
+      "attempt": 1,
+      "checkpoint_note": "financial_validation passed. Provider authorization remains synthetic local coverage, not live verification."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Wire the named financial scope and provenance scenario to the existing surface test harness",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/conftest.py",
+        "modules/gateway/tests/products/test_i14.py"
+      ],
+      "note": "Scenario registration and assertions preserved; selector executes successfully.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the named scenarios independently on existing test surfaces"
+      },
+      "commits": [
+        "e298880",
+        "8833fb4"
+      ],
+      "started_at": "2026-10-20T06:15:47.065Z",
+      "finished_at": "2026-10-20T06:29:27.200Z",
+      "run_id": "orch:6432935d-6e63-57ea-ad73-7c7f714204ac",
+      "attempt": 1,
+      "checkpoint_note": "Scenario registration and assertions preserved; selector executes successfully."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run financial_scope_provenance with two Projects and independent readback",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i14.py"
+      ],
+      "note": "financial_scope_provenance passed in this repair run.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the named scenarios independently on existing test surfaces"
+      },
+      "started_at": "2026-10-20T06:29:27.200Z",
+      "finished_at": "2026-10-20T06:29:27.200Z",
+      "run_id": "orch:6432935d-6e63-57ea-ad73-7c7f714204ac",
+      "attempt": 1,
+      "checkpoint_note": "financial_scope_provenance passed in this repair run."
+    },
+    {
+      "id": "CI-RUFF-c1",
+      "kind": "code",
+      "criterion": "Required CI",
+      "title": "Repair Ruff violations without changing financial behavior or weakening checks",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/product_onboarding/routes.py",
+        "modules/gateway/src/products/routes.py",
+        "modules/gateway/tests/products/test_i05.py",
+        "modules/gateway/tests/products/test_i14.py"
+      ],
+      "note": "Mechanical repair fixes import ordering, fixture binding and formatting. Syntax-tree comparison confirms unchanged executable logic and assertions outside fixture wiring.",
+      "planStep": {
+        "id": "P5",
+        "title": "Restore required lint checks while preserving Financials behavior"
+      },
+      "started_at": "2026-10-20T06:59:54.413Z",
+      "finished_at": "2026-10-20T06:59:54.413Z",
+      "run_id": "cc3a2ad9-1130-55eb-a1fb-c45b4e66ce9a",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair fixes import ordering, fixture binding and formatting. Syntax-tree comparison confirms unchanged executable logic and assertions outside fixture wiring."
+    },
+    {
+      "id": "CI-RUFF-t1",
+      "kind": "test",
+      "criterion": "Required CI",
+      "title": "Verify the exact lint commands and affected Financials and Initiative tests",
+      "status": "done",
+      "covers": [
+        "CI-RUFF-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i14.py",
+        "modules/gateway/tests/products/test_i05.py",
+        "modules/gateway/tests/products/test_i07_api.py",
+        "modules/gateway/tests/products/test_catalog_initiatives.py"
+      ],
+      "note": "From modules/gateway, Ruff 0.9.6 check and format --check pass for src/ tests/ pricing_policy/ deployment_evidence/. Pytest 9.0.3 passes all 40 tests in the listed files using local test credentials. Local Python is 3.13; CI uses 3.12 and remains pending.",
+      "planStep": {
+        "id": "P5",
+        "title": "Restore required lint checks while preserving Financials behavior"
+      },
+      "started_at": "2026-10-20T06:59:54.413Z",
+      "finished_at": "2026-10-20T06:59:54.413Z",
+      "run_id": "cc3a2ad9-1130-55eb-a1fb-c45b4e66ce9a",
+      "attempt": 1,
+      "checkpoint_note": "From modules/gateway, Ruff 0.9.6 check and format --check pass for src/ tests/ pricing_policy/ deployment_evidence/. Pytest 9.0.3 passes all 40 tests in the listed files using local test credentials. Local Python is 3.13; CI uses 3.12 and remains pending."
+    }
+  ]
+}

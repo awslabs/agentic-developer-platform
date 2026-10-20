@@ -415,6 +415,15 @@ async def test_typed_project_configuration_roundtrip_and_replacement(test_client
     assert created.status_code == 201, created.text
     product_id, project_id = created.json()["product_id"], created.json()["project_id"]
     path = f"/v1/products/{product_id}/projects/{project_id}"
+    creation = await db_session.scalar(select(ProductChange).where(ProductChange.product_id == product_id, ProductChange.revision == 1))
+    target = {
+        "tenant_id": owner.org_id,
+        "project_id": project_id,
+        "source_connection_id": "adp.profile",
+        "record_type": "product",
+        "record_id": product_id,
+        "record_revision": creation.id,
+    }
     reference = {
         "tenant_id": owner.org_id,
         "project_id": project_id,
@@ -434,7 +443,7 @@ async def test_typed_project_configuration_roundtrip_and_replacement(test_client
                 {
                     "id": "fixture-allocation",
                     "name": "Test budget",
-                    "target_ref": reference,
+                    "target_ref": target,
                     "amount": {"amount": "2500.00", "currency": "USD"},
                     "category": "cloud",
                     "period_start": "2026-01-01",

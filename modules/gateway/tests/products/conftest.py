@@ -34,5 +34,8 @@ def pytest_configure(config):
         "session_minimal_resume",
         "progress_applicability",
         "session_state_freshness",
+        "financial_roundtrip",
+        "financial_validation",
+        "financial_scope_provenance",
     ):
         config.addinivalue_line("python_functions", name)

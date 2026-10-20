@@ -15,7 +15,16 @@ from src.auth.dependencies import get_current_user
 from src.product_onboarding.progress import CHECK_SECTIONS, profile_progress, required_checks, section_states
 from src.products.configuration import ProjectConfiguration
 from src.products.models import Product, ProductChange, ProductOnboardingSession, ProductOperation, Project
-from src.products.routes import KEY_PATTERN, ProductPatch, profile, require_profile_admission, scoped_product, scoped_snapshots
+from src.products.routes import (
+    KEY_PATTERN,
+    ProductPatch,
+    profile,
+    record_financial_edits,
+    require_profile_admission,
+    scoped_product,
+    scoped_snapshots,
+    validate_financial_targets,
+)
 from src.shared.database import get_db
 from src.shared.models.base import utcnow
 from src.shared.schemas.auth import TokenContext
@@ -270,6 +279,8 @@ async def update_step(
         return await session_view(db, session, product, project)
     if product.revision != expected_revision:
         raise HTTPException(412, detail={"code": "stale_revision"})
+    if request.action == "save" and step_id == "financials":
+        await validate_financial_targets(db, request.configuration.financials, product, project)
     next_steps = dict(session.steps)
     previous_configuration = project.configuration
     values_changed = False
@@ -299,6 +310,8 @@ async def update_step(
                     {"check_id": "financials", "state": request.action, "reason": request.reason.strip() if request.reason else "Deferred."},
                 ],
             }
+    if previous_configuration != project.configuration:
+        record_financial_edits(project, product, previous_configuration, project.configuration, member.id, expected_revision + 1)
     unchanged = next_steps == session.steps and not values_changed and previous_configuration == project.configuration
     if unchanged:
         result = await session_view(db, session, product, project)

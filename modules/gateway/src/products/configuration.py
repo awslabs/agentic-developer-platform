@@ -98,10 +98,16 @@ class Allocation(ConfigurationObject):
     category: Literal["ai", "cloud", "other"]
     period_start: CalendarDate
     period_end: CalendarDate
-    approval_status: Literal["proposed", "approved", "rejected", "withdrawn", "unknown"]
+    approval_status: Literal["proposed"]
     owner_ref: PrincipalRef
     parent_allocation_ref: RecordRef = None
     enforcement_policy_ref: RecordRef = None
+
+    @model_validator(mode="after")
+    def check_period(self):
+        if self.period_start > self.period_end:
+            raise ValueError("period_start must not be after period_end")
+        return self
 
 
 class Financials(ConfigurationObject):
