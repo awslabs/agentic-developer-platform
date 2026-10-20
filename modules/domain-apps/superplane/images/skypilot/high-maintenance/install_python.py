@@ -2,10 +2,10 @@
 
 import hashlib
 import json
-from pathlib import Path
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 
 def install(root):
@@ -30,7 +30,11 @@ def install(root):
     shutil.copytree(source / "lib/python3.10", stdlib, dirs_exist_ok=True)
     shutil.rmtree(prefix / "include/python3.10")
     shutil.copytree(source / "include/python3.10", prefix / "include/python3.10")
-    subprocess.run([str(prefix / "bin/python3.10"), "-c", """
+    subprocess.run(
+        [
+            str(prefix / "bin/python3.10"),
+            "-c",
+            """
 import sys, ssl, sqlite3, bz2, lzma, ctypes, pyexpat
 import xml.etree.ElementTree as ET
 assert sys.version_info[:3] == (3, 10, 22)
@@ -38,14 +42,25 @@ assert pyexpat.EXPAT_VERSION == 'expat_2.8.5'
 assert ET.fromstring('<root>valid</root>').text == 'valid'
 import sky, cryptography, OpenSSL, grpc, numpy
 assert sky.__version__ == '0.12.3'
-"""], check=True)
+""",
+        ],
+        check=True,
+    )
     subprocess.run([str(prefix / "bin/python3.10"), "-m", "pip", "check"], check=True)
     out = prefix / "share/adp-python-runtime.json"
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps({
-        "python_version": "3.10.22",
-        "base": "public.ecr.aws/docker/library/python:3.10.22-slim@sha256:6ff506466f8b1e981719b468cc0023b8ef000b983cdec0eafe119d01f379e31d",
-        "python_source_sha256": "c61fe9b1a1a7ec2a0b0388e664187c378a5325a89e3606d220abf5bdfccb2543",
-        "binary_sha256": hashlib.sha256((prefix / "bin/python3.10").read_bytes()).hexdigest(),
-        "site_packages_preserved": True,
-    }, indent=2) + "\n")
+    out.write_text(
+        json.dumps(
+            {
+                "python_version": "3.10.22",
+                "base": "public.ecr.aws/docker/library/python:3.10.22-slim@sha256:6ff506466f8b1e981719b468cc0023b8ef000b983cdec0eafe119d01f379e31d",
+                "python_source_sha256": "c61fe9b1a1a7ec2a0b0388e664187c378a5325a89e3606d220abf5bdfccb2543",
+                "binary_sha256": hashlib.sha256(
+                    (prefix / "bin/python3.10").read_bytes()
+                ).hexdigest(),
+                "site_packages_preserved": True,
+            },
+            indent=2,
+        )
+        + "\n"
+    )

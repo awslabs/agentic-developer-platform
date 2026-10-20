@@ -1,13 +1,14 @@
 """Install bounded, checksum-pinned tool/Python maintenance without a solver."""
 
 import hashlib
-import importlib.metadata as metadata
 import json
 import re
 import shutil
 import subprocess
 import sys
+from importlib import metadata
 from pathlib import Path
+
 from install_python import install as install_python
 
 
