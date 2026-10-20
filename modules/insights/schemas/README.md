@@ -1,5 +1,27 @@
 # Engineering Insights lineage schemas
 
+## Registry and context admission
+
+`registry/v1/admission.schema.json` defines a **separate** Insights-owned
+`registry/1.0` normalized fact. It is not a raw v1/v2 producer, a Profile
+response, or a Context snapshot. The Profile registry owns Product/Project
+identities and dated bindings; the approved catalog owns Context identities and
+links. Insights owns only its pinned normalized revision and mapping version.
+The six-field `subject_ref` and `source_ref` retain original qualified identities;
+`source_revisions` and `relationship_version` retain the exact versions observed.
+`source_event_time` records the real source event (the Profile recorded commit),
+`effective_at` the dated business link and `ingested_at` the adapter observation.
+
+An admitted publisher must hold a current tenant/Project/source grant on **each**
+page, revision and replay. Profile reads use scoped `listChanges` and
+`getRevision`; catalog reads require their separately approved scoped readback.
+Neither a schema-valid input nor historical access grants admission. Deduplicate
+by tenant, Project, source connection, event, type, logical ID and immutable
+revision; conflicting bytes, expired snapshots, unresolved mappings and revoked
+access must be quarantined with a reason, never reconstructed from current data.
+Mapping-rule changes produce new normalized revisions instead of overwrites.
+Raw lineage v1/v2 validators and their producer allowlists are unchanged.
+
 `lineage/v1/` is the reusable JSON Schema Draft 2020-12 contract for the five
 W1 records, the section 3.0 shared envelope and the section 6.1 quarantine
 envelope. Each record references `envelope.schema.json`; consumers should load

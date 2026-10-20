@@ -1,0 +1,775 @@
+{
+  "version": 2,
+  "issue": 8274,
+  "updated_at": "2026-10-20T05:35:46.540Z",
+  "node_address": "product-onboarding-8141/epic-7295/b11-build/i21",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "admission",
+      "title": "Admit dated context without changing original evidence",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-c2",
+        "AC-01-t3",
+        "AC-01-c-client"
+      ],
+      "completed": 5,
+      "total": 7
+    },
+    {
+      "id": "replay",
+      "title": "Replay changes safely without inventing historical facts",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-c-wire",
+        "AC-02-t4"
+      ],
+      "completed": 4,
+      "total": 6
+    },
+    {
+      "id": "isolation",
+      "title": "Keep unauthorized context out of every ingest and read path",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-c2",
+        "AC-03-t4"
+      ],
+      "completed": 5,
+      "total": 7
+    },
+    {
+      "id": "evidence",
+      "title": "Prove each admission scenario with repeatable independent checks",
+      "status": "blocked",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-01-t2",
+        "SCN-02-t2",
+        "SCN-03-t2",
+        "AC-01-t-client"
+      ],
+      "completed": 7,
+      "total": 10
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Define separate versioned registry/context admission contract with ownership, immutable references and timestamps",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/schemas/registry/v1/admission.schema.json",
+        "modules/insights/schemas/README.md"
+      ],
+      "note": "Existing contract preserved; 28 schema-package tests pass on the prepared merge.",
+      "planStep": {
+        "id": "admission",
+        "title": "Admit dated context without changing original evidence"
+      },
+      "commits": [
+        "361d210"
+      ],
+      "started_at": "2026-10-20T04:52:15.514Z",
+      "finished_at": "2026-10-20T04:55:06.240Z",
+      "run_id": "orch:04c60465-745c-5800-98f3-f7c1015f594f",
+      "attempt": 1,
+      "checkpoint_note": "Existing contract preserved; 28 schema-package tests pass on the prepared merge."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect authorized change and catalog readback to the existing emitter through a scoped adapter",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/emitter/registry_adapter.py",
+        "modules/insights/emitter/README.md"
+      ],
+      "note": "Retains the prior library-only completion boundary. Synthetic adapter tests pass; actual service binding remains blocked under AC-01-c2.",
+      "planStep": {
+        "id": "admission",
+        "title": "Admit dated context without changing original evidence"
+      },
+      "commits": [
+        "63966ff"
+      ],
+      "started_at": "2026-10-20T04:55:06.240Z",
+      "finished_at": "2026-10-20T04:57:03.932Z",
+      "run_id": "orch:04c60465-745c-5800-98f3-f7c1015f594f",
+      "attempt": 1,
+      "checkpoint_note": "Retains the prior library-only completion boundary. Synthetic adapter tests pass; actual service binding remains blocked under AC-01-c2."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run local fixture integration checks for original references, immutable versions and raw-contract isolation",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/insights/tests/test_i21_registry.py"
+      ],
+      "note": "Revalidated with synthetic Profile/catalog fixtures and sink readback; not actual emitter integration.",
+      "planStep": {
+        "id": "admission",
+        "title": "Admit dated context without changing original evidence"
+      },
+      "started_at": "2026-10-20T04:57:03.932Z",
+      "finished_at": "2026-10-20T04:57:03.932Z",
+      "run_id": "orch:04c60465-745c-5800-98f3-f7c1015f594f",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated with synthetic Profile/catalog fixtures and sink readback; not actual emitter integration."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Make replay idempotent with deterministic versions and reasoned quarantine of expired or unresolved snapshots",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/emitter/registry_adapter.py",
+        "modules/insights/emitter/README.md"
+      ],
+      "note": "Existing offline replay behavior revalidated. Added quarantine handling for CatalogRevisionUnavailable without reconstructing historical content.",
+      "planStep": {
+        "id": "replay",
+        "title": "Replay changes safely without inventing historical facts"
+      },
+      "commits": [
+        "085a105",
+        "550d6c7"
+      ],
+      "started_at": "2026-10-20T04:57:03.932Z",
+      "finished_at": "2026-10-20T05:00:25.282Z",
+      "run_id": "orch:04c60465-745c-5800-98f3-f7c1015f594f",
+      "attempt": 1,
+      "checkpoint_note": "Existing offline replay behavior revalidated. Added quarantine handling for CatalogRevisionUnavailable without reconstructing historical content."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run local fixture integration checks for duplicate and out-of-order changes across restart",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_i21_registry.py"
+      ],
+      "note": "Synthetic restart/deduplication checks pass; production durability is not established.",
+      "planStep": {
+        "id": "replay",
+        "title": "Replay changes safely without inventing historical facts"
+      },
+      "started_at": "2026-10-20T05:00:25.282Z",
+      "finished_at": "2026-10-20T05:00:25.282Z",
+      "run_id": "orch:04c60465-745c-5800-98f3-f7c1015f594f",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic restart/deduplication checks pass; production durability is not established."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run local fixture integration checks for expired and unresolvable snapshot quarantine",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_i21_registry.py"
+      ],
+      "note": "Existing expiry/malformed-readback checks pass. New client checks cover changed revisions and missing provenance without admission.",
+      "planStep": {
+        "id": "replay",
+        "title": "Replay changes safely without inventing historical facts"
+      },
+      "started_at": "2026-10-20T05:00:25.282Z",
+      "finished_at": "2026-10-20T05:00:25.282Z",
+      "run_id": "orch:04c60465-745c-5800-98f3-f7c1015f594f",
+      "attempt": 1,
+      "checkpoint_note": "Existing expiry/malformed-readback checks pass. New client checks cover changed revisions and missing provenance without admission."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run local fixture integration checks for changed mapping-version selection",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_i21_registry.py"
+      ],
+      "note": "Revalidated distinct normalized revisions for mapping changes and preservation of original facts on conflict.",
+      "planStep": {
+        "id": "replay",
+        "title": "Replay changes safely without inventing historical facts"
+      },
+      "started_at": "2026-10-20T05:00:25.282Z",
+      "finished_at": "2026-10-20T05:00:25.282Z",
+      "run_id": "orch:04c60465-745c-5800-98f3-f7c1015f594f",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated distinct normalized revisions for mapping changes and preservation of original facts on conflict."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reject wrong tenant or Project publishers and revoked source grants without leaking context",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/emitter/registry_adapter.py",
+        "modules/insights/emitter/README.md"
+      ],
+      "note": "Library-level checks revalidated with synthetic authorization. Actual authenticated publisher/grant binding remains under AC-03-c2.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep unauthorized context out of every ingest and read path"
+      },
+      "commits": [
+        "086586a"
+      ],
+      "started_at": "2026-10-20T05:00:25.282Z",
+      "finished_at": "2026-10-20T05:01:57.429Z",
+      "run_id": "orch:04c60465-745c-5800-98f3-f7c1015f594f",
+      "attempt": 1,
+      "checkpoint_note": "Library-level checks revalidated with synthetic authorization. Actual authenticated publisher/grant binding remains under AC-03-c2."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Enforce Project isolation on the adapter read path while preserving v1 Story requirements",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/emitter/registry_adapter.py"
+      ],
+      "note": "Existing nested-reference rejection and mandatory v1 Task Story behavior remain intact; actual grant binding is still incomplete.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep unauthorized context out of every ingest and read path"
+      },
+      "started_at": "2026-10-20T05:01:57.429Z",
+      "finished_at": "2026-10-20T05:01:57.429Z",
+      "run_id": "orch:04c60465-745c-5800-98f3-f7c1015f594f",
+      "attempt": 1,
+      "checkpoint_note": "Existing nested-reference rejection and mandatory v1 Task Story behavior remain intact; actual grant binding is still incomplete."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run local fixture integration checks denying wrong tenant and Project publishers",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/insights/tests/test_i21_registry.py"
+      ],
+      "note": "Synthetic wrong-publisher and foreign-scope checks pass without emission.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep unauthorized context out of every ingest and read path"
+      },
+      "started_at": "2026-10-20T05:01:57.429Z",
+      "finished_at": "2026-10-20T05:01:57.429Z",
+      "run_id": "orch:04c60465-745c-5800-98f3-f7c1015f594f",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic wrong-publisher and foreign-scope checks pass without emission."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run local fixture integration checks denying revoked source grants",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/insights/tests/test_i21_registry.py"
+      ],
+      "note": "Synthetic pre-emission and nested-source revocation checks pass. New Portfolio route test separately verifies tenant-membership revocation with fixture identity.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep unauthorized context out of every ingest and read path"
+      },
+      "started_at": "2026-10-20T05:01:57.429Z",
+      "finished_at": "2026-10-20T05:01:57.429Z",
+      "run_id": "orch:04c60465-745c-5800-98f3-f7c1015f594f",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic pre-emission and nested-source revocation checks pass. New Portfolio route test separately verifies tenant-membership revocation with fixture identity."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run local fixture schema checks for same-Project nested references and mandatory v1 Task Story",
+      "status": "done",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/insights/tests/test_i21_registry.py"
+      ],
+      "note": "Both checks pass on the prepared merge; raw schemas were not modified.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep unauthorized context out of every ingest and read path"
+      },
+      "started_at": "2026-10-20T05:01:57.429Z",
+      "finished_at": "2026-10-20T05:01:57.429Z",
+      "run_id": "orch:04c60465-745c-5800-98f3-f7c1015f594f",
+      "attempt": 1,
+      "checkpoint_note": "Both checks pass on the prepared merge; raw schemas were not modified."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Expose admitted-adapter integration selector with controlled source and clock fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/tests/test_i21_registry.py"
+      ],
+      "note": "Existing named selector preserved and executed successfully.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Prove each admission scenario with repeatable independent checks"
+      },
+      "commits": [
+        "5d3278a"
+      ],
+      "started_at": "2026-10-20T05:01:57.429Z",
+      "finished_at": "2026-10-20T05:03:18.316Z",
+      "run_id": "orch:04c60465-745c-5800-98f3-f7c1015f594f",
+      "attempt": 1,
+      "checkpoint_note": "Existing named selector preserved and executed successfully."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run insights_admitted_adapter automatic integration selector with local fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_i21_registry.py"
+      ],
+      "note": "Synthetic selector passes; local JUnit: /tmp/insights-8366-client-registry.xml.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Prove each admission scenario with repeatable independent checks"
+      },
+      "started_at": "2026-10-20T05:03:18.316Z",
+      "finished_at": "2026-10-20T05:03:18.316Z",
+      "run_id": "orch:04c60465-745c-5800-98f3-f7c1015f594f",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic selector passes; local JUnit: /tmp/insights-8366-client-registry.xml."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Expose replay/quarantine selector with restart, revision and expiration controls",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/tests/test_i21_registry.py"
+      ],
+      "note": "Existing named selector preserved and executed successfully.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Prove each admission scenario with repeatable independent checks"
+      },
+      "commits": [
+        "db40fe8"
+      ],
+      "started_at": "2026-10-20T05:03:18.316Z",
+      "finished_at": "2026-10-20T05:04:02.969Z",
+      "run_id": "orch:04c60465-745c-5800-98f3-f7c1015f594f",
+      "attempt": 1,
+      "checkpoint_note": "Existing named selector preserved and executed successfully."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run insights_replay_quarantine automatic integration selector with local fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_i21_registry.py"
+      ],
+      "note": "Synthetic selector passes; local JUnit: /tmp/insights-8366-client-registry.xml.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Prove each admission scenario with repeatable independent checks"
+      },
+      "started_at": "2026-10-20T05:04:02.969Z",
+      "finished_at": "2026-10-20T05:04:02.969Z",
+      "run_id": "orch:04c60465-745c-5800-98f3-f7c1015f594f",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic selector passes; local JUnit: /tmp/insights-8366-client-registry.xml."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Expose admission-denial selector with wrong-scope and revoked-grant fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/tests/test_i21_registry.py"
+      ],
+      "note": "Existing named selector preserved and executed successfully.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Prove each admission scenario with repeatable independent checks"
+      },
+      "commits": [
+        "29a587b"
+      ],
+      "started_at": "2026-10-20T05:04:02.969Z",
+      "finished_at": "2026-10-20T05:07:50.171Z",
+      "run_id": "orch:04c60465-745c-5800-98f3-f7c1015f594f",
+      "attempt": 1,
+      "checkpoint_note": "Existing named selector preserved and executed successfully."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run insights_admission_denial automatic integration selector with local fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_i21_registry.py"
+      ],
+      "note": "Synthetic selector passes; local JUnit: /tmp/insights-8366-client-registry.xml.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Prove each admission scenario with repeatable independent checks"
+      },
+      "started_at": "2026-10-20T05:07:50.171Z",
+      "finished_at": "2026-10-20T05:07:50.171Z",
+      "run_id": "orch:04c60465-745c-5800-98f3-f7c1015f594f",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic selector passes; local JUnit: /tmp/insights-8366-client-registry.xml."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run registry schema unit tests with synthetic dated references and raw v1/v2 rejection",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/insights/schemas/test_registry.py"
+      ],
+      "note": "28 schema-package tests pass; raw fixtures and traceability checks also pass.",
+      "planStep": {
+        "id": "admission",
+        "title": "Admit dated context without changing original evidence"
+      },
+      "started_at": "2026-10-20T04:55:06.240Z",
+      "finished_at": "2026-10-20T04:55:06.240Z",
+      "run_id": "orch:04c60465-745c-5800-98f3-f7c1015f594f",
+      "attempt": 1,
+      "checkpoint_note": "28 schema-package tests pass; raw fixtures and traceability checks also pass."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Bind approved catalog readback and actual emitter service to the scoped adapter",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/insights/emitter"
+      ],
+      "note": "Corrected stale dependency information: the catalog contract is reviewed and Portfolio routes exist. Exact-record HTTP client added, but authorized original change provenance and the shared emitter runtime binding remain unavailable.",
+      "planStep": {
+        "id": "admission",
+        "title": "Admit dated context without changing original evidence"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Corrected stale dependency information: the catalog contract is reviewed and Portfolio routes exist. Exact-record HTTP client added, but authorized original change provenance and the shared emitter runtime binding remain unavailable."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify original references through bound catalog and emitter readback",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/insights/tests/test_i21_registry.py"
+      ],
+      "note": "Actual Portfolio record readback is tested, but there is still no bound emitter admission/readback path.",
+      "planStep": {
+        "id": "admission",
+        "title": "Admit dated context without changing original evidence"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Actual Portfolio record readback is tested, but there is still no bound emitter admission/readback path."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Connect atomic admission and quarantine to a durable emitter sink",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/insights/emitter"
+      ],
+      "note": "Shared emitter service remains absent. Required interface is atomic insert-if-absent returning the stored original fact, durable quarantine and authorized readback. Existing deployment permissions/configuration do not provide that sink.",
+      "planStep": {
+        "id": "replay",
+        "title": "Replay changes safely without inventing historical facts"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Shared emitter service remains absent. Required interface is atomic insert-if-absent returning the stored original fact, durable quarantine and authorized readback. Existing deployment permissions/configuration do not provide that sink."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify replay and quarantine through the durable emitter sink",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/insights/tests/test_i21_registry.py"
+      ],
+      "note": "Requires the missing durable emitter implementation and independent readback; memory-sink tests do not satisfy this task.",
+      "planStep": {
+        "id": "replay",
+        "title": "Replay changes safely without inventing historical facts"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Requires the missing durable emitter implementation and independent readback; memory-sink tests do not satisfy this task."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Bind authenticated publisher identity and current source grants on actual ingest and read paths",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/insights/emitter"
+      ],
+      "note": "Requires the shared emitter's authenticated ingress and current tenant/Project/nested-source authorization integration. A successful catalog-editor GET does not establish Project access or publisher admission authority.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep unauthorized context out of every ingest and read path"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Requires the shared emitter's authenticated ingress and current tenant/Project/nested-source authorization integration. A successful catalog-editor GET does not establish Project access or publisher admission authority."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify wrong-scope and revoked-grant denial through the bound ingest and read paths",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [
+        "modules/insights/tests/test_i21_registry.py"
+      ],
+      "note": "Catalog-route membership checks pass, but publisher authentication and the actual emitter ingest/read path remain unavailable.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep unauthorized context out of every ingest and read path"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Catalog-route membership checks pass, but publisher authentication and the actual emitter ingest/read path remain unavailable."
+    },
+    {
+      "id": "SCN-01-t2",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Repeat admitted-adapter scenario through approved catalog and emitter readback",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_i21_registry.py"
+      ],
+      "note": "Exact catalog record reads are implemented and locally tested; original change provenance and actual emitter admission/readback remain missing.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Prove each admission scenario with repeatable independent checks"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Exact catalog record reads are implemented and locally tested; original change provenance and actual emitter admission/readback remain missing."
+    },
+    {
+      "id": "SCN-02-t2",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Repeat replay and quarantine scenario using durable emitter admission and readback",
+      "status": "blocked",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_i21_registry.py"
+      ],
+      "note": "Requires the shared durable emitter; no production restart guarantee is claimed from memory-sink fixtures.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Prove each admission scenario with repeatable independent checks"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Requires the shared durable emitter; no production restart guarantee is claimed from memory-sink fixtures."
+    },
+    {
+      "id": "SCN-03-t2",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Repeat wrong-scope and revoked-grant denial through bound authenticated ingest and read paths",
+      "status": "blocked",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_i21_registry.py"
+      ],
+      "note": "Requires authenticated emitter ingress, current grant integration and independent readback. Fixture identity in the new catalog checks does not satisfy this task.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Prove each admission scenario with repeatable independent checks"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Requires authenticated emitter ingress, current grant integration and independent readback. Fixture identity in the new catalog checks does not satisfy this task."
+    },
+    {
+      "id": "AC-01-c-client",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Read approved catalog records without replacing requested history",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/emitter/registry_adapter.py",
+        "modules/insights/emitter/README.md"
+      ],
+      "note": "Added documented HTTPS record GETs, exact qualified revision checks, redirect refusal and reasoned unavailable-revision errors. Returns original wire records, not invented admission provenance.",
+      "planStep": {
+        "id": "admission",
+        "title": "Admit dated context without changing original evidence"
+      },
+      "started_at": "2026-10-20T05:35:46.540Z",
+      "finished_at": "2026-10-20T05:35:46.540Z",
+      "run_id": "de24b897-9935-5fd5-8cc6-393e03cd0df6",
+      "attempt": 1,
+      "checkpoint_note": "Added documented HTTPS record GETs, exact qualified revision checks, redirect refusal and reasoned unavailable-revision errors. Returns original wire records, not invented admission provenance."
+    },
+    {
+      "id": "AC-01-t-client",
+      "kind": "test",
+      "criterion": "AC-01, AC-02, AC-03",
+      "title": "Verify exact catalog reads, changed-revision refusal and current membership denial",
+      "status": "done",
+      "covers": [
+        "AC-01-c-client",
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_catalog_client.py",
+        "tests/e2e/product_onboarding/test_i21_catalog_client.py"
+      ],
+      "note": "Nine client unit tests and two actual Portfolio-route tests pass. Route tests use a local database, fixture identity and in-process transport; they do not prove authenticated publisher admission or durable storage.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Prove each admission scenario with repeatable independent checks"
+      },
+      "started_at": "2026-10-20T05:35:46.540Z",
+      "finished_at": "2026-10-20T05:35:46.540Z",
+      "run_id": "de24b897-9935-5fd5-8cc6-393e03cd0df6",
+      "attempt": 1,
+      "checkpoint_note": "Nine client unit tests and two actual Portfolio-route tests pass. Route tests use a local database, fixture identity and in-process transport; they do not prove authenticated publisher admission or durable storage."
+    }
+  ]
+}
