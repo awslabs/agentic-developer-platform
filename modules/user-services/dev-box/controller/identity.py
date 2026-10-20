@@ -311,6 +311,40 @@ def dashboard_origin_refusal(environment=None):
     return None
 
 
+HOST_REFUSAL_PREFIX = "host_refused:"
+
+
+def host_refusal_class(stderr: str, status=None) -> str:
+    """``host_refused:<Class>`` from the host's stderr: the innermost named class.
+
+    The bootstrap prints ``Crew host bootstrap refused: <Class>: <message>`` and wraps the
+    restorer's own line as ``... failed (<Class>: <message>)``; the LAST class named is the
+    most specific (``InvalidCheckpoint`` rather than the bootstrap's generic ``Error``). The
+    class is a bounded identifier (letters only), so it can travel on the instance row and in
+    the box status without carrying any host output. A command that never produced a line is
+    recorded by its SSM status (``host_refused:Failed``, ``host_refused:TimedOut``).
+    """
+    matches = re.findall(r"(?:refused: |failed \()([A-Za-z]+)", stderr or "")
+    detail = matches[-1] if matches else (str(status) if status and status != "Success" else "unexpected_output")
+    return (HOST_REFUSAL_PREFIX + re.sub(r"[^A-Za-z_]", "", detail))[:64]
+
+
+async def record_host_refusal(db, box, instance, stderr: str, status=None) -> str:
+    """Name the host's readiness refusal on the instance row (and once per class as an event).
+
+    Cleared by the readiness success path; the owner's page reads it as
+    ``host_readiness_refusal`` so a fenced lease says why (dev 2026-10-20: a resume refused for
+    twelve minutes read only "lease fenced"). Returns the recorded class.
+    """
+    refusal_class = host_refusal_class(stderr, status)
+    await db.refresh(instance)
+    if instance.error_class != refusal_class:
+        instance.error_class = refusal_class
+        await record_readiness_refusal(db, box, refusal_class[:32])
+        await db.commit()
+    return refusal_class
+
+
 async def record_readiness_refusal(db, box, event_type):
     """Record a named readiness refusal once per generation, on the box's latest operation.
 
@@ -496,9 +530,11 @@ async def reconcile_host_readiness(session_factory, ec2, ssm, store, instance_id
             # The host names its refusal class on stderr (e.g. "Crew host bootstrap refused:
             # CrewHomeUnknownProvenanceError"); secret-free, bounded, and the only on-controller
             # signal an operator gets without reading the SSM invocation (#8223 follow-up).
+            refusal_class = await record_host_refusal(
+                db, box, instance, result.get("StandardErrorContent") or "", result.get("Status"))
             logger.warning(
-                "dev-box readiness refused: box=%s instance=%s status=%s stdout=%r stderr=%r",
-                box.id, instance.provider_instance_id, result.get("Status"),
+                "dev-box readiness refused: box=%s instance=%s status=%s refusal=%s stdout=%r stderr=%r",
+                box.id, instance.provider_instance_id, result.get("Status"), refusal_class,
                 (result.get("StandardOutputContent") or "")[-200:], (result.get("StandardErrorContent") or "")[-400:],
             )
             return False
@@ -527,6 +563,7 @@ async def reconcile_host_readiness(session_factory, ec2, ssm, store, instance_id
             return False
         box.auth_readiness = "ready"
         instance.readiness_class = "crew_ready"
+        instance.error_class = None
         await db.commit()
         return True
 

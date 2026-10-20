@@ -378,3 +378,75 @@ def test_configure_arguments_carry_only_an_https_edge_origin():
         "--configure", "model-x", "https://d1example.cloudfront.net"]
     for bad in ("http://edge.example", "https://edge.example/path", "https://EDGE.example", "javascript:alert(1)", ""):
         assert RESTORE.configure_arguments("model-x", {"ADP_CREW_DASHBOARD_ORIGIN": bad}) == ["--configure", "model-x"]
+
+
+def _fake_owner(monkeypatch, path, uid):
+    """Present ``path`` as owned by ``uid`` without root: the restorer stats through ``_lstat``."""
+    real = RESTORE._lstat
+
+    def lstat(target):
+        entry = real(target)
+        if Path(target) == Path(path):
+            values = list(entry)
+            values[4] = uid
+            return os.stat_result(values)
+        return entry
+
+    monkeypatch.setattr(RESTORE, "_lstat", lstat)
+
+
+def test_probe_and_resume_accept_the_agent_owned_home_a_restore_leaves_behind(host, monkeypatch):
+    """dev 2026-10-20: restore chowns the home to agent, then every probe/resume demanded root."""
+    root, home, scope, grant, opener = host
+    RESTORE.restore_host(scope, grant, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
+                         opener=opener, run=lambda *_a, **_k: None, configure=lambda _home: None)
+    agent_uid = os.getuid() + 1000
+    _fake_owner(monkeypatch, home, agent_uid)
+    resumed = _resume_receipts(host)
+    assert RESTORE.probe_home(resumed, root=root, home=home, uid=os.getuid(), agent_uid=agent_uid) == "resumable"
+    marker = RESTORE.resume_host(resumed, root=root, home=home, uid=os.getuid(), agent_uid=agent_uid, agent_gid=os.getgid(),
+                                 run=lambda *_a, **_k: None, configure=lambda _home: None)
+    assert marker["resume_count"] == 1
+    # Any other owner, or a group/world-writable home, is still refused.
+    _fake_owner(monkeypatch, home, agent_uid + 1)
+    with pytest.raises(RESTORE.InvalidCheckpoint, match="untrusted Crew host directory"):
+        RESTORE.probe_home(resumed, root=root, home=home, uid=os.getuid(), agent_uid=agent_uid)
+
+
+def test_run_directory_and_marker_still_require_root_when_the_home_is_agent_owned(host, monkeypatch):
+    root, home, scope, grant, opener = host
+    RESTORE.restore_host(scope, grant, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
+                         opener=opener, run=lambda *_a, **_k: None, configure=lambda _home: None)
+    agent_uid = os.getuid() + 1000
+    resumed = _resume_receipts(host)
+    _fake_owner(monkeypatch, root, agent_uid)
+    with pytest.raises(RESTORE.InvalidCheckpoint, match="untrusted Crew host directory"):
+        RESTORE.probe_home(resumed, root=root, home=home, uid=os.getuid(), agent_uid=agent_uid)
+    monkeypatch.undo()
+    _fake_owner(monkeypatch, home / RESTORE.MARKER_DIRECTORY, agent_uid)
+    assert RESTORE.probe_home(resumed, root=root, home=home, uid=os.getuid(), agent_uid=agent_uid) == "unknown"
+
+
+def test_main_resume_passes_the_edge_origin_to_configure_and_names_refusals(host, monkeypatch, capsys):
+    root, home, scope, grant, opener = host
+    RESTORE.restore_host(scope, grant, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
+                         opener=opener, run=lambda *_a, **_k: None, configure=lambda _home: None)
+    resumed = _resume_receipts(host)
+    seen = []
+    monkeypatch.setattr(RESTORE.os, "geteuid", lambda: 0)
+    monkeypatch.setenv(RESTORE.DASHBOARD_ORIGIN_ENV, "https://d1example.cloudfront.net")
+    monkeypatch.setattr(RESTORE.sys, "stdin", type("Stdin", (), {"buffer": io.BytesIO(json.dumps(
+        {"mode": "resume", "scope": resumed, "grant": None, "model_id": "model-x"}).encode())})())
+
+    def resume_host(scope_seen, *, configure):
+        configure(home)
+        seen.append(scope_seen["run_id"])
+
+    monkeypatch.setattr(RESTORE, "resume_host", resume_host)
+    monkeypatch.setattr(RESTORE.subprocess, "run", lambda command, **_k: seen.append(command))
+    RESTORE.main()
+    assert seen[0][-3:] == ["--configure", "model-x", "https://d1example.cloudfront.net"]
+    assert seen[1] == resumed["run_id"]
+    # A refusal prints the class and its fixed message, not the class alone (dev 2026-10-20).
+    RESTORE.report_refusal(RESTORE.InvalidCheckpoint("untrusted Crew host directory"))
+    assert capsys.readouterr().err.strip() == "Crew host restore refused: InvalidCheckpoint: untrusted Crew host directory"

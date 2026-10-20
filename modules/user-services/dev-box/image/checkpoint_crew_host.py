@@ -42,7 +42,11 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-from crew_checkpoint import InvalidCheckpoint, capture
+# systemd runs this helper with ``python3 -I`` (isolated: no script directory on sys.path); the
+# archive module ships beside it in /opt/adp/crew, so name that directory explicitly. Without
+# this the shutdown capture died with ModuleNotFoundError (dev 2026-10-20, first real stop).
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from crew_checkpoint import InvalidCheckpoint, capture  # noqa: E402
 
 
 class NoRedirect(HTTPRedirectHandler):

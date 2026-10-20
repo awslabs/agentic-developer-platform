@@ -117,3 +117,35 @@ test('host model reads only the current private token and rejects expired or for
     expect(read).toThrow();
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
+
+test('a start-up refusal is named on stderr and a stale authority receipt is the named reason after a slow resume', async () => {
+  // dev 2026-10-20: adp-crew.service restarted in a loop with an empty journal. The authority
+  // receipt published at enrolment carried the run lease; readiness retries outlived it, so the
+  // service refused "stale" at start — silently, because the entry point swallowed the error.
+  const { describeHostModelFailure } = await import('./crew-host-model-entrypoint');
+  const { currentCrewHostAuthority } = await import('./crew-host-trusted');
+  const directory = mkdtempSync(join(tmpdir(), 'crew-authority-'));
+  try {
+    chmodSync(directory, 0o700);
+    const uid = process.getuid!();
+    const authority = { run_id: runId, tenant_id: 'tenant', user_id: 'owner', box_id: 'box', instance_ref: 'i-0123456789abcdef0',
+      private_ip: '10.2.3.4', profile_revision: 'profile-r1', restore_manifest_version: 0, lease_generation: 2,
+      lease_expires_at: 1_800_000_300, gateway_fingerprint: 'a'.repeat(64),
+      verification_keys: { k1: '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA3Og+curactMTP/SVmWcAy6XPt8qtlK7mxwzzmT0MCRs=\n-----END PUBLIC KEY-----\n' } };
+    const { verification_keys: _keys, gateway_fingerprint: _fp, ...ready } = authority;
+    const files = { authority: join(directory, 'crew-host.json'), ready: join(directory, 'crew-ready'), profile: join(directory, 'profile.json') };
+    writeFileSync(files.authority, JSON.stringify(authority), { mode: 0o640 });
+    writeFileSync(files.ready, JSON.stringify(ready), { mode: 0o640 });
+    writeFileSync(files.profile, JSON.stringify({ revision: 'profile-r1' }), { mode: 0o644 });
+    const read = (now: number) => currentCrewHostAuthority(files.authority, files.ready, files.profile, now, uid);
+    expect(read(1_800_000_000).runId).toBe(runId);
+    let refused: unknown;
+    try { read(1_800_000_300); } catch (error) { refused = error; }
+    expect(describeHostModelFailure(refused)).toBe('Crew host model refused: Error: Crew host authority is stale or unverified');
+    // The service entry point reports whatever stopped the start-up, never an empty line.
+    await expect(startCrewHostModel({ config: () => { throw new Error('Crew host model configuration is stale'); } }))
+      .rejects.toThrow('Crew host model configuration is stale');
+    expect(describeHostModelFailure(new Error('x\ny'))).toBe('Crew host model refused: Error: x y');
+    expect(describeHostModelFailure('not an error')).toBe('Crew host model refused: Error');
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});

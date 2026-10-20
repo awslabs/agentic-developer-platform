@@ -4,7 +4,7 @@
  */
 import { beforeEach, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { useDevBox, boxState, costSummary, describeFailure } from '@/hooks/useDevBox';
+import { useDevBox, boxState, costSummary, describeFailure, hostReadinessSentence } from '@/hooks/useDevBox';
 import { apiClient } from '@/services/api';
 import { resolveCrewDashboardDestination } from '@/services/crewDashboard';
 import { enrollCrewHost } from '@/services/crewHostEnrollment';
@@ -354,4 +354,12 @@ it('boxState settles only on matching status, observed and desired state', () =>
   expect(boxState({ status: 'running', observed_state: 'unknown', desired_state: 'running' })).toBe('transitioning');
   expect(boxState({ status: 'failed', observed_state: 'unknown', desired_state: 'running' })).toBe('failed');
   expect(boxState({ status: 'released', observed_state: 'unknown', desired_state: 'released' })).toBe('released');
+});
+
+it('names the host readiness refusal the controller recorded, and stays silent otherwise (#8223)', () => {
+  expect(hostReadinessSentence(null)).toBeNull();
+  expect(hostReadinessSentence({ host_readiness_refusal: null })).toBeNull();
+  expect(hostReadinessSentence({ host_readiness_refusal: 'host_refused:InvalidCheckpoint' }))
+    .toBe('Crew could not start on this host (InvalidCheckpoint); the controller retries automatically. If it persists, Replace the box.');
+  expect(hostReadinessSentence({ host_readiness_refusal: 'TimedOut' })).toContain('(TimedOut)');
 });

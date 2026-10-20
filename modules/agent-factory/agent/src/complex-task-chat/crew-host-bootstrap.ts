@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, chownSync, constants, closeSync, fchownSync, fstatSync, lstatSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, chownSync, closeSync, constants, fchownSync, fstatSync, ftruncateSync, lstatSync, openSync, readFileSync, writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { defaultProvider } from '@aws-sdk/credential-provider-node';
 import { CREW_MODEL_SHA256, renderCrewConfig } from './crew-kirocrew';
@@ -16,7 +16,10 @@ const PROVISIONER = '/opt/adp/crew/restore_crew_host.py';
 
 /** The mounted home holds data this box never provisioned; the operator must replace or clear it. */
 export class CrewHomeUnknownProvenanceError extends Error {
-  constructor() { super('Crew home has unknown provenance'); this.name = 'CrewHomeUnknownProvenanceError'; }
+  constructor(detail?: string) {
+    super(detail ? `Crew home has unknown provenance: ${detail}` : 'Crew home has unknown provenance');
+    this.name = 'CrewHomeUnknownProvenanceError';
+  }
 }
 
 export type ProvisionMode = 'probe' | 'restore' | 'resume';
@@ -38,6 +41,27 @@ function samePublication(path: string, value: string, uid: number, groupId: numb
   } finally { closeSync(handle); }
 }
 
+function renewedPublication(path: string, value: string, uid: number, groupId: number): boolean {
+  let next: Record<string, unknown>;
+  try { next = JSON.parse(value) as Record<string, unknown>; } catch { return false; }
+  if (!next || typeof next !== 'object' || typeof next.lease_expires_at !== 'number') return false;
+  const handle = openSync(path, constants.O_RDWR | constants.O_NOFOLLOW);
+  try {
+    const info = fstatSync(handle);
+    if (!info.isFile() || info.uid !== uid || info.gid !== groupId || (info.mode & 0o027) !== 0) return false;
+    let previous: Record<string, unknown>;
+    try { previous = JSON.parse(readFileSync(handle, 'utf8')) as Record<string, unknown>; } catch { return false; }
+    if (!previous || typeof previous !== 'object' || typeof previous.lease_expires_at !== 'number') return false;
+    if (previous.lease_expires_at >= next.lease_expires_at) return false;
+    const same = (a: Record<string, unknown>, b: Record<string, unknown>) =>
+      JSON.stringify({ ...a, lease_expires_at: 0 }) === JSON.stringify({ ...b, lease_expires_at: 0 });
+    if (!same(previous, next)) return false;
+    ftruncateSync(handle, 0);
+    writeSync(handle, value, 0);
+    return true;
+  } finally { closeSync(handle); }
+}
+
 function publish(path: string, value: string, uid: number, groupId: number): void {
   trustedDirectory(join(path, '..'), uid);
   let handle: number;
@@ -48,6 +72,10 @@ function publish(path: string, value: string, uid: number, groupId: number): voi
     // the controller on the next tick within the same boot; the identical scope is accepted,
     // a different one is still refused (#8223: "bootstrap publish not idempotent").
     if ((error as NodeJS.ErrnoException).code === 'EEXIST' && samePublication(path, value, uid, groupId)) return;
+    // The same run with a later lease expiry is a renewal, not a replacement: a readiness retry
+    // that outlived the receipt's expiry would otherwise leave a stale authority behind, and
+    // the model service refuses a stale authority at start (dev 2026-10-20, #8223).
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST' && renewedPublication(path, value, uid, groupId)) return;
     throw error;
   }
   try {
@@ -95,10 +123,14 @@ export function provisionCrewHost(request: ProvisionRequest): string {
     input: JSON.stringify(request), encoding: 'utf8', timeout: 180_000, maxBuffer: 4096,
   });
   if (result.status !== 0 || result.error) {
-    // The helper names the refusal class on stderr (e.g. CrewHomeUnknownProvenance); carry it.
-    const detail = /refused: ([A-Za-z]+)/.exec(result.stderr ?? '')?.[1];
-    if (detail === 'CrewHomeUnknownProvenance') throw new CrewHomeUnknownProvenanceError();
-    throw new Error(`Crew host ${request.mode} failed${detail ? ` (${detail})` : ''}`);
+    // The helper names the refusal class and its fixed message on stderr (e.g.
+    // "InvalidCheckpoint: untrusted Crew host directory"); carry both so the controller log and
+    // the box status say why (dev 2026-10-20: a bare "Error" hid the home-ownership refusal).
+    const refusal = /refused: ([A-Za-z]+)(?:: ([^\n]{1,200}))?/.exec(result.stderr ?? '');
+    const detail = refusal?.[1];
+    if (detail === 'CrewHomeUnknownProvenance') throw new CrewHomeUnknownProvenanceError(refusal?.[2]);
+    const reason = result.error ? result.error.message : detail ? `${detail}${refusal?.[2] ? `: ${refusal[2]}` : ''}` : `exit ${result.status}`;
+    throw new Error(`Crew host ${request.mode} failed (${reason})`);
   }
   return result.stdout ?? '';
 }
@@ -152,7 +184,11 @@ async function main() {
 
 if (require.main === module) {
   main().catch(error => {
-    process.stderr.write(`Crew host bootstrap refused: ${error instanceof Error ? error.name || error.constructor.name : 'Error'}\n`);
+    // Name AND message: messages are fixed constants from this bundle or the restorer, never
+    // paths or secrets; the controller keeps the stderr tail as the refusal reason (#8223).
+    const name = error instanceof Error ? error.name || error.constructor.name : 'Error';
+    const message = error instanceof Error && error.message ? `: ${error.message.replace(/\s+/g, ' ').slice(0, 300)}` : '';
+    process.stderr.write(`Crew host bootstrap refused: ${name}${message}\n`);
     process.exitCode = 1;
   });
 }

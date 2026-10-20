@@ -131,3 +131,32 @@ test('a first host with no checkpoint is initialised fresh: no grant, no release
     grant: null, model_id: 'us.anthropic.example-v1:0' });
   expect(jest.mocked(send).mock.calls.map(([url]) => String(url).split('/').pop())).toEqual(['context']);
 });
+
+test('a republished scope for the same run with a later lease expiry renews the receipts instead of being refused', () => {
+  // dev 2026-10-20: readiness retries outlived the authority receipt's lease; the model service
+  // then refused "stale" at start. Same run + later expiry is a renewal; anything else still refuses.
+  const root = mkdtempSync(join(tmpdir(), 'crew-renew-'));
+  try {
+    chmodSync(root, 0o700);
+    const trust = join(root, 'crew-host');
+    mkdirSync(trust, { mode: 0o750 });
+    writeFileSync(join(trust, 'server.key'), 'private-on-box', { mode: 0o640 });
+    const uid = lstatSync(root).uid;
+    publishCrewHostScope(scope, gatewayExecuteArn, 'us.anthropic.example-v1:0', 'profile-r1', root, uid);
+    const later = { ...scope, lease_expires_at: scope.lease_expires_at + 600 };
+    expect(() => publishCrewHostScope(later, gatewayExecuteArn, 'us.anthropic.example-v1:0', 'profile-r1', root, uid)).not.toThrow();
+    expect(JSON.parse(readFileSync(join(root, 'crew-host.json'), 'utf8')).lease_expires_at).toBe(later.lease_expires_at);
+    expect(lstatSync(join(root, 'crew-host.json')).mode & 0o777).toBe(0o640);
+    // An EARLIER expiry, or a different run with a later expiry, is not a renewal.
+    expect(() => publishCrewHostScope(scope, gatewayExecuteArn, 'us.anthropic.example-v1:0', 'profile-r1', root, uid)).toThrow();
+    expect(() => publishCrewHostScope({ ...later, run_id: '99999999-2222-4333-8444-555555555555', lease_expires_at: later.lease_expires_at + 1 },
+      gatewayExecuteArn, 'us.anthropic.example-v1:0', 'profile-r1', root, uid)).toThrow();
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('refusals carry the restorer\'s class and fixed message, not a bare Error', () => {
+  expect(new CrewHomeUnknownProvenanceError().message).toBe('Crew home has unknown provenance');
+  expect(new CrewHomeUnknownProvenanceError('Crew provisioning marker missing').message)
+    .toBe('Crew home has unknown provenance: Crew provisioning marker missing');
+  expect(new CrewHomeUnknownProvenanceError().name).toBe('CrewHomeUnknownProvenanceError');
+});

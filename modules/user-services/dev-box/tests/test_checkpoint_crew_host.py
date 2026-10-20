@@ -268,3 +268,18 @@ def test_cli_prints_one_verdict_line_and_exit_codes(host, monkeypatch, capsys):
     monkeypatch.setattr(HELPER.os, "geteuid", lambda: 1000)
     assert HELPER.main(["--mode", "periodic"]) == 1
     assert json.loads(capsys.readouterr().out.strip())["error"] == "NotRoot"
+
+
+def test_helper_imports_its_archive_module_under_isolated_python(tmp_path):
+    """systemd runs the helper with ``python3 -I``; the archive module sits beside it (#8379 fix)."""
+    import shutil
+    import subprocess
+
+    deployed = tmp_path / "crew"
+    deployed.mkdir()
+    shutil.copy(IMAGE / "checkpoint_crew_host.py", deployed / "checkpoint_crew_host.py")
+    shutil.copy(IMAGE.parents[2] / "agent-factory" / "agent" / "scripts" / "crew_checkpoint.py", deployed / "crew_checkpoint.py")
+    result = subprocess.run([sys.executable, "-I", str(deployed / "checkpoint_crew_host.py"), "--help"],
+                            capture_output=True, text=True, cwd=tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert "ModuleNotFoundError" not in result.stderr

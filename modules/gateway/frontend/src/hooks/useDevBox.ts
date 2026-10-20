@@ -59,6 +59,8 @@ export type DevBox = {
   crew_ready?: boolean;
   /** On-box bootstrap receipt (/run/adp/crew-bootstrap.json) when the desktop read carries it; shape may grow. */
   crew_bootstrap_receipt?: { status?: string; profile_revision?: string; error?: string | null } | null;
+  /** Controller-named reason the running host refuses readiness (`host_refused:<Class>`), else null (#8223). */
+  host_readiness_refusal?: string | null;
   infrastructure_cost: DevBoxCost;
 };
 
@@ -180,6 +182,14 @@ export const CREW_TARGET_SENTENCE: Record<Exclude<CrewTargetState, 'unknown'>, s
 };
 
 /** Classify a thrown apiClient error from GET /crew/target; null when it is not one of the named states. */
+/** Why a running host is still fenced, when the controller has named the host's refusal; else null. */
+export function hostReadinessSentence(box: Pick<DevBox, 'host_readiness_refusal'> | null | undefined): string | null {
+  const refusal = box?.host_readiness_refusal;
+  if (!refusal) return null;
+  const reason = refusal.startsWith('host_refused:') ? refusal.slice('host_refused:'.length) : refusal;
+  return `Crew could not start on this host (${reason}); the controller retries automatically. If it persists, Replace the box.`;
+}
+
 export function crewTargetError(error: unknown): Exclude<CrewTargetState, 'unknown' | 'ready'> | null {
   const status = httpStatus(error);
   if (status === 404) return 'crew_target_missing';
@@ -416,7 +426,9 @@ export function useDevBox({ autoLoad = false }: { autoLoad?: boolean } = {}) {
           // Lease exists (enrolled earlier or fenced) or our enrollment is in: Crew is starting.
           mark('enrolling_host');
           mark('starting_crew');
-          setPhase(target === 'lease_fenced' ? `Machine running; ${CREW_TARGET_SENTENCE.lease_fenced}` : 'Host enrolled; waiting for Crew to start…');
+          setPhase(target === 'lease_fenced'
+            ? `Machine running; ${hostReadinessSentence(latest) ?? CREW_TARGET_SENTENCE.lease_fenced}`
+            : 'Host enrolled; waiting for Crew to start…');
         }
       } else setPhase(`Machine ${latest.status}; Crew readiness not verified.`);
       await sleep(POLL_INTERVAL_MS);

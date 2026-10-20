@@ -56,9 +56,35 @@ SCOPE_FIELDS = ("run_id", "tenant_id", "user_id", "box_id", "instance_ref", "pri
 DASHBOARD_ORIGIN_ENV = "ADP_CREW_DASHBOARD_ORIGIN"
 
 
+_lstat = os.lstat   # module hook so tests can present a home owned by another uid
+
+
 def _trusted_directory(path: Path, uid: int) -> None:
-    entry = path.lstat()
+    entry = _lstat(path)
     if not stat.S_ISDIR(entry.st_mode) or entry.st_uid != uid or entry.st_mode & 0o022:
+        raise InvalidCheckpoint("untrusted Crew host directory")
+
+
+def _agent_uid(agent_uid, uid: int) -> int:
+    if agent_uid is not None:
+        return agent_uid
+    try:
+        return pwd.getpwnam("agent").pw_uid
+    except KeyError:
+        return uid
+
+
+def _trusted_home(home: Path, uid: int, agent_uid: int) -> None:
+    """The Crew home is root-owned only until it is provisioned; afterwards it belongs to ``agent``.
+
+    ``restore_host`` hands the whole tree to the agent user and Kiro Crew keeps writing to it, so a
+    probe or resume of a provisioned home must accept the agent owner (dev 2026-10-20: every real
+    same-generation restart was refused with "untrusted Crew host directory" because this check
+    demanded root). Group/world write and symlinks are still refused; ``/run/adp`` and the marker
+    directory keep requiring root.
+    """
+    entry = _lstat(home)
+    if not stat.S_ISDIR(entry.st_mode) or entry.st_uid not in (uid, agent_uid) or entry.st_mode & 0o022:
         raise InvalidCheckpoint("untrusted Crew host directory")
 
 
@@ -230,11 +256,12 @@ def write_marker(home: Path, scope: dict, uid: int, *, previous=None, now=None) 
     return marker
 
 
-def probe_home(scope: dict, *, home: Path = Path("/mnt/crew"), root: Path = Path("/run/adp"), uid: int = 0) -> str:
+def probe_home(scope: dict, *, home: Path = Path("/mnt/crew"), root: Path = Path("/run/adp"), uid: int = 0,
+               agent_uid: int | None = None) -> str:
     """Classify the mounted home for the bootstrap: ``empty``, ``resumable`` or ``unknown``."""
     _validate_scope(scope, None, allow_grantless=True)
     _trusted_directory(root, uid)
-    _trusted_directory(home, uid)
+    _trusted_home(home, uid, _agent_uid(agent_uid, uid))
     try:
         marker = read_marker(home, uid)
     except CrewHomeUnknownProvenance:
@@ -268,8 +295,13 @@ def resume_host(scope: dict, *, home: Path = Path("/mnt/crew"), root: Path = Pat
                 run=subprocess.run, configure=None, now=None) -> dict:
     """Re-pin a home this box provisioned before to the new run, then start Crew on it."""
     _validate_scope(scope, None, allow_grantless=True)
+    if agent_uid is None:
+        agent = pwd.getpwnam("agent")
+        agent_uid, agent_gid = agent.pw_uid, agent.pw_gid
+    if agent_gid is None:
+        raise InvalidCheckpoint("Crew agent group unavailable")
     _trusted_directory(root, uid)
-    _trusted_directory(home, uid)
+    _trusted_home(home, uid, agent_uid)
     _verify_authority(scope, root, uid)
     _require_unready(root)
     marker = read_marker(home, uid)
@@ -277,11 +309,6 @@ def resume_host(scope: dict, *, home: Path = Path("/mnt/crew"), root: Path = Pat
         raise CrewHomeUnknownProvenance("Crew home was never provisioned by this box")
     if not _marker_matches(marker, scope):
         raise CrewHomeUnknownProvenance("Crew home belongs to another owner or Crew version")
-    if agent_uid is None:
-        agent = pwd.getpwnam("agent")
-        agent_uid, agent_gid = agent.pw_uid, agent.pw_gid
-    if agent_gid is None:
-        raise InvalidCheckpoint("Crew agent group unavailable")
     # Only the run-scoped configuration is re-rendered; the home's memory, sessions and
     # artifacts are the owner's and stay exactly as the previous session left them.
     if configure is not None:
@@ -295,8 +322,13 @@ def restore_host(scope: dict, grant: dict, *, home: Path = Path("/mnt/crew"), ro
                  uid: int = 0, agent_uid: int | None = None, agent_gid: int | None = None,
                  opener=None, run=subprocess.run, configure=None, now=None) -> None:
     fresh = _validate_scope(scope, grant)
+    if agent_uid is None:
+        agent = pwd.getpwnam("agent")
+        agent_uid, agent_gid = agent.pw_uid, agent.pw_gid
+    if agent_gid is None:
+        raise InvalidCheckpoint("Crew agent group unavailable")
     _trusted_directory(root, uid)
-    _trusted_directory(home, uid)
+    _trusted_home(home, uid, agent_uid)
     _verify_authority(scope, root, uid)
     _require_unready(root)
     if any(home.iterdir()):
@@ -316,12 +348,6 @@ def restore_host(scope: dict, grant: dict, *, home: Path = Path("/mnt/crew"), ro
             raise InvalidCheckpoint("host restore pin differs from selected checkpoint")
     if opener is None:
         opener = build_opener(NoRedirect, ProxyHandler({}))
-
-    if agent_uid is None:
-        agent = pwd.getpwnam("agent")
-        agent_uid, agent_gid = agent.pw_uid, agent.pw_gid
-    if agent_gid is None:
-        raise InvalidCheckpoint("Crew agent group unavailable")
 
     if not fresh:
         restore_empty_mount(home, objects, lambda bucket, key, version: _fetch_versioned(
@@ -381,9 +407,16 @@ def main() -> None:
         restore_host(request["scope"], request["grant"], configure=configure)
 
 
+def report_refusal(error: BaseException) -> None:
+    """One stderr line: class AND message. Messages are fixed constants (no paths, no secrets);
+    the controller log and the box status are the only places an operator sees why (#8223)."""
+    detail = str(error).replace("\n", " ")[:200]
+    print(f"Crew host restore refused: {type(error).__name__}" + (f": {detail}" if detail else ""), file=sys.stderr)
+
+
 if __name__ == "__main__":
     try:
         main()
     except (OSError, ValueError, TypeError, subprocess.SubprocessError) as error:
-        print(f"Crew host restore refused: {type(error).__name__}", file=sys.stderr)
+        report_refusal(error)
         raise SystemExit(1) from None

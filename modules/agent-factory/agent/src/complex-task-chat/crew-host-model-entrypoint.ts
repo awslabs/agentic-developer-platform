@@ -124,10 +124,28 @@ export async function startCrewHostModel(options: {
   }
 }
 
+/** One stderr line naming why the service stopped; messages are fixed constants, never secrets. */
+export function describeHostModelFailure(error: unknown): string {
+  const name = error instanceof Error ? error.name || error.constructor.name : 'Error';
+  const message = error instanceof Error && error.message ? `: ${error.message.replace(/\s+/g, ' ').slice(0, 300)}` : '';
+  return `Crew host model refused: ${name}${message}`;
+}
+
 if (require.main === module) {
   startCrewHostModel().then(({ child, close }) => {
-    child.on('exit', () => { close().finally(() => { process.exitCode = 1; }); });
-    child.on('error', () => { close().finally(() => { process.exitCode = 1; }); });
+    child.on('exit', (code, signal) => {
+      process.stderr.write(`Crew host model: Kiro Crew exited (code ${code ?? 'null'}, signal ${signal ?? 'none'})\n`);
+      close().finally(() => { process.exitCode = 1; });
+    });
+    child.on('error', error => {
+      process.stderr.write(`${describeHostModelFailure(error)}\n`);
+      close().finally(() => { process.exitCode = 1; });
+    });
     process.on('SIGTERM', () => { close().finally(() => { process.exitCode = 0; }); });
-  }).catch(() => { process.exitCode = 1; });
+  }).catch(error => {
+    // A silent exit 1 here left adp-crew.service in a restart loop with an empty journal
+    // (dev 2026-10-20): the authority receipt's lease had expired before the service started.
+    process.stderr.write(`${describeHostModelFailure(error)}\n`);
+    process.exitCode = 1;
+  });
 }

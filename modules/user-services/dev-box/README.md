@@ -965,3 +965,26 @@ under the `dev-box-deploy.yml` connection and uploads the plan, whose
 live, not the merged PR: a box launched through `POST /cloud-desktops/ensure`
 (profile `crew`) must reach `crew_ready=true` and open the dashboard
 (`scripts/verify-dev-box.py --env <env> --require-crew`).
+
+
+## Resume-path defects found on the first real stop/start (2026-10-20)
+
+The first same-generation stop/start on dev exposed five defects in the resume path, fixed together:
+
+- `restore_crew_host.py` demanded a **root-owned** Crew home for `probe`/`resume`, but a restore hands the
+  home to the `agent` user, so every real resume was refused ("untrusted Crew host directory"). The home is
+  now accepted when owned by root or `agent` (never group/world-writable, never a symlink); `/run/adp` and the
+  `.adp-host` marker directory still require root.
+- Refusals lost their reason: the restorer printed only the exception class and the bootstrap only `Error`.
+  Both now print class **and** fixed message; the controller records `host_refused:<Class>` on the
+  generation's instance row and one `DevBoxEvent` per class, the desktop read exposes it as
+  `host_readiness_refusal`, and the Dev Box page shows it instead of a bare "lease fenced".
+- `checkpoint_crew_host.py` could not import `crew_checkpoint` under `python3 -I` (the shutdown capture died
+  with `ModuleNotFoundError`); the helper now names its own directory on `sys.path`.
+- The host-model service exited 1 silently when start-up failed. It now names the reason on stderr. The reason
+  on dev was a **stale authority receipt**: readiness retries outlived the run lease the receipt carried, so
+  `crew-host.json` said the lease had expired. A republished scope for the same run with a later expiry now
+  renews the receipt instead of being skipped as "identical" or refused as "different".
+- `--configure` on resume carries `ADP_CREW_DASHBOARD_ORIGIN` exactly as on restore (tested).
+
+Run the image/controller tests with `umask 022`; CI does.

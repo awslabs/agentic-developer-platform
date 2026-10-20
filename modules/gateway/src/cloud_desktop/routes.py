@@ -426,6 +426,23 @@ async def setup(
     return receipt(await save_operation(db, box, "setup", idempotency_key, request_digest))
 
 
+async def host_readiness_refusal(db: AsyncSession, box: DevBox) -> str | None:
+    """The controller's named readiness refusal for this generation's machine, else ``None``.
+
+    Set by the controller on the instance row while the host refuses readiness (class only,
+    e.g. ``host_refused:InvalidCheckpoint``), cleared the moment readiness succeeds, so the owner's
+    page can say why "lease fenced" persists instead of waiting silently (#8223).
+    """
+    if box.observed_state != "running":
+        return None
+    instance = await db.scalar(
+        select(DevBoxInstance).where(DevBoxInstance.box_id == box.id, DevBoxInstance.machine_generation == box.machine_generation)
+    )
+    if instance is None or instance.readiness_class == "crew_ready" or not instance.error_class:
+        return None
+    return instance.error_class if instance.error_class.startswith("host_refused:") else None
+
+
 async def box_response(db: AsyncSession, box: DevBox) -> dict:
     template = await db.get(DevBoxTemplate, box.template_id)
     return {
@@ -441,6 +458,7 @@ async def box_response(db: AsyncSession, box: DevBox) -> dict:
         "template": template.name if template else None,
         "lease_expires_at": box.lease_expires_at,
         "crew_bootstrap": crew_bootstrap_mode(),
+        "host_readiness_refusal": await host_readiness_refusal(db, box),
         "infrastructure_cost": await infrastructure_status(db, box),
     }
 

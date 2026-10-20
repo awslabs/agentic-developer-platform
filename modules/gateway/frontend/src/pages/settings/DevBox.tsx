@@ -32,7 +32,7 @@ import Lifecycle from '@/components/devbox/Lifecycle';
 import ReleaseDialog from '@/components/devbox/ReleaseDialog';
 import { useAuth } from '@/hooks/useAuth';
 import { useFeatures } from '@/hooks/useFeatures';
-import { CREW_TARGET_SENTENCE, boxState, costSummary, describeFailure, useDevBox, type WorkspaceRetention } from '@/hooks/useDevBox';
+import { CREW_TARGET_SENTENCE, boxState, costSummary, describeFailure, useDevBox, type WorkspaceRetention, hostReadinessSentence } from '@/hooks/useDevBox';
 import { openDevBoxTab } from '@/services/devBoxOpen';
 import { AdminRole } from '@/types';
 
@@ -77,7 +77,9 @@ export default function DevBoxPage() {
     setBlockedHref(tab ? null : href);
     setWatchingSince(Date.now());
   };
-  const nextStep = running && crewTarget !== 'unknown' ? CREW_TARGET_SENTENCE[crewTarget] : null;
+  const nextStep = running && crewTarget !== 'unknown'
+    ? (crewTarget === 'lease_fenced' && hostReadinessSentence(devBox.box)) || CREW_TARGET_SENTENCE[crewTarget]
+    : null;
   const watching = watchingSince !== null;
   const crewReady = running && crewTarget === 'ready';
 

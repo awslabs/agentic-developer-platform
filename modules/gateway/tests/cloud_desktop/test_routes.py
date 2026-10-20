@@ -2875,3 +2875,45 @@ async def test_replace_recovers_after_a_restart_with_the_disk_already_on_the_new
     assert ec2.actions.count(("detach", "i-example-owned")) == 1
     assert ec2.volume["Files"] == {"work.txt": "retained"}
     assert await scan_once(database, ec2, FakeSSM(), "test-deployment", launch_template, "restarted-worker") == 0
+
+
+@pytest.mark.asyncio
+async def test_desktop_read_names_the_hosts_readiness_refusal_until_crew_is_ready(database):
+    """#8223: a fenced lease says why — the controller's host_refused:<Class> travels on the instance row."""
+    alice = client(database, context("alice-sub"))
+    accepted = create(alice).json()
+    assert alice.get(f"/cloud-desktops/{accepted['desktop_id']}").json()["host_readiness_refusal"] is None
+    async with database() as db:
+        box = await db.get(DevBox, accepted["desktop_id"])
+        box.status = "running"
+        box.observed_state = "running"
+        db.add(
+            DevBoxInstance(
+                id="instance-refused",
+                box_id=box.id,
+                user_id=box.user_id,
+                org_id=box.org_id,
+                deployment_id=box.deployment_id,
+                machine_generation=box.machine_generation,
+                template_revision="r1",
+                provider_instance_id="i-refused",
+                observed_state="running",
+                readiness_class="machine_running",
+                error_class="host_refused:InvalidCheckpoint",
+            )
+        )
+        await db.commit()
+    assert alice.get(f"/cloud-desktops/{accepted['desktop_id']}").json()["host_readiness_refusal"] == "host_refused:InvalidCheckpoint"
+    assert alice.get("/cloud-desktops").json()["items"][0]["host_readiness_refusal"] == "host_refused:InvalidCheckpoint"
+    async with database() as db:
+        instance = await db.get(DevBoxInstance, "instance-refused")
+        # Other error classes (launch outcomes) are not readiness refusals; readiness clears the field.
+        instance.error_class = "provider_refused:Unsupported"
+        await db.commit()
+    assert alice.get(f"/cloud-desktops/{accepted['desktop_id']}").json()["host_readiness_refusal"] is None
+    async with database() as db:
+        instance = await db.get(DevBoxInstance, "instance-refused")
+        instance.error_class = "host_refused:InvalidCheckpoint"
+        instance.readiness_class = "crew_ready"
+        await db.commit()
+    assert alice.get(f"/cloud-desktops/{accepted['desktop_id']}").json()["host_readiness_refusal"] is None
