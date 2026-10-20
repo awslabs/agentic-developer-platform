@@ -215,7 +215,9 @@ def test_crew_image_uses_only_pinned_local_profile_artifacts():
         "install -m 0700 -o root -g root /tmp/adp-verify-crew-ready.py",
         "install -m 0700 -o root -g root /tmp/adp-restore-crew-host.py",
         "install -m 0700 -o root -g root /tmp/adp-renew-crew-host.py",
+        "install -m 0700 -o root -g root /tmp/adp-checkpoint-crew-host.py",
         "install -m 0600 -o root -g root /tmp/adp-crew-checkpoint.py",
+        '"${path.root}/checkpoint_crew_host.py"',
         "--expected-source-revision ${var.source_revision}",
         "--expected-profile-revision ${var.profile_revision}",
         '"adp:profile-revision" = var.profile_revision',
@@ -237,8 +239,8 @@ def test_crew_image_uses_only_pinned_local_profile_artifacts():
         "/tmp/adp-crew.tar.gz",
     ):
         assert forbidden not in source.lower()
-    # Seven root-only helpers plus profile.json travel through the tunnel; the bundle does not.
-    assert source.count('provisioner "file"') == 8
+    # Eight root-only helpers plus profile.json travel through the tunnel; the bundle does not.
+    assert source.count('provisioner "file"') == 9
     assert "crew.tar.gz" not in "".join(
         re.findall(r'provisioner "file" \{[^}]*\}', source)
     )

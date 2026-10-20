@@ -331,6 +331,7 @@ async def scan_once(
                 worker_id,
                 launch_template,
                 fence=fence,
+                ssm=ssm,
             )
     await reconcile_usage(session_factory, ec2, deployment_id, launch_template)
     async with session_factory() as db:

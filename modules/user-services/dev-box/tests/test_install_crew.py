@@ -54,7 +54,7 @@ def test_installs_owner_service_once_and_reruns_without_touching_workspace(tmp_p
     first = INSTALLER.install(manifest, archive, prefix=prefix, unit_dir=units, run=runner(calls))
     assert first == {"profile_revision": "crew-r1", "crew_version": "0.8.0",
                      "bundle_sha256": manifest["bundle_sha256"], "service": "adp-crew.service",
-                     "host_service": "adp-crew-host.service"}
+                     "host_service": "adp-crew-host.service", "checkpoint_timer": "adp-crew-checkpoint.timer"}
     assert (prefix / "current").readlink() == Path("crew-r1")
     assert (prefix / "crew-r1" / "venv/bin/kirocrew").is_file()
     assert calls.count(["systemctl", "daemon-reload"]) == 1
@@ -80,6 +80,19 @@ def test_installs_owner_service_once_and_reruns_without_touching_workspace(tmp_p
         assert directive not in host_unit, directive
     assert "NoNewPrivileges=true" in host_unit
     assert "ExecStart=/opt/adp/crew/current/host/node /opt/adp/crew/current/host/crew-host-dashboard.js" in host_unit
+    # Checkpoints from the box (#8379): a periodic timer and a shutdown-time final capture, both
+    # gated on the verified-host receipts and ordered so Crew is quiet and the network still up.
+    checkpoint = (units / "adp-crew-checkpoint.service").read_text()
+    assert "ExecStart=/usr/bin/python3 -I /opt/adp/crew/checkpoint_crew_host.py --mode periodic" in checkpoint
+    assert "ConditionPathExists=/run/adp/crew-ready" in checkpoint and "Type=oneshot" in checkpoint
+    timer = (units / "adp-crew-checkpoint.timer").read_text()
+    assert "OnUnitActiveSec=15min" in timer and "Unit=adp-crew-checkpoint.service" in timer
+    final = (units / "adp-crew-checkpoint-final.service").read_text()
+    assert "ExecStop=/usr/bin/python3 -I /opt/adp/crew/checkpoint_crew_host.py --mode final" in final
+    assert "Before=adp-crew.service" in final and "After=network-online.target" in final
+    assert "RemainAfterExit=yes" in final and "TimeoutStopSec=150" in final
+    for unit_text in (checkpoint, final):
+        assert "User=" not in unit_text  # root: reads the root-only receipts and the agent's home
 
 
 def test_interrupted_install_resumes_and_failed_bundle_preserves_current(tmp_path, monkeypatch):

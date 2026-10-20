@@ -68,6 +68,58 @@ NoNewPrivileges=true
 WantedBy=multi-user.target
 """
 
+# Checkpoints from the box (#8379). The timer captures the allowlisted Crew home every
+# CHECKPOINT_INTERVAL while the host is ready; the "final" unit is a placeholder whose ExecStop
+# runs the quiesced last capture at shutdown. Both are started by restore_crew_host.py once the
+# host is verified (ConditionPathExists keeps a never-verified boot inert). Ordering: the final
+# unit is Before= the Crew service, so at shutdown systemd stops Crew first (the home is quiet)
+# and runs this ExecStop while the network is still up (After=network-online.target).
+CHECKPOINT_INTERVAL = "15min"
+CHECKPOINT_FINAL_TIMEOUT = "150"
+CHECKPOINT_UNIT = """[Unit]
+Description=Owner Crew checkpoint capture
+ConditionPathExists=/run/adp/crew-ready
+ConditionPathExists=/run/adp/crew-host.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /opt/adp/crew/checkpoint_crew_host.py --mode periodic
+NoNewPrivileges=true
+"""
+
+CHECKPOINT_TIMER = f"""[Unit]
+Description=Owner Crew checkpoint schedule
+
+[Timer]
+OnBootSec={CHECKPOINT_INTERVAL}
+OnUnitActiveSec={CHECKPOINT_INTERVAL}
+AccuracySec=1min
+Unit=adp-crew-checkpoint.service
+
+[Install]
+WantedBy=timers.target
+"""
+
+CHECKPOINT_FINAL_UNIT = f"""[Unit]
+Description=Owner Crew checkpoint before shutdown
+After=network-online.target
+Before=adp-crew.service
+ConditionPathExists=/run/adp/crew-ready
+ConditionPathExists=/run/adp/crew-host.json
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+ExecStop=/usr/bin/python3 -I /opt/adp/crew/checkpoint_crew_host.py --mode final
+TimeoutStopSec={CHECKPOINT_FINAL_TIMEOUT}
+NoNewPrivileges=true
+"""
+
+UNITS = (("adp-crew.service", UNIT), ("adp-crew-host.service", HOST_UNIT),
+         ("adp-crew-checkpoint.service", CHECKPOINT_UNIT), ("adp-crew-checkpoint.timer", CHECKPOINT_TIMER),
+         ("adp-crew-checkpoint-final.service", CHECKPOINT_FINAL_UNIT))
+
 
 def _digest(path: Path) -> str:
     checksum = hashlib.sha256()
@@ -182,7 +234,7 @@ def install(manifest: dict, bundle: Path, *, prefix: Path = Path("/opt/adp/crew"
             run(["useradd", "-M", "-d", "/mnt/crew", "-s", "/usr/sbin/nologin", "agent"], check=True)
         prior_units = []
         try:
-            for name, content in (("adp-crew.service", UNIT), ("adp-crew-host.service", HOST_UNIT)):
+            for name, content in UNITS:
                 unit = unit_dir / name
                 previous = unit.read_text() if unit.exists() else None
                 if previous != content:
@@ -210,7 +262,7 @@ def install(manifest: dict, bundle: Path, *, prefix: Path = Path("/opt/adp/crew"
             os.replace(pending, current)
         return {"profile_revision": revision, "crew_version": manifest["crew_version"],
                 "bundle_sha256": checksum, "service": "adp-crew.service",
-                "host_service": "adp-crew-host.service"}
+                "host_service": "adp-crew-host.service", "checkpoint_timer": "adp-crew-checkpoint.timer"}
 
 
 def main() -> None:

@@ -130,6 +130,11 @@ build {
   }
 
   provisioner "file" {
+    source      = "${path.root}/checkpoint_crew_host.py"
+    destination = "/tmp/adp-checkpoint-crew-host.py"
+  }
+
+  provisioner "file" {
     source      = "${path.root}/../../../agent-factory/agent/scripts/crew_checkpoint.py"
     destination = "/tmp/adp-crew-checkpoint.py"
   }
@@ -160,17 +165,19 @@ build {
       "sudo install -m 0700 -o root -g root /tmp/adp-verify-crew-ready.py /opt/adp/crew/verify_crew_ready.py",
       "sudo install -m 0700 -o root -g root /tmp/adp-restore-crew-host.py /opt/adp/crew/restore_crew_host.py",
       "sudo install -m 0700 -o root -g root /tmp/adp-renew-crew-host.py /opt/adp/crew/renew_crew_host.py",
+      "sudo install -m 0700 -o root -g root /tmp/adp-checkpoint-crew-host.py /opt/adp/crew/checkpoint_crew_host.py",
       "sudo install -m 0600 -o root -g root /tmp/adp-crew-checkpoint.py /opt/adp/crew/crew_checkpoint.py",
       # The units and the controller's SSM commands run the installed helpers with the
       # system python3; prove they import there before the image is published.
       "sudo python3 -I /opt/adp/crew/verify_crew_ready.py --help >/dev/null",
-      "sudo python3 -I -c 'import sys; sys.path.insert(0, \"/opt/adp/crew\"); import renew_crew_host, restore_crew_host, write_enrollment, write_host_certificate'",
+      "sudo python3 -I -c 'import sys; sys.path.insert(0, \"/opt/adp/crew\"); import checkpoint_crew_host, renew_crew_host, restore_crew_host, write_enrollment, write_host_certificate'",
       "sudo unlink /tmp/adp-install-crew.py",
       "sudo unlink /tmp/adp-write-enrollment.py",
       "sudo unlink /tmp/adp-write-host-certificate.py",
       "sudo unlink /tmp/adp-verify-crew-ready.py",
       "sudo unlink /tmp/adp-restore-crew-host.py",
       "sudo unlink /tmp/adp-renew-crew-host.py",
+      "sudo unlink /tmp/adp-checkpoint-crew-host.py",
       "sudo unlink /tmp/adp-crew-checkpoint.py",
       "sudo unlink /tmp/adp-crew-profile.json",
       "sudo rm -rf /var/tmp/adp-crew-inputs"

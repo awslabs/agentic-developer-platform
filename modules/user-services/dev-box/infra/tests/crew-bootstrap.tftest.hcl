@@ -101,6 +101,8 @@ run "user_data_mode_renders_pinned_secret_free_bootstrap" {
       "install -m 0700 -o root -g root \"$WORK/adp/verify_crew_ready.py\" /opt/adp/crew/verify_crew_ready.py",
       "install -m 0700 -o root -g root \"$WORK/adp/restore_crew_host.py\" /opt/adp/crew/restore_crew_host.py",
       "install -m 0700 -o root -g root \"$WORK/adp/renew_crew_host.py\" /opt/adp/crew/renew_crew_host.py",
+      "install -m 0700 -o root -g root \"$WORK/adp/checkpoint_crew_host.py\" /opt/adp/crew/checkpoint_crew_host.py",
+      "checkpoint_crew_host.py=${filesha256("${path.module}/../image/checkpoint_crew_host.py")}",
       "install -m 0600 -o root -g root \"$WORK/adp/crew_checkpoint.py\" /opt/adp/crew/crew_checkpoint.py",
       "/run/adp/crew-bootstrap.json",
       "install_crew.py=${filesha256("${path.module}/../image/install_crew.py")}",

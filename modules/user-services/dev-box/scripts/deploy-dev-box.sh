@@ -264,7 +264,8 @@ fi
 CREW_BOOTSTRAP="${CREW_BOOTSTRAP:-image}"
 CREW_BUNDLE_URI=""; CREW_MANIFEST_URI=""; CREW_SOURCE_REVISION=""
 CREW_HELPERS=(image/install_crew.py image/write_enrollment.py image/write_host_certificate.py image/verify_crew_ready.py
-  image/restore_crew_host.py image/renew_crew_host.py ../../agent-factory/agent/scripts/crew_checkpoint.py)
+  image/restore_crew_host.py image/renew_crew_host.py image/checkpoint_crew_host.py
+  ../../agent-factory/agent/scripts/crew_checkpoint.py)
 if [ "$CREW_BOOTSTRAP" = user-data ]; then
   [ -n "$CREW_BUNDLE_SHA" ] || CREW_BUNDLE_SHA=$(ssm_or_empty "$SSM_PREFIX/crew-bundle-sha256")
   [ -n "$CREW_PROFILE_REVISION" ] || CREW_PROFILE_REVISION=$(ssm_or_empty "$SSM_PREFIX/crew-bundle-revision")

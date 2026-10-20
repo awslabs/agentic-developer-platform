@@ -81,6 +81,7 @@ locals {
     "verify_crew_ready.py"      = filesha256("${path.module}/../image/verify_crew_ready.py")
     "restore_crew_host.py"      = filesha256("${path.module}/../image/restore_crew_host.py")
     "renew_crew_host.py"        = filesha256("${path.module}/../image/renew_crew_host.py")
+    "checkpoint_crew_host.py"   = filesha256("${path.module}/../image/checkpoint_crew_host.py")
     "crew_checkpoint.py"        = filesha256("${path.module}/../../../agent-factory/agent/scripts/crew_checkpoint.py")
   }
   crew_bootstrap_inputs_complete = (var.crew_bundle_s3_uri != "" && var.crew_bundle_sha256 != ""

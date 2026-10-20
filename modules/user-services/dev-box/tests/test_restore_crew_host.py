@@ -105,7 +105,9 @@ def invoke(host, **options):
 def test_verified_exact_version_writes_root_owned_scope_and_starts_services(host):
     root, home, scope, _, _ = host
     assert invoke(host) == [["systemctl", "start", "adp-crew.service"],
-                            ["systemctl", "start", "adp-crew-host.service"]]
+                            ["systemctl", "start", "adp-crew-host.service"],
+                            ["systemctl", "start", "adp-crew-checkpoint-final.service"],
+                            ["systemctl", "start", "adp-crew-checkpoint.timer"]]
     assert (home / "memory.db").read_bytes() == b"verified Crew state"
     assert json.loads((root / "crew-ready").read_text())["lease_generation"] == 2
     assert json.loads((root / "crew-restore.json").read_text()) == {
@@ -183,7 +185,8 @@ def test_fresh_first_host_starts_on_an_empty_owner_home_without_a_grant(host):
     configured = []
     RESTORE.restore_host(scope, None, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
                          opener=NoFetch(), run=lambda command, *, check: commands.append(command), configure=configured.append)
-    assert commands == [["systemctl", "start", "adp-crew.service"], ["systemctl", "start", "adp-crew-host.service"]]
+    assert commands == [["systemctl", "start", "adp-crew.service"], ["systemctl", "start", "adp-crew-host.service"],
+                        ["systemctl", "start", "adp-crew-checkpoint-final.service"], ["systemctl", "start", "adp-crew-checkpoint.timer"]]
     assert configured == [home] and [entry.name for entry in home.iterdir()] == [RESTORE.MARKER_DIRECTORY]
     assert json.loads((root / "crew-restore.json").read_text()) == {"checkpoint_id": None, "manifest_sha256": None}
     ready = json.loads((root / "crew-ready").read_text())
@@ -266,7 +269,8 @@ def test_same_box_restart_resumes_the_provisioned_home_for_the_new_run(host):
                                  run=lambda command, *, check: commands.append(command), configure=configured.append,
                                  now=1_700_009_000)
     assert configured == [home]
-    assert commands == [["systemctl", "start", "adp-crew.service"], ["systemctl", "start", "adp-crew-host.service"]]
+    assert commands == [["systemctl", "start", "adp-crew.service"], ["systemctl", "start", "adp-crew-host.service"],
+                        ["systemctl", "start", "adp-crew-checkpoint-final.service"], ["systemctl", "start", "adp-crew-checkpoint.timer"]]
     assert (home / "memory.db").read_bytes() == b"verified Crew state"
     assert (home / "sessions" / "turn.jsonl").read_text() == "the owner's work"
     assert marker["resume_count"] == 1 and marker["resumed_at"] == 1_700_009_000 and marker["provisioned_at"] == 1_700_000_000

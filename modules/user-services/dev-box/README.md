@@ -659,6 +659,50 @@ The controller passes the gateway's `CREW_DASHBOARD_ORIGIN` to the host as
 `dashboard.url`, whose derived Host allow-list is what the browser must match when it
 arrives through the edge (cause 20). Bundles that predate the variable ignore it.
 
+### Checkpoints from the box (#8379)
+
+The retained disk protects the Crew home against stop/start and Replace, not against
+losing the volume, releasing the box or moving to another zone or account. The host
+therefore publishes **verified S3 checkpoints** of its home through the same system the
+crew pods use (#7202), with nothing but its instance role:
+
+* **What.** `image/checkpoint_crew_host.py` captures the allowlisted home with
+  `crew_checkpoint.capture` (memory databases through SQLite online backup, every other
+  approved file byte-exact; `config.json`, crons, credentials, keys and the root-only
+  `.adp-host` marker are excluded, as before). The archive is capped at 512 MiB.
+* **When.** `adp-crew-checkpoint.timer` runs a background (non-quiesced) capture every
+  15 minutes while the host is ready; an unchanged inventory uploads nothing (the last
+  verified files digest is remembered root-only in `/mnt/crew/.adp-host/checkpoint.json`).
+  Before a stop the controller runs the **final** capture over SSM
+  (`controller/checkpoint.py`: `--mode final` stops the Crew units first, so the manifest
+  is a quiesced one), waits at most 150 s and records the outcome on the stop operation as
+  `pre_stop_checkpoint_{verified,unchanged,failed,skipped}`; the stop proceeds in every
+  case (fail-open: the disk still holds the home and the last periodic checkpoint remains
+  the recovery point). `adp-crew-checkpoint-final.service` repeats the final capture from
+  its `ExecStop` at shutdown for stops the controller did not drive; after a
+  controller-driven stop it finds the inventory unchanged.
+* **How.** The host signs `POST /agent/crew/host-checkpoint/begin` and `/complete` with
+  SigV4 from its instance role (credentials from IMDSv2, stdlib only) and uploads with the
+  gateway-issued presigned PUTs. The gateway binds the instance to exactly one running
+  box, its owner and the owner's `ready` executor for that generation, admits the capture
+  with the current verified checkpoint as predecessor, verifies the exact S3 versions and
+  advances `latest_verified_checkpoint_id` in one transaction
+  (`src/crew/checkpoint_routes.py`). The binding deliberately does not need the live run:
+  both stop paths fence host authority at admission, and the final capture runs after that
+  fence while the machine is still up; publication is still fenced on the current
+  generation, so a retired generation cannot publish. The guest grant names the two routes
+  next to the model, token-refresh and host-restore routes.
+* **Restore precedence.** A home this box provisioned (marker present) **resumes**; only an
+  empty home restores — fresh for a first host (#8171), otherwise from the owner's latest
+  verified checkpoint, which a Replace inherits. So a Replace onto a **new** disk, or a
+  released box provisioned again, comes back with the owner's memory.
+
+Live verification after a deploy: stop the box from the UI, then
+`aws s3 ls s3://adp-<env>-crew-checkpoints-<account>/ --recursive` shows
+`crew-checkpoints/<owner-key>/<checkpoint-id>/{archive,manifest}` and the stop operation
+carries a `pre_stop_checkpoint_*` event. The UI does not show the last checkpoint yet
+(follow-up).
+
 ## Crew bootstrap modes (#8055)
 
 The Crew profile reaches a guest in one of two ways, selected by the foundation

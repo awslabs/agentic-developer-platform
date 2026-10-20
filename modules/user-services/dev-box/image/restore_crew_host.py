@@ -252,10 +252,14 @@ def _activate(scope: dict, root: Path, uid: int, agent_gid: int, run) -> None:
     try:
         run(["systemctl", "start", "adp-crew.service"], check=True)
         run(["systemctl", "start", "adp-crew-host.service"], check=True)
+        # Checkpoints from the box (#8379): the shutdown capture placeholder and the periodic
+        # timer are started only once the host is verified; their units stay inert otherwise.
+        run(["systemctl", "start", "adp-crew-checkpoint-final.service"], check=True)
+        run(["systemctl", "start", "adp-crew-checkpoint.timer"], check=True)
     except Exception:
         (root / "crew-ready").unlink(missing_ok=True)
-        run(["systemctl", "stop", "adp-crew-host.service"], check=False)
-        run(["systemctl", "stop", "adp-crew.service"], check=False)
+        for unit in ("adp-crew-checkpoint.timer", "adp-crew-checkpoint-final.service", "adp-crew-host.service", "adp-crew.service"):
+            run(["systemctl", "stop", unit], check=False)
         raise
 
 

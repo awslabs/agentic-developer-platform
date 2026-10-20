@@ -1,9 +1,12 @@
 """Owner admission and separately verified, role-free helper checkpoint routes."""
 
 import asyncio
+import hashlib
 import json
 import os
 import re
+import time
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from functools import lru_cache
@@ -22,7 +25,7 @@ from src.agentauth.chat_crew_run import current_crew_store
 from src.agentauth.model_policy_keys import model_policy_keys
 from src.auth.agent_registry import parse_assumed_role_arn
 from src.auth.caller_provenance import verified_caller_identity
-from src.cloud_desktop.host_identity import current_host
+from src.cloud_desktop.host_identity import current_host, ec2_crew_allowed
 from src.crew.checkpoint_identity import (
     CheckpointHelperVerifier,
     CheckpointIdentityRefusedError,
@@ -457,6 +460,183 @@ async def host_restore_release(
     except (CheckpointMissingError, SQLAlchemyError) as error:
         raise _map_error(error) from None
     return JSONResponse({"id": body.checkpoint_id, "status": "released"}, headers=NO_CACHE)
+
+
+@dataclass(frozen=True)
+class HostCheckpointIdentity:
+    """The store's helper-identity shape for an EC2 host: owner key and the candidate it may touch.
+
+    The pod path proves these through the checkpoint-helper projected token; a host proves its
+    instance identity at the edge and the gateway derives the owner from its own records, so
+    the identity is built here, never parsed from the request.
+    """
+
+    owner_key: str
+    checkpoint_id: str
+    checkpoint_hash: str
+
+
+class HostCheckpointBegin(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    idempotency_key: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9:_.-]+$")
+    archive_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    manifest_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    archive_size: int = Field(strict=True, gt=0)
+    manifest_size: int = Field(strict=True, gt=0)
+    crew_version: str = Field(pattern=r"^0\.8\.0$")
+
+
+class HostCheckpointComplete(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    checkpoint_id: str = Field(min_length=1, max_length=36)
+    objects: dict[str, ObjectReceipt]
+
+
+async def _host_checkpoint_binding(request: Request, context: TokenContext, store: CrewCheckpointStore):
+    """Bind an uploading host to the owner whose box it is (#8379).
+
+    The caller proves it is EC2 instance ``i-…`` holding the registered guest role (edge-asserted
+    IAM identity, ``requires_host_identity``). The gateway maps that instance to exactly one running
+    ``DevBoxInstance``, its box and the owner's ``ready`` executor for that machine generation; the
+    owner is never taken from the request. Unlike the restore binding this does NOT require the
+    live run or access session: both stop paths (owner stop in the API, idle stop in the
+    controller) fence host authority at admission, and the final capture runs after that fence
+    while the machine is still up. Publication stays fenced on the current generation
+    (``CrewExecutorInventory.lock_current_generation``), so a retired generation cannot publish.
+    """
+    caller = verified_caller_identity(request)
+    instance_id = caller.rsplit("/", 1)[-1] if caller else None
+    if (
+        context.auth_source != "iam"
+        or context.account_type != "service"
+        or not context.requires_host_identity
+        or not caller
+        or not caller.startswith("arn:aws:sts::")
+        or ":assumed-role/" not in caller
+        or not instance_id
+        or not re.fullmatch(r"i-[0-9a-f]{8,17}", instance_id)
+    ):
+        raise HTTPException(403, detail={"error": "host_checkpoint_denied"}, headers=NO_CACHE)
+    now = int(time.time())
+    async with store.session_factory() as db:
+        instances = list(
+            (
+                await db.scalars(
+                    select(DevBoxInstance)
+                    .where(DevBoxInstance.provider_instance_id == instance_id, DevBoxInstance.observed_state == "running")
+                    .limit(2)
+                )
+            ).all()
+        )
+        if len(instances) != 1:
+            raise HTTPException(403, detail={"error": "host_checkpoint_denied"}, headers=NO_CACHE)
+        instance = instances[0]
+        box = await db.get(DevBox, instance.box_id)
+        if (
+            box is None
+            or box.profile != "crew"
+            or box.status == "released"
+            or box.observed_state != "running"
+            or box.machine_generation != instance.machine_generation
+            or box.user_id != instance.user_id
+            or box.org_id != instance.org_id
+            or box.deployment_id != instance.deployment_id
+            or not await ec2_crew_allowed(db, box.org_id)
+        ):
+            raise HTTPException(409, detail={"error": "host_checkpoint_fenced"}, headers=NO_CACHE)
+        executor = await db.scalar(
+            select(CrewExecutor).where(
+                CrewExecutor.tenant_id == box.org_id,
+                CrewExecutor.user_id == box.user_id,
+                CrewExecutor.target_kind == "ec2-instance",
+                CrewExecutor.dev_box_id == box.id,
+                CrewExecutor.generation == box.machine_generation,
+                CrewExecutor.state == "ready",
+            )
+        )
+        if (
+            executor is None
+            or not executor.owner_key
+            or executor.lease_generation != box.machine_generation
+            or executor.lease_expires_at is None
+            or executor.lease_expires_at <= now
+        ):
+            raise HTTPException(409, detail={"error": "host_checkpoint_fenced"}, headers=NO_CACHE)
+        return CrewOwner(box.org_id, box.user_id), executor.owner_key, executor.latest_verified_checkpoint_id
+
+
+@router.post("/crew/host-checkpoint/begin", dependencies=[Depends(enabled)])
+async def host_checkpoint_begin(
+    request: Request,
+    body: HostCheckpointBegin,
+    context: Annotated[TokenContext, Depends(get_token_context)],
+    store: Annotated[CrewCheckpointStore, Depends(get_store)],
+    storage: Annotated[VersionedCheckpointObjects, Depends(get_objects)],
+):
+    """Admit a host capture and grant its direct-to-S3 uploads; a replayed key returns the prior row."""
+    owner, owner_key, predecessor = await _host_checkpoint_binding(request, context, store)
+    try:
+        checkpoint, _created = await store.admit(owner, body.idempotency_key, expected_predecessor_id=predecessor, with_creation=True)
+        if checkpoint.status == "verified":
+            return JSONResponse({"id": checkpoint.id, "status": "verified", "sequence": checkpoint.sequence}, headers=NO_CACHE)
+        identity = HostCheckpointIdentity(owner_key, checkpoint.id, hashlib.sha256(checkpoint.id.encode()).hexdigest())
+        grant = await store.grant(
+            checkpoint.id,
+            identity,
+            {
+                "archive": {"sha256": body.archive_sha256, "size": body.archive_size},
+                "manifest": {"sha256": body.manifest_sha256, "size": body.manifest_size},
+            },
+            storage,
+        )
+        return JSONResponse(
+            {
+                "id": checkpoint.id,
+                "status": "uploading",
+                "sequence": checkpoint.sequence,
+                "archive": grant["archive"],
+                "manifest": grant["manifest"],
+            },
+            headers=NO_CACHE,
+        )
+    except (
+        CheckpointMissingError,
+        CheckpointConflictError,
+        InvalidCheckpointObjectsError,
+        CrewLeaseFencedError,
+        SQLAlchemyError,
+        BotoCoreError,
+        ClientError,
+    ) as error:
+        raise _map_error(error) from None
+
+
+@router.post("/crew/host-checkpoint/complete", dependencies=[Depends(enabled)])
+async def host_checkpoint_complete(
+    request: Request,
+    body: HostCheckpointComplete,
+    context: Annotated[TokenContext, Depends(get_token_context)],
+    store: Annotated[CrewCheckpointStore, Depends(get_store)],
+    storage: Annotated[VersionedCheckpointObjects, Depends(get_objects)],
+):
+    """Verify the uploaded exact versions and publish the checkpoint as the owner's latest."""
+    _owner, owner_key, _predecessor = await _host_checkpoint_binding(request, context, store)
+    if set(body.objects) != {"archive", "manifest"}:
+        raise _map_error(CheckpointMissingError("incomplete receipt"))
+    identity = HostCheckpointIdentity(owner_key, body.checkpoint_id, hashlib.sha256(body.checkpoint_id.encode()).hexdigest())
+    try:
+        record = await store.complete(body.checkpoint_id, identity, {label: item.model_dump() for label, item in body.objects.items()}, storage)
+        return JSONResponse({"id": record.id, "status": record.status}, headers=NO_CACHE)
+    except (
+        CheckpointMissingError,
+        CheckpointConflictError,
+        InvalidCheckpointObjectsError,
+        CrewLeaseFencedError,
+        SQLAlchemyError,
+        BotoCoreError,
+        ClientError,
+    ) as error:
+        raise _map_error(error) from None
 
 
 @router.post("/v1/crew/checkpoints", dependencies=[Depends(enabled)])

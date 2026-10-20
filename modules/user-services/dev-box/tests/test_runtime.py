@@ -520,6 +520,8 @@ def enable_host_policies(provider, *, gateway=True, run_table_key=False):
                         f"{provider.manifest['gateway_execute_arn']}/POST/agent/crew/host-restore/grant",
                         f"{provider.manifest['gateway_execute_arn']}/POST/agent/crew/host-restore/release",
                         f"{provider.manifest['gateway_execute_arn']}/POST/agent/crew/tools",
+                        f"{provider.manifest['gateway_execute_arn']}/POST/agent/crew/host-checkpoint/begin",
+                        f"{provider.manifest['gateway_execute_arn']}/POST/agent/crew/host-checkpoint/complete",
                     ],
                 }
             ]
