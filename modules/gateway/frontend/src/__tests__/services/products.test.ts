@@ -1,11 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiClient } from '@/services/api';
-import { addPortfolioMembership, closePortfolioMembership, createProduct, createScope, getOnboarding, getProduct, linkScope, listInitiatives, listProductContributions, listPortfolioMemberships, listPortfolios, listProducts, listProductScopes, listProjectBindings, listProjects, startOnboarding, guideOnboarding, unlinkScope, updateProduct, updateProject } from '@/services/products';
+import { addPortfolioMembership, closePortfolioMembership, createProduct, createScope, getOnboarding, getProduct, inspectProductPipelines, linkScope, listInitiatives, listProductContributions, listPortfolioMemberships, listPortfolios, listProducts, listProductScopes, listProjectBindings, listProjects, startOnboarding, guideOnboarding, unlinkScope, updateProduct, updateProject } from '@/services/products';
 
 vi.mock('@/services/api', () => ({ apiClient: { get: vi.fn(), request: vi.fn() } }));
 
 describe('Product API client', () => {
   beforeEach(() => vi.resetAllMocks());
+
+  it('requests only a paged repository-scoped pipeline read', async () => {
+    await inspectProductPipelines('product-1', 'project-1', { kind: 'github_installation', id: 'install-1' }, '35', '2');
+    expect(apiClient.get).toHaveBeenCalledWith(
+      '/v1/products/product-1/projects/project-1/sources?connection_kind=github_installation&connection_id=install-1&pipeline_repository_id=35&resource_cursor=2',
+    );
+    expect(apiClient.request).not.toHaveBeenCalled();
+  });
 
   it('uses catalog authorization, pinned references and revision preconditions for Portfolio membership', async () => {
     const portfolio = { tenant_id: 'tenant-a', project_id: 'project-a', source_connection_id: 'adp.catalog',

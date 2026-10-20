@@ -4,6 +4,7 @@ import asyncio
 import json
 import re
 from datetime import UTC, datetime
+from urllib.parse import quote
 
 import httpx
 from botocore.exceptions import BotoCoreError, ClientError
@@ -120,7 +121,7 @@ async def authorized_connections(db, actor):
                     "provider": "github",
                     "label": safe_name(mapping.provider_scope_id) or "[unavailable]",
                     "health": "unverified",
-                    "capabilities": ["repository"],
+                    "capabilities": ["repository", "pipeline"],
                 },
                 mapping,
             )
@@ -214,6 +215,87 @@ async def github_resources(mapping, *, page=1, limit=100, client=None):
                 return valid, str(page), "unavailable"
             return valid, next_cursor, "partial" if next_cursor else "complete"
     except (TimeoutError, httpx.HTTPError, ValueError, TypeError) as exc:
+        if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (401, 403, 404):
+            return [], None, "denied"
+        return [], None, "unavailable"
+    finally:
+        if close_client:
+            await client.aclose()
+
+
+async def github_pipeline_resources(mapping, repository_id, *, page=1, limit=100, workflow_id=None, client=None):
+    """Read workflows only inside one repository proved accessible to this installation."""
+    from src.admin.connections.service import _get_github_app_credentials
+
+    installation_id = github_account_id(mapping.installation_id)
+    repository_id = github_account_id(repository_id)
+    if not installation_id or not repository_id:
+        return [], None, "denied"
+    close_client = client is None
+    if client is None:
+        app_id, private_key = _get_github_app_credentials()
+        if not app_id or not private_key:
+            return [], None, "unavailable"
+        client = GitHubAppClient(app_id, private_key)
+    try:
+        async with asyncio.timeout(30):
+            installation = await client.get_installation(int(installation_id))
+            account = installation.get("account") or {}
+            account_id = github_account_id(account.get("id"))
+            if (
+                github_account_id(installation.get("id")) != installation_id
+                or not account_id
+                or mapping.provider_scope_id not in (account_id, account.get("login"))
+            ):
+                return [], None, "denied"
+            repository = await client.get_installation_repository(int(installation_id), int(repository_id))
+            owner = repository.get("owner") or {}
+            owner_login, name = owner.get("login"), repository.get("name")
+            if (
+                github_account_id(repository.get("id")) != repository_id
+                or github_account_id(owner.get("id")) != account_id
+                or not isinstance(owner_login, str)
+                or not re.fullmatch(r"[A-Za-z0-9-]{1,39}", owner_login)
+                or not isinstance(name, str)
+                or not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", name)
+                or name in (".", "..")
+            ):
+                return [], None, "denied"
+            base = f"/repos/{quote(owner_login, safe='')}/{quote(name, safe='')}/actions/workflows"
+            if workflow_id is not None:
+                workflow_id = github_account_id(workflow_id)
+                if not workflow_id:
+                    return [], None, "denied"
+                data = await client.installation_request(int(installation_id), "GET", f"{base}/{workflow_id}")
+                workflows, total = [data], 1
+            else:
+                data = await client.installation_request(int(installation_id), "GET", f"{base}?per_page={limit}&page={page}")
+                workflows, total = data.get("workflows"), data.get("total_count")
+            if not isinstance(workflows, list) or len(workflows) > limit:
+                return [], None, "unavailable"
+            observed_at = utcnow().isoformat().replace("+00:00", "Z")
+            resources = []
+            for workflow in workflows:
+                if not isinstance(workflow, dict) or not github_account_id(workflow.get("id")) or not safe_native(workflow.get("updated_at")):
+                    return [], None, "unavailable"
+                if workflow_id is not None and github_account_id(workflow["id"]) != workflow_id:
+                    return [], None, "denied"
+                resources.append(
+                    {
+                        "kind": "pipeline",
+                        "namespace": account_id,
+                        "native_id": github_account_id(workflow["id"]),
+                        "repository_id": repository_id,
+                        "name": safe_name(workflow.get("name")) or "[unnamed]",
+                        "source_revision": workflow["updated_at"],
+                        "observed_at": observed_at,
+                    }
+                )
+            continuation = (
+                str(page + 1) if workflow_id is None and len(workflows) == limit and (not isinstance(total, int) or page * limit < total) else None
+            )
+            return resources, continuation, "partial" if continuation else "complete"
+    except (TimeoutError, httpx.HTTPStatusError, httpx.TimeoutException, ValueError, TypeError, KeyError, AttributeError) as exc:
         if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (401, 403, 404):
             return [], None, "denied"
         return [], None, "unavailable"

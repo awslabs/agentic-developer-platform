@@ -193,6 +193,32 @@ export const startOnboarding = (productId: string, projectId: string, revision: 
 export const getOnboarding = (productId: string, projectId: string, sessionId: string) =>
   apiClient.get<OnboardingSession>(`/v1${productPath(productId, projectId)}/onboarding-sessions/${encodeURIComponent(sessionId)}`);
 
+export interface RepositoryPlan {
+  connection_ref: { kind: 'github_installation'; id: string };
+  owner_native_id: string; name: string; visibility: 'private' | 'public' | 'internal';
+  template_ref: RecordReference; protections_ref: RecordReference; confirmed: boolean;
+}
+
+export const repositoryOptions = (productId: string, projectId: string, sessionId: string, connectionId: string, templateId: string) =>
+  apiClient.get<Pick<RepositoryPlan, 'connection_ref' | 'owner_native_id' | 'template_ref' | 'protections_ref'> & { protections: Record<string, unknown> }>(
+    `/v1${productPath(productId, projectId)}/onboarding-sessions/${encodeURIComponent(sessionId)}/repository-options?${new URLSearchParams({ connection_id: connectionId, template_id: templateId })}`);
+
+export const previewRepository = (productId: string, projectId: string, sessionId: string, revision: number, plan: RepositoryPlan, receipt: string) =>
+  apiClient.request<{ id: string; revision: number; repository_plan: RepositoryPlan }>(
+    `/v1${productPath(productId, projectId)}/onboarding-sessions/${encodeURIComponent(sessionId)}/repository-plans`, {
+      method: 'POST', headers: { 'Idempotency-Key': receipt, 'If-Profile-Revision': String(revision) },
+      body: { repository_plan: plan },
+    });
+
+export const confirmRepository = (productId: string, projectId: string, sessionId: string, revision: number,
+  previewId: string, plan: RepositoryPlan, receipt: string) =>
+  apiClient.request<{ id: string; state: string; repository?: { native_id: string } }>(
+    `/v1${productPath(productId, projectId)}/onboarding-sessions/${encodeURIComponent(sessionId)}/handoffs`, {
+      method: 'POST', headers: { 'Idempotency-Key': receipt, 'If-Profile-Revision': String(revision) },
+      body: { target: 'repository_create', action: 'create_repository', preview_id: previewId,
+        repository_plan: { ...plan, confirmed: true } },
+    });
+
 export interface OnboardingProposal {
   id: string; base_revision: number; product: Record<string, unknown>; remaining_paths: string[]; expires_at: string;
 }
@@ -229,6 +255,7 @@ export const setFinancialsApplicabilityStep = (
 export interface SourceResource {
   kind: 'repository' | 'tracker' | 'document' | 'environment' | 'pipeline' | 'support';
   namespace: string; native_id: string; name: string; source_revision: string;
+  repository_id?: string;
   verified_environment?: { account_id: string; regions: string[]; role_ref: string };
 }
 export interface ProductSource {
@@ -250,12 +277,19 @@ export const inspectProductSource = (productId: string, projectId: string, conne
     connection_kind: connection.kind, connection_id: connection.id, ...(resourceCursor ? { resource_cursor: resourceCursor } : {}),
   }).toString()}`);
 
+export const inspectProductPipelines = (productId: string, projectId: string, connection: ProductSource['connection_ref'], repositoryId: string, resourceCursor?: string) =>
+  apiClient.get<{ items: ProductSource[] }>(`/v1${productPath(productId, projectId)}/sources?${new URLSearchParams({
+    connection_kind: connection.kind, connection_id: connection.id, pipeline_repository_id: repositoryId,
+    ...(resourceCursor ? { resource_cursor: resourceCursor } : {}),
+  }).toString()}`);
+
 export const listSourceBindings = (productId: string, projectId: string) =>
   apiClient.get<{ items: SourceBinding[] }>(`/v1${productPath(productId, projectId)}/bindings`);
 
 export const bindProductSource = (productId: string, projectId: string, revision: number, selection: {
   kind: SourceResource['kind']; provider: string; namespace: string; native_id: string;
   connection_ref: ProductSource['connection_ref']; environment?: { name: string; environment_class: string; production: boolean };
+  repository_id?: string; source_revision?: string;
 }, receipt = productReceipt()) => apiClient.request<SourceBinding>(`/v1${productPath(productId, projectId)}/bindings`, {
   method: 'POST', headers: { 'Idempotency-Key': receipt, 'If-Profile-Revision': String(revision) }, body: selection,
 });

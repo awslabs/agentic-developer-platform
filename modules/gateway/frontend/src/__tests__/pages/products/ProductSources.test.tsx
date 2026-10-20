@@ -2,10 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import ProductSources from '@/pages/products/ProductSources';
-import { bindProductSource, getProduct, inspectProductSource, listProductSources, listSourceBindings, type ProductSource } from '@/services/products';
+import { bindProductSource, getProduct, inspectProductPipelines, inspectProductSource, listProductSources, listSourceBindings, type ProductSource } from '@/services/products';
 
 vi.mock('@/services/products', () => ({
   bindProductSource: vi.fn(), getProduct: vi.fn(), inspectProductSource: vi.fn(),
+  inspectProductPipelines: vi.fn(),
   listProductSources: vi.fn(), listSourceBindings: vi.fn(), productReceipt: () => 'i10_browser_receipt_123',
 }));
 
@@ -54,7 +55,7 @@ describe('Product sources', () => {
   it('loads subsequent connection and resource pages before offering their native IDs', async () => {
     const nextConnection: ProductSource = {
       connection_ref: { kind: 'github_installation', id: 'connection-2' }, provider: 'github',
-      label: 'Existing GitHub', health: 'unverified', coverage: 'unavailable', capabilities: ['repository'],
+      label: 'Existing GitHub', health: 'unverified', coverage: 'unavailable', capabilities: ['repository', 'pipeline'],
     };
     const firstPage: ProductSource = { ...nextConnection, coverage: 'partial', resource_cursor: '2', resources: [
       { kind: 'repository', namespace: '27', native_id: '101', name: 'first', source_revision: 'rev-1' },
@@ -77,6 +78,47 @@ describe('Product sources', () => {
     expect(await screen.findByText('repository: second · 102')).toBeInTheDocument();
     expect(screen.getByText('repository: first · 101')).toBeInTheDocument();
     expect(inspectProductSource).toHaveBeenCalledWith('product-1', 'project-1', nextConnection.connection_ref, '2');
+  });
+
+  it('selects a discovered existing pipeline without asking for provider write authority', async () => {
+    const connection: ProductSource = { connection_ref: { kind: 'github_installation', id: 'connection-2' }, provider: 'github',
+      label: 'Existing GitHub', health: 'healthy', coverage: 'complete', capabilities: ['repository', 'pipeline'] };
+    vi.mocked(listProductSources).mockResolvedValue({ items: [connection], next_cursor: null });
+    vi.mocked(inspectProductSource).mockResolvedValue({ items: [{ ...connection, resources: [
+      { kind: 'repository', namespace: '27', native_id: '35', name: 'existing', source_revision: 'repo-rev' },
+    ] }] });
+    vi.mocked(inspectProductPipelines).mockResolvedValue({ items: [{ ...connection, resources: [
+      { kind: 'pipeline', namespace: '27', native_id: '77', name: 'Existing build', source_revision: 'pipeline-rev', repository_id: '35' },
+    ] }] });
+    renderPicker();
+    fireEvent.click(await screen.findByRole('button', { name: /Inspect Existing GitHub/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Inspect existing pipelines' }));
+    expect(await screen.findByText('pipeline: Existing build · 77')).toBeInTheDocument();
+    expect(inspectProductPipelines).toHaveBeenCalledWith('product-1', 'project-1', connection.connection_ref, '35');
+    fireEvent.click(screen.getByRole('button', { name: 'Select pipeline' }));
+    await waitFor(() => expect(bindProductSource).toHaveBeenCalledWith('product-1', 'project-1', 1, {
+      kind: 'pipeline', provider: 'github', namespace: '27', native_id: '77', connection_ref: connection.connection_ref,
+      repository_id: '35', source_revision: 'pipeline-rev',
+    }, 'i10_browser_receipt_123'));
+  });
+
+  it('discards a pipeline response after selecting a different connection', async () => {
+    const github: ProductSource = { connection_ref: { kind: 'github_installation', id: 'connection-2' }, provider: 'github',
+      label: 'Existing GitHub', health: 'healthy', coverage: 'complete', capabilities: ['repository', 'pipeline'] };
+    vi.mocked(listProductSources).mockResolvedValue({ items: [github, aws], next_cursor: null });
+    vi.mocked(inspectProductSource).mockImplementation(async (_product, _project, connection) => ({ items: connection.kind === 'credential'
+      ? [discovered] : [{ ...github, resources: [{ kind: 'repository', namespace: '27', native_id: '35', name: 'existing', source_revision: 'repo-rev' }] }] }));
+    let resolvePipelines!: (page: { items: ProductSource[] }) => void;
+    vi.mocked(inspectProductPipelines).mockReturnValue(new Promise((resolve) => { resolvePipelines = resolve; }));
+    renderPicker();
+    fireEvent.click(await screen.findByRole('button', { name: /Inspect Existing GitHub/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Inspect existing pipelines' }));
+    fireEvent.click(screen.getByRole('button', { name: /Inspect Test AWS/ }));
+    await screen.findByText(/Verified account 123456789012/);
+    await act(async () => resolvePipelines({ items: [{ ...github, resources: [
+      { kind: 'pipeline', namespace: '27', native_id: '77', repository_id: '35', name: 'Existing build', source_revision: 'pipeline-rev' },
+    ] }] }));
+    expect(screen.queryByRole('button', { name: 'Select pipeline' })).not.toBeInTheDocument();
   });
 
   it('clears old source details on Project switch and revoked reload', async () => {

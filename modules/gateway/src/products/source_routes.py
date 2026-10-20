@@ -52,11 +52,15 @@ class BindingInput(BaseModel):
     namespace: str = Field(min_length=1, max_length=512)
     native_id: str = Field(min_length=1, max_length=512)
     environment: EnvironmentSelection | None = None
+    repository_id: str | None = Field(default=None, max_length=20)
+    source_revision: str | None = Field(default=None, max_length=512)
 
     @model_validator(mode="after")
     def validate_selection(self):
         if self.kind == "environment" and self.environment is None:
             raise ValueError("environment selection requires environment metadata")
+        if self.kind == "pipeline" and (not self.repository_id or not self.source_revision):
+            raise ValueError("pipeline selection requires a discovered repository and revision")
         if any(not value or value != value.strip() for value in (self.namespace, self.native_id)):
             raise ValueError("native identities cannot be blank or padded")
         return self
@@ -238,6 +242,7 @@ async def list_sources(
     connection_id: str | None = None,
     connection_kind: Literal["github_installation", "credential"] | None = None,
     resource_cursor: str | None = Query(None, max_length=2048),
+    pipeline_repository_id: str | None = Query(None, max_length=20),
     secrets_manager: SecretsManagerHelper = Depends(get_secrets_manager),
     db: AsyncSession = Depends(get_db),
     actor: TokenContext = Depends(get_current_user),
@@ -246,6 +251,7 @@ async def list_sources(
         associated_records,
         authorized_connections,
         aws_environment,
+        github_pipeline_resources,
         github_resources,
         gitlab_resources,
     )
@@ -253,14 +259,19 @@ async def list_sources(
     _, product, project = await scoped_product(db, actor, product_id, project_id)
     if (connection_id is None) != (connection_kind is None) or (resource_cursor is not None and connection_id is None):
         raise HTTPException(400, detail={"code": "invalid_cursor"})
+    if pipeline_repository_id is not None and (
+        connection_kind != "github_installation" or not pipeline_repository_id.isascii() or not pipeline_repository_id.isdecimal()
+    ):
+        raise HTTPException(400, detail={"code": "invalid_cursor"})
     connections = await authorized_connections(db, actor)
     if connection_id is not None:
         matches = [pair for pair in connections if pair[0]["connection_ref"] == {"kind": connection_kind, "id": connection_id}]
         if not matches:
             raise HTTPException(404, detail={"code": "not_found"})
         source, connection = matches[0]
+        installation_id = connection.installation_id if connection_kind == "github_installation" else None
         linked = await associated_records(db, actor, project, connection_id)
-        if resource_cursor is not None and resource_cursor.startswith("linked:"):
+        if pipeline_repository_id is None and resource_cursor is not None and resource_cursor.startswith("linked:"):
             if source["provider"] == "aws":
                 raise HTTPException(400, detail={"code": "invalid_cursor"})
             offset = resource_cursor.removeprefix("linked:")
@@ -275,7 +286,19 @@ async def list_sources(
                 raise HTTPException(404, detail={"code": "not_found"})
             headers(response, product.revision)
             return {"items": [source], "next_cursor": None, "coverage": "partial"}
-        if source["provider"] == "github" and connection_kind == "github_installation":
+        if pipeline_repository_id is not None and source["provider"] == "github" and connection_kind == "github_installation":
+            if resource_cursor is not None and (
+                not resource_cursor.isascii() or not resource_cursor.isdecimal() or not 1 <= int(resource_cursor) <= 100000
+            ):
+                raise HTTPException(400, detail={"code": "invalid_cursor"})
+            resources, continuation, coverage = await github_pipeline_resources(
+                connection, pipeline_repository_id, page=int(resource_cursor or 1), limit=limit
+            )
+            source.update(resources=resources, coverage=coverage)
+            if continuation:
+                source["resource_cursor"] = continuation
+            linked = []
+        elif source["provider"] == "github" and connection_kind == "github_installation":
             if resource_cursor is not None and (
                 not resource_cursor.isascii() or not resource_cursor.isdecimal() or not 1 <= int(resource_cursor) <= 100000
             ):
@@ -311,6 +334,8 @@ async def list_sources(
             None,
         )
         if current is None:
+            raise HTTPException(404, detail={"code": "not_found"})
+        if installation_id is not None and current.installation_id != installation_id:
             raise HTTPException(404, detail={"code": "not_found"})
         if source["provider"] == "aws":
             try:
@@ -452,6 +477,19 @@ async def create_binding(
             raise HTTPException(409, detail={"code": "connection_not_verified"})
         if (selection.namespace, selection.native_id) != (verified_environment["namespace"], verified_environment["native_id"]):
             raise HTTPException(422, detail={"code": "invalid_environment_selection"})
+    if selection.kind == "pipeline":
+        from src.product_onboarding.source_discovery import github_pipeline_resources
+
+        if selection.provider != "github" or selection.connection_ref.kind != "github_installation":
+            raise HTTPException(404, detail={"code": "connection_unavailable"})
+        resources, _, coverage = await github_pipeline_resources(connection, selection.repository_id, workflow_id=selection.native_id)
+        if coverage != "complete" or len(resources) != 1:
+            raise HTTPException(404, detail={"code": "source_unavailable"})
+        if (resources[0]["namespace"], resources[0]["source_revision"]) != (selection.namespace, selection.source_revision):
+            raise HTTPException(409, detail={"code": "source_changed"})
+        current = await connection_access(db, actor, binding, lock=True)
+        if current is None or current.installation_id != connection.installation_id or current.provider_scope_id != connection.provider_scope_id:
+            raise HTTPException(404, detail={"code": "connection_unavailable"})
     existing = await db.scalar(
         select(ProductSourceBinding).where(
             ProductSourceBinding.tenant_id == actor.org_id,

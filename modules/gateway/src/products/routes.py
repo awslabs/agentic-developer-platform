@@ -602,7 +602,7 @@ async def change_lifecycle(
             .where(
                 ProductOperation.tenant_id == actor.org_id,
                 ProductOperation.product_id == product_id,
-                ProductOperation.state.in_(["pending", "running", "waiting_external"]),
+                ProductOperation.state.in_(["pending", "running", "waiting_external", "outcome_unknown"]),
             )
             .values(state="cancelled", updated_at=now)
         )

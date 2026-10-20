@@ -176,7 +176,8 @@ async def source_picker_coverage(test_client, db_session, test_engine, app, sour
     baseline = await test_client.get(root + "/sources")
     assert baseline.status_code == 200
     assert any(item["provider"] == "aws" and item["capabilities"] == ["environment"] for item in baseline.json()["items"])
-    assert all("pipeline" not in item["capabilities"] and "support" not in item["capabilities"] for item in baseline.json()["items"])
+    assert all("pipeline" not in item["capabilities"] for item in baseline.json()["items"] if item["provider"] == "aws")
+    assert all("support" not in item["capabilities"] for item in baseline.json()["items"])
     query = {"connection_kind": "credential", "connection_id": credential.id}
     aws = (await test_client.get(root + "/sources", params=query)).json()["items"][0]
     assert aws["coverage"] == "partial" and aws["health"] == "healthy"
@@ -228,7 +229,7 @@ async def source_picker_coverage(test_client, db_session, test_engine, app, sour
         ).strip(),
     )
     record_property("fixture_clock", verified_at.isoformat())
-    record_property("observation", "Partial AWS scope yielded one native region; absent adapters yielded no pipeline/support refs")
+    record_property("observation", "Partial AWS scope yielded one native region; AWS has no pipeline/support adapter")
     record_property(
         "attempt_report", "Separate gateway/CLI coverage reads and independent persisted Project/Product readback after unavailable source"
     )
@@ -246,7 +247,11 @@ async def test_unavailable_adapters_do_not_fabricate_resources(test_client, db_s
     assert response.json()["items"][0]["health"] == "unverified"
     assert "resources" not in response.json()["items"][0]
     assert (
-        await test_client.post(path, json={**selection, "kind": "pipeline", "environment": None}, headers=mutation(1, "i10_pipeline_unverified_123"))
+        await test_client.post(
+            path,
+            json={**selection, "kind": "pipeline", "environment": None, "repository_id": "35", "source_revision": "rev"},
+            headers=mutation(1, "i10_pipeline_unverified_123"),
+        )
     ).status_code == 404
     assert (await db_session.scalar(select(func.count()).select_from(ProductSourceBinding))) == 0
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { bindProductSource, getProduct, inspectProductSource, listProductSources, listSourceBindings, productReceipt, type ProductSource, type SourceBinding, type SourceResource } from '@/services/products';
+import { bindProductSource, confirmRepository, getProduct, inspectProductPipelines, inspectProductSource, listProductSources, listSourceBindings, previewRepository, productReceipt, repositoryOptions, startOnboarding, type ProductSource, type RepositoryPlan, type SourceBinding, type SourceResource } from '@/services/products';
 
 type Props = { productId: string; projectId: string; onSaved: () => void };
 
@@ -9,26 +9,34 @@ export default function ProductSources({ productId, projectId, onSaved }: Props)
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
   const loadVersion = useRef(0);
+  const pipelineVersion = useRef(0);
   const [sources, setSources] = useState<ProductSource[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [selected, setSelected] = useState<ProductSource | null>(null);
+  const [pipelineSelection, setPipelineSelection] = useState<{ repositoryId: string; source: ProductSource } | null>(null);
   const [bindings, setBindings] = useState<SourceBinding[]>([]);
   const [coverage, setCoverage] = useState<'loading' | 'ready' | 'unavailable'>('loading');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [environmentName, setEnvironmentName] = useState('');
   const [environmentClass, setEnvironmentClass] = useState<'development' | 'test' | 'staging' | 'production' | 'other'>('development');
+  const [repositoryName, setRepositoryName] = useState('');
+  const [repositoryVisibility, setRepositoryVisibility] = useState<'private' | 'public' | 'internal'>('private');
+  const [repositoryPreview, setRepositoryPreview] = useState<{ id: string; sessionId: string; revision: number; plan: RepositoryPlan; protections: Record<string, unknown>; receipt: string } | null>(null);
   const pending = useRef<{ resource: SourceResource; source: ProductSource; revision: number; receipt: string; environmentName: string; environmentClass: string } | null>(null);
 
   const load = useCallback(async () => {
     const version = ++loadVersion.current;
+    ++pipelineVersion.current;
     setBusy(false);
     setCoverage('loading');
     setSelected(null);
+    setPipelineSelection(null);
     setSources([]);
     setNextCursor(null);
     setBindings([]);
     setMessage('');
+    setRepositoryPreview(null);
     try {
       const [page, saved] = await Promise.all([listProductSources(productId, projectId), listSourceBindings(productId, projectId)]);
       if (scopeRef.current !== scope || loadVersion.current !== version) return;
@@ -43,6 +51,7 @@ export default function ProductSources({ productId, projectId, onSaved }: Props)
 
   useEffect(() => {
     pending.current = null;
+    setRepositoryPreview(null);
     void load();
   }, [load]);
 
@@ -64,8 +73,11 @@ export default function ProductSources({ productId, projectId, onSaved }: Props)
 
   async function inspect(source: ProductSource) {
     const version = loadVersion.current;
+    ++pipelineVersion.current;
     setSelected(null);
+    setPipelineSelection(null);
     setMessage('');
+    setRepositoryPreview(null);
     try {
       const page = await inspectProductSource(productId, projectId, source.connection_ref);
       if (scopeRef.current === scope && loadVersion.current === version) setSelected(page.items[0] ?? null);
@@ -99,6 +111,46 @@ export default function ProductSources({ productId, projectId, onSaved }: Props)
     }
   }
 
+  async function inspectPipelines(repository: SourceResource) {
+    if (!selected || busy) return;
+    const version = loadVersion.current;
+    const request = ++pipelineVersion.current;
+    setPipelineSelection(null);
+    try {
+      const page = await inspectProductPipelines(productId, projectId, selected.connection_ref, repository.native_id);
+      if (scopeRef.current === scope && loadVersion.current === version && pipelineVersion.current === request && page.items[0]) {
+        setPipelineSelection({ repositoryId: repository.native_id, source: page.items[0] });
+      }
+    } catch {
+      if (scopeRef.current === scope && loadVersion.current === version && pipelineVersion.current === request) {
+        setMessage('Pipeline read access unavailable. Existing repository selection remains available.');
+      }
+    }
+  }
+
+  async function morePipelines() {
+    if (!pipelineSelection?.source.resource_cursor || busy) return;
+    const version = loadVersion.current;
+    const request = pipelineVersion.current;
+    setBusy(true);
+    try {
+      const { repositoryId, source } = pipelineSelection;
+      const page = await inspectProductPipelines(productId, projectId, source.connection_ref, repositoryId, source.resource_cursor);
+      if (scopeRef.current !== scope || loadVersion.current !== version || pipelineVersion.current !== request) return;
+      const next = page.items[0];
+      if (!next || next.coverage === 'denied' || next.coverage === 'unavailable') {
+        setPipelineSelection(null);
+        setMessage('Pipeline read access changed. Inspect the repository again.');
+        return;
+      }
+      setPipelineSelection({ repositoryId, source: { ...next, resources: [...(source.resources ?? []), ...(next.resources ?? [])] } });
+    } catch {
+      if (scopeRef.current === scope && pipelineVersion.current === request) setPipelineSelection(null);
+    } finally {
+      if (scopeRef.current === scope) setBusy(false);
+    }
+  }
+
   async function choose(source: ProductSource, resource: SourceResource) {
     if (busy || !source.resources?.some((item) => item.kind === resource.kind && item.native_id === resource.native_id
       && item.namespace === resource.namespace && item.source_revision === resource.source_revision)) return;
@@ -126,6 +178,7 @@ export default function ProductSources({ productId, projectId, onSaved }: Props)
       const saved = await bindProductSource(productId, projectId, write.revision, {
         kind: resource.kind, provider: source.provider, namespace: resource.namespace, native_id: resource.native_id,
         connection_ref: source.connection_ref,
+        ...(resource.kind === 'pipeline' ? { repository_id: resource.repository_id, source_revision: resource.source_revision } : {}),
         ...(resource.kind === 'environment' ? { environment: {
           name: write.environmentName, environment_class: write.environmentClass, production: write.environmentClass === 'production',
         } } : {}),
@@ -148,6 +201,59 @@ export default function ProductSources({ productId, projectId, onSaved }: Props)
   }
 
   const hasAdapter = (kind: string) => sources.some((source) => source.capabilities.includes(kind));
+
+  async function prepareRepository(source: ProductSource, resource: SourceResource) {
+    if (busy || source.connection_ref.kind !== 'github_installation' || !repositoryName.trim()) return;
+    const version = loadVersion.current;
+    setBusy(true);
+    setMessage('');
+    setRepositoryPreview(null);
+    try {
+      const profile = await getProduct(productId, projectId);
+      const session = await startOnboarding(productId, projectId, profile.revision);
+      const options = await repositoryOptions(productId, projectId, session.id, source.connection_ref.id, resource.native_id);
+      const plan: RepositoryPlan = { connection_ref: { kind: 'github_installation', id: source.connection_ref.id },
+        owner_native_id: options.owner_native_id, name: repositoryName.trim(), visibility: repositoryVisibility,
+        template_ref: options.template_ref, protections_ref: options.protections_ref, confirmed: false };
+      const saved = await previewRepository(productId, projectId, session.id, profile.revision, plan, productReceipt());
+      if (scopeRef.current === scope && loadVersion.current === version) {
+        setRepositoryPreview({ id: saved.id, sessionId: session.id, revision: saved.revision, plan: saved.repository_plan,
+          protections: options.protections, receipt: productReceipt() });
+      }
+    } catch {
+      if (scopeRef.current === scope && loadVersion.current === version) setMessage('Repository template or protections changed or cannot be read. Nothing was created.');
+    } finally {
+      if (scopeRef.current === scope && loadVersion.current === version) setBusy(false);
+    }
+  }
+
+  async function createRepository() {
+    if (busy || !repositoryPreview) return;
+    const version = loadVersion.current;
+    setBusy(true);
+    try {
+      const outcome = await confirmRepository(productId, projectId, repositoryPreview.sessionId, repositoryPreview.revision,
+        repositoryPreview.id, repositoryPreview.plan, repositoryPreview.receipt);
+      if (scopeRef.current === scope && loadVersion.current === version) {
+        setRepositoryPreview(null);
+        setMessage(outcome.state === 'succeeded' && outcome.repository
+          ? `Repository created with native ID ${outcome.repository.native_id}.`
+          : 'Repository outcome is uncertain. Inspect the saved operation before trying again; do not start a new creation.');
+        onSaved();
+      }
+    } catch (failure) {
+      if (scopeRef.current === scope && loadVersion.current === version) {
+        const status = (failure as { status?: number }).status;
+        if (status === 409 || status === 412) {
+          setRepositoryPreview(null);
+          setMessage('Repository plan or source changed. Refresh and preview again; no new repository was created.');
+        } else setMessage('Repository outcome is uncertain. Inspect saved operations before trying again.');
+      }
+    } finally {
+      if (scopeRef.current === scope && loadVersion.current === version) setBusy(false);
+    }
+  }
+
   return <section aria-label="Project sources" className="space-y-2 rounded-lg border p-4">
     <h2 className="text-xl font-semibold">Existing Project sources</h2>
     <p>Sources are read-only until you choose a discovered native ID. Product saving does not require a source.</p>
@@ -175,8 +281,34 @@ export default function ProductSources({ productId, projectId, onSaved }: Props)
           </select></label>
         </>}
         <button type="button" disabled={busy || (resource.kind === 'environment' && !environmentName.trim())} onClick={() => void choose(selected, resource)}>Select {resource.kind}</button>
+        {resource.kind === 'repository' && selected.connection_ref.kind === 'github_installation' &&
+          <button type="button" disabled={busy} onClick={() => void inspectPipelines(resource)}>Inspect existing pipelines</button>}
+        {resource.kind === 'repository' && selected.connection_ref.kind === 'github_installation' &&
+          <button type="button" disabled={busy || !repositoryName.trim()} onClick={() => void prepareRepository(selected, resource)}>Preview creation from this template</button>}
       </div>)}
       {selected.resource_cursor && <button type="button" disabled={busy} onClick={() => void moreResources()}>More resources</button>}
+    </div>}
+    {pipelineSelection && <div aria-label="Existing pipelines">
+      <p>Existing pipelines for repository {pipelineSelection.repositoryId} · {pipelineSelection.source.coverage} coverage</p>
+      {(pipelineSelection.source.coverage === 'denied' || pipelineSelection.source.coverage === 'unavailable') && <p role="alert">Pipeline read access unavailable; no provider configuration changed.</p>}
+      {pipelineSelection.source.resources?.map((resource) => <div key={`${resource.native_id}:${resource.source_revision}`}>
+        <p>pipeline: {resource.name} · {resource.native_id}</p>
+        <button type="button" disabled={busy} onClick={() => void choose(pipelineSelection.source, resource)}>Select pipeline</button>
+      </div>)}
+      {pipelineSelection.source.resource_cursor && <button type="button" disabled={busy} onClick={() => void morePipelines()}>More pipelines</button>}
+    </div>}
+    {selected?.connection_ref.kind === 'github_installation' && <div>
+      <label>New repository name <input value={repositoryName} onChange={(event) => { setRepositoryName(event.target.value); setRepositoryPreview(null); }} /></label>
+      <label>Visibility <select value={repositoryVisibility} onChange={(event) => { setRepositoryVisibility(event.target.value as typeof repositoryVisibility); setRepositoryPreview(null); }}>
+        <option value="private">Private</option><option value="public">Public</option><option value="internal">Internal</option>
+      </select></label>
+    </div>}
+    {repositoryPreview && <div aria-label="Repository creation preview">
+      <p>Owner ID {repositoryPreview.plan.owner_native_id} · {repositoryPreview.plan.name} · {repositoryPreview.plan.visibility}</p>
+      <p>Template ID {repositoryPreview.plan.template_ref.record_id} at {repositoryPreview.plan.template_ref.record_revision}</p>
+      <p>Protections revision {repositoryPreview.plan.protections_ref.record_revision}</p>
+      <pre>{JSON.stringify(repositoryPreview.protections, null, 2)}</pre>
+      <button type="button" disabled={busy} onClick={() => void createRepository()}>Confirm and create this repository</button>
     </div>}
     {bindings.map((binding) => <p key={binding.id}>{binding.selection ? `${binding.selection.kind}: ${binding.selection.native_id}` : 'Restricted source'} · {binding.status}</p>)}
     {message && <p role="status">{message}</p>}

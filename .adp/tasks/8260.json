@@ -1,0 +1,683 @@
+{
+  "version": 2,
+  "issue": 8260,
+  "updated_at": "2026-10-20T15:34:07.601Z",
+  "node_address": "product-onboarding-8141/epic-8141/b07-build/i13",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "create",
+      "title": "Create only the repository the user explicitly approves",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "AC-01-t0"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "recover",
+      "title": "Recover the original repository without duplicate effects",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "AC-02-t0",
+        "AC-02-c2",
+        "AC-02-t3"
+      ],
+      "completed": 9,
+      "total": 9
+    },
+    {
+      "id": "adopt",
+      "title": "Adopt existing assets without changing or deleting them",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "AC-03-t0"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "base-merge",
+      "title": "Preserve repository workflows alongside current onboarding guidance",
+      "status": "done",
+      "taskIds": [
+        "merge-base-c1",
+        "merge-base-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "ci-format",
+      "title": "Pass the required formatting check without changing repository behavior",
+      "status": "done",
+      "taskIds": [
+        "ci-format-c1",
+        "ci-format-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Persist a revision-pinned repository preview and explicit confirmation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/product_onboarding/handoffs.py"
+      ],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "create",
+        "title": "Create only the repository the user explicitly approves"
+      },
+      "commits": [
+        "0275194"
+      ],
+      "started_at": "2026-10-20T13:50:10.261Z",
+      "finished_at": "2026-10-20T13:54:45.738Z",
+      "run_id": "orch:fdd1b21b-310a-552c-965b-471a2f3133e8",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire confirmed creation to GitHub authority and Product entry points",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "create",
+        "title": "Create only the repository the user explicitly approves"
+      },
+      "commits": [
+        "b211aeb"
+      ],
+      "started_at": "2026-10-20T13:54:45.738Z",
+      "finished_at": "2026-10-20T14:01:16.663Z",
+      "run_id": "orch:fdd1b21b-310a-552c-965b-471a2f3133e8",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway fixture integration tests for exact confirmed creation and provider readback",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i13.py"
+      ],
+      "note": "I13 suite passed again after the formatting repair.",
+      "planStep": {
+        "id": "create",
+        "title": "Create only the repository the user explicitly approves"
+      },
+      "started_at": "2026-10-20T14:01:16.663Z",
+      "finished_at": "2026-10-20T14:01:16.663Z",
+      "run_id": "orch:fdd1b21b-310a-552c-965b-471a2f3133e8",
+      "attempt": 1,
+      "checkpoint_note": "I13 suite passed again after the formatting repair."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reconcile uncertain creates before allowing a retry",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "recover",
+        "title": "Recover the original repository without duplicate effects"
+      },
+      "commits": [
+        "eb08730"
+      ],
+      "started_at": "2026-10-20T14:01:16.663Z",
+      "finished_at": "2026-10-20T14:04:11.620Z",
+      "run_id": "orch:fdd1b21b-310a-552c-965b-471a2f3133e8",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Connect native identity readback and stale-revision fencing to the live operation path",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "recover",
+        "title": "Recover the original repository without duplicate effects"
+      },
+      "commits": [
+        "a2e92d0"
+      ],
+      "started_at": "2026-10-20T14:04:11.620Z",
+      "finished_at": "2026-10-20T14:09:21.380Z",
+      "run_id": "orch:fdd1b21b-310a-552c-965b-471a2f3133e8",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway fixture integration tests for response loss and single-effect reconciliation",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i13.py"
+      ],
+      "note": "Passed within the current I13 run.",
+      "planStep": {
+        "id": "recover",
+        "title": "Recover the original repository without duplicate effects"
+      },
+      "started_at": "2026-10-20T14:09:21.380Z",
+      "finished_at": "2026-10-20T14:09:21.380Z",
+      "run_id": "orch:fdd1b21b-310a-552c-965b-471a2f3133e8",
+      "attempt": 1,
+      "checkpoint_note": "Passed within the current I13 run."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway rejection tests for changed plan and source revisions",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i13.py"
+      ],
+      "note": "Passed within the current I13 run.",
+      "planStep": {
+        "id": "recover",
+        "title": "Recover the original repository without duplicate effects"
+      },
+      "started_at": "2026-10-20T14:09:21.380Z",
+      "finished_at": "2026-10-20T14:09:21.380Z",
+      "run_id": "orch:fdd1b21b-310a-552c-965b-471a2f3133e8",
+      "attempt": 1,
+      "checkpoint_note": "Passed within the current I13 run."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Keep adoption and unlink/archive free of provider mutations",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "adopt",
+        "title": "Adopt existing assets without changing or deleting them"
+      },
+      "commits": [
+        "461b33b"
+      ],
+      "started_at": "2026-10-20T14:09:21.380Z",
+      "finished_at": "2026-10-20T14:16:42.795Z",
+      "run_id": "orch:fdd1b21b-310a-552c-965b-471a2f3133e8",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Connect read-only adoption to Product source entry points",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; source-discovery formatting preserves its syntax tree.",
+      "planStep": {
+        "id": "adopt",
+        "title": "Adopt existing assets without changing or deleting them"
+      },
+      "commits": [
+        "0043d24"
+      ],
+      "started_at": "2026-10-20T14:16:42.795Z",
+      "finished_at": "2026-10-20T14:25:37.988Z",
+      "run_id": "orch:fdd1b21b-310a-552c-965b-471a2f3133e8",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; source-discovery formatting preserves its syntax tree."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway fixture integration tests for adoption, unlink and archive",
+      "status": "done",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "I13 tests passed again. Frontend validation is retained from the previous batch, not rerun.",
+      "planStep": {
+        "id": "adopt",
+        "title": "Adopt existing assets without changing or deleting them"
+      },
+      "started_at": "2026-10-20T14:25:37.988Z",
+      "finished_at": "2026-10-20T14:25:37.988Z",
+      "run_id": "orch:fdd1b21b-310a-552c-965b-471a2f3133e8",
+      "attempt": 1,
+      "checkpoint_note": "I13 tests passed again. Frontend validation is retained from the previous batch, not rerun."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway denial tests for missing provider write permission",
+      "status": "done",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Passed within the current I13 run.",
+      "planStep": {
+        "id": "adopt",
+        "title": "Adopt existing assets without changing or deleting them"
+      },
+      "started_at": "2026-10-20T14:25:37.988Z",
+      "finished_at": "2026-10-20T14:25:37.988Z",
+      "run_id": "orch:fdd1b21b-310a-552c-965b-471a2f3133e8",
+      "attempt": 1,
+      "checkpoint_note": "Passed within the current I13 run."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Build a controlled confirmed-creation scenario fixture",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i13.py"
+      ],
+      "note": "Prior completion retained; formatting leaves the fixture’s syntax tree unchanged.",
+      "planStep": {
+        "id": "create",
+        "title": "Create only the repository the user explicitly approves"
+      },
+      "commits": [
+        "cb34ec5"
+      ],
+      "started_at": "2026-10-20T14:25:37.988Z",
+      "finished_at": "2026-10-20T14:29:12.096Z",
+      "run_id": "orch:fdd1b21b-310a-552c-965b-471a2f3133e8",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; formatting leaves the fixture’s syntax tree unchanged."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run repository_explicit_create automatic-integration fixture scenario",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1",
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i13.py"
+      ],
+      "note": "Passed within the current I13 run.",
+      "planStep": {
+        "id": "create",
+        "title": "Create only the repository the user explicitly approves"
+      },
+      "started_at": "2026-10-20T14:29:12.096Z",
+      "finished_at": "2026-10-20T14:29:12.096Z",
+      "run_id": "orch:fdd1b21b-310a-552c-965b-471a2f3133e8",
+      "attempt": 1,
+      "checkpoint_note": "Passed within the current I13 run."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Build a controlled lost-response and stale-plan scenario fixture",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i13.py"
+      ],
+      "note": "Prior completion retained; formatting leaves the fixture’s syntax tree unchanged.",
+      "planStep": {
+        "id": "recover",
+        "title": "Recover the original repository without duplicate effects"
+      },
+      "commits": [
+        "f1cd769"
+      ],
+      "started_at": "2026-10-20T14:29:12.096Z",
+      "finished_at": "2026-10-20T14:33:10.600Z",
+      "run_id": "orch:fdd1b21b-310a-552c-965b-471a2f3133e8",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; formatting leaves the fixture’s syntax tree unchanged."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run repository_exactly_once automatic-integration fixture scenario",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1",
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i13.py"
+      ],
+      "note": "Passed within the current I13 run.",
+      "planStep": {
+        "id": "recover",
+        "title": "Recover the original repository without duplicate effects"
+      },
+      "started_at": "2026-10-20T14:33:10.600Z",
+      "finished_at": "2026-10-20T14:33:10.600Z",
+      "run_id": "orch:fdd1b21b-310a-552c-965b-471a2f3133e8",
+      "attempt": 1,
+      "checkpoint_note": "Passed within the current I13 run."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Build a controlled running-Product adoption scenario fixture",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i13.py"
+      ],
+      "note": "Prior completion retained; formatting leaves the fixture’s syntax tree unchanged.",
+      "planStep": {
+        "id": "adopt",
+        "title": "Adopt existing assets without changing or deleting them"
+      },
+      "commits": [
+        "873ec0c"
+      ],
+      "started_at": "2026-10-20T14:33:10.600Z",
+      "finished_at": "2026-10-20T14:37:26.863Z",
+      "run_id": "orch:fdd1b21b-310a-552c-965b-471a2f3133e8",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; formatting leaves the fixture’s syntax tree unchanged."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run running_product_adoption automatic-integration fixture scenario",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1",
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i13.py"
+      ],
+      "note": "Passed within the current I13 run.",
+      "planStep": {
+        "id": "adopt",
+        "title": "Adopt existing assets without changing or deleting them"
+      },
+      "started_at": "2026-10-20T14:37:26.863Z",
+      "finished_at": "2026-10-20T14:37:26.863Z",
+      "run_id": "orch:fdd1b21b-310a-552c-965b-471a2f3133e8",
+      "attempt": 1,
+      "checkpoint_note": "Passed within the current I13 run."
+    },
+    {
+      "id": "AC-01-t0",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway route tests for saved preview and matching confirmation",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i13.py"
+      ],
+      "note": "Passed within the current I13 run.",
+      "planStep": {
+        "id": "create",
+        "title": "Create only the repository the user explicitly approves"
+      },
+      "started_at": "2026-10-20T13:54:45.738Z",
+      "finished_at": "2026-10-20T13:54:45.738Z",
+      "run_id": "orch:fdd1b21b-310a-552c-965b-471a2f3133e8",
+      "attempt": 1,
+      "checkpoint_note": "Passed within the current I13 run."
+    },
+    {
+      "id": "AC-02-t0",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run fixture route test for provider commit followed by lost response",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i13.py"
+      ],
+      "note": "Passed within the current I13 run.",
+      "planStep": {
+        "id": "recover",
+        "title": "Recover the original repository without duplicate effects"
+      },
+      "started_at": "2026-10-20T14:04:11.620Z",
+      "finished_at": "2026-10-20T14:04:11.620Z",
+      "run_id": "orch:fdd1b21b-310a-552c-965b-471a2f3133e8",
+      "attempt": 1,
+      "checkpoint_note": "Passed within the current I13 run."
+    },
+    {
+      "id": "AC-03-t0",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway fixture tests for existing-asset unlink, archive and create fencing",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Passed within the current I13 run.",
+      "planStep": {
+        "id": "adopt",
+        "title": "Adopt existing assets without changing or deleting them"
+      },
+      "started_at": "2026-10-20T14:16:42.795Z",
+      "finished_at": "2026-10-20T14:16:42.795Z",
+      "run_id": "orch:fdd1b21b-310a-552c-965b-471a2f3133e8",
+      "attempt": 1,
+      "checkpoint_note": "Passed within the current I13 run."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Finish a committed partial repository after renewed confirmation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/product_onboarding/handoffs.py",
+        "modules/gateway/src/product_onboarding/recovery.py"
+      ],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "recover",
+        "title": "Recover the original repository without duplicate effects"
+      },
+      "commits": [
+        "2b2f5c8"
+      ],
+      "started_at": "2026-10-20T14:37:26.863Z",
+      "finished_at": "2026-10-20T14:51:12.580Z",
+      "run_id": "orch:fdd1b21b-310a-552c-965b-471a2f3133e8",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway integration tests for renewed confirmation without a second create",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i13.py"
+      ],
+      "note": "Passed within the current I13 run. The prior 393-test Product result remains prior-batch evidence.",
+      "planStep": {
+        "id": "recover",
+        "title": "Recover the original repository without duplicate effects"
+      },
+      "started_at": "2026-10-20T14:51:12.580Z",
+      "finished_at": "2026-10-20T14:51:12.580Z",
+      "run_id": "orch:fdd1b21b-310a-552c-965b-471a2f3133e8",
+      "attempt": 1,
+      "checkpoint_note": "Passed within the current I13 run. The prior 393-test Product result remains prior-batch evidence."
+    },
+    {
+      "id": "merge-base-c1",
+      "kind": "code",
+      "criterion": "Merge compatibility",
+      "title": "Resolve shared client and test-registration conflicts without dropping either feature",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/services/products.ts",
+        "modules/gateway/frontend/src/__tests__/services/products.test.ts",
+        "modules/gateway/tests/products/conftest.py"
+      ],
+      "note": "Prior resolution retained in head 1549818. The newly prepared base merge has no conflicts.",
+      "planStep": {
+        "id": "base-merge",
+        "title": "Preserve repository workflows alongside current onboarding guidance"
+      },
+      "started_at": "2026-10-20T15:25:55.995Z",
+      "finished_at": "2026-10-20T15:25:55.995Z",
+      "run_id": "123dae39-dcdb-5c1b-a018-b89c2e97645a",
+      "attempt": 1,
+      "checkpoint_note": "Prior resolution retained in head 1549818. The newly prepared base merge has no conflicts."
+    },
+    {
+      "id": "merge-base-t1",
+      "kind": "test",
+      "criterion": "Merge compatibility",
+      "title": "Verify repository and guidance behavior after the base merge",
+      "status": "done",
+      "covers": [
+        "merge-base-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i11.py",
+        "modules/gateway/tests/products/test_i13.py",
+        "modules/gateway/frontend/src/__tests__/services/products.test.ts"
+      ],
+      "note": "Prior batch’s 393 Product tests, 77 frontend tests, and build results retained; not repeated in full for this formatting-only repair.",
+      "planStep": {
+        "id": "base-merge",
+        "title": "Preserve repository workflows alongside current onboarding guidance"
+      },
+      "started_at": "2026-10-20T15:25:55.995Z",
+      "finished_at": "2026-10-20T15:25:55.995Z",
+      "run_id": "123dae39-dcdb-5c1b-a018-b89c2e97645a",
+      "attempt": 1,
+      "checkpoint_note": "Prior batch’s 393 Product tests, 77 frontend tests, and build results retained; not repeated in full for this formatting-only repair."
+    },
+    {
+      "id": "ci-format-c1",
+      "kind": "code",
+      "criterion": "Required gateway Ruff check",
+      "title": "Correct the formatting rejected by the required CI check without changing behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/product_onboarding/source_discovery.py",
+        "modules/gateway/tests/products/test_i13.py"
+      ],
+      "note": "Applied pinned Ruff’s formatting output to exactly two files. Actual repaired files have identical Python syntax trees to HEAD, including type comments. No check configuration changed.",
+      "planStep": {
+        "id": "ci-format",
+        "title": "Pass the required formatting check without changing repository behavior"
+      },
+      "started_at": "2026-10-20T15:34:07.601Z",
+      "finished_at": "2026-10-20T15:34:07.601Z",
+      "run_id": "123dae39-dcdb-5c1b-a018-b89c2e97645a",
+      "attempt": 1,
+      "checkpoint_note": "Applied pinned Ruff’s formatting output to exactly two files. Actual repaired files have identical Python syntax trees to HEAD, including type comments. No check configuration changed."
+    },
+    {
+      "id": "ci-format-t1",
+      "kind": "test",
+      "criterion": "Required gateway Ruff check",
+      "title": "Reproduce and clear the CI formatting failure and verify affected Product behavior",
+      "status": "done",
+      "covers": [
+        "ci-format-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i12.py",
+        "modules/gateway/tests/products/test_i13.py"
+      ],
+      "note": "From modules/gateway, Ruff 0.9.6 check and format --check both pass over src/, tests/, pricing_policy/, and deployment_evidence/. All 2,323 files pass formatting. Python 3.12 pytest with four workers passes all 25 I12/I13 tests using offline fixtures. Git diff checks pass.",
+      "planStep": {
+        "id": "ci-format",
+        "title": "Pass the required formatting check without changing repository behavior"
+      },
+      "started_at": "2026-10-20T15:34:07.601Z",
+      "finished_at": "2026-10-20T15:34:07.601Z",
+      "run_id": "123dae39-dcdb-5c1b-a018-b89c2e97645a",
+      "attempt": 1,
+      "checkpoint_note": "From modules/gateway, Ruff 0.9.6 check and format --check both pass over src/, tests/, pricing_policy/, and deployment_evidence/. All 2,323 files pass formatting. Python 3.12 pytest with four workers passes all 25 I12/I13 tests using offline fixtures. Git diff checks pass."
+    }
+  ]
+}
