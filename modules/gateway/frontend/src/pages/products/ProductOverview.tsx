@@ -346,6 +346,13 @@ export default function ProductOverview() {
     {server && draft && loadedKey === key && <>
       <h1 className="text-2xl font-bold break-words">{server.product.name}</h1>
       <p>Saved revision {server.revision}</p>
+      {server.peer_availability && <section aria-label="Context and Services" className="space-y-2 rounded-lg border p-4">
+        <h2 className="text-xl font-semibold">Context and Services</h2>
+        {(['context', 'l5'] as const).map((peer) => <div key={peer}>
+          <h3 className="font-medium">{peer === 'context' ? 'Product Context' : 'L5 services'}: {server.peer_availability![peer].status}</h3>
+          <p>{server.peer_availability![peer].message}</p>
+        </div>)}
+      </section>}
       {productId && projectId && <details onToggle={(event) => setOrganizationOpen(event.currentTarget.open)}>
         <summary>Organization and Portfolios</summary>
         {organizationOpen && <ProductOrganization key={`${productId}:${projectId}`} productId={productId} projectId={projectId} profile={server} />}

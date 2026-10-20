@@ -50,6 +50,14 @@ class ProductRoute(APIRoute):
 
 router = APIRouter(prefix="/v1/products", tags=["products"], route_class=ProductRoute)
 KEY_PATTERN = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
+DEFERRED_PEERS = {
+    "context": "Product Context integration is unavailable in this release. Your saved Product remains available.",
+    "l5": "L5 services integration is unavailable in this release. Your saved Product remains available.",
+}
+
+
+def peer_availability() -> dict:
+    return {peer: {"status": "unavailable", "reason": "integration_deferred", "message": message} for peer, message in DEFERRED_PEERS.items()}
 
 
 def registry_relationship(binding: ProductProjectBinding, event_id: str, recorded_at: datetime) -> dict:
@@ -179,6 +187,7 @@ def profile(product: Product, project: Project) -> dict:
         "provenance": project.provenance,
         "progress": profile_progress(product, project),
         "context_status": "unavailable",
+        "peer_availability": peer_availability(),
         **({"archived_at": product.archived_at.isoformat()} if product.archived_at is not None else {}),
     }
 
@@ -195,6 +204,7 @@ async def projected_profile(
 
     observed_now = now or utcnow()
     result = json.loads(json.dumps(snapshot if snapshot is not None else profile(product, project)))
+    result["peer_availability"] = peer_availability()
     projected, evidence = await source_overlay(db, actor, project, snapshot=result, now=observed_now)
     result["configuration"] = projected.configuration
     result["provenance"] = projected.provenance
@@ -981,6 +991,21 @@ async def get_revision(
     response.headers["Profile-Revision"] = str(revision)
     response.headers["Cache-Control"] = "no-store"
     return snapshot
+
+
+@router.post("/{product_id}/projects/{project_id}/peer-requests/{peer}", operation_id="requestProductPeer")
+async def request_product_peer(
+    product_id: str,
+    project_id: str,
+    peer: Literal["context", "l5"],
+    if_profile_revision: int = Header(alias="If-Profile-Revision"),
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    _, product, _ = await scoped_product(db, actor, product_id, project_id)
+    if product.revision != if_profile_revision:
+        raise HTTPException(412, detail={"code": "stale_revision"})
+    raise HTTPException(503, detail={"code": "peer_integration_deferred", "peer": peer, **peer_availability()[peer]})
 
 
 @router.get("/{product_id}/projects/{project_id}", operation_id="getProfile")

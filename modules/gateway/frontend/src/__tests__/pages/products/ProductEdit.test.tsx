@@ -35,6 +35,21 @@ describe('revision-aware information editing', () => {
     vi.mocked(getProduct).mockResolvedValueOnce(first).mockResolvedValue(latest);
   });
 
+  it('shows deferred Context and L5 directly from the scoped API while keeping edits available', async () => {
+    const availability = {
+      context: { status: 'unavailable' as const, reason: 'integration_deferred' as const, message: 'Context integration is deferred; your saved Product remains available.' },
+      l5: { status: 'unavailable' as const, reason: 'integration_deferred' as const, message: 'L5 integration is deferred; your saved Product remains available.' },
+    };
+    vi.mocked(getProduct).mockReset().mockResolvedValue({ ...first, peer_availability: availability });
+    renderOverview();
+    const section = await screen.findByRole('region', { name: 'Context and Services' });
+    expect(within(section).getByText('Product Context: unavailable')).toBeInTheDocument();
+    expect(within(section).getByText('L5 services: unavailable')).toBeInTheDocument();
+    expect(within(section).getByText(availability.context.message)).toBeInTheDocument();
+    expect(within(section).getByText(availability.l5.message)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeInTheDocument();
+  });
+
   it('refreshes an untouched form when another client saves', async () => {
     renderOverview();
     expect(await screen.findByRole('textbox', { name: 'Purpose' })).toHaveValue('Old purpose');

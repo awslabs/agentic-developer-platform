@@ -1,0 +1,648 @@
+{
+  "version": 2,
+  "issue": 8435,
+  "updated_at": "2026-10-20T20:01:12.796Z",
+  "node_address": "product-onboarding-8141/epic-8141/b09-build/i17a",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "availability",
+      "title": "Show truthful deferred peer availability in every Product client",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "continuity",
+      "title": "Keep saved Product work usable across clients and restarts",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "refusal",
+      "title": "Refuse peer requests without hidden side effects",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "protection",
+      "title": "Preserve access control, revisions, and existing Product lineage",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3",
+        "SCN-04-c1",
+        "SCN-04-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "ci-repair",
+      "title": "Restore required lint checks without changing deferred integration behavior",
+      "status": "done",
+      "taskIds": [
+        "repair-ruff",
+        "verify-ruff-repair"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "ci-diagnosis",
+      "title": "Identify the remaining test failure while preserving Product and base behavior",
+      "status": "done",
+      "taskIds": [
+        "investigate-shard8"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "base-integration",
+      "title": "Keep Product source recovery compatible with deferred peers",
+      "status": "done",
+      "taskIds": [
+        "verify-product-base-integration"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Define authenticated Context and L5 availability and refusal contract",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/routes.py"
+      ],
+      "note": "Prior completion retained; availability regressions pass in the combined backend run.",
+      "planStep": {
+        "id": "availability",
+        "title": "Show truthful deferred peer availability in every Product client"
+      },
+      "started_at": "2026-10-20T20:01:12.796Z",
+      "finished_at": "2026-10-20T20:01:12.796Z",
+      "run_id": "f1b4bec4-8e46-56c4-83cd-f402dbf4a609",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; availability regressions pass in the combined backend run."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire API availability into installed CLI and Context/Services UI",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/services/products.ts",
+        "modules/gateway/frontend/src/pages/products/ProductOverview.tsx"
+      ],
+      "note": "Prior completion retained; client implementation unchanged.",
+      "planStep": {
+        "id": "availability",
+        "title": "Show truthful deferred peer availability in every Product client"
+      },
+      "started_at": "2026-10-20T20:01:12.796Z",
+      "finished_at": "2026-10-20T20:01:12.796Z",
+      "run_id": "f1b4bec4-8e46-56c4-83cd-f402dbf4a609",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; client implementation unchanged."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run API contract, CLI command and browser rendering tests with owned Product fixture",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i17a.py",
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductEdit.test.tsx"
+      ],
+      "note": "API/CLI helper and UI component regressions pass. Installed/served live-client acceptance remains B09-owned.",
+      "planStep": {
+        "id": "availability",
+        "title": "Show truthful deferred peer availability in every Product client"
+      },
+      "started_at": "2026-10-20T20:01:12.796Z",
+      "finished_at": "2026-10-20T20:01:12.796Z",
+      "run_id": "f1b4bec4-8e46-56c4-83cd-f402dbf4a609",
+      "attempt": 1,
+      "checkpoint_note": "API/CLI helper and UI component regressions pass. Installed/served live-client acceptance remains B09-owned."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Expose one owned Product availability view for both clients",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/routes.py",
+        "modules/gateway/frontend/src/services/products.ts"
+      ],
+      "note": "Prior completion retained; response contract unchanged.",
+      "planStep": {
+        "id": "availability",
+        "title": "Show truthful deferred peer availability in every Product client"
+      },
+      "started_at": "2026-10-20T20:01:12.796Z",
+      "finished_at": "2026-10-20T20:01:12.796Z",
+      "run_id": "f1b4bec4-8e46-56c4-83cd-f402dbf4a609",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; response contract unchanged."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run owned Product API/CLI/UI availability comparison at pinned revision",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i17a.py",
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductEdit.test.tsx"
+      ],
+      "note": "Availability comparison and UI component regressions pass on the prepared tree.",
+      "planStep": {
+        "id": "availability",
+        "title": "Show truthful deferred peer availability in every Product client"
+      },
+      "started_at": "2026-10-20T20:01:12.796Z",
+      "finished_at": "2026-10-20T20:01:12.796Z",
+      "run_id": "f1b4bec4-8e46-56c4-83cd-f402dbf4a609",
+      "attempt": 1,
+      "checkpoint_note": "Availability comparison and UI component regressions pass on the prepared tree."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Preserve Product identity and session edits while peers are unavailable",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/routes.py",
+        "modules/gateway/src/product_onboarding/routes.py"
+      ],
+      "note": "Prior completion retained; persistence implementation unchanged.",
+      "planStep": {
+        "id": "continuity",
+        "title": "Keep saved Product work usable across clients and restarts"
+      },
+      "started_at": "2026-10-20T20:01:12.796Z",
+      "finished_at": "2026-10-20T20:01:12.796Z",
+      "run_id": "f1b4bec4-8e46-56c4-83cd-f402dbf4a609",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; persistence implementation unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run persistence and cross-client regression tests with saved Product/session fixture",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i17a.py"
+      ],
+      "note": "Cross-client continuity regression passes in the combined backend run.",
+      "planStep": {
+        "id": "continuity",
+        "title": "Keep saved Product work usable across clients and restarts"
+      },
+      "started_at": "2026-10-20T20:01:12.796Z",
+      "finished_at": "2026-10-20T20:01:12.796Z",
+      "run_id": "f1b4bec4-8e46-56c4-83cd-f402dbf4a609",
+      "attempt": 1,
+      "checkpoint_note": "Cross-client continuity regression passes in the combined backend run."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Retain saved session identity and values through cross-client resume",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/product_onboarding/routes.py"
+      ],
+      "note": "Prior completion retained; session implementation unchanged.",
+      "planStep": {
+        "id": "continuity",
+        "title": "Keep saved Product work usable across clients and restarts"
+      },
+      "started_at": "2026-10-20T20:01:12.796Z",
+      "finished_at": "2026-10-20T20:01:12.796Z",
+      "run_id": "f1b4bec4-8e46-56c4-83cd-f402dbf4a609",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; session implementation unchanged."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run edit/resume/restart test with independent saved-session readback",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i17a.py"
+      ],
+      "note": "Fresh-app and independent database-session readback regression passes.",
+      "planStep": {
+        "id": "continuity",
+        "title": "Keep saved Product work usable across clients and restarts"
+      },
+      "started_at": "2026-10-20T20:01:12.796Z",
+      "finished_at": "2026-10-20T20:01:12.796Z",
+      "run_id": "f1b4bec4-8e46-56c4-83cd-f402dbf4a609",
+      "attempt": 1,
+      "checkpoint_note": "Fresh-app and independent database-session readback regression passes."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reject deferred peer intent without dispatch or activation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/routes.py"
+      ],
+      "note": "Prior completion retained; refusal behavior unchanged.",
+      "planStep": {
+        "id": "refusal",
+        "title": "Refuse peer requests without hidden side effects"
+      },
+      "started_at": "2026-10-20T20:01:12.796Z",
+      "finished_at": "2026-10-20T20:01:12.796Z",
+      "run_id": "f1b4bec4-8e46-56c4-83cd-f402dbf4a609",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; refusal behavior unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run API retry and durable effect readback tests with bounded polling fixture",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i17a.py"
+      ],
+      "note": "Retry/restart no-effect regression passes.",
+      "planStep": {
+        "id": "refusal",
+        "title": "Refuse peer requests without hidden side effects"
+      },
+      "started_at": "2026-10-20T20:01:12.796Z",
+      "finished_at": "2026-10-20T20:01:12.796Z",
+      "run_id": "f1b4bec4-8e46-56c4-83cd-f402dbf4a609",
+      "attempt": 1,
+      "checkpoint_note": "Retry/restart no-effect regression passes."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run dispatch-spy negative test for repeated deferred intent",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i17a.py"
+      ],
+      "note": "Dispatch-spy regression passes.",
+      "planStep": {
+        "id": "refusal",
+        "title": "Refuse peer requests without hidden side effects"
+      },
+      "started_at": "2026-10-20T20:01:12.796Z",
+      "finished_at": "2026-10-20T20:01:12.796Z",
+      "run_id": "f1b4bec4-8e46-56c4-83cd-f402dbf4a609",
+      "attempt": 1,
+      "checkpoint_note": "Dispatch-spy regression passes."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Keep repeated deferred peer intent inert after restart",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/routes.py"
+      ],
+      "note": "Prior completion retained; no scheduling changes.",
+      "planStep": {
+        "id": "refusal",
+        "title": "Refuse peer requests without hidden side effects"
+      },
+      "started_at": "2026-10-20T20:01:12.796Z",
+      "finished_at": "2026-10-20T20:01:12.796Z",
+      "run_id": "f1b4bec4-8e46-56c4-83cd-f402dbf4a609",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no scheduling changes."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run bounded retry/restart no-effect test with durable operation and dispatch observations",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i17a.py"
+      ],
+      "note": "Retry/restart and dispatch-observation regressions pass.",
+      "planStep": {
+        "id": "refusal",
+        "title": "Refuse peer requests without hidden side effects"
+      },
+      "started_at": "2026-10-20T20:01:12.796Z",
+      "finished_at": "2026-10-20T20:01:12.796Z",
+      "run_id": "f1b4bec4-8e46-56c4-83cd-f402dbf4a609",
+      "attempt": 1,
+      "checkpoint_note": "Retry/restart and dispatch-observation regressions pass."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Enforce existing Product access and revision checks on deferred peer routes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/routes.py"
+      ],
+      "note": "Prior completion retained; Product authorization and revision checks unchanged.",
+      "planStep": {
+        "id": "protection",
+        "title": "Preserve access control, revisions, and existing Product lineage"
+      },
+      "started_at": "2026-10-20T20:01:12.796Z",
+      "finished_at": "2026-10-20T20:01:12.796Z",
+      "run_id": "f1b4bec4-8e46-56c4-83cd-f402dbf4a609",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; Product authorization and revision checks unchanged."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run scoped authorization, revision and lineage regressions with owned/foreign actors",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i17a.py",
+        "modules/gateway/tests/products/test_i16.py",
+        "modules/gateway/tests/insights/test_results_route.py"
+      ],
+      "note": "I17a authorization, revision and lineage regressions pass. Broader Product/Insights results remain carried forward, not rerun here.",
+      "planStep": {
+        "id": "protection",
+        "title": "Preserve access control, revisions, and existing Product lineage"
+      },
+      "started_at": "2026-10-20T20:01:12.796Z",
+      "finished_at": "2026-10-20T20:01:12.796Z",
+      "run_id": "f1b4bec4-8e46-56c4-83cd-f402dbf4a609",
+      "attempt": 1,
+      "checkpoint_note": "I17a authorization, revision and lineage regressions pass. Broader Product/Insights results remain carried forward, not rerun here."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run revoked/foreign actor negative tests without private existence disclosure",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i17a.py"
+      ],
+      "note": "Foreign/revoked actor regression passes.",
+      "planStep": {
+        "id": "protection",
+        "title": "Preserve access control, revisions, and existing Product lineage"
+      },
+      "started_at": "2026-10-20T20:01:12.796Z",
+      "finished_at": "2026-10-20T20:01:12.796Z",
+      "run_id": "f1b4bec4-8e46-56c4-83cd-f402dbf4a609",
+      "attempt": 1,
+      "checkpoint_note": "Foreign/revoked actor regression passes."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run stale revision and replay negative tests with pinned revision fixture",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i17a.py"
+      ],
+      "note": "Stale/replay lineage regression passes.",
+      "planStep": {
+        "id": "protection",
+        "title": "Preserve access control, revisions, and existing Product lineage"
+      },
+      "started_at": "2026-10-20T20:01:12.796Z",
+      "finished_at": "2026-10-20T20:01:12.796Z",
+      "run_id": "f1b4bec4-8e46-56c4-83cd-f402dbf4a609",
+      "attempt": 1,
+      "checkpoint_note": "Stale/replay lineage regression passes."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Apply scoped denial and revision validation to availability reads and requests",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/routes.py"
+      ],
+      "note": "Prior completion retained; Product access-control behavior unchanged.",
+      "planStep": {
+        "id": "protection",
+        "title": "Preserve access control, revisions, and existing Product lineage"
+      },
+      "started_at": "2026-10-20T20:01:12.796Z",
+      "finished_at": "2026-10-20T20:01:12.796Z",
+      "run_id": "f1b4bec4-8e46-56c4-83cd-f402dbf4a609",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; Product access-control behavior unchanged."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run foreign/revoked/stale actor read/request tests with owned fixture cleanup",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i17a.py"
+      ],
+      "note": "Scoped negative tests pass on the prepared tree.",
+      "planStep": {
+        "id": "protection",
+        "title": "Preserve access control, revisions, and existing Product lineage"
+      },
+      "started_at": "2026-10-20T20:01:12.796Z",
+      "finished_at": "2026-10-20T20:01:12.796Z",
+      "run_id": "f1b4bec4-8e46-56c4-83cd-f402dbf4a609",
+      "attempt": 1,
+      "checkpoint_note": "Scoped negative tests pass on the prepared tree."
+    },
+    {
+      "id": "repair-ruff",
+      "kind": "code",
+      "criterion": "Required CI: Lint",
+      "title": "Correct the formatting failure without changing Product behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/routes.py",
+        "modules/gateway/tests/products/test_i17a.py"
+      ],
+      "note": "Published formatting repair preserved without further changes.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required lint checks without changing deferred integration behavior"
+      },
+      "started_at": "2026-10-20T20:01:12.796Z",
+      "finished_at": "2026-10-20T20:01:12.796Z",
+      "run_id": "f1b4bec4-8e46-56c4-83cd-f402dbf4a609",
+      "attempt": 1,
+      "checkpoint_note": "Published formatting repair preserved without further changes."
+    },
+    {
+      "id": "verify-ruff-repair",
+      "kind": "test",
+      "criterion": "Required CI: Lint; AC-01 through AC-04",
+      "title": "Verify CI formatting and affected deferred-peer regressions",
+      "status": "done",
+      "covers": [
+        "repair-ruff"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i17a.py"
+      ],
+      "note": "Both Ruff 0.9.6 CI commands pass across 2,337 files; I17a regressions and working/staged diff checks pass.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required lint checks without changing deferred integration behavior"
+      },
+      "started_at": "2026-10-20T20:01:12.796Z",
+      "finished_at": "2026-10-20T20:01:12.796Z",
+      "run_id": "f1b4bec4-8e46-56c4-83cd-f402dbf4a609",
+      "attempt": 1,
+      "checkpoint_note": "Both Ruff 0.9.6 CI commands pass across 2,337 files; I17a regressions and working/staged diff checks pass."
+    },
+    {
+      "id": "investigate-shard8",
+      "kind": "test",
+      "criterion": "Required CI: Test shard 8",
+      "title": "Diagnose shard failures on the prepared base update",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_read_performance.py",
+        "modules/gateway/tests/proxy/test_mantle_metering_admission.py",
+        "modules/gateway/tests/orchestration/test_shared_budget_postgres.py"
+      ],
+      "note": "Prior investigation retained, not a passing-shard claim: the supported local run had 8,654 passes and two timing failures in unchanged base code; affected cases passed in isolation. No further full-shard run was repeated here. The current CI failure cannot be attributed from its cleanup-only excerpt.",
+      "planStep": {
+        "id": "ci-diagnosis",
+        "title": "Identify the remaining test failure while preserving Product and base behavior"
+      },
+      "started_at": "2026-10-20T20:01:12.796Z",
+      "finished_at": "2026-10-20T20:01:12.796Z",
+      "run_id": "f1b4bec4-8e46-56c4-83cd-f402dbf4a609",
+      "attempt": 1,
+      "checkpoint_note": "Prior investigation retained, not a passing-shard claim: the supported local run had 8,654 passes and two timing failures in unchanged base code; affected cases passed in isolation. No further full-shard run was repeated here. The current CI failure cannot be attributed from its cleanup-only excerpt."
+    },
+    {
+      "id": "verify-product-base-integration",
+      "kind": "test",
+      "criterion": "Prepared base integration; AC-01 through AC-04",
+      "title": "Verify source recovery and deferred peers together after the base update",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-02-c1",
+        "AC-03-c1",
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i17a.py",
+        "modules/gateway/tests/products/test_i13.py",
+        "modules/gateway/tests/products/test_v06_recovery.py",
+        "modules/gateway/tests/products/test_v06_source_status.py",
+        "modules/gateway/tests/products/test_v06_source_surfaces.py",
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductSources.test.tsx",
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductEdit.test.tsx"
+      ],
+      "note": "Python 3.12: all 32 tests in the five listed backend modules pass. Vitest: all 16 tests in the two listed UI modules pass. The prepared merge has no unmerged entries and no additional working-tree edits.",
+      "planStep": {
+        "id": "base-integration",
+        "title": "Keep Product source recovery compatible with deferred peers"
+      },
+      "started_at": "2026-10-20T20:01:12.796Z",
+      "finished_at": "2026-10-20T20:01:12.796Z",
+      "run_id": "f1b4bec4-8e46-56c4-83cd-f402dbf4a609",
+      "attempt": 1,
+      "checkpoint_note": "Python 3.12: all 32 tests in the five listed backend modules pass. Vitest: all 16 tests in the two listed UI modules pass. The prepared merge has no unmerged entries and no additional working-tree edits."
+    }
+  ]
+}

@@ -66,6 +66,7 @@ export interface ProductProfile {
   product_id: string;
   project_id: string;
   revision: number;
+  peer_availability?: Record<'context' | 'l5', { status: 'unavailable'; reason: 'integration_deferred'; message: string }>;
   project?: { id: string; name: string; owner_user_id: string };
   tenant_id: string;
   configuration: { financials?: { allocations?: FinancialAllocation[]; initiatives?: RecordReference[]; release_target_date?: string } };

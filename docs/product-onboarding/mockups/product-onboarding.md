@@ -11,6 +11,11 @@ This prototype accompanies [#8153](https://github.com/aws-e/adp/issues/8153) and
 [database](../design/database.md) and [shared data model](../design/data-model.md)
 define implementation behavior. It is proposed for review, not a deployed feature.
 
+For the current release (#8435), Product Context and L5 services both report
+`unavailable` with reason `integration_deferred`. Saved Product/Profile work
+continues; retries cannot queue peer actions or create success receipts. The
+future Context/L5 handoff and result-readback design remains under #8266.
+
 ## Simple first save
 
 Choose **Add product** and enter name, purpose and intended users. The owner and
