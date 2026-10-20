@@ -48,6 +48,11 @@ template_revision = "r1"
 # gateway (python -m src.cloud_desktop.seed) with these exact values.
 policy_org_id     = "aws-e"
 allowed_sizes     = ["m6a.xlarge", "m6i.xlarge"]
+# #8423 capacity fallback: order follows allowed_sizes (m6a, then m6i); price the fallback
+# size; a second approved private subnet (us-east-1b, NAT + SSM endpoint present) lets a
+# fresh box leave a zone that has no capacity. A retained workspace disk pins its zone.
+instance_hour_rates_usd = { "m6i.xlarge" = "0.192" }
+private_subnet_ids      = ["subnet-0860c744097c41a03", "subnet-03ae2ea2ebdf611bb"]
 max_disk_gb       = 100
 max_live_boxes    = 3
 max_running_boxes = 2
