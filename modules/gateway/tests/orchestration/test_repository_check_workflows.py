@@ -86,6 +86,8 @@ async def observe(data):
         run_id = int(path.split("/")[6])
         if path.endswith("/jobs"):
             rows = data.jobs[run_id]
+            if callback := getattr(data, "after_jobs_read", None):
+                callback(run_id)
             if data.unbounded == "jobs" or (data.paginated and request.url.params["page"] == "1"):
                 rows = [dict(check_run_url="https://api.github.com/repos/o/r/check-runs/999")] * 100
             return httpx.Response(200, json=dict(jobs=rows))
@@ -114,6 +116,32 @@ async def test_qualified_namesakes_keep_all_check_and_workflow_identities(checks
     listings = [params for path, params in checks.calls if path == f"{PREFIX}/actions/runs"]
     assert {row["check_suite_id"] for row in listings} == {"101", "102", "103"}
     assert len(listings) == 3  # Cache provenance only inside this one observation.
+
+
+async def test_many_checks_share_one_attempt_job_read_and_final_run_fence(checks):
+    for index, name in enumerate(("Lint", "Build", "Unit tests", "Smoke"), 4):
+        checks.source["required_checks"].append({**checks.source["required_checks"][0], "name": name})
+        checks.rows.append({**checks.rows[0], "id": index, "name": name})
+        checks.jobs[201].append(
+            {**checks.jobs[201][0], "id": 300 + index, "name": name, "check_run_url": f"https://api.github.com{PREFIX}/check-runs/{index}"}
+        )
+    receipts = await observe(checks)
+    assert [receipt["check_run_id"] for receipt in receipts] == list(range(1, 8))
+    same_run = [receipt for receipt in receipts if receipt["workflow"]["run_id"] == 201]
+    assert len(same_run) == 5 and {receipt["workflow"]["run_attempt"] for receipt in same_run} == {1}
+    paths = [path for path, _ in checks.calls]
+    assert paths.count(f"{PREFIX}/actions/runs/201/attempts/1/jobs") == 1
+    assert paths.count(f"{PREFIX}/actions/runs/201") == 1
+
+
+async def test_final_fence_rechecks_earlier_workflow_after_later_checks_are_read(checks):
+    def restart_earlier_workflow(run_id):
+        if run_id == 202:
+            checks.runs[101]["run_attempt"] = 2
+
+    checks.after_jobs_read = restart_earlier_workflow
+    with pytest.raises(CycleBlockedError, match="required_check_workflow_changed"):
+        await observe(checks)
 
 
 @pytest.mark.parametrize("order", list(itertools.permutations(range(3))))

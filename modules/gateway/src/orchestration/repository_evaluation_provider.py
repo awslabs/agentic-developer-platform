@@ -166,12 +166,13 @@ class RepositoryEvidenceProvider(WorkflowProvider):
         if not source["required_checks"]:
             return []
         checks = await self.pages(binding, f"/repos/{binding.repo}/commits/{source['head_sha']}/check-runs", "check_runs", filter="latest")
-        receipts, suites = [], {}
+        receipts, suites, attempt_jobs, selected_suites = [], {}, {}, set()
         for expected in source["required_checks"]:
             matches = [check for check in checks if check.get("name") == expected["name"] and check.get("app", {}).get("id") == expected["app_id"]]
             workflow = None
             if expected.get("workflow") is not None:
-                check, workflow = await self.qualified_check(binding, source, expected, matches, suites)
+                check, workflow = await self.qualified_check(binding, source, expected, matches, suites, attempt_jobs)
+                selected_suites.add(workflow["check_suite_id"])
                 matches = [check]
             require(len(matches) == 1, "required_check_missing_or_ambiguous")
             check = matches[0]
@@ -186,6 +187,13 @@ class RepositoryEvidenceProvider(WorkflowProvider):
             if workflow is not None:
                 receipt["workflow"] = workflow
             receipts.append(receipt)
+        # Recheck every selected workflow after all checks have been read. This
+        # fences a rerun beginning while later checks are being collected, with
+        # one fresh read per workflow rather than one per check.
+        for suite in sorted(selected_suites):
+            run = suites[suite]
+            fresh = (await self.request(binding, "GET", f"/repos/{binding.repo}/actions/runs/{run['id']}")).json()
+            require(self.check_workflow_run(binding, source, suite, fresh) == run, "required_check_workflow_changed")
         return receipts
 
     @staticmethod
@@ -204,12 +212,13 @@ class RepositoryEvidenceProvider(WorkflowProvider):
         )
         return {key: run.get(key) for key in ("id", "workflow_id", "check_suite_id", "run_attempt", "head_sha", "path", "status", "conclusion")}
 
-    async def qualified_check(self, binding, source, expected, matches, suites):
+    async def qualified_check(self, binding, source, expected, matches, suites, attempt_jobs):
         """Resolve workflow identity from provider APIs, never a check's display URL.
 
         GitHub documents check_suite_id on the repository workflow-runs endpoint.
-        Attempt jobs bind the selected check back to the current run attempt;
-        the final run read fences a rerun starting during evidence collection.
+        Attempt jobs bind the selected check back to the current run attempt.
+        Caches belong to this source observation; required_checks fences every
+        selected run again after collecting all checks.
         """
         selected = []
         prefix = f"/repos/{binding.repo}"
@@ -233,7 +242,10 @@ class RepositoryEvidenceProvider(WorkflowProvider):
             check.get("status") == run["status"] == "completed" and check.get("conclusion") == "success",
             "required_check_not_successful",
         )
-        jobs = await self.pages(binding, f"{prefix}/actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs", "jobs")
+        attempt = run["id"], run["run_attempt"]
+        if attempt not in attempt_jobs:
+            attempt_jobs[attempt] = await self.pages(binding, f"{prefix}/actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs", "jobs")
+        jobs = attempt_jobs[attempt]
         matching_jobs = [job for job in jobs if job.get("check_run_url") == f"https://api.github.com{prefix}/check-runs/{check['id']}"]
         require(len(matching_jobs) == 1, "required_check_job_missing_or_ambiguous")
         job = matching_jobs[0]
@@ -250,8 +262,6 @@ class RepositoryEvidenceProvider(WorkflowProvider):
             and job.get("conclusion") == "success",
             "required_check_job_identity_or_result",
         )
-        fresh = (await self.request(binding, "GET", f"{prefix}/actions/runs/{run['id']}")).json()
-        require(self.check_workflow_run(binding, source, run["check_suite_id"], fresh) == run, "required_check_workflow_changed")
         return check, dict(
             workflow_id=run["workflow_id"],
             workflow_path=run["path"],
