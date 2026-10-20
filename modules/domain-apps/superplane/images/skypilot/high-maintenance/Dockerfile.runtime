@@ -1,0 +1,11 @@
+# Refresh the current qualified release without rebuilding its provider environment.
+ARG BASE_IMAGE=879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-superplane-skypilot@sha256:7ec95594bb097c251c39066179b31918053e4feff42662904c08563b9599bdc4
+ARG MAINTENANCE_IMAGE=879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-superplane-skypilot@sha256:9d1a95225d2d1f1b3a581873335d78b0033b5985cc78fbd0cacc87de8dccbb40
+FROM ${MAINTENANCE_IMAGE} AS maintenance
+FROM ${BASE_IMAGE}
+USER root
+RUN --network=none --mount=type=bind,from=maintenance,source=/,target=/maintenance-input \
+    python3 /maintenance-input/maintenance/install.py /maintenance-input
+ENV PYTHON_VERSION=3.10.22 PYTHON_SHA256=c61fe9b1a1a7ec2a0b0388e664187c378a5325a89e3606d220abf5bdfccb2543
+USER 1000:1000
+RUN --network=none python3 /opt/adp-security/high-maintenance/verify_runtime.py

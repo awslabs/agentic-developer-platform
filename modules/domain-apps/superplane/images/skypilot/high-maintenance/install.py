@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from install_python import install as install_python
 
 
 def sha(path):
@@ -25,14 +26,16 @@ def main():
     if not __debug__:
         raise RuntimeError("Maintenance requires assertions")
     root = Path(sys.argv[1])
+    install_python(root)
     wheel_lock = json.loads((root / "maintenance/wheel-lock.json").read_text())
     go = json.loads((root / "maintenance/go-lock.json").read_text())
+    assert sha(root / "go-tools/kubectl") == go["kubectl"]["sha256"]
     uv = json.loads((root / "maintenance/uv-lock.json").read_text())
     before = versions()
     assert sys.prefix == "/usr/local" and sys.version_info[:2] == (3, 10)
     assert before["skypilot"] == "0.12.3"
     allowed = {
-        "gitpython": {"3.1.59", "3.1.60"},
+        "gitpython": {"3.1.59", "3.1.60", "3.1.62"},
         "urllib3": {"2.7.0", "2.8.0"},
         "virtualenv": {"21.3.3", "21.7.13"},
         "python-discovery": {"1.3.1", "1.6.0"},
@@ -46,6 +49,7 @@ def main():
         assert sha(Path(dest)) in {
             go["binary_sha256"][name],
             go["superseded_binary_sha256"][name],
+            go["previous_binary_sha256"][name],
         }, f"Unreviewed tool: {name}"
     assert before["uv"] == uv["version"]
     for name, expected in uv["binary_sha256"].items():
@@ -79,6 +83,8 @@ def main():
         shutil.copyfile(root / "go-tools" / name, dest)
         Path(dest).chmod(0o755)
         assert sha(Path(dest)) == go["binary_sha256"][name]
+    shutil.copyfile(root / "go-tools/kubectl", "/usr/local/bin/kubectl")
+    Path("/usr/local/bin/kubectl").chmod(0o755)
     shutil.copytree(
         root / "licenses", "/usr/share/licenses/skypilot-go-tools", dirs_exist_ok=True
     )

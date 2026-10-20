@@ -7,6 +7,9 @@
 # Build the exact Debian client source on Trixie; archive authentication uses
 # the trusted Debian keyring already present in this immutable base.
 # Tested immutable curl packages and licenses; build input only.
+FROM public.ecr.aws/docker/library/python:3.11.17-slim-trixie@sha256:e88e9763f943ec1834f992a4b51e0f24500486803e8bc534e5767af9ea65f6ce AS python-security
+RUN rm -rf /usr/local/lib/python3.11/site-packages
+
 FROM 879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-dev-agent-context-deepwiki@sha256:782f7587ec1a803231eb0fa38518975842d1748df09a6b20f179af1caedf823b AS curl-security
 
 FROM public.ecr.aws/docker/library/python:3.12-slim@sha256:f77ac9e44ae96ef2c90b8053ea08c31f8be030f824196b0ae4db6d462c84e51f AS openssh-builder
@@ -67,6 +70,22 @@ RUN python /opt/deepwiki-security/install-next-tar.py \
     /source/.next/standalone/node_modules/next /opt/next-tar/node_modules
 
 FROM node-base
+# Keep both application and system site-packages on the cp311 ABI.
+RUN find /usr/local/lib/python3.11 -mindepth 1 -maxdepth 1 ! -name site-packages -exec rm -rf {} +
+COPY --from=python-security /usr/local/bin/python3.11 /usr/local/bin/python3.11
+COPY --from=python-security /usr/local/lib/libpython3.11.so.1.0 /usr/local/lib/libpython3.11.so.1.0
+COPY --from=python-security /usr/local/lib/libpython3.so /usr/local/lib/libpython3.so
+COPY --from=python-security /usr/local/lib/python3.11/ /usr/local/lib/python3.11/
+COPY --from=python-security /usr/local/include/python3.11/ /usr/local/include/python3.11/
+RUN ln -sf /usr/local/bin/python3.11 /opt/venv/bin/python \
+    && ln -sf /usr/local/bin/python3.11 /opt/venv/bin/python3 \
+    && ln -sf /usr/local/bin/python3.11 /opt/venv/bin/python3.11 \
+    && ln -sf /usr/local/lib/libpython3.11.so.1.0 /opt/venv/lib/libpython3.11.so.1.0 \
+    && sed -i 's/^version = .*/version = 3.11.17/' /opt/venv/pyvenv.cfg \
+    && ldconfig \
+    && python -c 'import sys, ssl, sqlite3, bz2, lzma, ctypes, pyexpat; assert sys.version_info[:3] == (3, 11, 17); assert pyexpat.EXPAT_VERSION == "expat_2.8.5"' \
+    && python -m pip check
+ENV PYTHON_VERSION=3.11.17 PYTHON_SHA256=bfb74ad39efae27cda510f134ab408e00f9992c56851cfc0b1cdb5646da11599
 # Replace the complete standalone UI built from the retained upstream commit.
 RUN rm -rf /app/.next /app/node_modules
 COPY --from=web-builder /source/.next/standalone /app/
@@ -95,13 +114,10 @@ RUN dpkg --force-confold -i /tmp/openssh-client.deb \
     && rm /tmp/openssh-client.deb \
     && test "$(dpkg-query -W -f='${Version}' openssh-client)" = '1:10.0p1-7+deb13u4+adp.security.1'
 COPY --from=openssh-builder /out/source-lock.json /opt/deepwiki-security/openssh-source-lock.json
-# Reviewed CPython3.11 port; helpers/checks are canonical, source hashes are branch-specific.
-COPY security/stdlib311/ /opt/adp-stdlib-security/
-COPY security-stdlib/apply.py security-stdlib/check.py security-stdlib/PSF-LICENSE.txt /opt/adp-stdlib-security/
-RUN apt-get update && apt-get install -y --no-install-recommends patch \
-    && python /opt/adp-stdlib-security/apply.py --patch-file cpython-3.11.16.patch \
-    && python /opt/adp-stdlib-security/check.py \
-    && apt-get purge -y patch && apt-get clean && rm -rf /var/lib/apt/lists/*
+# CPython 3.11.17 incorporates the earlier ADP stdlib backports upstream.
+# Keep behavioral regressions in the build rather than reapplying an older patch.
+COPY security-stdlib/check.py security-stdlib/PSF-LICENSE.txt /opt/adp-stdlib-security/
+RUN python /opt/adp-stdlib-security/check.py
 
 COPY --from=curl-security /out/curl_8.22.0-0+adp1_amd64.deb /tmp/adp-curl/curl.deb
 COPY --from=curl-security /out/libcurl4t64_8.22.0-0+adp1_amd64.deb /tmp/adp-curl/openssl.deb
