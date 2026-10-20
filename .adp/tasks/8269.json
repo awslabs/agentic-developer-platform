@@ -1,0 +1,473 @@
+{
+  "version": 2,
+  "issue": 8269,
+  "updated_at": "2026-10-20T03:20:37.978Z",
+  "node_address": "product-onboarding-8141/epic-8149/b10-build/c01",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "p1",
+      "title": "Make catalog records and dated relationships unambiguous",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "p2",
+      "title": "Keep catalog views within existing access boundaries",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "p3",
+      "title": "Give catalog delivery a real owner and safe rollout path",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-r1"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "p4",
+      "title": "Make contract verification reproducible without claiming deployment",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Define catalog schemas, dated storage invariants and transaction examples",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/product-context/catalog-schemas.json",
+        "docs/product-context/catalog-storage.md"
+      ],
+      "note": "Prior completion retained; unchanged by this bounded repair.",
+      "planStep": {
+        "id": "p1",
+        "title": "Make catalog records and dated relationships unambiguous"
+      },
+      "commits": [
+        "771d3e5"
+      ],
+      "started_at": "2026-10-20T02:56:02.900Z",
+      "finished_at": "2026-10-20T02:58:41.357Z",
+      "run_id": "orch:89a8c03f-9d19-5306-9de2-febecf604657",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged by this bounded repair."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Validate catalog contract with positive schema and dated-link fixture examples",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "docs/product-context/catalog-contract-examples.json",
+        "docs/product-context/check_catalog_contract.py"
+      ],
+      "note": "Re-ran successfully: seven valid shapes and six accepted transactions.",
+      "planStep": {
+        "id": "p1",
+        "title": "Make catalog records and dated relationships unambiguous"
+      },
+      "started_at": "2026-10-20T02:58:41.357Z",
+      "finished_at": "2026-10-20T02:58:41.357Z",
+      "run_id": "orch:89a8c03f-9d19-5306-9de2-febecf604657",
+      "attempt": 1,
+      "checkpoint_note": "Re-ran successfully: seven valid shapes and six accepted transactions."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject duplicate commitments, nested Portfolios and invalid history in negative fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "docs/product-context/catalog-contract-examples.json",
+        "docs/product-context/check_catalog_contract.py"
+      ],
+      "note": "Re-ran successfully: three invalid shapes and four rejected transactions.",
+      "planStep": {
+        "id": "p1",
+        "title": "Make catalog records and dated relationships unambiguous"
+      },
+      "started_at": "2026-10-20T02:58:41.357Z",
+      "finished_at": "2026-10-20T02:58:41.357Z",
+      "run_id": "orch:89a8c03f-9d19-5306-9de2-febecf604657",
+      "attempt": 1,
+      "checkpoint_note": "Re-ran successfully: three invalid shapes and four rejected transactions."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Specify authorized lookup, CRUD, cursor pagination and denial rules",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/product-context/catalog-api.md",
+        "docs/product-context/catalog-openapi.json",
+        "docs/product-context/catalog-schemas.json"
+      ],
+      "note": "Prior completion retained; unchanged by this bounded repair.",
+      "planStep": {
+        "id": "p2",
+        "title": "Keep catalog views within existing access boundaries"
+      },
+      "commits": [
+        "04fefaa"
+      ],
+      "started_at": "2026-10-20T02:58:41.357Z",
+      "finished_at": "2026-10-20T03:01:16.507Z",
+      "run_id": "orch:89a8c03f-9d19-5306-9de2-febecf604657",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged by this bounded repair."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Check overlapping authorized projections and mutations with contract fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "docs/product-context/catalog-scope-examples.json",
+        "docs/product-context/check_catalog_scope.py"
+      ],
+      "note": "OpenAPI and all 17 scope fixtures passed on rerun.",
+      "planStep": {
+        "id": "p2",
+        "title": "Keep catalog views within existing access boundaries"
+      },
+      "started_at": "2026-10-20T03:01:16.507Z",
+      "finished_at": "2026-10-20T03:01:16.507Z",
+      "run_id": "orch:89a8c03f-9d19-5306-9de2-febecf604657",
+      "attempt": 1,
+      "checkpoint_note": "OpenAPI and all 17 scope fixtures passed on rerun."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject stale or revoked-access cursor and mutation fixture cases",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "docs/product-context/catalog-scope-examples.json",
+        "docs/product-context/check_catalog_scope.py"
+      ],
+      "note": "Stale, revoked and expired fixture cases passed on rerun.",
+      "planStep": {
+        "id": "p2",
+        "title": "Keep catalog views within existing access boundaries"
+      },
+      "started_at": "2026-10-20T03:01:16.507Z",
+      "finished_at": "2026-10-20T03:01:16.507Z",
+      "run_id": "orch:89a8c03f-9d19-5306-9de2-febecf604657",
+      "attempt": 1,
+      "checkpoint_note": "Stale, revoked and expired fixture cases passed on rerun."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Check foreign-scope denial and hidden-count non-disclosure fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "docs/product-context/catalog-scope-examples.json",
+        "docs/product-context/check_catalog_scope.py"
+      ],
+      "note": "Foreign/not-found equivalence and hidden-field rejection checks passed on rerun.",
+      "planStep": {
+        "id": "p2",
+        "title": "Keep catalog views within existing access boundaries"
+      },
+      "started_at": "2026-10-20T03:01:16.507Z",
+      "finished_at": "2026-10-20T03:01:16.507Z",
+      "run_id": "orch:89a8c03f-9d19-5306-9de2-febecf604657",
+      "attempt": 1,
+      "checkpoint_note": "Foreign/not-found equivalence and hidden-field rejection checks passed on rerun."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Choose catalog storage and API owner with migration and rollback contract",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/product-context/catalog-rollout.md"
+      ],
+      "note": "Prior completion retained; corrected executor and live-prerequisite wording without changing storage or rollout ownership.",
+      "planStep": {
+        "id": "p3",
+        "title": "Give catalog delivery a real owner and safe rollout path"
+      },
+      "commits": [
+        "a8ce021"
+      ],
+      "started_at": "2026-10-20T03:01:16.507Z",
+      "finished_at": "2026-10-20T03:03:15.899Z",
+      "run_id": "orch:89a8c03f-9d19-5306-9de2-febecf604657",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; corrected executor and live-prerequisite wording without changing storage or rollout ownership."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Trace selected API and storage owner to an actual deployment workflow",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/product-context/catalog-rollout.md",
+        "docs/product-context/catalog-rollout-evidence.json"
+      ],
+      "note": "Prior completion retained; existing workflow references remain unchanged.",
+      "planStep": {
+        "id": "p3",
+        "title": "Give catalog delivery a real owner and safe rollout path"
+      },
+      "started_at": "2026-10-20T03:03:15.899Z",
+      "finished_at": "2026-10-20T03:03:15.899Z",
+      "run_id": "orch:89a8c03f-9d19-5306-9de2-febecf604657",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; existing workflow references remain unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Audit source workflow and fixture/rollback decision against repository evidence",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "docs/product-context/check_catalog_rollout.py",
+        "docs/product-context/catalog-rollout-evidence.json"
+      ],
+      "note": "Eight pinned local source/workflow paths passed on rerun; no historical workflow retrieval or live verification performed.",
+      "planStep": {
+        "id": "p3",
+        "title": "Give catalog delivery a real owner and safe rollout path"
+      },
+      "started_at": "2026-10-20T03:03:15.899Z",
+      "finished_at": "2026-10-20T03:03:15.899Z",
+      "run_id": "orch:89a8c03f-9d19-5306-9de2-febecf604657",
+      "attempt": 1,
+      "checkpoint_note": "Eight pinned local source/workflow paths passed on rerun; no historical workflow retrieval or live verification performed."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Map storage contract to reproducible dated-link manual scenario",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/product-context/catalog-scenarios.json",
+        "docs/product-context/catalog-scenarios.md"
+      ],
+      "note": "Prior completion retained; unchanged planned scenario.",
+      "planStep": {
+        "id": "p4",
+        "title": "Make contract verification reproducible without claiming deployment"
+      },
+      "commits": [
+        "4d241d5"
+      ],
+      "started_at": "2026-10-20T03:03:15.899Z",
+      "finished_at": "2026-10-20T03:04:36.204Z",
+      "run_id": "orch:89a8c03f-9d19-5306-9de2-febecf604657",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged planned scenario."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Check dated-link scenario assertions and fixture controls in documentation",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "docs/product-context/check_catalog_scenarios.py"
+      ],
+      "note": "Scenario mapping and bounded-control checks passed on rerun; not a live scenario execution.",
+      "planStep": {
+        "id": "p4",
+        "title": "Make contract verification reproducible without claiming deployment"
+      },
+      "started_at": "2026-10-20T03:04:36.204Z",
+      "finished_at": "2026-10-20T03:04:36.204Z",
+      "run_id": "orch:89a8c03f-9d19-5306-9de2-febecf604657",
+      "attempt": 1,
+      "checkpoint_note": "Scenario mapping and bounded-control checks passed on rerun; not a live scenario execution."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Map scope contract to overlapping and revoked-access manual scenario",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/product-context/catalog-scenarios.json",
+        "docs/product-context/catalog-scenarios.md"
+      ],
+      "note": "Prior completion retained; unchanged planned scenario.",
+      "planStep": {
+        "id": "p4",
+        "title": "Make contract verification reproducible without claiming deployment"
+      },
+      "commits": [
+        "edf283f"
+      ],
+      "started_at": "2026-10-20T03:04:36.204Z",
+      "finished_at": "2026-10-20T03:05:46.163Z",
+      "run_id": "orch:89a8c03f-9d19-5306-9de2-febecf604657",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged planned scenario."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Check scope scenario assertions and fixture controls in documentation",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "docs/product-context/check_catalog_scenarios.py"
+      ],
+      "note": "Scope fixture mappings and denial oracles passed on rerun; not live authorization proof.",
+      "planStep": {
+        "id": "p4",
+        "title": "Make contract verification reproducible without claiming deployment"
+      },
+      "started_at": "2026-10-20T03:05:46.163Z",
+      "finished_at": "2026-10-20T03:05:46.163Z",
+      "run_id": "orch:89a8c03f-9d19-5306-9de2-febecf604657",
+      "attempt": 1,
+      "checkpoint_note": "Scope fixture mappings and denial oracles passed on rerun; not live authorization proof."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Map rollout contract to a revision-pinned delivery manual scenario",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/product-context/catalog-scenarios.json",
+        "docs/product-context/catalog-scenarios.md"
+      ],
+      "note": "Prior completion retained; unchanged planned scenario.",
+      "planStep": {
+        "id": "p4",
+        "title": "Make contract verification reproducible without claiming deployment"
+      },
+      "commits": [
+        "699e9bb"
+      ],
+      "started_at": "2026-10-20T03:05:46.163Z",
+      "finished_at": "2026-10-20T03:09:05.157Z",
+      "run_id": "orch:89a8c03f-9d19-5306-9de2-febecf604657",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged planned scenario."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Check rollout scenario assertions and recovery controls in documentation",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "docs/product-context/check_catalog_scenarios.py"
+      ],
+      "note": "Workflow, evidence inventory and recovery-control checks passed on rerun; no deployment performed.",
+      "planStep": {
+        "id": "p4",
+        "title": "Make contract verification reproducible without claiming deployment"
+      },
+      "started_at": "2026-10-20T03:09:05.157Z",
+      "finished_at": "2026-10-20T03:09:05.157Z",
+      "run_id": "orch:89a8c03f-9d19-5306-9de2-febecf604657",
+      "attempt": 1,
+      "checkpoint_note": "Workflow, evidence inventory and recovery-control checks passed on rerun; no deployment performed."
+    },
+    {
+      "id": "AC-03-r1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Remove the added human-staffing gate from the rollout contract",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "docs/product-context/catalog-rollout.md"
+      ],
+      "note": "Local documentation correction verified; matching PR-body publication remains with the controller.",
+      "planStep": {
+        "id": "p3",
+        "title": "Give catalog delivery a real owner and safe rollout path"
+      },
+      "started_at": "2026-10-20T03:20:37.978Z",
+      "finished_at": "2026-10-20T03:20:37.978Z",
+      "run_id": "442c176f-62c4-591a-bd50-9a9729b6d6f9",
+      "attempt": 1,
+      "checkpoint_note": "Local documentation correction verified; matching PR-body publication remains with the controller."
+    }
+  ]
+}

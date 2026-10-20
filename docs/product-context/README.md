@@ -12,6 +12,16 @@ then to actual execution results, using a connected worked example.
 The [AWS agent capability design](aws-agent-capabilities.md) describes guided
 setup of DevOps, Security, Well-Architected and FinOps capabilities from this
 profile, reuse of their exposed knowledge/results, and tenant-scoped bindings.
+The [proposed catalog storage contract](catalog-storage.md) records dated
+Portfolio membership and Contribution invariants with independently checked
+[wire and transaction examples](catalog-contract-examples.json); it does not
+describe deployed catalog endpoints.
+The [catalog API proposal](catalog-api.md) defines scoped reads, writes and
+pagination; [access examples](catalog-scope-examples.json) check denial behavior.
+The [catalog rollout decision](catalog-rollout.md) selects an existing gateway
+deployment unit and records the source audit, migration and recovery boundaries.
+The [manual catalog scenario plan](catalog-scenarios.md) binds independent
+acceptance assertions to reproducible fixtures without claiming live execution.
 
 **Decision:** maintain a small, typed context model, populated from authorized
 sources, with source-backed narrative generated from it. Start with a useful saved
