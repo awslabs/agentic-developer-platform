@@ -100,7 +100,26 @@ class BudgetEnforcementMiddleware:
             await self.app(scope, receive, send)
             return
 
-        if scope.get("method") == "POST" and (self._production_gate_fence or os.environ.get("BG_METERING_GATE_DRAIN_ENABLED") == "true"):
+        gateway = scope.get("app")
+        metered_responses = (
+            path == "/openai/v1/responses"
+            and scope.get("method") == "POST"
+            and getattr(getattr(gateway, "state", None), "metered_responses_ready", False)
+        )
+        if metered_responses:
+            if token_context._native_test_handoff is not None or any(
+                name.lower() in {b"x-adp-native-test-capability", b"x-adp-native-test-operation"} for name, _ in scope.get("headers", [])
+            ):
+                from starlette.responses import JSONResponse
+
+                await JSONResponse({"error": "unsupported_metered_test_scope", "retryable": False}, status_code=403)(scope, receive, send)
+                return
+
+        if (
+            not metered_responses
+            and scope.get("method") == "POST"
+            and (self._production_gate_fence or os.environ.get("BG_METERING_GATE_DRAIN_ENABLED") == "true")
+        ):
             try:
                 record_cohort = os.environ.get("BG_METERING_GATE_DRAIN_ENABLED") == "true"
                 async with asyncio.timeout(2):
@@ -185,7 +204,7 @@ class BudgetEnforcementMiddleware:
                 state["request_id"] = token_context._policy_request_id
             result = result or await self.enforcement_service.check_budget_hierarchy(
                 token_context,
-                self._estimate_cost(scope, path) if token_context._budget_enforcement_enabled else Decimal(0),
+                self._estimate_cost(scope, path) if token_context._budget_enforcement_enabled and not metered_responses else Decimal(0),
                 # Issue #4287: idempotency key for the live-denominator
                 # reservation, so the proxy can adjust THIS request's reservation
                 # to its real cost once the response lands. Set by
@@ -198,31 +217,64 @@ class BudgetEnforcementMiddleware:
                 # `set_agent_run_id_from_header` dependency because this
                 # middleware runs before any route is resolved.
                 run_id=self._asserted_run_id(scope),
+                reserve=not metered_responses,
             )
 
         if not result.allowed:
             await self._disposition_if_unsent(state, token_context, "budget_denied")
-            # Drain the request body — some ASGI servers (Uvicorn/h11)
-            # require the request body to be fully consumed before a
-            # response can be sent, otherwise the connection hangs.
-            while True:
-                msg = await receive()
-                if msg.get("type") == "http.disconnect":
-                    # Client disconnected before we could respond
-                    return
-                if not msg.get("more_body", False):
-                    break
+            if metered_responses:
+                deadline = asyncio.get_running_loop().time() + 0.02
+                body_complete = False
+                while True:
+                    receive_task = asyncio.create_task(receive())
+                    try:
+                        done, _ = await asyncio.wait({receive_task}, timeout=max(0, deadline - asyncio.get_running_loop().time()))
+                    except BaseException:
+                        receive_task.cancel()
+                        receive_task.add_done_callback(lambda task: task.exception() if not task.cancelled() else None)
+                        raise
+                    if not done:
+                        receive_task.cancel()
+                        receive_task.add_done_callback(lambda task: task.exception() if not task.cancelled() else None)
+                        break
+                    message = receive_task.result()
+                    if message.get("type") == "http.disconnect":
+                        return
+                    if message.get("type") != "http.request":
+                        break
+                    if not message.get("more_body", False):
+                        body_complete = True
+                        break
+            else:
+                body_complete = True
+                while True:
+                    message = await receive()
+                    if message.get("type") == "http.disconnect":
+                        return
+                    if not message.get("more_body", False):
+                        break
 
-            # Write the denial directly via ASGI send(). Issue #4075: which
-            # denial matters — a real cap is 402, an unreadable ledger is 503.
+            denial_send = send
+            if not body_complete and scope.get("http_version", "1.1").startswith("1."):
+
+                async def close_connection(message):
+                    if message["type"] == "http.response.start":
+                        message = {**message, "headers": [*message.get("headers", []), (b"connection", b"close")]}
+                    await send(message)
+
+                denial_send = close_connection
+
             if result.deny_reason == DenyReason.RESERVATIONS_PENDING:
-                await self._send_reservations_pending(send, result)
+                await self._send_reservations_pending(denial_send, result)
             elif result.deny_reason == DenyReason.CHECK_UNAVAILABLE:
-                await self._send_check_unavailable(send, result)
+                await self._send_check_unavailable(denial_send, result)
                 logger.info("Budget check unavailable response sent successfully")
             else:
-                await self._send_budget_exceeded(send, result)
+                await self._send_budget_exceeded(denial_send, result)
                 logger.info("Budget exceeded response sent successfully")
+            return
+        if metered_responses:
+            await self.app(scope, receive, send)
             return
 
         # Release only a request rejected before provider dispatch. Unknown

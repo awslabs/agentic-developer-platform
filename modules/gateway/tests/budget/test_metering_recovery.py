@@ -2,8 +2,10 @@
 
 import asyncio
 import json
+import os
 import time
 from datetime import UTC, datetime, timedelta
+from multiprocessing import Process
 
 import psycopg2
 import pytest
@@ -13,8 +15,10 @@ from sqlalchemy.pool import NullPool
 
 from src.budget.metering_admission import MeteringAccountingUnresolvedError
 from src.budget.metering_recovery import scan_metering_attempts
+from src.orchestration.provider_quotes import TrustedUsage
+from src.proxy.metered_transport import MeteredProvenUnsentError
 from src.usage.metering_journal import ImmutableMeteringJournal
-from tests.budget.test_metering_scope_admission import admission_for, context, insert_budget, prepare
+from tests.budget.test_metering_scope_admission import BODY, MODEL, admission_for, context, insert_budget, prepare
 from tests.migrations.conftest_postgres import to_async_url
 from tests.proxy.test_mantle_receipt_process_kill import BUCKET, FileBackedS3, kill_worker, object_path, read_attempt
 
@@ -282,3 +286,164 @@ async def test_recovery_loop_advances_cursor_and_stops_cleanly(monkeypatch):
         with pytest.raises(asyncio.CancelledError):
             await task
     assert seen[:2] == [None, page_cursor]
+
+
+@pytest.mark.parametrize("failure", ["sql_timeout", "lost_ack", "crash_after_proof"])
+def test_recovery_releases_only_proven_unsent_row_after_failed_ack(metering_db, tmp_path, failure):
+    class LostAckS3(FileBackedS3):
+        def put_object(self, **kwargs):
+            result = super().put_object(**kwargs)
+            if kwargs["Key"].endswith("/proven-unsent.json"):
+                raise TimeoutError("no-send write acknowledgement lost")
+            return result
+
+    async def stage():
+        journal = ImmutableMeteringJournal(
+            BUCKET, region="us-east-1", client=LostAckS3(tmp_path) if failure == "lost_ack" else FileBackedS3(tmp_path)
+        )
+        admission, engine = admission_for(metering_db, journal)
+        try:
+            proved = await prepare(admission, context(), f"unsent-{failure}")
+            unproved = await prepare(admission, context(), f"unproved-{failure}")
+            destination = "https://bedrock-mantle.us-east-1.api.aws/openai/v1/responses"
+            permit = await admission.arm(proved, submitted=BODY, model=MODEL, destination=destination)
+            await admission.arm(unproved, submitted=BODY, model=MODEL, destination=destination)
+            if failure in {"sql_timeout", "crash_after_proof"}:
+                original_factory = admission._session_factory
+
+                class FailingSession:
+                    async def __aenter__(self):
+                        if failure == "sql_timeout":
+                            raise TimeoutError("SQL release failed after proof")
+                        raise SystemExit("process exited after proof")
+
+                    async def __aexit__(self, *_):
+                        pass
+
+                admission._session_factory = FailingSession
+            try:
+                with pytest.raises(TimeoutError if failure != "crash_after_proof" else SystemExit):
+                    await admission.cancel_armed_unsent(proved, MeteredProvenUnsentError(permit))
+            finally:
+                if failure in {"sql_timeout", "crash_after_proof"}:
+                    admission._session_factory = original_factory
+            assert (await journal.discover_unsent(proved.receipt, deadline=asyncio.get_running_loop().time() + 2)) is not None
+            assert (await journal.discover_unsent(unproved.receipt, deadline=asyncio.get_running_loop().time() + 2)) is None
+            return proved.receipt.request_id, unproved.receipt.request_id
+        finally:
+            await engine.dispose()
+
+    proved_id, unproved_id = asyncio.run(stage())
+    with psycopg2.connect(metering_db) as connection, connection.cursor() as cursor:
+        cursor.execute("SELECT request_id, state FROM metering_attempts WHERE request_id IN (%s, %s)", (proved_id, unproved_id))
+        assert set(cursor.fetchall()) == {(proved_id, "dispatch_armed"), (unproved_id, "dispatch_armed")}
+    results, _ = asyncio.run(scan(metering_db, tmp_path, now=datetime.now(UTC) + timedelta(minutes=30)))
+    assert set(results) == {"cancelled_unsubmitted", "unknown"}
+    with psycopg2.connect(metering_db) as connection, connection.cursor() as cursor:
+        cursor.execute("SELECT request_id, state FROM metering_attempts WHERE request_id IN (%s, %s)", (proved_id, unproved_id))
+        assert set(cursor.fetchall()) == {(proved_id, "cancelled_unsubmitted"), (unproved_id, "unknown")}
+        cursor.execute("SELECT action, evidence_ref FROM metering_reconciliation_events WHERE request_id=%s", (proved_id,))
+        assert cursor.fetchall() == [("cancel_unsent", ImmutableMeteringJournal.unsent_key("tenant-1", proved_id))]
+    asyncio.run(scan(metering_db, tmp_path, now=datetime.now(UTC) + timedelta(minutes=30)))
+    with psycopg2.connect(metering_db) as connection, connection.cursor() as cursor:
+        cursor.execute("SELECT count(*) FROM metering_reconciliation_events WHERE request_id=%s", (proved_id,))
+        assert cursor.fetchone()[0] == 1
+    assert accounting(metering_db, proved_id) == ([], [], [])
+
+
+@pytest.mark.parametrize("conflict", ["revision", "epoch", "quote", "final"])
+def test_recovery_does_not_release_conflicting_no_send_proof(metering_db, tmp_path, conflict):
+    async def stage():
+        journal = ImmutableMeteringJournal(BUCKET, region="us-east-1", client=FileBackedS3(tmp_path))
+        admission, engine = admission_for(metering_db, journal)
+        try:
+            attempt = await prepare(admission, context(), f"conflict-{conflict}")
+            permit = await admission.arm(
+                attempt, submitted=BODY, model=MODEL, destination="https://bedrock-mantle.us-east-1.api.aws/openai/v1/responses"
+            )
+            await journal.write_unsent(
+                attempt.receipt,
+                revision=permit.revision,
+                producer_epoch=permit.producer_epoch,
+                request_sha256=attempt.quote.request_sha256,
+                submitted_sha256=attempt.submitted_sha256,
+                quote_sha256=attempt.quote_sha256,
+                destination_sha256=permit.destination_sha256,
+                deadline=asyncio.get_running_loop().time() + 2,
+            )
+            if conflict == "final":
+                await journal.write_final(
+                    admission=attempt.receipt,
+                    usage={"input_tokens": 1, "output_tokens": 1},
+                    trusted=TrustedUsage(1, 1, True),
+                    provider_request_id=None,
+                    deadline=asyncio.get_running_loop().time() + 2,
+                )
+            return attempt.receipt.request_id
+        finally:
+            await engine.dispose()
+
+    request_id = asyncio.run(stage())
+    if conflict == "quote":
+        path = object_path(tmp_path, ImmutableMeteringJournal.unsent_key("tenant-1", request_id))
+        payload = json.loads(path.read_bytes())
+        payload["quote_sha256"] = "0" * 64
+        path.write_bytes(rfc8785.dumps(payload))
+    elif conflict in {"revision", "epoch"}:
+        field = "revision" if conflict == "revision" else "producer_epoch"
+        with psycopg2.connect(metering_db) as connection, connection.cursor() as cursor:
+            cursor.execute(f"UPDATE metering_attempts SET {field}={field}+1 WHERE request_id=%s", (request_id,))
+    results, _ = asyncio.run(scan(metering_db, tmp_path, now=datetime.now(UTC) + timedelta(minutes=30)))
+    assert results == ["quarantined"]
+    assert read_attempt(metering_db, request_id)[0][0] == "quarantined"
+    assert accounting(metering_db, request_id) == ([], [], [])
+
+
+def _crash_after_unsent_journal(pg_url, root, request_id):
+    class CrashAfterProof(ImmutableMeteringJournal):
+        async def write_unsent(self, *args, **kwargs):
+            await super().write_unsent(*args, **kwargs)
+            os._exit(23)
+
+    async def run():
+        journal = CrashAfterProof(BUCKET, region="us-east-1", client=FileBackedS3(root))
+        admission, engine = admission_for(pg_url, journal)
+        try:
+            attempt = await prepare(admission, context(), request_id)
+            permit = await admission.arm(
+                attempt, submitted=BODY, model=MODEL, destination="https://bedrock-mantle.us-east-1.api.aws/openai/v1/responses"
+            )
+            await admission.cancel_armed_unsent(attempt, MeteredProvenUnsentError(permit))
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
+def test_killed_after_no_send_proof_recovery_does_not_release_independent_row(metering_db, tmp_path):
+    process = Process(target=_crash_after_unsent_journal, args=(metering_db, tmp_path, "killed-unsent"))
+    process.start()
+    process.join(timeout=15)
+    if process.is_alive():
+        process.terminate()
+        process.join(timeout=2)
+    assert process.exitcode == 23
+
+    async def add_independent_row():
+        journal = ImmutableMeteringJournal(BUCKET, region="us-east-1", client=FileBackedS3(tmp_path))
+        admission, engine = admission_for(metering_db, journal)
+        try:
+            attempt = await prepare(admission, context(), "killed-unproven")
+            await admission.arm(attempt, submitted=BODY, model=MODEL, destination="https://bedrock-mantle.us-east-1.api.aws/openai/v1/responses")
+        finally:
+            await engine.dispose()
+
+    asyncio.run(add_independent_row())
+    with psycopg2.connect(metering_db) as connection, connection.cursor() as cursor:
+        cursor.execute("SELECT state FROM metering_attempts WHERE request_id='killed-unsent'")
+        assert cursor.fetchone()[0] == "dispatch_armed"
+    results, _ = asyncio.run(scan(metering_db, tmp_path, now=datetime.now(UTC) + timedelta(minutes=30)))
+    assert set(results) == {"cancelled_unsubmitted", "unknown"}
+    assert read_attempt(metering_db, "killed-unsent")[0][0] == "cancelled_unsubmitted"
+    assert read_attempt(metering_db, "killed-unproven")[0][0] == "unknown"
+    assert accounting(metering_db, "killed-unsent") == ([], [], [])

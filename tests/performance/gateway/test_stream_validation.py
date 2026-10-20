@@ -14,6 +14,10 @@ from pathlib import Path
 from campaign_guard import CampaignGuard, serve_permits
 
 
+class RawSSE(str):
+    pass
+
+
 class StreamingValidationTest(unittest.TestCase):
     def run_streams(
         self, api, events, stages="12:1,13:0", delay=0, expected_count=None,
@@ -26,9 +30,9 @@ class StreamingValidationTest(unittest.TestCase):
                 nonlocal index
                 self.rfile.read(int(self.headers["Content-Length"]))
                 body = "".join(
-                    "data: "
+                    ("" if isinstance(item, RawSSE) else "data: ")
                     + (item if isinstance(item, str) else json.dumps(item))
-                    + "\n\n"
+                    + ("" if isinstance(item, RawSSE) else "\n\n")
                     for item in events[index]
                 ).encode()
                 index += 1
@@ -186,18 +190,33 @@ class StreamingValidationTest(unittest.TestCase):
 
     def test_chat_requires_done_content_without_errors(self):
         content = {"choices": [{"delta": {"content": "answer"}}]}
+        finish = {"choices": [{"delta": {}, "finish_reason": "stop"}]}
+        upstream_error = RawSSE(
+            'event: error\ndata: {"type":"error","error":{"type":"upstream_stream_error"}}\n\n'
+        )
         rows = self.run_streams(
             "chat",
             [
-                [content, "[DONE]"],
+                [content, finish, "[DONE]"],
+                [],
                 [content],
+                [content, finish],
+                [upstream_error],
+                [content, upstream_error, "[DONE]"],
+                [content, RawSSE('data: {"choices":\n\n'), "[DONE]"],
                 ["[DONE]"],
-                [content, {"error": "upstream_failure"}, "[DONE]"],
             ],
         )
         self.assertEqual(
-            [bool(row.get("success")) for row in rows], [True, False, False, False]
+            [bool(row.get("success")) for row in rows], [True, False, False, False, False, False, False, False]
         )
+        self.assertTrue(rows[0]["complete"])
+        self.assertFalse(rows[2]["complete"])
+        self.assertEqual(rows[3]["finish_reason"], "stop")
+        self.assertFalse(rows[3]["complete"])
+        self.assertIn("upstream_stream_error", rows[4]["error"])
+        self.assertIn("upstream_stream_error", rows[5]["error"])
+        self.assertEqual(rows[6]["error"], "JSONDecodeError")
 
     def test_zero_stage_drains_active_users_together(self):
         content = {"choices": [{"delta": {"content": "answer"}}]}

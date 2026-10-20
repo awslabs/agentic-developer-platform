@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -178,3 +179,57 @@ async def test_admission_read_requires_exact_versioned_owned_evidence(s3_journal
         await journal.read_admission(replace(admission, sha256="0" * 64), deadline=deadline)
     with pytest.raises(ValueError, match="identity changed"):
         await journal.read_admission(replace(admission, owner_id="another-owner"), deadline=deadline)
+
+
+async def test_proven_unsent_receipt_is_immutable_and_bound_to_admission(s3_journal, quote):
+    client, journal = s3_journal
+    admission = await admit(journal, quote)
+    deadline = asyncio.get_running_loop().time() + 3
+    arguments = {
+        "revision": 3,
+        "producer_epoch": 1,
+        "request_sha256": quote.request_sha256,
+        "submitted_sha256": "b" * 64,
+        "quote_sha256": "c" * 64,
+        "destination_sha256": "d" * 64,
+    }
+    receipt = await journal.write_unsent(admission, deadline=deadline, **arguments)
+    assert receipt == await journal.discover_unsent(admission, deadline=deadline)
+    payload = await journal.read_unsent(receipt, deadline=deadline)
+    assert all(payload[key] == value for key, value in arguments.items())
+    assert payload["admission_sha256"] == admission.sha256
+    assert payload["admission_version_id"] == admission.version_id
+    assert receipt == await journal.write_unsent(admission, deadline=deadline, **arguments)
+    with pytest.raises(ValueError, match="conflicting immutable metering evidence"):
+        await journal.write_unsent(admission, deadline=deadline, **(arguments | {"quote_sha256": "e" * 64}))
+    for changed in (replace(receipt, owner_id="another-owner"), replace(receipt, sha256="0" * 64), replace(receipt, version_id="wrong")):
+        with pytest.raises(Exception):
+            await journal.read_unsent(changed, deadline=deadline)
+    assert client.list_object_versions(Bucket="metering-test", Prefix=receipt.key)["Versions"][0]["VersionId"] == receipt.version_id
+
+
+async def test_lost_unsent_write_ack_can_be_discovered(s3_journal, quote):
+    client, journal = s3_journal
+    admission = await admit(journal, quote)
+    deadline = asyncio.get_running_loop().time() + 3
+
+    class LostAck:
+        def put_object(self, **kwargs):
+            client.put_object(**kwargs)
+            raise TimeoutError("ack lost after immutable write")
+
+    journal._client = LostAck()
+    with pytest.raises(TimeoutError, match="ack lost"):
+        await journal.write_unsent(
+            admission,
+            revision=3,
+            producer_epoch=1,
+            request_sha256=quote.request_sha256,
+            submitted_sha256="b" * 64,
+            quote_sha256="c" * 64,
+            destination_sha256="d" * 64,
+            deadline=deadline,
+        )
+    journal._client = client
+    receipt = await journal.discover_unsent(admission, deadline=deadline)
+    assert (await journal.read_unsent(receipt, deadline=deadline))["revision"] == 3

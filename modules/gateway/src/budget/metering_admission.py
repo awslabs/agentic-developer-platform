@@ -100,6 +100,25 @@ class MeteringDispatchPermit:
     monotonic_deadline: float
     _lock: Lock = field(default_factory=Lock, init=False, repr=False)
     _used: bool = field(default=False, init=False, repr=False)
+    _physical_submitted: bool = field(default=False, init=False, repr=False)
+    _revoked: bool = field(default=False, init=False, repr=False)
+
+    def mark_physical_submission(self) -> None:
+        with self._lock:
+            if not self._used or self._physical_submitted or self._revoked:
+                raise MeteringAdmissionError("dispatch permit cannot submit twice")
+            object.__setattr__(self, "_physical_submitted", True)
+
+    def revoke_unsent(self) -> None:
+        with self._lock:
+            if self._physical_submitted:
+                raise MeteringAdmissionError("armed cancellation cannot be proved")
+            object.__setattr__(self, "_used", True)
+            object.__setattr__(self, "_revoked", True)
+
+    def proven_unsent(self) -> bool:
+        with self._lock:
+            return not self._physical_submitted
 
     def consume(self, *, submitted: bytes, model: str, destination: str, pricing_revision: str) -> None:
         with self._lock:
@@ -122,10 +141,18 @@ class MeteringDispatchPermit:
 
 
 class MeteringAdmission:
-    def __init__(self, session_factory: Callable[[], AsyncSession], journal: ImmutableMeteringJournal, *, max_open_per_scope: int = 1000) -> None:
+    def __init__(
+        self,
+        session_factory: Callable[[], AsyncSession],
+        journal: ImmutableMeteringJournal,
+        *,
+        settlement_session_factory: Callable[[], AsyncSession] | None = None,
+        max_open_per_scope: int = 1000,
+    ) -> None:
         if type(max_open_per_scope) is not int or max_open_per_scope < 1:
             raise ValueError("max_open_per_scope must be positive")
         self._session_factory = session_factory
+        self._settlement_session_factory = settlement_session_factory or session_factory
         self._journal = journal
         self._max_open_per_scope = max_open_per_scope
 
@@ -638,6 +665,72 @@ class MeteringAdmission:
             row.revision += 1
             await session.commit()
 
+    async def cancel_armed_unsent(self, attempt: PreparedMeteringAttempt, proof: object) -> None:
+        from src.proxy.metered_transport import MeteredProvenUnsentError, MeteredUnsentCancelled
+
+        if not isinstance(proof, MeteredProvenUnsentError | MeteredUnsentCancelled):
+            raise MeteringAdmissionError("armed cancellation requires transport proof")
+        permit = proof.permit
+        if (
+            permit.tenant_id != attempt.receipt.tenant_id
+            or permit.request_id != attempt.receipt.request_id
+            or permit.producer_epoch != attempt.producer_epoch
+            or not permit.proven_unsent()
+        ):
+            raise MeteringAdmissionError("armed cancellation cannot be proved")
+        permit.revoke_unsent()
+        deadline = asyncio.get_running_loop().time() + 2
+        receipt = await self._journal.write_unsent(
+            attempt.receipt,
+            revision=permit.revision,
+            producer_epoch=permit.producer_epoch,
+            request_sha256=attempt.quote.request_sha256,
+            submitted_sha256=attempt.submitted_sha256,
+            quote_sha256=attempt.quote_sha256,
+            destination_sha256=permit.destination_sha256,
+            deadline=deadline,
+        )
+        evidence = await self._journal.read_unsent(receipt, deadline=deadline)
+        if (
+            evidence["admission_sha256"] != attempt.receipt.sha256
+            or evidence["admission_version_id"] != attempt.receipt.version_id
+            or evidence["revision"] != permit.revision
+            or evidence["producer_epoch"] != permit.producer_epoch
+            or evidence["request_sha256"] != attempt.quote.request_sha256
+            or evidence["submitted_sha256"] != attempt.submitted_sha256
+            or evidence["quote_sha256"] != attempt.quote_sha256
+            or evidence["destination_sha256"] != permit.destination_sha256
+            or await self._journal.discover_final(attempt.receipt, deadline=deadline) is not None
+        ):
+            raise MeteringAdmissionError("armed no-send evidence conflicts with admitted request")
+        async with self._session_factory() as session:
+            for scope_key in sorted(attempt.scope_revisions):
+                await session.scalar(select(MeteringScopeGate).where(MeteringScopeGate.scope_key == scope_key).with_for_update())
+            row = await session.scalar(
+                select(MeteringAttempt)
+                .where(MeteringAttempt.tenant_id == permit.tenant_id, MeteringAttempt.request_id == permit.request_id)
+                .with_for_update()
+            )
+            if (
+                row is None
+                or row.state != "dispatch_armed"
+                or row.owner_id != attempt.receipt.owner_id
+                or row.request_sha256 != attempt.quote.request_sha256
+                or row.submitted_sha256 != attempt.submitted_sha256
+                or request_digest(rfc8785.dumps(row.quote_snapshot)) != attempt.quote_sha256
+                or row.revision != permit.revision
+                or row.producer_epoch != permit.producer_epoch
+                or row.admission_version != attempt.receipt.version_id
+                or row.admission_sha256 != attempt.receipt.sha256
+                or row.final_version is not None
+                or not permit.proven_unsent()
+            ):
+                raise MeteringAdmissionError("armed cancellation cannot be proved")
+            row.state = "cancelled_unsubmitted"
+            row.reconciliation_status = "proven_unsubmitted"
+            row.revision += 1
+            await session.commit()
+
     @staticmethod
     def price_final(*, pricing_basis: dict, usage: dict, routing: RoutingEvidence, request_id: str, tenant_id: str, bound: Decimal):
         snapshot = load_snapshot(pricing_basis["snapshot_version"])
@@ -662,7 +755,7 @@ class MeteringAdmission:
         from src.budget.metering_settlement import settle_metering_receipt
 
         return await settle_metering_receipt(
-            self._session_factory,
+            self._settlement_session_factory,
             self._journal,
             receipt=receipt,
             admission=attempt.receipt,
@@ -670,7 +763,7 @@ class MeteringAdmission:
         )
 
     async def mark_unknown(self, attempt: PreparedMeteringAttempt) -> bool:
-        async with self._session_factory() as session:
+        async with self._settlement_session_factory() as session:
             for scope_key in sorted(attempt.scope_revisions):
                 gate = await session.scalar(select(MeteringScopeGate).where(MeteringScopeGate.scope_key == scope_key).with_for_update())
                 if gate is None:
@@ -713,7 +806,7 @@ class MeteringAdmission:
             completed_at=datetime.now(UTC).isoformat(),
             latency_ms=latency_ms,
         )
-        async with self._session_factory() as session:
+        async with self._settlement_session_factory() as session:
             updated = await session.execute(
                 update(MeteringAttempt)
                 .where(

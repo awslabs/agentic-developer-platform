@@ -124,6 +124,8 @@ async def recover_metering_attempt(
     if receipt is None:
         receipt = await journal.discover_final(admission, deadline=min(deadline, asyncio.get_running_loop().time() + 5))
     evidence = await journal.read_final(receipt, deadline=min(deadline, asyncio.get_running_loop().time() + 5)) if receipt else None
+    unsent_receipt = await journal.discover_unsent(admission, deadline=min(deadline, asyncio.get_running_loop().time() + 5))
+    unsent = await journal.read_unsent(unsent_receipt, deadline=min(deadline, asyncio.get_running_loop().time() + 5)) if unsent_receipt else None
     async with session_factory() as session:
         await session.execute(text("SET LOCAL lock_timeout = '750ms'"))
         await session.execute(text("SET LOCAL statement_timeout = '2000ms'"))
@@ -159,7 +161,23 @@ async def recover_metering_attempt(
             return "stale"
         if row.state == "quarantined":
             return "quarantined"
-        if receipt is None:
+        if unsent_receipt is not None:
+            if (
+                receipt is not None
+                or row.final_version is not None
+                or row.state != "dispatch_armed"
+                or unsent["admission_sha256"] != admission.sha256
+                or unsent["admission_version_id"] != admission.version_id
+                or unsent["revision"] != row.revision
+                or unsent["producer_epoch"] != row.producer_epoch
+                or unsent["request_sha256"] != row.request_sha256
+                or unsent["submitted_sha256"] != row.submitted_sha256
+                or unsent["quote_sha256"] != hashlib.sha256(rfc8785.dumps(row.quote_snapshot)).hexdigest()
+            ):
+                action, new_state = "quarantine", "quarantined"
+            else:
+                action, new_state = "cancel_unsent", "cancelled_unsubmitted"
+        elif receipt is None:
             if row.state != "dispatch_armed" or row.completion_deadline > now:
                 return "held"
             action, new_state = "unknown", "unknown"
@@ -184,7 +202,8 @@ async def recover_metering_attempt(
             row.state = new_state
             row.reconciliation_status = new_state if action != "attach" else "receipt_attached"
             row.revision += 1
-            digest = receipt.sha256 if receipt is not None else admission.sha256
+            proof_receipt = unsent_receipt if action == "cancel_unsent" else receipt
+            digest = proof_receipt.sha256 if proof_receipt is not None else admission.sha256
             payload = rfc8785.dumps([row.tenant_id, row.request_id, action, prior, row.producer_epoch, digest])
             session.add(
                 MeteringReconciliationEvent(
@@ -198,10 +217,18 @@ async def recover_metering_attempt(
                     prior_revision=prior,
                     new_revision=row.revision,
                     action=action,
-                    reason="verified receipt" if receipt is not None else "completion deadline passed without receipt",
-                    evidence_ref=receipt.key if receipt is not None else admission.key,
+                    reason=(
+                        "verified no-send proof"
+                        if action == "cancel_unsent"
+                        else "contradictory no-send and final evidence"
+                        if unsent_receipt is not None and receipt is not None
+                        else "verified receipt"
+                        if receipt is not None
+                        else "completion deadline passed without receipt"
+                    ),
+                    evidence_ref=proof_receipt.key if proof_receipt is not None else admission.key,
                     evidence_sha256=digest,
-                    receipt_sha256=receipt.sha256 if receipt is not None else None,
+                    receipt_sha256=receipt.sha256 if receipt is not None and action == "attach" else None,
                     disposition=new_state,
                 )
             )

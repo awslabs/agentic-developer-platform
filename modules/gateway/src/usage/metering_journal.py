@@ -121,6 +121,112 @@ class ImmutableMeteringJournal:
             deadline=deadline,
         )
 
+    @classmethod
+    def unsent_key(cls, tenant_id: str, request_id: str) -> str:
+        return f"{cls._prefix(tenant_id, request_id)}/proven-unsent.json"
+
+    async def write_unsent(
+        self,
+        admission: MeteringObjectReceipt,
+        *,
+        revision: int,
+        producer_epoch: int,
+        request_sha256: str,
+        submitted_sha256: str,
+        quote_sha256: str,
+        destination_sha256: str,
+        deadline: float,
+    ) -> MeteringObjectReceipt:
+        if (
+            admission.key != self.object_keys(admission.tenant_id, admission.request_id)[0]
+            or not _DIGEST.fullmatch(admission.sha256)
+            or type(revision) is not int
+            or revision < 3
+            or type(producer_epoch) is not int
+            or producer_epoch < 1
+            or any(not _DIGEST.fullmatch(value) for value in (request_sha256, submitted_sha256, quote_sha256, destination_sha256))
+        ):
+            raise ValueError("invalid proven-unsent binding")
+        return await self._put(
+            tenant_id=admission.tenant_id,
+            request_id=admission.request_id,
+            owner_id=admission.owner_id,
+            key=self.unsent_key(admission.tenant_id, admission.request_id),
+            payload={
+                "schema_version": 1,
+                "kind": "proven_unsent",
+                "tenant_id": admission.tenant_id,
+                "request_id": admission.request_id,
+                "owner_id": admission.owner_id,
+                "admission_sha256": admission.sha256,
+                "admission_version_id": admission.version_id,
+                "revision": revision,
+                "producer_epoch": producer_epoch,
+                "request_sha256": request_sha256,
+                "submitted_sha256": submitted_sha256,
+                "quote_sha256": quote_sha256,
+                "destination_sha256": destination_sha256,
+            },
+            deadline=deadline,
+        )
+
+    async def discover_unsent(self, admission: MeteringObjectReceipt, *, deadline: float) -> MeteringObjectReceipt | None:
+        key = self.unsent_key(admission.tenant_id, admission.request_id)
+
+        def get() -> MeteringObjectReceipt | None:
+            try:
+                response = self._s3().get_object(Bucket=self._bucket, Key=key)
+            except ClientError as error:
+                if error.response.get("Error", {}).get("Code") in {"NoSuchKey", "404"}:
+                    return None
+                raise
+            version_id = response.get("VersionId")
+            if not version_id or version_id == "null":
+                raise ValueError("metering recovery requires versioned no-send evidence")
+            digest = hashlib.sha256(response["Body"].read()).hexdigest()
+            return MeteringObjectReceipt(admission.tenant_id, admission.request_id, admission.owner_id, key, version_id, digest)
+
+        remaining = deadline - asyncio.get_running_loop().time()
+        if remaining <= 0:
+            raise TimeoutError("metering no-send discovery deadline expired")
+        return await asyncio.wait_for(asyncio.to_thread(get), timeout=remaining)
+
+    async def read_unsent(self, receipt: MeteringObjectReceipt, *, deadline: float) -> dict[str, Any]:
+        if receipt.key != self.unsent_key(receipt.tenant_id, receipt.request_id) or not _DIGEST.fullmatch(receipt.sha256):
+            raise ValueError("invalid no-send object reference")
+
+        def get() -> dict[str, Any]:
+            response = self._s3().get_object(Bucket=self._bucket, Key=receipt.key, VersionId=receipt.version_id)
+            if response.get("VersionId") != receipt.version_id:
+                raise ValueError("metering no-send version changed")
+            body = response["Body"].read()
+            if hashlib.sha256(body).hexdigest() != receipt.sha256:
+                raise ValueError("metering no-send checksum changed")
+            payload = json.loads(body)
+            if (
+                not isinstance(payload, dict)
+                or rfc8785.dumps(payload) != body
+                or payload.get("schema_version") != 1
+                or payload.get("kind") != "proven_unsent"
+                or payload.get("tenant_id") != receipt.tenant_id
+                or payload.get("request_id") != receipt.request_id
+                or payload.get("owner_id") != receipt.owner_id
+                or type(payload.get("revision")) is not int
+                or type(payload.get("producer_epoch")) is not int
+                or any(
+                    not isinstance(payload.get(name), str) or not _DIGEST.fullmatch(payload[name])
+                    for name in ("admission_sha256", "request_sha256", "submitted_sha256", "quote_sha256", "destination_sha256")
+                )
+                or not isinstance(payload.get("admission_version_id"), str)
+            ):
+                raise ValueError("metering no-send evidence changed")
+            return payload
+
+        remaining = deadline - asyncio.get_running_loop().time()
+        if remaining <= 0:
+            raise TimeoutError("metering no-send read deadline expired")
+        return await asyncio.wait_for(asyncio.to_thread(get), timeout=remaining)
+
     async def write_final(
         self,
         *,

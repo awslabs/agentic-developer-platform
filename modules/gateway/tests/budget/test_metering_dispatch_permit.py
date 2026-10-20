@@ -13,6 +13,7 @@ import pytest
 from src.budget.metering_admission import MeteringAccountingUnresolvedError, MeteringAdmissionError, MeteringBudgetExceededError
 from src.proxy.bedrock_enforcement import RoutingDecision
 from src.proxy.bedrock_routing import BedrockTarget
+from src.proxy.metered_transport import MeteredProvenUnsentError
 from tests.budget.test_metering_scope_admission import (
     BODY,
     admission_for,
@@ -240,3 +241,18 @@ def test_changed_pricing_at_mock_handoff_retains_unknown_without_provider_or_zer
             assert cursor.fetchone() == (0,)
     finally:
         asyncio.run(engine.dispose())
+
+
+async def test_armed_unsent_transport_proof_durably_cancels_bound(metering_db, journal):
+    admission, engine = admission_for(metering_db, journal)
+    try:
+        attempt = await prepare(admission, context(), "armed-local-unsent")
+        permit = await arm(admission, attempt)
+        await admission.cancel_armed_unsent(attempt, MeteredProvenUnsentError(permit))
+        with psycopg2.connect(metering_db) as connection, connection.cursor() as cursor:
+            cursor.execute("SELECT state, revision, reconciliation_status FROM metering_attempts WHERE request_id='armed-local-unsent'")
+            assert cursor.fetchone() == ("cancelled_unsubmitted", 4, "proven_unsubmitted")
+        with pytest.raises(MeteringAdmissionError, match="already consumed"):
+            permit.consume(submitted=BODY, model=MODEL, destination=DESTINATION, pricing_revision=attempt.quote.pricing_revision)
+    finally:
+        await engine.dispose()

@@ -88,6 +88,19 @@ final usage remains held as unknown; a verified receipt can settle without
 replaying inference. On rollback, retain the schema, journal and recovery
 worker wherever outstanding metering attempts exist.
 
+Serving metered Responses is a separate default-off choice:
+`BG_METERED_RESPONSES_ENABLED=true` requires a working journal binding and
+refuses serving if that binding is unavailable. Recovery remains active when
+serving is off. Admission reserves and arms on the request database factory;
+final receipts and recovery use the accounting factory. Keep
+`BG_RDS_SPLIT_POOL_ENABLED` off until the distinct pools pass capacity qualification.
+
+The Responses gateway also enforces an absolute operation deadline (720 seconds
+by default, at most 1,440) through `BG_MANTLE_OPERATION_TIMEOUT_SECONDS`. It
+includes provider setup and continuous streaming; arriving chunks and downstream
+keep-alives cannot extend it. Interrupted streams report an error when a complete
+SSE record boundary permits one and never synthesize a completed response.
+
 Human-rooted metered requests require a verified run binding and active person
 scope gates. Previously bound person aliases continue to block unresolved spend
 after an identity link changes; strict flow/policy scopes fail closed until a

@@ -1,0 +1,594 @@
+{
+  "version": 2,
+  "issue": 7033,
+  "updated_at": "2026-10-20T09:53:44.202Z",
+  "node_address": "gateway-performance-7030/epic-7030/reliability/stream-reliability",
+  "flow_id": "79251b14-80aa-4586-8152-c1292f52aba4",
+  "plan": [
+    {
+      "id": "truthful-streams",
+      "title": "Make interrupted answers observable failures instead of completed streams",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t0"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "safe-handoff",
+      "title": "Close provider resources and reject stale submissions before they can be sent",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c2",
+        "AC-01-t3",
+        "AC-01-c3",
+        "AC-01-t4",
+        "AC-01-c4",
+        "AC-01-t5",
+        "AC-01-close-repair",
+        "AC-01-close-regression",
+        "R1-reservation-fixture"
+      ],
+      "completed": 7,
+      "total": 9
+    },
+    {
+      "id": "diagnose-cause",
+      "title": "Distinguish gateway transport failures from external provider failures",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-01-t0"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "live-qualification",
+      "title": "Qualify the deployed fix through the complete Opus ramp",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t0"
+      ],
+      "completed": 2,
+      "total": 3
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Reject premature EOF and provider errors without synthetic completion or replay",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/proxy/stream_handler.py"
+      ],
+      "note": "Prior completion retained; unchanged by this fixture-only repair.",
+      "planStep": {
+        "id": "truthful-streams",
+        "title": "Make interrupted answers observable failures instead of completed streams"
+      },
+      "commits": [
+        "63ded9c",
+        "ec4eab7"
+      ],
+      "started_at": "2026-10-20T07:50:17.625Z",
+      "finished_at": "2026-10-20T07:53:50.391Z",
+      "run_id": "orch:a997f22e-08bf-5433-956b-5994b28378b5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged by this fixture-only repair."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire failure semantics and reader cleanup through the real Chat route",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/proxy/service.py"
+      ],
+      "note": "Prior completion retained; unchanged by this batch.",
+      "planStep": {
+        "id": "truthful-streams",
+        "title": "Make interrupted answers observable failures instead of completed streams"
+      },
+      "commits": [
+        "b4788a5"
+      ],
+      "started_at": "2026-10-20T07:53:50.391Z",
+      "finished_at": "2026-10-20T07:57:51.839Z",
+      "run_id": "orch:a997f22e-08bf-5433-956b-5994b28378b5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged by this batch."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway unit and route-integration fault fixtures before and after content",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained; not rerun in this batch.",
+      "planStep": {
+        "id": "truthful-streams",
+        "title": "Make interrupted answers observable failures instead of completed streams"
+      },
+      "started_at": "2026-10-20T07:57:51.839Z",
+      "finished_at": "2026-10-20T07:57:51.839Z",
+      "run_id": "orch:a997f22e-08bf-5433-956b-5994b28378b5",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run loopback parser truncation and malformed-frame regressions",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior offline performance results retained; not rerun in this batch.",
+      "planStep": {
+        "id": "truthful-streams",
+        "title": "Make interrupted answers observable failures instead of completed streams"
+      },
+      "commits": [
+        "0421176",
+        "d996893"
+      ],
+      "started_at": "2026-10-20T07:57:51.839Z",
+      "finished_at": "2026-10-20T08:00:49.814Z",
+      "run_id": "orch:a997f22e-08bf-5433-956b-5994b28378b5",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline performance results retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Guard actual provider submission with a one-use valid destination permit",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/proxy/metered_transport.py"
+      ],
+      "note": "Prior completion retained; dispatch and destination binding are unchanged.",
+      "planStep": {
+        "id": "safe-handoff",
+        "title": "Close provider resources and reject stale submissions before they can be sent"
+      },
+      "commits": [
+        "4e6d758",
+        "6d8a062",
+        "fd9084f"
+      ],
+      "started_at": "2026-10-20T08:30:28.749Z",
+      "finished_at": "2026-10-20T08:33:48.618Z",
+      "run_id": "orch:a997f22e-08bf-5433-956b-5994b28378b5",
+      "attempt": 3,
+      "checkpoint_note": "Prior completion retained; dispatch and destination binding are unchanged."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run local gateway transport fault fixtures for expiry, generation race, and cancellation",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Prior completion and its PostgreSQL validation qualifications retained.",
+      "planStep": {
+        "id": "safe-handoff",
+        "title": "Close provider resources and reject stale submissions before they can be sent"
+      },
+      "started_at": "2026-10-20T08:33:48.618Z",
+      "finished_at": "2026-10-20T08:33:48.618Z",
+      "run_id": "orch:a997f22e-08bf-5433-956b-5994b28378b5",
+      "attempt": 3,
+      "checkpoint_note": "Prior completion and its PostgreSQL validation qualifications retained."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Capture bounded provider-client lifecycle and physical-attempt correlation",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; no live attribution claimed.",
+      "planStep": {
+        "id": "diagnose-cause",
+        "title": "Distinguish gateway transport failures from external provider failures"
+      },
+      "commits": [
+        "64c47e7"
+      ],
+      "started_at": "2026-10-20T08:08:02.383Z",
+      "finished_at": "2026-10-20T08:14:12.849Z",
+      "run_id": "orch:a997f22e-08bf-5433-956b-5994b28378b5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no live attribution claimed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run local cold, reused/idle and concurrent gateway-client fixtures with matched loopback controls",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior local results retained; not rerun in this batch.",
+      "planStep": {
+        "id": "diagnose-cause",
+        "title": "Distinguish gateway transport failures from external provider failures"
+      },
+      "started_at": "2026-10-20T08:14:12.849Z",
+      "finished_at": "2026-10-20T08:14:12.849Z",
+      "run_id": "orch:a997f22e-08bf-5433-956b-5994b28378b5",
+      "attempt": 1,
+      "checkpoint_note": "Prior local results retained; not rerun in this batch."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Prepare the bounded direct-versus-gateway diagnosis procedure and report format",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; documentation unchanged.",
+      "planStep": {
+        "id": "diagnose-cause",
+        "title": "Distinguish gateway transport failures from external provider failures"
+      },
+      "commits": [
+        "5aa8751"
+      ],
+      "started_at": "2026-10-20T09:03:22.890Z",
+      "finished_at": "2026-10-20T09:08:28.983Z",
+      "run_id": "orch:a997f22e-08bf-5433-956b-5994b28378b5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; documentation unchanged."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Collect matched live cold, idle and concurrent correlation receipts",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-c1",
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: requires the named diagnostic owner, authorized target/model bindings, and protected receipts.",
+      "planStep": {
+        "id": "diagnose-cause",
+        "title": "Distinguish gateway transport failures from external provider failures"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: requires the named diagnostic owner, authorized target/model bindings, and protected receipts."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Prepare a bounded Opus qualification plan and protected receipt requirements",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; no authorization or live-execution change.",
+      "planStep": {
+        "id": "live-qualification",
+        "title": "Qualify the deployed fix through the complete Opus ramp"
+      },
+      "commits": [
+        "7b4f84d"
+      ],
+      "started_at": "2026-10-20T09:08:28.983Z",
+      "finished_at": "2026-10-20T09:12:38.997Z",
+      "run_id": "orch:a997f22e-08bf-5433-956b-5994b28378b5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no authorization or live-execution change."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run the deployed five-minute 200-session Opus ramp and retain complete receipts",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: requires the named live-validation owner, authorized deployment/campaign inputs, and protected receipts. No live acceptance claimed.",
+      "planStep": {
+        "id": "live-qualification",
+        "title": "Qualify the deployed fix through the complete Opus ramp"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: requires the named live-validation owner, authorized deployment/campaign inputs, and protected receipts. No live acceptance claimed."
+    },
+    {
+      "id": "AC-01-t0",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run stream-handler unit fixtures for EOF, errors and tool-only completion",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained; not rerun in this batch.",
+      "planStep": {
+        "id": "truthful-streams",
+        "title": "Make interrupted answers observable failures instead of completed streams"
+      },
+      "started_at": "2026-10-20T07:53:50.391Z",
+      "finished_at": "2026-10-20T07:53:50.391Z",
+      "run_id": "orch:a997f22e-08bf-5433-956b-5994b28378b5",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-01-c3",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Inject serving-path metering admission and transport with default-off lifecycle",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/app.py",
+        "modules/gateway/src/budget/enforcement_middleware.py"
+      ],
+      "note": "Production implementation unchanged. Adjacent serving tests passed, including the metered Responses reserve=False assertion.",
+      "planStep": {
+        "id": "safe-handoff",
+        "title": "Close provider resources and reject stale submissions before they can be sent"
+      },
+      "commits": [
+        "e0651de",
+        "25ce6fe",
+        "5dd79c8"
+      ],
+      "started_at": "2026-10-20T09:12:38.997Z",
+      "finished_at": "2026-10-20T09:21:41.130Z",
+      "run_id": "orch:a997f22e-08bf-5433-956b-5994b28378b5",
+      "attempt": 3,
+      "checkpoint_note": "Production implementation unchanged. Adjacent serving tests passed, including the metered Responses reserve=False assertion."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run serving-app admission, shutdown and default-off integration fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c3"
+      ],
+      "files": [
+        "modules/gateway/tests/proxy/test_serving_metering_lifecycle.py",
+        "modules/gateway/tests/proxy/test_mantle_metering_admission.py"
+      ],
+      "note": "Serving-lifecycle tests passed again. Prior PostgreSQL evidence remains separate and was not rerun here.",
+      "planStep": {
+        "id": "safe-handoff",
+        "title": "Close provider resources and reject stale submissions before they can be sent"
+      },
+      "commits": [
+        "2b05ae3",
+        "f6f63e7"
+      ],
+      "started_at": "2026-10-20T09:20:06.173Z",
+      "finished_at": "2026-10-20T09:21:41.130Z",
+      "run_id": "orch:a997f22e-08bf-5433-956b-5994b28378b5",
+      "attempt": 3,
+      "checkpoint_note": "Serving-lifecycle tests passed again. Prior PostgreSQL evidence remains separate and was not rerun here."
+    },
+    {
+      "id": "AC-01-c4",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Bound the entire provider operation and stream lifetime",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/proxy/service.py",
+        "modules/gateway/src/proxy/mantle_service.py"
+      ],
+      "note": "Existing broad story status preserved; combined integration remains with the coordinator. This is not an unresolved defect in the assigned fixture repair.",
+      "planStep": {
+        "id": "safe-handoff",
+        "title": "Close provider resources and reject stale submissions before they can be sent"
+      },
+      "commits": [
+        "6e6a7bc",
+        "f1f5075",
+        "efae728",
+        "5dc10ab",
+        "76571e3"
+      ],
+      "started_at": "2026-10-20T09:21:41.130Z",
+      "finished_at": null,
+      "run_id": "orch:a997f22e-08bf-5433-956b-5994b28378b5",
+      "attempt": 2,
+      "checkpoint_note": "Existing broad story status preserved; combined integration remains with the coordinator. This is not an unresolved defect in the assigned fixture repair."
+    },
+    {
+      "id": "AC-01-t5",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run accelerated whole-operation and continuous-stream deadline regressions",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c4"
+      ],
+      "files": [
+        "modules/gateway/tests/pool/test_simple_pool_lifecycle.py",
+        "modules/gateway/tests/proxy/test_mantle_stream_lifecycle.py",
+        "modules/gateway/tests/proxy/test_mantle_metering_admission.py"
+      ],
+      "note": "Prior local results and unfinished coordinator integration validation retained; no new deadline or PostgreSQL validation claimed.",
+      "planStep": {
+        "id": "safe-handoff",
+        "title": "Close provider resources and reject stale submissions before they can be sent"
+      },
+      "commits": [
+        "a875401",
+        "b790d84",
+        "3657b88",
+        "c637cce"
+      ],
+      "started_at": "2026-10-20T09:26:42.230Z",
+      "finished_at": null,
+      "run_id": "orch:a997f22e-08bf-5433-956b-5994b28378b5",
+      "attempt": 2,
+      "checkpoint_note": "Prior local results and unfinished coordinator integration validation retained; no new deadline or PostgreSQL validation claimed."
+    },
+    {
+      "id": "SCN-01-t0",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Validate the public-safe diagnosis procedure and not-run report template locally",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained; documentation unchanged.",
+      "planStep": {
+        "id": "diagnose-cause",
+        "title": "Distinguish gateway transport failures from external provider failures"
+      },
+      "commits": [
+        "2955111"
+      ],
+      "started_at": "2026-10-20T09:08:28.983Z",
+      "finished_at": "2026-10-20T09:08:28.983Z",
+      "run_id": "orch:a997f22e-08bf-5433-956b-5994b28378b5",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; documentation unchanged."
+    },
+    {
+      "id": "AC-03-t0",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Validate the offline Opus stage schedule and not-run receipt contract",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior offline qualification results retained; not rerun in this batch.",
+      "planStep": {
+        "id": "live-qualification",
+        "title": "Qualify the deployed fix through the complete Opus ramp"
+      },
+      "commits": [
+        "ff2d323"
+      ],
+      "started_at": "2026-10-20T09:12:38.997Z",
+      "finished_at": "2026-10-20T09:12:38.997Z",
+      "run_id": "orch:a997f22e-08bf-5433-956b-5994b28378b5",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline qualification results retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-01-close-repair",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Retain actual upstream cleanup after interrupted callers return",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/proxy/mantle_service.py"
+      ],
+      "note": "Prior cleanup repair retained; unchanged by this batch.",
+      "planStep": {
+        "id": "safe-handoff",
+        "title": "Close provider resources and reject stale submissions before they can be sent"
+      },
+      "started_at": "2026-10-20T09:50:06.043Z",
+      "finished_at": "2026-10-20T09:50:06.043Z",
+      "run_id": "44884441-0d32-5ccf-b835-3fd443d94e2c",
+      "attempt": 1,
+      "checkpoint_note": "Prior cleanup repair retained; unchanged by this batch."
+    },
+    {
+      "id": "AC-01-close-regression",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Prove bounded caller return and completed cleanup without replay",
+      "status": "done",
+      "covers": [
+        "AC-01-close-repair"
+      ],
+      "files": [
+        "modules/gateway/tests/proxy/test_mantle_stream_lifecycle.py"
+      ],
+      "note": "Prior eight-combination regression results retained; not rerun for this test-helper-only change.",
+      "planStep": {
+        "id": "safe-handoff",
+        "title": "Close provider resources and reject stale submissions before they can be sent"
+      },
+      "started_at": "2026-10-20T09:50:06.043Z",
+      "finished_at": "2026-10-20T09:50:06.043Z",
+      "run_id": "44884441-0d32-5ccf-b835-3fd443d94e2c",
+      "attempt": 1,
+      "checkpoint_note": "Prior eight-combination regression results retained; not rerun for this test-helper-only change."
+    },
+    {
+      "id": "R1-reservation-fixture",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Restore reservation backpressure tests for explicit reservation mode",
+      "status": "done",
+      "covers": [
+        "AC-01-c3"
+      ],
+      "files": [
+        "modules/gateway/tests/budget/test_policy_reservation_backpressure.py"
+      ],
+      "note": "Mechanical fixture-only repair. Reproduced the reserve keyword failure, accepted the argument with an explicit True assertion, and preserved real Lua reservation logic. All 31 module tests plus 66 adjacent budget/serving tests passed without skips; lint and formatting passed.",
+      "planStep": {
+        "id": "safe-handoff",
+        "title": "Close provider resources and reject stale submissions before they can be sent"
+      },
+      "started_at": "2026-10-20T09:53:44.202Z",
+      "finished_at": "2026-10-20T09:53:44.202Z",
+      "run_id": "44884441-0d32-5ccf-b835-3fd443d94e2c",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical fixture-only repair. Reproduced the reserve keyword failure, accepted the argument with an explicit True assertion, and preserved real Lua reservation logic. All 31 module tests plus 66 adjacent budget/serving tests passed without skips; lint and formatting passed."
+    }
+  ]
+}

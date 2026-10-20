@@ -15,6 +15,7 @@ import rfc8785
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from moto import mock_aws
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -162,6 +163,54 @@ def authenticate_route(route, principals, monkeypatch):
 
     monkeypatch.setattr("src.proxy.routes.validate_cognito_jwt", verify)
     return route
+
+
+async def test_same_database_split_pools_progress_through_admission_and_settlement(metering_db, context, journal):
+    from src.proxy.mantle_service import drain_usage_finalizers
+
+    request_engine = create_async_engine(to_async_url(metering_db), pool_size=1, max_overflow=0, pool_timeout=1)
+    accounting_engine = create_async_engine(to_async_url(metering_db), pool_size=1, max_overflow=0, pool_timeout=1)
+    request_factory = async_sessionmaker(request_engine, expire_on_commit=False)
+    accounting_factory = async_sessionmaker(accounting_engine, expire_on_commit=False)
+    provider_started = asyncio.Event()
+    release_provider = asyncio.Event()
+
+    async def provider(_request):
+        provider_started.set()
+        await release_provider.wait()
+        return httpx.Response(200, json={"usage": USAGE})
+
+    service, _, original_engine, _route = service_for(metering_db, journal[1], context, provider)
+    service._metering = MeteringAdmission(request_factory, journal[1], settlement_session_factory=accounting_factory)
+    body = json.dumps({"model": MODEL, "input": "hello", "max_output_tokens": 20}).encode()
+    context._policy_quote = quote(body)
+    request_task = None
+    try:
+        async with service._http_client:
+            async with accounting_factory() as accounting_session:
+                accounting_pid = await accounting_session.scalar(text("SELECT pg_backend_pid()"))
+                request_task = asyncio.create_task(service.create_response(body, context, stream=False, model=MODEL, request_id="split-pool"))
+                await asyncio.wait_for(provider_started.wait(), 10)
+                assert accounting_engine.pool.checkedout() == 1
+            async with request_factory() as request_session:
+                request_pid = await request_session.scalar(text("SELECT pg_backend_pid()"))
+                assert request_pid != accounting_pid
+                assert request_engine.pool.checkedout() == 1
+                release_provider.set()
+                response = await asyncio.wait_for(request_task, 10)
+                assert response.status_code == 200
+                assert await asyncio.wait_for(drain_usage_finalizers(timeout_seconds=5), 10) == 0
+                async with accounting_factory() as session:
+                    assert await session.scalar(text("SELECT state FROM metering_attempts WHERE request_id='split-pool'")) == "settled"
+                    assert await session.scalar(text("SELECT count(*) FROM budget_settlement_receipts WHERE request_id='split-pool'")) == 1
+    finally:
+        release_provider.set()
+        if request_task is not None and not request_task.done():
+            request_task.cancel()
+            await asyncio.gather(request_task, return_exceptions=True)
+        await original_engine.dispose()
+        await request_engine.dispose()
+        await accounting_engine.dispose()
 
 
 def test_admission_and_final_receipt_precede_success_for_both_responses_modes(metering_db, context, journal):

@@ -6,6 +6,7 @@ Handles all proxy requests across OpenAI, Anthropic, and Bedrock API formats.
 import asyncio
 import contextvars
 import json
+import threading
 import time
 import uuid
 from collections.abc import AsyncIterator
@@ -54,6 +55,7 @@ logger = get_logger(__name__)
 # reservation work shares this budget, so a blocked write cannot withhold the
 # already-computed durable settlement event after a client disconnect.
 CLAUDE_PERSISTENCE_TIMEOUT_SECONDS = 10.0
+BEDROCK_STREAM_CLOSE_TIMEOUT_SECONDS = 3.0
 
 # Issue #1074: Context variable for request_id so internal methods can
 # propagate it to usage_logs without threading through every signature.
@@ -167,6 +169,7 @@ class ProxyService(IProxyService):
         model_resolver: ModelResolver | None = None,
         format_translator: FormatTranslator | None = None,
         stream_handler: StreamHandler | None = None,
+        bedrock_stream_operation_timeout: float | None = None,
     ) -> None:
         """Initialize the proxy service.
 
@@ -179,6 +182,7 @@ class ProxyService(IProxyService):
         self._pool_service = pool_service
         self._model_resolver = model_resolver or ModelResolver()
         self._translator = format_translator or FormatTranslator()
+        self._bedrock_stream_operation_timeout = bedrock_stream_operation_timeout
         self._stream_handler = stream_handler or StreamHandler()
 
     # =========================================================================
@@ -801,13 +805,18 @@ class ProxyService(IProxyService):
         """Count with the same selected Bedrock identity used for inference."""
         decision = await resolve_routing_decision(context)
         client = await self._client_for_request(decision, context)
-        if not hasattr(client, "count_tokens"):
-            return None
-        count_model_id = model_id
-        if model_id.startswith(("global.anthropic.", "us.anthropic.", "eu.anthropic.")):
-            count_model_id = model_id.split(".", 1)[1]
-        result = await client.count_tokens(modelId=count_model_id, input={"invokeModel": {"body": json.dumps(body)}})
-        return result["inputTokens"]
+        try:
+            if not hasattr(client, "count_tokens"):
+                return None
+            count_model_id = model_id
+            if model_id.startswith(("global.anthropic.", "us.anthropic.", "eu.anthropic.")):
+                count_model_id = model_id.split(".", 1)[1]
+            result = await client.count_tokens(modelId=count_model_id, input={"invokeModel": {"body": json.dumps(body)}})
+            return result["inputTokens"]
+        finally:
+            if getattr(client, "_disposable", False):
+                with suppress(Exception):
+                    await client.aclose()
 
     async def _client_for_request(self, decision: RoutingDecision, context: TokenContext) -> Any:
         # SDK retries can repeat a billed invocation after an ambiguous response.
@@ -897,6 +906,10 @@ class ProxyService(IProxyService):
             # indistinguishable, which meant the feature's single most common failure
             # mode read as an outage.
             raise _classify_bedrock_failure(e, model_id=model_id, target=target) from e
+        finally:
+            if getattr(client, "_disposable", False):
+                with suppress(Exception):
+                    await client.aclose()
 
     async def _invoke_bedrock_stream(
         self,
@@ -906,6 +919,7 @@ class ProxyService(IProxyService):
         target: BedrockTarget | None = None,
         pricing_capture: PricingCapture | None = None,
         context: TokenContext | None = None,
+        operation_timeout: float | None = None,
     ) -> AsyncIterator[bytes]:
         """Invoke Bedrock model with streaming.
 
@@ -932,6 +946,13 @@ class ProxyService(IProxyService):
             attributes={"bedrock.model_id": model_id},
         )
         span = span_ctx.__enter__()
+        loop = asyncio.get_running_loop()
+        if operation_timeout is None:
+            operation_timeout = getattr(self, "_bedrock_stream_operation_timeout", None)
+        deadline = loop.time() + operation_timeout if operation_timeout is not None else float("inf")
+        submission_guard = threading.Event() if hasattr(client, "_streaming_client") else None
+        pending_read: asyncio.Task | None = None
+        invoke_task: asyncio.Task | None = None
 
         if pricing_capture is not None:
             pricing_capture.forwarded(client, model_id, stream=True)
@@ -953,16 +974,23 @@ class ProxyService(IProxyService):
                         stream=True,
                     )
                     context._budget_provider_started = True
-                response = await client.invoke_model_with_response_stream(
-                    modelId=model_id,
-                    body=request_body,
-                    contentType="application/json",
-                    accept="application/json",
-                    **(
-                        {"_native_test_before_submit": context._native_test_handoff.before_submit}
-                        if context is not None and context._native_test_handoff is not None
-                        else {}
-                    ),
+                invoke_task = asyncio.create_task(
+                    client.invoke_model_with_response_stream(
+                        modelId=model_id,
+                        body=request_body,
+                        contentType="application/json",
+                        accept="application/json",
+                        **({"_submission_guard": submission_guard} if submission_guard is not None else {}),
+                        **(
+                            {"_native_test_before_submit": context._native_test_handoff.before_submit}
+                            if context is not None and context._native_test_handoff is not None
+                            else {}
+                        ),
+                    )
+                )
+                response = await asyncio.wait_for(
+                    asyncio.shield(invoke_task),
+                    timeout=max(0, deadline - loop.time()),
                 )
             except Exception as exc:
                 if pricing_capture is not None:
@@ -972,6 +1000,7 @@ class ProxyService(IProxyService):
             if pricing_capture is not None:
                 pricing_capture.response({}, response)
             event_stream = response.get("body")
+            invoke_task = None
             if event_stream is not None:
                 chunk_count = 0
                 iterator = iter(event_stream)
@@ -979,7 +1008,12 @@ class ProxyService(IProxyService):
                     # Pull one event at a time off the event loop. This preserves
                     # backpressure and propagates SDK reader exceptions directly,
                     # without a background reader writing to an asyncio.Queue.
-                    event = await asyncio.to_thread(next, iterator, None)
+                    pending_read = asyncio.create_task(asyncio.to_thread(next, iterator, None))
+                    try:
+                        event = await asyncio.wait_for(asyncio.shield(pending_read), timeout=max(0, deadline - loop.time()))
+                    finally:
+                        if pending_read.done():
+                            pending_read = None
                     if event is None:
                         break
                     chunk = event.get("chunk", {}).get("bytes")
@@ -997,12 +1031,46 @@ class ProxyService(IProxyService):
             # Issue #4744 (§5.1): same discrimination as the non-streaming path.
             raise _classify_bedrock_failure(e, model_id=model_id, target=target) from e
         finally:
-            # Closing the SDK body also releases a blocking read on disconnect.
-            close = getattr(event_stream, "close", None)
-            if close is not None:
-                with suppress(Exception):
-                    close()
-            span_ctx.__exit__(None, None, None)
+
+            async def close_resources() -> None:
+                if invoke_task is not None and event_stream is None:
+
+                    async def close_late_response() -> None:
+                        try:
+                            late_response = await invoke_task
+                            late_body = late_response.get("body")
+                            if late_body is not None:
+                                await asyncio.to_thread(late_body.close)
+                        except Exception:
+                            pass
+
+                    if invoke_task.done():
+                        asyncio.create_task(close_late_response())
+                    else:
+                        invoke_task.add_done_callback(lambda _: asyncio.create_task(close_late_response()))
+                # Closing the body also releases an in-flight SDK read.
+                close = getattr(event_stream, "close", None)
+                if close is not None:
+                    with suppress(Exception, asyncio.TimeoutError):
+                        await asyncio.wait_for(asyncio.to_thread(close), BEDROCK_STREAM_CLOSE_TIMEOUT_SECONDS)
+                if pending_read is not None:
+                    with suppress(Exception, asyncio.TimeoutError):
+                        await asyncio.wait_for(asyncio.shield(pending_read), BEDROCK_STREAM_CLOSE_TIMEOUT_SECONDS)
+                    if not pending_read.done():
+                        pending_read.add_done_callback(lambda task: task.exception() if not task.cancelled() else None)
+                if getattr(client, "_disposable", False):
+                    with suppress(Exception, asyncio.TimeoutError):
+                        await asyncio.wait_for(client.aclose(), BEDROCK_STREAM_CLOSE_TIMEOUT_SECONDS)
+
+            close_task = asyncio.create_task(close_resources())
+            if submission_guard is not None:
+                submission_guard.set()
+            try:
+                completed, _ = await asyncio.wait({close_task}, timeout=min(BEDROCK_STREAM_CLOSE_TIMEOUT_SECONDS, max(0, deadline - loop.time())))
+                if not completed:
+                    close_task.add_done_callback(lambda task: task.exception() if not task.cancelled() else None)
+            finally:
+                span_ctx.__exit__(None, None, None)
 
     async def _invoke_openai_response(
         self,
@@ -1088,6 +1156,8 @@ class ProxyService(IProxyService):
         usage: dict[str, int] = {"input_tokens": 0, "output_tokens": 0}
         status_code = 200
         usage_finalized = False
+        stream_completed = False
+        pending_finish: bytes | None = None
         # Issue #4744: see `invoke_stream` — set before the try so the `finally`
         # settlement path always has a decision to record, even if resolution failed.
         decision = RoutingDecision()
@@ -1100,32 +1170,50 @@ class ProxyService(IProxyService):
                 client, bedrock_model_id, bedrock_request, decision.target, pricing_capture=pricing_capture, context=context
             )
 
-            async for chunk in self._stream_handler.create_sse_response(bedrock_stream, "openai", model, response_id):
-                # Extract usage from streaming chunks for logging
-                self._extract_usage_from_sse_chunk(chunk, usage)
-                if chunk == b"data: [DONE]\n\n" and pricing_capture is not None and not usage_finalized:
-                    usage_finalized = True
-                    confirmed = await self._log_usage(
-                        context=context,
-                        model=model,
-                        input_tokens=usage["input_tokens"],
-                        output_tokens=usage["output_tokens"],
-                        cost_usd=0.0,
-                        latency_ms=int((time.time() - start_time) * 1000),
-                        status_code=status_code,
-                        cache_read_input_tokens=usage.get("cache_read_input_tokens"),
-                        cache_creation_input_tokens=usage.get("cache_creation_input_tokens"),
-                        routing_decision=decision,
-                        pricing_capture=pricing_capture,
-                    )
-                    if not confirmed:
-                        yield self._settlement_failure_event()
-                        return
-                yield chunk
-        except Exception:
-            status_code = 500
-            raise
+            async with aclosing(self._stream_handler.create_sse_response(bedrock_stream, "openai", model, response_id)) as stream:
+                async for chunk in stream:
+                    # Extract usage from streaming chunks for logging
+                    self._extract_usage_from_sse_chunk(chunk, usage)
+                    if chunk != b"data: [DONE]\n\n" and b'"finish_reason": "' in chunk:
+                        pending_finish = chunk
+                        continue
+                    if chunk == b"data: [DONE]\n\n":
+                        stream_completed = True
+                    if chunk == b"data: [DONE]\n\n" and pricing_capture is not None and not usage_finalized:
+                        usage_finalized = True
+                        confirmed = await self._log_usage(
+                            context=context,
+                            model=model,
+                            input_tokens=usage["input_tokens"],
+                            output_tokens=usage["output_tokens"],
+                            cost_usd=0.0,
+                            latency_ms=int((time.time() - start_time) * 1000),
+                            status_code=status_code,
+                            cache_read_input_tokens=usage.get("cache_read_input_tokens"),
+                            cache_creation_input_tokens=usage.get("cache_creation_input_tokens"),
+                            routing_decision=decision,
+                            pricing_capture=pricing_capture,
+                        )
+                        if not confirmed:
+                            status_code = 502
+                            yield self._settlement_failure_event()
+                            return
+                    if chunk == b"data: [DONE]\n\n" and pending_finish is not None:
+                        yield pending_finish
+                    yield chunk
+        except Exception as exc:
+            status_code = 502
+            logger.warning("OpenAI provider stream interrupted", extra={"error_type": type(exc).__name__})
+            yield (
+                b"event: error\ndata: "
+                + json.dumps(
+                    {"type": "error", "error": {"type": "upstream_stream_error", "message": "Provider stream interrupted", "retryable": False}}
+                ).encode()
+                + b"\n\n"
+            )
         finally:
+            if not stream_completed and status_code == 200:
+                status_code = 502
             latency_ms = (time.time() - start_time) * 1000
             if not usage_finalized:
                 await self._log_usage(

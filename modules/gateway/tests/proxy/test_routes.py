@@ -1,5 +1,6 @@
 """Tests for Proxy routes."""
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from datetime import datetime, timedelta
@@ -16,8 +17,9 @@ from httpx import ASGITransport, AsyncClient
 from src.pool.simple_pool import AsyncBedrockClient
 from src.proxy.format_translator import FormatTranslator
 from src.proxy.model_resolver import ModelResolver
+from src.proxy.pricing_capture import PricingCapture
 from src.proxy.routes import get_proxy_service, get_token_context, router, set_model_resolver, set_proxy_service
-from src.proxy.schemas import AnthropicMessagesRequest
+from src.proxy.schemas import AnthropicMessagesRequest, OpenAIChatCompletionRequest
 from src.proxy.service import ProxyService
 from src.shared.schemas.auth import TokenContext
 from tests.proxy.conftest import MockBedrockClient, MockPoolService
@@ -88,8 +90,161 @@ async def async_client(test_app: FastAPI) -> AsyncIterator[AsyncClient]:
         yield client
 
 
+class ClosingBody:
+    def __init__(self, events, error=None):
+        self.events = events
+        self.error = error
+        self.closed = False
+
+    def __iter__(self):
+        for event in self.events:
+            yield {"chunk": {"bytes": event if isinstance(event, bytes) else json.dumps(event).encode()}}
+        if self.error:
+            raise self.error
+
+    def close(self):
+        self.closed = True
+
+
 class TestOpenAIRoutes:
     """Test OpenAI-compatible routes (US-4.1)."""
+
+    @pytest.mark.parametrize("phase", ["before", "after", "provider_error", "transport_error"])
+    def test_chat_stream_interruption_is_explicit(self, client, mock_bedrock_client, monkeypatch, phase):
+        events = (
+            []
+            if phase == "before"
+            else [
+                {"type": "message_start", "message": {"usage": {"input_tokens": 10}}},
+                {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "partial"}},
+                {"type": "message_delta", "delta": {"stop_reason": "end_turn"}},
+            ]
+        )
+        if phase == "provider_error":
+            events.append({"type": "error", "error": {"message": "private provider detail"}})
+        body = ClosingBody(events, RuntimeError("private transport detail") if phase == "transport_error" else None)
+        mock_bedrock_client.invoke_model_with_response_stream = AsyncMock(return_value={"body": body})
+        usage_log = AsyncMock(return_value=True)
+        monkeypatch.setattr(get_proxy_service(), "_log_usage", usage_log)
+
+        response = client.post(
+            "/v1/chat/completions",
+            json={"model": "claude-3.5-sonnet", "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 20, "stream": True},
+            headers={"Authorization": "Bearer bg-test-token"},
+        )
+
+        assert response.status_code == 200
+        assert response.text.count("event: error\n") == 1
+        assert '"upstream_stream_error"' in response.text
+        assert "private provider detail" not in response.text
+        assert "private transport detail" not in response.text
+        assert "[DONE]" not in response.text
+        assert '"finish_reason": "stop"' not in response.text
+        assert body.closed
+        mock_bedrock_client.invoke_model_with_response_stream.assert_awaited_once()
+        usage_log.assert_awaited_once()
+        assert usage_log.await_args.kwargs["status_code"] == 502
+
+    @pytest.mark.parametrize("partial", [False, True])
+    @pytest.mark.parametrize("malformed", [b'{"type":"content_block_delta","delta":BROKEN}', b"not-json-content", b"\xff\xfe", b"null", b"[]"])
+    def test_chat_corrupt_provider_content_is_not_success(self, client, mock_bedrock_client, monkeypatch, partial, malformed):
+        events = [{"type": "message_start", "message": {"usage": {"input_tokens": 10}}}]
+        if partial:
+            events.append({"type": "content_block_delta", "delta": {"type": "text_delta", "text": "partial"}})
+        events += [
+            malformed,
+            {"type": "message_delta", "delta": {"stop_reason": "end_turn"}},
+            {"type": "message_stop"},
+        ]
+        body = ClosingBody(events)
+        mock_bedrock_client.invoke_model_with_response_stream = AsyncMock(return_value={"body": body})
+        usage_log = AsyncMock(return_value=True)
+        monkeypatch.setattr(get_proxy_service(), "_log_usage", usage_log)
+
+        response = client.post(
+            "/v1/chat/completions",
+            json={"model": "claude-3.5-sonnet", "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 20, "stream": True},
+            headers={"Authorization": "Bearer bg-test-token"},
+        )
+
+        assert response.status_code == 200
+        assert response.text.count("event: error\n") == 1
+        assert '"upstream_stream_error"' in response.text
+        assert "[DONE]" not in response.text
+        assert '"finish_reason": "stop"' not in response.text
+        assert body.closed
+        mock_bedrock_client.invoke_model_with_response_stream.assert_awaited_once()
+        usage_log.assert_awaited_once()
+        assert usage_log.await_args.kwargs["status_code"] == 502
+
+    @pytest.mark.asyncio
+    async def test_chat_disconnect_closes_provider_body(self, test_app, mock_bedrock_client, mock_token_context, monkeypatch):
+        body = ClosingBody(
+            [
+                {"type": "message_start", "message": {"usage": {"input_tokens": 10}}},
+                {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "partial"}},
+            ]
+        )
+        mock_bedrock_client.invoke_model_with_response_stream = AsyncMock(return_value={"body": body})
+        usage_log = AsyncMock(return_value=True)
+        monkeypatch.setattr(get_proxy_service(), "_log_usage", usage_log)
+        request = OpenAIChatCompletionRequest(model="claude-3.5-sonnet", messages=[{"role": "user", "content": "Hi"}], max_tokens=20, stream=True)
+        stream = await get_proxy_service().chat_completions(
+            request, mock_token_context, pricing_capture=PricingCapture("test-chat-disconnect", request.model)
+        )
+        assert b'"role": "assistant"' in await anext(stream)
+        await stream.aclose()
+        assert body.closed
+        mock_bedrock_client.invoke_model_with_response_stream.assert_awaited_once()
+        usage_log.assert_awaited_once()
+        assert usage_log.await_args.kwargs["status_code"] == 502
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("confirmed", [True, False])
+    async def test_chat_terminal_waits_for_usage_confirmation(self, test_app, mock_bedrock_client, mock_token_context, monkeypatch, confirmed):
+        body = ClosingBody(
+            [
+                {"type": "message_start", "message": {"usage": {"input_tokens": 10}}},
+                {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "answer"}},
+                {"type": "message_delta", "delta": {"stop_reason": "end_turn"}},
+                {"type": "message_stop"},
+            ]
+        )
+        mock_bedrock_client.invoke_model_with_response_stream = AsyncMock(return_value={"body": body})
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def confirm_usage(**kwargs):
+            entered.set()
+            await release.wait()
+            return confirmed
+
+        monkeypatch.setattr(get_proxy_service(), "_log_usage", AsyncMock(side_effect=confirm_usage))
+        request = OpenAIChatCompletionRequest(model="claude-3.5-sonnet", messages=[{"role": "user", "content": "Hi"}], max_tokens=20, stream=True)
+        capture = PricingCapture("test-chat-terminal", request.model)
+        stream = await get_proxy_service().chat_completions(request, mock_token_context, pricing_capture=capture)
+        frames = []
+
+        async def collect():
+            async for frame in stream:
+                frames.append(frame)
+
+        task = asyncio.create_task(collect())
+        await asyncio.wait_for(entered.wait(), 2)
+        assert b"answer" in b"".join(frames)
+        assert b'"finish_reason": "stop"' not in b"".join(frames)
+        assert b"[DONE]" not in b"".join(frames)
+        release.set()
+        await asyncio.wait_for(task, 2)
+        assert body.closed
+        mock_bedrock_client.invoke_model_with_response_stream.assert_awaited_once()
+        if confirmed:
+            assert b"".join(frames).count(b'"finish_reason": "stop"') == 1
+            assert frames[-1] == b"data: [DONE]\n\n"
+        else:
+            assert b'"finish_reason": "stop"' not in b"".join(frames)
+            assert b"[DONE]" not in b"".join(frames)
+            assert frames[-1].startswith(b"event: error\ndata: ")
 
     def test_chat_completions_success(self, client: TestClient) -> None:
         """Test POST /v1/chat/completions success."""

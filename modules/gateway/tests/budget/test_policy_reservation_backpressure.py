@@ -46,7 +46,8 @@ async def ledger(monkeypatch):
 async def request(ledger, *, request_id="next", targets=None, quote=QUOTE, strict=True):
     # The real service/Lua cap gate and real ASGI denial; unrelated DB identity
     # fixtures are covered by test_flow_meter's full hierarchy tests.
-    async def check(context, estimated_cost, request_id=None, run_id=None):
+    async def check(context, estimated_cost, request_id=None, run_id=None, *, reserve=True):
+        assert reserve is True
         result = await ledger.service._reserve_or_degrade(request_id, quote, targets or ledger.targets, strict=strict)
         return result or EnforcementResult(allowed=True)
 

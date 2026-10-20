@@ -485,3 +485,276 @@ Local loopback checks (synthetic tokens only; no cloud service or billed request
 /tmp/gateway-perf-venv/bin/python -m unittest discover \
   -s tests/performance/gateway -p 'test_*.py' -v
 ```
+
+## Matched stream-failure diagnosis (#7033)
+
+This is a **manual, owner-gated diagnosis**, not a flag for the gateway
+controller. The controller above makes bounded gateway requests but does not
+make matched direct Bedrock SDK calls. Its passing run, or a successful direct
+call on its own, cannot attribute the original Opus empty/partial stream.
+The local [parser regressions](test_stream_validation.py) and gateway route
+fault tests should pass before a billed attempt. The approved
+[discovery bound](../../../docs/design-notes/7030-gateway-performance/campaigns.md#finite-plans-and-implementation-checkpoints)
+is **at most 300 physical attempts per model, 300 active seconds and 120 seconds
+of concurrent drain**, including both arms, warmup and retries. Smaller
+approved numeric input/output token, spend, request and per-arm caps also apply.
+Never provision a validation service merely for this diagnosis.
+
+1. **Authorize and freeze.** A named diagnostic owner privately records the
+   deployed image/revision, selected target and exact gateway/direct-control
+   identity, model entitlement, destination/region, fixed request bytes and
+   hashes, SDK/botocore versions, input/context, output and reasoning caps,
+   pricing, quota, predeclared stop/SLO limits, fixture ownership and protected
+   receipt location. Verify the selected role using the approved credential
+   connection; ambient credentials are not a substitute. No bindings, numeric
+   token/spend caps, protected storage or cleanup owner means *not run*.
+   Fix the request body for the entire comparison. Never publish these bindings,
+   raw prompts, secrets, URLs, account identifiers or private receipts here.
+2. **Pair comparable attempts.** Exercise gateway Chat and direct SDK
+   InvokeModelWithResponseStream with the same effective destination and
+   provider-submitted request bytes *after* Chat translation; the gateway's
+   HTTP Chat envelope is different. Protect both body digests and verify the
+   fixed prompt/context and output cap. Pin effective SDK HTTP retry, connect/read
+   timeout and pool settings; report any remaining transport difference instead
+   of calling the arms identical. The direct arm bypasses the gateway but not
+   the provider quota. Use a declared seed to interleave/counterbalance pairs
+   across cold client creation, reuse, an explicitly recorded idle interval and
+   concurrency 1 → 5 → 10. Include a fixed long-context cell only within the
+   same limits. Track actual in-flight provider calls, not session labels.
+3. **Count and correlate before interpreting.** Assign a private pair key and
+   distinct generation/physical-attempt keys before each submission. Record
+   client identity *class* and reuse age, executor/connection wait, SDK
+   before-send, physical socket attempt, provider acknowledgement when known,
+   first-content/terminal/EOF times, byte/frame counts, exception category,
+   HTTP status, terminal validity, reader/client closure and token/cache usage.
+   Gateway and direct controls must count *all* attempts, including SDK retries,
+   queue cancellation, unknown outcome and early disconnect. The gateway
+   `bedrock_gateway_sdk_before_send_total` counter is pre-socket correlation,
+   **not** proof the provider received anything. Protect per-attempt evidence
+   and its join key; publish only aggregate, sanitized categories.
+4. **Stop, drain, reconcile.** Enforce the common physical-attempt, active,
+   token and spend limits before submission. Abort on missing telemetry,
+   safety-guard trip, restart/OOM, quota failure or repeated incomplete streams;
+   never replay uncertain or post-content inference. Stop new admissions, drain
+   concurrently for no more than 120 seconds, close readers and owned clients,
+   retain ambiguous spend bounds and record unresolved attempts. Restore owned
+   quotas/fixtures, revoke test users, remove secrets and preserve audit and
+   accounting evidence. Record cleanup and source revision privately.
+5. **Attribute only with joined evidence.** Compare paired failures at the
+   socket, provider and translation boundaries. A gateway-only failure before
+   provider acknowledgement may implicate its lifecycle; a confirmed provider
+   failure in both arms may be external. A direct success, HTTP 200, a missing
+   provider receipt or a locally passing loopback test alone proves neither.
+   If the original failure does not reproduce or a boundary cannot be joined,
+   report `unattributed` and leave AC-02 open. Do not tune retries, timeout or
+   client reuse based solely on an unmatched sample. Diagnosis is not the
+   deployed five-minute 200-session AC-03 qualification.
+
+### Protected report format
+
+The operator copies this **fictional, not-run shape** into private storage,
+fills all bounds and evidence references *before* dispatch, then records one
+row per physical attempt (including direct controls and unknowns). Keep the
+per-attempt rows and joins protected; this public example is not a live receipt.
+Use `not_run`, `unattributed`, `gateway_attributed` or
+`external_attributed` for `attribution.classification`; the latter two require
+joined protected evidence, not control success alone.
+
+```json
+{
+  "schema_version": 1,
+  "example_only": true,
+  "status": "not_run",
+  "authorization_ref": null,
+  "diagnostic_owner_ref": null,
+  "protected_receipt_ref": null,
+  "revision_ref": null,
+  "cleanup_owner_ref": null,
+  "profile": {
+    "destination_ref": null,
+    "model_ref": null,
+    "identity_ref": null,
+    "sdk_versions_ref": null,
+    "request_hash_ref": null,
+    "fixed_context_and_caps_ref": null,
+    "effective_transport_settings_ref": null,
+    "pairing_seed": null,
+    "idle_interval_seconds": null
+  },
+  "limits": {
+    "physical_attempts": null,
+    "active_seconds": null,
+    "drain_seconds": null,
+    "input_tokens": null,
+    "output_tokens": null,
+    "max_spend": null,
+    "stop_and_slo_ref": null
+  },
+  "cohorts": ["cold", "reused", "idle", "concurrent_1", "concurrent_5", "concurrent_10", "long_context"],
+  "attempts": [],
+  "totals": {
+    "gateway_requests": null,
+    "gateway_sdk_before_send": null,
+    "gateway_socket_attempts": null,
+    "direct_socket_attempts": null,
+    "provider_acknowledged": null,
+    "complete_streams": null,
+    "failed_before_content": null,
+    "failed_after_content": null,
+    "unknown": null,
+    "observed_spend": null,
+    "reserved_ambiguous_bound": null
+  },
+  "attribution": {
+    "classification": "not_run",
+    "original_failure_reproduced": null,
+    "matched_controls_succeeded": null,
+    "joined_evidence_refs": [],
+    "unresolved_boundaries": [],
+    "reason": null
+  },
+  "cleanup": {"state": "not_run", "protected_receipt_ref": null}
+}
+```
+
+Each protected `attempts` row carries `pair_id`, `arm`, `cohort`,
+`generation_id`, `physical_attempt_id`, `client_class`, `reuse_age_ms`,
+`queue_wait_ms`, `connection_wait_ms`, `sdk_before_send`,
+`socket_submission`, `provider_acknowledgement`, `http_status`,
+`first_content_ms`, `terminal_ms`, `eof_ms`, `valid_terminal`,
+`content_bytes`, `exception_class`, `reader_closed`, `client_closed`,
+`usage_ref` and `outcome`. Mark an unobservable boundary `unknown`, never
+zero. Aggregate all rows and unknown attempts; attach the operator's protected
+authorization, health, source revision, correlation and cleanup receipts. No
+row, template or local test is evidence that the live diagnosis ran.
+
+## Opus live-qualification handoff (#7033 AC-03)
+
+**Not run; named live-validation owner and human acceptance required.** This
+plan describes what the deployed gateway must prove after the truthful-stream,
+accounting and diagnosis fixes pass review and deployment. Neither this public
+template nor a loopback result establishes an Opus cause, a deploy, or a passing
+five-minute 200-session plateau. Do not activate metered serving, provision a
+validation service, or run a billed campaign merely to prepare this handoff.
+
+1. **Preflight privately.** The named owner must verify the actual deployed
+   revision and canary health of both gateway APIs, compatible terminal and
+   settlement ownership, #7031 isolation, #7032 dispatch guard and #7033
+   interrupted-stream fixes, and the separate #7035/#7036 fixture and controller
+   prerequisites. Select the authorized target, *exact* connected IAM role,
+   owned Opus model/API binding, fixed context/payload, SDK version, output and
+   reasoning caps, provider quota and cleanup owner. Record numerical input,
+   output, reasoning and spend ceilings and **predeclared** first-content,
+   HTTP-lifetime and terminal/handoff p95 SLOs. The existing 90-second
+   first-content guard is an emergency stop, **not** an approved SLO. Missing
+   identity, quota, pricing, cap, SLO, protected receipt storage or live
+   authorization means do not start. Never place these private bindings in Git.
+2. **Use the existing bounded model ramp.** Supply the controller's private
+   `model_ramp` configuration with `matrix_cell: opus_ramp` and the actual
+   compatible API binding. Its five *required* stages are `ramp-10`, `ramp-60`,
+   `ramp-100`, `ramp-150` and `ramp-200`, with minimum full dwell of 60, 120,
+   120, 120 and **300 seconds after the target sessions are reached**;
+   transitions together take at most 120 seconds. A positive, declared think
+   time and fixed model/context/caps apply throughout. The conjunctive global
+   maximum is 12,000 *physical* attempts/model, 1,440 active seconds and 240
+   seconds of concurrent drain, with separately approved smaller request,
+   token and maximum-priced-spend caps taking precedence. Account for warmup,
+   SDK retries, unknowns and outstanding reservations *inside* these caps.
+3. **Stop safely, never manufacture completion.** Use the existing shared
+   attempt permits and pre-dispatch cost reservation; stop new admissions when
+   any bound, error-window/latency guard, quota, mandatory telemetry or cleanup
+   condition fails, or any pod restarts/OOMs. Drain only within the fixed global
+   deadline, close clients/readers, and retain ambiguous charges. An aborted
+   stage, a missed target, an early 200 plateau or exhausted cap is incomplete,
+   not extrapolated to a pass. No uncertain or post-content replay. Treat HTTP
+   200 without content/valid terminal, truncated frames, protocol error,
+   timeout and cancellation as failures with exact stage and physical-attempt
+   identities; do not silently discard unknown or lost-worker attempts.
+4. **Keep the complete protected receipt.** Save controller config/hash and
+   journal, all physical attempts and stage admission/terminal/error counts,
+   achieved sessions/dwell, first-content and HTTP latency distributions,
+   terminal/handoff/EOF timing, actual in-flight and fan-out, selected-role
+   verification, deployed revision, per-pod CPU/memory/restarts/OOM, quota,
+   database/Redis health, measured token/cost and outstanding reservations.
+   Include signed or separately verified operator health, ownership and
+   cleanup receipts; restore quotas, revoke test users and remove secrets.
+   `STREAM TTFT/*` rows are timings, **not additional generations**.
+5. **Decide from the full run.** Require ≥99% valid completed streams at
+   *each* required plateau and overall, no restarts/OOM, complete five minutes
+   at 200, predeclared SLOs met, all-attempt accounting and verified cleanup.
+   Controller results and separately authenticated operator evidence must
+   agree. Report skipped, aborted, missing, unknown or unverified stages as
+   incomplete. The human live-acceptance owner decides after reviewing the
+   protected receipt. An open/merged PR or deployment alone is not acceptance;
+   roll back only compatible transport versions while keeping receipt readers
+   and financial gates active.
+
+### Protected qualification receipt shape
+
+This **fictional, not-run** JSON illustrates required categories, not a runnable
+configuration or completed evidence. Replace all null measurements *privately*
+and store per-attempt rows, health, settlement and cleanup proofs in the
+protected owner-selected location; no raw credentials or environment identity
+belong in public artifacts. Keep the independent diagnosis report separate.
+
+```json
+{
+  "schema_version": 1,
+  "example_only": true,
+  "scenario": "MOD-047-F001-S003",
+  "criterion": "AC-03",
+  "status": "not_run",
+  "live_owner_ref": null,
+  "authorization_ref": null,
+  "deployed_revision_ref": null,
+  "protected_receipt_ref": null,
+  "controller_config_hash_ref": null,
+  "preflight": {
+    "target_and_role_ref": null,
+    "model_fixture_and_sdk_ref": null,
+    "upstream_quota_and_pricing_ref": null,
+    "predeclared_slo_ref": null,
+    "dependency_and_canary_refs": [],
+    "cleanup_owner_ref": null
+  },
+  "limits": {
+    "physical_attempts": null,
+    "active_seconds": null,
+    "drain_seconds": null,
+    "input_tokens": null,
+    "output_tokens": null,
+    "reasoning_tokens_if_enabled": null,
+    "max_spend": null
+  },
+  "stages": [
+    {"name": "ramp-10", "sessions": 10, "min_dwell_seconds": 60, "actual_sessions": null, "reached_at_ref": null, "actual_dwell_seconds": null, "attempts": null, "valid_completed": null, "status": "not_run"},
+    {"name": "ramp-60", "sessions": 60, "min_dwell_seconds": 120, "actual_sessions": null, "reached_at_ref": null, "actual_dwell_seconds": null, "attempts": null, "valid_completed": null, "status": "not_run"},
+    {"name": "ramp-100", "sessions": 100, "min_dwell_seconds": 120, "actual_sessions": null, "reached_at_ref": null, "actual_dwell_seconds": null, "attempts": null, "valid_completed": null, "status": "not_run"},
+    {"name": "ramp-150", "sessions": 150, "min_dwell_seconds": 120, "actual_sessions": null, "reached_at_ref": null, "actual_dwell_seconds": null, "attempts": null, "valid_completed": null, "status": "not_run"},
+    {"name": "ramp-200", "sessions": 200, "min_dwell_seconds": 300, "actual_sessions": null, "reached_at_ref": null, "actual_dwell_seconds": null, "attempts": null, "valid_completed": null, "status": "not_run"}
+  ],
+  "totals": {
+    "total_transition_seconds": null,
+    "physical_attempts": null,
+    "complete_streams": null,
+    "failed_before_content": null,
+    "failed_after_content": null,
+    "provider_terminal_failed_or_incomplete": null,
+    "protocol_errors": null,
+    "admission_or_quota_rejections": null,
+    "lost_worker_attempts": null,
+    "http_200_missing_terminal": null,
+    "errors": null,
+    "cancelled": null,
+    "unknown": null,
+    "peak_inflight": null,
+    "restarts": null,
+    "oom": null,
+    "observed_spend": null,
+    "reserved_ambiguous_bound": null
+  },
+  "health": {"status": "not_run", "protected_ref": null},
+  "cleanup": {"status": "not_run", "protected_ref": null},
+  "human_acceptance": {"status": "pending", "owner_ref": null}
+}
+```

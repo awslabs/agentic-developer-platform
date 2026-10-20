@@ -288,6 +288,7 @@ class ShutdownAdmissionMiddleware:
 async def lifespan(app: FastAPI):
     logger.info("BedrockGateway starting up", extra={"event": "startup"})
     app.state.shutting_down = False
+    app.state.metered_responses_ready = False
 
     # Issue #2918: Only run create_all when BG_DB_AUTO_CREATE=true (local dev).
     # In deployed environments, alembic migrations are the single source of truth.
@@ -319,6 +320,7 @@ async def lifespan(app: FastAPI):
         logger.info("Skipping create_all (BG_DB_AUTO_CREATE=false); alembic manages schema")
 
     # Initialize proxy service with single-account Bedrock pool
+    pool = None
     try:
         from src.pool.simple_pool import SimplePoolService
         from src.proxy.model_resolver import production_model_resolver
@@ -327,23 +329,62 @@ async def lifespan(app: FastAPI):
 
         pool = SimplePoolService()
         model_resolver = production_model_resolver(settings)
-        proxy = ProxyService(pool_service=pool, model_resolver=model_resolver)
+        proxy = ProxyService(
+            pool_service=pool,
+            model_resolver=model_resolver,
+            bedrock_stream_operation_timeout=settings.bedrock_stream_operation_timeout_seconds,
+        )
         set_model_resolver(model_resolver)
         set_proxy_service(proxy)
         logger.info("Proxy service initialized with single-account pool and deployed model policy")
     except Exception as e:
         logger.error(f"Failed to initialize proxy service: {e}")
 
+    journal_bucket = os.getenv("BG_METERING_JOURNAL_BUCKET")
+    metered_serving = os.getenv("BG_METERED_RESPONSES_ENABLED") == "true"
+    journal_client = None
+    metering_journal = None
+    if journal_bucket:
+        try:
+            import boto3
+            from botocore.config import Config
+
+            from src.usage.metering_journal import ImmutableMeteringJournal
+
+            journal_client = boto3.client(
+                "s3", region_name=settings.mantle_region, config=Config(connect_timeout=2, read_timeout=3, retries={"max_attempts": 1})
+            )
+            metering_journal = ImmutableMeteringJournal(journal_bucket, region=settings.mantle_region, client=journal_client)
+        except Exception:
+            logger.exception("Metering journal unavailable; metered Responses remain disabled")
+
     # Issue #2709: Initialize the bedrock-mantle passthrough service for OpenAI
     # Responses-API traffic (Codex metering/governance). Only wired when enabled;
     # otherwise the route returns 503 (get_mantle_service raises).
+    from src.proxy.routes import set_mantle_service
+
+    set_mantle_service(None)
+    mantle_client = None
     try:
-        settings = get_settings()
         if settings.mantle_enabled:
+            import httpx
+
+            from src.budget.metering_admission import MeteringAdmission
             from src.proxy.mantle_auth import make_mantle_auth
             from src.proxy.mantle_service import MantlePassthroughService
-            from src.proxy.routes import set_mantle_service
+            from src.proxy.metered_transport import MeteredHTTPTransport
+            from src.shared.database import get_accounting_session_factory, get_session_factory
 
+            if metered_serving and settings.mantle_operation_timeout_seconds is None:
+                raise RuntimeError("metered Responses require BG_MANTLE_OPERATION_TIMEOUT_SECONDS")
+            if metered_serving and metering_journal is None:
+                raise RuntimeError("metering journal unavailable")
+            metering = None
+            transport = None
+            if metered_serving:
+                metering = MeteringAdmission(get_session_factory(), metering_journal, settlement_session_factory=get_accounting_session_factory())
+                transport = MeteredHTTPTransport()
+                mantle_client = httpx.AsyncClient(transport=transport, timeout=120.0, trust_env=False)
             base_url = settings.mantle_base_url.replace("{region}", settings.mantle_region)
             auth = make_mantle_auth(settings.mantle_region)
             set_mantle_service(
@@ -352,15 +393,23 @@ async def lifespan(app: FastAPI):
                     base_url,
                     inference_profile_prefix=settings.mantle_inference_profile_prefix,
                     on_demand_models=settings.mantle_on_demand_models,
+                    operation_timeout=settings.mantle_operation_timeout_seconds,
                     stream_read_timeout=settings.mantle_stream_read_timeout_seconds,
                     stream_finalization_timeout=settings.mantle_stream_finalization_timeout_seconds,
+                    metering=metering,
+                    metered_transport=transport,
+                    http_client=mantle_client,
                 )
             )
-            logger.info("Mantle passthrough service initialized", extra={"auth_mode": "sigv4"})
+            app.state.metered_responses_ready = metering is not None
+            logger.info("Mantle passthrough service initialized", extra={"auth_mode": "sigv4", "metered": bool(metering)})
         else:
             logger.info("Mantle passthrough disabled (BG_MANTLE_ENABLED not set)")
-    except Exception as e:
-        logger.error(f"Failed to initialize mantle passthrough service: {e}")
+    except Exception:
+        logger.exception("Failed to initialize mantle passthrough service")
+        if mantle_client is not None:
+            await mantle_client.aclose()
+            mantle_client = None
 
     from src.budget.pricing_decisions import maintain_pricing_cache, refresh_pricing_cache
 
@@ -374,26 +423,18 @@ async def lifespan(app: FastAPI):
 
     notifications_task = asyncio.create_task(maintain_chat_notifications(), name="chat_notification_recovery")
     metering_task = None
-    if journal_bucket := os.getenv("BG_METERING_JOURNAL_BUCKET"):
-        import boto3
-        from botocore.config import Config
-
+    if metering_journal is not None:
         from src.budget.metering_recovery import maintain_metering_recovery
         from src.shared.database import get_accounting_session_factory
-        from src.usage.metering_journal import ImmutableMeteringJournal
 
-        region = get_settings().mantle_region
-        journal_client = boto3.client("s3", region_name=region, config=Config(connect_timeout=2, read_timeout=3, retries={"max_attempts": 1}))
         metering_task = asyncio.create_task(
-            maintain_metering_recovery(
-                get_accounting_session_factory(), ImmutableMeteringJournal(journal_bucket, region=region, client=journal_client)
-            ),
-            name="metering_receipt_recovery",
+            maintain_metering_recovery(get_accounting_session_factory(), metering_journal), name="metering_receipt_recovery"
         )
     try:
         yield
     finally:
         app.state.shutting_down = True
+        app.state.metered_responses_ready = False
         from src.proxy.mantle_service import drain_usage_finalizers
 
         await drain_usage_finalizers()
@@ -414,6 +455,13 @@ async def lifespan(app: FastAPI):
         claims_task.cancel()
         with suppress(asyncio.CancelledError):
             await claims_task
+        if mantle_client is not None:
+            await mantle_client.aclose()
+        if journal_client is not None:
+            journal_client.close()
+        if pool is not None:
+            await pool.aclose()
+        set_mantle_service(None)
 
     await app.state.ratelimit_service.close()
 
