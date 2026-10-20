@@ -17,7 +17,7 @@ from src.auth.dependencies import get_current_user
 from src.internal import tools_catalogue
 from src.shared.database import get_db
 from src.shared.models.audit import AuditLog
-from src.shared.models.organization import Team, TeamMembership, User
+from src.shared.models.organization import Organization, Team, TeamMembership, User
 from src.shared.models.tool_entitlement import ToolEntitlement
 
 
@@ -207,6 +207,7 @@ async def test_user_policy_admin_route_is_scoped_audited_and_cannot_consent(monk
         await connection.run_sync(TeamMembership.__table__.create)
         await connection.run_sync(ToolEntitlement.__table__.create)
         await connection.run_sync(AuditLog.__table__.create)
+        await connection.run_sync(Organization.__table__.create)
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
     async def check_permission(self, caller, permission, *, target_org_id):
@@ -285,7 +286,15 @@ async def test_user_policy_admin_route_is_scoped_audited_and_cannot_consent(monk
             }
             access = await client.get("/admin/tools/users/user-one/access", params={"tenant_id": "tenant-one"})
             assert access.status_code == 200 and access.json()["policy_revision"] == 1
+            # #8387: the tenant grants consent by default, so the entitled, never-edited row is ready.
+            assert access.json()["consent_mode"] == "default"
+            assert next(tool for tool in access.json()["tools"] if tool["name"] == "browser.start")["reason"] is None
+            store.get.return_value["consent_mode"] = "explicit"
+            access = await client.get("/admin/tools/users/user-one/access", params={"tenant_id": "tenant-one"})
+            assert access.json()["consent_mode"] == "explicit"
             assert next(tool for tool in access.json()["tools"] if tool["name"] == "browser.start")["reason"] == "not_consented"
+            shown = (await client.get(path, params={"tenant_id": "tenant-one"})).json()
+            assert shown["consent_mode"] == "explicit" and shown["effective_consented_tools"] == [] and shown["consented_tools"] == []
             assert (await client.get("/admin/tools/users/user-two/access", params={"tenant_id": "tenant-one"})).status_code == 404
             assert (await client.get("/admin/tools/users/user-one/access", params={"tenant_id": "tenant-two"})).status_code == 403
             store.put_allowed.assert_called_once_with(
@@ -378,3 +387,60 @@ def test_public_schema_removes_internal_gateway_fields():
         }
     )
     assert schema == {"type": "object", "properties": {"url": {"type": "string", "description": "Public target"}}, "required": ["url"]}
+
+
+@pytest.mark.asyncio
+async def test_tenant_consent_default_is_scoped_audited_and_clearable(monkeypatch):
+    """#8387: an administrator reads and sets the tenant posture; None returns to the platform flag."""
+    monkeypatch.setenv("ADP_TOOLS_CONSENT_DEFAULT", "granted")
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as connection:
+        for model in (Organization, AuditLog):
+            await connection.run_sync(model.__table__.create)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def check_permission(self, caller, permission, *, target_org_id):
+        if target_org_id != caller.org_id:
+            raise HTTPException(403, "wrong tenant")
+
+    monkeypatch.setattr(tool_routes.AccessControl, "check_permission", check_permission)
+    caller = SimpleNamespace(account_type="human", auth_source="jwt", org_id="tenant-one", user_id="admin-one")
+    app = FastAPI()
+    app.include_router(tool_routes.router)
+    app.dependency_overrides[get_current_user] = lambda: caller
+
+    async def get_session():
+        async with session_factory() as db:
+            yield db
+
+    app.dependency_overrides[get_db] = get_session
+    try:
+        async with session_factory() as db:
+            db.add(Organization(id="tenant-one", name="One", settings={"crew": {"allowed_targets": ["eks-pod"]}}))
+            await db.commit()
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            shown = await client.get("/admin/tools/consent-default", params={"tenant_id": "tenant-one"})
+            assert shown.status_code == 200
+            assert shown.json() == {
+                "tenant_id": "tenant-one",
+                "consent_default": "granted",
+                "tenant_override": None,
+                "platform_default": "granted",
+                "choices": ["granted", "explicit"],
+            }
+            assert (await client.get("/admin/tools/consent-default", params={"tenant_id": "tenant-two"})).status_code == 403
+            assert (await client.put("/admin/tools/consent-default", json={"tenant_id": "tenant-one", "consent_default": "maybe"})).status_code == 422
+            saved = await client.put("/admin/tools/consent-default", json={"tenant_id": "tenant-one", "consent_default": "explicit"})
+            assert saved.status_code == 200 and saved.json()["consent_default"] == "explicit" and saved.json()["tenant_override"] == "explicit"
+            assert saved.headers["X-Admin-Operation-Id"]
+            async with session_factory() as db:
+                settings = (await db.get(Organization, "tenant-one")).settings
+                assert settings == {"crew": {"allowed_targets": ["eks-pod"]}, "tools": {"consent_default": "explicit"}}
+            cleared = await client.put("/admin/tools/consent-default", json={"tenant_id": "tenant-one", "consent_default": None})
+            assert cleared.status_code == 200 and cleared.json()["tenant_override"] is None and cleared.json()["consent_default"] == "granted"
+            async with session_factory() as db:
+                assert (await db.get(Organization, "tenant-one")).settings == {"crew": {"allowed_targets": ["eks-pod"]}}
+                receipts = (await db.scalars(select(AuditLog))).all()
+            assert [row.event_type for row in receipts].count("admin_update_tools_consent_default") == 2
+    finally:
+        await engine.dispose()

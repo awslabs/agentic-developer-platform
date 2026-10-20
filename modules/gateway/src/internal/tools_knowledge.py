@@ -38,6 +38,7 @@ from src.internal import tools_knowledge_memory as memory
 from src.internal.mcp_params import operation_params
 from src.internal.tool_entitlements import effective_entitlement
 from src.internal.tools_dynamic_catalogue import canonical, publish_catalogue, target_binding, validate_tools
+from src.internal.tools_effective_policy import effective_tools_policy
 from src.internal.tools_policy import ToolsPolicyStore
 from src.shared.database import get_session_factory
 from src.shared.identity.workspaces import login_subject_for_user
@@ -298,12 +299,18 @@ async def check_policy(claims, operation, db, runtime, *, namespace="knowledge")
         tenant_id=principal["tenant_id"],
         owner_id=principal["user_id"],
     )
-    if (
-        not policy
-        or policy.get("status") != "active"
-        or any(not isinstance(policy.get(field), list) or permission not in policy[field] for field in ("allowed_tools", "consented_tools"))
-    ):
+    if policy is not None and policy.get("status") != "active":
         raise HTTPException(403, "knowledge authority refused")
+    try:
+        # #8387: consent may come from the tenant posture rather than the owner's own list.
+        effective = await effective_tools_policy(
+            db, policy=policy, tenant_id=principal["tenant_id"], owner_id=principal["user_id"], team_id=principal["team_id"], include_platform=False
+        )
+    except HTTPException as error:
+        raise HTTPException(403, "knowledge authority refused") from error
+    if permission not in effective.allowed_tools or permission not in effective.consented_tools:
+        raise HTTPException(403, "knowledge authority refused")
+    policy = effective.as_policy()
     try:
         ceiling = Decimal(str(policy.get("tool_max_cost_usd", {}).get(permission)))
         if not ceiling.is_finite() or ceiling <= 0:

@@ -120,7 +120,11 @@ the live list in your client determines what you can actually request.
 After the gateway and frontend release, organization administrators can open **Tool access**
 under Admin to see the selected tenant's deployed gateway catalogue; platform administrators
 can select a tenant. Select **Entire tenant** to enable each tool explicitly. New tenants have
-no grants and therefore cannot use tools until an administrator enables them. Choose a team
+no grants and therefore cannot use tools until an administrator enables them. Since #8387 an
+enabled tenant grant is also each member's default consent: the page's **Consent** setting
+shows whether the tenant follows the platform posture (`granted`, the default) or requires
+`explicit` opt-in per user; switching to explicit restores the previous behaviour for every
+member of that tenant at once. Choose a team
 to inherit that tenant grant or disable the tool for just that team; a team cannot re-enable
 a tool that the tenant has disabled. Set an optional positive per-call USD ceiling for the
 tenant or team. When both exist, the tighter ceiling applies. A saved edit changes new tool
@@ -140,10 +144,12 @@ team retains access; a local mock or test database does not prove that outcome i
 ## Consent, receipts and costs
 
 In ADP Settings → Credentials, switch **Available to agents** on only for
-credentials you intend to share with agents. In the Tools tab, enable the
-organization-permitted tools you want. New and existing credentials default
-off; if there is no permitted tool to select, ask an administrator to check
-policy. The first-party `platform___*` read tools appear in that tab as soon
+credentials you intend to share with agents. In the Tools tab, every tool your
+organization enables for your team is **on by default** (#8387): switch off the ones you
+do not want agents to use, or choose **Manage consent explicitly** to tick tools one by
+one as before. Organizations that require explicit consent show only that opt-in list.
+New and existing credentials default off; if there is no permitted tool to select,
+ask an administrator to check policy. The first-party `platform___*` read tools appear in that tab as soon
 as your tenant enables them, even before an administrator has written your
 per-user tool policy; consenting to one records the same audited consent
 receipt as any other tool, and the chat assistant lists only the tools you

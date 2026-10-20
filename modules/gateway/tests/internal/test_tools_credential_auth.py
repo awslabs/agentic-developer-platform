@@ -109,6 +109,7 @@ def test_verified_gateway_is_bound_to_request_and_current_consent(client):
     rows[0].agent_consent = False
     assert send(transport).json() == {"consented": []}
     policy["consented_tools"].clear()
+    policy["consent_mode"] = "explicit"  # #8387: an owner's revocation is explicit; default mode would re-grant
     denied = send(transport)
     assert denied.status_code == 403
     assert denied.json()["detail"]["error"] == "not_consented"
@@ -121,6 +122,9 @@ def test_list_and_proxy_reject_missing_tool_consent_before_handler(client, opera
     permission = "credentials." + operation
     policy["allowed_tools"] = [permission]
     policy["consented_tools"] = [permission] if state == "revoked" else []
+    # #8387: both an explicit empty list and a revocation are explicit decisions; the tenant
+    # posture may not re-grant them.
+    policy["consent_mode"] = "explicit"
     if state == "revoked":
         policy["consented_tools"].clear()
     provider_calls = []

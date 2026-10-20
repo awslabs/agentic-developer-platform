@@ -117,6 +117,7 @@ async def test_unfunded_foreign_or_changed_memory_never_dispatches(bridge, fault
         }
     else:
         bridge.policy["consented_tools"] = []
+        bridge.policy["consent_mode"] = "explicit"  # #8387: revocation is an explicit decision
     response = await bridge.client.post(
         mediator.PATH, headers=HEADERS, json=packet(operation, args, receipt_id=receipt, knowledge_memory=descriptor, **extra)
     )

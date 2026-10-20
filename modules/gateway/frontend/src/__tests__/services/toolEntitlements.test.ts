@@ -1,6 +1,8 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { apiClient } from '@/services/api';
-import { getToolAccess, getToolsCatalog, getToolEntitlements, putToolEntitlement } from '@/services/toolEntitlements';
+import {
+  getToolAccess, getToolsCatalog, getToolsConsentDefault, getToolEntitlements, putToolEntitlement, putToolsConsentDefault,
+} from '@/services/toolEntitlements';
 
 vi.mock('@/services/api', () => ({
   apiClient: { get: vi.fn(), put: vi.fn() },
@@ -32,4 +34,13 @@ it('encodes tenant/team scope, and forwards the displayed revision rather than r
 it('encodes the target user and tenant for a read-only access report', async () => {
   await getToolAccess('tenant/one', 'user/one');
   expect(apiClient.get).toHaveBeenCalledWith('/admin/tools/users/user%2Fone/access?tenant_id=tenant%2Fone');
+});
+
+it('reads and writes the tenant consent posture, clearing the override with null (#8387)', async () => {
+  await getToolsConsentDefault('tenant/one');
+  expect(apiClient.get).toHaveBeenCalledWith('/admin/tools/consent-default?tenant_id=tenant%2Fone');
+  await putToolsConsentDefault('tenant/one', 'explicit');
+  expect(apiClient.put).toHaveBeenCalledWith('/admin/tools/consent-default', { tenant_id: 'tenant/one', consent_default: 'explicit' });
+  await putToolsConsentDefault('tenant/one', null);
+  expect(apiClient.put).toHaveBeenCalledWith('/admin/tools/consent-default', { tenant_id: 'tenant/one', consent_default: null });
 });

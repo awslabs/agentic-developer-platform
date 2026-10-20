@@ -1360,6 +1360,9 @@ print(value[0]["address"] if isinstance(value, list) and value else value or "lo
   [[ "$CREW_PROXY_MAX_CONN_PER_USER" =~ ^[0-9]+$ ]] || CREW_PROXY_MAX_CONN_PER_USER="64"
   ADP_CREW_CHECKPOINTS_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/crew-checkpoints-enabled" "false")
   [ "$ADP_CREW_CHECKPOINTS_ENABLED" = "true" ] || ADP_CREW_CHECKPOINTS_ENABLED="false"
+  # #8387: tools consent posture; anything but granted|explicit falls back to granted (the code fails closed on invalid values).
+  ADP_TOOLS_CONSENT_DEFAULT=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/tools-consent-default" "granted")
+  [[ "$ADP_TOOLS_CONSENT_DEFAULT" =~ ^(granted|explicit)$ ]] || ADP_TOOLS_CONSENT_DEFAULT="granted"
   ADP_CREW_CHECKPOINT_BUCKET=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/crew-checkpoint-bucket" "")
   [ "$ADP_CREW_CHECKPOINT_BUCKET" != "None" ] || ADP_CREW_CHECKPOINT_BUCKET=""
   ADP_CREW_CHECKPOINT_RETENTION_SECONDS=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/crew-checkpoint-retention-seconds" "2592000")
@@ -1663,6 +1666,7 @@ print(json.dumps(v, separators=(",", ":")))')
       -e "s|__ADP_CREW_CHECKPOINTS_ENABLED__|${ADP_CREW_CHECKPOINTS_ENABLED}|g" \
       -e "s|__ADP_CREW_CHECKPOINT_BUCKET__|${ADP_CREW_CHECKPOINT_BUCKET}|g" \
       -e "s|__ADP_CREW_CHECKPOINT_RETENTION_SECONDS__|${ADP_CREW_CHECKPOINT_RETENTION_SECONDS}|g" \
+      -e "s|__ADP_TOOLS_CONSENT_DEFAULT__|${ADP_TOOLS_CONSENT_DEFAULT}|g" \
       -e "s|__ADP_AGENTCORE_MEMORY_ID__|${ADP_AGENTCORE_MEMORY_ID}|g" \
       -e "s|__ADP_AGENTCORE_MEMORY_STRATEGY_ID__|${ADP_AGENTCORE_MEMORY_STRATEGY_ID}|g" \
       -e "s|__ADP_AGENTCORE_MEMORY_REGION__|${ADP_AGENTCORE_MEMORY_REGION}|g" \

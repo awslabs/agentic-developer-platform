@@ -152,7 +152,20 @@ def test_listing_is_catalogue_entitlement_consent_for_the_launch_principal_only(
     assert api.client.post(LIST, headers={"Authorization": "Bearer delegated"}, json={"run_id": "run-a"}).status_code == 404
 
 
-def test_listing_without_any_policy_offers_nothing_but_names_entitled_tools_as_withheld(api):
+def test_listing_without_any_policy_offers_every_entitled_tool_under_the_default_posture(api):
+    """#8387: tenant entitlement is the owner's consent until they opt out or the tenant requires opt-in."""
+    api.policy_read.return_value = None
+    body = api.client.post(LIST, headers=HEADERS, json={"run_id": "run-a"}).json()
+    assert {tool["name"] for tool in body["tools"]} == {"platform___my_agent_runs", "platform___my_budget", "platform___my_work_items"}
+    assert body["withheld"] == [] and body["policy_revision"] == 0
+    assert body["coverage"] == [{"source": "tools.platform", "status": "available", "reason": None}]
+
+
+def test_listing_without_any_policy_offers_nothing_but_names_entitled_tools_as_withheld(api, monkeypatch):
+    """A tenant that requires explicit consent keeps the pre-#8387 behaviour."""
+    from src.internal import tools_effective_policy
+
+    monkeypatch.setattr(tools_effective_policy, "resolve_tenant_consent_default", AsyncMock(return_value="explicit"))
     api.policy_read.return_value = None
     body = api.client.post(LIST, headers=HEADERS, json={"run_id": "run-a"}).json()
     assert body["tools"] == [] and body["policy_revision"] == 0

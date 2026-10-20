@@ -19,6 +19,7 @@ from src.auth.agent_registry import parse_assumed_role_arn
 from src.auth.caller_provenance import verified_caller_identity
 from src.internal.credential_binding import GatewayCredentialAuthority
 from src.internal.tool_entitlements import effective_entitlement
+from src.internal.tools_effective_policy import effective_tools_policy
 from src.internal.tools_policy import ToolsPolicyStore
 from src.shared.database import get_session_factory
 from src.shared.models.onboarding import TenantMembership
@@ -132,15 +133,21 @@ async def verify_tools_credential_request(request: Request) -> None:
     if time.time() >= expires:
         raise HTTPException(403, "expired tools assertion")
     permission = f"credentials.{operation}"
-    if (
-        not policy
-        or policy.get("status") != "active"
-        or not isinstance(policy.get("allowed_tools"), list)
-        or not isinstance(policy.get("consented_tools"), list)
-        or permission not in policy["allowed_tools"]
-        or permission not in policy["consented_tools"]
-    ):
+    if policy is not None and policy.get("status") != "active":
         raise HTTPException(403, {"error": "not_consented"})
+    async with get_session_factory()() as policy_session:
+        # #8387: consent may come from the tenant posture rather than the owner's own list.
+        effective = await effective_tools_policy(
+            policy_session,
+            policy=policy,
+            tenant_id=principal["tenant_id"],
+            owner_id=principal["user_id"],
+            team_id=principal["team_id"],
+            include_platform=False,
+        )
+    if permission not in effective.allowed_tools or permission not in effective.consented_tools:
+        raise HTTPException(403, {"error": "not_consented"})
+    policy = effective.as_policy()
     async with get_session_factory()() as session:
         try:
             current_user = await session.scalar(

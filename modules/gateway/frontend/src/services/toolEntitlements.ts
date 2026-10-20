@@ -54,11 +54,31 @@ export function putToolEntitlement(body: EntitlementWrite): Promise<ToolEntitlem
 }
 
 
+export type ConsentPosture = 'granted' | 'explicit';
+
+/** #8387: the tenant's tools consent posture — its own override or the platform default. */
+export interface ToolsConsentDefault {
+  tenant_id: string;
+  consent_default: ConsentPosture;
+  tenant_override: ConsentPosture | null;
+  platform_default: ConsentPosture;
+  choices: ConsentPosture[];
+}
+
+export function getToolsConsentDefault(tenantId: string): Promise<ToolsConsentDefault> {
+  return apiClient.get(`/admin/tools/consent-default${buildQueryString({ tenant_id: tenantId })}`);
+}
+
+export function putToolsConsentDefault(tenantId: string, consentDefault: ConsentPosture | null): Promise<ToolsConsentDefault> {
+  return apiClient.put('/admin/tools/consent-default', { tenant_id: tenantId, consent_default: consentDefault });
+}
+
 export interface ToolAccessReport {
   schema_version: '1.0';
   tenant_id: string;
   user_id: string;
   team_id: string;
+  consent_mode?: 'default' | 'explicit';
   tools: { name: string; ready: boolean; reason: string | null; discovery_reason?: string | null; max_cost_usd: string | null }[];
 }
 

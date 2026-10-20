@@ -628,6 +628,7 @@ class TestGatewayPrincipalBinding:
             revoked_credential = client.get("/internal/v1/user-credentials", params=arguments, headers=headers)
             assert revoked_credential.status_code == 200 and revoked_credential.json() == []
             policy["consented_tools"].clear()
+            policy["consent_mode"] = "explicit"  # #8387: a revocation is an explicit owner decision
             denied = client.get("/internal/v1/user-credentials", params=arguments, headers=headers)
             assert denied.status_code == 403 and denied.json()["detail"]["error"] == "not_consented"
             sts.client.return_value.assume_role.assert_not_called()

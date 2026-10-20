@@ -45,6 +45,12 @@ async def tool_access_report(db, *, tenant_id, owner, policy, catalogue):
         raise HTTPException(503, "tool catalog unavailable")
     discoverable = {tool["name"] for tool in policy_catalog}
     deployed = {tool["name"]: tool for tool in catalogue["tools"]}
+    consent_mode = policy.get("consent_mode") if policy else None
+    if consent_mode == "default":
+        # #8387: tools the tenant entitles without an admin per-user snapshot are described
+        # to the façade from the deployed catalogue, so they are never "catalogue_stale".
+        stored_allowed = set(policy.get("stored_allowed_tools", policy.get("allowed_tools", [])))
+        discoverable |= {name.replace(".", "___", 1) for name in policy.get("allowed_tools", []) if name in deployed and name not in stored_allowed}
     unavailable = {
         connector["name"].replace("-", "_")
         for connector in catalogue.get("connectors", [])
@@ -115,6 +121,7 @@ async def tool_access_report(db, *, tenant_id, owner, policy, catalogue):
         "user_id": owner.id,
         "team_id": team_id,
         "policy_revision": int(policy.get("revision", 0)) if policy else 0,
+        **({"consent_mode": consent_mode} if consent_mode in ("default", "explicit") else {}),
         "tools": tools,
     }
 

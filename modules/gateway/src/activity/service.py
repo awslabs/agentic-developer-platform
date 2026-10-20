@@ -133,6 +133,7 @@ class ActivityService:
         team_id: str | None = None,
         request_id: str | None = None,
         execution_id: str | None = None,
+        consent_source: str | None = None,
     ) -> None:
         item = {
             "event_id": f"tool#{receipt_id}",
@@ -163,6 +164,9 @@ class ActivityService:
             item["task_id"] = task_id
         if story_id:
             item["story_id"] = story_id
+        if consent_source:
+            # #8387: whether the owner ticked the tool ("explicit") or the tenant posture granted it ("default").
+            item["consent_source"] = consent_source
         self._table.put_item(Item=item, ConditionExpression="attribute_not_exists(event_id)")
 
     def record_tool_outcome(

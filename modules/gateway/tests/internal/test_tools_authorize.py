@@ -88,6 +88,10 @@ def decision_api(monkeypatch):
     ]
     monkeypatch.setattr(routes, "gateway_catalogue", lambda: {"tools": [{"name": name} for name in deployed]})
     monkeypatch.setattr(routes, "effective_entitlement", AsyncMock(return_value=(True, None)))
+    # #8387: the tenant posture and the entitled set are read only for a default-mode owner; the
+    # fixture tenant grants by default and entitles nothing until a test says otherwise.
+    monkeypatch.setattr(routes, "resolve_tenant_consent_default", AsyncMock(return_value="granted"))
+    monkeypatch.setattr(routes, "entitled_tool_names", AsyncMock(return_value={}))
     budget = AsyncMock(return_value=SimpleNamespace(allowed=True))
     monkeypatch.setattr(routes, "BudgetEnforcementService", lambda: SimpleNamespace(check_budget_hierarchy=budget))
     rate = AsyncMock(return_value=SimpleNamespace(allowed=True))
@@ -705,6 +709,7 @@ def test_verified_run_receives_only_server_resolved_principal(decision_api):
         execution_id=None,
         task_id=None,
         story_id=None,
+        consent_source="explicit",
     )
 
 
@@ -1792,3 +1797,67 @@ def test_memory_reserves_bounded_estimate_only_for_valid_human_call(decision_api
         assert response.status_code in {403, 422}
         budget.assert_not_awaited()
         admission.claim.assert_not_called()
+
+
+def test_default_posture_allows_an_entitled_tool_without_a_consent_list(decision_api):
+    """#8387 AC-01: tenant entitlement is the consent; the receipt says so."""
+    client, _, _, policy, budget, _ = decision_api
+    policy["consented_tools"] = []
+    policy["allowed_tools"] = []
+    policy["tool_max_cost_usd"] = {}
+    routes.entitled_tool_names.return_value = {"websearch.search": Decimal("0.20")}
+    reply = client.post("/internal/v1/tools/authorize", json=BODY, headers=HEADERS)
+    assert reply.status_code == 200, reply.text
+    assert reply.json()["allowed"] is True
+    assert client.app.state.tool_activity_recorder.call_args.kwargs["consent_source"] == "default"
+    assert client.app.state.tool_activity_recorder.call_args.kwargs["estimated_cost_usd"] == Decimal("0.20")  # entitlement ceiling
+    routes.resolve_tenant_consent_default.assert_awaited()
+
+
+def test_default_posture_without_any_policy_row_still_decides(decision_api):
+    client, _, read, _, _, _ = decision_api
+    read.return_value = None
+    routes.entitled_tool_names.return_value = {"websearch.search": Decimal("0.20")}
+    assert client.post("/internal/v1/tools/authorize", json=BODY, headers=HEADERS).status_code == 200
+    routes.entitled_tool_names.return_value = {}
+    # Nothing entitled and no admin row: the tool is not even allowed.
+    assert client.post("/internal/v1/tools/authorize", json=BODY, headers=HEADERS).json()["detail"] == "tool_not_allowed"
+
+
+def test_opted_out_tool_is_refused_under_the_default_posture(decision_api):
+    """#8387 AC-02."""
+    client, _, _, policy, budget, _ = decision_api
+    policy.update({"consented_tools": [], "consent_mode": "default", "opted_out_tools": ["websearch.search"]})
+    routes.entitled_tool_names.return_value = {"websearch.search": Decimal("0.20")}
+    reply = client.post("/internal/v1/tools/authorize", json=BODY, headers=HEADERS)
+    assert reply.status_code == 403 and reply.json()["detail"] == "tool_not_consented"
+    budget.assert_not_awaited()
+
+
+def test_explicit_tenant_posture_keeps_opt_in(decision_api):
+    """#8387 AC-04: a default-mode row in an explicit tenant is refused until the owner consents."""
+    client, _, read, policy, budget, _ = decision_api
+    policy["consented_tools"] = []
+    routes.resolve_tenant_consent_default.return_value = "explicit"
+    routes.entitled_tool_names.return_value = {"websearch.search": Decimal("0.20")}
+    reply = client.post("/internal/v1/tools/authorize", json=BODY, headers=HEADERS)
+    assert reply.status_code == 403 and reply.json()["detail"] == "tool_not_consented"
+    routes.entitled_tool_names.assert_not_awaited()
+    read.return_value = None
+    assert client.post("/internal/v1/tools/authorize", json=BODY, headers=HEADERS).status_code == 403
+
+
+def test_listing_under_the_default_posture_describes_entitled_tools_from_the_deployed_catalogue(decision_api, monkeypatch):
+    client, _, _, policy, _, _ = decision_api
+    policy.update({"allowed_tools": [], "consented_tools": [], "tool_max_cost_usd": {}, "catalog": []})
+    monkeypatch.setattr(
+        routes,
+        "gateway_catalogue",
+        lambda: {"tools": [{"name": "websearch.search", "description": "Search", "inputSchema": {"type": "object"}, "connector": "websearch"}]},
+    )
+    routes.entitled_tool_names.return_value = {"websearch.search": Decimal("0.20")}
+    listing = client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "action": "list"}, headers=HEADERS)
+    assert listing.status_code == 200, listing.text
+    assert [tool["name"] for tool in listing.json()["tools"]] == ["websearch___search"]
+    policy.update({"consent_mode": "default", "opted_out_tools": ["websearch.search"]})
+    assert client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "action": "list"}, headers=HEADERS).json()["tools"] == []

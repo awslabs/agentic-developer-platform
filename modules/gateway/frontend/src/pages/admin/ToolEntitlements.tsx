@@ -6,12 +6,16 @@ import { getOrganizations, getOrgTeams } from '@/services/admin';
 import {
   getToolAccess,
   getToolsCatalog,
+  getToolsConsentDefault,
   getToolEntitlements,
   putToolEntitlement,
+  putToolsConsentDefault,
   type CatalogTool,
+  type ConsentPosture,
   type ToolCatalog,
   type ToolEntitlement,
   type ToolAccessReport,
+  type ToolsConsentDefault,
 } from '@/services/toolEntitlements';
 
 interface Option {
@@ -46,6 +50,31 @@ export default function ToolEntitlements() {
   const [accessUser, setAccessUser] = useState('');
   const [access, setAccess] = useState<ToolAccessReport | null>(null);
   const [accessLoading, setAccessLoading] = useState(false);
+  const [consentDefault, setConsentDefault] = useState<ToolsConsentDefault | null>(null);
+
+  useEffect(() => {
+    if (!canManage || !tenantId) { setConsentDefault(null); return; }
+    let active = true;
+    getToolsConsentDefault(tenantId)
+      .then(result => { if (active) setConsentDefault(result); })
+      .catch(cause => { if (active) { setConsentDefault(null); setError(errorText(cause)); } });
+    return () => { active = false; };
+  }, [canManage, tenantId]);
+
+  async function saveConsentDefault(value: string) {
+    setSaving('consent-default');
+    setError(null);
+    setNotice(null);
+    try {
+      const next = await putToolsConsentDefault(tenantId, value === 'platform' ? null : (value as ConsentPosture));
+      setConsentDefault(next);
+      setNotice(`Consent posture for the tenant is now ${next.consent_default}${next.tenant_override ? '' : ' (platform default)'}.`);
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setSaving(null);
+    }
+  }
 
   useEffect(() => {
     if (platformAdmin) return;
@@ -190,6 +219,21 @@ export default function ToolEntitlements() {
           {teams.map(team => <option key={team.id} value={team.id}>{team.name}</option>)}
         </select>
       </label>}
+      {tenantId && <section aria-label="Consent posture" className="rounded border p-4">
+        <h2 className="font-semibold">Consent</h2>
+        <p>By default members get every tool the tenant enables for their team and can switch individual tools off. Explicit opt-in makes each member tick tools in Settings before agents may use them.</p>
+        {consentDefault ? (
+          <label>Posture
+            <select aria-label="Consent posture" className="ml-2 rounded border p-1" disabled={Boolean(saving)}
+              value={consentDefault.tenant_override ?? 'platform'} onChange={event => void saveConsentDefault(event.target.value)}>
+              <option value="platform">Platform default ({consentDefault.platform_default})</option>
+              <option value="granted">Granted by default (members opt out)</option>
+              <option value="explicit">Explicit opt-in per member</option>
+            </select>
+            <span className="ml-3 text-sm">Effective: {consentDefault.consent_default}</span>
+          </label>
+        ) : <p>Consent posture unavailable.</p>}
+      </section>}
       {tenantId && <section aria-label="Effective tool access" className="rounded border p-4">
         <h2 className="font-semibold">Check a user's effective access</h2>
         <p>This read-only check uses the user's actual team. Policy ready does not verify a live provider or remaining budget.</p>

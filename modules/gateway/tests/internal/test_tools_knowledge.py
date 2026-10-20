@@ -606,7 +606,9 @@ async def test_revocation_during_query_discards_private_response(bridge, monkeyp
     async def changed(*args):
         response = await forward(*args)
         if change == "consent":
+            # #8387: a revoked consent is an explicit owner decision (default mode would re-grant it).
             bridge.policy["consented_tools"] = []
+            bridge.policy["consent_mode"] = "explicit"
         elif change == "entitlement":
             mediator.effective_entitlement.return_value = (False, None)
         elif change == "expiry":

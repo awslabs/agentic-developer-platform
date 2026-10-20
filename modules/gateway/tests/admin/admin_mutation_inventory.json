@@ -596,6 +596,13 @@
   },
   {
     "method": "PUT",
+    "path": "/admin/tools/consent-default",
+    "module": "src.admin.tool_routes",
+    "endpoint": "put_tools_consent_default",
+    "classification": "durable-operation"
+  },
+  {
+    "method": "PUT",
     "path": "/admin/tools/entitlements",
     "module": "src.admin.tool_routes",
     "endpoint": "put_entitlement",

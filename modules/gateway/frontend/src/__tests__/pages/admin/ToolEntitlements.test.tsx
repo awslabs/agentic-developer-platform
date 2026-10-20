@@ -4,7 +4,9 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import ToolEntitlements from '@/pages/admin/ToolEntitlements';
 import { getOrganizations, getOrgTeams } from '@/services/admin';
-import { getToolAccess, getToolsCatalog, getToolEntitlements, putToolEntitlement } from '@/services/toolEntitlements';
+import {
+  getToolAccess, getToolsCatalog, getToolsConsentDefault, getToolEntitlements, putToolEntitlement, putToolsConsentDefault,
+} from '@/services/toolEntitlements';
 
 const state = { allowed: true, platform: false, orgId: 'tenant-one' };
 vi.mock('@/hooks/usePermissions', () => ({
@@ -17,6 +19,7 @@ vi.mock('@/hooks/usePermissions', () => ({
 vi.mock('@/services/admin', () => ({ getOrganizations: vi.fn(), getOrgTeams: vi.fn() }));
 vi.mock('@/services/toolEntitlements', () => ({
   getToolAccess: vi.fn(), getToolsCatalog: vi.fn(), getToolEntitlements: vi.fn(), putToolEntitlement: vi.fn(),
+  getToolsConsentDefault: vi.fn(), putToolsConsentDefault: vi.fn(),
 }));
 
 const tenant = { team_id: null, tool_name: 'browser.start', enabled: true, max_cost_usd: '0.20', revision: 4 };
@@ -43,6 +46,12 @@ beforeEach(() => {
     tenant_id: org, team_id: team, entitlements: team === 'team-x' ? [tenant, denied] : [tenant],
   }));
   vi.mocked(putToolEntitlement).mockResolvedValue(denied);
+  vi.mocked(getToolsConsentDefault).mockResolvedValue({
+    tenant_id: 'tenant-one', consent_default: 'granted', tenant_override: null, platform_default: 'granted', choices: ['granted', 'explicit'],
+  });
+  vi.mocked(putToolsConsentDefault).mockImplementation(async (tenantId, value) => ({
+    tenant_id: tenantId, consent_default: value ?? 'granted', tenant_override: value, platform_default: 'granted', choices: ['granted', 'explicit'],
+  }));
   vi.mocked(getToolAccess).mockResolvedValue({
     schema_version: '1.0', tenant_id: 'tenant-one', user_id: 'user-one', team_id: 'team-x',
     tools: [{ name: 'browser.start', ready: false, reason: 'team_disabled', max_cost_usd: null },
@@ -124,5 +133,19 @@ it('checks the actual user team without changing tenant entitlement', async () =
   expect(await screen.findByText('browser.start: team disabled')).toBeInTheDocument();
   expect(screen.getByText('browser.step: Policy ready; hidden from discovery: catalogue stale')).toBeInTheDocument();
   expect(screen.getByText(/does not verify a live provider/)).toBeInTheDocument();
+  expect(putToolEntitlement).not.toHaveBeenCalled();
+});
+
+it('shows the tenant consent posture and lets an administrator require explicit opt-in (#8387)', async () => {
+  const user = userEvent.setup();
+  view();
+  const posture = await screen.findByRole('combobox', { name: 'Consent posture' });
+  expect(posture).toHaveValue('platform');
+  expect(screen.getByText('Effective: granted')).toBeInTheDocument();
+  await user.selectOptions(posture, 'explicit');
+  await waitFor(() => expect(putToolsConsentDefault).toHaveBeenCalledWith('tenant-one', 'explicit'));
+  expect(await screen.findByText('Effective: explicit')).toBeInTheDocument();
+  await user.selectOptions(posture, 'platform');
+  await waitFor(() => expect(putToolsConsentDefault).toHaveBeenCalledWith('tenant-one', null));
   expect(putToolEntitlement).not.toHaveBeenCalled();
 });

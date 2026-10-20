@@ -277,9 +277,21 @@ class TestAgentConsent:
         monkeypatch.setattr(vault_routes, "_tools_policy", lambda runtime: SimpleNamespace(get=read, put_consent=write))
         client = _make_app(ALICE, db, sm)
         client.app.dependency_overrides[get_agent_runtime] = lambda: object()
-        assert client.get("/auth/tools/consent").json() == {"allowed_tools": ["websearch.search"], "consented_tools": [], "revision": 0}
+        # #8387: a never-edited row is in default mode, but an admin-allowed tool the tenant has
+        # not entitled is never consented by default.
+        assert client.get("/auth/tools/consent").json() == {
+            "allowed_tools": ["websearch.search"],
+            "consented_tools": [],
+            "revision": 0,
+            "consent_mode": "default",
+            "opted_out_tools": [],
+            "tenant_consent_default": "granted",
+            "entitled_tools": [],
+        }
         assert client.put("/auth/tools/consent", json={"consented_tools": ["websearch.search"], "expected_revision": 0}).status_code == 200
         assert client.put("/auth/tools/consent", json={"consented_tools": []}).status_code == 422
+        assert client.put("/auth/tools/consent", json={"expected_revision": 0}).status_code == 422
+        assert client.put("/auth/tools/consent", json={"consented_tools": [], "consent_mode": "default", "expected_revision": 0}).status_code == 422
         read.assert_called_with(tenant_id="org-acme", owner_id="user-alice")
         write.assert_called_once_with(
             tenant_id="org-acme",
@@ -288,6 +300,8 @@ class TestAgentConsent:
             consented_tools=["websearch.search"],
             previous_consent=[],
             expected_revision=0,
+            consent_mode="explicit",
+            opted_out_tools=[],
         )
         assert client.put("/auth/tools/consent", json={"consented_tools": ["unentitled.tool"], "expected_revision": 0}).status_code == 400
         assert write.call_count == 1
@@ -295,7 +309,7 @@ class TestAgentConsent:
         assert write.call_count == 1
 
     def test_entitled_first_party_tools_are_consentable_without_an_admin_policy_row(self, db, sm, monkeypatch):
-        """#8113: tenant entitlement is the admin grant for read-only platform tools; the owner still consents."""
+        """#8113: tenant entitlement is the admin grant for read-only platform tools; #8387: it is also the default consent."""
         asyncio.get_event_loop().run_until_complete(_add_entitlement(db, "platform.my_work_items"))
         policy = {"row": None}
         ensured = []
@@ -307,18 +321,35 @@ class TestAgentConsent:
         def write(**changes):
             assert changes["allowed_tools"] == policy["row"]["allowed_tools"]
             policy["row"]["consented_tools"] = changes["consented_tools"]
+            policy["row"]["consent_mode"] = changes["consent_mode"]
+            policy["row"]["opted_out_tools"] = changes["opted_out_tools"]
             policy["row"]["revision"] += 1
 
         store = SimpleNamespace(get=lambda **kwargs: policy["row"], ensure_policy=ensure_policy, put_consent=write)
         monkeypatch.setattr(vault_routes, "_tools_policy", lambda runtime: store)
         client = _make_app(ALICE, db, sm)
         client.app.dependency_overrides[get_agent_runtime] = lambda: object()
-        assert client.get("/auth/tools/consent").json() == {"allowed_tools": ["platform.my_work_items"], "consented_tools": [], "revision": 0}
+        granted_by_default = client.get("/auth/tools/consent").json()
+        assert granted_by_default["allowed_tools"] == ["platform.my_work_items"]
+        assert granted_by_default["consented_tools"] == ["platform.my_work_items"]
+        assert granted_by_default["consent_mode"] == "default" and granted_by_default["entitled_tools"] == ["platform.my_work_items"]
         assert client.put("/auth/tools/consent", json={"consented_tools": ["platform.my_budget"], "expected_revision": 0}).status_code == 400
-        granted = client.put("/auth/tools/consent", json={"consented_tools": ["platform.my_work_items"], "expected_revision": 0})
-        assert granted.status_code == 200 and granted.json()["revision"] == 1
+        assert client.put("/auth/tools/consent", json={"opted_out_tools": ["platform.my_budget"], "expected_revision": 0}).status_code == 400
+        # Opting out of one tool keeps the default mode and creates the row the write fences on.
+        opted = client.put(
+            "/auth/tools/consent", json={"consent_mode": "default", "opted_out_tools": ["platform.my_work_items"], "expected_revision": 0}
+        )
+        assert opted.status_code == 200, opted.text
+        assert opted.json()["consent_mode"] == "default" and opted.json()["consented_tools"] == [] and opted.json()["revision"] == 1
         assert ensured == [{"tenant_id": "org-acme", "owner_id": "user-alice"}]
+        assert client.get("/auth/tools/consent").json()["consented_tools"] == []
+        # Explicit consent still works and switches the owner to the opt-in contract.
+        granted = client.put("/auth/tools/consent", json={"consented_tools": ["platform.my_work_items"], "expected_revision": 1})
+        assert granted.status_code == 200 and granted.json()["revision"] == 2 and granted.json()["consent_mode"] == "explicit"
         assert client.get("/auth/tools/consent").json()["consented_tools"] == ["platform.my_work_items"]
+        # Back to the organisation default: nothing opted out, so the entitled tool is consented again.
+        back = client.put("/auth/tools/consent", json={"consent_mode": "default", "expected_revision": 2})
+        assert back.status_code == 200 and back.json()["consented_tools"] == ["platform.my_work_items"]
         # A later admin policy row for a third-party tool is unioned with the entitled platform tools.
         policy["row"]["allowed_tools"] = ["websearch.search"]
         assert client.get("/auth/tools/consent").json()["allowed_tools"] == ["websearch.search", "platform.my_work_items"]
@@ -326,6 +357,37 @@ class TestAgentConsent:
         asyncio.get_event_loop().run_until_complete(_add_entitlement(db, "platform.my_work_items", enabled=False))
         policy["row"] = None
         assert client.get("/auth/tools/consent").status_code == 404
+
+    def test_tenant_requiring_explicit_consent_keeps_opt_in(self, db, sm, monkeypatch):
+        """#8387 AC-04: the tenant override (or platform flag) forces every owner into opt-in semantics."""
+        asyncio.get_event_loop().run_until_complete(_add_entitlement(db, "platform.my_work_items"))
+
+        async def set_tenant(value):
+            from src.shared.models.organization import Organization
+
+            org = await db.get(Organization, "org-acme")
+            if org is None:
+                org = Organization(id="org-acme", name="Acme")
+                db.add(org)
+            org.settings = {"tools": {"consent_default": value}} if value else {}
+            await db.commit()
+
+        policy = {"status": "active", "allowed_tools": [], "consented_tools": [], "revision": 3}
+        write = MagicMock()
+        monkeypatch.setattr(vault_routes, "_tools_policy", lambda runtime: SimpleNamespace(get=lambda **kwargs: policy, put_consent=write))
+        client = _make_app(ALICE, db, sm)
+        client.app.dependency_overrides[get_agent_runtime] = lambda: object()
+        asyncio.get_event_loop().run_until_complete(set_tenant("explicit"))
+        state = client.get("/auth/tools/consent").json()
+        assert state["consent_mode"] == "explicit" and state["consented_tools"] == [] and state["tenant_consent_default"] == "explicit"
+        assert state["allowed_tools"] == ["platform.my_work_items"]
+        refused = client.put("/auth/tools/consent", json={"consent_mode": "default", "expected_revision": 3})
+        assert refused.status_code == 400 and write.call_count == 0
+        asyncio.get_event_loop().run_until_complete(set_tenant(None))
+        monkeypatch.setenv("ADP_TOOLS_CONSENT_DEFAULT", "explicit")
+        assert client.get("/auth/tools/consent").json()["consent_mode"] == "explicit"
+        monkeypatch.setenv("ADP_TOOLS_CONSENT_DEFAULT", "granted")
+        assert client.get("/auth/tools/consent").json()["consented_tools"] == ["platform.my_work_items"]
 
     def test_consent_grant_and_revoke_have_independent_revisioned_audit_receipts(self, db, sm, monkeypatch):
         policy = {"status": "active", "allowed_tools": ["browser.start"], "consented_tools": [], "revision": 1}
@@ -1448,6 +1510,7 @@ def test_effective_tool_access_is_self_scoped_without_admin_permission(db, sm, m
             "status": "active",
             "allowed_tools": ["browser.start"],
             "consented_tools": [],
+            "consent_mode": "explicit",  # #8387: an explicit row keeps the opt-in semantics this test proves
             "tool_max_cost_usd": {"browser.start": "0.20"},
         }
         if kw["owner_id"] == "user-alice"
@@ -1463,7 +1526,9 @@ def test_effective_tool_access_is_self_scoped_without_admin_permission(db, sm, m
     policy.assert_called_with(tenant_id="org-acme", owner_id="user-alice")
     other = _make_app(BOB, db, sm)
     other.app.dependency_overrides[get_agent_runtime] = lambda: object()
-    assert other.get("/auth/tools/access").json()["tools"][0]["reason"] == "not_allowed"
+    # #8387: Bob has no row, so the default posture allows and consents the entitled tool; the
+    # tenant set no ceiling, so the report stops at the cost policy rather than at "not_allowed".
+    assert other.get("/auth/tools/access").json()["tools"][0]["reason"] == "cost_policy_missing"
     foreign = _make_app(_make_context(user_id="user-alice", org_id="org-other"), db, sm)
     foreign.app.dependency_overrides[get_agent_runtime] = lambda: object()
     assert foreign.get("/auth/tools/access").status_code == 403
@@ -1501,6 +1566,7 @@ def test_tool_access_refreshes_expired_metadata_without_granting_consent(db, sm,
         "status": "active",
         "allowed_tools": ["knowledge.search"],
         "consented_tools": ["knowledge.search"] if consented else [],
+        "consent_mode": "explicit",  # #8387: opt-in semantics under test
         "tool_max_cost_usd": {"knowledge.search": "0.20"},
         "catalog": [{"name": "knowledge___search"}],
         "revision": 7,

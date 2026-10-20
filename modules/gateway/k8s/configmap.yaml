@@ -606,6 +606,12 @@ data:
   ADP_CREW_CHECKPOINT_BUCKET: "__ADP_CREW_CHECKPOINT_BUCKET__"
   ADP_CREW_CHECKPOINT_RETENTION_SECONDS: "__ADP_CREW_CHECKPOINT_RETENTION_SECONDS__"
 
+  # Tools consent posture (#8387): written by modules/gateway/infra/tools-consent.tf
+  # as tools-consent-default. "granted" lets every tenant-entitled tool be allowed and
+  # consented for a human owner by default (opt-out per tool); "explicit" keeps the
+  # opt-in Settings -> Tools contract. A tenant may override it in its settings.
+  ADP_TOOLS_CONSENT_DEFAULT: "__ADP_TOOLS_CONSENT_DEFAULT__"
+
   # Shared AgentCore user memory (#7901, code #7210): the three public values of
   # the memory target, written by modules/gateway/infra/agentcore-memory.tf while
   # agentcore_memory_enabled is on. The fourth value, ADP_AGENTCORE_NAMESPACE_KEY,

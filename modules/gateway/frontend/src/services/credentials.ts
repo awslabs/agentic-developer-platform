@@ -95,10 +95,18 @@ export async function setCredentialAgentConsent(id: string, agentConsent: boolea
   });
 }
 
+export type ConsentMode = 'default' | 'explicit';
+export type ConsentPosture = 'granted' | 'explicit';
+
 export interface ToolsConsent {
   allowed_tools: string[];
   consented_tools: string[];
   revision: number;
+  /** #8387: absent on older gateways, which only know the explicit opt-in contract. */
+  consent_mode?: ConsentMode;
+  opted_out_tools?: string[];
+  tenant_consent_default?: ConsentPosture;
+  entitled_tools?: string[];
 }
 
 export async function getToolsConsent(): Promise<ToolsConsent> {
@@ -107,6 +115,13 @@ export async function getToolsConsent(): Promise<ToolsConsent> {
 
 export async function setToolsConsent(consentedTools: string[], expectedRevision: number): Promise<ToolsConsent> {
   return apiClient.put<ToolsConsent>('/auth/tools/consent', { consented_tools: consentedTools, expected_revision: expectedRevision });
+}
+
+/** #8387: keep (or return to) the organization default and opt out of the named tools only. */
+export async function setToolsConsentDefault(optedOutTools: string[], expectedRevision: number): Promise<ToolsConsent> {
+  return apiClient.put<ToolsConsent>('/auth/tools/consent', {
+    consent_mode: 'default', opted_out_tools: optedOutTools, expected_revision: expectedRevision,
+  });
 }
 
 /**

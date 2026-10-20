@@ -76,7 +76,27 @@ class ToolsPolicyStore:
         except BotoCoreError:
             raise HTTPException(503, "tool policy unavailable") from None
 
-    def put_consent(self, *, tenant_id, owner_id, allowed_tools, consented_tools, previous_consent, expected_revision):
+    def put_consent(
+        self,
+        *,
+        tenant_id,
+        owner_id,
+        allowed_tools,
+        consented_tools,
+        previous_consent,
+        expected_revision,
+        consent_mode="explicit",
+        opted_out_tools=(),
+    ):
+        """Write the owner's consent decision under the row's revision fence.
+
+        ``consent_mode`` ``explicit`` stores the opt-in list (pre-#8387 behaviour); ``default``
+        stores an empty list plus ``opted_out_tools`` and lets the tenant entitlement be the
+        consent (``tools_effective_policy``). Both attributes are written on every call so a
+        legacy row gains them the first time its owner decides.
+        """
+        if consent_mode not in ("default", "explicit"):
+            raise HTTPException(503, "tool policy unavailable")
         revision_condition = "(attribute_not_exists(revision) OR revision = :expected)" if expected_revision == 0 else "revision = :expected"
         consent_condition = (
             "(attribute_not_exists(consented_tools) OR consented_tools = :previous)" if not previous_consent else "consented_tools = :previous"
@@ -85,7 +105,7 @@ class ToolsPolicyStore:
             self.client.update_item(
                 TableName=self.table_name,
                 Key={"pk": {"S": f"TENANT#{tenant_id}"}, "sk": {"S": f"TOOLS_POLICY#{owner_id}"}},
-                UpdateExpression="SET consented_tools = :consent, revision = :next",
+                UpdateExpression="SET consented_tools = :consent, consent_mode = :mode, opted_out_tools = :opted, revision = :next",
                 ConditionExpression=(
                     "record_type = :record AND schema_version = :version AND "
                     "tenant_id = :tenant AND owner_id = :owner AND #status = :active AND allowed_tools = :allowed "
@@ -100,6 +120,8 @@ class ToolsPolicyStore:
                     ":active": {"S": "active"},
                     ":allowed": {"L": [{"S": tool} for tool in allowed_tools]},
                     ":consent": {"L": [{"S": tool} for tool in consented_tools]},
+                    ":mode": {"S": consent_mode},
+                    ":opted": {"L": [{"S": tool} for tool in opted_out_tools]},
                     ":previous": {"L": [{"S": tool} for tool in previous_consent]},
                     ":expected": {"N": str(expected_revision)},
                     ":next": {"N": str(expected_revision + 1)},

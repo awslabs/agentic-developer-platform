@@ -36,6 +36,7 @@ from starlette.concurrency import run_in_threadpool
 from src.agentauth.chat_authority import tenant_member_user
 from src.agentauth.chat_capability import ChatAuthorizationRefusedError, ChatAuthorizationUnavailableError, ChatLaunch, Identifier
 from src.internal.tool_entitlements import entitled_tools
+from src.internal.tools_effective_policy import effective_tools_policy
 from src.internal.tools_platform import PLATFORM_TOOL_NAMES, PLATFORM_TOOLS, mcp_name, permission_name
 from src.internal.tools_policy import ToolsPolicyStore
 from src.shared.identity.providers import IdentityProvider
@@ -106,15 +107,16 @@ async def owner_tools(db, store, launch: ChatLaunch) -> OwnerTools:
     team_id = primary.id if primary else (launch.team_id or owner.team_id or "")
     entitled = await entitled_tools(db, tenant_id=launch.tenant_id, team_id=team_id, names=PLATFORM_TOOL_NAMES)
     policy = await run_in_threadpool(ToolsPolicyStore(table_name=store.table, client=store.client).get, tenant_id=launch.tenant_id, owner_id=owner.id)
-    consented: list[str] = []
-    allowed: list[str] = []
-    revision = 0
-    if policy is not None:
-        if policy.get("status") != "active" or not isinstance(policy.get("consented_tools", []), list):
-            raise ChatAuthorizationUnavailableError("tool policy unavailable")
-        consented = [tool for tool in policy.get("consented_tools", []) if isinstance(tool, str)]
-        allowed = [tool for tool in policy.get("allowed_tools", []) if isinstance(tool, str)]
-        revision = int(policy.get("revision", 0))
+    if policy is not None and (policy.get("status") != "active" or not isinstance(policy.get("consented_tools", []), list)):
+        raise ChatAuthorizationUnavailableError("tool policy unavailable")
+    try:
+        # #8387: the tenant posture may grant consent to every entitled tool (minus opt-outs).
+        effective = await effective_tools_policy(db, policy=policy, tenant_id=launch.tenant_id, owner_id=owner.id, team_id=team_id)
+    except HTTPException as error:
+        raise ChatAuthorizationUnavailableError("tool policy unavailable") from error
+    consented = list(effective.consented_tools)
+    allowed = list(effective.allowed_tools)
+    revision = effective.revision
     offered = [mcp_name(name) for name in entitled if name in consented]
     withheld = [{"name": mcp_name(name), "reason": "not_consented"} for name in entitled if name not in consented]
     coverage = [

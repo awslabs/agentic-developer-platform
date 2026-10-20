@@ -41,6 +41,14 @@ from src.internal.tool_entitlements import effective_entitlement
 from src.internal.tools_admissions import ToolCallAdmission
 from src.internal.tools_catalogue import gateway_catalogue
 from src.internal.tools_connection import connection_scopes as owned_connection_scopes
+from src.internal.tools_effective_policy import (
+    GRANTED,
+    MODE_DEFAULT,
+    effective_tools_policy,
+    entitled_tool_names,
+    resolve_tenant_consent_default,
+    stored_consent_mode,
+)
 from src.internal.tools_platform import is_platform_tool
 from src.internal.tools_policy import ToolsPolicyStore
 from src.ratelimit.routes import get_rate_limit_service
@@ -454,13 +462,34 @@ async def tools_authorize(
             "workload_id": workload_id,
             "run_expires_at": run_expires_at,
         }
-    policy = await run_in_threadpool(
+    stored_policy = await run_in_threadpool(
         ToolsPolicyStore(table_name=runtime.store.table, client=runtime.store.client).get,
         tenant_id=tenant_id,
         owner_id=human_id,
     )
-    if not policy or policy.get("status") != "active":
+    if stored_policy is not None and stored_policy.get("status") != "active":
         raise HTTPException(403, "tool authority refused")
+    # #8387: the tenant's consent posture and entitlements turn the stored row (or no row at
+    # all) into the owner's effective lists. Both reads happen only for a default-mode owner;
+    # an explicit row keeps the pre-#8387 opt-in semantics without touching the database.
+    tenant_default = entitled = None
+    if stored_consent_mode(stored_policy) == MODE_DEFAULT:
+        tenant_default = await resolve_tenant_consent_default(db, tenant_id)
+        if tenant_default == GRANTED:
+            entitled = await entitled_tool_names(db, tenant_id=tenant_id, team_id=team_id)
+    if stored_policy is None and entitled is None:
+        raise HTTPException(403, "tool authority refused")
+    effective = await effective_tools_policy(
+        db,
+        policy=stored_policy,
+        tenant_id=tenant_id,
+        owner_id=human_id,
+        team_id=team_id,
+        include_platform=False,
+        tenant_default=tenant_default,
+        entitled=entitled,
+    )
+    policy = effective.as_policy()
     allowed_tools, consented_tools = policy.get("allowed_tools"), policy.get("consented_tools")
     if (
         not isinstance(allowed_tools, list)
@@ -668,6 +697,22 @@ async def tools_authorize(
             for entry in catalogue["tools"]
             if entry.get("connector") in {"knowledge", "credentials", "github", "jira", "slack"}
         )
+        if effective.consent_mode == MODE_DEFAULT:
+            # #8387: tools the tenant entitles without an admin per-user snapshot are described
+            # from the deployed catalogue; permitted() below still decides each one.
+            present = {entry.get("name") for entry in catalog if isinstance(entry, dict)}
+            catalog.extend(
+                {
+                    "name": entry["name"].replace(".", "___", 1),
+                    "description": entry.get("description", ""),
+                    "inputSchema": entry.get("inputSchema", {"type": "object"}),
+                }
+                for entry in catalogue["tools"]
+                if entry["name"] in allowed_tools
+                and entry["name"] not in effective.stored_allowed
+                and entry["name"].replace(".", "___", 1) not in present
+                and not is_platform_tool(entry["name"])
+            )
         try:
             tools = [ToolDescription.model_validate(entry) for entry in catalog]
         except ValidationError:
@@ -767,6 +812,7 @@ async def tools_authorize(
                 execution_id=str(body.execution_id) if body.execution_id is not None else None,
                 task_id=task_id,
                 story_id=story_id,
+                consent_source=effective.consent_source(body.tool.replace("___", ".", 1)),
             )
         except (ClientError, BotoCoreError):
             raise HTTPException(503, "tool activity unavailable") from None

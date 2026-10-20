@@ -22,19 +22,26 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
+from typing import Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.concurrency import run_in_threadpool
 
 from src.agentauth.routes import get_agent_runtime
-from src.internal.tool_entitlements import entitled_tools
 from src.internal.tools_access import tool_access_report
 from src.internal.tools_discovery import refreshed_tool_catalogue
-from src.internal.tools_platform import PLATFORM_TOOL_NAMES
+from src.internal.tools_effective_policy import (
+    GRANTED,
+    MODE_DEFAULT,
+    MODE_EXPLICIT,
+    effective_tools_policy,
+    entitled_tool_names,
+    resolve_tenant_consent_default,
+)
 from src.internal.tools_policy import ToolsPolicyStore
 from src.shared.config import get_settings
 from src.shared.database import get_db
@@ -176,9 +183,23 @@ class AgentConsentUpdate(BaseModel):
 
 
 class ToolsConsentUpdate(BaseModel):
+    """Either an explicit opt-in list (``consented_tools``) or the default mode with opt-outs (#8387)."""
+
     model_config = ConfigDict(extra="forbid")
-    consented_tools: list[str] = Field(max_length=64)
+    consented_tools: list[str] | None = Field(default=None, max_length=64)
+    consent_mode: Literal["default", "explicit"] | None = None
+    opted_out_tools: list[str] | None = Field(default=None, max_length=64)
     expected_revision: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def one_shape(self):
+        explicit = self.consented_tools is not None or self.consent_mode == "explicit"
+        default = self.consent_mode == "default" or self.opted_out_tools is not None
+        if explicit == default:
+            raise ValueError("send consented_tools (explicit consent) or consent_mode default with optional opted_out_tools")
+        if explicit and self.consented_tools is None:
+            raise ValueError("explicit consent needs consented_tools")
+        return self
 
 
 def _tools_policy(runtime) -> ToolsPolicyStore:
@@ -233,49 +254,67 @@ async def get_tools_access(
     from src.admin.tool_routes import tool_catalogue
 
     catalogue = await refreshed_tool_catalogue(request, tool_catalogue)
-    return await tool_access_report(db, tenant_id=token_context.org_id, owner=owner, policy=policy, catalogue=catalogue)
+    primary = await primary_team_for_workspace(db, owner, token_context.org_id)
+    effective = await effective_tools_policy(
+        db,
+        policy=policy,
+        tenant_id=token_context.org_id,
+        owner_id=owner.id,
+        team_id=primary.id if primary else owner.team_id,
+        tenant_default=await resolve_tenant_consent_default(db, token_context.org_id),
+    )
+    return await tool_access_report(db, tenant_id=token_context.org_id, owner=owner, policy=effective.as_policy(), catalogue=catalogue)
 
 
-async def _implicitly_allowed_tools(db, token_context) -> list[str]:
-    """First-party read-only tools the tenant entitles for this owner's team (#8113).
-
-    They need no admin per-user ``allowed_tools`` grant, so consent offers them whenever
-    the tenant has enabled them; a missing or non-human owner row offers nothing.
-    """
+async def _owner_team(db, token_context) -> str | None:
+    """The owner's primary workspace team (the team entitlements are resolved against); None for a non-human."""
     owner = await db.scalar(select(User).where(User.id == token_context.user_id, User.org_id == token_context.org_id))
     if owner is None or owner.user_kind != "human" or owner.is_shadow:
-        return []
+        return None
     primary = await primary_team_for_workspace(db, owner, token_context.org_id)
-    team_id = primary.id if primary else owner.team_id
-    return await entitled_tools(db, tenant_id=token_context.org_id, team_id=team_id, names=PLATFORM_TOOL_NAMES)
+    return primary.id if primary else owner.team_id
 
 
 async def _consent_state(token_context, db, runtime) -> dict:
+    """The owner's effective consent (#8113 implicit first-party tools, #8387 default posture).
+
+    ``allowed_tools`` is what the owner may decide about: the admin per-user list plus every
+    tool the tenant entitles for their team (first-party tools in explicit mode, all tools in
+    default mode). ``consented_tools`` is what agents may use right now.
+    """
     await _resolve_user_id_in_context(token_context, db)
     if token_context.account_type != "human" or not token_context.org_id:
         raise HTTPException(403, "human authority required")
     policy = await run_in_threadpool(_tools_policy(runtime).get, tenant_id=token_context.org_id, owner_id=token_context.user_id)
-    implicit = await _implicitly_allowed_tools(db, token_context)
-    if policy is None:
-        if not implicit:
-            raise HTTPException(404, "tool policy not found")
-        return {"policy": None, "stored_allowed": [], "allowed_tools": implicit, "consented_tools": [], "revision": 0}
-    allowed = policy.get("allowed_tools")
-    consented = policy.get("consented_tools", [])
-    if (
-        policy.get("status") != "active"
-        or not isinstance(allowed, list)
-        or not isinstance(consented, list)
-        or not all(isinstance(tool, str) for tool in allowed + consented)
-    ):
-        raise HTTPException(503, "tool policy unavailable")
+    team_id = await _owner_team(db, token_context)
+    tenant_default = await resolve_tenant_consent_default(db, token_context.org_id)
+    entitled = await entitled_tool_names(db, tenant_id=token_context.org_id, team_id=team_id) if team_id is not None else {}
+    effective = await effective_tools_policy(
+        db,
+        policy=policy,
+        tenant_id=token_context.org_id,
+        owner_id=token_context.user_id,
+        team_id=team_id,
+        tenant_default=tenant_default,
+        entitled=entitled,
+    )
+    if policy is None and not effective.allowed_tools:
+        raise HTTPException(404, "tool policy not found")
     return {
         "policy": policy,
-        "stored_allowed": allowed,
-        "allowed_tools": [*allowed, *[tool for tool in implicit if tool not in allowed]],
-        "consented_tools": consented,
-        "revision": int(policy.get("revision", 0)),
+        "effective": effective,
+        "stored_allowed": effective.stored_allowed,
+        "allowed_tools": effective.allowed_tools,
+        "consented_tools": effective.consented_tools,
+        "revision": effective.revision,
+        "consent_mode": effective.consent_mode,
+        "opted_out_tools": effective.opted_out_tools,
+        "tenant_consent_default": tenant_default,
+        "entitled_tools": sorted(name for name in entitled if name in effective.allowed_tools),
     }
+
+
+CONSENT_FIELDS = ("allowed_tools", "consented_tools", "revision", "consent_mode", "opted_out_tools", "tenant_consent_default", "entitled_tools")
 
 
 @router.get("/tools/consent")
@@ -285,10 +324,10 @@ async def get_tools_consent(
     runtime=Depends(get_agent_runtime),
 ) -> dict:
     state = await _consent_state(token_context, db, runtime)
-    return {key: state[key] for key in ("allowed_tools", "consented_tools", "revision")}
+    return {key: state[key] for key in CONSENT_FIELDS}
 
 
-async def _record_tools_consent_audit(db, *, caller, operation_id, event_type, revision, previous, requested, outcome):
+async def _record_tools_consent_audit(db, *, caller, operation_id, event_type, revision, previous, requested, outcome, consent_mode=None):
     async with async_sessionmaker(db.bind, expire_on_commit=False)() as audit_db:
         audit_db.add(
             AuditLog(
@@ -302,6 +341,7 @@ async def _record_tools_consent_audit(db, *, caller, operation_id, event_type, r
                     "previous_consent": previous,
                     "requested_consent": requested,
                     "outcome": outcome,
+                    **({"consent_mode": consent_mode} if consent_mode else {}),
                 },
             )
         )
@@ -316,8 +356,18 @@ async def update_tools_consent(
     runtime=Depends(get_agent_runtime),
 ) -> dict:
     current = await _consent_state(token_context, db, runtime)
-    if len(body.consented_tools) != len(set(body.consented_tools)) or not set(body.consented_tools).issubset(current["allowed_tools"]):
-        raise HTTPException(400, "consent must name distinct entitled tools")
+    if body.consented_tools is not None:
+        # Explicit opt-in: the pre-#8387 contract; switching to it from the default mode is the
+        # owner choosing to manage consent themselves.
+        requested_mode, stored_consent, opted_out = MODE_EXPLICIT, body.consented_tools, []
+        if len(stored_consent) != len(set(stored_consent)) or not set(stored_consent).issubset(current["allowed_tools"]):
+            raise HTTPException(400, "consent must name distinct entitled tools")
+    else:
+        if current["tenant_consent_default"] != GRANTED:
+            raise HTTPException(400, "this organization requires explicit consent")
+        requested_mode, stored_consent, opted_out = MODE_DEFAULT, [], list(body.opted_out_tools or [])
+        if len(opted_out) != len(set(opted_out)) or not set(opted_out).issubset(current["allowed_tools"]):
+            raise HTTPException(400, "opt-outs must name distinct entitled tools")
     if body.expected_revision != current["revision"]:
         raise HTTPException(409, "tool policy changed; reload and retry")
     operation_id = str(uuid4())
@@ -326,7 +376,8 @@ async def update_tools_consent(
         "caller": token_context,
         "operation_id": operation_id,
         "previous": current["consented_tools"],
-        "requested": body.consented_tools,
+        "requested": stored_consent if requested_mode == MODE_EXPLICIT else {"consent_mode": MODE_DEFAULT, "opted_out_tools": opted_out},
+        "consent_mode": requested_mode,
     }
     try:
         await _record_tools_consent_audit(**audit, event_type="tools_consent_started", revision=current["revision"], outcome="pending")
@@ -334,17 +385,19 @@ async def update_tools_consent(
         raise HTTPException(503, detail={"error": "tool_consent_audit_unavailable", "operation_id": operation_id}) from None
     try:
         if current["policy"] is None:
-            # Consent to an implicitly allowed first-party tool before any admin wrote this
-            # owner's policy: create the empty row the consent write fences on (#8113).
+            # Consent before any admin wrote this owner's policy: create the empty row the
+            # consent write fences on (#8113).
             await run_in_threadpool(_tools_policy(runtime).ensure_policy, tenant_id=token_context.org_id, owner_id=token_context.user_id)
         await run_in_threadpool(
             _tools_policy(runtime).put_consent,
             tenant_id=token_context.org_id,
             owner_id=token_context.user_id,
             allowed_tools=current["stored_allowed"],
-            consented_tools=body.consented_tools,
-            previous_consent=current["consented_tools"],
+            consented_tools=stored_consent,
+            previous_consent=current["effective"].stored_consented,
             expected_revision=current["revision"],
+            consent_mode=requested_mode,
+            opted_out_tools=opted_out,
         )
     except Exception as exc:
         outcome = "denied" if isinstance(exc, HTTPException) and exc.status_code == 409 else "reconciliation_required"
@@ -362,10 +415,18 @@ async def update_tools_consent(
         await _record_tools_consent_audit(**audit, event_type="tools_consent_updated", revision=current["revision"] + 1, outcome="success")
     except Exception:
         raise HTTPException(503, detail={"error": "tool_consent_audit_reconciliation_required", "operation_id": operation_id}) from None
+    if requested_mode == MODE_EXPLICIT:
+        consented = stored_consent
+    else:
+        consented = [name for name in current["allowed_tools"] if name in current["entitled_tools"] and name not in opted_out]
     return {
         "allowed_tools": current["allowed_tools"],
-        "consented_tools": body.consented_tools,
+        "consented_tools": consented,
         "revision": current["revision"] + 1,
+        "consent_mode": requested_mode,
+        "opted_out_tools": opted_out,
+        "tenant_consent_default": current["tenant_consent_default"],
+        "entitled_tools": current["entitled_tools"],
         "operation_id": operation_id,
     }
 
