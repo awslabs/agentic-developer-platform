@@ -27,7 +27,7 @@ REFERENCE = re.compile(r"(?:evidence|receipts)/(?:[a-z0-9][a-z0-9._-]{0,99}/)*[a
 SUMMARY = re.compile(r"[A-Za-z0-9 ,.:%()'/-]+\Z")
 
 
-def build_packet(inputs):
+def build_packet(inputs, *, schema=SCHEMA, bolt_id=BOLT_ID, cases_spec=CASES):
     """Keep all supplied attempts, but make every required failure visibly incomplete."""
     if not isinstance(inputs, dict):
         raise TypeError("V06 evidence inputs must be a mapping")
@@ -108,11 +108,11 @@ def build_packet(inputs):
         issues.append("Surface reports cannot share an artifact")
 
     supplied_cases = inputs.get("cases") if isinstance(inputs.get("cases"), dict) else {}
-    if set(supplied_cases) != set(CASES):
+    if set(supplied_cases) != set(cases_spec):
         issues.append("V06 case inventory is incomplete or unexpected")
     cases = {}
     used_refs = set()
-    for criterion, (scenario, selector, expected) in CASES.items():
+    for criterion, (scenario, selector, expected) in cases_spec.items():
         supplied = supplied_cases.get(criterion) if isinstance(supplied_cases.get(criterion), dict) else {}
         if supplied.get("scenario_id") != scenario or supplied.get("test_ref") != selector:
             issues.append(f"{criterion} scenario selector is missing or mismatched")
@@ -194,7 +194,7 @@ def build_packet(inputs):
                "owned_absent": supplied_cleanup.get("owned_absent") is True,
                "reused_assets_preserved": supplied_cleanup.get("reused_assets_preserved") is True,
                "receipt_ref": reference(supplied_cleanup.get("receipt_ref"), "cleanup receipt"), "cases": {}}
-    for criterion in CASES:
+    for criterion in cases_spec:
         entry = supplied_cleanup.get("cases", {}).get(criterion) if isinstance(supplied_cleanup.get("cases"), dict) else None
         entry = entry if isinstance(entry, dict) else {}
         cleanup["cases"][criterion] = {"receipt_ref": reference(entry.get("receipt_ref"), f"{criterion} cleanup receipt"),
@@ -205,14 +205,14 @@ def build_packet(inputs):
     if (cleanup["run_id"] != run_id or cleanup["status"] != "verified" or not cleanup["owned_absent"]
             or not cleanup["reused_assets_preserved"]):
         issues.append("run-owned cleanup or shared provider preservation is incomplete")
-    packet = {"evidence_schema": SCHEMA, "bolt_id": BOLT_ID, "run_id": run_id, **pinned,
+    packet = {"evidence_schema": schema, "bolt_id": bolt_id, "run_id": run_id, **pinned,
               "artifacts": artifacts, "deployment": deployment, "surfaces": reports, "cases": cases, "cleanup": cleanup,
               "status": "review_ready" if not issues else "incomplete", "issues": issues}
     packet["packet_revision"] = "sha256:" + hashlib.sha256(
         json.dumps(packet, sort_keys=True, separators=(",", ":"), allow_nan=False).encode(),
     ).hexdigest()
     packet["review"] = {
-        "ac_id": "AC-04", "scenario_id": "SCN-04", "bolt_id": BOLT_ID,
+        "ac_id": "AC-04", "scenario_id": "SCN-04", "bolt_id": bolt_id,
         "procedure_ref": DECISION_PROCEDURE, "plan_revision": packet["plan_revision"],
         "packet_revision": packet["packet_revision"],
         "status": "pending" if packet["status"] == "review_ready" else "not_ready",
@@ -220,28 +220,28 @@ def build_packet(inputs):
     return packet
 
 
-def review_binding(packet):
+def review_binding(packet, *, bolt_id=BOLT_ID, packet_builder=build_packet):
     """Identify the exact pending review target without asserting human acceptance."""
     if not isinstance(packet, dict) or packet.get("status") != "review_ready":
-        raise ValueError("Incomplete B05 packet cannot be submitted for human review")
-    if build_packet(packet) != packet:
-        raise ValueError("B05 packet or review binding differs from its verified revision")
+        raise ValueError(f"Incomplete {bolt_id} packet cannot be submitted for human review")
+    if packet_builder(packet) != packet:
+        raise ValueError(f"{bolt_id} packet or review binding differs from its verified revision")
     return dict(packet["review"])
 
 
-def decision_binding(packet, decisions):
+def decision_binding(packet, decisions, *, bolt_id=BOLT_ID, packet_builder=build_packet):
     """Validate an authoritative ADP decision readback; never create a decision."""
-    pending = review_binding(packet)
+    pending = review_binding(packet, bolt_id=bolt_id, packet_builder=packet_builder)
     if not isinstance(decisions, list) or not decisions:
-        raise ValueError("B05 needs a recorded decision for this packet revision")
+        raise ValueError(f"{bolt_id} needs a recorded decision for this packet revision")
     seen_revisions = set()
     seen_receipts = set()
     current = None
     for decision in decisions:
         if (not isinstance(decision, dict) or set(decision) != {
                 "bolt_id", "plan_revision", "packet_revision", "decision", "decision_ref",
-        } or decision.get("bolt_id") != BOLT_ID):
-            raise ValueError("B05 decision readback has an unknown or malformed binding")
+        } or decision.get("bolt_id") != bolt_id):
+            raise ValueError(f"{bolt_id} decision readback has an unknown or malformed binding")
         revision = decision["packet_revision"]
         receipt = decision["decision_ref"]
         if (not isinstance(revision, str) or not revision.startswith("sha256:") or not DIGEST.fullmatch(revision)
@@ -250,15 +250,15 @@ def decision_binding(packet, decisions):
                 or decision["decision"] not in ("accept", "reject")
                 or not isinstance(receipt, str) or not REFERENCE.fullmatch(receipt)
                 or ".." in receipt or re.search(r"[0-9]{12}", receipt) or receipt in seen_receipts):
-            raise ValueError("B05 decision readback is duplicated, stale or unsafe")
+            raise ValueError(f"{bolt_id} decision readback is duplicated, stale or unsafe")
         seen_revisions.add(revision)
         seen_receipts.add(receipt)
         if revision == pending["packet_revision"]:
             if decision["plan_revision"] != pending["plan_revision"]:
-                raise ValueError("B05 decision uses a different plan revision")
+                raise ValueError(f"{bolt_id} decision uses a different plan revision")
             current = decision
         elif decision["decision"] == "accept":
-            raise ValueError("B05 already has an accepted packet revision")
+            raise ValueError(f"{bolt_id} already has an accepted packet revision")
     if current is None:
-        raise ValueError("B05 needs a recorded decision for this packet revision")
+        raise ValueError(f"{bolt_id} needs a recorded decision for this packet revision")
     return dict(current)

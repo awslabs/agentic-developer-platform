@@ -36,3 +36,6 @@ def pytest_configure(config):
     config.addinivalue_line("python_functions", "live_catalog_membership")
     config.addinivalue_line("python_functions", "live_catalog_history_access")
     config.addinivalue_line("python_functions", "live_catalog_recovery")
+    config.addinivalue_line("python_functions", "live_admin_handoff")
+    config.addinivalue_line("python_functions", "live_repository_recovery")
+    config.addinivalue_line("python_functions", "live_provider_cleanup")

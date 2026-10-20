@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from src.admin.connections.github_client import GitHubAppClient
 from src.auth.dependencies import get_current_user
+from src.product_onboarding.callback_auth import PRODUCER, get_callback_user
 from src.product_onboarding.handoffs import verify_repository_plan
 from src.product_onboarding.routes import fingerprint
 from src.products.models import Product, ProductOperation, ProductSourceBinding
@@ -1093,3 +1094,63 @@ async def running_product_adoption(test_client, test_engine, db_session, app, so
         ),
     )
     record_property("fixture_cleanup", "Function-scoped run-owned GitHub/AWS fixtures and SQLite engine disposed by pytest")
+
+
+@pytest.mark.asyncio
+async def test_repository_callbacks_cannot_duplicate_or_redirect_created_effect(
+    test_client,
+    db_session,
+    source_member,
+    monkeypatch,
+    app,
+    service_account_token_context,
+):
+    attempt = await _confirmed_repository_attempt(
+        test_client,
+        db_session,
+        source_member,
+        monkeypatch,
+        False,
+        False,
+        False,
+        False,
+    )
+    operation_id = attempt["operation_id"]
+    operation = await db_session.get(ProductOperation, (source_member.org_id, operation_id))
+    assert operation.state == "succeeded" and operation.provider_operation_id == "91"
+    initial_writes = [(method, path) for method, path, _ in attempt["requests"] if method in ("POST", "PUT", "PATCH", "DELETE")]
+    producer = service_account_token_context.model_copy(
+        update={
+            "user_id": PRODUCER,
+            "org_id": source_member.org_id,
+            "token_scopes": f"product-callback/{operation_id}",
+            "token_use": "access",
+        }
+    )
+    app.dependency_overrides[get_callback_user] = lambda: producer
+    callback = {
+        "sequence": 1,
+        "binding_generation": operation.request["generation"],
+        "receipt": {
+            "tenant_id": source_member.org_id,
+            "product_id": attempt["product_id"],
+            "project_id": attempt["project_id"],
+            "profile_revision": operation.expected_revision,
+            "provider_operation_id": "91",
+            "status": "succeeded",
+        },
+    }
+    path = f"/v1/product-callbacks/{operation_id}"
+    for payload, code in (
+        (callback, "operation_resolved"),
+        (callback, "operation_resolved"),
+        ({**callback, "binding_generation": operation.request["generation"] + 1}, "callback_scope_mismatch"),
+        ({**callback, "receipt": {**callback["receipt"], "tenant_id": "other-tenant"}}, "callback_scope_mismatch"),
+        ({**callback, "receipt": {**callback["receipt"], "provider_operation_id": "another-repository"}}, "operation_resolved"),
+    ):
+        response = await test_client.post(path, json=payload)
+        assert response.status_code == 409 and response.json()["detail"]["code"] == code, response.text
+        await db_session.refresh(operation)
+        assert operation.state == "succeeded" and operation.callback_sequence == 0
+        assert operation.provider_operation_id == "91" and operation.receipt["native_id"] == "91"
+        assert [(method, path) for method, path, _ in attempt["requests"] if method in ("POST", "PUT", "PATCH", "DELETE")] == initial_writes

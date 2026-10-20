@@ -1,0 +1,759 @@
+{
+  "version": 2,
+  "issue": 8261,
+  "updated_at": "2026-10-20T21:15:57.717Z",
+  "node_address": "product-onboarding-8141/epic-8141/b07-build/v08",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "handoff",
+      "title": "Prove a paused connection can resume safely after an administrator finishes it",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "AC-01-t3",
+        "SCN-01-t2"
+      ],
+      "completed": 7,
+      "total": 8
+    },
+    {
+      "id": "repository",
+      "title": "Prove retries cannot create or misconfigure a second repository",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "AC-02-t3",
+        "SCN-02-t2"
+      ],
+      "completed": 7,
+      "total": 8
+    },
+    {
+      "id": "cleanup",
+      "title": "Keep existing provider resources intact and prove owned cleanup",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-03-t2"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "evidence",
+      "title": "Publish complete, auditable evidence for one human BOLT decision",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3",
+        "SCN-04-c1",
+        "SCN-04-t1",
+        "SCN-04-t2"
+      ],
+      "completed": 5,
+      "total": 7
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Drive a resumable administrator connection handoff through the CLI/API",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/product_handoffs.py"
+      ],
+      "note": "Applied required Ruff formatting; syntax tree unchanged and related offline tests passed.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Prove a paused connection can resume safely after an administrator finishes it"
+      },
+      "commits": [
+        "a7cf00f"
+      ],
+      "started_at": "2026-10-20T20:28:40.856Z",
+      "finished_at": "2026-10-20T20:31:10.639Z",
+      "run_id": "orch:f48aa7a9-87c5-56e3-98ff-1d3b9b1c92ca",
+      "attempt": 1,
+      "checkpoint_note": "Applied required Ruff formatting; syntax tree unchanged and related offline tests passed."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire the browser handoff to the same session and receipt checks",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/new_ui/test_product_handoffs.py"
+      ],
+      "note": "Existing implementation retained; related offline tests passed.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Prove a paused connection can resume safely after an administrator finishes it"
+      },
+      "commits": [
+        "d4510cb"
+      ],
+      "started_at": "2026-10-20T20:31:10.639Z",
+      "finished_at": "2026-10-20T20:32:52.317Z",
+      "run_id": "orch:f48aa7a9-87c5-56e3-98ff-1d3b9b1c92ca",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation retained; related offline tests passed."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run offline handoff fixture tests for session continuity and callback receipts",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_handoffs.py"
+      ],
+      "note": "Offline suite passed after the formatting repair.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Prove a paused connection can resume safely after an administrator finishes it"
+      },
+      "started_at": "2026-10-20T20:32:52.317Z",
+      "finished_at": "2026-10-20T20:32:52.317Z",
+      "run_id": "orch:f48aa7a9-87c5-56e3-98ff-1d3b9b1c92ca",
+      "attempt": 1,
+      "checkpoint_note": "Offline suite passed after the formatting repair."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject wrong-scope callbacks and credential disclosure in offline fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_handoffs.py"
+      ],
+      "note": "Offline suite passed after the formatting repair.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Prove a paused connection can resume safely after an administrator finishes it"
+      },
+      "started_at": "2026-10-20T20:32:52.317Z",
+      "finished_at": "2026-10-20T20:32:52.317Z",
+      "run_id": "orch:f48aa7a9-87c5-56e3-98ff-1d3b9b1c92ca",
+      "attempt": 1,
+      "checkpoint_note": "Offline suite passed after the formatting repair."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Expose the bounded live administrator handoff selector",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/test_v08.py"
+      ],
+      "note": "Selector collected; offline guard tests passed.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Prove a paused connection can resume safely after an administrator finishes it"
+      },
+      "commits": [
+        "2134a82",
+        "7b2738f"
+      ],
+      "started_at": "2026-10-20T20:32:52.317Z",
+      "finished_at": "2026-10-20T20:34:38.838Z",
+      "run_id": "orch:f48aa7a9-87c5-56e3-98ff-1d3b9b1c92ca",
+      "attempt": 1,
+      "checkpoint_note": "Selector collected; offline guard tests passed."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run live_admin_handoff on a deployed target with owned provider fixtures",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v08.py"
+      ],
+      "note": "Deferred to the verification owner with compatible deployed artifacts and authorized fixtures; skipped locally, not a repair blocker.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Prove a paused connection can resume safely after an administrator finishes it"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred to the verification owner with compatible deployed artifacts and authorized fixtures; skipped locally, not a repair blocker."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reconcile a confirmed repository after a lost response using provider readback",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/product_handoffs.py"
+      ],
+      "note": "Applied required Ruff formatting; syntax tree unchanged and related offline tests passed.",
+      "planStep": {
+        "id": "repository",
+        "title": "Prove retries cannot create or misconfigure a second repository"
+      },
+      "commits": [
+        "8bd3ef8"
+      ],
+      "started_at": "2026-10-20T20:34:38.838Z",
+      "finished_at": "2026-10-20T20:36:46.783Z",
+      "run_id": "orch:f48aa7a9-87c5-56e3-98ff-1d3b9b1c92ca",
+      "attempt": 1,
+      "checkpoint_note": "Applied required Ruff formatting; syntax tree unchanged and related offline tests passed."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Connect browser confirmation to the same repository operation and observation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/new_ui/test_product_handoffs.py"
+      ],
+      "note": "Existing implementation retained; related offline tests passed.",
+      "planStep": {
+        "id": "repository",
+        "title": "Prove retries cannot create or misconfigure a second repository"
+      },
+      "commits": [
+        "7ace30a"
+      ],
+      "started_at": "2026-10-20T20:36:46.783Z",
+      "finished_at": "2026-10-20T20:39:28.277Z",
+      "run_id": "orch:f48aa7a9-87c5-56e3-98ff-1d3b9b1c92ca",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation retained; related offline tests passed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run offline repository fixture tests for one creation and required settings",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_handoffs.py"
+      ],
+      "note": "Offline suite passed after the formatting repair.",
+      "planStep": {
+        "id": "repository",
+        "title": "Prove retries cannot create or misconfigure a second repository"
+      },
+      "started_at": "2026-10-20T20:39:28.277Z",
+      "finished_at": "2026-10-20T20:39:28.277Z",
+      "run_id": "orch:f48aa7a9-87c5-56e3-98ff-1d3b9b1c92ca",
+      "attempt": 1,
+      "checkpoint_note": "Offline suite passed after the formatting repair."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject duplicate, stale and wrong-scope callback effects in offline fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i13.py"
+      ],
+      "note": "Required formatting applied without changing assertions; all 16 gateway repository tests passed, including callback denial coverage.",
+      "planStep": {
+        "id": "repository",
+        "title": "Prove retries cannot create or misconfigure a second repository"
+      },
+      "commits": [
+        "b40de05"
+      ],
+      "started_at": "2026-10-20T20:39:28.277Z",
+      "finished_at": "2026-10-20T20:42:23.794Z",
+      "run_id": "orch:f48aa7a9-87c5-56e3-98ff-1d3b9b1c92ca",
+      "attempt": 1,
+      "checkpoint_note": "Required formatting applied without changing assertions; all 16 gateway repository tests passed, including callback denial coverage."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Expose the bounded live repository recovery selector",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/test_v08.py"
+      ],
+      "note": "Selector collected; offline guard tests passed.",
+      "planStep": {
+        "id": "repository",
+        "title": "Prove retries cannot create or misconfigure a second repository"
+      },
+      "commits": [
+        "3bbf482"
+      ],
+      "started_at": "2026-10-20T20:42:23.794Z",
+      "finished_at": "2026-10-20T20:43:38.818Z",
+      "run_id": "orch:f48aa7a9-87c5-56e3-98ff-1d3b9b1c92ca",
+      "attempt": 1,
+      "checkpoint_note": "Selector collected; offline guard tests passed."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run live_repository_recovery against deployed artifacts and independent provider observer",
+      "status": "blocked",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v08.py"
+      ],
+      "note": "Deferred to the verification owner with an owned plan, compatible callbacks and independent provider observer; skipped locally, not a repair blocker.",
+      "planStep": {
+        "id": "repository",
+        "title": "Prove retries cannot create or misconfigure a second repository"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred to the verification owner with an owned plan, compatible callbacks and independent provider observer; skipped locally, not a repair blocker."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Compare existing-provider baseline and clean up only owned repository fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/product_handoffs.py"
+      ],
+      "note": "Applied required Ruff formatting; syntax tree unchanged and related offline tests passed.",
+      "planStep": {
+        "id": "cleanup",
+        "title": "Keep existing provider resources intact and prove owned cleanup"
+      },
+      "commits": [
+        "2865111"
+      ],
+      "started_at": "2026-10-20T20:43:38.818Z",
+      "finished_at": "2026-10-20T20:45:16.060Z",
+      "run_id": "orch:f48aa7a9-87c5-56e3-98ff-1d3b9b1c92ca",
+      "attempt": 1,
+      "checkpoint_note": "Applied required Ruff formatting; syntax tree unchanged and related offline tests passed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline adoption and cleanup fixtures including absence and receipt history",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_handoffs.py"
+      ],
+      "note": "Offline suite passed after the formatting repair.",
+      "planStep": {
+        "id": "cleanup",
+        "title": "Keep existing provider resources intact and prove owned cleanup"
+      },
+      "started_at": "2026-10-20T20:45:16.060Z",
+      "finished_at": "2026-10-20T20:45:16.060Z",
+      "run_id": "orch:f48aa7a9-87c5-56e3-98ff-1d3b9b1c92ca",
+      "attempt": 1,
+      "checkpoint_note": "Offline suite passed after the formatting repair."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Fail cleanup on altered existing resources or incomplete owned deletion",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_handoffs.py"
+      ],
+      "note": "Offline suite passed after the formatting repair.",
+      "planStep": {
+        "id": "cleanup",
+        "title": "Keep existing provider resources intact and prove owned cleanup"
+      },
+      "started_at": "2026-10-20T20:45:16.060Z",
+      "finished_at": "2026-10-20T20:45:16.060Z",
+      "run_id": "orch:f48aa7a9-87c5-56e3-98ff-1d3b9b1c92ca",
+      "attempt": 1,
+      "checkpoint_note": "Offline suite passed after the formatting repair."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Expose the bounded live provider cleanup selector",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/test_v08.py"
+      ],
+      "note": "Selector collected; offline guard tests passed.",
+      "planStep": {
+        "id": "cleanup",
+        "title": "Keep existing provider resources intact and prove owned cleanup"
+      },
+      "commits": [
+        "d5ec57e"
+      ],
+      "started_at": "2026-10-20T20:45:16.060Z",
+      "finished_at": "2026-10-20T20:46:34.199Z",
+      "run_id": "orch:f48aa7a9-87c5-56e3-98ff-1d3b9b1c92ca",
+      "attempt": 1,
+      "checkpoint_note": "Selector collected; offline guard tests passed."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run live_provider_cleanup with independent before-and-after provider observation",
+      "status": "blocked",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v08.py"
+      ],
+      "note": "Deferred to the verification owner with an authorized read-only existing-product fixture and owned repository; skipped locally, not a repair blocker.",
+      "planStep": {
+        "id": "cleanup",
+        "title": "Keep existing provider resources intact and prove owned cleanup"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred to the verification owner with an authorized read-only existing-product fixture and owned repository; skipped locally, not a repair blocker."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Assemble a versioned combined BOLT packet with revisions, surface reports and receipts",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/product_v06_evidence.py",
+        "tests/e2e/product_onboarding/product_v08_evidence.py"
+      ],
+      "note": "Earlier R1 repair retained; shared V06 and V08 evidence suites passed again.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Publish complete, auditable evidence for one human BOLT decision"
+      },
+      "commits": [
+        "4dca2ec"
+      ],
+      "started_at": "2026-10-20T20:46:34.199Z",
+      "finished_at": "2026-10-20T20:51:55.660Z",
+      "run_id": "orch:f48aa7a9-87c5-56e3-98ff-1d3b9b1c92ca",
+      "attempt": 1,
+      "checkpoint_note": "Earlier R1 repair retained; shared V06 and V08 evidence suites passed again."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Validate packet contents with offline successful-run fixtures",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_v08_evidence.py"
+      ],
+      "note": "Synthetic successful packets and valid round-trips passed.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Publish complete, auditable evidence for one human BOLT decision"
+      },
+      "started_at": "2026-10-20T20:51:55.660Z",
+      "finished_at": "2026-10-20T20:51:55.660Z",
+      "run_id": "orch:f48aa7a9-87c5-56e3-98ff-1d3b9b1c92ca",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic successful packets and valid round-trips passed."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Reject missing, failed or mismatched evidence and failed cleanup",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_v08_evidence.py"
+      ],
+      "note": "Negative fixtures and all three provenance-rebuild regressions passed.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Publish complete, auditable evidence for one human BOLT decision"
+      },
+      "started_at": "2026-10-20T20:51:55.660Z",
+      "finished_at": "2026-10-20T20:51:55.660Z",
+      "run_id": "orch:f48aa7a9-87c5-56e3-98ff-1d3b9b1c92ca",
+      "attempt": 1,
+      "checkpoint_note": "Negative fixtures and all three provenance-rebuild regressions passed."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Publish actual versioned packet from deployed UI, CLI and provider attempts",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Verification owner needs completed live attempts, independent observations and verified cleanup; deferred acceptance work, not a repair blocker.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Publish complete, auditable evidence for one human BOLT decision"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Verification owner needs completed live attempts, independent observations and verified cleanup; deferred acceptance work, not a repair blocker."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Bind the packet revision to the existing one-decision BOLT review procedure",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/product_v06_evidence.py",
+        "tests/e2e/product_onboarding/product_v08_evidence.py"
+      ],
+      "note": "Binding tests passed; rebuilt packets with mismatched provenance remain rejected.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Publish complete, auditable evidence for one human BOLT decision"
+      },
+      "commits": [
+        "8cd91f5"
+      ],
+      "started_at": "2026-10-20T20:51:55.660Z",
+      "finished_at": "2026-10-20T20:51:55.660Z",
+      "run_id": "orch:f48aa7a9-87c5-56e3-98ff-1d3b9b1c92ca",
+      "attempt": 1,
+      "checkpoint_note": "Binding tests passed; rebuilt packets with mismatched provenance remain rejected."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Check offline packet-to-review mapping and public-document safety",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_v08_evidence.py"
+      ],
+      "note": "Review mapping tests passed. Prior public-document check retained; this formatting repair edits no documentation.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Publish complete, auditable evidence for one human BOLT decision"
+      },
+      "started_at": "2026-10-20T20:51:55.660Z",
+      "finished_at": "2026-10-20T20:51:55.660Z",
+      "run_id": "orch:f48aa7a9-87c5-56e3-98ff-1d3b9b1c92ca",
+      "attempt": 1,
+      "checkpoint_note": "Review mapping tests passed. Prior public-document check retained; this formatting repair edits no documentation."
+    },
+    {
+      "id": "SCN-04-t2",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Record human acceptance or rejection of the exact combined BOLT packet revision",
+      "status": "blocked",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Human BOLT evidence owner decides after actual packet publication; no human acceptance claimed.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Publish complete, auditable evidence for one human BOLT decision"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Human BOLT evidence owner decides after actual packet publication; no human acceptance claimed."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run offline API-driver fixtures for owned session, callback receipt and bounded polling",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_handoffs.py"
+      ],
+      "note": "Offline suite passed after the formatting repair.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Prove a paused connection can resume safely after an administrator finishes it"
+      },
+      "started_at": "2026-10-20T20:31:10.639Z",
+      "finished_at": "2026-10-20T20:31:10.639Z",
+      "run_id": "orch:f48aa7a9-87c5-56e3-98ff-1d3b9b1c92ca",
+      "attempt": 1,
+      "checkpoint_note": "Offline suite passed after the formatting repair."
+    },
+    {
+      "id": "SCN-01-t2",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Check offline live-selector collection, fixture pins and cleanup denial",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v08_handoff_selector.py"
+      ],
+      "note": "Offline selector tests passed; not live evidence.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Prove a paused connection can resume safely after an administrator finishes it"
+      },
+      "started_at": "2026-10-20T20:34:38.838Z",
+      "finished_at": "2026-10-20T20:34:38.838Z",
+      "run_id": "orch:f48aa7a9-87c5-56e3-98ff-1d3b9b1c92ca",
+      "attempt": 1,
+      "checkpoint_note": "Offline selector tests passed; not live evidence."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run offline lost-response, same-key replay and independent provider denial fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_handoffs.py"
+      ],
+      "note": "Offline suite passed after the formatting repair.",
+      "planStep": {
+        "id": "repository",
+        "title": "Prove retries cannot create or misconfigure a second repository"
+      },
+      "started_at": "2026-10-20T20:36:46.783Z",
+      "finished_at": "2026-10-20T20:36:46.783Z",
+      "run_id": "orch:f48aa7a9-87c5-56e3-98ff-1d3b9b1c92ca",
+      "attempt": 1,
+      "checkpoint_note": "Offline suite passed after the formatting repair."
+    },
+    {
+      "id": "SCN-02-t2",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Check offline repository selector collection, pins, observer and cleanup denials",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v08_repository_selector.py"
+      ],
+      "note": "Offline selector tests passed; not live evidence.",
+      "planStep": {
+        "id": "repository",
+        "title": "Prove retries cannot create or misconfigure a second repository"
+      },
+      "started_at": "2026-10-20T20:43:38.818Z",
+      "finished_at": "2026-10-20T20:43:38.818Z",
+      "run_id": "orch:f48aa7a9-87c5-56e3-98ff-1d3b9b1c92ca",
+      "attempt": 1,
+      "checkpoint_note": "Offline selector tests passed; not live evidence."
+    },
+    {
+      "id": "SCN-03-t2",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Check offline cleanup selector collection, pins and durable recovery failures",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v08_cleanup_selector.py"
+      ],
+      "note": "Offline selector tests passed; not live evidence.",
+      "planStep": {
+        "id": "cleanup",
+        "title": "Keep existing provider resources intact and prove owned cleanup"
+      },
+      "started_at": "2026-10-20T20:46:34.199Z",
+      "finished_at": "2026-10-20T20:46:34.199Z",
+      "run_id": "orch:f48aa7a9-87c5-56e3-98ff-1d3b9b1c92ca",
+      "attempt": 1,
+      "checkpoint_note": "Offline selector tests passed; not live evidence."
+    }
+  ]
+}
