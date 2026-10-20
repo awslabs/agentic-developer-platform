@@ -314,7 +314,7 @@ def test_ingestion_family_keeps_exact_donor_and_reviewed_stdlib(image):
     recipe = (root / image / "Dockerfile").read_text()
     donor = (root / "ingestion/high-security/Dockerfile").read_text().splitlines()[0]
     donor = donor.removesuffix(" AS tools")
-    assert donor.endswith("@sha256:f5928de2bc4f007f0e7b7becf502d2f2b750542d08fb3ad5577411b9ad6cf8e2")
+    assert donor.endswith("@sha256:934b09fa0c9d4f52c90c68fa9227ba890ecadb303f8cff01a533fac3062c6c10")
     assert recipe.count(donor) == 1
     gateway_base = (ROOT / "modules/gateway/Dockerfile").read_text().splitlines()[7].split(" AS ", 1)[0]
     assert gateway_base in recipe

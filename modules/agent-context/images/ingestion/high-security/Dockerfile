@@ -1,8 +1,10 @@
-FROM 879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-dev-agent-context-ingestion@sha256:f5928de2bc4f007f0e7b7becf502d2f2b750542d08fb3ad5577411b9ad6cf8e2 AS tools
+FROM 879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-dev-agent-context-ingestion@sha256:934b09fa0c9d4f52c90c68fa9227ba890ecadb303f8cff01a533fac3062c6c10 AS tools
 FROM public.ecr.aws/docker/library/node:22.23.3-bookworm-slim@sha256:43ac6c60b8f89723f746e8a92ce91abd5017e627ce1ddfe4238355d3a30b772c AS node
-FROM 879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-dev-agent-context-zoekt@sha256:9526ea64a3d05fb90358d739474dd233780b61a3cadb063dd597c14b538d144f AS zoekt
+FROM 879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-dev-agent-context-zoekt@sha256:29e0ded26418f3f1546a3758a10786f78e822ece44379ccc304598d274d50eed AS zoekt
 FROM 879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-dev-agent-context-ingestion@sha256:9184b85a5bb2f446797b79639f501a76abe698af57b421944af28759954e4b49
 USER root
+ADD --checksum=sha256:42d158b4d8f7b61ac0a830567c940a86098fb7aac52e467a5ebec03ef5cc2f8d https://go.dev/dl/go1.26.9.linux-amd64.tar.gz /tmp/go.tar.gz
+RUN rm -rf /usr/local/go && tar -xzf /tmp/go.tar.gz -C /usr/local && rm /tmp/go.tar.gz
 RUN apt-get update && apt-get install -y --no-install-recommends libicu76 && rm -rf /var/lib/apt/lists/*
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/LICENSE /usr/share/licenses/node/LICENSE
@@ -13,9 +15,13 @@ RUN dpkg -i /tmp/libxml2_2.13.9-0+adp3_amd64.deb && rm /tmp/libxml2_2.13.9-0+adp
 COPY --from=tools /packages/nltk-3.10.3+adp1-py3-none-any.whl /tmp/
 RUN python -m pip install --no-cache-dir --no-deps /tmp/nltk-3.10.3+adp1-py3-none-any.whl && rm /tmp/nltk-3.10.3+adp1-py3-none-any.whl && python -m pip check
 COPY --from=tools /packages/xml.8.0.4.nupkg /tmp/
+ADD --checksum=sha256:bb691c98abc8797eedbd48d3a766bc734214aed746e52e2691d8bbb268c60764 https://builds.dotnet.microsoft.com/dotnet/Sdk/8.0.426/dotnet-sdk-8.0.426-linux-x64.tar.gz /tmp/dotnet-sdk.tar.gz
+RUN rm -rf /usr/share/dotnet && mkdir -p /usr/share/dotnet \
+    && tar -xzf /tmp/dotnet-sdk.tar.gz -C /usr/share/dotnet && rm /tmp/dotnet-sdk.tar.gz
 COPY patch-dotnet.py /tmp/
 RUN python /tmp/patch-dotnet.py && rm /tmp/xml.8.0.4.nupkg /tmp/patch-dotnet.py
-COPY --from=tools /bin/syft /bin/trivy /usr/local/bin/
+COPY --from=tools /bin/syft /bin/trivy /bin/osv-scanner /usr/local/bin/
+COPY --from=tools /usr/share/licenses/osv-scanner/ /usr/share/licenses/osv-scanner/
 COPY --from=tools /bin/scip-go /opt/go/bin/scip-go
 COPY --from=tools /bin/tsc /usr/lib/node_modules/@sourcegraph/scip-python/node_modules/@typescript/typescript-linux-x64/lib/tsc
 COPY --from=tools /usr/share/licenses/ingestion-security-tools/ /usr/share/licenses/ingestion-go-tools/

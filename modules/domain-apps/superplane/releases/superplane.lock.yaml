@@ -84,7 +84,7 @@ source_access:
 # Private installation inputs bind source_revision to the selected clean merged
 # checkout. Individual image revisions below retain their actual build identity.
 images:
-  skypilot-api: sha256:7ec95594bb097c251c39066179b31918053e4feff42662904c08563b9599bdc4
+  skypilot-api: sha256:1c759ad92f46a2db57797d111685e06ed66036e76fc0fe4f454da039907cf6a6
   superplane-controller: sha256:cb5dbf14eff53e665e00f7810f67a7a063dcb7f99fa7693853d35676aa769635
   superplane-api: sha256:e837dfd7a879685291eaf8732f5986543b8981bd0875b3184fffa30901633da2
   superplane-platform-monitor: sha256:0b62e74cb32b93519476f85a6f7d10792c7084315f9b046ff1c21765bef32792
@@ -106,11 +106,11 @@ image_sources:
     registry: 879318057152.dkr.ecr.us-east-1.amazonaws.com
     repository: adp-superplane-skypilot
     ecr_repository: adp-superplane-skypilot
-    source_revision: a7b50c90da7df1e9ae8a7251234bae09fd0f6792
-    tag: skypilot-7ec95594bb097c251c39066179b31918053e4feff42662904c08563b9599bdc4
-    resolved_by: Published qualified OCI platform and config bytes unchanged; exact registry readback verified
-    publication_receipt: docs/security/runs/2026-10-06/demo-image-pins/skypilot-publication.json
-    selected_because: Independently reviewed image gate and packaged runtime checks passed; live installation remains separate
+    source_revision: 86d30a901d1d87a3a74b0370a472b6c15528e3fd
+    tag: security-tools-critical-20261020-skypilot-release-1c759ad92f46
+    resolved_by: Immutable registry manifest readback and source-labelled runtime maintenance
+    publication_receipt: docs/security/runs/2026-10-20/runtime-refresh/skypilot-publication.json
+    selected_because: Same SkyPilot application with patched Python and Go tools; packaged runtime checks passed
   superplane-controller:
     registry: 879318057152.dkr.ecr.us-east-1.amazonaws.com
     repository: adp-superplane-controller

@@ -2,7 +2,6 @@
 
 import hashlib
 import http.server
-import importlib.metadata as metadata
 import json
 import os
 import subprocess
@@ -10,6 +9,7 @@ import sys
 import tempfile
 import threading
 import zipfile
+from importlib import metadata
 from pathlib import Path
 
 import git
@@ -34,9 +34,32 @@ def crc32c(data):
 def main():
     if not __debug__:
         raise RuntimeError("Acceptance requires assertions")
+    assert sys.version_info[:3] == (3, 10, 22)
     root = Path(__file__).resolve().parent
     go = json.loads((root / "go-lock.json").read_text())
     uv = json.loads((root / "uv-lock.json").read_text())
+    assert (
+        hashlib.sha256(Path("/usr/local/bin/kubectl").read_bytes()).hexdigest()
+        == go["kubectl"]["sha256"]
+    )
+    kubectl = json.loads(run("kubectl", "version", "--client", "-o", "json"))
+    assert kubectl["clientVersion"]["gitVersion"] == "v1.35.9"
+    namespace = json.loads(
+        run(
+            "kubectl",
+            "--kubeconfig=/dev/null",
+            "create",
+            "namespace",
+            "maintenance-fixture",
+            "--dry-run=client",
+            "-o",
+            "json",
+        )
+    )
+    assert (
+        namespace["kind"] == "Namespace"
+        and namespace["metadata"]["name"] == "maintenance-fixture"
+    )
     for w in json.loads((root / "wheel-lock.json").read_text()):
         assert metadata.version(w["name"]) == w["version"]
     for name, path in go["installed_paths"].items():
