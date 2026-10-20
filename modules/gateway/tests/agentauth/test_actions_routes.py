@@ -1,10 +1,12 @@
 """Actions mutations never trust a caller-selected repository or workflow authority."""
 
 import base64
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+import yaml
 from fastapi import HTTPException
 
 from src.agentauth import actions_routes
@@ -135,6 +137,117 @@ async def test_dispatch_rejects_approval_input_even_when_its_value_is_blank(brok
     provider.workflow += b"      adp_approved_revision:\n        default: ''\n"
     with pytest.raises(HTTPException) as error:
         await actions_routes._perform(None, None, workflow="deploy.yml", run_id=None, inputs={})
+    assert error.value.status_code == 403
+    assert error.value.detail == "human_approval_input"
+    assert not any(method == "POST" for method, _path, _options in provider.requests)
+
+
+def maintained_gateway_workflow():
+    return (Path(__file__).resolve().parents[4] / ".github/workflows/gateway-deploy.yml").read_bytes()
+
+
+async def test_maintained_gateway_dev_dispatch_does_not_require_non_dev_approval(broker):
+    provider, calls = broker
+    provider.workflow = maintained_gateway_workflow()
+    provider.issued.workflow_allowlist = {"gateway-deploy.yml"}
+    provider.issued.product_cases = "api_product_lifecycle,api_denial_oracle,api_recovery_cleanup"
+
+    result = await actions_routes._perform(None, None, workflow="gateway-deploy.yml", run_id=None, inputs={})
+
+    assert result["dispatched"] is True
+    assert len(calls) == 2
+    assert provider.requests[-1][2]["json"] == {
+        "ref": "main",
+        "inputs": {
+            "adp_correlation": "run-1",
+            "adp_source_revision": "a" * 40,
+            "adp_definition_revision": "b" * 40,
+            "product_cases": provider.issued.product_cases,
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("environment", {"default": "staging"}),
+        ("environment", {"default": "prod"}),
+        ("environment", {}),
+        ("environment", "dev"),
+        ("adp_approved_revision", {"default": "a" * 40}),
+        ("adp_approved_revision", {"default": "", "required": True}),
+        ("adp_approved_revision", {}),
+        ("adp_approved_revision", None),
+    ],
+)
+async def test_gateway_approval_exception_requires_optional_blank_approval_and_dev_default(broker, field, value):
+    provider, _calls = broker
+    document = yaml.safe_load(maintained_gateway_workflow())
+    document[True]["workflow_dispatch"]["inputs"][field] = value
+    provider.workflow = yaml.safe_dump(document).encode()
+    provider.issued.workflow_allowlist = {"gateway-deploy.yml"}
+
+    with pytest.raises(HTTPException) as error:
+        await actions_routes._perform(None, None, workflow="gateway-deploy.yml", run_id=None, inputs={})
+
+    assert error.value.status_code == 403
+    assert error.value.detail == "human_approval_input"
+    assert not any(method == "POST" for method, _path, _options in provider.requests)
+
+
+async def test_gateway_approval_exception_does_not_apply_to_other_workflows(broker):
+    provider, _calls = broker
+    provider.workflow = maintained_gateway_workflow()
+    with pytest.raises(HTTPException) as error:
+        await actions_routes._perform(None, None, workflow="deploy.yml", run_id=None, inputs={})
+    assert error.value.status_code == 403
+    assert not any(method == "POST" for method, _path, _options in provider.requests)
+
+
+@pytest.mark.parametrize("inputs", [{"environment": "prod"}, {"adp_approved_revision": "a" * 40}])
+async def test_gateway_dev_dispatch_still_refuses_custom_inputs(broker, inputs):
+    provider, _calls = broker
+    provider.workflow = maintained_gateway_workflow()
+    provider.issued.workflow_allowlist = {"gateway-deploy.yml"}
+    with pytest.raises(HTTPException) as error:
+        await actions_routes._perform(None, None, workflow="gateway-deploy.yml", run_id=None, inputs=inputs)
+    assert error.value.status_code == 404
+    assert not any(method == "POST" for method, _path, _options in provider.requests)
+
+
+async def test_gateway_dev_dispatch_still_requires_identical_pinned_definition(broker, monkeypatch):
+    provider, _calls = broker
+    provider.workflow = maintained_gateway_workflow()
+    provider.issued.workflow_allowlist = {"gateway-deploy.yml"}
+    original = provider.request
+
+    async def changed_definition(self, binding, method, path, **kwargs):
+        if kwargs.get("params", {}).get("ref") == "main":
+            self.workflow += b"\n# A newer workflow needs a new reviewed definition pin.\n"
+        return await original(self, binding, method, path, **kwargs)
+
+    monkeypatch.setattr(provider, "request", changed_definition)
+    with pytest.raises(HTTPException) as error:
+        await actions_routes._perform(None, None, workflow="gateway-deploy.yml", run_id=None, inputs={})
+    assert error.value.status_code == 404
+    assert not any(method == "POST" for method, _path, _options in provider.requests)
+
+
+async def test_gateway_manual_rerun_cannot_claim_dev_defaults_from_correlation_alone(broker):
+    provider, _calls = broker
+    provider.workflow = maintained_gateway_workflow()
+    provider.issued.workflow_allowlist = {"gateway-deploy.yml"}
+    provider.run = {
+        "path": ".github/workflows/gateway-deploy.yml",
+        "repository": {"id": 789},
+        "event": "workflow_dispatch",
+        "display_title": "ADP deployment run-1",
+        "head_sha": "b" * 40,
+        "head_branch": "main",
+        "conclusion": "failure",
+    }
+    with pytest.raises(HTTPException) as error:
+        await actions_routes._perform(None, None, workflow=None, run_id=45, inputs={})
     assert error.value.status_code == 403
     assert error.value.detail == "human_approval_input"
     assert not any(method == "POST" for method, _path, _options in provider.requests)

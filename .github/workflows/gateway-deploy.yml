@@ -81,6 +81,8 @@ on:
           - api_product_lifecycle,api_denial_oracle,api_recovery_cleanup
         default: 'none'
       adp_approved_revision:
+        # The operations broker may dispatch the reviewed dev defaults with this
+        # optional input blank. Non-dev approval remains enforced below.
         description: 'Assistant rollout approval for non-dev targets only (dev needs none): full 40-hex commit whose protected assistant files this candidate must match (see docs/architecture/assistant-deploy-boundary.md).'
         required: false
         type: string

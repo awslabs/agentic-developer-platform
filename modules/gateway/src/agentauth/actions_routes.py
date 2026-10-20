@@ -136,6 +136,7 @@ async def _definition(
     observing_push: bool = False,
     head: str | None = None,
     for_dispatch: bool = True,
+    allow_dev_dispatch: bool = False,
 ):
     """Dispatch defaults of the pinned workflow definition, verified byte-identical at a second ref.
 
@@ -163,7 +164,22 @@ async def _definition(
         inputs = dispatch.get("inputs", {}) if isinstance(dispatch, dict) else {}
         if not isinstance(inputs, dict):
             raise OperationRefusedError("workflow inputs are invalid")
-        if "adp_approved_revision" in inputs and for_dispatch and not observing_push:
+        # The maintained Gateway workflow uses this optional input only for
+        # non-dev deployments. Its reviewed dev defaults need no approval.
+        # Keep every other approval-bearing workflow refused; callers still
+        # cannot override defaults, and both definition refs must match below.
+        approval = inputs.get("adp_approved_revision")
+        environment = inputs.get("environment")
+        dev_gateway_defaults = (
+            allow_dev_dispatch
+            and workflow == "gateway-deploy.yml"
+            and isinstance(environment, dict)
+            and environment.get("default") == "dev"
+            and isinstance(approval, dict)
+            and approval.get("required", False) is False
+            and approval.get("default") == ""
+        )
+        if "adp_approved_revision" in inputs and for_dispatch and not observing_push and not dev_gateway_defaults:
             raise OperationRefusedError("human_approval_input")
         if not observing_push and not {"adp_correlation", "adp_source_revision", "adp_definition_revision"} <= inputs.keys():
             raise OperationRefusedError("correlated workflow inputs are unavailable")
@@ -244,7 +260,17 @@ async def _perform(request: Request, runtime: AgentRuntime, *, workflow: str | N
         else:
             rerun_head = None
         defaults = await _definition(
-            provider, binding, workflow=workflow, revision=definition, branch=branch, token=token, observing_push=automatic_run, head=rerun_head
+            provider,
+            binding,
+            workflow=workflow,
+            revision=definition,
+            branch=branch,
+            token=token,
+            observing_push=automatic_run,
+            head=rerun_head,
+            # A rerun reuses GitHub's original inputs. Its correlation title
+            # alone does not prove those inputs used the reviewed dev defaults.
+            allow_dev_dispatch=run_id is None,
         )
         product_cases = getattr(issued, "product_cases", "none")
         if product_cases != "none" and (
