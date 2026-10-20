@@ -230,6 +230,83 @@ async def test_proxy_releases_the_owner_lookup_connection_before_streaming(dashb
     assert upstream == []
 
 
+async def test_every_proxied_request_takes_a_connection_lease_and_no_rate_token(dashboard, monkeypatch):
+    """Concurrency is leased per request; the request-rate service is never consulted.
+
+    #8223 cause 24: the first dashboard load on dev requested ~213 ``/assets/*`` chunks and
+    the model bucket (60 rpm -> 15-token burst) refused 188 of them with 429.
+    """
+    app, host_app, _, _ = dashboard
+    host_app.dependency_overrides[crew_identity] = lambda: identity("user-a")
+    leases = []
+
+    class Registry:
+        async def acquire(self, tenant_id, user_id):
+            leases.append((tenant_id, user_id))
+            return FakeCrewLease()
+
+    monkeypatch.setattr(dashboard_module, "crew_connection_registry", Registry)
+    monkeypatch.setattr(
+        dashboard_module,
+        "crew_http_client",
+        lambda: httpx.AsyncClient(transport=httpx.MockTransport(lambda request: httpx.Response(200, content=b"ok")), trust_env=False),
+    )
+    app.state.ratelimit_service.calls.clear()
+    requests = [
+        ("GET", "/assets/index-abc123.js"),
+        ("HEAD", "/assets/vendor-def456.css"),
+        ("GET", "/favicon.ico"),
+        ("GET", "/api/chat/slots"),
+        ("POST", "/api/chat/slots"),
+        ("GET", "/"),
+    ]
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="https://crew.example.test") as client:
+        for method, path in requests:
+            response = await client.request(method, path, headers={"Cookie": signed_cookie()})
+            assert response.status_code == 200, (method, path, response.text)
+    assert len(leases) == len(requests) and all(lease == ("tenant-a", "user-a") for lease in leases)
+    assert app.state.ratelimit_service.calls == []
+
+
+async def test_the_connection_cap_is_the_only_proxy_level_refusal(dashboard, monkeypatch):
+    """With no rate admission, 429 from the proxy can only mean the per-user connection cap."""
+    app, host_app, _, _ = dashboard
+    host_app.dependency_overrides[crew_identity] = lambda: identity("user-a")
+
+    class Registry:
+        async def acquire(self, tenant_id, user_id):
+            raise CrewConnectionLimitError
+
+    monkeypatch.setattr(dashboard_module, "crew_connection_registry", Registry)
+    monkeypatch.setattr(dashboard_module, "crew_http_client", lambda: pytest.fail("pod contacted"))
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="https://crew.example.test") as client:
+        response = await client.get("/assets/index-abc123.js", headers={"Cookie": signed_cookie()})
+    assert response.status_code == 429 and response.json() == {"error": "crew_connection_limit"}
+
+
+async def test_asset_cache_validators_and_304_are_relayed(dashboard, monkeypatch):
+    """ETag / Cache-Control from the dashboard reach the browser, and a conditional reload stays a 304."""
+    app, host_app, _, _ = dashboard
+    host_app.dependency_overrides[crew_identity] = lambda: identity("user-a")
+    seen = []
+
+    def fake_pod(request):
+        seen.append(request.headers.get("if-none-match"))
+        if request.headers.get("if-none-match") == '"chunk-v1"':
+            return httpx.Response(304, headers={"etag": '"chunk-v1"', "cache-control": "public, max-age=31536000, immutable"})
+        headers = {"content-type": "text/javascript", "etag": '"chunk-v1"', "cache-control": "public, max-age=31536000, immutable"}
+        return httpx.Response(200, content=b"console.log(1)", headers=headers)
+
+    monkeypatch.setattr(dashboard_module, "crew_http_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(fake_pod), trust_env=False))
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="https://crew.example.test") as client:
+        first = await client.get("/assets/index-abc123.js", headers={"Cookie": signed_cookie()})
+        assert first.status_code == 200
+        assert first.headers["etag"] == '"chunk-v1"' and first.headers["cache-control"] == "public, max-age=31536000, immutable"
+        second = await client.get("/assets/index-abc123.js", headers={"Cookie": signed_cookie(), "If-None-Match": '"chunk-v1"'})
+        assert second.status_code == 304 and second.headers["etag"] == '"chunk-v1"'
+    assert seen == [None, '"chunk-v1"']
+
+
 def test_dashboard_websocket_passes_through_same_owner_gate(dashboard):
     app, host_app, resolved, upstream = dashboard
     host_app.dependency_overrides[crew_identity] = lambda: identity("user-a")
@@ -952,7 +1029,7 @@ async def test_http_header_wait_cleans_up_when_admission_stops(dashboard, monkey
             await asyncio.gather(task, return_exceptions=True)
     assert cancelled.is_set()
     assert clients[0].is_closed and lease.released
-    assert app.state.ratelimit_service.calls.count(("release", "user-a")) == 1
+    assert ("release", "user-a") not in app.state.ratelimit_service.calls
 
 
 async def test_cookie_identity_attributes_structured_and_database_logs(dashboard, monkeypatch):
@@ -1360,45 +1437,65 @@ def test_http_and_websocket_share_the_owner_connection_cap(dashboard, monkeypatc
         admitted = client.get("/api/chat/slots", headers={"Cookie": signed_cookie()})
         assert admitted.status_code == 200
         assert forwarded == ["/api/chat/slots"]
-    assert app.state.ratelimit_service.calls.count(("release", "user-a")) == 3
+    assert ("release", "user-a") not in app.state.ratelimit_service.calls
 
 
 @pytest.mark.timeout(5)
-def test_crew_request_rate_limit_denies_http_and_websocket_before_pod(dashboard, monkeypatch):
+def test_crew_proxy_applies_no_request_rate_admission(dashboard, monkeypatch):
+    """The dashboard proxy never consults the per-user request-rate service (#8223 cause 24).
+
+    Model traffic from the box is limited on the model route; debiting the dashboard's own
+    requests from that bucket refused 188 of a first load's ~213 chunks. Even a denying
+    rate service must not stop HTTP or WebSocket forwarding; the connection lease is the
+    only proxy-level bound.
+    """
     app, host_app, _, _ = dashboard
     host_app.dependency_overrides[crew_identity] = lambda: identity("user-a")
     app.state.ratelimit_service.allowed = False
-    monkeypatch.setattr(dashboard_module, "crew_http_client", lambda: pytest.fail("pod contacted"))
-    monkeypatch.setattr(websocket_module, "crew_websocket_connect", lambda *args, **kwargs: pytest.fail("pod contacted"))
+    app.state.ratelimit_service.calls.clear()
+    forwarded = []
+
+    def fake_pod(request):
+        forwarded.append(request.url.path)
+        return httpx.Response(200, json={"ok": True})
+
+    class Registry:
+        async def acquire(self, tenant_id, user_id):
+            return FakeCrewLease()
+
+    monkeypatch.setattr(websocket_module, "crew_connection_registry", Registry)
+    monkeypatch.setattr(dashboard_module, "crew_http_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(fake_pod), trust_env=False))
+    monkeypatch.setattr(websocket_module, "crew_websocket_connect", lambda *args, **kwargs: FakeCrewWebSocket())
     with TestClient(app, base_url="https://crew.example.test") as client:
         response = client.get("/api/chat/slots", headers={"Cookie": signed_cookie()})
-        assert response.status_code == 429
-        with pytest.raises(WebSocketDenialResponse) as denied:
-            with client.websocket_connect("ws://crew.example.test/api/live", headers={"Cookie": signed_cookie()}):
-                pass
-        assert denied.value.status_code == 429
-    assert app.state.ratelimit_service.calls == [("check", "user-a"), ("check", "user-a")]
+        assert response.status_code == 200
+        with client.websocket_connect("ws://crew.example.test/api/live", headers={"Cookie": signed_cookie()}) as browser:
+            browser.send_text("close")
+            with pytest.raises(WebSocketDisconnect):
+                browser.receive_text()
+    assert forwarded == ["/api/chat/slots"]
+    assert app.state.ratelimit_service.calls == []
 
 
 @pytest.mark.timeout(5)
-def test_crew_rate_backend_failure_fails_closed_without_forwarding(dashboard, monkeypatch):
+def test_crew_proxy_forwards_when_the_rate_backend_is_unavailable(dashboard, monkeypatch):
+    """A rate-limit backend outage cannot take the dashboard down: the proxy never calls it."""
     app, host_app, _, _ = dashboard
     host_app.dependency_overrides[crew_identity] = lambda: identity("user-a")
 
-    async def unavailable(context):
+    async def unavailable(*args, **kwargs):
         raise RuntimeError("private backend failure")
 
-    app.state.ratelimit_service.check_rate_limit = unavailable
-    monkeypatch.setattr(dashboard_module, "crew_http_client", lambda: pytest.fail("pod contacted"))
-    monkeypatch.setattr(websocket_module, "crew_websocket_connect", lambda *args, **kwargs: pytest.fail("pod contacted"))
+    for name in ("check_rate_limit", "consume_rate_limit", "release_concurrent"):
+        setattr(app.state.ratelimit_service, name, unavailable)
+    monkeypatch.setattr(
+        dashboard_module,
+        "crew_http_client",
+        lambda: httpx.AsyncClient(transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"ok": True})), trust_env=False),
+    )
     with TestClient(app, base_url="https://crew.example.test") as client:
         response = client.get("/api/chat/slots", headers={"Cookie": signed_cookie()})
-        assert response.status_code == 503
-        assert "private backend failure" not in response.text
-        with pytest.raises(WebSocketDenialResponse) as denied:
-            with client.websocket_connect("ws://crew.example.test/api/live", headers={"Cookie": signed_cookie()}):
-                pass
-        assert denied.value.status_code == 503
+    assert response.status_code == 200
 
 
 def test_gateway_app_mount_shares_rate_limit_service(monkeypatch):
@@ -1531,7 +1628,7 @@ async def test_sse_stays_open_between_frames_and_releases_on_disconnect(dashboar
         disconnected.set()
         await asyncio.wait_for(task, 1)
         assert upstream.closed and lease.released
-        assert app.state.ratelimit_service.calls.count(("release", "user-a")) == 1
+        assert ("release", "user-a") not in app.state.ratelimit_service.calls
     finally:
         release_second.set()
         keep_upstream_open.set()

@@ -83,6 +83,17 @@ the checkpoint parameters from `crew-checkpoints.tf` (`ADP_CREW_CHECKPOINTS_ENAB
 the same way, so flipping `crew_dashboard_enabled` / `crew_checkpoints_enabled` and
 re-running the deploy is all an operator does.
 
+### No request-rate admission at the proxy
+
+The Crew proxy applies **no per-user request-rate limit** of its own. The connection cap
+above is the only proxy-level bound, and it covers static assets, the dashboard's API
+calls, SSE streams and WebSocket upgrades alike. Model traffic from the box is limited
+where it happens — on the gateway's model route, under the owner's identity — so
+debiting the dashboard's requests from that same bucket only double-counted them: with
+the default 60 rpm (a 15-token burst) the Kiro Crew SPA's first load requested ~213
+chunks and 188 were refused with 429 (#8223 cause 24, dev 2026-10-20). Cache validators
+(`ETag`, `Cache-Control`) pass through unchanged, so a reload is a run of 304s.
+
 ## Handoff: how the browser acquires the Crew session cookie
 
 The Crew host (`modules/gateway/src/crew/dashboard.py`) admits a request only

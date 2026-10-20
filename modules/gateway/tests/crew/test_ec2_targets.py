@@ -198,10 +198,6 @@ async def test_authenticated_dashboard_write_updates_developer_activity(target, 
     host_app.dependency_overrides[get_db] = db
     monkeypatch.setattr(dashboard, "crew_rate_and_connection", forward)
 
-    class Rate:
-        async def release_concurrent(self, _identity):
-            pass
-
     class Lease:
         def remaining(self):
             return 45
@@ -216,11 +212,6 @@ async def test_authenticated_dashboard_write_updates_developer_activity(target, 
         async def acquire(self, _tenant, _owner):
             return Lease()
 
-    async def admit(_service, _identity):
-        return None
-
-    monkeypatch.setattr(dashboard, "crew_rate_service", lambda _connection: Rate())
-    monkeypatch.setattr(dashboard, "admit_crew_rate", admit)
     monkeypatch.setattr(websocket_module, "crew_connection_registry", Registry)
     monkeypatch.setattr(websocket_module, "crew_websocket_connect", lambda *args, **kwargs: FakeCrewWebSocket())
 
