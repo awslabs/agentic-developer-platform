@@ -74,7 +74,7 @@ run "the_published_skypilot_reference_is_digest_pinned" {
 
   # The digest U2's lock pins for skypilot-api, restated on purpose — see the header.
   assert {
-    condition     = local.skypilot_digest == "sha256:7ec95594bb097c251c39066179b31918053e4feff42662904c08563b9599bdc4"
+    condition     = local.skypilot_digest == "sha256:1c759ad92f46a2db57797d111685e06ed66036e76fc0fe4f454da039907cf6a6"
     error_message = "the module must publish the digest the lock pins for skypilot-api. If the lock was intentionally re-pinned, update this expected value in the same change — that is what makes a silent re-pin impossible."
   }
 
