@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiClient } from '@/services/api';
-import { addPortfolioMembership, closePortfolioMembership, createProduct, createScope, getOnboarding, getProduct, linkScope, listInitiatives, listProductContributions, listPortfolioMemberships, listPortfolios, listProducts, listProductScopes, listProjectBindings, listProjects, startOnboarding, unlinkScope, updateProduct, updateProject } from '@/services/products';
+import { addPortfolioMembership, closePortfolioMembership, createProduct, createScope, getOnboarding, getProduct, linkScope, listInitiatives, listProductContributions, listPortfolioMemberships, listPortfolios, listProducts, listProductScopes, listProjectBindings, listProjects, startOnboarding, guideOnboarding, unlinkScope, updateProduct, updateProject } from '@/services/products';
 
 vi.mock('@/services/api', () => ({ apiClient: { get: vi.fn(), request: vi.fn() } }));
 
@@ -55,6 +55,25 @@ describe('Product API client', () => {
       method: 'POST', headers: { 'Idempotency-Key': 'browser_receipt_12345', 'If-Profile-Revision': '1' }, body: {},
     });
     expect(apiClient.get).toHaveBeenCalledWith('/v1/products/product-1/projects/project-1/onboarding-sessions/saved-session');
+  });
+
+  it('requests guidance with a scoped session and leaves direct edits separate', async () => {
+    vi.mocked(apiClient.request).mockResolvedValueOnce({ revision: 3, mode: 'deterministic', message: 'Next step', proposals: [] });
+    expect(await guideOnboarding('product-1', 'project-1', 'session-1', 3, 'What next?', 'deterministic', 'guide_receipt_12345'))
+      .toEqual({ revision: 3, mode: 'deterministic', message: 'Next step', proposals: [] });
+    expect(apiClient.request).toHaveBeenCalledWith('/v1/products/product-1/projects/project-1/onboarding-sessions/session-1/guidance', {
+      method: 'POST', headers: { 'Idempotency-Key': 'guide_receipt_12345', 'If-Profile-Revision': '3' },
+      body: { message: 'What next?', mode: 'deterministic' },
+    });
+  });
+
+  it('opts into model assistance only when requested explicitly', async () => {
+    vi.mocked(apiClient.request).mockResolvedValueOnce({ revision: 3, mode: 'model', message: 'Review suggestions', proposals: [] });
+    await guideOnboarding('product-1', 'project-1', 'session-1', 3, 'Review this source', 'model', 'model_receipt_12345');
+    expect(apiClient.request).toHaveBeenCalledWith('/v1/products/product-1/projects/project-1/onboarding-sessions/session-1/guidance', {
+      method: 'POST', headers: { 'Idempotency-Key': 'model_receipt_12345', 'If-Profile-Revision': '3' },
+      body: { message: 'Review this source', mode: 'model' },
+    });
   });
 
   it('uses canonical Project binding paths, revisions and receipts for management', async () => {

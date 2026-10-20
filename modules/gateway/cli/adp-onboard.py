@@ -14,7 +14,7 @@ import adp_common as common
 def parser():
     root = common.Parser(prog="adp onboard")
     commands = root.add_subparsers(dest="verb", required=True, parser_class=common.Parser)
-    for name in ("start", "resume", "step"):
+    for name in ("start", "resume", "step", "guide"):
         command = commands.add_parser(name)
         command.add_argument("--product", required=True)
         command.add_argument("--project", required=True)
@@ -22,8 +22,10 @@ def parser():
         command.add_argument("--revision", type=int)
         command.add_argument("--idempotency-key")
         command.add_argument("--json", action="store_true")
-        if name in ("start", "step"):
+        if name in ("start", "step", "guide"):
             command.add_argument("--input")
+        if name == "guide":
+            command.add_argument("--mode", choices=("deterministic", "model"))
         if name == "step":
             command.add_argument("--section", required=True, choices=("information", "basic", "advanced", "financials"))
     return root
@@ -71,6 +73,17 @@ def execute(args, client):
         common.ensure_can_mutate("product.update", request=client.request)
         result = client.request("POST", path, body, extra_headers=headers)
         result = client.request("GET", path + "/" + identifier(result["id"]))
+    elif args.verb == "guide":
+        if not args.session or not args.input:
+            usage("Guide requires --session and --input.")
+        headers = mutation_headers(args)
+        body = input_body(args.input)
+        if args.mode is not None:
+            if "mode" in body and body["mode"] != args.mode:
+                usage("--mode must match the mode in --input.")
+            body["mode"] = args.mode
+        common.ensure_can_mutate("product.update", request=client.request)
+        result = client.request("POST", path + "/" + identifier(args.session) + "/guidance", body, extra_headers=headers)
     else:
         if not args.session or not args.input:
             usage("Step requires --session and --input.")
@@ -78,7 +91,11 @@ def execute(args, client):
         body = input_body(args.input)
         common.ensure_can_mutate("product.update", request=client.request)
         result = client.request("PUT", path + "/" + identifier(args.session) + "/steps/" + args.section, body, extra_headers=headers)
-    if not isinstance(result, dict) or not isinstance(result.get("id"), str) or not isinstance(result.get("revision"), int):
+    if (
+        not isinstance(result, dict)
+        or not isinstance(result.get("revision"), int)
+        or (args.verb != "guide" and not isinstance(result.get("id"), str))
+    ):
         raise common.CliError("Malformed onboarding session response.", "invalid_response", 5)
     return common.envelope("ok", "onboard " + args.verb, result)
 

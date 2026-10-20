@@ -193,6 +193,18 @@ export const startOnboarding = (productId: string, projectId: string, revision: 
 export const getOnboarding = (productId: string, projectId: string, sessionId: string) =>
   apiClient.get<OnboardingSession>(`/v1${productPath(productId, projectId)}/onboarding-sessions/${encodeURIComponent(sessionId)}`);
 
+export interface OnboardingProposal {
+  id: string; base_revision: number; product: Record<string, unknown>; remaining_paths: string[]; expires_at: string;
+}
+export interface OnboardingGuidance { revision: number; message: string; proposals: OnboardingProposal[]; mode: 'deterministic' | 'model' }
+
+export const guideOnboarding = (
+  productId: string, projectId: string, sessionId: string, revision: number, message: string,
+  mode: 'deterministic' | 'model' = 'deterministic', receipt = productReceipt(),
+) => apiClient.request<OnboardingGuidance>(`/v1${productPath(productId, projectId)}/onboarding-sessions/${encodeURIComponent(sessionId)}/guidance`, {
+  method: 'POST', headers: { 'Idempotency-Key': receipt, 'If-Profile-Revision': String(revision) }, body: { message, mode },
+});
+
 export const listProductChanges = (productId: string, projectId: string) =>
   apiClient.get<{ items: { event_id: string; revision: number }[] }>(`/v1${productPath(productId, projectId)}/changes`);
 

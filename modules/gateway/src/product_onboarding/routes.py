@@ -5,16 +5,18 @@ import json
 from datetime import UTC, timedelta
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Response
+import httpx
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.dependencies import get_current_user
+from src.product_onboarding.guidance import deterministic_hints, metered_model_call, pending_proposal_refs, validate_model_proposals
 from src.product_onboarding.progress import CHECK_SECTIONS, profile_progress, required_checks, section_states
 from src.products.configuration import ProjectConfiguration
-from src.products.models import Product, ProductChange, ProductOnboardingSession, ProductOperation, Project
+from src.products.models import Product, ProductChange, ProductOnboardingSession, ProductOperation, ProductSourceBinding, Project
 from src.products.routes import (
     KEY_PATTERN,
     ProductPatch,
@@ -48,6 +50,12 @@ class DiscoveryRequest(BaseModel):
         if len(set(self.binding_ids)) != len(self.binding_ids):
             raise ValueError("Each selected binding must occur once")
         return self
+
+
+class GuidanceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    message: str = Field(min_length=1, max_length=2000)
+    mode: Literal["deterministic", "model"] = "deterministic"
 
 
 class StepUpdate(BaseModel):
@@ -86,6 +94,45 @@ def fingerprint(request: dict) -> str:
 def headers(response: Response, revision: int):
     response.headers["Profile-Revision"] = str(revision)
     response.headers["Cache-Control"] = "no-store"
+
+
+async def authorized_pending_proposals(db, session, product, project, actor, now):
+    if session.state not in ("open", "waiting_external") or (session.expires_at and session.expires_at.replace(tzinfo=UTC) <= now):
+        return []
+    candidates = []
+    for item in session.proposals or []:
+        refs = pending_proposal_refs(item, product.revision, now)
+        if refs is not None:
+            candidates.append((item, refs))
+    if not any(refs for _, refs in candidates):
+        return [item for item, _ in candidates[-10:]]
+
+    from src.products.source_routes import binding_view, connection_access
+
+    bindings = (
+        await db.scalars(
+            select(ProductSourceBinding).where(
+                ProductSourceBinding.tenant_id == actor.org_id,
+                ProductSourceBinding.project_id == project.id,
+                ProductSourceBinding.unlinked_at.is_(None),
+            )
+        )
+    ).all()
+    accessible = {}
+    for binding in bindings:
+        view = binding_view(binding, await connection_access(db, actor, binding) is not None, now)
+        if view["status"] == "healthy" and (binding.observed or {}).get("source_revision"):
+            accessible[(binding.installation_id or binding.credential_id, binding.native_id, binding.kind)] = binding.observed["source_revision"]
+    return [
+        item
+        for item, refs in candidates
+        if all(
+            ref["tenant_id"] == actor.org_id
+            and ref["project_id"] == project.id
+            and accessible.get((ref["source_connection_id"], ref["record_id"], ref["record_type"])) == ref["record_revision"]
+            for ref in refs
+        )
+    ][-10:]
 
 
 async def session_view(db: AsyncSession, session: ProductOnboardingSession, product: Product, project: Project, actor: TokenContext) -> dict:
@@ -128,7 +175,7 @@ async def session_view(db: AsyncSession, session: ProductOnboardingSession, prod
         "progress": progress,
         "operation_ids": operation_ids,
         "resume_path": f"/products/{product.id}/projects/{project.id}/onboarding-sessions/{session.id}",
-        "proposals": [],
+        "proposals": await authorized_pending_proposals(db, session, product, project, actor, now),
     }
 
 
@@ -236,6 +283,132 @@ async def get_onboarding(
     _, product, project, session = await scoped_session(db, actor, product_id, project_id, session_id)
     headers(response, product.revision)
     return await session_view(db, session, product, project, actor)
+
+
+@router.post("/{session_id}/guidance", operation_id="guideOnboarding", dependencies=[Depends(require_profile_admission)])
+async def guide_onboarding(
+    product_id: str,
+    project_id: str,
+    session_id: str,
+    request: GuidanceRequest,
+    response: Response,
+    http_request: Request,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    expected_revision: int | None = Header(default=None, alias="If-Profile-Revision"),
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    member, product, project, session = await scoped_session(db, actor, product_id, project_id, session_id)
+    preconditions(idempotency_key, expected_revision)
+    if session.state not in ("open", "waiting_external"):
+        raise HTTPException(409, detail={"code": "session_closed"})
+    if product.revision != expected_revision:
+        raise HTTPException(412, detail={"code": "stale_revision"})
+    snapshot = await session_view(db, session, product, project, actor)
+    hints = deterministic_hints(product, snapshot["progress"])
+    result = None
+    proposals = []
+    mode = "deterministic"
+    if request.mode == "model":
+        from src.shared.config import get_settings
+
+        model_id = get_settings().product_onboarding_model_id
+        if not model_id:
+            raise HTTPException(403, detail={"code": "model_not_configured"})
+        body = {
+            "product_id": product_id,
+            "project_id": project_id,
+            "session_id": session_id,
+            "expected_revision": expected_revision,
+            "request": request.model_dump(),
+        }
+        key_hash, digest = fingerprint({"key": idempotency_key}), fingerprint(body)
+        existing = await db.scalar(
+            select(ProductOperation).where(
+                ProductOperation.tenant_id == actor.org_id,
+                ProductOperation.actor_id == member.id,
+                ProductOperation.operation == "guideOnboarding",
+                ProductOperation.key_hash == key_hash,
+            )
+        )
+        if existing is not None:
+            if existing.request_hash != digest:
+                raise HTTPException(409, detail={"code": "idempotency_conflict"})
+            if existing.session_id != session.id:
+                raise HTTPException(404, detail={"code": "not_found"})
+            if existing.expires_at.replace(tzinfo=UTC) <= utcnow():
+                raise HTTPException(410, detail={"code": "operation_expired"})
+            mode = "model" if existing.state == "succeeded" else "deterministic"
+            proposal_ids = set((existing.receipt or {}).get("proposal_ids", []))
+            proposals = [item for item in snapshot["proposals"] if item["id"] in proposal_ids] if mode == "model" else []
+        else:
+            operation = ProductOperation(
+                tenant_id=actor.org_id,
+                product_id=product_id,
+                project_id=project_id,
+                session_id=session.id,
+                actor_id=member.id,
+                operation="guideOnboarding",
+                key_hash=key_hash,
+                request_hash=digest,
+                request={"mode": "model", "revision": expected_revision},
+                state="running",
+                expires_at=utcnow() + timedelta(days=1),
+            )
+            db.add(operation)
+            try:
+                await db.commit()
+            except IntegrityError:
+                await db.rollback()
+                raise HTTPException(409, detail={"code": "outcome_unknown"}) from None
+            try:
+                result = await metered_model_call(http_request, model_id, request.message, hints, product)
+                proposals = validate_model_proposals(result, model_id, expected_revision)
+            except (TimeoutError, httpx.TimeoutException):
+                operation.state = "outcome_unknown"
+                operation.receipt = {"model": model_id, "actor_id": member.id, "status": "outcome_unknown"}
+            except ValueError:
+                operation.state = "failed"
+                operation.receipt = {"model": model_id, "actor_id": member.id, "status": "invalid_output"}
+            except (OSError, httpx.HTTPError):
+                operation.state = "failed"
+                operation.receipt = {"model": model_id, "actor_id": member.id, "status": "unavailable"}
+            else:
+                db.expire_all()
+                member, product, project, session = await scoped_session(db, actor, product_id, project_id, session_id)
+                if product.revision != expected_revision or session.state not in ("open", "waiting_external"):
+                    proposals = []
+                    operation.state = "failed"
+                    operation.receipt = {"model": model_id, "actor_id": member.id, "status": "stale"}
+                elif len(session.proposals or []) + len(proposals) > 100:
+                    proposals = []
+                    operation.state = "failed"
+                    operation.receipt = {"model": model_id, "actor_id": member.id, "status": "capacity"}
+                else:
+                    session.proposals = (session.proposals or []) + proposals
+                    operation.state = "succeeded"
+                    operation.receipt = {
+                        "model": model_id,
+                        "actor_id": member.id,
+                        "status": "succeeded",
+                        "model_request_id": str(result.get("id", ""))[:255],
+                        "proposal_ids": [item["id"] for item in proposals],
+                    }
+                    mode = "model"
+            await db.commit()
+        db.expire_all()
+        _, product, project, session = await scoped_session(db, actor, product_id, project_id, session_id)
+        snapshot = await session_view(db, session, product, project, actor)
+        hints = deterministic_hints(product, snapshot["progress"])
+        proposal_ids = {item["id"] for item in proposals}
+        proposals = [item for item in snapshot["proposals"] if item["id"] in proposal_ids]
+    headers(response, product.revision)
+    return {
+        "revision": product.revision,
+        "message": "\n".join(hints) if hints else "No missing steps in the current scope.",
+        "proposals": proposals,
+        "mode": mode,
+    }
 
 
 @router.post("/{session_id}/discoveries", status_code=202, operation_id="discoverSources", dependencies=[Depends(require_profile_admission)])

@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import ProductOnboarding from '@/pages/products/ProductOnboarding';
-import { getOnboarding, getProduct, listInitiatives, listProductContributions, listProductChanges, saveFinancialsStep, setFinancialsApplicabilityStep, startOnboarding, type OnboardingSession } from '@/services/products';
+import { getOnboarding, getProduct, guideOnboarding, listInitiatives, listProductContributions, listProductChanges, saveFinancialsStep, setFinancialsApplicabilityStep, startOnboarding, type OnboardingSession } from '@/services/products';
 
 vi.mock('@/services/products', () => ({
-  getOnboarding: vi.fn(), getProduct: vi.fn(), listInitiatives: vi.fn(), listProductContributions: vi.fn(), listProductChanges: vi.fn(), saveFinancialsStep: vi.fn(), setFinancialsApplicabilityStep: vi.fn(), startOnboarding: vi.fn(), productReceipt: () => 'browser_receipt_12345',
+  getOnboarding: vi.fn(), getProduct: vi.fn(), guideOnboarding: vi.fn(), listInitiatives: vi.fn(), listProductContributions: vi.fn(), listProductChanges: vi.fn(), saveFinancialsStep: vi.fn(), setFinancialsApplicabilityStep: vi.fn(), startOnboarding: vi.fn(), productReceipt: () => 'browser_receipt_12345',
 }));
 
 const saved: OnboardingSession = {
@@ -21,6 +21,7 @@ beforeEach(() => {
   sessionStorage.clear();
   vi.resetAllMocks();
   vi.mocked(startOnboarding).mockResolvedValue(saved);
+  vi.mocked(guideOnboarding).mockResolvedValue({ revision: 1, message: 'No missing steps', proposals: [], mode: 'deterministic' });
   vi.mocked(getOnboarding).mockResolvedValue(saved);
   vi.mocked(getProduct).mockResolvedValue({ tenant_id: 'org-1', product_id: 'product-1', project_id: 'project-1', revision: 1,
     product: { name: 'Sample', purpose: 'Plan', intended_users: ['Person'], owner_ref: { kind: 'user', id: 'actor-1' } },
@@ -58,6 +59,32 @@ describe('Product onboarding', () => {
     view.rerender(<ProductOnboarding {...props} projectId="project-2" />);
     await waitFor(() => expect(screen.queryByText(/Session saved-session/)).not.toBeInTheDocument());
   });
+});
+
+it('requires a deliberate metered choice and displays only reviewable suggestions', async () => {
+  render(<ProductOnboarding {...props} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Start or resume onboarding' }));
+  await screen.findByText(/Session saved-session · Revision 1/);
+  fireEvent.change(screen.getByLabelText('Ask for guidance'), { target: { value: 'What can I do?' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Suggest next steps' }));
+  await waitFor(() => expect(guideOnboarding).toHaveBeenCalledWith(
+    'product-1', 'project-1', 'saved-session', 1, 'What can I do?', 'deterministic',
+  ));
+  vi.mocked(guideOnboarding).mockResolvedValueOnce({ revision: 1, mode: 'model', message: 'Review this change', proposals: [{
+    id: 'suggestion-1', base_revision: 1, product: { purpose: 'Consider this instead' },
+    remaining_paths: ['/product/purpose'], expires_at: '2099-01-01T00:00:00Z',
+  }] });
+  fireEvent.click(screen.getByLabelText(/Use metered model assistance/));
+  fireEvent.click(screen.getByRole('button', { name: 'Suggest next steps' }));
+  await waitFor(() => expect(guideOnboarding).toHaveBeenLastCalledWith(
+    'product-1', 'project-1', 'saved-session', 1, 'What can I do?', 'model',
+  ));
+  expect(await screen.findByText(/Consider this instead/)).toBeInTheDocument();
+  expect(screen.getByText(/nothing has been applied/)).toBeInTheDocument();
+  expect(saveFinancialsStep).not.toHaveBeenCalled();
+  vi.mocked(guideOnboarding).mockResolvedValueOnce({ revision: 1, message: 'No missing steps', proposals: [], mode: 'deterministic' });
+  fireEvent.click(screen.getByRole('button', { name: 'Suggest next steps' }));
+  expect(await screen.findByText(/Model unavailable. No missing steps/)).toBeInTheDocument();
 });
 
 it('edits a proposed allocation and displays confirmed Financials without converting its decimal', async () => {

@@ -53,6 +53,9 @@ def pytest_configure(config):
         "environment_connection_identity",
         "source_picker_coverage",
         "source_picker_scope",
+        "deterministic_guidance",
+        "bounded_model_proposals",
+        "guidance_recovery",
     ):
         config.addinivalue_line("python_functions", name)
 

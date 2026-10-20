@@ -110,4 +110,4 @@ def test_cli_is_delivered_by_both_manifests_and_download_allowlist():
     assert SCRIPT_MEDIA_TYPES["adp-onboard.py"] == "text/x-python"
     manifest = json.loads((SCRIPT.parent / "command-manifest.json").read_text())
     commands = {item["command"] for item in manifest["commands"] if item["helper"] == "adp-onboard.py"}
-    assert commands == {"adp onboard start", "adp onboard resume", "adp onboard step"}
+    assert commands == {"adp onboard start", "adp onboard resume", "adp onboard step", "adp onboard guide"}

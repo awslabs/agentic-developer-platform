@@ -11013,6 +11013,24 @@
       ]
     },
     {
+      "command": "adp onboard guide",
+      "helper": "adp-onboard.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "onboard.guide",
+      "flags": ["--idempotency-key", "--input", "--json", "--mode", "--product", "--project", "--revision", "--session"],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": ["POST"],
+        "paths": ["/v1/products/{product_id}/projects/{project_id}/onboarding-sessions/{session_id}/guidance"],
+        "schema": "GuidanceRequest"
+      },
+      "response": {"stream": "single-json", "schema": "Guidance in CLI envelope"},
+      "required_capabilities": ["product.update"],
+      "tests": ["tests/products/test_i11.py", "tests/cli/test_command_manifest.py"]
+    },
+    {
       "command": "adp onboard step",
       "helper": "adp-onboard.py",
       "status": "shipped",

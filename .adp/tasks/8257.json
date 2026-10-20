@@ -1,0 +1,488 @@
+{
+  "version": 2,
+  "issue": 8257,
+  "updated_at": "2026-10-20T14:49:02.147Z",
+  "node_address": "product-onboarding-8141/epic-8141/b06-build/i11",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Offer useful next steps without requiring a model or interrupting direct edits",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "P2",
+      "title": "Return bounded model suggestions without giving the model authority to act",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "P3",
+      "title": "Keep guidance safe and resumable when model output or source authority fails",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-t1",
+        "AC-03-t2",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "AC-03-t3"
+      ],
+      "completed": 7,
+      "total": 7
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "derive at most two relevant hints from authorized saved and discovered fields",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/product_onboarding/guidance.py"
+      ],
+      "note": "Existing completion carried forward; implementation preserved unchanged in the prepared merge.",
+      "planStep": {
+        "id": "P1",
+        "title": "Offer useful next steps without requiring a model or interrupting direct edits"
+      },
+      "commits": [
+        "84ecc06"
+      ],
+      "started_at": "2026-10-20T13:49:35.287Z",
+      "finished_at": "2026-10-20T13:52:20.558Z",
+      "run_id": "orch:c8da85ea-5176-511b-8505-e86eb51d40fc",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion carried forward; implementation preserved unchanged in the prepared merge."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "connect deterministic guidance to shared backend and direct-edit-compatible clients",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved; relevant gateway, CLI, and frontend tests passed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Offer useful next steps without requiring a model or interrupting direct edits"
+      },
+      "commits": [
+        "e2690ce"
+      ],
+      "started_at": "2026-10-20T13:52:20.558Z",
+      "finished_at": "2026-10-20T13:56:53.406Z",
+      "run_id": "orch:c8da85ea-5176-511b-8505-e86eb51d40fc",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; relevant gateway, CLI, and frontend tests passed."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "run gateway unit tests with saved and discovered Product fixtures and direct edits",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Revalidated in the prepared working tree through Product, CLI, and frontend suites.",
+      "planStep": {
+        "id": "P1",
+        "title": "Offer useful next steps without requiring a model or interrupting direct edits"
+      },
+      "started_at": "2026-10-20T13:56:53.406Z",
+      "finished_at": "2026-10-20T13:56:53.406Z",
+      "run_id": "orch:c8da85ea-5176-511b-8505-e86eb51d40fc",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the prepared working tree through Product, CLI, and frontend suites."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "reject repeated known-field questions in gateway unit fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "The complete test_i11.py suite passed in the prepared working tree.",
+      "planStep": {
+        "id": "P1",
+        "title": "Offer useful next steps without requiring a model or interrupting direct edits"
+      },
+      "started_at": "2026-10-20T13:52:20.558Z",
+      "finished_at": "2026-10-20T13:52:20.558Z",
+      "run_id": "orch:c8da85ea-5176-511b-8505-e86eb51d40fc",
+      "attempt": 1,
+      "checkpoint_note": "The complete test_i11.py suite passed in the prepared working tree."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "wire the deterministic-guidance scenario into the existing surface harness",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing scenario wiring preserved unchanged.",
+      "planStep": {
+        "id": "P1",
+        "title": "Offer useful next steps without requiring a model or interrupting direct edits"
+      },
+      "commits": [
+        "77b83d1"
+      ],
+      "started_at": "2026-10-20T13:56:53.406Z",
+      "finished_at": "2026-10-20T13:58:57.048Z",
+      "run_id": "orch:c8da85ea-5176-511b-8505-e86eb51d40fc",
+      "attempt": 1,
+      "checkpoint_note": "Existing scenario wiring preserved unchanged."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "run deterministic_guidance integration selector with controlled local fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i11.py"
+      ],
+      "note": "Named selector passed as part of the complete test_i11.py run using local fixtures.",
+      "planStep": {
+        "id": "P1",
+        "title": "Offer useful next steps without requiring a model or interrupting direct edits"
+      },
+      "started_at": "2026-10-20T13:58:57.048Z",
+      "finished_at": "2026-10-20T13:58:57.048Z",
+      "run_id": "orch:c8da85ea-5176-511b-8505-e86eb51d40fc",
+      "attempt": 1,
+      "checkpoint_note": "Named selector passed as part of the complete test_i11.py run using local fixtures."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "bound opt-in metered model turns and validate at most ten stored proposals",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved; fixture-backed bounded-model tests passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Return bounded model suggestions without giving the model authority to act"
+      },
+      "commits": [
+        "6c8eb45"
+      ],
+      "started_at": "2026-10-20T13:58:57.048Z",
+      "finished_at": "2026-10-20T14:04:48.783Z",
+      "run_id": "orch:c8da85ea-5176-511b-8505-e86eb51d40fc",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; fixture-backed bounded-model tests passed."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "route chat and CLI model requests through the shared authorized backend",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing client/backend wiring preserved; relevant gateway, CLI, and frontend tests passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Return bounded model suggestions without giving the model authority to act"
+      },
+      "commits": [
+        "76eb427"
+      ],
+      "started_at": "2026-10-20T14:04:48.783Z",
+      "finished_at": "2026-10-20T14:07:38.217Z",
+      "run_id": "orch:c8da85ea-5176-511b-8505-e86eb51d40fc",
+      "attempt": 1,
+      "checkpoint_note": "Existing client/backend wiring preserved; relevant gateway, CLI, and frontend tests passed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "run gateway unit tests with metered model response fixtures and actor receipts",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Revalidated with synthetic model responses in the complete test_i11.py suite.",
+      "planStep": {
+        "id": "P2",
+        "title": "Return bounded model suggestions without giving the model authority to act"
+      },
+      "started_at": "2026-10-20T14:07:38.217Z",
+      "finished_at": "2026-10-20T14:07:38.217Z",
+      "run_id": "orch:c8da85ea-5176-511b-8505-e86eb51d40fc",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated with synthetic model responses in the complete test_i11.py suite."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "reject untrusted instructions and unauthorized or effectful model output in unit fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "The complete test_i11.py suite passed in the prepared working tree.",
+      "planStep": {
+        "id": "P2",
+        "title": "Return bounded model suggestions without giving the model authority to act"
+      },
+      "started_at": "2026-10-20T14:04:48.783Z",
+      "finished_at": "2026-10-20T14:04:48.783Z",
+      "run_id": "orch:c8da85ea-5176-511b-8505-e86eb51d40fc",
+      "attempt": 1,
+      "checkpoint_note": "The complete test_i11.py suite passed in the prepared working tree."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "wire the bounded-model scenario into the existing surface harness",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing scenario wiring preserved unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Return bounded model suggestions without giving the model authority to act"
+      },
+      "commits": [
+        "b31c6f9"
+      ],
+      "started_at": "2026-10-20T14:07:38.217Z",
+      "finished_at": "2026-10-20T14:09:40.515Z",
+      "run_id": "orch:c8da85ea-5176-511b-8505-e86eb51d40fc",
+      "attempt": 1,
+      "checkpoint_note": "Existing scenario wiring preserved unchanged."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "run bounded_model_proposals integration selector with a metered-call fixture",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i11.py"
+      ],
+      "note": "Named selector passed with its local metered-call fixture; external billing was not exercised.",
+      "planStep": {
+        "id": "P2",
+        "title": "Return bounded model suggestions without giving the model authority to act"
+      },
+      "started_at": "2026-10-20T14:09:40.515Z",
+      "finished_at": "2026-10-20T14:09:40.515Z",
+      "run_id": "orch:c8da85ea-5176-511b-8505-e86eb51d40fc",
+      "attempt": 1,
+      "checkpoint_note": "Named selector passed with its local metered-call fixture; external billing was not exercised."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "fall back to deterministic guidance after timeout or malformed model output without retry",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved; fallback and no-retry regression tests passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep guidance safe and resumable when model output or source authority fails"
+      },
+      "commits": [
+        "7596021"
+      ],
+      "started_at": "2026-10-20T14:09:40.515Z",
+      "finished_at": "2026-10-20T14:12:04.598Z",
+      "run_id": "orch:c8da85ea-5176-511b-8505-e86eb51d40fc",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; fallback and no-retry regression tests passed."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "persist authorized pending candidates and redact invalid or revoked proposals on resume",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/product_onboarding/guidance.py",
+        "modules/gateway/src/product_onboarding/routes.py"
+      ],
+      "note": "Existing implementation preserved; resume and proposal-redaction regression tests passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep guidance safe and resumable when model output or source authority fails"
+      },
+      "commits": [
+        "cf5f2d1"
+      ],
+      "started_at": "2026-10-20T14:12:04.598Z",
+      "finished_at": "2026-10-20T14:17:20.787Z",
+      "run_id": "orch:c8da85ea-5176-511b-8505-e86eb51d40fc",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; resume and proposal-redaction regression tests passed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "run gateway unit tests with timed-out and malformed model responses across clients",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i11.py"
+      ],
+      "note": "Revalidated in the complete test_i11.py suite using local fixtures.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep guidance safe and resumable when model output or source authority fails"
+      },
+      "started_at": "2026-10-20T14:17:20.787Z",
+      "finished_at": "2026-10-20T14:17:20.787Z",
+      "run_id": "orch:c8da85ea-5176-511b-8505-e86eb51d40fc",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the complete test_i11.py suite using local fixtures."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "reject revoked-source proposals while preserving authorized pending candidates in unit fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i11.py"
+      ],
+      "note": "Proposal-redaction and candidate-preservation fixtures passed in the prepared working tree.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep guidance safe and resumable when model output or source authority fails"
+      },
+      "started_at": "2026-10-20T14:17:20.787Z",
+      "finished_at": "2026-10-20T14:17:20.787Z",
+      "run_id": "orch:c8da85ea-5176-511b-8505-e86eb51d40fc",
+      "attempt": 1,
+      "checkpoint_note": "Proposal-redaction and candidate-preservation fixtures passed in the prepared working tree."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "wire cross-client recovery into the existing surface harness",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i11.py",
+        "modules/gateway/tests/products/conftest.py"
+      ],
+      "note": "Existing scenario wiring preserved unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep guidance safe and resumable when model output or source authority fails"
+      },
+      "commits": [
+        "696a52e"
+      ],
+      "started_at": "2026-10-20T14:17:20.787Z",
+      "finished_at": "2026-10-20T14:27:38.564Z",
+      "run_id": "orch:c8da85ea-5176-511b-8505-e86eb51d40fc",
+      "attempt": 1,
+      "checkpoint_note": "Existing scenario wiring preserved unchanged."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "run guidance_recovery integration selector with timeout and revoked-source fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i11.py"
+      ],
+      "note": "Named selector passed as part of the complete test_i11.py run using local fixtures.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep guidance safe and resumable when model output or source authority fails"
+      },
+      "started_at": "2026-10-20T14:27:38.564Z",
+      "finished_at": "2026-10-20T14:27:38.564Z",
+      "run_id": "orch:c8da85ea-5176-511b-8505-e86eb51d40fc",
+      "attempt": 1,
+      "checkpoint_note": "Named selector passed as part of the complete test_i11.py run using local fixtures."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "verify bounded timeout and malformed-output fallback without repeated model calls",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i11.py"
+      ],
+      "note": "Bounded-timeout and no-retry tests passed in the prepared working tree.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep guidance safe and resumable when model output or source authority fails"
+      },
+      "started_at": "2026-10-20T14:12:04.598Z",
+      "finished_at": "2026-10-20T14:12:04.598Z",
+      "run_id": "orch:c8da85ea-5176-511b-8505-e86eb51d40fc",
+      "attempt": 1,
+      "checkpoint_note": "Bounded-timeout and no-retry tests passed in the prepared working tree."
+    }
+  ]
+}

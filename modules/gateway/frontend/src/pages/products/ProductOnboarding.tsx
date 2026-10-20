@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { getOnboarding, getProduct, listInitiatives, listProductContributions, listProductChanges, productReceipt, saveFinancialsStep, setFinancialsApplicabilityStep, startOnboarding, type FinancialAllocation, type InitiativeRecord, type ProductContribution, type RecordReference, type OnboardingSession, type ProductProfile } from '@/services/products';
+import { getOnboarding, getProduct, guideOnboarding, listInitiatives, listProductContributions, listProductChanges, productReceipt, saveFinancialsStep, setFinancialsApplicabilityStep, startOnboarding, type FinancialAllocation, type InitiativeRecord, type ProductContribution, type RecordReference, type OnboardingGuidance, type OnboardingSession, type ProductProfile } from '@/services/products';
 
 type Props = { productId: string; projectId: string; revision: number; userId: string; orgId: string };
 
@@ -19,6 +19,10 @@ export default function ProductOnboarding({ productId, projectId, revision, user
   const [session, setSession] = useState<OnboardingSession | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [guidanceInput, setGuidanceInput] = useState('');
+  const [meteredGuidance, setMeteredGuidance] = useState(false);
+  const [guidanceProposals, setGuidanceProposals] = useState<OnboardingGuidance['proposals']>([]);
+  const [guidanceMessage, setGuidanceMessage] = useState('');
   const [profile, setProfile] = useState<ProductProfile | null>(null);
   const [targetRevision, setTargetRevision] = useState('');
   const [initiative, setInitiative] = useState('');
@@ -34,6 +38,9 @@ export default function ProductOnboarding({ productId, projectId, revision, user
     const sessionId = sessionStorage.getItem(storageKey);
     let active = true;
     setSession(null);
+    setGuidanceMessage('');
+    setGuidanceProposals([]);
+    setMeteredGuidance(false);
     setProfile(null);
     setTargetRevision('');
     setInitiative('');
@@ -169,6 +176,27 @@ export default function ProductOnboarding({ productId, projectId, revision, user
     }
   }
 
+  async function askGuidance(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!session || loading || !guidanceInput.trim()) return;
+    setLoading(true);
+    setError('');
+    setGuidanceMessage('');
+    setGuidanceProposals([]);
+    try {
+      const result = await guideOnboarding(productId, projectId, session.id, session.revision, guidanceInput.trim(),
+        meteredGuidance ? 'model' : 'deterministic');
+      if (scopeRef.current === storageKey) {
+        setGuidanceMessage(meteredGuidance && result.mode !== 'model' ? `Model unavailable. ${result.message}` : result.message);
+        setGuidanceProposals(result.proposals);
+      }
+    } catch {
+      if (scopeRef.current === storageKey) setError('Guidance unavailable. Direct edits remain available.');
+    } finally {
+      if (scopeRef.current === storageKey) setLoading(false);
+    }
+  }
+
   async function resume() {
     if (loading) return;
     setLoading(true);
@@ -215,6 +243,19 @@ export default function ProductOnboarding({ productId, projectId, revision, user
       <ul>{(['information', 'basic', 'advanced', 'financials'] as const).map((name) =>
         <li key={name}>{name}: {saved.steps[name]?.status ?? 'not_started'}</li>)}</ul>
     </div>}
+    {saved && <form onSubmit={(event) => void askGuidance(event)} className="space-y-2">
+      <label>Ask for guidance <input value={guidanceInput} maxLength={2000} onChange={(event) => setGuidanceInput(event.target.value)} /></label>
+      <label><input type="checkbox" checked={meteredGuidance} onChange={(event) => setMeteredGuidance(event.target.checked)} /> Use metered model assistance (may incur a charge)</label>
+      <button type="submit" disabled={loading || !guidanceInput.trim()}>Suggest next steps</button>
+      {guidanceMessage && <p aria-live="polite" className="whitespace-pre-line">{guidanceMessage}</p>}
+      {guidanceProposals.length > 0 && <div aria-label="Review-only suggestions">
+        <p>Review-only suggestions; nothing has been applied. Use a direct edit to save a chosen change.</p>
+        <ul>{guidanceProposals.map((proposal) => <li key={proposal.id}>
+          <p>Suggested Product values at revision {proposal.base_revision}</p>
+          <pre className="whitespace-pre-wrap">{JSON.stringify(proposal.product, null, 2)}</pre>
+        </li>)}</ul>
+      </div>}
+    </form>}
     {saved && <div className="space-y-2">
       <label>Applicability reason <input value={applicabilityReason} onChange={(event) => setApplicabilityReason(event.target.value)} /></label>
       <button type="button" disabled={loading} onClick={() => void chooseApplicability('later')}>Financials Later</button>

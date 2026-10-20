@@ -250,6 +250,7 @@ class Settings(BaseSettings):
     # SSM; an absent key inherits the versioned platform baseline, while a
     # present empty list denies all models for that scope.
     model_allowed_models_config: dict[str, list[str]] = Field(default_factory=dict)
+    product_onboarding_model_id: str = ""
 
     # DynamoDB table name for webhook-events (used by credential binding to
     # resolve authorized_user_id). Set via SSM in prod.

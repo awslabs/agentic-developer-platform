@@ -55,6 +55,7 @@ logger = get_logger(__name__)
 # reservation work shares this budget, so a blocked write cannot withhold the
 # already-computed durable settlement event after a client disconnect.
 CLAUDE_PERSISTENCE_TIMEOUT_SECONDS = 10.0
+single_attempt_internal_model_call: contextvars.ContextVar[bool] = contextvars.ContextVar("single_attempt_internal_model_call", default=False)
 BEDROCK_STREAM_CLOSE_TIMEOUT_SECONDS = 3.0
 
 # Issue #1074: Context variable for request_id so internal methods can
@@ -822,7 +823,7 @@ class ProxyService(IProxyService):
         # SDK retries can repeat a billed invocation after an ambiguous response.
         # A bounded request reserves exactly one attempt; retries must return to
         # gateway admission with a new server-owned spend ID.
-        if context._policy_flow_target is not None or context._dev_box_host_run_id is not None:
+        if context._policy_flow_target is not None or context._dev_box_host_run_id is not None or single_attempt_internal_model_call.get():
             return await self._pool_service.get_client(decision.credentials, single_attempt=True)
         return await self._pool_service.get_client(decision.credentials)
 
