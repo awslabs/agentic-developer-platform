@@ -38,6 +38,11 @@ def test_valid_environment_is_accepted():
     cutover.verify_environment(ENVIRONMENT)
 
 
+# Deploy/apply workflows run on the dedicated ARC pool so a rollout never queues
+# behind CI shards; the pin lives in one place and is shared with the release tests.
+DEPLOY_POOL_WORKFLOWS = frozenset(json.loads((ROOT / ".github/runner-pools.json").read_text())["arc-runner-deploy"])
+
+
 def test_all_action_jobs_run_on_arc():
     paths = list((ROOT / ".github/workflows").glob("*.yml")) + list((ROOT / ".github/workflows").glob("*.yaml"))
     paths += [ROOT / relative for relative in (
@@ -57,6 +62,9 @@ def test_all_action_jobs_run_on_arc():
                 continue
             if "uses" in job:  # Reusable workflows select their own ARC jobs.
                 assert "runs-on" not in job
+                continue
+            if path.name in DEPLOY_POOL_WORKFLOWS:
+                assert job["runs-on"] == "arc-runner-deploy", f"{path.name}/{name}: deploy workflows select the dedicated pool"
                 continue
             assert job["runs-on"] == "arc-runner-org", f"{path.name}/{name}: every job must select arc-runner-org"
 
@@ -126,7 +134,7 @@ def test_privileged_jobs_have_protected_context_and_early_oidc(kind):
             found += 1
             assert len(matching) == 1, name
             assert "github.ref == 'refs/heads/main'" in job["if"], name
-            assert job["runs-on"] == "arc-runner-org", name
+            assert job["runs-on"] == ("arc-runner-deploy" if name in DEPLOY_POOL_WORKFLOWS else "arc-runner-org"), name
             if kind == "deployment" and name == "gateway-deploy.yml" and job_name == "deploy-frontend":
                 assert job["environment"].startswith("adp-frontend-deploy-"), name
                 assert steps[matching[0]]["with"]["role_arn"] == "${{ vars.ADP_FRONTEND_DEPLOY_ROLE_ARN }}"

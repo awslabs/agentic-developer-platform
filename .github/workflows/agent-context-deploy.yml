@@ -124,7 +124,7 @@ jobs:
   select-deployment:
     name: Select deployment scope
     if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
-    runs-on: arc-runner-org
+    runs-on: arc-runner-deploy
     timeout-minutes: 2
     permissions:
       contents: read
@@ -142,7 +142,7 @@ jobs:
   deploy:
     name: Deploy Services
     needs: select-deployment
-    runs-on: arc-runner-org
+    runs-on: arc-runner-deploy
     environment: adp-context-deploy-${{ inputs.environment || 'dev' }}
     timeout-minutes: 30
     # Manual dispatch always runs; auto (workflow_run) only on a successful build.
@@ -769,7 +769,7 @@ jobs:
   promote-deepwiki:
     name: Promote DeepWiki image only
     if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.deepwiki_only == true && inputs.ingestion_only != true && inputs.manual_source_revision == '' && inputs.adp_correlation == '' && inputs.adp_source_revision == '' && inputs.adp_definition_revision == ''
-    runs-on: arc-runner-org
+    runs-on: arc-runner-deploy
     environment: adp-context-deploy-${{ inputs.environment || 'dev' }}
     timeout-minutes: 15
     permissions:
@@ -819,7 +819,7 @@ jobs:
   promote-ingestion:
     name: Promote ingestion image only
     if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.ingestion_only == true && inputs.deepwiki_only != true && inputs.manual_source_revision == '' && inputs.adp_correlation == '' && inputs.adp_source_revision == '' && inputs.adp_definition_revision == ''
-    runs-on: arc-runner-org
+    runs-on: arc-runner-deploy
     environment: adp-context-deploy-${{ inputs.environment || 'dev' }}
     timeout-minutes: 15
     permissions:

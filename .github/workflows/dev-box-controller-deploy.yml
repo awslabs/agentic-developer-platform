@@ -43,7 +43,7 @@ jobs:
     # The controller is a gateway-namespace workload on the gateway image, so it is
     # released under the gateway deployment identity (vars live on that environment).
     if: github.ref == 'refs/heads/main'
-    runs-on: arc-runner-org
+    runs-on: arc-runner-deploy
     environment: adp-gateway-deploy-${{ inputs.environment || 'dev' }}
     permissions:
       contents: read

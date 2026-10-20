@@ -112,7 +112,7 @@ jobs:
   build-and-deploy:
     name: Build TS Image and Update Chat ScaledJob
     if: github.ref == 'refs/heads/main' && inputs.legacy_security_update != true
-    runs-on: arc-runner-org
+    runs-on: arc-runner-deploy
     environment: adp-chat-deploy-dev
     # Engine dispatches use the selected user connection; ordinary CD uses the protected environment.
     permissions:
@@ -388,7 +388,7 @@ jobs:
   legacy-security-update:
     name: Update existing legacy gateway security image
     if: github.ref == 'refs/heads/main' && inputs.legacy_security_update == true
-    runs-on: arc-runner-org
+    runs-on: arc-runner-deploy
     environment: adp-chat-deploy-dev
     timeout-minutes: 10
     permissions:

@@ -53,7 +53,7 @@ env:
 
 jobs:
   test:
-    runs-on: arc-runner-org
+    runs-on: arc-runner-deploy
     timeout-minutes: 20
     steps:
       - name: Validate rollback request before protected deployment
@@ -91,7 +91,7 @@ jobs:
   deploy:
     needs: test
     if: github.ref == 'refs/heads/main'
-    runs-on: arc-runner-org
+    runs-on: arc-runner-deploy
     environment: adp-tools-deploy-${{ inputs.environment || 'dev' }}
     timeout-minutes: 45
     permissions:

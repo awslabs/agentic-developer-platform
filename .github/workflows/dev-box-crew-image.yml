@@ -34,7 +34,7 @@ jobs:
   release:
     if: github.ref == 'refs/heads/main'
     environment: dev-box-${{ inputs.environment }}
-    runs-on: arc-runner-org
+    runs-on: arc-runner-deploy
     steps:
       - name: Guard approved connection, account and inputs
         env:

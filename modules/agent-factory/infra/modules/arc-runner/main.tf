@@ -68,6 +68,15 @@ resource "kubernetes_secret" "arc_runner" {
 }
 
 # ARC Runner Scale Set (org-level)
+#
+# Two pools share this controller, namespace, secret and service account:
+#   * arc-runner-org    (this release)  — CI shards, security scans, agent runs,
+#                                          and anything not listed below;
+#   * arc-runner-deploy (modules/deploy-runner-pool) — deploy/apply workflows
+#                                          only, so a rollout tail never queues
+#                                          behind test shards (2026-10-20).
+# Both run under the same IRSA identity; the trusted `arc-runner-deployment`
+# design in platform/automation-infra remains the long-term split.
 resource "helm_release" "arc_runner_set" {
   name       = "arc-runner-org"
   namespace  = kubernetes_namespace.arc_runners.metadata[0].name

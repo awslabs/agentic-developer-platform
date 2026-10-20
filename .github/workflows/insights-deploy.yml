@@ -55,7 +55,7 @@ concurrency:
 jobs:
   insights:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name != 'push' || (inputs.environment == '' && inputs.stage == ''))
-    runs-on: arc-runner-org
+    runs-on: arc-runner-deploy
     environment: adp-insights-deploy-${{ inputs.environment || 'dev' }}
     timeout-minutes: 45
     env:

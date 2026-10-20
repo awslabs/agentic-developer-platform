@@ -98,7 +98,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     environment: adp-checks-${{ inputs.target_environment || inputs.environment || 'dev' }}
     name: Post-deploy smoke (real token)
-    runs-on: arc-runner-org
+    runs-on: arc-runner-deploy
     permissions:
       contents: read
       id-token: write
@@ -356,7 +356,7 @@ jobs:
 
   stage1_diagnostics:
     if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && (inputs.stage1_readback || inputs.stage1_authority_plan)
-    runs-on: arc-runner-org
+    runs-on: arc-runner-deploy
     environment: adp-deploy-${{ inputs.target_environment || inputs.environment || 'dev' }}
     permissions:
       contents: read

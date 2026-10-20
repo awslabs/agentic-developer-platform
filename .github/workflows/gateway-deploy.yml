@@ -124,7 +124,7 @@ jobs:
   # gateway-frontend-deploy.yml publisher; workflow_dispatch still runs both.
   changes:
     name: Detect changes
-    runs-on: arc-runner-org
+    runs-on: arc-runner-deploy
     outputs:
       backend: ${{ steps.filter.outputs.backend }}
       frontend: ${{ steps.filter.outputs.frontend }}
@@ -206,7 +206,7 @@ jobs:
     outputs:
       release_digest: ${{ steps.release.outputs.digest }}
     name: Build and Deploy Backend
-    runs-on: arc-runner-org
+    runs-on: arc-runner-deploy
     environment: adp-gateway-deploy-${{ inputs.environment || 'dev' }}
     env:
       # Durable explicit bindings for operator-owned auxiliary application writers.
@@ -1319,7 +1319,7 @@ jobs:
 
   deploy-frontend:
     name: Build and Deploy Frontend
-    runs-on: arc-runner-org
+    runs-on: arc-runner-deploy
     environment: adp-frontend-deploy-${{ inputs.environment || 'dev' }}
     needs: [changes, deploy-backend]
     # Backend job is optional — run the frontend even when backend is skipped.
@@ -1537,7 +1537,7 @@ jobs:
     name: Verify and activate daily pricing
     needs: [deploy-backend, run-migrations]
     if: github.ref == 'refs/heads/main' && (needs.deploy-backend.result == 'success' && needs.run-migrations.result == 'success')
-    runs-on: arc-runner-org
+    runs-on: arc-runner-deploy
     environment: adp-gateway-deploy-${{ inputs.environment || 'dev' }}
     permissions:
       contents: read
@@ -1627,7 +1627,7 @@ jobs:
   product-acceptance-guard:
     if: always() && inputs.product_cases != '' && inputs.product_cases != 'none'
     needs: [deploy-backend, deploy-frontend, run-migrations, finalize-pricing, smoke-test]
-    runs-on: arc-runner-org
+    runs-on: arc-runner-deploy
     timeout-minutes: 5
     permissions:
       contents: read
@@ -1700,7 +1700,7 @@ jobs:
     # drift is handled by dev-box-controller-deploy.yml; both call the same script.
     needs: [changes, deploy-backend]
     if: github.ref == 'refs/heads/main' && needs.deploy-backend.result == 'success'
-    runs-on: arc-runner-org
+    runs-on: arc-runner-deploy
     environment: adp-gateway-deploy-${{ inputs.environment || 'dev' }}
     continue-on-error: true
     timeout-minutes: 8

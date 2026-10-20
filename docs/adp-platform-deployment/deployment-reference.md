@@ -1424,3 +1424,42 @@ The timeout does not restart the rollout or extend itself indefinitely. On
 failure, the script prints replica/pod status, Deployment conditions, and namespace
 events before stopping. Treat these diagnostics as private operational evidence.
 The script does not change node consolidation policy.
+
+### Runner pools: CI shards vs deploys (2026-10-20)
+
+Two Actions Runner Controller scale sets share one controller, namespace,
+GitHub App secret and IRSA service account (`github-runner-sa`):
+
+| Pool (`runs-on`) | Declared in | Who uses it | Size |
+|---|---|---|---|
+| `arc-runner-org` | `modules/agent-factory/infra/modules/arc-runner` | CI shards, security scans, agent runs, everything not listed below | min 1 / max 60 (PR #8393; 40 before) |
+| `arc-runner-deploy` | `modules/agent-factory/infra/modules/deploy-runner-pool` | deploy/apply workflows and the reusable workflows only they call (`gateway-deploy`, `*-deploy`, `_deploy-eks`, `platform-deploy-mgmt-infra-apply`, `run-gateway-migrations`, `gateway-smoke`, `tools-facade-deploy`) | min 1 / max 8 |
+
+Why: on 2026-10-20 all 40 org runners were running Gateway CI shards and the
+tail jobs of a gateway deploy (controller refresh, migrations, smoke) queued for
+20+ minutes with no runner after the backend had already rolled out. A pool that
+test shards cannot target cannot be starved by them. Moving a job between pools
+changes nothing about its identity or grants.
+
+The trusted `arc-runner-deployment` set described in
+`platform/automation-infra/runner-values.yaml` (own GitHub App, runner group,
+tainted `adp-trusted-deployment` NodePool, reviewed image digest) remains the
+long-term design; the deploy pool exposes `node_selector`/`tolerations` so it
+can move onto that NodePool when those pieces land.
+
+Self-managed apply (dev has no GitHub-dispatched deployment role):
+
+```bash
+cd modules/agent-factory/infra
+terraform init -backend-config=../../../environments/dev/modules/agent-factory-backend.tfvars -input=false
+terraform plan  -target=module.deploy_runner_pool -var-file=terraform.tfvars -input=false -out=/tmp/deploy-pool.tfplan
+terraform apply /tmp/deploy-pool.tfplan
+kubectl -n arc-runners get autoscalingrunnersets.actions.github.com   # arc-runner-deploy MIN 1 MAX 8
+```
+
+Order matters: apply the pool **before** merging any `runs-on: arc-runner-deploy`
+change. GitHub has no runner fallback, so a label with no registered listener
+leaves every job queued forever. `.github/runner-pools.json` pins which workflows
+belong to the deploy pool (read by the release, trust-contract and CI-evidence tests); a workflow that
+also runs as a pull-request check must stay on `arc-runner-org`
+(`adp-deploy-check.yml`, `gateway-live-tests.yml`, `eval-cli-uplift.yml` do).

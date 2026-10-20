@@ -222,6 +222,11 @@ def test_missing_irsa_never_falls_back_to_deployment_credentials(monkeypatch):
         uploader.runner_credentials()
 
 
+# Deploy workflows upload evidence from the dedicated deployment pool; the pin is
+# shared with the release and trust-contract tests.
+DEPLOY_POOL_WORKFLOWS = frozenset(json.loads((ROOT / '.github/runner-pools.json').read_text())['arc-runner-deploy'])
+
+
 def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
     # These transports have authenticated runtime readers or restore consumers.
     # Remove an exception only together with its reader migration and rollout.
@@ -254,7 +259,8 @@ def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
                 if uses.startswith('actions/upload-artifact@'):
                     actual.setdefault(path.name, set()).add(step['with']['name'])
                 if uses.endswith('/upload-ci-evidence-s3'):
-                    assert job['runs-on'] == 'arc-runner-org'
+                    expected_pool = 'arc-runner-deploy' if path.name in DEPLOY_POOL_WORKFLOWS else 'arc-runner-org'
+                    assert job['runs-on'] == expected_pool
                     assert str(step['with'].get('retention-days', 90)) in {'7', '14', '90'}
     assert actual == handoffs
     action = yaml.safe_load((ROOT / '.github/actions/upload-ci-evidence-s3/action.yml').read_text())
