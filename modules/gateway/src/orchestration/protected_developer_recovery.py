@@ -12,7 +12,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import NAMESPACE_URL, uuid5
 
-from sqlalchemy import select
+from sqlalchemy import and_, select
 
 from src.agentauth.bootstrap import BootstrapRefusedError
 from src.agentauth.engine import validate_engine_authority
@@ -133,6 +133,17 @@ async def current(session, *, org_id, node_id, request, actor_id, services, lock
             .where(
                 OrchestrationAction.org_id == org_id,
                 OrchestrationAction.execution_id == execution.id,
+                # The runner may already have delivered the missing-handoff
+                # notification. Preserve that receipt without treating it as
+                # unfinished delivery work. Every other action still fences
+                # recovery, including an unacknowledged notification.
+                ~and_(
+                    OrchestrationAction.kind == "notify_execution_block",
+                    OrchestrationAction.status == "succeeded",
+                    OrchestrationAction.receipt_ref.is_not(None),
+                    OrchestrationAction.receipt_ref != "",
+                    OrchestrationAction.observed_at.is_not(None),
+                ),
             )
             .limit(1)
         ),

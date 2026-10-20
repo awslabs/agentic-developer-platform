@@ -15,7 +15,13 @@ from sqlalchemy import select
 
 from src.orchestration.execution_state import OutcomeKind
 from src.orchestration.execution_store import load_execution
-from src.orchestration.models import OrchestrationAcceptedPlan, OrchestrationAction, OrchestrationDecision, OrchestrationPullRequestBinding
+from src.orchestration.models import (
+    OrchestrationAcceptedPlan,
+    OrchestrationAction,
+    OrchestrationDecision,
+    OrchestrationExecution,
+    OrchestrationPullRequestBinding,
+)
 from src.orchestration.protected_developer_recovery import KIND, reservation_id
 from src.orchestration.protected_review_recovery import request_recovery
 from src.orchestration.review_cycle import CycleBlockedError
@@ -102,6 +108,69 @@ async def test_reacquires_once_and_dispatches_real_reviewer_preserving_delivery(
     assert execution.handoff_receipt_ref is None and node.attempts == 1 and cycle.spend == Decimal(2)
     assert cycle.store._read(f"TENANT#{ORG}", f"EXEC#{cycle.root}") == raw
     assert (await call(cycle, req, accept=True))["created"] is False
+
+
+async def test_completed_block_notification_does_not_strand_delivered_developer(cycle):
+    req, raw = await stranded(cycle)
+    async with cycle.factory() as db:
+        execution = await db.get(OrchestrationExecution, cycle.execution.id)
+        execution.notification_receipt_ref = "notification-receipt"
+        db.add(
+            OrchestrationAction(
+                org_id=ORG,
+                execution_id=execution.id,
+                operation_key="notify:block:dependency_unsatisfied:1:revision-1",
+                kind="notify_execution_block",
+                status="succeeded",
+                receipt_ref="notification-receipt",
+                observed_at=datetime.now(UTC),
+            )
+        )
+        await db.commit()
+    req.expected_snapshot = (await call(cycle, req))["snapshot"]
+    await call(cycle, req, accept=True)
+    cycle.identity = replace(cycle.identity, claim_generation=6)
+    assert (await tick(cycle)).effects_succeeded == 1
+    execution, claim, node, actions = await state(cycle)
+    assert execution.notification_receipt_ref == "notification-receipt"
+    assert execution.handoff_receipt_ref is None and node.attempts == 1 and cycle.spend == Decimal(2)
+    async with cycle.factory() as db:
+        notices = list(
+            await db.scalars(
+                select(OrchestrationAction).where(
+                    OrchestrationAction.execution_id == execution.id, OrchestrationAction.kind == "notify_execution_block"
+                )
+            )
+        )
+    assert len(notices) == len(actions) == len(cycle.calls) == 1
+    assert notices[0].status == "succeeded" and notices[0].receipt_ref == "notification-receipt"
+    assert claim.active_run_id == cycle.calls[0]["message_id"]
+    assert cycle.store._read(f"TENANT#{ORG}", f"EXEC#{cycle.root}") == raw
+
+
+@pytest.mark.parametrize("change", ["pending", "unknown", "failed", "receipt", "empty_receipt", "observation", "business_effect"])
+async def test_notification_exception_preserves_unresolved_effect_fence(cycle, change):
+    req, _ = await stranded(cycle)
+    req.expected_snapshot = (await call(cycle, req))["snapshot"]
+    async with cycle.factory() as db:
+        db.add(
+            OrchestrationAction(
+                org_id=ORG,
+                execution_id=cycle.execution.id,
+                operation_key="notify:block:dependency_unsatisfied:1:revision-1",
+                kind="provider-write" if change == "business_effect" else "notify_execution_block",
+                status=change if change in {"pending", "unknown", "failed"} else "succeeded",
+                receipt_ref=None if change == "receipt" else "" if change == "empty_receipt" else "notification-receipt",
+                observed_at=None if change == "observation" else datetime.now(UTC),
+            )
+        )
+        await db.commit()
+    with pytest.raises(CycleBlockedError, match="pending_effect_requires_reconciliation"):
+        await call(cycle, req, accept=True)
+    execution, claim, node, actions = await state(cycle)
+    assert claim.state == "released" and claim.generation == 5
+    assert execution.handoff_receipt_ref is None and node.attempts == 1 and not cycle.calls
+    assert not actions
 
 
 @pytest.mark.parametrize(
