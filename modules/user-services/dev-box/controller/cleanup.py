@@ -24,6 +24,7 @@ from controller.fencing import (
 )
 from controller.launch import inventory, ownership_tags, private_host_address
 from controller.storage import observed_volume
+from controller.state import retire_host_executors
 
 logger = logging.getLogger(__name__)
 
@@ -319,6 +320,10 @@ async def reconcile_release(session_factory, ec2, operation_id, worker_id, launc
         box.status = "released"
         box.observed_state = "released"
         box.released_at = utcnow()
+        # Every machine and disk of this box is gone, so no lease can be live: retire the
+        # owner's executor rows for it, or the next box can never bind one (#8223 cause 23).
+        if await retire_host_executors(db, box):
+            await emit(db, operation, "host_executor_retired", box.id)
         operation.status = "succeeded"
         operation.progress = "release_verified"
         operation.error_class = None

@@ -13,6 +13,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from src.crew.generation import advance_owner_generation, lock_owner_generation
 from src.shared.models.crew_executor import CrewExecutor
+from src.shared.models.dev_box import DevBox
 
 if TYPE_CHECKING:
     from src.crew.targets import CrewRunBinding
@@ -119,6 +120,24 @@ class CrewExecutorInventory:
             active.lease_expires_at = None
             await session.flush()
             active = None
+        if active is not None and active.target_kind == "ec2-instance" and active.dev_box_id != box.id:
+            # The executor belongs to another box of this owner. When that box is released (or no
+            # longer exists) nothing can resume it; the controller retires it at release_verified,
+            # but a row released before that leg existed, or one whose retirement raced this
+            # enrollment, must not fence the owner's new box forever (dev 2026-10-20: a `stopped`
+            # executor of the released box answered every enrollment 409, #8223 cause 23). An
+            # unexpired lease still fences: only the controller's fence may end it.
+            owner_box = await session.get(DevBox, active.dev_box_id) if active.dev_box_id else None
+            if owner_box is None or owner_box.status == "released" or owner_box.desired_state == "released":
+                now = int(time.time())
+                if active.lease_generation is not None and (active.lease_expires_at is None or active.lease_expires_at > now):
+                    raise CrewLeaseFencedError("host executor conflicts with canonical box")
+                active.state = "deleted"
+                active.target_ref = None
+                active.lease_generation = None
+                active.lease_expires_at = None
+                await session.flush()
+                active = None
         if active is not None:
             if (
                 active.target_kind != "ec2-instance"

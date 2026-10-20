@@ -386,6 +386,31 @@ async def test_release_completes_after_refused_launch_is_proven_absent_without_p
 
 
 @pytest.mark.asyncio
+async def test_release_retires_the_owners_executor_so_the_next_box_can_bind(controller_database):
+    """#8223 cause 23: the executor of a released box fenced every enrollment of the owner's next box."""
+    from controller import cleanup
+    from src.shared.models.crew_executor import CrewExecutor
+
+    ec2 = ReleaseEC2()
+    launch = MODULE.LaunchTemplate("lt-example", "4", "us-east-1", account_id="000000000000")
+    assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "worker-one", launch)
+    async with controller_database() as session:
+        session.add(CrewExecutor(id="parked", tenant_id="example-org", user_id="example-owner", target_kind="ec2-instance",
+                                 dev_box_id="box", generation=1, state="stopped", owner_key="k" * 52, target_ref="box",
+                                 latest_verified_checkpoint_id="checkpoint-v1"))
+        await session.commit()
+    await admit_release(controller_database)
+    assert await cleanup.reconcile_release(controller_database, ec2, "release", "worker-two", launch)
+    release, _, box, _, events = await read_release(controller_database)
+    assert release.status == "succeeded" and box.status == "released"
+    assert "host_executor_retired" in events and events.index("host_executor_retired") < events.index("release_verified")
+    async with controller_database() as session:
+        parked = await session.get(CrewExecutor, "parked")
+        assert parked.state == "deleted" and parked.target_ref is None and parked.lease_generation is None
+        assert parked.latest_verified_checkpoint_id == "checkpoint-v1"
+
+
+@pytest.mark.asyncio
 async def test_release_adopts_and_terminates_a_stray_instance_found_by_the_launch_token(controller_database):
     from controller import cleanup
 

@@ -154,3 +154,22 @@ def test_bootstrap_command_carries_the_edge_origin_only_when_the_controller_has_
     for bad in ({}, {"CREW_DASHBOARD_ORIGIN": ""}, {"CREW_DASHBOARD_ORIGIN": "http://plain.example"},
                 {"CREW_DASHBOARD_ORIGIN": "https://edge.example/path"}, {"CREW_DASHBOARD_ORIGIN": "https://Edge.Example"}):
         assert crew_dashboard_origin(bad) is None
+
+
+@pytest.mark.asyncio
+async def test_release_retires_every_live_executor_of_the_box_and_keeps_its_checkpoint(database):
+    """#8223 cause 23: a released box's executor stayed live and fenced the owner's next box."""
+    async with database() as session:
+        current = await session.get(CrewExecutor, "current")
+        current.state, current.latest_verified_checkpoint_id = "stopped", "checkpoint-v2"
+        box = await session.get(DevBox, "box")
+        assert await state.retire_host_executors(session, box) == 1
+        await session.commit()
+    states = await executor_states(database)
+    assert states["current"] == ("deleted", None), states
+    assert states["neighbour"] == ("ready", 1) and states["retired"] == ("deleted", None)
+    async with database() as session:
+        retired = await session.get(CrewExecutor, "current")
+        assert retired.target_ref is None and retired.lease_expires_at is None
+        assert retired.latest_verified_checkpoint_id == "checkpoint-v2"
+        assert await state.retire_host_executors(session, await session.get(DevBox, "box")) == 0

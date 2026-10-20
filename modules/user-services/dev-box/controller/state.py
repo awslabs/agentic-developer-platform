@@ -142,6 +142,29 @@ async def reconcile_state(session_factory, ec2, operation_id, worker_id, launch_
     return True
 
 
+async def retire_host_executors(db, box):
+    """Retire every live Crew executor bound to ``box`` once its release is verified.
+
+    A released box leaves no machine to resume, but its executor row stayed ``stopped``/``ready``
+    and the owner's partial index admits one live executor per (tenant, user). The owner's NEXT
+    box (a different ``dev_box_id``) then hit ``host executor conflicts with canonical box`` on
+    every enrollment (dev 2026-10-20 15:20 UTC, #8223 cause 23). ``latest_verified_checkpoint_id``
+    is kept on the deleted row so the successor inherits it (``CrewExecutorInventory.bind_host``
+    reads the newest row, deleted or not) and restores the released box's last checkpoint (#8379).
+    Returns the number of executors retired.
+    """
+    result = await db.execute(
+        update(CrewExecutor)
+        .where(
+            CrewExecutor.tenant_id == box.org_id, CrewExecutor.user_id == box.user_id,
+            CrewExecutor.target_kind == "ec2-instance", CrewExecutor.dev_box_id == box.id,
+            CrewExecutor.state != "deleted",
+        )
+        .values(state="deleted", target_ref=None, lease_generation=None, lease_expires_at=None)
+    )
+    return result.rowcount or 0
+
+
 async def park_host_executor(db, box):
     """Mark the generation's Crew executor ``stopped`` once the machine is observed stopped.
 
