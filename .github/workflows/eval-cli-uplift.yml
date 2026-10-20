@@ -256,6 +256,9 @@ jobs:
           terraform init -backend=false -input=false -lockfile=readonly
           terraform validate
           terraform test
+          terraform -chdir=product-browser init -backend=false -input=false -lockfile=readonly
+          terraform -chdir=product-browser validate
+          terraform -chdir=product-browser test
 
       - name: Assert the published result schema still matches the report builder
         # report.schema.json is a deliverable other tooling validates against, so

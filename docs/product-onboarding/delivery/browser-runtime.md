@@ -50,7 +50,7 @@ run an out-of-band recovery concurrently with the owning workflow.
 Retirement signs the retained V01 request contract:
 `POST /internal/v1/product-evaluation/retire`, with tenant, actor, run, source,
 original idempotency key and the reconciled Product/Project IDs. It uses a
-separate, exact-account evaluator role, never the browser checks role as a
+separate, exact-account browser retirement role, never the browser checks role as a
 substitute. The owning service must enforce the V01 evaluator capability,
 ownership, history-retention and shared-resource guards. The adapter neither
 adds a public deletion API nor changes those guards. Ordinary public reads and
@@ -59,13 +59,18 @@ bounded discovery then verify owned absence and unchanged other Products.
 The gateway registers the owning-service implementation in
 `src/products/evaluation_cleanup_routes.py` and `src/products/evaluation_cleanup.py`.
 It authenticates the existing API Gateway IAM provenance, the fixed V01 evaluator
-or recovery registry identity and `internal:product-fixture:retire` capability.
+or recovery registry identity, or the dedicated browser retirement identity
+(`BROWSER_REGISTRY_ID` in the route), and the
+`internal:product-fixture:retire` capability.
 The evaluator identity must match the complete caller role/account configured in
 `ADP_PRODUCT_EVALUATOR_ROLE_ARN`; the separate recovery identity must match
 `ADP_PRODUCT_RECOVERY_ROLE_ARN`. Both are backend environment settings maintained
 by the deployment owner. Missing configuration grants no authority for that path,
-and one identity cannot use the other's role. The evaluator setting must equal
-the private browser configuration's `retirement_role`; neither the request body
+and one identity cannot use the other's role. The browser identity must match
+`ADP_PRODUCT_BROWSER_RETIREMENT_ROLE_ARN`,
+supplied by the `browser-retirement-role-arn` key in the existing runtime-proof
+ConfigMap. That setting must equal the private browser configuration's
+`retirement_role`; neither the request body
 nor the registry capability alone selects an authorized role. Original-instance-
 lost recovery uses the existing V01 recovery runner and its original owned intent,
 not an evaluator session or replacement create key.
@@ -98,7 +103,7 @@ The provider reads only the environment's fixed Secrets Manager entry
 - `state_bucket` and `state_kms_key_id`, permitting encrypted conditional writes
   only under `cli-uplift-eval/state/product-browser/`. Retain run documents after
   cleanup; do not remove a claim to bypass unfinished cleanup.
-- `retirement_role` and `internal_invoke_url`, naming the reviewed V01 evaluator
+- `retirement_role` and `internal_invoke_url`, naming the dedicated browser retirement
   role and regional API Gateway stage. Its IAM authentication must map to V01's
   protected retirement capability. No role or policy is provisioned by this suite.
 - `plan_revision`, `requirements_revision` and `backend_release` (its `run_id`,
@@ -196,3 +201,22 @@ reader needs the corresponding signed-object/version reads. These prerequisites
 do not require CloudFront updates, wildcard resources, IAM administration or
 pod execution. Deployment/connection owners qualify the permissions later;
 code review must not claim those live checks already passed.
+
+### Browser retirement authority
+
+`platform/evaluator-infra/product-browser` provisions a dedicated role whose only
+service operation is the protected retirement route. Its trust names the existing
+browser checks role, and that role receives only the corresponding `AssumeRole`
+grant. The EC2 evaluator and its recovery orchestrator keep their existing trust.
+The module exports a registry item binding the new role's immutable IAM ID to
+the browser retirement identity and capability, plus the ConfigMap key/value.
+Registration must use a conditional create after checking the identity is absent;
+never overwrite a different registration. The Gateway receives only `GetRole` on
+this new role so it can reject deletion and recreation under the same role name.
+
+Apply the reviewed Terraform plan in its own state, install the registry item and
+ConfigMap setting, and roll out the matching Gateway source before qualifying the
+fixture. The browser checks role's signed-release, runtime-observation and
+encrypted-state permissions, the runtime-proof allowlist, and a matched frontend
+and backend release remain separate prerequisites. This module does not grant
+those permissions or establish browser acceptance.

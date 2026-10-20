@@ -17,6 +17,7 @@ from src.shared.database import get_db
 router = APIRouter(prefix="/internal/v1/product-evaluation", tags=["product-evaluation"])
 EVALUATOR_REGISTRY_ID = "00000000-0000-0000-0000-000000008243"
 RECOVERY_REGISTRY_ID = "00000000-0000-0000-0000-000008243001"
+BROWSER_REGISTRY_ID = "00000000-0000-0000-0000-000008243002"
 CAPABILITY = "internal:product-fixture:retire"
 
 
@@ -43,6 +44,7 @@ async def retire_owned_product(
     role_setting = {
         EVALUATOR_REGISTRY_ID: "ADP_PRODUCT_EVALUATOR_ROLE_ARN",
         RECOVERY_REGISTRY_ID: "ADP_PRODUCT_RECOVERY_ROLE_ARN",
+        BROWSER_REGISTRY_ID: "ADP_PRODUCT_BROWSER_RETIREMENT_ROLE_ARN",
     }.get(getattr(principal, "agent_registry_id", None))
     if role_setting is None:
         raise HTTPException(403, "protected evaluator identity required")

@@ -529,6 +529,12 @@ spec:
                   name: bedrockgateway-runtime-proof
                   key: recovery-role-arn
                   optional: true
+            - name: ADP_PRODUCT_BROWSER_RETIREMENT_ROLE_ARN
+              valueFrom:
+                configMapKeyRef:
+                  name: bedrockgateway-runtime-proof
+                  key: browser-retirement-role-arn
+                  optional: true
             - name: BG_PRODUCT_ONBOARDING_ENABLED
               value: "__BG_PRODUCT_ONBOARDING_ENABLED__"
             - name: FEATURE_ASSISTANT_UI_ENABLED

@@ -194,7 +194,8 @@ get_ssm() { """ + stub
         for name, key in (("ADP_RUNTIME_PROOF_ROLE_ARNS", "reader-role-arns"),
                           ("ADP_RUNTIME_PROOF_INVOKE_URL", "internal-invoke-url"),
                           ("ADP_PRODUCT_EVALUATOR_ROLE_ARN", "evaluator-role-arn"),
-                          ("ADP_PRODUCT_RECOVERY_ROLE_ARN", "recovery-role-arn")):
+                          ("ADP_PRODUCT_RECOVERY_ROLE_ARN", "recovery-role-arn"),
+                          ("ADP_PRODUCT_BROWSER_RETIREMENT_ROLE_ARN", "browser-retirement-role-arn")):
             expected[name] = {"valueFrom": {"configMapKeyRef": {
                 "name": "bedrockgateway-runtime-proof", "key": key, "optional": True,
             }}}

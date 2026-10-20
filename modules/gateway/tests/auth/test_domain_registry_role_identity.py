@@ -88,11 +88,18 @@ def test_paid_request_authority_boundary_rejects_recreated_role(protected_role, 
     assert failure.value.status_code == 403
 
 
-def test_product_evaluator_requires_current_role_even_if_registry_owner_changes():
+@pytest.mark.parametrize(
+    "registry_id",
+    [
+        "00000000-0000-0000-0000-000000008243",
+        "00000000-0000-0000-0000-000008243002",
+    ],
+)
+def test_product_evaluator_requires_current_role_even_if_registry_owner_changes(registry_id):
     arn = "arn:aws:iam::123456789012:role/adp-cli-uplift-eval-instance"
     role_id = "AROA11111111111111111"
     item = {
-        "agent_id": {"S": "00000000-0000-0000-0000-000000008243"},
+        "agent_id": {"S": registry_id},
         "role_arn": {"S": arn},
         "iam_role_id": {"S": role_id},
         "owner": {"S": "different-owner"},

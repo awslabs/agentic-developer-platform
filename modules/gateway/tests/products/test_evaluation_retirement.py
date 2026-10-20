@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import func, select
 
 from src.auth.dependencies import get_current_user
-from src.products.evaluation_cleanup_routes import CAPABILITY, EVALUATOR_REGISTRY_ID, RECOVERY_REGISTRY_ID
+from src.products.evaluation_cleanup_routes import BROWSER_REGISTRY_ID, CAPABILITY, EVALUATOR_REGISTRY_ID, RECOVERY_REGISTRY_ID
 from src.products.models import Product, ProductChange, ProductOnboardingSession, ProductOperation, ProductProjectBinding, Project
 from src.shared.models.organization import Organization, User
 
@@ -325,13 +325,30 @@ async def test_product_wide_history_still_requires_owned_operation(test_client, 
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "registry_id,setting,role_name",
+    [
+        (RECOVERY_REGISTRY_ID, "ADP_PRODUCT_RECOVERY_ROLE_ARN", "product-recovery-retirement"),
+        (BROWSER_REGISTRY_ID, "ADP_PRODUCT_BROWSER_RETIREMENT_ROLE_ARN", "product-browser-retirement"),
+    ],
+)
 @pytest.mark.parametrize("failure", [None, "evaluator-role", "evaluator-registry", "wrong-account", "forged-edge", "unconfigured"])
-async def test_recovery_retirement_requires_its_exact_protected_identity(test_client, db_session, owned, evaluator, monkeypatch, failure):
+async def test_separate_retirement_requires_its_exact_protected_identity(
+    test_client,
+    db_session,
+    owned,
+    evaluator,
+    monkeypatch,
+    failure,
+    registry_id,
+    setting,
+    role_name,
+):
     manifest, _, _ = owned
-    recovery_role = "arn:aws:iam::123456789012:role/product-recovery-retirement"
-    monkeypatch.setenv("ADP_PRODUCT_RECOVERY_ROLE_ARN", recovery_role)
-    evaluator.update(agent_id=RECOVERY_REGISTRY_ID, role_arn=recovery_role)
-    headers = {**HEADERS, "X-Caller-Identity": "arn:aws:sts::123456789012:assumed-role/product-recovery-retirement/recovery"}
+    selected_role = "arn:aws:iam::123456789012:role/" + role_name
+    monkeypatch.setenv(setting, selected_role)
+    evaluator.update(agent_id=registry_id, role_arn=selected_role)
+    headers = {**HEADERS, "X-Caller-Identity": "arn:aws:sts::123456789012:assumed-role/" + role_name + "/retirement"}
     if failure == "evaluator-role":
         headers["X-Caller-Identity"] = CALLER
     elif failure == "evaluator-registry":
@@ -341,7 +358,7 @@ async def test_recovery_retirement_requires_its_exact_protected_identity(test_cl
     elif failure == "forged-edge":
         headers["X-Adp-Edge-Provenance"] = "forged-proof"
     elif failure == "unconfigured":
-        monkeypatch.delenv("ADP_PRODUCT_RECOVERY_ROLE_ARN")
+        monkeypatch.delenv(setting)
     intent = {key: value for key, value in manifest.items() if key not in {"product_id", "project_id"}}
     response = await test_client.post(PATH, json=intent, headers=headers)
     if failure is not None:
