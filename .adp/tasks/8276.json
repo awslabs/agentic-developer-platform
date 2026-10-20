@@ -1,0 +1,768 @@
+{
+  "version": 2,
+  "issue": 8276,
+  "updated_at": "2026-10-20T16:10:42.699Z",
+  "node_address": "product-onboarding-8141/epic-7295/b11-build/v13",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "lineage",
+      "title": "Trace registry changes to their original evidence without altering raw scope",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "dedup",
+      "title": "Count shared work and cost once while preserving dated membership",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "access",
+      "title": "Prevent revoked-scope disclosure and retain deployment and cleanup evidence",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "cli",
+      "title": "Prove the installed CLI and deployed read service agree on authorized context",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c-wire",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "packet",
+      "title": "Publish complete execution evidence for one human BOLT decision",
+      "status": "blocked",
+      "taskIds": [
+        "AC-05-c1",
+        "AC-05-t1",
+        "AC-05-t2",
+        "SCN-05-c1",
+        "SCN-05-t1",
+        "SCN-05-t2"
+      ],
+      "completed": 4,
+      "total": 6
+    },
+    {
+      "id": "scenarios",
+      "title": "Make every acceptance scenario selectable and reproducible",
+      "status": "blocked",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-04-c1",
+        "SCN-04-t1"
+      ],
+      "completed": 4,
+      "total": 8
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Trace dated registry changes to stored context",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Offline behavior retained; relevant registry tests passed on the prepared merge.",
+      "planStep": {
+        "id": "lineage",
+        "title": "Trace registry changes to their original evidence without altering raw scope"
+      },
+      "started_at": "2026-10-20T15:28:26.839Z",
+      "finished_at": "2026-10-20T15:30:56.511Z",
+      "run_id": "orch:8e2f67af-3110-591d-82a9-db90a97a49dc",
+      "attempt": 1,
+      "checkpoint_note": "Offline behavior retained; relevant registry tests passed on the prepared merge."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire ingestion to stored and projected readback",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Offline adapter and projection checks passed; deployed readback remains pending.",
+      "planStep": {
+        "id": "lineage",
+        "title": "Trace registry changes to their original evidence without altering raw scope"
+      },
+      "started_at": "2026-10-20T15:30:56.511Z",
+      "finished_at": "2026-10-20T15:30:56.511Z",
+      "run_id": "orch:8e2f67af-3110-591d-82a9-db90a97a49dc",
+      "attempt": 1,
+      "checkpoint_note": "Offline adapter and projection checks passed; deployed readback remains pending."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Check offline registry lineage and independent readback",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Relevant registry tests passed on the prepared merge.",
+      "planStep": {
+        "id": "lineage",
+        "title": "Trace registry changes to their original evidence without altering raw scope"
+      },
+      "commits": [
+        "03c807f"
+      ],
+      "started_at": "2026-10-20T15:30:56.511Z",
+      "finished_at": "2026-10-20T15:30:56.511Z",
+      "run_id": "orch:8e2f67af-3110-591d-82a9-db90a97a49dc",
+      "attempt": 1,
+      "checkpoint_note": "Relevant registry tests passed on the prepared merge."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run live registry lineage and independent readback",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Verification owner needs matched releases, an owned fixture and independent deployed storage/read-service readback.",
+      "planStep": {
+        "id": "lineage",
+        "title": "Trace registry changes to their original evidence without altering raw scope"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Verification owner needs matched releases, an owned fixture and independent deployed storage/read-service readback."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Preserve dated membership without duplicated work or cost",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Offline replay tests passed on the prepared merge.",
+      "planStep": {
+        "id": "dedup",
+        "title": "Count shared work and cost once while preserving dated membership"
+      },
+      "started_at": "2026-10-20T15:30:56.511Z",
+      "finished_at": "2026-10-20T15:32:13.312Z",
+      "run_id": "orch:8e2f67af-3110-591d-82a9-db90a97a49dc",
+      "attempt": 1,
+      "checkpoint_note": "Offline replay tests passed on the prepared merge."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Assert one native work count and 10.00 USD offline",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Historical and current local query tests passed on the prepared merge.",
+      "planStep": {
+        "id": "dedup",
+        "title": "Count shared work and cost once while preserving dated membership"
+      },
+      "commits": [
+        "304e80f"
+      ],
+      "started_at": "2026-10-20T15:32:13.312Z",
+      "finished_at": "2026-10-20T15:32:13.312Z",
+      "run_id": "orch:8e2f67af-3110-591d-82a9-db90a97a49dc",
+      "attempt": 1,
+      "checkpoint_note": "Historical and current local query tests passed on the prepared merge."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject or quarantine invalid revisions and publishers",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Offline denial and quarantine tests passed on the prepared merge.",
+      "planStep": {
+        "id": "dedup",
+        "title": "Count shared work and cost once while preserving dated membership"
+      },
+      "started_at": "2026-10-20T15:32:13.312Z",
+      "finished_at": "2026-10-20T15:32:13.312Z",
+      "run_id": "orch:8e2f67af-3110-591d-82a9-db90a97a49dc",
+      "attempt": 1,
+      "checkpoint_note": "Offline denial and quarantine tests passed on the prepared merge."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run live replay with independent union readback",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Verification owner needs compatible deployed sources and an owned 10.00 USD fixture.",
+      "planStep": {
+        "id": "dedup",
+        "title": "Count shared work and cost once while preserving dated membership"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Verification owner needs compatible deployed sources and an owned 10.00 USD fixture."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Check scope revocation, attempts, receipts and cleanup",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Local access and receipt-shape checks passed; actual deployment and cleanup remain pending.",
+      "planStep": {
+        "id": "access",
+        "title": "Prevent revoked-scope disclosure and retain deployment and cleanup evidence"
+      },
+      "started_at": "2026-10-20T15:32:13.312Z",
+      "finished_at": "2026-10-20T15:34:27.648Z",
+      "run_id": "orch:8e2f67af-3110-591d-82a9-db90a97a49dc",
+      "attempt": 1,
+      "checkpoint_note": "Local access and receipt-shape checks passed; actual deployment and cleanup remain pending."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Check two-scope denial offline",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Offline scope-denial tests passed on the prepared merge.",
+      "planStep": {
+        "id": "access",
+        "title": "Prevent revoked-scope disclosure and retain deployment and cleanup evidence"
+      },
+      "commits": [
+        "7cc2765"
+      ],
+      "started_at": "2026-10-20T15:34:27.648Z",
+      "finished_at": "2026-10-20T15:34:27.648Z",
+      "run_id": "orch:8e2f67af-3110-591d-82a9-db90a97a49dc",
+      "attempt": 1,
+      "checkpoint_note": "Offline scope-denial tests passed on the prepared merge."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Check denied export-shaped request and retained attempts",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Local tests passed. Unsupported export-shaped requests return 404; supported live export remains untested.",
+      "planStep": {
+        "id": "access",
+        "title": "Prevent revoked-scope disclosure and retain deployment and cleanup evidence"
+      },
+      "commits": [
+        "29ad74e"
+      ],
+      "started_at": "2026-10-20T15:34:27.648Z",
+      "finished_at": "2026-10-20T15:35:37.178Z",
+      "run_id": "orch:8e2f67af-3110-591d-82a9-db90a97a49dc",
+      "attempt": 1,
+      "checkpoint_note": "Local tests passed. Unsupported export-shaped requests return 404; supported live export remains untested."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run live revocation, receipt and owned cleanup checks",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Verification owner needs authorized deployment, two scopes and a durable owned-fixture manifest.",
+      "planStep": {
+        "id": "access",
+        "title": "Prevent revoked-scope disclosure and retain deployment and cleanup evidence"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Verification owner needs authorized deployment, two scopes and a durable owned-fixture manifest."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Exercise installed CLI with overlapping Portfolio context",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Local installed-CLI tests passed on the prepared merge.",
+      "planStep": {
+        "id": "cli",
+        "title": "Prove the installed CLI and deployed read service agree on authorized context"
+      },
+      "started_at": "2026-10-20T15:35:37.178Z",
+      "finished_at": "2026-10-20T15:37:54.002Z",
+      "run_id": "orch:8e2f67af-3110-591d-82a9-db90a97a49dc",
+      "attempt": 1,
+      "checkpoint_note": "Local installed-CLI tests passed on the prepared merge."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Connect CLI assertions to read-service readback",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Local independent HTTP comparison passed; deployed receipt remains pending.",
+      "planStep": {
+        "id": "cli",
+        "title": "Prove the installed CLI and deployed read service agree on authorized context"
+      },
+      "started_at": "2026-10-20T15:37:54.002Z",
+      "finished_at": "2026-10-20T15:37:54.002Z",
+      "run_id": "orch:8e2f67af-3110-591d-82a9-db90a97a49dc",
+      "attempt": 1,
+      "checkpoint_note": "Local independent HTTP comparison passed; deployed receipt remains pending."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Check installed CLI lineage, coverage and cost offline",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Passed on the prepared merge.",
+      "planStep": {
+        "id": "cli",
+        "title": "Prove the installed CLI and deployed read service agree on authorized context"
+      },
+      "commits": [
+        "372353f"
+      ],
+      "started_at": "2026-10-20T15:37:54.002Z",
+      "finished_at": "2026-10-20T15:37:54.002Z",
+      "run_id": "orch:8e2f67af-3110-591d-82a9-db90a97a49dc",
+      "attempt": 1,
+      "checkpoint_note": "Passed on the prepared merge."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Check revoked CLI read reveals no protected context",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Local CLI and API denial tests passed on the prepared merge.",
+      "planStep": {
+        "id": "cli",
+        "title": "Prove the installed CLI and deployed read service agree on authorized context"
+      },
+      "commits": [
+        "4f528b2"
+      ],
+      "started_at": "2026-10-20T15:37:54.002Z",
+      "finished_at": "2026-10-20T15:39:12.461Z",
+      "run_id": "orch:8e2f67af-3110-591d-82a9-db90a97a49dc",
+      "attempt": 1,
+      "checkpoint_note": "Local CLI and API denial tests passed on the prepared merge."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run live installed CLI and verify deployment receipts",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Verification owner needs matched deployed Profile, catalog, read-service and installed CLI artifacts.",
+      "planStep": {
+        "id": "cli",
+        "title": "Prove the installed CLI and deployed read service agree on authorized context"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Verification owner needs matched deployed Profile, catalog, read-service and installed CLI artifacts."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Prepare attempt-aware versioned BOLT packet",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Packet assembler tests passed; actual live inputs remain pending.",
+      "planStep": {
+        "id": "packet",
+        "title": "Publish complete execution evidence for one human BOLT decision"
+      },
+      "commits": [
+        "2ef4012"
+      ],
+      "started_at": "2026-10-20T15:39:12.461Z",
+      "finished_at": "2026-10-20T15:43:35.087Z",
+      "run_id": "orch:8e2f67af-3110-591d-82a9-db90a97a49dc",
+      "attempt": 1,
+      "checkpoint_note": "Packet assembler tests passed; actual live inputs remain pending."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Reject incomplete evidence packets",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "Synthetic validation passed on the prepared merge; no live packet generated.",
+      "planStep": {
+        "id": "packet",
+        "title": "Publish complete execution evidence for one human BOLT decision"
+      },
+      "started_at": "2026-10-20T15:43:35.087Z",
+      "finished_at": "2026-10-20T15:43:35.087Z",
+      "run_id": "orch:8e2f67af-3110-591d-82a9-db90a97a49dc",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic validation passed on the prepared merge; no live packet generated."
+    },
+    {
+      "id": "AC-05-t2",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Publish packet from actual deployed runs",
+      "status": "blocked",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "Verification owner needs completed live results and verified cleanup.",
+      "planStep": {
+        "id": "packet",
+        "title": "Publish complete execution evidence for one human BOLT decision"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Verification owner needs completed live results and verified cleanup."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Expose live registry lineage selector with owned controls",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Source-owned snapshot publication, deployed runtime and independent readback remain unestablished.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make every acceptance scenario selectable and reproducible"
+      },
+      "started_at": "2026-10-20T15:43:35.087Z",
+      "finished_at": null,
+      "run_id": "orch:8e2f67af-3110-591d-82a9-db90a97a49dc",
+      "attempt": 1,
+      "checkpoint_note": "Source-owned snapshot publication, deployed runtime and independent readback remain unestablished."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run bounded offline lineage selector",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Pinned fixture-only controls passed on the prepared merge.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make every acceptance scenario selectable and reproducible"
+      },
+      "commits": [
+        "86ae151"
+      ],
+      "started_at": "2026-10-20T15:47:02.942Z",
+      "finished_at": "2026-10-20T15:48:36.166Z",
+      "run_id": "orch:8e2f67af-3110-591d-82a9-db90a97a49dc",
+      "attempt": 1,
+      "checkpoint_note": "Pinned fixture-only controls passed on the prepared merge."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Expose live lineage deduplication selector",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Actual emitter, authorized overlapping-Portfolio fixture and independent deployed readback remain unconfirmed.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make every acceptance scenario selectable and reproducible"
+      },
+      "started_at": "2026-10-20T15:48:36.166Z",
+      "finished_at": null,
+      "run_id": "orch:8e2f67af-3110-591d-82a9-db90a97a49dc",
+      "attempt": 1,
+      "checkpoint_note": "Actual emitter, authorized overlapping-Portfolio fixture and independent deployed readback remain unconfirmed."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run bounded offline deduplication selector",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Pinned fixture-only controls passed on the prepared merge.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make every acceptance scenario selectable and reproducible"
+      },
+      "commits": [
+        "fc1e233"
+      ],
+      "started_at": "2026-10-20T15:49:49.341Z",
+      "finished_at": "2026-10-20T15:49:49.341Z",
+      "run_id": "orch:8e2f67af-3110-591d-82a9-db90a97a49dc",
+      "attempt": 1,
+      "checkpoint_note": "Pinned fixture-only controls passed on the prepared merge."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Expose live access-evidence selector",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Actual emitter receipt, authorized scopes, deployed revocation and durable cleanup path remain unestablished.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make every acceptance scenario selectable and reproducible"
+      },
+      "started_at": "2026-10-20T15:49:49.341Z",
+      "finished_at": null,
+      "run_id": "orch:8e2f67af-3110-591d-82a9-db90a97a49dc",
+      "attempt": 1,
+      "checkpoint_note": "Actual emitter receipt, authorized scopes, deployed revocation and durable cleanup path remain unestablished."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run bounded offline access and cleanup selector",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Local fixture and cleanup tests passed on the prepared merge; deployed cleanup remains unverified.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make every acceptance scenario selectable and reproducible"
+      },
+      "commits": [
+        "55d68a7"
+      ],
+      "started_at": "2026-10-20T15:51:04.712Z",
+      "finished_at": "2026-10-20T15:51:04.712Z",
+      "run_id": "orch:8e2f67af-3110-591d-82a9-db90a97a49dc",
+      "attempt": 1,
+      "checkpoint_note": "Local fixture and cleanup tests passed on the prepared merge; deployed cleanup remains unverified."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Expose live installed-CLI checkpoint selector",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/insights/tests/test_v13_registry.py"
+      ],
+      "note": "Installed-CLI selector remains fixture-only. Matched deployed artifacts, receipts and owned cleanup are unverified.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make every acceptance scenario selectable and reproducible"
+      },
+      "started_at": "2026-10-20T15:51:04.712Z",
+      "finished_at": null,
+      "run_id": "orch:8e2f67af-3110-591d-82a9-db90a97a49dc",
+      "attempt": 1,
+      "checkpoint_note": "Installed-CLI selector remains fixture-only. Matched deployed artifacts, receipts and owned cleanup are unverified."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run installed-CLI selector against offline read-service fixture",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_v13_registry.py"
+      ],
+      "note": "12 V13 registry and 3 I23 tests passed on the prepared merge; results remain fixture-only.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make every acceptance scenario selectable and reproducible"
+      },
+      "commits": [
+        "efa7db5"
+      ],
+      "started_at": "2026-10-20T15:54:00.830Z",
+      "finished_at": "2026-10-20T15:54:00.830Z",
+      "run_id": "orch:8e2f67af-3110-591d-82a9-db90a97a49dc",
+      "attempt": 1,
+      "checkpoint_note": "12 V13 registry and 3 I23 tests passed on the prepared merge; results remain fixture-only."
+    },
+    {
+      "id": "SCN-05-c1",
+      "kind": "code",
+      "criterion": "SCN-05",
+      "title": "Bind human BOLT handoff to exact packet revision",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Offline packet contract tests passed; actual handoff remains pending.",
+      "planStep": {
+        "id": "packet",
+        "title": "Publish complete execution evidence for one human BOLT decision"
+      },
+      "commits": [
+        "9cf673d"
+      ],
+      "started_at": "2026-10-20T15:47:02.942Z",
+      "finished_at": "2026-10-20T15:47:02.942Z",
+      "run_id": "orch:8e2f67af-3110-591d-82a9-db90a97a49dc",
+      "attempt": 1,
+      "checkpoint_note": "Offline packet contract tests passed; actual handoff remains pending."
+    },
+    {
+      "id": "SCN-05-t1",
+      "kind": "test",
+      "criterion": "SCN-05",
+      "title": "Check actual packet before human handoff",
+      "status": "blocked",
+      "covers": [
+        "SCN-05-c1"
+      ],
+      "files": [],
+      "note": "Verification owner must check and hand off the actual packet; human decision follows.",
+      "planStep": {
+        "id": "packet",
+        "title": "Publish complete execution evidence for one human BOLT decision"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Verification owner must check and hand off the actual packet; human decision follows."
+    },
+    {
+      "id": "SCN-05-t2",
+      "kind": "test",
+      "criterion": "SCN-05",
+      "title": "Reject altered or incomplete packet revisions offline",
+      "status": "done",
+      "covers": [
+        "SCN-05-c1"
+      ],
+      "files": [],
+      "note": "Synthetic packet tests passed on the prepared merge.",
+      "planStep": {
+        "id": "packet",
+        "title": "Publish complete execution evidence for one human BOLT decision"
+      },
+      "started_at": "2026-10-20T15:47:02.942Z",
+      "finished_at": "2026-10-20T15:47:02.942Z",
+      "run_id": "orch:8e2f67af-3110-591d-82a9-db90a97a49dc",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic packet tests passed on the prepared merge."
+    }
+  ]
+}
