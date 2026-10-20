@@ -15,10 +15,11 @@ from sqlalchemy import delete, select
 
 from src.orchestration.execution_policy import Action, ExecutionPolicy, UserCredentialAuthority, stamp_policy
 from src.orchestration.models import OrchestrationAcceptedPlan
-from src.orchestration.user_credentials import validate_user_credential_authority
+from src.orchestration.user_credentials import resolve_user_credential, validate_user_credential_authority
 from src.shared.database import get_db
 from src.shared.models.audit import AuditLog
 from src.shared.models.onboarding import TenantMembership
+from src.shared.models.organization import User
 from src.shared.models.vault import UserCredential
 from src.shared.services.credential_resolver import CredentialNotFoundError
 from tests.auth.proxy_stream import stream_from_request
@@ -355,6 +356,37 @@ async def test_credential_selection_must_be_accessible_at_acceptance(broker):
     await broker.db.execute(delete(UserCredential).where(UserCredential.id == broker.cred.id))
     with pytest.raises(CredentialNotFoundError):
         await validate_user_credential_authority(broker.db, policy=policy(), user_id=APPROVER)
+
+
+async def test_login_subject_resolves_the_plan_owners_existing_vault_credential(broker):
+    owner = await broker.db.get(User, APPROVER)
+    owner.cognito_sub = "plan-owner-login-subject"
+    await broker.db.flush()
+
+    await validate_user_credential_authority(broker.db, policy=policy(), user_id=owner.cognito_sub)
+    selected = await resolve_user_credential(broker.db, org_id=ORG_A, user_id=owner.cognito_sub, credential_id=broker.cred.id)
+    assert selected.id == broker.cred.id
+    assert selected.user_id == APPROVER
+    assert selected.org_id == ORG_A
+
+
+@pytest.mark.parametrize("owner_reference", ["plan-owner-login-subject", APPROVER])
+@pytest.mark.parametrize("denial", ["another_owner", "another_tenant", "missing_user"])
+async def test_login_resolution_preserves_credential_ownership_and_tenant_scope(broker, owner_reference, denial):
+    owner = await broker.db.get(User, APPROVER)
+    owner.cognito_sub = "plan-owner-login-subject"
+    if denial == "another_owner":
+        # The selected credential may exist in the tenant without belonging to
+        # the authenticated plan owner. An exact ID is not an ACL bypass.
+        broker.cred.user_id = "another-vault-owner"
+    elif denial == "another_tenant":
+        broker.cred.org_id = "another-tenant"
+    else:
+        owner_reference = "unknown-login-subject"
+    await broker.db.flush()
+
+    with pytest.raises(CredentialNotFoundError):
+        await resolve_user_credential(broker.db, org_id=ORG_A, user_id=owner_reference, credential_id=broker.cred.id)
 
 
 @pytest.mark.parametrize("removed", [True, False])
