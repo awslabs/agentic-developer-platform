@@ -4,7 +4,9 @@ Crew uses a dedicated HTTPS origin rather than a path below the ADP frontend.
 The gateway infrastructure offers two shapes for that origin, selected with
 `crew_dashboard_edge` once `crew_dashboard_enabled = true`; both write
 `/adp/<env>/gateway/crew-dashboard-origin`, which the deployment renders into the
-gateway's `CREW_DASHBOARD_ORIGIN`, and both reach the same gateway service, whose
+gateway's `CREW_DASHBOARD_ORIGIN` (Deployment env and the shared ConfigMap, because the
+Dev Box controller reads the origin from the ConfigMap to configure each host's Kiro Crew
+`dashboard.url`), and both reach the same gateway service, whose
 Crew proxy selects the dashboard by the request's `Host` header.
 
 | Mode | `crew_dashboard_edge` | Needs | Edge resources | Idle streams |

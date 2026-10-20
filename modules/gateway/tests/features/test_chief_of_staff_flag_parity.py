@@ -20,6 +20,7 @@ INFRA = REPO_ROOT / "modules/gateway/infra/chief-of-staff-flags.tf"
 CREW_CHECKPOINTS_INFRA = REPO_ROOT / "modules/gateway/infra/crew-checkpoints.tf"
 AGENTCORE_MEMORY_INFRA = REPO_ROOT / "modules/gateway/infra/agentcore-memory.tf"
 TOOLS_CONSENT_INFRA = REPO_ROOT / "modules/gateway/infra/tools-consent.tf"
+CREW_DASHBOARD_INFRA = REPO_ROOT / "modules/gateway/infra/crew-dashboard.tf"
 DEV_TFVARS = REPO_ROOT / "environments/dev/modules/gateway.tfvars"
 MODEL_PROBE_INFRA = REPO_ROOT / "modules/gateway/infra/model-probe.tf"
 DEV_WEBHOOK_TFVARS = REPO_ROOT / "environments/dev/modules/webhook-ingress.tfvars"
@@ -75,6 +76,10 @@ def test_gateway_infra_declares_the_parameter(parameter):
 CONFIGMAP_VALUES = {
     "CREW_PROXY_KEEPALIVE_SECONDS": ("crew-proxy-keepalive-seconds", INFRA),
     "CREW_PROXY_MAX_CONN_PER_USER": ("crew-proxy-max-conn-per-user", INFRA),
+    # #8223 cause 20: the Dev Box controller only sees the ConfigMap, so the Crew dashboard
+    # switch and edge origin are rendered there too (the Deployment env keeps its own copy).
+    "FEATURE_CREW_DASHBOARD": ("feature-crew-dashboard", INFRA),
+    "CREW_DASHBOARD_ORIGIN": ("crew-dashboard-origin", CREW_DASHBOARD_INFRA),
     "ADP_CREW_CHECKPOINTS_ENABLED": ("crew-checkpoints-enabled", CREW_CHECKPOINTS_INFRA),
     "ADP_CREW_CHECKPOINT_BUCKET": ("crew-checkpoint-bucket", CREW_CHECKPOINTS_INFRA),
     "ADP_CREW_CHECKPOINT_RETENTION_SECONDS": ("crew-checkpoint-retention-seconds", CREW_CHECKPOINTS_INFRA),
@@ -110,6 +115,9 @@ def test_both_renderers_apply_the_same_defaults_when_a_parameter_is_absent(rende
     assert '/gateway/crew-proxy-keepalive-seconds" "25")' in source
     assert '/gateway/crew-proxy-max-conn-per-user" "64")' in source
     assert '/gateway/crew-checkpoints-enabled" "false")' in source
+    # #8223 cause 20: dashboard switch off and no origin unless gateway infra published them.
+    assert '/gateway/feature-crew-dashboard" "false")' in source
+    assert '/gateway/crew-dashboard-origin" "")' in source
     # #8387: consent is granted by default; the Terraform default agrees.
     assert '/gateway/tools-consent-default" "granted")' in source
     assert 'default     = "granted"' in TOOLS_CONSENT_INFRA.read_text()

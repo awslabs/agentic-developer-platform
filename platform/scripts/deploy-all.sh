@@ -1385,6 +1385,13 @@ print(value[0]["address"] if isinstance(value, list) and value else value or "lo
   [[ "$CREW_PROXY_MAX_CONN_PER_USER" =~ ^[0-9]+$ ]] || CREW_PROXY_MAX_CONN_PER_USER="64"
   ADP_CREW_CHECKPOINTS_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/crew-checkpoints-enabled" "false")
   [ "$ADP_CREW_CHECKPOINTS_ENABLED" = "true" ] || ADP_CREW_CHECKPOINTS_ENABLED="false"
+  # The Dev Box controller reads the Crew dashboard switch and edge origin from this
+  # ConfigMap (it has no Deployment env of its own); same parameters as the Deployment
+  # render later in this step (#8223 cause 20).
+  FEATURE_CREW_DASHBOARD=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/feature-crew-dashboard" "false")
+  [ -n "$FEATURE_CREW_DASHBOARD" ] && [ "$FEATURE_CREW_DASHBOARD" != "None" ] || FEATURE_CREW_DASHBOARD="false"
+  CREW_DASHBOARD_ORIGIN=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/crew-dashboard-origin" "")
+  if [ "$CREW_DASHBOARD_ORIGIN" = "None" ]; then CREW_DASHBOARD_ORIGIN=""; fi
   # #8387: tools consent posture; anything but granted|explicit falls back to granted (the code fails closed on invalid values).
   ADP_TOOLS_CONSENT_DEFAULT=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/tools-consent-default" "granted")
   [[ "$ADP_TOOLS_CONSENT_DEFAULT" =~ ^(granted|explicit)$ ]] || ADP_TOOLS_CONSENT_DEFAULT="granted"
@@ -1688,6 +1695,8 @@ print(json.dumps(v, separators=(",", ":")))')
       -e "s|__AGENT_TASK_SOURCE_ISOLATION_CONFIRMED__|${AGENT_TASK_SOURCE_ISOLATION_CONFIRMED}|g" \
       -e "s|__CREW_PROXY_KEEPALIVE_SECONDS__|${CREW_PROXY_KEEPALIVE_SECONDS}|g" \
       -e "s|__CREW_PROXY_MAX_CONN_PER_USER__|${CREW_PROXY_MAX_CONN_PER_USER}|g" \
+      -e "s|__FEATURE_CREW_DASHBOARD__|${FEATURE_CREW_DASHBOARD}|g" \
+      -e "s|__CREW_DASHBOARD_ORIGIN__|${CREW_DASHBOARD_ORIGIN}|g" \
       -e "s|__ADP_CREW_CHECKPOINTS_ENABLED__|${ADP_CREW_CHECKPOINTS_ENABLED}|g" \
       -e "s|__ADP_CREW_CHECKPOINT_BUCKET__|${ADP_CREW_CHECKPOINT_BUCKET}|g" \
       -e "s|__ADP_CREW_CHECKPOINT_RETENTION_SECONDS__|${ADP_CREW_CHECKPOINT_RETENTION_SECONDS}|g" \

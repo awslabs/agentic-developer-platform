@@ -694,6 +694,16 @@ The controller passes the gateway's `CREW_DASHBOARD_ORIGIN` to the host as
 `dashboard.url`, whose derived Host allow-list is what the browser must match when it
 arrives through the edge (cause 20). Bundles that predate the variable ignore it.
 
+The controller has no Deployment env of its own: it reads `CREW_DASHBOARD_ORIGIN` and
+`FEATURE_CREW_DASHBOARD` from the shared `bedrockgateway-config` ConfigMap, which both
+gateway renderers fill from SSM `/adp/<env>/gateway/crew-dashboard-origin` and
+`feature-crew-dashboard` (the same parameters the gateway Deployment env uses). When the
+dashboard feature is on and the origin is missing or malformed, readiness refuses the tick
+with the event `crew_dashboard_origin_missing` on the box's current operation and a
+controller warning, and retries on the next tick, instead of configuring a loopback
+`dashboard.url` that the edge can never match. With the feature off, the host is
+configured without an origin as before.
+
 ### Checkpoints from the box (#8379)
 
 The retained disk protects the Crew home against stop/start and Replace, not against

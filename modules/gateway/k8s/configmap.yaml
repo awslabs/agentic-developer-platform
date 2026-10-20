@@ -595,6 +595,13 @@ data:
   # deployment.yaml, rendered from the same parameter and dropped when it is 0.
   CREW_PROXY_KEEPALIVE_SECONDS: "__CREW_PROXY_KEEPALIVE_SECONDS__"
   CREW_PROXY_MAX_CONN_PER_USER: "__CREW_PROXY_MAX_CONN_PER_USER__"
+  # The Crew dashboard switch and edge origin also live here (not only as gateway
+  # Deployment env) because the Dev Box controller shares this ConfigMap and passes the
+  # origin to each host's `--configure` (#8223 cause 20; 2026-10-20 a fresh box rendered
+  # dashboard.url = 127.0.0.1 because the controller never saw the origin). Same SSM
+  # parameters and defaults as the Deployment render; the Deployment env keeps precedence.
+  FEATURE_CREW_DASHBOARD: "__FEATURE_CREW_DASHBOARD__"
+  CREW_DASHBOARD_ORIGIN: "__CREW_DASHBOARD_ORIGIN__"
 
   # Crew checkpoints (#7902): written by modules/gateway/infra/crew-checkpoints.tf.
   # crew-checkpoints-enabled and crew-checkpoint-retention-seconds (days * 86400)

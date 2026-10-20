@@ -17,11 +17,14 @@ from sqlalchemy import select, update
 from src.cloud_desktop.host_identity import current_host, ec2_crew_allowed, store_host_fingerprint
 from src.shared.models.crew_checkpoint import CrewCheckpoint
 from src.shared.models.crew_executor import CrewExecutor
+from src.shared.models.base import new_uuid, utcnow
 from src.shared.models.dev_box import (
     DevBox,
     DevBoxAccessSession,
     DevBoxDevice,
+    DevBoxEvent,
     DevBoxInstance,
+    DevBoxOperation,
     DevBoxPolicy,
     DevBoxResource,
 )
@@ -281,6 +284,60 @@ def crew_dashboard_origin(environment=None):
     return origin if re.fullmatch(r"https://[a-z0-9][a-z0-9.-]{0,252}", origin) else None
 
 
+CREW_DASHBOARD_ORIGIN_MISSING = "crew_dashboard_origin_missing"
+
+
+def crew_dashboard_feature_enabled(environment=None):
+    """Whether the gateway serves the Crew dashboard (``FEATURE_CREW_DASHBOARD`` = literal ``true``).
+
+    Rendered into the shared ConfigMap from SSM ``feature-crew-dashboard`` by both gateway
+    renderers, so the controller sees the same switch the gateway Deployment does.
+    """
+    return (os.environ if environment is None else environment).get("FEATURE_CREW_DASHBOARD", "").strip() == "true"
+
+
+def dashboard_origin_refusal(environment=None):
+    """``crew_dashboard_origin_missing`` when the dashboard is on but no valid origin is configured.
+
+    A fresh box on dev (2026-10-20, #8223 cause 20) was configured with ``dashboard.url =
+    http://127.0.0.1:5476`` because the controller Deployment only reads the shared ConfigMap and
+    the origin was rendered solely into the gateway Deployment env; the browser then got Kiro
+    Crew's "Host header not allowed". Configuring a loopback dashboard behind the edge is never
+    right while the feature is on, so readiness refuses by name and retries on the next tick.
+    With the feature off, no origin is passed, as before.
+    """
+    if crew_dashboard_feature_enabled(environment) and crew_dashboard_origin(environment) is None:
+        return CREW_DASHBOARD_ORIGIN_MISSING
+    return None
+
+
+async def record_readiness_refusal(db, box, event_type):
+    """Record a named readiness refusal once per generation, on the box's latest operation.
+
+    Events hang off operations (the schema has no box-only event); the current generation's
+    most recent operation is the setup/start/replace that produced this machine. Repeated
+    ticks do not repeat the event. Returns whether an event was written.
+    """
+    operation = await db.scalar(
+        select(DevBoxOperation).where(DevBoxOperation.box_id == box.id, DevBoxOperation.machine_generation == box.machine_generation)
+        .order_by(DevBoxOperation.created_at.desc()).limit(1)
+    )
+    if operation is None:
+        return False
+    already = await db.scalar(
+        select(DevBoxEvent.id).where(DevBoxEvent.box_id == box.id, DevBoxEvent.machine_generation == box.machine_generation,
+                                     DevBoxEvent.event_type == event_type).limit(1)
+    )
+    if already is not None:
+        return False
+    db.add(DevBoxEvent(
+        id=new_uuid(), box_id=box.id, user_id=box.user_id, org_id=box.org_id, deployment_id=box.deployment_id,
+        machine_generation=box.machine_generation, operation_id=operation.id, event_type=event_type, created_at=utcnow(),
+    ))
+    await db.commit()
+    return True
+
+
 def crew_bootstrap_command(launch_template, *, dashboard_origin=None):
     """The host bootstrap invocation; the dashboard origin travels as an environment variable.
 
@@ -327,6 +384,17 @@ async def reconcile_host_readiness(session_factory, ec2, ssm, store, instance_id
                 or not instance.certificate_fingerprint
                 or not release_image_matches(box, instance, launch_template)
                 or not await ec2_crew_allowed(db, box.org_id)):
+            return False
+        refusal = dashboard_origin_refusal()
+        if refusal is not None:
+            # Never configure a loopback dashboard behind the edge (#8223 cause 20): name the
+            # refusal on the box's operation and in the log, and retry on the next tick.
+            recorded = await record_readiness_refusal(db, box, refusal)
+            logger.warning(
+                "dev-box readiness refused: box=%s instance=%s reason=%s feature_crew_dashboard=true "
+                "CREW_DASHBOARD_ORIGIN=%r event_recorded=%s",
+                box.id, instance.provider_instance_id, refusal, os.environ.get("CREW_DASHBOARD_ORIGIN", ""), recorded,
+            )
             return False
         access = await db.scalar(select(DevBoxAccessSession).where(
             DevBoxAccessSession.box_id == box.id,
