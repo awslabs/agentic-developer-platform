@@ -18,9 +18,13 @@ expires; replacement connections receive a current token.
 ## Capacity and rollout
 
 The default image runs four workers, so the maximum is 12 connections per pod
-and 144 at the default 12-pod HPA ceiling. Include terminating pods when budgeting
-a rollout: 25 simultaneously live pods would permit 300 connections. That is a
-planning example, not a guarantee that overlapping rollouts cannot create more.
+and 144 at the default 12-pod HPA ceiling. The Deployment rolls with
+`maxSurge: 50%` (6 extra pods at the ceiling, 216 connections) and
+`maxUnavailable: 0`. Include terminating pods when budgeting a rollout: 30
+simultaneously live pods (12 ready + 6 surge + 12 draining) would permit 360
+connections, under the ~450 `max_connections` of the dev `db.t3.medium` with
+headroom for the tick, migrations and operators. That is a planning example,
+not a guarantee that overlapping rollouts cannot create more.
 Inspect live and terminating pods, database `max_connections`, reserved slots,
 other applications and observed usage before deployment. Leave headroom for
 migrations, operators and the tick. Recalculate if worker counts, HPA ceilings,
@@ -38,13 +42,13 @@ not in the shared ConfigMap; the tick Lambda still uses its default `NullPool`.
 Enabling the split requires an operator-owned fleet budget; adding replicas
 does not make the database limit larger.
 
-| HTTP pool mode | Per worker | Four-worker pod | 12 HPA pods | 12 pods + 1 surge | 12 pods + 1 surge + 12 *example* terminating pods |
+| HTTP pool mode | Per worker | Four-worker pod | 12 HPA pods | 12 pods + 6 surge | 12 pods + 6 surge + 12 *example* terminating pods |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Existing combined / rollback | 3 | 12 | 144 | 156 | 300 |
-| Candidate request + accounting | 10 | 40 | 480 | 520 | 1,000 |
+| Existing combined / rollback | 3 | 12 | 144 | 216 | 360 |
+| Candidate request + accounting | 10 | 40 | 480 | 720 | 1,200 |
 
 The last column is only an overlap example, **not** an upper bound: terminating
-pods can overlap a rollout beyond the configured `maxSurge: 1`. For #7034's
+pods can overlap a rollout beyond the configured `maxSurge: 50%`. For #7034's
 fleet worksheet, record the selected revision and worker count, effective
 request/accounting/overflow limits, HPA peak, surge, *measured* terminating
 pods and connection lifetimes. Compute `HTTP maximum = workers × (ready pods +

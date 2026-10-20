@@ -94,15 +94,22 @@ resource "helm_release" "arc_runner_set" {
       # runners, so the ceiling has to move with it or the extra shards just
       # convert test time into queue time.
       #
-      # Cost: minRunners = 0, so idle capacity is free and this only bills during
-      # bursts. But combined with the cpu=4 request below, a full burst now
-      # provisions up to 40 x 4 = 160 vCPU where it previously asked for 40. That
-      # is the deliberate trade -- compute during bursts instead of every
-      # developer waiting in a queue. Raise deliberately, not reflexively: past
-      # ~40 the per-shard overhead floor (~46s of checkout + pip install) means
-      # more runners stop buying wall clock.
+      # Cost: one runner pod stays warm (minRunners = 1); everything above it
+      # only bills during bursts. Combined with the cpu=4 request below, a full
+      # burst provisions up to 40 x 4 = 160 vCPU where it previously asked for
+      # 40. That is the deliberate trade -- compute during bursts instead of
+      # every developer waiting in a queue. Raise deliberately, not reflexively:
+      # past ~40 the per-shard overhead floor (~46s of checkout + pip install)
+      # means more runners stop buying wall clock.
+      #
+      # minRunners 0 -> 1 (2026-10-20): with no idle runner, every deploy job
+      # first waited for ARC to schedule a pod and for that pod to register --
+      # 80 s between the change-detection job finishing and the backend deploy
+      # starting on gateway-deploy run 39371211069. A single warm runner
+      # (cpu=4 / 4Gi requested while idle) removes that wait from the
+      # first job of every workflow; later jobs still scale up as before.
       maxRunners = 40
-      minRunners = 0
+      minRunners = 1
       # Pod template. Always supply the full container spec (image, command,
       # resources) — the chart has no image-only override and overriding
       # `containers` without setting `command` would make pods run the

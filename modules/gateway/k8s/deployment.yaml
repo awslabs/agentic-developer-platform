@@ -12,11 +12,19 @@ spec:
   # field during client-side apply: dropping it can prune the previous value
   # and default the Deployment to one replica.
   replicas: 2
+  # Roll half the fleet at a time. With maxSurge 1 a 12-pod fleet replaced one
+  # pod per ~55 s (startup + readiness), so every gateway deploy spent ~11 min
+  # in the rollout alone (run 39371211069, 2026-10-20). 50% rolls 12 pods in two
+  # waves. maxUnavailable stays 0: no serving capacity is removed until its
+  # replacement is Ready. The database budget for the extra surge pods is
+  # worked through in docs/performance/gateway-database-pooling.md and pinned
+  # by tests/infra/test_gateway_database_pool_budget.py; the surge pods also
+  # need node headroom (6 x 1.5Gi requests at the 12-pod HPA ceiling).
   strategy:
     type: RollingUpdate
     rollingUpdate:
       maxUnavailable: 0
-      maxSurge: 1
+      maxSurge: 50%
   selector:
     matchLabels:
       app: bedrockgateway
@@ -144,16 +152,25 @@ spec:
               mountPath: /tmp
             - name: home
               mountPath: /home/appuser
-          # Startup delay sized for 4 uvicorn workers each registering all
-          # routes from scratch. New modules (vault, internal, connections)
-          # have added ~5-8s to cold start since the last probe tuning.
-          # If startup gets slower again, prefer a startupProbe over raising
-          # these further — cleaner semantic.
+          # Cold start is 4 uvicorn workers each registering every route from
+          # scratch: the master binds within ~3 s, the workers answer ~35 s after
+          # container start (measured 2026-10-20). The startupProbe owns that
+          # window — up to 120 s, polled every 5 s — so readiness and liveness
+          # need no initialDelay and a pod is marked Ready on the first /health
+          # that answers instead of at the next 10 s tick after a 30 s delay. If
+          # startup gets slower again, raise failureThreshold here; leave the
+          # readiness and liveness probes alone.
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 24
           livenessProbe:
             httpGet:
               path: /health
               port: 8080
-            initialDelaySeconds: 60
             periodSeconds: 20
             timeoutSeconds: 5
             failureThreshold: 3
@@ -161,8 +178,7 @@ spec:
             httpGet:
               path: /health
               port: 8080
-            initialDelaySeconds: 30
-            periodSeconds: 10
+            periodSeconds: 5
             timeoutSeconds: 5
             failureThreshold: 3
           envFrom:

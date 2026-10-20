@@ -323,7 +323,11 @@ def test_workflows_serialize_and_pin_release_image():
     assert len({w["concurrency"]["group"] for w in workflows.values()}) == 1
     jobs = workflows["gateway-deploy.yml"]["jobs"]
     assert jobs["finalize-pricing"]["needs"] == ["deploy-backend", "run-migrations"]
-    assert "finalize-pricing" in jobs["smoke-test"]["needs"]
+    # The smoke test checks /access/status and /connections only; it runs beside the
+    # pricing chain, not behind it, so a slow pricing finalize no longer delays the
+    # release signal. Pricing finalize still fails the run on its own.
+    assert jobs["smoke-test"]["needs"] == ["deploy-backend", "deploy-frontend"]
+    assert "finalize-pricing" not in jobs["smoke-test"]["needs"]
     assert jobs["run-migrations"]["with"]["expected_image_digest"] == "${{ needs.deploy-backend.outputs.release_digest }}"
     assert "release_image" not in jobs["deploy-backend"].get("outputs", {})
     finalize = next(step for step in jobs["finalize-pricing"]["steps"] if step.get("name") == "Verify release pricing and enable the schedule")

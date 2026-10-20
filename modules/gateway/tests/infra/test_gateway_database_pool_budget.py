@@ -1,5 +1,6 @@
 """Check the default-off HTTP pool budget against the deployment inputs."""
 
+import math
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -25,7 +26,7 @@ def test_default_off_manifest_and_fleet_budget_have_independent_expected_limits(
     hpa = yaml.safe_load((GATEWAY / "k8s/hpa.yaml").read_text())
     assert '"--workers", "4"' in (GATEWAY / "Dockerfile").read_text()
     assert hpa["spec"]["maxReplicas"] == 12
-    assert deployment["spec"]["strategy"]["rollingUpdate"]["maxSurge"] == 1
+    assert deployment["spec"]["strategy"]["rollingUpdate"]["maxSurge"] == "50%"
     assert {
         key: values[key]
         for key in (
@@ -58,14 +59,22 @@ def test_default_off_manifest_and_fleet_budget_have_independent_expected_limits(
 
     workers = 4
     replicas = hpa["spec"]["maxReplicas"]
-    surge = deployment["spec"]["strategy"]["rollingUpdate"]["maxSurge"]
+    # A percentage maxSurge is rounded up against spec.replicas at the HPA ceiling.
+    surge = math.ceil(replicas * int(deployment["spec"]["strategy"]["rollingUpdate"]["maxSurge"].rstrip("%")) / 100)
+    assert surge == 6
     combined = int(values["BG_RDS_POOL_SIZE"]) + int(values["BG_RDS_POOL_MAX_OVERFLOW"])
     split = int(values["BG_RDS_REQUEST_POOL_SIZE"]) + int(values["BG_RDS_ACCOUNTING_POOL_SIZE"])
     assert (combined, split) == (3, 10)
     assert (combined * workers, split * workers) == (12, 40)
     assert (combined * workers * replicas, split * workers * replicas) == (144, 480)
-    assert (combined * workers * (replicas + surge), split * workers * (replicas + surge)) == (156, 520)
-    assert (combined * workers * (replicas + surge + 12), split * workers * (replicas + surge + 12)) == (300, 1000)
+    assert (combined * workers * (replicas + surge), split * workers * (replicas + surge)) == (216, 720)
+    # Worst plausible rollout overlap (docs/performance/gateway-database-pooling.md):
+    # every old pod still draining while the new fleet plus its surge is up.
+    assert (combined * workers * (replicas + surge + 12), split * workers * (replicas + surge + 12)) == (360, 1200)
+    # bedrockgw-dev-postgres is db.t3.medium (4 GiB): max_connections =
+    # LEAST(DBInstanceClassMemory/9531392, 5000) ~= 450. The combined pool's worst
+    # overlap must leave room for the tick, migrations, operators and reserved slots.
+    assert combined * workers * (replicas + surge + 12) <= 450 - 60
 
 
 @pytest.mark.asyncio
