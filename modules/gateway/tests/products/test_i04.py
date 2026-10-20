@@ -107,6 +107,13 @@ async def test_product_commands_round_trip(test_client, member, tmp_path, monkey
         )
     )["detail"]
     assert updated["revision"] == 2 and updated["product"]["name"] == "Planner v2"
+    first_page = (await invoke("history", *scope, "--limit", "1", "--json"))["detail"]
+    assert first_page["items"][0]["revision"] == 1 and first_page["next_cursor"]
+    second_page = (await invoke("history", *scope, "--limit", "1", "--cursor", first_page["next_cursor"], "--json"))["detail"]
+    assert [item["revision"] for item in second_page["items"]] == [2]
+    assert second_page["items"][0]["event_id"] != first_page["items"][0]["event_id"]
+    frozen = (await invoke("show", *scope, "--revision", "1", "--json"))["detail"]
+    assert frozen["product"]["name"] == "Example Planner" and frozen["revision"] == 1
     archived = (
         await invoke(
             "lifecycle",
@@ -539,6 +546,13 @@ async def cli_install_and_create(test_client, db_session, member, tmp_path, monk
         "install_update_case_12345",
     )
     assert updated["revision"] == 2 and (await test_client.get(url)).json() == updated
+    history = await command("history", *scope, "--limit", "1")
+    assert [change["revision"] for change in history["items"]] == [1]
+    assert history["next_cursor"]
+    second_page = await command("history", *scope, "--limit", "1", "--cursor", history["next_cursor"])
+    assert [change["revision"] for change in second_page["items"]] == [2]
+    frozen = await command("show", *scope, "--revision", "1")
+    assert frozen["product"]["purpose"] == "Coordinate releases"
     archived = await command(
         "lifecycle",
         *scope,
@@ -799,7 +813,10 @@ async def test_project_commands_use_scoped_gateway_ids(test_client, db_session, 
     assert second_id != first_id and new["project"]["name"] == "Beta" and new["product"]["name"] == "Planner"
     assert (await test_client.get(f"/v1/products/{product_id}/projects/{second_id}")).json()["project_id"] == second_id
     history = await invoke(*scope, "bindings", "--product", product_id, "--project", second_id)
-    binding_id = history["items"][-1]["relationship_versions"][0]["binding_id"]
+    version = history["items"][-1]["relationship_versions"][0]
+    binding_id = version["relationship_id"]
+    assert version["to_ref"]["record_id"] == version["to_ref"]["project_id"] == second_id
+    assert version["from_ref"]["record_id"] == product_id
     binding = await db_session.scalar(select(ProductProjectBinding).where(ProductProjectBinding.project_id == second_id))
     assert binding_id == binding.id
     existing_id = "existing-owned-project"

@@ -1,6 +1,6 @@
 """Dated Product binding behavior with independent registry readback."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import func, select
@@ -71,10 +71,10 @@ async def bind_close_history(test_client, db_session, app, owner, monkeypatch):
     assert (await db_session.get(Project, (owner.org_id, new_id))).configuration == configuration
     history = (await test_client.get(f"{path}/{new_id}/bindings")).json()["items"]
     assert [entry["revision"] for entry in history] == [2, 3]
-    assert history[0]["relationship_versions"][0]["binding_id"] == binding.id
+    assert history[0]["relationship_versions"][0]["relationship_id"] == binding.id
     assert history[0]["relationship_versions"][0]["mapping_version"] == "profile-registry-1"
-    assert history[0]["relationship_versions"][0]["valid_from"] == bound_at.isoformat()
-    assert history[1]["relationship_versions"][0]["valid_to"] == closed_at.isoformat()
+    assert history[0]["relationship_versions"][0]["valid_from"] == "2026-01-02T00:00:00Z"
+    assert history[1]["relationship_versions"][0]["valid_to"] == "2026-01-03T00:00:00Z"
     changes = (
         await db_session.scalars(
             select(ProductChange)
@@ -259,6 +259,14 @@ async def shared_team_permissions(test_client, db_session, app, owner, monkeypat
         assert retry.status_code == 200 and retry.json() == changed.json()
     stale = await test_client.patch(f"{second_path}/configuration", json={"name": "Stale update"}, headers=headers(4, "stale_editor_update_01"))
     assert stale.status_code == 412
+    scoped_feed = await test_client.get(f"{second_path}/changes?limit=1")
+    assert scoped_feed.status_code == 200 and scoped_feed.json()["next_cursor"]
+    scoped_cursor = scoped_feed.json()["next_cursor"]
+    assert (await test_client.get(f"{first_path}/changes?limit=1&cursor={scoped_cursor}")).status_code == 400
+    with monkeypatch.context() as readback_clock:
+        readback_clock.setattr("src.products.routes.utcnow", lambda: fixed_at + timedelta(days=1))
+        assert (await test_client.get(f"{second_path}/revisions/5")).json()["project_id"] == second_id
+        assert (await test_client.get(f"{first_path}/revisions/5")).status_code == 404
     denied = await test_client.patch(first_path, json={"team_id": "owner-only-team"}, headers=headers(5, "editor_team_denied_01"))
     assert denied.status_code == 403 and denied.json()["detail"]["code"] == "permission_denied"
     assert (await db_session.get(Product, (owner.org_id, product_id))).team_id == owner.team_id
@@ -291,12 +299,15 @@ async def shared_team_permissions(test_client, db_session, app, owner, monkeypat
     for path in (first_path, second_path):
         assert (await test_client.get(path)).status_code == 404
         assert (await test_client.get(f"{path}/bindings")).status_code == 404
+        assert (await test_client.get(f"{path}/changes")).status_code == 404
+        assert (await test_client.get(f"{path}/revisions/4")).status_code == 404
         assert (
             await test_client.patch(
                 f"{path}/configuration", json={"name": "Still denied"}, headers=headers(7, f"revoked_{path.rsplit('/', 1)[-1]}_01")
             )
         ).status_code == 404
     assert (await test_client.get("/v1/projects")).json()["items"] == []
+    assert (await test_client.get(f"{second_path}/changes?limit=1&cursor={scoped_cursor}")).status_code == 404
     assert (
         [await db_session.scalar(select(func.count()).select_from(model)) for model in (ProductOperation, ProductChange)] == before_denial == [7, 7]
     )

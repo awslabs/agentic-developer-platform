@@ -162,9 +162,11 @@ export default function ProductOverview() {
     if (!manageOpen || !isOwner || !productId || !projectId) return;
     let active = true;
     void listProjectBindings(productId, projectId).then((history) => {
-      const versions = history.items.flatMap((item) => item.relationship_versions).filter((version) => version.project_id === projectId);
+      const versions = history.items.flatMap((item) => item.relationship_versions).filter((version) => 'to_ref' in version
+        ? version.to_ref.record_type === 'project' && version.to_ref.record_id === projectId && version.to_ref.project_id === projectId
+        : version.project_id === projectId);
       const current = versions[versions.length - 1];
-      if (active && current && !current.valid_to) setBindingId(current.binding_id);
+      if (active && current && !current.valid_to) setBindingId('relationship_id' in current ? current.relationship_id : current.binding_id);
     }).catch(() => { if (active) setBindingId(null); });
     return () => { active = false; };
   }, [manageOpen, isOwner, productId, projectId, scopeRefresh]);

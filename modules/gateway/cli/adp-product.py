@@ -16,7 +16,7 @@ import adp_common as common
 def parser():
     root = common.Parser(prog="adp product")
     commands = root.add_subparsers(dest="verb", required=True, parser_class=common.Parser)
-    for name in ("list", "create", "show", "update", "lifecycle"):
+    for name in ("list", "create", "show", "history", "update", "lifecycle"):
         command = commands.add_parser(name)
         command.add_argument("--json", action="store_true")
         if name == "list":
@@ -33,11 +33,14 @@ def parser():
             selection.add_argument("--existing-project")
             command.add_argument("--owner")
             command.add_argument("--team")
-        if name in ("show", "update", "lifecycle"):
+        if name in ("show", "history", "update", "lifecycle"):
             command.add_argument("--product", required=True)
             command.add_argument("--project", required=True)
         if name == "show":
             command.add_argument("--revision", type=int)
+        if name == "history":
+            command.add_argument("--cursor")
+            command.add_argument("--limit", type=int, default=50)
         if name == "update":
             command.add_argument("--input", required=True)
         if name == "lifecycle":
@@ -112,7 +115,8 @@ def create_body(args):
     if args.starting_point != "idea" or args.existing_project or args.owner or args.team:
         raise common.CliError(
             "This gateway only supports creating an idea with a new Project; use --input only for the same supported shape.",
-            "unsupported_operation", 5,
+            "unsupported_operation",
+            5,
         )
     return {
         "name": args.name,
@@ -175,10 +179,17 @@ def execute(args, client):
         path += "/" + identifier(args.product) + "/projects/" + identifier(args.project)
         if args.verb == "show":
             if args.revision is not None:
-                if args.revision < 1:
-                    usage("--revision must be positive.")
+                if not 1 <= args.revision <= 9007199254740991:
+                    usage("--revision must be a positive profile revision.")
                 path += "/revisions/" + str(args.revision)
             result = client.request("GET", path)
+        elif args.verb == "history":
+            if not 1 <= args.limit <= 100:
+                usage("--limit must be between 1 and 100.")
+            query = {"limit": args.limit}
+            if args.cursor is not None:
+                query["cursor"] = args.cursor
+            result = client.request("GET", path + "/changes?" + urlencode(query))
         else:
             headers = mutation_headers(args)
             if args.verb == "update":

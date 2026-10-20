@@ -45,7 +45,10 @@ export async function listProductScopes(productId: string): Promise<string[]> {
 export interface GovernedProject { id: string; name: string; product_id: string | null }
 export interface ProjectPage { items: GovernedProject[]; next_cursor: string | null }
 
-export interface ProjectBindingVersion { binding_id: string; project_id: string; valid_to?: string }
+export type ProjectBindingVersion = { valid_to?: string } & (
+  | { binding_id: string; project_id: string }
+  | { relationship_id: string; to_ref: { record_type: 'project'; record_id: string; project_id: string } }
+);
 export interface ProjectBindingHistory { items: { relationship_versions: ProjectBindingVersion[] }[] }
 
 export const listProjectBindings = (productId: string, projectId: string) =>

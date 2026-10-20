@@ -242,7 +242,10 @@ async def scope_drafts_and_links(test_client, db_session, scope_owner, tmp_path,
     history = await invoke("project", "bindings", "--product", product_id, "--project", existing_id)
     observed = (await test_client.get(f"/v1/products/{product_id}/projects/{existing_id}/bindings")).json()
     assert history == observed
-    binding_id = history["items"][0]["relationship_versions"][0]["binding_id"]
+    version = history["items"][0]["relationship_versions"][0]
+    binding_id = version["relationship_id"]
+    assert version["to_ref"]["record_id"] == version["to_ref"]["project_id"] == existing_id
+    assert version["from_ref"]["record_id"] == product_id
     binding = await db_session.scalar(select(ProductProjectBinding).where(ProductProjectBinding.project_id == existing_id))
     assert binding.id == binding_id and binding.valid_from.replace(tzinfo=UTC) == observed_at
     assert binding.valid_to is None
@@ -261,7 +264,7 @@ async def scope_drafts_and_links(test_client, db_session, scope_owner, tmp_path,
     )
     assert remaining["project_id"] == first_id and remaining["revision"] == 3
     history_after = await invoke("project", "bindings", "--product", product_id, "--project", existing_id)
-    assert history_after["items"][-1]["relationship_versions"][0]["binding_id"] == binding_id
+    assert history_after["items"][-1]["relationship_versions"][0]["relationship_id"] == binding_id
     assert history_after["items"][-1]["relationship_versions"][0]["valid_to"]
     await db_session.refresh(binding)
     assert binding.valid_to is not None and binding.valid_to > binding.valid_from

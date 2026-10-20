@@ -78,7 +78,7 @@ describe('Product screens', () => {
     expect(screen.queryByText(/hidden|more available|total projects/i)).not.toBeInTheDocument();
   });
 
-  it('adds a second Project from More options and switches to its scoped profile', async () => {
+  it.each(['legacy', 'registry'])('adds a second Project from More options using %s binding history and switches to its scoped profile', async (format) => {
     const user = userEvent.setup();
     const owner = { ...profile, project: { id: 'project-1', name: 'Alpha' }, product: { ...profile.product, owner_ref: { kind: 'user', id: 'actor-a' } } };
     const second = { ...owner, project_id: 'project-2', project: { id: 'project-2', name: 'Beta' }, revision: 2 };
@@ -86,7 +86,10 @@ describe('Product screens', () => {
     vi.mocked(createScope).mockResolvedValue(second);
     vi.mocked(listProductScopes).mockResolvedValueOnce(['project-1']).mockResolvedValue(['project-1', 'project-2']);
     renderRoutes('/products/product-1/projects/project-1');
-    vi.mocked(listProjectBindings).mockResolvedValue({ items: [{ relationship_versions: [{ binding_id: 'binding-alpha', project_id: 'project-1' }] }] });
+    vi.mocked(listProjectBindings).mockResolvedValue({ items: [{ relationship_versions: [format === 'legacy'
+      ? { binding_id: 'binding-alpha', project_id: 'project-1' }
+      : { relationship_id: 'binding-alpha', to_ref: { record_type: 'project', record_id: 'project-1', project_id: 'project-1' } },
+    ] }] });
     await user.click(await screen.findByText('More options'));
     expect(await screen.findByText('Binding ID: binding-alpha')).toBeInTheDocument();
     await user.type(screen.getByRole('textbox', { name: 'New Project name' }), 'Beta');

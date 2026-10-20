@@ -51,6 +51,34 @@ router = APIRouter(prefix="/v1/products", tags=["products"], route_class=Product
 KEY_PATTERN = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
 
 
+def registry_relationship(binding: ProductProjectBinding, event_id: str, recorded_at: datetime) -> dict:
+    reference = {
+        "tenant_id": binding.tenant_id,
+        "project_id": binding.project_id,
+        "source_connection_id": binding.source_connection_id,
+        "record_revision": event_id,
+    }
+    product_ref = {**reference, "record_type": "product", "record_id": binding.product_id}
+    project_ref = {**reference, "record_type": "project", "record_id": binding.project_id}
+    version = {
+        "relationship_id": binding.id,
+        "relationship_type": "product_project",
+        "from_ref": product_ref,
+        "to_ref": project_ref,
+        "valid_from": binding.valid_from.astimezone(UTC).isoformat().replace("+00:00", "Z"),
+        "recorded_at": recorded_at.astimezone(UTC).isoformat().replace("+00:00", "Z"),
+        "mapping_version": binding.mapping_version,
+        "source_refs": [product_ref, project_ref],
+        "source_connection_id": binding.source_connection_id,
+        "relationship_revision": str(binding.relationship_revision),
+    }
+    if binding.valid_to is not None:
+        version["valid_to"] = binding.valid_to.astimezone(UTC).isoformat().replace("+00:00", "Z")
+    if binding.supersedes_revision is not None:
+        version["supersedes_revision"] = str(binding.supersedes_revision)
+    return version
+
+
 def require_profile_admission():
     if not _is_enabled_strict("BG_PRODUCT_PROFILE_ENABLED"):
         raise HTTPException(503, detail={"code": "product_profile_disabled"})
@@ -162,6 +190,24 @@ def profile(product: Product, project: Project) -> dict:
     }
 
 
+async def scoped_snapshots(db: AsyncSession, product: Product) -> dict:
+    projects = (
+        await db.scalars(
+            select(Project)
+            .join(
+                ProductProjectBinding,
+                (ProductProjectBinding.tenant_id == Project.tenant_id) & (ProductProjectBinding.project_id == Project.id),
+            )
+            .where(
+                ProductProjectBinding.tenant_id == product.tenant_id,
+                ProductProjectBinding.product_id == product.id,
+                ProductProjectBinding.valid_to.is_(None),
+            )
+        )
+    ).all()
+    return {"scope_snapshots": {project.id: profile(product, project) for project in projects}}
+
+
 @router.post("", status_code=201, operation_id="createProduct", dependencies=[Depends(require_profile_admission)])
 async def create_product(
     request: CreateProduct,
@@ -223,6 +269,9 @@ async def create_product(
         tenant_id=actor.org_id,
         product_id=product.id,
         project_id=project.id,
+        relationship_revision=1,
+        mapping_version="profile-registry-1",
+        source_connection_id="adp.profile",
         valid_from=now,
         recorded_at=now,
         provenance={"actor_id": member.id, "source": "direct_input"},
@@ -240,6 +289,7 @@ async def create_product(
         expires_at=now + timedelta(days=1),
     )
     change = ProductChange(
+        id=new_uuid(),
         tenant_id=actor.org_id,
         product_id=product.id,
         project_id=project.id,
@@ -249,16 +299,9 @@ async def create_product(
         changed_paths=["/product", "/project"],
         snapshot={},
         recorded_at=now,
-        relationship_versions=[
-            {
-                "binding_id": binding.id,
-                "product_id": product.id,
-                "project_id": project.id,
-                "valid_from": now.isoformat(),
-                "mapping_version": binding.mapping_version,
-            }
-        ],
+        relationship_versions=[],
     )
+    change.relationship_versions = [registry_relationship(binding, change.id, now)]
     operation.receipt = {"product_id": product.id, "project_id": project.id, "revision": 1}
     try:
         db.add_all([product, project, binding, operation, change])
@@ -424,12 +467,12 @@ async def update_product(
     change = ProductChange(
         tenant_id=actor.org_id,
         product_id=product_id,
-        project_id=project_id,
+        project_id=None,
         revision=product.revision,
         actor_id=member.id,
         operation_id=operation.id,
         changed_paths=[f"/product/{field}" for field in changed],
-        snapshot=result,
+        snapshot={**result, **await scoped_snapshots(db, product)},
     )
     db.add_all([operation, change])
     try:
@@ -567,12 +610,12 @@ async def change_lifecycle(
     change = ProductChange(
         tenant_id=actor.org_id,
         product_id=product_id,
-        project_id=project_id,
+        project_id=None,
         revision=product.revision,
         actor_id=member.id,
         operation_id=operation.id,
         changed_paths=["/product/archived_at"],
-        snapshot=snapshot,
+        snapshot={**snapshot, **await scoped_snapshots(db, product)},
     )
     db.add_all([operation, change])
     try:
@@ -594,6 +637,34 @@ def change_cursor(payload: list, secret: str) -> str:
     return f"{encoded}.{signature}"
 
 
+def change_in_project(project_id: str):
+    return or_(
+        ProductChange.project_id == project_id,
+        and_(
+            ProductChange.project_id.is_(None),
+            ProductChange.snapshot["scope_snapshots"][project_id].as_string().is_not(None),
+        ),
+    )
+
+
+def authorized_profile_ref(reference: dict, tenant_id: str, project_id: str) -> bool:
+    return (
+        reference.get("tenant_id") == tenant_id
+        and reference.get("project_id") == project_id
+        and reference.get("source_connection_id") == "adp.profile"
+    )
+
+
+def has_unverified_source(value, tenant_id: str, project_id: str) -> bool:
+    if isinstance(value, list):
+        return any(has_unverified_source(item, tenant_id, project_id) for item in value)
+    if isinstance(value, dict):
+        if {"tenant_id", "project_id", "source_connection_id", "record_id", "record_revision"} <= value.keys():
+            return not authorized_profile_ref(value, tenant_id, project_id)
+        return any(has_unverified_source(item, tenant_id, project_id) for item in value.values())
+    return False
+
+
 @router.get("/{product_id}/projects/{project_id}/changes", operation_id="listChanges")
 async def list_changes(
     product_id: str,
@@ -604,32 +675,42 @@ async def list_changes(
     db: AsyncSession = Depends(get_db),
     actor: TokenContext = Depends(get_current_user),
 ):
-    member, product, _ = await scoped_product(db, actor, product_id, project_id)
+    try:
+        member, product, _ = await scoped_product(db, actor, product_id, project_id)
+    except HTTPException as error:
+        if error.status_code != 404:
+            raise
+        member, product, _ = await binding_owner(db, actor, product_id, project_id)
     secret = get_settings().token_secret_key
     if not secret:
         raise HTTPException(503, detail={"code": "dependency_unavailable"})
     lower, upper = 0, product.revision
+    expires_at = utcnow() + timedelta(minutes=15)
     if cursor is not None:
         try:
+            if len(cursor) > 2048:
+                raise ValueError("cursor too long")
             encoded, signature = cursor.split(".", 1)
-            if not hmac.compare_digest(change_cursor(json.loads(base64.urlsafe_b64decode(encoded + "==")), secret), cursor):
+            expected = hmac.new(secret.encode(), encoded.encode(), hashlib.sha256).hexdigest()
+            if not hmac.compare_digest(expected, signature):
                 raise ValueError("invalid signature")
-            tenant, principal, product_key, project_key, lower, upper, expires = json.loads(base64.urlsafe_b64decode(encoded + "=="))
-            if (tenant, principal, product_key, project_key) != (actor.org_id, member.id, product_id, project_id):
+            tenant, principal, product_key, project_key, page_limit, lower, upper, expires = json.loads(base64.urlsafe_b64decode(encoded + "=="))
+            if (tenant, principal, product_key, project_key, page_limit) != (actor.org_id, member.id, product_id, project_id, limit):
                 raise ValueError("invalid scope")
-            if not (isinstance(lower, int) and isinstance(upper, int) and 0 <= lower < upper <= product.revision):
+            if type(lower) is not int or type(upper) is not int or not 0 <= lower < upper <= product.revision:
                 raise ValueError("invalid bounds")
-            if datetime.fromisoformat(expires) <= utcnow():
-                raise ValueError("expired")
+            expires_at = datetime.fromisoformat(expires)
         except (ValueError, TypeError, UnicodeDecodeError, binascii.Error):
             raise HTTPException(400, detail={"code": "invalid_cursor"}) from None
+        if expires_at.tzinfo is None or expires_at <= utcnow():
+            raise HTTPException(410, detail={"code": "revision_expired"})
     changes = (
         await db.scalars(
             select(ProductChange)
             .where(
                 ProductChange.tenant_id == actor.org_id,
                 ProductChange.product_id == product_id,
-                or_(ProductChange.project_id == project_id, ProductChange.project_id.is_(None)),
+                change_in_project(project_id),
                 ProductChange.revision > lower,
                 ProductChange.revision <= upper,
             )
@@ -646,9 +727,10 @@ async def list_changes(
                 member.id,
                 product_id,
                 project_id,
+                limit,
                 visible[-1].revision,
                 upper,
-                (utcnow() + timedelta(minutes=15)).isoformat(),
+                expires_at.isoformat(),
             ],
             secret,
         )
@@ -664,7 +746,23 @@ async def list_changes(
                 "revision": change.revision,
                 "actor_ref": {"kind": "user", "id": change.actor_id},
                 "changed_paths": [path for path in change.changed_paths if path.startswith(("/product", "/project"))],
-                "recorded_at": change.recorded_at.replace(tzinfo=UTC).isoformat(),
+                "recorded_at": change.recorded_at.replace(tzinfo=UTC).isoformat().replace("+00:00", "Z"),
+                "source_revisions": [
+                    reference
+                    for reference in change.source_revisions
+                    if isinstance(reference, dict) and authorized_profile_ref(reference, actor.org_id, project_id)
+                ],
+                "relationship_versions": [
+                    version
+                    for version in change.relationship_versions
+                    if isinstance(version, dict)
+                    and authorized_profile_ref(version.get("from_ref", {}), actor.org_id, project_id)
+                    and authorized_profile_ref(version.get("to_ref", {}), actor.org_id, project_id)
+                    and all(
+                        isinstance(reference, dict) and authorized_profile_ref(reference, actor.org_id, project_id)
+                        for reference in version.get("source_refs", [])
+                    )
+                ],
             }
             for change in visible
         ],
@@ -681,12 +779,18 @@ async def get_revision(
     db: AsyncSession = Depends(get_db),
     actor: TokenContext = Depends(get_current_user),
 ):
-    _, product, project = await scoped_product(db, actor, product_id, project_id)
+    try:
+        _, product, project = await scoped_product(db, actor, product_id, project_id)
+    except HTTPException as error:
+        if error.status_code != 404:
+            raise
+        _, product, project = await binding_owner(db, actor, product_id, project_id)
     change = await db.scalar(
         select(ProductChange).where(
             ProductChange.tenant_id == actor.org_id,
             ProductChange.product_id == product_id,
             ProductChange.revision == revision,
+            change_in_project(project_id),
         )
     )
     if change is None or revision < 1 or revision > product.revision:
@@ -694,6 +798,10 @@ async def get_revision(
     if not change.snapshot or change.recorded_at.replace(tzinfo=UTC) <= utcnow() - timedelta(days=90):
         raise HTTPException(410, detail={"code": "revision_expired"})
     snapshot = json.loads(json.dumps(change.snapshot))
+    if "scope_snapshots" in snapshot:
+        snapshot = snapshot["scope_snapshots"].get(project_id, {})
+    if has_unverified_source(snapshot, actor.org_id, project_id):
+        raise HTTPException(404, detail={"code": "not_found"})
     if snapshot.get("project_id") != project_id:
         legacy_fields = ("name", "purpose", "intended_users", "starting_point")
         if not (
@@ -954,43 +1062,29 @@ async def binding_mutation(
         if applied.rowcount != 1:
             raise HTTPException(412, detail={"code": "stale_revision"})
         await db.refresh(product)
-    versions = []
     if new_project_name is not None:
         db.add(project)
         await db.flush()
     if changed and operation_name == "bindProject":
         current = ProductProjectBinding(
+            id=new_uuid(),
             tenant_id=actor.org_id,
             product_id=product_id,
             project_id=project_id,
+            relationship_revision=1,
+            mapping_version="profile-registry-1",
+            source_connection_id="adp.profile",
             valid_from=now,
             recorded_at=now,
             provenance={"actor_id": member.id, "source": "direct_input"},
         )
         db.add(current)
         await db.flush()
-        versions.append(
-            {
-                "binding_id": current.id,
-                "product_id": product_id,
-                "project_id": project_id,
-                "valid_from": now.isoformat(),
-                "mapping_version": current.mapping_version,
-            }
-        )
     elif changed:
         closed_at = max(now, current.valid_from.replace(tzinfo=UTC) + timedelta(microseconds=1))
         current.valid_to = closed_at
-        versions.append(
-            {
-                "binding_id": current.id,
-                "product_id": product_id,
-                "project_id": project_id,
-                "valid_from": current.valid_from.replace(tzinfo=UTC).isoformat(),
-                "valid_to": closed_at.isoformat(),
-                "mapping_version": current.mapping_version,
-            }
-        )
+        current.supersedes_revision = current.relationship_revision
+        current.relationship_revision += 1
     result = profile(product, project if operation_name == "bindProject" else remaining)
     operation = ProductOperation(
         id=new_uuid(),
@@ -1009,20 +1103,21 @@ async def binding_mutation(
         db.add(operation)
         await db.flush()
         if changed:
-            db.add(
-                ProductChange(
-                    tenant_id=actor.org_id,
-                    product_id=product_id,
-                    project_id=project_id,
-                    revision=product.revision,
-                    actor_id=member.id,
-                    operation_id=operation.id,
-                    changed_paths=["/project/binding"],
-                    snapshot=result,
-                    relationship_versions=versions,
-                    recorded_at=now,
-                )
+            change = ProductChange(
+                id=new_uuid(),
+                tenant_id=actor.org_id,
+                product_id=product_id,
+                project_id=project_id,
+                revision=product.revision,
+                actor_id=member.id,
+                operation_id=operation.id,
+                changed_paths=["/project/binding"],
+                snapshot=profile(product, project) if operation_name == "unbindProject" else result,
+                relationship_versions=[],
+                recorded_at=now,
             )
+            change.relationship_versions = [registry_relationship(current, change.id, now)]
+            db.add(change)
         await db.commit()
     except IntegrityError:
         await db.rollback()

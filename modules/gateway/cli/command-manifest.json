@@ -10939,6 +10939,19 @@
       "tests": ["tests/products/test_i04.py"]
     },
     {
+      "command": "adp product history",
+      "helper": "adp-product.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "product.history",
+      "flags": ["--cursor", "--json", "--limit", "--product", "--project"],
+      "arguments": [],
+      "request": {"kind": "http", "methods": ["GET"], "paths": ["/v1/products/{product_id}/projects/{project_id}/changes"], "schema": "Scoped Product change feed and opaque cursor"},
+      "response": {"stream": "single-json", "schema": "Authorized immutable change references and next cursor in CLI envelope"},
+      "required_capabilities": ["product.history"],
+      "tests": ["tests/products/test_i04.py", "tests/products/test_i16.py"]
+    },
+    {
       "command": "adp product update",
       "helper": "adp-product.py",
       "status": "shipped",

@@ -236,6 +236,7 @@ _READINESS = {
 OPERATIONS = (
     Operation("product.list", summary="List accessible Products"),
     Operation("product.show", summary="Read an accessible Product profile"),
+    Operation("product.history", summary="Read scoped Product change history"),
     Operation("product.create", summary="Create a Product and new Project", feature="BG_PRODUCT_PROFILE_ENABLED", mutates=True),
     Operation("product.update", summary="Update an accessible Product profile", feature="BG_PRODUCT_PROFILE_ENABLED", mutates=True),
     Operation("product.lifecycle", summary="Archive or restore an accessible Product", feature="BG_PRODUCT_PROFILE_ENABLED", mutates=True),

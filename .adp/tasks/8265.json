@@ -1,0 +1,572 @@
+{
+  "version": 2,
+  "issue": 8265,
+  "updated_at": "2026-10-20T04:25:52.252Z",
+  "node_address": "product-onboarding-8141/epic-8141/b09-build/i16",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "history",
+      "title": "Preserve exact Product and Project history so old changes stay readable",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t0",
+        "AC-01-t2",
+        "AC-01-t-postgres",
+        "merge-c1",
+        "merge-t1"
+      ],
+      "completed": 9,
+      "total": 9
+    },
+    {
+      "id": "paging",
+      "title": "Page and replay history without gaps, duplicates or reconstructed snapshots",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "access",
+      "title": "Keep historical results within the caller’s current Project access",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "scenarios",
+      "title": "Prove the published journeys across the API and packaged CLI",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Persist distinct immutable record, link and mapping-policy revision references across edits and rebinds",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/routes.py"
+      ],
+      "note": "Versioned journal preserved through the base integration; PostgreSQL create-and-bind regression passes.",
+      "planStep": {
+        "id": "history",
+        "title": "Preserve exact Product and Project history so old changes stay readable"
+      },
+      "commits": [
+        "0bbe512"
+      ],
+      "started_at": "2026-10-20T02:54:06.113Z",
+      "finished_at": "2026-10-20T02:57:53.178Z",
+      "run_id": "orch:0c2b239d-202f-5575-8844-bd586b1ea605",
+      "attempt": 1,
+      "checkpoint_note": "Versioned journal preserved through the base integration; PostgreSQL create-and-bind regression passes."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Expose scoped change-list and frozen revision readback endpoints",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/routes.py"
+      ],
+      "note": "Existing implementation preserved; relevant history and readback tests pass in the current 155-test run.",
+      "planStep": {
+        "id": "history",
+        "title": "Preserve exact Product and Project history so old changes stay readable"
+      },
+      "commits": [
+        "ddb6735"
+      ],
+      "started_at": "2026-10-20T02:57:53.178Z",
+      "finished_at": "2026-10-20T03:00:35.480Z",
+      "run_id": "orch:0c2b239d-202f-5575-8844-bd586b1ea605",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; relevant history and readback tests pass in the current 155-test run."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect product history and product show --revision to the packaged API client",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-product.py",
+        "modules/gateway/cli/command-manifest.json",
+        "modules/gateway/src/cli_capabilities/contract.py",
+        "modules/gateway/cli/README.md"
+      ],
+      "note": "History commands coexist with the base’s Project commands; CLI and capability tests pass.",
+      "planStep": {
+        "id": "history",
+        "title": "Preserve exact Product and Project history so old changes stay readable"
+      },
+      "commits": [
+        "77b6237"
+      ],
+      "started_at": "2026-10-20T03:00:35.480Z",
+      "finished_at": "2026-10-20T03:02:19.603Z",
+      "run_id": "orch:0c2b239d-202f-5575-8844-bd586b1ea605",
+      "attempt": 1,
+      "checkpoint_note": "History commands coexist with the base’s Project commands; CLI and capability tests pass."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run SCN-01 gateway integration and CLI tests for edit, rebind and independent immutable readback",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i04.py"
+      ],
+      "note": "Revalidated in the current 155-test passing run.",
+      "planStep": {
+        "id": "history",
+        "title": "Preserve exact Product and Project history so old changes stay readable"
+      },
+      "started_at": "2026-10-20T03:02:19.603Z",
+      "finished_at": "2026-10-20T03:02:19.603Z",
+      "run_id": "orch:0c2b239d-202f-5575-8844-bd586b1ea605",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the current 155-test passing run."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Bind opaque cursors to scope and a frozen change watermark with retention expiry",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/routes.py"
+      ],
+      "note": "Cursor implementation preserved; replay and expiry regressions pass.",
+      "planStep": {
+        "id": "paging",
+        "title": "Page and replay history without gaps, duplicates or reconstructed snapshots"
+      },
+      "commits": [
+        "696c2c7"
+      ],
+      "started_at": "2026-10-20T03:02:19.603Z",
+      "finished_at": "2026-10-20T03:04:31.377Z",
+      "run_id": "orch:0c2b239d-202f-5575-8844-bd586b1ea605",
+      "attempt": 1,
+      "checkpoint_note": "Cursor implementation preserved; replay and expiry regressions pass."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run SCN-02 gateway integration replay tests with duplicate delivery and concurrent changes",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i16.py"
+      ],
+      "note": "Revalidated in the current 155-test passing run.",
+      "planStep": {
+        "id": "paging",
+        "title": "Page and replay history without gaps, duplicates or reconstructed snapshots"
+      },
+      "started_at": "2026-10-20T03:04:31.377Z",
+      "finished_at": "2026-10-20T03:04:31.377Z",
+      "run_id": "orch:0c2b239d-202f-5575-8844-bd586b1ea605",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the current 155-test passing run."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway negative tests for expired snapshots and old revision readback returning 410",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i16.py"
+      ],
+      "note": "Revalidated in the current 155-test passing run.",
+      "planStep": {
+        "id": "paging",
+        "title": "Page and replay history without gaps, duplicates or reconstructed snapshots"
+      },
+      "started_at": "2026-10-20T03:04:31.377Z",
+      "finished_at": "2026-10-20T03:04:31.377Z",
+      "run_id": "orch:0c2b239d-202f-5575-8844-bd586b1ea605",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the current 155-test passing run."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Apply live Project authorization to history, counts and historical source fields",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/routes.py"
+      ],
+      "note": "Existing authorization checks preserved; revocation and shared-Product isolation regressions pass.",
+      "planStep": {
+        "id": "access",
+        "title": "Keep historical results within the caller’s current Project access"
+      },
+      "commits": [
+        "9e72bdf"
+      ],
+      "started_at": "2026-10-20T03:04:31.377Z",
+      "finished_at": "2026-10-20T03:10:07.575Z",
+      "run_id": "orch:0c2b239d-202f-5575-8844-bd586b1ea605",
+      "attempt": 1,
+      "checkpoint_note": "Existing authorization checks preserved; revocation and shared-Product isolation regressions pass."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run SCN-03 gateway integration tests for access revocation and shared-Product isolation",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i05.py",
+        "modules/gateway/tests/products/test_i16.py"
+      ],
+      "note": "Revalidated in the current 155-test passing run.",
+      "planStep": {
+        "id": "access",
+        "title": "Keep historical results within the caller’s current Project access"
+      },
+      "started_at": "2026-10-20T03:10:07.575Z",
+      "finished_at": "2026-10-20T03:10:07.575Z",
+      "run_id": "orch:0c2b239d-202f-5575-8844-bd586b1ea605",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the current 155-test passing run."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway negative tests for wrong-scope cursor, counts and source-derived field disclosure",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i05.py",
+        "modules/gateway/tests/products/test_i16.py"
+      ],
+      "note": "Revalidated in the current 155-test passing run.",
+      "planStep": {
+        "id": "access",
+        "title": "Keep historical results within the caller’s current Project access"
+      },
+      "started_at": "2026-10-20T03:10:07.575Z",
+      "finished_at": "2026-10-20T03:10:07.575Z",
+      "run_id": "orch:0c2b239d-202f-5575-8844-bd586b1ea605",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the current 155-test passing run."
+    },
+    {
+      "id": "AC-01-t0",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway binding-version regression tests against local fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i16.py",
+        "modules/gateway/tests/products/test_i05.py"
+      ],
+      "note": "Revalidated in the current 155-test passing run.",
+      "planStep": {
+        "id": "history",
+        "title": "Preserve exact Product and Project history so old changes stay readable"
+      },
+      "started_at": "2026-10-20T02:57:53.178Z",
+      "finished_at": "2026-10-20T02:57:53.178Z",
+      "run_id": "orch:0c2b239d-202f-5575-8844-bd586b1ea605",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the current 155-test passing run."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Connect Product edit, rebind, history and installed CLI readback in one scenario",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i16.py",
+        "modules/gateway/tests/products/conftest.py"
+      ],
+      "note": "Scenario preserved and registered alongside the base’s scope-management selectors.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the published journeys across the API and packaged CLI"
+      },
+      "commits": [
+        "3d78a1d"
+      ],
+      "started_at": "2026-10-20T03:10:07.575Z",
+      "finished_at": "2026-10-20T03:11:47.948Z",
+      "run_id": "orch:0c2b239d-202f-5575-8844-bd586b1ea605",
+      "attempt": 1,
+      "checkpoint_note": "Scenario preserved and registered alongside the base’s scope-management selectors."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run changefeed_immutable_refs automatic integration scenario with local fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i16.py"
+      ],
+      "note": "Named scenario passes in the current 155-test run.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the published journeys across the API and packaged CLI"
+      },
+      "started_at": "2026-10-20T03:11:47.948Z",
+      "finished_at": "2026-10-20T03:11:47.948Z",
+      "run_id": "orch:0c2b239d-202f-5575-8844-bd586b1ea605",
+      "attempt": 1,
+      "checkpoint_note": "Named scenario passes in the current 155-test run."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Connect duplicate delivery, concurrent edits and expired cursors to replay fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i16.py"
+      ],
+      "note": "Existing scenario preserved unchanged.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the published journeys across the API and packaged CLI"
+      },
+      "commits": [
+        "2c40f34"
+      ],
+      "started_at": "2026-10-20T03:11:47.948Z",
+      "finished_at": "2026-10-20T03:13:27.365Z",
+      "run_id": "orch:0c2b239d-202f-5575-8844-bd586b1ea605",
+      "attempt": 1,
+      "checkpoint_note": "Existing scenario preserved unchanged."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run changefeed_replay_retention automatic integration scenario with local fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i16.py"
+      ],
+      "note": "Named scenario passes in the current 155-test run.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the published journeys across the API and packaged CLI"
+      },
+      "started_at": "2026-10-20T03:13:27.365Z",
+      "finished_at": "2026-10-20T03:13:27.365Z",
+      "run_id": "orch:0c2b239d-202f-5575-8844-bd586b1ea605",
+      "attempt": 1,
+      "checkpoint_note": "Named scenario passes in the current 155-test run."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Connect current-access revocation and shared-Product isolation fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i16.py"
+      ],
+      "note": "Existing scenario preserved unchanged.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the published journeys across the API and packaged CLI"
+      },
+      "commits": [
+        "ffca0d4"
+      ],
+      "started_at": "2026-10-20T03:13:27.365Z",
+      "finished_at": "2026-10-20T03:18:48.756Z",
+      "run_id": "orch:0c2b239d-202f-5575-8844-bd586b1ea605",
+      "attempt": 1,
+      "checkpoint_note": "Existing scenario preserved unchanged."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run changefeed_current_access automatic integration scenario with local fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i16.py"
+      ],
+      "note": "Named scenario passes in the current 155-test run.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the published journeys across the API and packaged CLI"
+      },
+      "started_at": "2026-10-20T03:18:48.756Z",
+      "finished_at": "2026-10-20T03:18:48.756Z",
+      "run_id": "orch:0c2b239d-202f-5575-8844-bd586b1ea605",
+      "attempt": 1,
+      "checkpoint_note": "Named scenario passes in the current 155-test run."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway scoped history and immutable revision readback integration tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i16.py"
+      ],
+      "note": "Revalidated in the current 155-test passing run.",
+      "planStep": {
+        "id": "history",
+        "title": "Preserve exact Product and Project history so old changes stay readable"
+      },
+      "started_at": "2026-10-20T03:00:35.480Z",
+      "finished_at": "2026-10-20T03:00:35.480Z",
+      "run_id": "orch:0c2b239d-202f-5575-8844-bd586b1ea605",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the current 155-test passing run."
+    },
+    {
+      "id": "AC-01-t-postgres",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reconcile PostgreSQL mutation assertions with immutable relationship history and verify the failed shard",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_product_mutations_postgres.py"
+      ],
+      "note": "Prior 5,109-test shard verification retained. Expanded PostgreSQL coverage now includes four cases, including create-and-bind; all pass in the current 155-test run. The full shard was not rerun for this merge.",
+      "planStep": {
+        "id": "history",
+        "title": "Preserve exact Product and Project history so old changes stay readable"
+      },
+      "started_at": "2026-10-20T04:15:37.694Z",
+      "finished_at": "2026-10-20T04:15:37.694Z",
+      "run_id": "03750a7d-f153-5f29-8f07-8727c4c8b6c6",
+      "attempt": 1,
+      "checkpoint_note": "Prior 5,109-test shard verification retained. Expanded PostgreSQL coverage now includes four cases, including create-and-bind; all pass in the current 155-test run. The full shard was not rerun for this merge."
+    },
+    {
+      "id": "merge-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Preserve immutable history while integrating Project scope management",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/routes.py",
+        "modules/gateway/cli/README.md",
+        "modules/gateway/tests/products/conftest.py",
+        "modules/gateway/frontend/src/services/products.ts",
+        "modules/gateway/frontend/src/pages/products/ProductOverview.tsx"
+      ],
+      "note": "Resolved three textual conflicts and repaired the reproduced binding-display regression. Qualified and legacy relationship records remain readable.",
+      "planStep": {
+        "id": "history",
+        "title": "Preserve exact Product and Project history so old changes stay readable"
+      },
+      "started_at": "2026-10-20T04:25:52.252Z",
+      "finished_at": "2026-10-20T04:25:52.252Z",
+      "run_id": "03750a7d-f153-5f29-8f07-8727c4c8b6c6",
+      "attempt": 1,
+      "checkpoint_note": "Resolved three textual conflicts and repaired the reproduced binding-display regression. Qualified and legacy relationship records remain readable."
+    },
+    {
+      "id": "merge-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify combined scope management and history across PostgreSQL, CLI and UI",
+      "status": "done",
+      "covers": [
+        "merge-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_product_mutations_postgres.py",
+        "modules/gateway/tests/products/test_i04.py",
+        "modules/gateway/tests/products/test_i06.py",
+        "modules/gateway/frontend/src/__tests__/pages/products/Products.test.tsx"
+      ],
+      "note": "Reproduced two CLI assertion failures and the qualified-binding UI failure, then verified their repairs: 155 backend/CLI/PostgreSQL tests and 19 frontend tests pass. TypeScript, lint, formatting and documentation checks also pass.",
+      "planStep": {
+        "id": "history",
+        "title": "Preserve exact Product and Project history so old changes stay readable"
+      },
+      "started_at": "2026-10-20T04:25:52.252Z",
+      "finished_at": "2026-10-20T04:25:52.252Z",
+      "run_id": "03750a7d-f153-5f29-8f07-8727c4c8b6c6",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced two CLI assertion failures and the qualified-binding UI failure, then verified their repairs: 155 backend/CLI/PostgreSQL tests and 19 frontend tests pass. TypeScript, lint, formatting and documentation checks also pass."
+    }
+  ]
+}

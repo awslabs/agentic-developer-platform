@@ -70,7 +70,7 @@ async def minimal_create_replay(test_client, db_session, member, monkeypatch):
     change = await db_session.scalar(select(ProductChange))
     assert binding.valid_from.replace(tzinfo=UTC) == observed_at
     assert binding.mapping_version == "profile-registry-1"
-    assert change.relationship_versions[0]["binding_id"] == binding.id
+    assert change.relationship_versions[0]["relationship_id"] == binding.id
     assert (await test_client.get("/v1/products")).json()["items"][0]["project_ids"] == [first.json()["project_id"]]
 
     conflict = await test_client.post("/v1/products", json={**REQUEST, "name": "Changed"}, headers=HEADERS)
