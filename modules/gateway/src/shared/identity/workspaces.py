@@ -186,21 +186,22 @@ async def workspace_user(db: AsyncSession, subject: str, org_id: str, *, usernam
     return pair[0] if pair else None
 
 
-async def login_subject_for_user(db: AsyncSession, user: User) -> str | None:
+async def login_subject_for_user(db: AsyncSession, user: User, *, lock: bool = False) -> str | None:
+    """Resolve only the platform's login link; optionally hold it through use.
+
+    Callers requesting a lock must also hold the user row in their transaction.
+    """
     if user.cognito_sub:
         return user.cognito_sub
-    subjects = set(
-        (
-            await db.scalars(
-                select(UserIdentity.provider_user_id).where(
-                    UserIdentity.user_id == user.id,
-                    UserIdentity.org_id == user.org_id,
-                    UserIdentity.provider == "cognito",
-                    UserIdentity.verification_method == PLACEMENT_VERIFICATION,
-                )
-            )
-        ).all()
+    query = select(UserIdentity.provider_user_id).where(
+        UserIdentity.user_id == user.id,
+        UserIdentity.org_id == user.org_id,
+        UserIdentity.provider == "cognito",
+        UserIdentity.verification_method == PLACEMENT_VERIFICATION,
     )
+    if lock:
+        query = query.with_for_update(read=True, of=UserIdentity)
+    subjects = set((await db.scalars(query)).all())
     if len(subjects) > 1:
         raise ValueError("Multiple logins own this organization's account")
     return next(iter(subjects), None)

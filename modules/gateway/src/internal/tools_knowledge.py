@@ -39,6 +39,7 @@ from src.internal.tool_entitlements import effective_entitlement
 from src.internal.tools_dynamic_catalogue import canonical, publish_catalogue, target_binding, validate_tools
 from src.internal.tools_policy import ToolsPolicyStore
 from src.shared.database import get_session_factory
+from src.shared.identity.workspaces import login_subject_for_user
 from src.shared.models.onboarding import TenantMembership
 from src.shared.models.organization import TeamMembership, User
 from src.shared.models.vault import UserIdentity
@@ -242,7 +243,7 @@ async def locked_human_identity(principal):
     async with get_session_factory()() as db, db.begin():
         user = (
             await db.execute(
-                select(User.cognito_sub)
+                select(User)
                 .join(TenantMembership, TenantMembership.user_id == User.id)
                 .join(TeamMembership, TeamMembership.user_id == User.id)
                 .where(
@@ -259,12 +260,14 @@ async def locked_human_identity(principal):
                 )
                 .with_for_update(read=True, of=(User, TenantMembership, TeamMembership))
             )
-        ).one_or_none()
-        if (
-            user is None
-            or not isinstance(user.cognito_sub, str)
-            or not re.fullmatch(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", user.cognito_sub)
-        ):
+        ).scalar_one_or_none()
+        if user is None:
+            raise HTTPException(403, "knowledge authority refused")
+        try:
+            subject = await login_subject_for_user(db, user, lock=True)
+        except ValueError:
+            raise HTTPException(403, "knowledge authority refused") from None
+        if not isinstance(subject, str) or not re.fullmatch(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", subject):
             raise HTTPException(403, "knowledge authority refused")
         linked = (
             await db.execute(
@@ -275,7 +278,7 @@ async def locked_human_identity(principal):
                 .with_for_update(read=True)
             )
         ).one_or_none()
-        identity = {"x-owner-sub": user.cognito_sub.lower(), "x-tenant-id": tenant_id}
+        identity = {"x-owner-sub": subject.lower(), "x-tenant-id": tenant_id}
         if linked is not None:
             if not isinstance(linked.provider_username, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}", linked.provider_username):
                 raise HTTPException(403, "knowledge authority refused")

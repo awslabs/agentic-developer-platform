@@ -621,8 +621,18 @@ async def test_revocation_during_query_discards_private_response(bridge, monkeyp
     assert "own-sentinel" not in response.text and len(bridge.forwards) == 1
 
 
-@pytest.mark.parametrize("change", [None, "inactive", "revoked", "foreign_tenant", "foreign_team", "shadow", "worker", "bad_subject", "bad_login"])
-async def test_human_identity_is_derived_from_real_canonical_rows(tmp_path, monkeypatch, change):
+@pytest.mark.parametrize(
+    "change,workspace_link",
+    [
+        (change, linked)
+        for linked in (False, True)
+        for change in (None, "inactive", "revoked", "foreign_tenant", "foreign_team", "shadow", "worker", "bad_subject", "bad_login")
+    ]
+    + [
+        (change, True) for change in ("missing_link", "unproven_link", "ambiguous_link", "foreign_link_tenant", "foreign_link_user", "wrong_provider")
+    ],
+)
+async def test_human_identity_is_derived_from_real_canonical_rows(tmp_path, monkeypatch, change, workspace_link):
     from datetime import UTC, datetime
 
     from fastapi import HTTPException
@@ -644,7 +654,7 @@ async def test_human_identity_is_derived_from_real_canonical_rows(tmp_path, monk
             "email": "fixture@example.test",
             "user_kind": "worker" if change == "worker" else "human",
             "is_shadow": change == "shadow",
-            "cognito_sub": "bad" if change == "bad_subject" else OWNER,
+            "cognito_sub": None if workspace_link else ("bad" if change == "bad_subject" else OWNER),
         }
         membership = {
             "user_id": user["id"],
@@ -658,6 +668,28 @@ async def test_human_identity_is_derived_from_real_canonical_rows(tmp_path, monk
         await connection.execute(User.__table__.insert().values(**user))
         await connection.execute(TenantMembership.__table__.insert().values(**membership))
         await connection.execute(TeamMembership.__table__.insert().values(**team))
+        if workspace_link and change != "missing_link":
+            await connection.execute(
+                UserIdentity.__table__.insert().values(
+                    user_id="foreign" if change == "foreign_link_user" else user["id"],
+                    org_id="foreign" if change == "foreign_link_tenant" else user["org_id"],
+                    team_id=user["team_id"],
+                    provider="directory" if change == "wrong_provider" else "cognito",
+                    provider_user_id="bad" if change == "bad_subject" else OWNER,
+                    verification_method="self_asserted" if change == "unproven_link" else "org_placement",
+                )
+            )
+            if change == "ambiguous_link":
+                await connection.execute(
+                    UserIdentity.__table__.insert().values(
+                        user_id=user["id"],
+                        org_id=user["org_id"],
+                        team_id=user["team_id"],
+                        provider="cognito",
+                        provider_user_id="00000000-0000-4000-8000-000000000002",
+                        verification_method="org_placement",
+                    )
+                )
         await connection.execute(
             UserIdentity.__table__.insert().values(
                 user_id=user["id"],
