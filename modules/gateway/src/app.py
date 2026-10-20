@@ -140,6 +140,7 @@ UNIT_MODULES = [
     "src.catalog.routes",
     "src.catalog.initiative_routes",
     "src.products.project_routes",
+    "src.insights_results.routes",
     "src.products.source_routes",
     "src.product_onboarding.routes",
     "src.product_onboarding.handoffs",

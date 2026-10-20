@@ -11,6 +11,8 @@ on:
       - 'modules/gateway/Dockerfile'
       # The operation decoder is staged into the Gateway image from its source.
       - 'modules/harness/jobs/harness_jobs/identity.py'
+      - 'modules/insights/projection.py'
+      - 'modules/insights/results.py'
       - 'modules/gateway/scripts/stage-contracts.sh'
       - 'modules/gateway/k8s/**'
       - 'modules/gateway/alembic/versions/**'
@@ -172,7 +174,7 @@ jobs:
           FRONTEND=false
           MIGRATIONS=false
           BUDGET_LAMBDAS=false
-          if echo "$CHANGED" | grep -qE '^(modules/gateway/src/|modules/gateway/deployment_evidence/|modules/gateway/cli/|modules/gateway/Dockerfile|modules/gateway/k8s/|modules/gateway/scripts/(migrate-before-rollout|sync-gateway-engine|sync-gateway-writers|apply-gateway-deployment)\.py|modules/gateway/scripts/stage-contracts\.sh$|modules/harness/jobs/harness_jobs/identity\.py$)'; then
+          if echo "$CHANGED" | grep -qE '^(modules/gateway/src/|modules/gateway/deployment_evidence/|modules/gateway/cli/|modules/gateway/Dockerfile|modules/gateway/k8s/|modules/gateway/scripts/(migrate-before-rollout|sync-gateway-engine|sync-gateway-writers|apply-gateway-deployment)\.py|modules/gateway/scripts/stage-contracts\.sh$|modules/insights/(projection|results)\.py$|modules/harness/jobs/harness_jobs/identity\.py$)'; then
             BACKEND=true
           fi
           if echo "$CHANGED" | grep -qE '^modules/gateway/frontend/'; then
@@ -1004,6 +1006,10 @@ jobs:
           fi
           echo "new UI shell for ${ENVIRONMENT}: ${FEATURE_NEW_UI_ENABLED}"
 
+          BG_INSIGHTS_RESULTS_BUCKET=$(get_ssm "/adp/${ENVIRONMENT}/gateway/insights-results-bucket" "")
+          if [[ -n "$BG_INSIGHTS_RESULTS_BUCKET" && ! "$BG_INSIGHTS_RESULTS_BUCKET" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]]; then
+            echo "::error::Invalid Insights results bucket setting"; exit 1
+          fi
           BG_PRODUCT_PROFILE_ENABLED=$(get_ssm "/adp/${ENVIRONMENT}/gateway/product-profile-enabled" "false")
           BG_PRODUCT_ONBOARDING_ENABLED=$(get_ssm "/adp/${ENVIRONMENT}/gateway/product-onboarding-enabled" "false")
           [[ "$BG_PRODUCT_PROFILE_ENABLED" == "true" ]] || BG_PRODUCT_PROFILE_ENABLED="false"
@@ -1057,6 +1063,7 @@ jobs:
               -e "s|__FEATURE_AGENT_CONTROL_ENABLED__|${FEATURE_AGENT_CONTROL_ENABLED}|g" \
               -e "s|__FEATURE_NEW_UI_ENABLED__|${FEATURE_NEW_UI_ENABLED}|g" \
               -e "s|__BG_PRODUCT_PROFILE_ENABLED__|${BG_PRODUCT_PROFILE_ENABLED}|g" \
+              -e "s|__BG_INSIGHTS_RESULTS_BUCKET__|${BG_INSIGHTS_RESULTS_BUCKET}|g" \
               -e "s|__BG_PRODUCT_ONBOARDING_ENABLED__|${BG_PRODUCT_ONBOARDING_ENABLED}|g" \
               -e "s|__FEATURE_AGENT_MODELS_ENABLED__|${FEATURE_AGENT_MODELS_ENABLED}|g" \
               -e "s|__FEATURE_CHAT_ENABLED__|${FEATURE_CHAT_ENABLED}|g" \

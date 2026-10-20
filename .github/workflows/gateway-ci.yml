@@ -27,6 +27,8 @@ on:
       - 'modules/gateway/scripts/publish-deployment-evidence.py'
       # Gateway stages the canonical harness decoder into its image.
       - 'modules/harness/jobs/harness_jobs/identity.py'
+      - 'modules/insights/projection.py'
+      - 'modules/insights/results.py'
       - 'modules/gateway/scripts/stage-contracts.sh'
       - 'modules/gateway/scripts/pricing-rollout.py'
       - 'modules/gateway/scripts/migrate-before-rollout.py'
@@ -146,6 +148,8 @@ on:
       - 'modules/gateway/scripts/publish-deployment-evidence.py'
       # Gateway stages the canonical harness decoder into its image.
       - 'modules/harness/jobs/harness_jobs/identity.py'
+      - 'modules/insights/projection.py'
+      - 'modules/insights/results.py'
       - 'modules/gateway/scripts/stage-contracts.sh'
       - 'modules/gateway/scripts/pricing-rollout.py'
       - 'modules/gateway/scripts/migrate-before-rollout.py'
@@ -351,6 +355,9 @@ jobs:
       - name: Install dependencies
         working-directory: modules/gateway
         run: pip install -e ".[dev]"
+
+      - name: Stage canonical Insights read contract
+        run: bash modules/gateway/scripts/stage-contracts.sh
 
       - name: Run Tests
         working-directory: modules/gateway

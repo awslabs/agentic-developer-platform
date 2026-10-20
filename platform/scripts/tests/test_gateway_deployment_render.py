@@ -137,6 +137,87 @@ get_ssm() { ''' + stub
                     self.assertEqual(self._render(renderer, raw)["UVICORN_WS_PING_INTERVAL"], "25")
 
 
+class InsightsResultsDeploymentRenderTests(unittest.TestCase):
+    def _render(self, renderer, bucket):
+        env = dict(os.environ, ENVIRONMENT="test", REGISTRY="example.test", IMAGE_TAG="release-sha",
+                   GATEWAY_IMAGE="example.test/adp-gateway:release-sha", INSIGHTS_BUCKET=bucket,
+                   PERSONA_MODEL_MAPPING_ENABLED="false", RELEASE_IMAGE="example.test/adp-gateway@sha256:0",
+                   NAMESPACE="adp-gateway", GITHUB_OUTPUT=os.devnull)
+        stub = """if [ "$1" = "/adp/test/gateway/insights-results-bucket" ]; then
+  printf "%s\\n" "$INSIGHTS_BUCKET"
+else
+  printf "%s\\n" "${2:-}"
+fi
+}
+"""
+        blocks = CrewKeepaliveDeploymentRenderTests()
+        if renderer == "deploy-all.sh":
+            prefix = """set -euo pipefail
+UPDATE_MODE=false
+_get_ssm() { """ + stub + """fail() { echo "$*" >&2; exit 1; }
+gateway_deployment_replicas() { echo 2; }
+kubectl() { shift; shift; cat "$1"; }
+migrate_gateway_before_rollout() { echo MIGRATED; }
+"""
+            script = prefix + blocks._deploy_all_block()
+            cwd = ROOT / "modules/gateway"
+        else:
+            block = blocks._workflow_block()
+            block = block[block.index("\n") + 1:]
+            prefix = """set -euo pipefail
+RENDERED_DEPLOYMENT=$(mktemp)
+trap 'rm -f "$RENDERED_DEPLOYMENT"' EXIT
+get_ssm() { """ + stub
+            script = prefix + block + '\ncat "$RENDERED_DEPLOYMENT"\n'
+            cwd = ROOT
+        return subprocess.run(["/bin/bash", "-c", script], cwd=cwd, env=env, text=True, capture_output=True)
+
+    def test_absent_and_configured_bucket_render_identically_in_both_paths(self):
+        for renderer in ("deploy-all.sh", "gateway-deploy.yml"):
+            for bucket in ("", "example-insights-results-123"):
+                with self.subTest(renderer=renderer, bucket=bucket):
+                    result = self._render(renderer, bucket)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    rendered = result.stdout[result.stdout.index("apiVersion:"):]
+                    self.assertNotRegex(rendered, r"__[A-Z_]+__")
+                    container = yaml.safe_load(rendered)["spec"]["template"]["spec"]["containers"][0]
+                    values = {entry["name"]: entry.get("value") for entry in container["env"]}
+                    self.assertEqual(values["BG_INSIGHTS_RESULTS_BUCKET"], bucket)
+
+    def test_insights_and_runtime_proof_settings_survive_both_renderers(self):
+        bucket = "example-insights-results-123"
+        expected = {"BG_INSIGHTS_RESULTS_BUCKET": {"value": bucket}}
+        for name, field in (("ADP_POD_UID", "metadata.uid"),
+                            ("ADP_POD_NAMESPACE", "metadata.namespace")):
+            expected[name] = {"valueFrom": {"fieldRef": {"fieldPath": field}}}
+        for name, key in (("ADP_RUNTIME_PROOF_ROLE_ARNS", "reader-role-arns"),
+                          ("ADP_RUNTIME_PROOF_INVOKE_URL", "internal-invoke-url"),
+                          ("ADP_PRODUCT_EVALUATOR_ROLE_ARN", "evaluator-role-arn"),
+                          ("ADP_PRODUCT_RECOVERY_ROLE_ARN", "recovery-role-arn")):
+            expected[name] = {"valueFrom": {"configMapKeyRef": {
+                "name": "bedrockgateway-runtime-proof", "key": key, "optional": True,
+            }}}
+        for renderer in ("deploy-all.sh", "gateway-deploy.yml"):
+            with self.subTest(renderer=renderer):
+                result = self._render(renderer, bucket)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                rendered = result.stdout[result.stdout.index("apiVersion:"):]
+                container = yaml.safe_load(rendered)["spec"]["template"]["spec"]["containers"][0]
+                for name, settings in expected.items():
+                    entries = [entry for entry in container["env"] if entry["name"] == name]
+                    self.assertEqual(entries, [{"name": name, **settings}])
+
+    def test_invalid_bucket_is_rejected_before_migration_or_rendered_output(self):
+        for renderer in ("deploy-all.sh", "gateway-deploy.yml"):
+            for bucket in ("Invalid_Bucket", "example|bucket", "example\nbucket", "x", "a" * 64):
+                with self.subTest(renderer=renderer, bucket=bucket):
+                    result = self._render(renderer, bucket)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("Invalid Insights results bucket setting", result.stdout + result.stderr)
+                    self.assertNotIn("MIGRATED", result.stdout)
+                    self.assertNotIn("apiVersion:", result.stdout)
+
+
 class AgentCoreMemoryRenderGuardTests(unittest.TestCase):
     """Both renderers refuse a partial AgentCore memory target (#7901).
 

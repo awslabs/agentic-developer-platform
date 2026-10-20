@@ -495,6 +495,8 @@ spec:
               value: "__FEATURE_CHAT_ENABLED__"
             - name: BG_PRODUCT_PROFILE_ENABLED
               value: "__BG_PRODUCT_PROFILE_ENABLED__"
+            - name: BG_INSIGHTS_RESULTS_BUCKET
+              value: "__BG_INSIGHTS_RESULTS_BUCKET__"
             - name: ADP_POD_UID
               valueFrom:
                 fieldRef:

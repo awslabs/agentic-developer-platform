@@ -88,6 +88,11 @@ find "${REPO_ROOT}/modules/harness/jobs/harness_jobs" -maxdepth 1 -name '*.py' -
 mkdir -p "${TARGET}/chat-personas"
 find "${REPO_ROOT}/modules/agent-factory/rules/personas" -maxdepth 1 -name '*.md' -type f -exec cp -f {} "${TARGET}/chat-personas/" \;
 
+mkdir -p "${TARGET}/insights"
+for source in projection.py results.py; do
+  cp -f "${REPO_ROOT}/modules/insights/${source}" "${TARGET}/insights/${source}"
+done
+
 # The README explains the no-install rule the staged copy depends on; keep it with
 # the copy so a reader inside the image is not left guessing.
 if [[ -f "${SOURCE}/README.md" ]]; then

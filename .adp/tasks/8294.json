@@ -1,0 +1,945 @@
+{
+  "version": 2,
+  "issue": 8294,
+  "updated_at": "2026-10-20T13:15:57.891Z",
+  "node_address": "product-onboarding-8141/epic-7295/b11-build/i23",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Make authorized business-context results an explicit, stable contract",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P2",
+      "title": "Return only authorized and complete dated projections",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c2",
+        "AC-01-c-wire",
+        "AC-01-t2",
+        "AC-01-t4"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P3",
+      "title": "Let installed CLI users read results without accessing raw storage",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c3",
+        "AC-01-t3"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P4",
+      "title": "Show shared work and cost once, including historical membership",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P5",
+      "title": "Fail safely when access or projection readiness is missing",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-c2",
+        "AC-03-t2",
+        "AC-03-t3"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P6",
+      "title": "Prove the installed command through independent scenario observations",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "R1",
+      "title": "Preserve both API surfaces when integrating the current base",
+      "status": "done",
+      "taskIds": [
+        "REPAIR-c1",
+        "REPAIR-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "R2",
+      "title": "Keep API and CLI results within the published contract",
+      "status": "done",
+      "taskIds": [
+        "RESULTS-R1-code",
+        "RESULTS-R1-test",
+        "RESULTS-R2-code",
+        "RESULTS-R2-test"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "R3",
+      "title": "Restore required gateway lint without changing production behavior",
+      "status": "done",
+      "taskIds": [
+        "CI-RUFF-code",
+        "CI-RUFF-test",
+        "CI-RUFF-imports-code"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "R4",
+      "title": "Render Insights settings consistently across deployment paths",
+      "status": "done",
+      "taskIds": [
+        "CI-RENDER-code",
+        "CI-RENDER-test"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "R5",
+      "title": "Preserve Insights and runtime-proof configuration when integrating the current base",
+      "status": "done",
+      "taskIds": [
+        "MERGE-MANIFEST-code",
+        "MERGE-MANIFEST-test"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "R6",
+      "title": "Keep the IAM inventory consistent with the retained Insights permissions",
+      "status": "done",
+      "taskIds": [
+        "IAM-INVENTORY-test"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "R7",
+      "title": "Keep offline lifecycle checks compatible with optional Insights configuration",
+      "status": "done",
+      "taskIds": [
+        "CI-LIFECYCLE-test"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "R8",
+      "title": "Keep download safeguards aligned with the installed Insights artifact",
+      "status": "done",
+      "taskIds": [
+        "CI-DOWNLOAD-test"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "R9",
+      "title": "Determine whether the reported event-loop failure reproduces on the prepared revision",
+      "status": "done",
+      "taskIds": [
+        "CI-SHARD5-test"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Publish strict business-context result schema and auth/error contract",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completed status preserved; contract unchanged.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make authorized business-context results an explicit, stable contract"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved; contract unchanged."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Validate strict result and error schemas with unit fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior completed status preserved; dedicated schema suite not rerun.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make authorized business-context results an explicit, stable contract"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved; dedicated schema suite not rerun."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Serve filtered I22 projection with effective time and coverage",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation preserved; unchanged since the supplied prior-approved revision.",
+      "planStep": {
+        "id": "P2",
+        "title": "Return only authorized and complete dated projections"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved; unchanged since the supplied prior-approved revision."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire results route into deployable read-service runtime and authorization",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Merged route registration and deployment configuration inspected. No deployed runtime verification claimed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Return only authorized and complete dated projections"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "Merged route registration and deployment configuration inspected. No deployed runtime verification claimed."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Exercise authorized API read and effective-time filtering against test instance",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Results-read and installed-CLI scenario tests passed on the prepared merge.",
+      "planStep": {
+        "id": "P2",
+        "title": "Return only authorized and complete dated projections"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "Results-read and installed-CLI scenario tests passed on the prepared merge."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Exercise gateway authorization and published-snapshot provider through deployable results route",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Gateway route tests passed with mocked storage, including foreign and revoked access.",
+      "planStep": {
+        "id": "P2",
+        "title": "Return only authorized and complete dated projections"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "Gateway route tests passed with mocked storage, including foreign and revoked access."
+    },
+    {
+      "id": "AC-01-c3",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Add context show command to installed CLI and retain existing commands",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation preserved; CLI source unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Let installed CLI users read results without accessing raw storage"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved; CLI source unchanged."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Exercise packaged CLI JSON output and existing-command compatibility locally",
+      "status": "done",
+      "covers": [
+        "AC-01-c3"
+      ],
+      "files": [],
+      "note": "Installed Insights command, existing Product help, and download tests passed. Full historical compatibility suites were not rerun.",
+      "planStep": {
+        "id": "P3",
+        "title": "Let installed CLI users read results without accessing raw storage"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "Installed Insights command, existing Product help, and download tests passed. Full historical compatibility suites were not rerun."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Preserve native work identity and deduplicated cost across portfolio filters",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation preserved; calculation logic unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Show shared work and cost once, including historical membership"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved; calculation logic unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify two-portfolio single-cost and historical-membership API fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Dated deduplication scenario passed with independent API observations.",
+      "planStep": {
+        "id": "P4",
+        "title": "Show shared work and cost once, including historical membership"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "Dated deduplication scenario passed with independent API observations."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Enforce Project authorization and redact inaccessible results",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Authorization implementation preserved; affected integration inspected.",
+      "planStep": {
+        "id": "P5",
+        "title": "Fail safely when access or projection readiness is missing"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "Authorization implementation preserved; affected integration inspected."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject foreign and revoked Project reads without source disclosure",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Gateway authorization and installed-command denial tests passed.",
+      "planStep": {
+        "id": "P5",
+        "title": "Fail safely when access or projection readiness is missing"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "Gateway authorization and installed-command denial tests passed."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Distinguish unsupported capability and pending or incomplete projection",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation preserved; error conventions unchanged.",
+      "planStep": {
+        "id": "P5",
+        "title": "Fail safely when access or projection readiness is missing"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved; error conventions unchanged."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject unsupported server capability using CLI error fixture",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "CLI error fixtures and denial scenario passed.",
+      "planStep": {
+        "id": "P5",
+        "title": "Fail safely when access or projection readiness is missing"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "CLI error fixtures and denial scenario passed."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject pending and incomplete projection without fabricated zero result",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Pending and incomplete projection cases passed in focused CLI/read tests.",
+      "planStep": {
+        "id": "P5",
+        "title": "Fail safely when access or projection readiness is missing"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "Pending and incomplete projection cases passed in focused CLI/read tests."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Register installed CLI authorized-context scenario in surface harness",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completed status preserved; scenario unchanged.",
+      "planStep": {
+        "id": "P6",
+        "title": "Prove the installed command through independent scenario observations"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved; scenario unchanged."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run insights_cli_context_read with local service and independent API readback",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Exact selector passed on the prepared merge using local fixtures.",
+      "planStep": {
+        "id": "P6",
+        "title": "Prove the installed command through independent scenario observations"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "Exact selector passed on the prepared merge using local fixtures."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Register two-portfolio and historical CLI scenario in surface harness",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completed status preserved; scenario unchanged.",
+      "planStep": {
+        "id": "P6",
+        "title": "Prove the installed command through independent scenario observations"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved; scenario unchanged."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run insights_cli_deduplicated_view with independent projection assertions",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Exact selector passed on the prepared merge using local fixtures.",
+      "planStep": {
+        "id": "P6",
+        "title": "Prove the installed command through independent scenario observations"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "Exact selector passed on the prepared merge using local fixtures."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Register denial, unsupported and pending CLI scenario in surface harness",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completed status preserved; scenario unchanged.",
+      "planStep": {
+        "id": "P6",
+        "title": "Prove the installed command through independent scenario observations"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved; scenario unchanged."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run insights_cli_denial_coverage against local denial fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Exact selector passed on the prepared merge using local fixtures.",
+      "planStep": {
+        "id": "P6",
+        "title": "Prove the installed command through independent scenario observations"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "Exact selector passed on the prepared merge using local fixtures."
+    },
+    {
+      "id": "REPAIR-c1",
+      "kind": "code",
+      "criterion": "Preserve story and current base behavior",
+      "title": "Resolve the gateway registration conflict without dropping either API",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Controller-prepared merge already has no conflicts. Insights and all incoming onboarding route registrations are retained; no new repair needed.",
+      "planStep": {
+        "id": "R1",
+        "title": "Preserve both API surfaces when integrating the current base"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "Controller-prepared merge already has no conflicts. Insights and all incoming onboarding route registrations are retained; no new repair needed."
+    },
+    {
+      "id": "REPAIR-t1",
+      "kind": "test",
+      "criterion": "Verify affected integration behavior",
+      "title": "Verify both API registrations and installed Insights behavior after conflict repair",
+      "status": "done",
+      "covers": [
+        "REPAIR-c1"
+      ],
+      "files": [],
+      "note": "Insights route, installed CLI, onboarding handoff, callback issuer, and recovery regression tests passed on the prepared merge.",
+      "planStep": {
+        "id": "R1",
+        "title": "Preserve both API surfaces when integrating the current base"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "Insights route, installed CLI, onboarding handoff, callback issuer, and recovery regression tests passed on the prepared merge."
+    },
+    {
+      "id": "RESULTS-R1-code",
+      "kind": "code",
+      "criterion": "Finding R1; AC-01 strict result contract",
+      "title": "Serialize monetary totals as exact fixed-point decimals",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Previously completed repair preserved; implementation unchanged.",
+      "planStep": {
+        "id": "R2",
+        "title": "Keep API and CLI results within the published contract"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "Previously completed repair preserved; implementation unchanged."
+    },
+    {
+      "id": "RESULTS-R1-test",
+      "kind": "test",
+      "criterion": "Finding R1; AC-01 strict result contract",
+      "title": "Validate small costs and allocation remainders through API and installed CLI",
+      "status": "done",
+      "covers": [
+        "RESULTS-R1-code"
+      ],
+      "files": [],
+      "note": "Prior status preserved; focused results-read and CLI tests passed again.",
+      "planStep": {
+        "id": "R2",
+        "title": "Keep API and CLI results within the published contract"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "Prior status preserved; focused results-read and CLI tests passed again."
+    },
+    {
+      "id": "RESULTS-R2-code",
+      "kind": "code",
+      "criterion": "Finding R2; RFC3339 request contract",
+      "title": "Reject unsupported timestamp syntax before reading results",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Previously completed repair preserved; implementation unchanged.",
+      "planStep": {
+        "id": "R2",
+        "title": "Keep API and CLI results within the published contract"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "Previously completed repair preserved; implementation unchanged."
+    },
+    {
+      "id": "RESULTS-R2-test",
+      "kind": "test",
+      "criterion": "Finding R2; RFC3339 request contract",
+      "title": "Verify timestamp rejection and valid offset and fractional-second reads",
+      "status": "done",
+      "covers": [
+        "RESULTS-R2-code"
+      ],
+      "files": [],
+      "note": "Prior status preserved; focused results-read tests passed again.",
+      "planStep": {
+        "id": "R2",
+        "title": "Keep API and CLI results within the published contract"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "Prior status preserved; focused results-read tests passed again."
+    },
+    {
+      "id": "CI-RUFF-code",
+      "kind": "code",
+      "criterion": "Required gateway Ruff check",
+      "title": "Declare the test gateway GET method as an inherited override",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior repair preserved; no lint-driven source edits made.",
+      "planStep": {
+        "id": "R3",
+        "title": "Restore required gateway lint without changing production behavior"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair preserved; no lint-driven source edits made."
+    },
+    {
+      "id": "CI-RUFF-test",
+      "kind": "test",
+      "criterion": "Required gateway Ruff check and affected CLI behavior",
+      "title": "Verify full gateway lint and the repaired CLI test fixture",
+      "status": "done",
+      "covers": [
+        "CI-RUFF-code",
+        "CI-RUFF-imports-code"
+      ],
+      "files": [],
+      "note": "Prior full-lint status preserved; this batch ran focused Ruff successfully from modules/gateway and passed the Insights CLI tests.",
+      "planStep": {
+        "id": "R3",
+        "title": "Restore required gateway lint without changing production behavior"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "Prior full-lint status preserved; this batch ran focused Ruff successfully from modules/gateway and passed the Insights CLI tests."
+    },
+    {
+      "id": "CI-RUFF-imports-code",
+      "kind": "code",
+      "criterion": "Required gateway Ruff import-order check",
+      "title": "Classify contracts consistently in clean and staged checkouts",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Configuration change inspected; focused lint passed after canonical contracts were staged.",
+      "planStep": {
+        "id": "R3",
+        "title": "Restore required gateway lint without changing production behavior"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "Configuration change inspected; focused lint passed after canonical contracts were staged."
+    },
+    {
+      "id": "CI-RENDER-code",
+      "kind": "code",
+      "criterion": "Required upgrade-contracts check; AC-01 runtime configuration",
+      "title": "Render the selected Insights bucket in the self-managed deployment path",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Renderer validation and substitution inspected; existing repair preserved.",
+      "planStep": {
+        "id": "R4",
+        "title": "Render Insights settings consistently across deployment paths"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "Renderer validation and substitution inspected; existing repair preserved."
+    },
+    {
+      "id": "CI-RENDER-test",
+      "kind": "test",
+      "criterion": "Required upgrade-contracts check; renderer parity",
+      "title": "Verify bucket defaults, selected values, and rejection in both renderers",
+      "status": "done",
+      "covers": [
+        "CI-RENDER-code"
+      ],
+      "files": [],
+      "note": "Deployment-render suite passed: 18 tests and 62 subtests, with GITHUB_OUTPUT=/dev/null for inherited workflow fixtures.",
+      "planStep": {
+        "id": "R4",
+        "title": "Render Insights settings consistently across deployment paths"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "Deployment-render suite passed: 18 tests and 62 subtests, with GITHUB_OUTPUT=/dev/null for inherited workflow fixtures."
+    },
+    {
+      "id": "MERGE-MANIFEST-code",
+      "kind": "code",
+      "criterion": "Resolve the controller-prepared base conflict while preserving both revisions",
+      "title": "Retain Insights and runtime-proof settings in the merged gateway manifest",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Combined manifest inspected and retained. Current prepared merge has no unresolved conflicts.",
+      "planStep": {
+        "id": "R5",
+        "title": "Preserve Insights and runtime-proof configuration when integrating the current base"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "Combined manifest inspected and retained. Current prepared merge has no unresolved conflicts."
+    },
+    {
+      "id": "MERGE-MANIFEST-test",
+      "kind": "test",
+      "criterion": "Verify both deployment paths preserve the merged configuration",
+      "title": "Protect the combined gateway settings with a deployment-render regression",
+      "status": "done",
+      "covers": [
+        "MERGE-MANIFEST-code"
+      ],
+      "files": [],
+      "note": "Combined Insights/runtime-proof configuration regression passed for both renderers.",
+      "planStep": {
+        "id": "R5",
+        "title": "Preserve Insights and runtime-proof configuration when integrating the current base"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "Combined Insights/runtime-proof configuration regression passed for both renderers."
+    },
+    {
+      "id": "IAM-INVENTORY-test",
+      "kind": "test",
+      "criterion": "Reconcile the IAM inventory with retained Insights grants",
+      "title": "Recognize the retained Insights statements without weakening IAM inventory checks",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "IAM inventory tests passed within the 205-test gateway selection. No policy changes made.",
+      "planStep": {
+        "id": "R6",
+        "title": "Keep the IAM inventory consistent with the retained Insights permissions"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "IAM inventory tests passed within the 205-test gateway selection. No policy changes made."
+    },
+    {
+      "id": "CI-LIFECYCLE-test",
+      "kind": "test",
+      "criterion": "Required Superplane lifecycle check; optional Insights bucket configuration",
+      "title": "Model optional Insights bucket settings correctly in the offline lifecycle fixture",
+      "status": "done",
+      "covers": [
+        "CI-RENDER-code"
+      ],
+      "files": [],
+      "note": "Offline deployment-scope suite passed within the 205-test gateway selection.",
+      "planStep": {
+        "id": "R7",
+        "title": "Keep offline lifecycle checks compatible with optional Insights configuration"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "Offline deployment-scope suite passed within the 205-test gateway selection."
+    },
+    {
+      "id": "CI-DOWNLOAD-test",
+      "kind": "test",
+      "criterion": "Required gateway shard-8 check; installed Insights artifact publication",
+      "title": "Include Insights in the exact download inventory and artifact regressions",
+      "status": "done",
+      "covers": [
+        "AC-01-c3"
+      ],
+      "files": [],
+      "note": "Download inventory and installed Insights CLI tests passed on the prepared merge.",
+      "planStep": {
+        "id": "R8",
+        "title": "Keep download safeguards aligned with the installed Insights artifact"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "Download inventory and installed Insights CLI tests passed on the prepared merge."
+    },
+    {
+      "id": "CI-SHARD5-test",
+      "kind": "test",
+      "criterion": "Investigate the reported required shard-5 event-loop failure",
+      "title": "Run shard 5 and distinguish test failures from thread warnings",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior investigation status preserved. Unchanged shard suite was not rerun; final-head required CI remains controller-owned.",
+      "planStep": {
+        "id": "R9",
+        "title": "Determine whether the reported event-loop failure reproduces on the prepared revision"
+      },
+      "started_at": "2026-10-20T13:15:57.891Z",
+      "finished_at": "2026-10-20T13:15:57.891Z",
+      "run_id": "5315c207-bed3-5b30-83f9-df90a54c9376",
+      "attempt": 1,
+      "checkpoint_note": "Prior investigation status preserved. Unchanged shard suite was not rerun; final-head required CI remains controller-owned."
+    }
+  ]
+}

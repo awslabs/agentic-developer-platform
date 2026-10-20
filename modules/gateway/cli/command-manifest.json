@@ -10900,6 +10900,43 @@
       "capability_source": "/auth/native-credentials/config"
     },
     {
+      "command": "adp insights context show",
+      "helper": "adp-insights.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "insights.context.read",
+      "flags": [
+        "--as-of",
+        "--cursor",
+        "--json",
+        "--portfolio",
+        "--product",
+        "--project"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/engineering-insights/v1/projects/{project_id}/results"
+        ],
+        "schema": "results/1.0 business_context"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "adp_common JSON envelope containing results/1.0"
+      },
+      "required_capabilities": [
+        "insights.context.read"
+      ],
+      "tests": [
+        "tests/cli/test_adp_insights.py",
+        "tests/cli/test_command_manifest.py"
+      ]
+    },
+    {
       "command": "adp onboard start",
       "helper": "adp-onboard.py",
       "status": "shipped",

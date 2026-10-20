@@ -238,6 +238,8 @@ class Api:
                 payload = json.load(exc)
                 detail = payload.get("detail", {}) if isinstance(payload, dict) else {}
                 reason = payload.get("error", payload.get("reason", "")) if isinstance(payload, dict) else ""
+                if isinstance(reason, dict):
+                    reason = reason.get("code", "")
                 if not reason and isinstance(detail, dict):
                     reason = detail.get("error", detail.get("reason", detail.get("code", "")))
                 if isinstance(reason, str) and re.fullmatch(r"[a-z_]{1,80}", reason):

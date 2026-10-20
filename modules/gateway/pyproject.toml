@@ -119,6 +119,9 @@ line-length = 150
 [tool.ruff.lint]
 select = ["E", "F", "I", "N", "W", "UP"]
 
+[tool.ruff.lint.isort]
+known-first-party = ["contracts"]
+
 [tool.coverage.run]
 # Issue #4213. SQLAlchemy's asyncio layer runs awaited ORM work inside greenlets
 # (`greenlet_spawn`), and coverage.py's default thread-only tracer does not follow

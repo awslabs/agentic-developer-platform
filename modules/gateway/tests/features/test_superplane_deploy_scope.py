@@ -78,6 +78,10 @@ case "$1 $2" in
         echo "An error occurred (${TEST_NATIVE_CONFIG_ERROR:-ParameterNotFound}) when calling GetParameter" >&2
         exit 254
         ;;
+      *gateway/insights-results-bucket*)
+        [ "${TEST_INSIGHTS_RESULTS_BUCKET+x}" = x ] || exit 254
+        printf '%s\\n' "$TEST_INSIGHTS_RESULTS_BUCKET"
+        ;;
       *model-root-bindings*|*arc-model-bindings*) echo '[]' ;;
       # Digest allowlists: empty means "no pinned images" (Terraform seeds " ").
       *chat-authority-worker-images*|*chat-sandbox-image-digests*|*chat-crew-image-digests*) echo "" ;;
@@ -467,6 +471,23 @@ class TestNativeCredentialConfiguration:
         assert result.returncode != 0
         assert "Cannot read native credential configuration; deployment refused" in result.stderr
         assert "Step 4/11: Build and deploy gateway" in result.stdout
+        assert "Step 5/11" not in result.stdout
+
+
+class TestInsightsResultsConfiguration:
+    @pytest.mark.parametrize("bucket", [None, "", "example-insights-results"])
+    def test_optional_or_valid_bucket_allows_gateway_deployment(self, harness, bucket):
+        env = {} if bucket is None else {"TEST_INSIGHTS_RESULTS_BUCKET": bucket}
+        result = harness("--gateway-only", env=env)
+        assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
+        assert "STUB-MIGRATE-BEFORE-ROLLOUT" in result.stdout
+
+    @pytest.mark.parametrize("bucket", ["None", "Invalid_Bucket"])
+    def test_invalid_bucket_stops_before_migration(self, harness, bucket):
+        result = harness("--gateway-only", env={"TEST_INSIGHTS_RESULTS_BUCKET": bucket})
+        assert result.returncode != 0
+        assert "Invalid Insights results bucket setting" in result.stdout
+        assert "STUB-MIGRATE-BEFORE-ROLLOUT" not in result.stdout
         assert "Step 5/11" not in result.stdout
 
 

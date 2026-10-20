@@ -169,6 +169,7 @@ def test_python_manifest_is_one_row_per_real_parser_leaf(shipped) -> None:
         ("adp-knowledge.py", ["adp"]),
         ("adp-agent.py", ["adp", "agent"]),
         ("adp-product.py", ["adp", "product"]),
+        ("adp-insights.py", ["adp", "insights"]),
         ("adp-budget.py", ["adp"]),
         ("adp-ratelimit.py", ["adp"]),
         ("adp-platform.py", ["adp", "platform"]),

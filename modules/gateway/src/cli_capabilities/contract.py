@@ -234,6 +234,7 @@ _READINESS = {
 # IDs are `area.action[.scope]` and are STABLE — a client keys off them, so an ID
 # is renamed only with a schema version bump.
 OPERATIONS = (
+    Operation("insights.context.read", summary="Read authorized dated business context"),
     Operation("product.list", summary="List accessible Products"),
     Operation("product.show", summary="Read an accessible Product profile"),
     Operation("product.history", summary="Read scoped Product change history"),

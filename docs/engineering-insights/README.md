@@ -263,6 +263,104 @@ Version the contracts and publish schemas before implementing integrations.
 | `GET /engineering-insights/v1/projects/{project_id}/results` | Bounded, paginated analytical views with authorized filters |
 | `GET /engineering-insights/v1/artifacts/{artifact_id}/download` | Reauthorize and return a short-lived download or authenticated stream |
 
+### Business-context results read contract (results/1.0)
+
+The `business_context` view of `GET /engineering-insights/v1/projects/{project_id}/results`
+uses [the strict success schema](../../modules/insights/schemas/results/v1/business_context.schema.json)
+and [the strict error schema](../../modules/insights/schemas/results/v1/error.schema.json).
+These schemas define the I23 read contract; they do not mean the route has been
+deployed. An authenticated request requires `view=business_context`, `product_id`,
+and a timezone-aware RFC 3339 `as_of`; `portfolio_id` may occur more than once.
+Reject missing/unknown filters, invalid timestamps, duplicate/empty identifiers,
+and more than 20 Portfolio IDs with `invalid_request`. The Project in the URL
+is the original Insights access boundary, not a Portfolio membership or a
+caller-supplied tenant. `limit` is an optional integer from 1 to 100 (default
+100); `cursor` is an opaque continuation bound to the caller, exact filters,
+dataset version, and authorization. No direct S3 or database access is exposed.
+
+The service resolves tenant and current Project-read permission from the
+authenticated session **before** querying the projection and rechecks access
+on every page. An inaccessible or nonexistent Project has the same `not_found`
+response, with no Project name, source identity, counts, or existence hint.
+Linked Projects and source records must also pass the existing projection's
+authorization checks. A successful response is possible only when the requested
+dataset is published and `coverage` is `complete`; partial, pending, and stale
+snapshots never become a success with empty counts. The response pins
+`dataset_version`, every applicable `mapping_version`, and the requested
+`as_of` to the same projection. Its original six-field `subject_ref` values,
+Portfolio IDs, Initiative/Contribution refs, dated relationship versions,
+allocation-policy versions, and separate currency totals come from the
+authorized I22 projection. Decimal costs are JSON strings, not floats.
+`grouping` distinguishes historical context from explicit regrouping. Repeated
+Portfolio filters are a union over original native facts, **not** a sum of
+Portfolio totals. `work_count` and the currency totals describe the complete
+filtered result, not just the page; `contexts`, `associations`, and
+`allocation_versions` contain at most 100 entries per page. A non-null
+`next_cursor` means more entries remain in the same pinned dataset. The CLI
+returns the validated service result without calculating cost itself.
+
+After installing the gateway CLI and signing in with `adp login`, read a dated
+result with `adp insights context show --project example-project --product
+example-product --as-of 2026-10-19T12:00:00Z --portfolio example-commerce
+--portfolio example-shared --json`. Each `--portfolio` selects part of the same
+authorized projection; shared native work and cost are returned once, with
+their original source references. Omit `--portfolio` to read all accessible
+context for that Product. For a paginated response, pass its `next_cursor` back
+as `--cursor` with the same filters. The command uses the existing selected
+gateway login and prints the server result in the standard CLI JSON envelope;
+it cannot read S3 or recalculate costs independently.
+
+| HTTP | Error code | Client behavior |
+|---|---|---|
+| 400 | `invalid_request` | Correct the filters; no result is returned. |
+| 401 | `unauthenticated` | Sign in again using the existing CLI login. |
+| 404 | `not_found` | The Project does not exist **or** the current viewer cannot read it; do not distinguish these cases. |
+| 501 | `unsupported_capability` | The server does not offer this results view; do not synthesize an empty view. |
+| 409 | `projection_pending` or `projection_incomplete` | No complete result is available; report pending/incomplete without any partial counts or source names. |
+The CLI reports older gateways without this route and explicit 501 capability
+errors as `unsupported_operation`; a scoped Project denial remains `not_found`.
+It reports an unpublished projection as `pending` and an incomplete projection
+as `unavailable`, both with exit code 4 and their specific projection error
+code. Neither condition prints partial results or fabricated zero totals.
+
+
+Error bodies contain only `error.code` and a generic `error.message`, never
+raw upstream errors, credentials, private source names, or row counts. A 409
+`projection_pending` may include `Retry-After` with a bounded number of
+seconds; clients must not assume a pending snapshot will eventually complete.
+Unexpected server errors use the gateway's generic 5xx response, with no
+partial result body. This contract does not relax existing caller permission,
+run-admission or raw-lineage behavior.
+
+### Read-service publication and recovery
+
+The bounded results route runs in the existing authenticated gateway image;
+`gateway-deploy` builds and publishes that image and verifies its `/health` and
+`/ready` probes. The image build stages the canonical Insights reader and
+projection and fails if either cannot be imported. Changes to those two source
+files trigger both gateway CI and the gateway image publisher. Gateway
+infrastructure changes are **not** automatically applied on merge: an operator
+must review and run the protected `gateway-infra-apply` workflow at the pinned
+reviewed revision before enabling reads. Its scoped role grants only S3
+`GetObject` on `results/v1/*` in the Insights evidence bucket and KMS decrypt
+through that bucket's exact evidence-key alias. The operator sets the bucket
+name through the protected
+`/adp/<environment>/gateway/insights-results-bucket` parameter; an unset
+value leaves the command pending. No user-supplied bucket, object key or
+credentials are accepted. The upstream publisher must produce an immutable,
+version-pinned, complete I22 snapshot before this route can return success;
+this story does not create a producer or backfill source data.
+
+Gateway process health alone does **not** prove the results path. Before live
+acceptance, pin gateway image, workflow and schema revision plus the current
+snapshot version; independently read the authorized result and a denied
+Project using the installed CLI and API, then confirm the native identities,
+coverage and cost. On an incompatible release, disable upstream admissions
+first, restore the compatible gateway image and snapshot producer through the
+existing protected recovery workflows, and retain versioned snapshots and
+receipts. Clean up only run-owned test fixtures after independent readback.
+Do not interpret a passing offline HTTP mock as deployed evidence.
+
 The proposed HTTP API version is independent of the lineage payload version;
 these publications declare `schema_version=2.0`. Requirements use their own
 admission/upload/publication state because a story may exist before any test run.

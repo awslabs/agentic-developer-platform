@@ -1,5 +1,14 @@
 # Engineering Insights lineage schemas
 
+## Business-context read result
+
+`results/v1/business_context.schema.json` and `results/v1/error.schema.json`
+define the strict `results/1.0` authorized business-context response and safe
+failure body for the proposed results route. A success contains only complete,
+version-pinned projection data, with qualified original references and decimal
+cost strings. Incomplete coverage and pending data use errors, not empty or
+partially disclosed success bodies. See the [HTTP/filter/authorization contract](../../../docs/engineering-insights/README.md#business-context-results-read-contract-results10).
+
 ## Registry and context admission
 
 `registry/v1/admission.schema.json` defines a **separate** Insights-owned

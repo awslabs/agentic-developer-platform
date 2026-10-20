@@ -173,12 +173,19 @@ def query_authorized_projection(facts, relationships, allocations, *, tenant_id,
                 and reference["project_id"] in authorized)
 
     visible_facts = []
+    native_facts = {}
     for fact in facts:
         reference = fact["subject_ref"]
         if not permitted(reference) or (fact.get("tenant_id", tenant_id) != tenant_id
                                         or fact.get("project_id", reference["project_id"]) != reference["project_id"]):
             incomplete = True
             continue
+        identity = _identity(reference)
+        if identity in native_facts:
+            if native_facts[identity] != fact:
+                raise ValueError("conflicting versions of the same native fact")
+            continue
+        native_facts[identity] = fact
         visible_facts.append(fact)
 
     visible_links = []

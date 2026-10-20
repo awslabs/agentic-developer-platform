@@ -34,6 +34,21 @@ rather than reported as zero. Context memberships are historical by default;
 `regroup_at` explicitly requests a separately labelled current regrouping.
 These in-process fixtures do not establish deployment or live source coverage.
 
+`results.py` adapts a versioned published I22 snapshot to the bounded
+`business_context` HTTP contract. Its caller supplies a current Project-read
+authorizer, authenticated session resolver, snapshot reader and cursor-signing
+secret; the adapter itself cannot mint authorization or publish a snapshot.
+It rejects unavailable and incomplete data rather than constructing an empty
+success. The local HTTP test uses run-owned in-memory fixtures only. The gateway
+packages this canonical reader and projection into its service image and checks
+current Product/Project visibility before using its read-only S3 provider. It
+loads at most 2 MiB from `results/v1/{tenant_id}/{project_id}/published.json`
+inside the versioned Insights evidence bucket; the bucket name comes only from
+the protected `/adp/<environment>/gateway/insights-results-bucket` parameter.
+No bucket configured or no published snapshot means pending, not an empty result.
+A source-owned snapshot publisher is **not** supplied by this read-only story;
+its publication must be established before live acceptance.
+
 Run the standalone offline projection and admitted-registry scenarios with
 `python3 -m unittest discover -s modules/insights/tests -p 'test_*.py'`.
 With local `pytest` installed, `modules/insights/pytest.ini` also enables the
@@ -41,6 +56,20 @@ issue's exact `test_i22_registry.py::insights_deduplication`,
 `test_i22_registry.py::insights_effective_time` and
 `test_i22_registry.py::insights_projection_access` selectors. Their fixtures
 are in-memory only; no service is provisioned.
+
+The installed-CLI `test_i23_registry.py::insights_cli_context_read` selector
+installs the candidate from a run-owned local HTTP gateway, reads a fixed
+registry projection using synthetic login, and independently checks the
+authenticated API response. It provisions no external service.
+
+The `test_i23_registry.py::insights_cli_deduplicated_view` selector compares
+two-Portfolio and historical CLI results to independent API responses, proving
+one native cost and version-pinned membership at both times.
+
+The `test_i23_registry.py::insights_cli_denial_coverage` selector compares
+installed CLI denials to separate API reads after Project access is revoked,
+against an older server, and while the projection is pending or incomplete.
+It also checks that preexisting Product help still works.
 
 The [lineage v2 contracts](schemas/README.md#requirements-and-test-analytics-v2)
 add story/criterion revisions, coverage mappings, distinct test definitions,

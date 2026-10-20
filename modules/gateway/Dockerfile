@@ -94,6 +94,7 @@ COPY pricing_policy/ pricing_policy/
 # `contract_unavailable` — honest, but a total outage discovered on first use, which
 # is why `src.orchestration.review_contract_selfcheck` gates the build below.
 COPY contracts/ contracts/
+RUN python -c "from contracts.insights import results; assert results.ResultsReader"
 RUN python src/auth/operation_contract.py
 COPY alembic/ alembic/
 COPY alembic.ini .

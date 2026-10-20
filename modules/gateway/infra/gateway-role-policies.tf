@@ -294,6 +294,21 @@ locals {
         Resource = [data.aws_kms_alias.webhook_secrets.target_key_arn]
       },
       {
+        Sid      = "InsightsResultsRead"
+        Effect   = "Allow"
+        Action   = ["s3:GetObject"]
+        Resource = "arn:aws:s3:::adp-${var.environment}-insights-evidence/results/v1/*"
+      },
+      {
+        Sid      = "InsightsResultsDecrypt"
+        Effect   = "Allow"
+        Action   = ["kms:Decrypt"]
+        Resource = "arn:aws:kms:${local.gateway_role_policy_region}:${local.gateway_role_policy_account}:key/*"
+        Condition = {
+          "ForAnyValue:StringEquals" = { "kms:ResourceAliases" = "alias/adp-${var.environment}-insights-evidence" }
+        }
+      },
+      {
         # CFN template read (issue #562): the gateway pre-signs an S3 GET URL
         # for the CloudFormation template hosted in the frontend bucket.
         Sid      = "CfnTemplateGet"
