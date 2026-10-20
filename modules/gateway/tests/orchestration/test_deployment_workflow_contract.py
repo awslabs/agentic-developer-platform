@@ -162,15 +162,21 @@ def test_context_records_selected_inventory_without_fixture_secrets(evidence):
     assert "must-never" not in json.dumps(document)
 
 
-def test_product_selection_requires_real_token_smoke_without_changing_regular_deployments():
+def test_product_selection_requires_authenticated_smoke_without_changing_regular_deployments():
     deployment = workflow("gateway-deploy.yml")
     smoke = workflow("gateway-smoke.yml")
     condition = "${{ inputs.product_cases != '' && inputs.product_cases != 'none' }}"
     assert deployment["jobs"]["smoke-test"]["with"]["require_token"] == condition
     assert smoke[True]["workflow_call"]["inputs"]["require_token"]["default"] is False
     required_step = next(step for step in smoke["jobs"]["smoke"]["steps"] if step.get("name") == "Require smoke coverage for coordinated runs")
-    assert required_step["if"] == "${{ inputs.require_token && steps.token.outputs.token_available != 'true' }}"
+    assert required_step["if"] == "${{ inputs.require_token && !inputs.product_profile && steps.token.outputs.token_available != 'true' }}"
     assert "exit 1" in required_step["run"]
+    assert deployment["jobs"]["smoke-test"]["with"]["product_profile"] == condition
+    assert smoke[True]["workflow_call"]["inputs"]["product_profile"]["default"] is False
+    product_step = next(step for step in smoke["jobs"]["smoke"]["steps"] if step.get("id") == "product-smoke")
+    assert product_step["if"] == "inputs.product_profile"
+    assert product_step["run"] == "python3 platform/scripts/product_authenticated_smoke.py"
+    assert not product_step.get("continue-on-error", False)
 
 
 def test_product_live_uses_protected_evaluator_without_reusing_gateway_checks_identity():

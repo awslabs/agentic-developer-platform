@@ -1690,6 +1690,7 @@ jobs:
     # dependency and prevents Product cases from starting.
     with:
       require_token: ${{ inputs.product_cases != '' && inputs.product_cases != 'none' }}
+      product_profile: ${{ inputs.product_cases != '' && inputs.product_cases != 'none' }}
       environment: ${{ inputs.environment || 'dev' }}
       account_id: ${{ inputs.account_id || '' }}
       customer_account_id: ${{ inputs.customer_account_id || '' }}
