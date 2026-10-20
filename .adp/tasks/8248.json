@@ -1,0 +1,547 @@
+{
+  "version": 2,
+  "issue": 8248,
+  "updated_at": "2026-10-19T23:46:12.135Z",
+  "node_address": "product-onboarding-8141/epic-8141/b03-build/i05",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "bindings",
+      "title": "Preserve Project identity and readable dated binding history",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "constraints",
+      "title": "Prevent competing managers and preserve each Product’s last scope",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-c2",
+        "AC-02-t3"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "team",
+      "title": "Share Product team permissions across bound scopes without an extra approval step",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "scenarios",
+      "title": "Verify the three requested journeys with isolated integration scenarios",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Bind and close dated Project relationships without changing Project identity or configuration",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/routes.py"
+      ],
+      "note": "R1 repaired: receipts flush before dependent journal rows. PostgreSQL bind/unbind transactions and retained configuration verified.",
+      "planStep": {
+        "id": "bindings",
+        "title": "Preserve Project identity and readable dated binding history"
+      },
+      "commits": [
+        "3b23157"
+      ],
+      "started_at": "2026-10-19T22:08:52.454Z",
+      "finished_at": "2026-10-19T22:13:53.437Z",
+      "run_id": "orch:6a76faaf-a8cb-5f4b-862e-2ffe31df6e25",
+      "attempt": 1,
+      "checkpoint_note": "R1 repaired: receipts flush before dependent journal rows. PostgreSQL bind/unbind transactions and retained configuration verified."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Expose authorized list, bind, unbind and Project-update operations through the Product API",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/routes.py",
+        "modules/gateway/src/products/project_routes.py",
+        "modules/gateway/src/products/configuration.py",
+        "modules/gateway/src/app.py"
+      ],
+      "note": "R1 Project-update ordering and R3 typed configuration validation repaired; route integration preserved.",
+      "planStep": {
+        "id": "bindings",
+        "title": "Preserve Project identity and readable dated binding history"
+      },
+      "started_at": "2026-10-19T22:13:53.437Z",
+      "finished_at": "2026-10-19T22:13:53.437Z",
+      "run_id": "orch:6a76faaf-a8cb-5f4b-862e-2ffe31df6e25",
+      "attempt": 1,
+      "checkpoint_note": "R1 Project-update ordering and R3 typed configuration validation repaired; route integration preserved."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway integration tests for binding, closing and independently reading current and historical relationships",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i05.py",
+        "modules/gateway/tests/migrations/test_product_mutations_postgres.py",
+        "modules/gateway/tests/products/test_configuration.py"
+      ],
+      "note": "Existing history scenario and new PostgreSQL receipt/journal regressions passed. Invalid configuration atomicity and valid replacement/replay checks passed.",
+      "planStep": {
+        "id": "bindings",
+        "title": "Preserve Project identity and readable dated binding history"
+      },
+      "started_at": "2026-10-19T22:13:53.437Z",
+      "finished_at": "2026-10-19T22:13:53.437Z",
+      "run_id": "orch:6a76faaf-a8cb-5f4b-862e-2ffe31df6e25",
+      "attempt": 1,
+      "checkpoint_note": "Existing history scenario and new PostgreSQL receipt/journal regressions passed. Invalid configuration atomicity and valid replacement/replay checks passed."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway integration tests for unauthorized Project and binding-history readback",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i05.py"
+      ],
+      "note": "Existing denial tests and new R2 ownership/team-reassignment regression passed; former owners cannot discover either bound scope.",
+      "planStep": {
+        "id": "bindings",
+        "title": "Preserve Project identity and readable dated binding history"
+      },
+      "started_at": "2026-10-19T22:13:53.437Z",
+      "finished_at": "2026-10-19T22:13:53.437Z",
+      "run_id": "orch:6a76faaf-a8cb-5f4b-862e-2ffe31df6e25",
+      "attempt": 1,
+      "checkpoint_note": "Existing denial tests and new R2 ownership/team-reassignment regression passed; former owners cannot discover either bound scope."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reject competing managers and removal of a Product’s last current scope",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/routes.py"
+      ],
+      "note": "Existing guards preserved and binding_constraints rerun successfully after repair.",
+      "planStep": {
+        "id": "constraints",
+        "title": "Prevent competing managers and preserve each Product’s last scope"
+      },
+      "commits": [
+        "6873722"
+      ],
+      "started_at": "2026-10-19T22:13:53.437Z",
+      "finished_at": "2026-10-19T22:15:46.957Z",
+      "run_id": "orch:6a76faaf-a8cb-5f4b-862e-2ffe31df6e25",
+      "attempt": 1,
+      "checkpoint_note": "Existing guards preserved and binding_constraints rerun successfully after repair."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway integration tests for foreign-manager conflict and unchanged Project linkage",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i05.py"
+      ],
+      "note": "Conflict and unchanged-state assertions passed on the repaired tree.",
+      "planStep": {
+        "id": "constraints",
+        "title": "Prevent competing managers and preserve each Product’s last scope"
+      },
+      "started_at": "2026-10-19T22:15:46.957Z",
+      "finished_at": "2026-10-19T22:15:46.957Z",
+      "run_id": "orch:6a76faaf-a8cb-5f4b-862e-2ffe31df6e25",
+      "attempt": 1,
+      "checkpoint_note": "Conflict and unchanged-state assertions passed on the repaired tree."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway integration tests for last-scope rejection and preserved binding",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i05.py"
+      ],
+      "note": "Last-scope rejection and preserved-binding assertions passed.",
+      "planStep": {
+        "id": "constraints",
+        "title": "Prevent competing managers and preserve each Product’s last scope"
+      },
+      "started_at": "2026-10-19T22:15:46.957Z",
+      "finished_at": "2026-10-19T22:15:46.957Z",
+      "run_id": "orch:6a76faaf-a8cb-5f4b-862e-2ffe31df6e25",
+      "attempt": 1,
+      "checkpoint_note": "Last-scope rejection and preserved-binding assertions passed."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Apply existing team membership and administrative rights to bound Project editing and team changes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/shared/identity/product_scope.py",
+        "modules/gateway/src/products/routes.py"
+      ],
+      "note": "Existing permission checks preserved; shared-team and base membership-contention tests passed.",
+      "planStep": {
+        "id": "team",
+        "title": "Share Product team permissions across bound scopes without an extra approval step"
+      },
+      "commits": [
+        "b50e670"
+      ],
+      "started_at": "2026-10-19T22:15:46.957Z",
+      "finished_at": "2026-10-19T22:18:48.592Z",
+      "run_id": "orch:6a76faaf-a8cb-5f4b-862e-2ffe31df6e25",
+      "attempt": 1,
+      "checkpoint_note": "Existing permission checks preserved; shared-team and base membership-contention tests passed."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Route Project operations through current Product-team authorization rather than separate Project access rules",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/project_routes.py",
+        "modules/gateway/src/products/routes.py"
+      ],
+      "note": "R2 repaired by reusing profile authorization for bound discovery and restricting Project-owner fallback to unbound Projects.",
+      "planStep": {
+        "id": "team",
+        "title": "Share Product team permissions across bound scopes without an extra approval step"
+      },
+      "started_at": "2026-10-19T22:18:48.592Z",
+      "finished_at": "2026-10-19T22:18:48.592Z",
+      "run_id": "orch:6a76faaf-a8cb-5f4b-862e-2ffe31df6e25",
+      "attempt": 1,
+      "checkpoint_note": "R2 repaired by reusing profile authorization for bound discovery and restricting Project-owner fallback to unbound Projects."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway integration tests for authorized non-admin editing in two bound scopes",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i05.py"
+      ],
+      "note": "Two-scope non-admin editing assertions passed after repair.",
+      "planStep": {
+        "id": "team",
+        "title": "Share Product team permissions across bound scopes without an extra approval step"
+      },
+      "started_at": "2026-10-19T22:18:48.592Z",
+      "finished_at": "2026-10-19T22:18:48.592Z",
+      "run_id": "orch:6a76faaf-a8cb-5f4b-862e-2ffe31df6e25",
+      "attempt": 1,
+      "checkpoint_note": "Two-scope non-admin editing assertions passed after repair."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway integration tests rejecting non-admin team reassignment",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i05.py"
+      ],
+      "note": "Non-admin denial and authorized reassignment assertions passed.",
+      "planStep": {
+        "id": "team",
+        "title": "Share Product team permissions across bound scopes without an extra approval step"
+      },
+      "started_at": "2026-10-19T22:18:48.592Z",
+      "finished_at": "2026-10-19T22:18:48.592Z",
+      "run_id": "orch:6a76faaf-a8cb-5f4b-862e-2ffe31df6e25",
+      "attempt": 1,
+      "checkpoint_note": "Non-admin denial and authorized reassignment assertions passed."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway integration tests for immediate read and write denial after team revocation in both scopes",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i05.py"
+      ],
+      "note": "Membership revocation checks and former-owner discovery denial passed, with authorized unbound discovery preserved.",
+      "planStep": {
+        "id": "team",
+        "title": "Share Product team permissions across bound scopes without an extra approval step"
+      },
+      "started_at": "2026-10-19T22:18:48.592Z",
+      "finished_at": "2026-10-19T22:18:48.592Z",
+      "run_id": "orch:6a76faaf-a8cb-5f4b-862e-2ffe31df6e25",
+      "attempt": 1,
+      "checkpoint_note": "Membership revocation checks and former-owner discovery denial passed, with authorized unbound discovery preserved."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire the bind-and-close scenario into the existing gateway integration harness",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i05.py",
+        "modules/gateway/src/products/routes.py"
+      ],
+      "note": "Existing scenario registration preserved; PostgreSQL mutation regressions supplement its SQLite coverage.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Verify the three requested journeys with isolated integration scenarios"
+      },
+      "commits": [
+        "00549aa"
+      ],
+      "started_at": "2026-10-19T22:18:48.592Z",
+      "finished_at": "2026-10-19T22:21:40.026Z",
+      "run_id": "orch:6a76faaf-a8cb-5f4b-862e-2ffe31df6e25",
+      "attempt": 1,
+      "checkpoint_note": "Existing scenario registration preserved; PostgreSQL mutation regressions supplement its SQLite coverage."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run bind_close_history with isolated gateway fixtures and independent relationship readback",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i05.py"
+      ],
+      "note": "Named scenario passed on the repaired working tree.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Verify the three requested journeys with isolated integration scenarios"
+      },
+      "started_at": "2026-10-19T22:21:40.026Z",
+      "finished_at": "2026-10-19T22:21:40.026Z",
+      "run_id": "orch:6a76faaf-a8cb-5f4b-862e-2ffe31df6e25",
+      "attempt": 1,
+      "checkpoint_note": "Named scenario passed on the repaired working tree."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Wire the competing-manager and last-scope scenario into the existing gateway integration harness",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i05.py"
+      ],
+      "note": "Existing scenario preserved and collected successfully.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Verify the three requested journeys with isolated integration scenarios"
+      },
+      "commits": [
+        "952ddce"
+      ],
+      "started_at": "2026-10-19T22:21:40.026Z",
+      "finished_at": "2026-10-19T22:23:33.535Z",
+      "run_id": "orch:6a76faaf-a8cb-5f4b-862e-2ffe31df6e25",
+      "attempt": 1,
+      "checkpoint_note": "Existing scenario preserved and collected successfully."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run binding_constraints with isolated gateway fixtures and independently checked rejection",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i05.py"
+      ],
+      "note": "Named scenario passed on the repaired working tree.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Verify the three requested journeys with isolated integration scenarios"
+      },
+      "started_at": "2026-10-19T22:23:33.535Z",
+      "finished_at": "2026-10-19T22:23:33.535Z",
+      "run_id": "orch:6a76faaf-a8cb-5f4b-862e-2ffe31df6e25",
+      "attempt": 1,
+      "checkpoint_note": "Named scenario passed on the repaired working tree."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Wire shared-team authorization scenario into the existing gateway integration harness",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i05.py"
+      ],
+      "note": "Existing scenario preserved; ownership-reassignment discovery regression added alongside it.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Verify the three requested journeys with isolated integration scenarios"
+      },
+      "commits": [
+        "7502157"
+      ],
+      "started_at": "2026-10-19T22:23:33.535Z",
+      "finished_at": "2026-10-19T22:26:58.235Z",
+      "run_id": "orch:6a76faaf-a8cb-5f4b-862e-2ffe31df6e25",
+      "attempt": 1,
+      "checkpoint_note": "Existing scenario preserved; ownership-reassignment discovery regression added alongside it."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run shared_team_permissions with isolated gateway fixtures and independently checked revocation",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i05.py"
+      ],
+      "note": "Named scenario passed on the repaired working tree.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Verify the three requested journeys with isolated integration scenarios"
+      },
+      "started_at": "2026-10-19T22:26:58.235Z",
+      "finished_at": "2026-10-19T22:26:58.235Z",
+      "run_id": "orch:6a76faaf-a8cb-5f4b-862e-2ffe31df6e25",
+      "attempt": 1,
+      "checkpoint_note": "Named scenario passed on the repaired working tree."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Enforce the last-scope rule at PostgreSQL commit for nonarchived Products",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/alembic/versions/113_product_scope_guard.py"
+      ],
+      "note": "Migration unchanged; real PostgreSQL commit-time guard passed after repair.",
+      "planStep": {
+        "id": "constraints",
+        "title": "Prevent competing managers and preserve each Product’s last scope"
+      },
+      "commits": [
+        "6f06e48"
+      ],
+      "started_at": "2026-10-19T22:26:58.235Z",
+      "finished_at": "2026-10-19T23:17:33.509Z",
+      "run_id": "orch:6a76faaf-a8cb-5f4b-862e-2ffe31df6e25",
+      "attempt": 1,
+      "checkpoint_note": "Migration unchanged; real PostgreSQL commit-time guard passed after repair."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run migration guard regression and the gateway binding-constraints selector",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_113_product_scope_guard.py",
+        "modules/gateway/tests/products/test_i05.py"
+      ],
+      "note": "Offline migration checks, binding_constraints, and PostgreSQL guard passed locally on Python 3.12 without skips.",
+      "planStep": {
+        "id": "constraints",
+        "title": "Prevent competing managers and preserve each Product’s last scope"
+      },
+      "commits": [
+        "f1056f1"
+      ],
+      "started_at": "2026-10-19T23:17:33.509Z",
+      "finished_at": "2026-10-19T23:17:33.509Z",
+      "run_id": "orch:6a76faaf-a8cb-5f4b-862e-2ffe31df6e25",
+      "attempt": 1,
+      "checkpoint_note": "Offline migration checks, binding_constraints, and PostgreSQL guard passed locally on Python 3.12 without skips."
+    }
+  ]
+}

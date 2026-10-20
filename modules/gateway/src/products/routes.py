@@ -23,6 +23,7 @@ from src.admin.config import Permission
 from src.admin.exceptions import AccessDeniedError
 from src.auth.dependencies import get_current_user
 from src.features.routes import _is_enabled_strict
+from src.products.configuration import ProjectConfiguration
 from src.products.models import Product, ProductChange, ProductOperation, ProductProjectBinding, Project
 from src.shared.config import get_settings
 from src.shared.database import get_db
@@ -247,6 +248,7 @@ async def create_product(
         operation_id=operation.id,
         changed_paths=["/product", "/project"],
         snapshot={},
+        recorded_at=now,
         relationship_versions=[
             {
                 "binding_id": binding.id,
@@ -822,3 +824,348 @@ async def list_products(
         ],
         "next_cursor": next_cursor,
     }
+
+
+class BindProject(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    project_id: str = Field(min_length=1, max_length=255)
+
+
+async def binding_owner(db: AsyncSession, actor: TokenContext, product_id: str, project_id: str):
+    member = await current_owner(db, actor)
+    product = await db.scalar(select(Product).where(Product.tenant_id == actor.org_id, Product.id == product_id))
+    project = await db.scalar(select(Project).where(Project.tenant_id == actor.org_id, Project.id == project_id))
+    if product is None or project is None or product.owner_user_id != member.id or project.owner_user_id != member.id:
+        raise HTTPException(404, detail={"code": "not_found"})
+    return member, product, project
+
+
+async def binding_mutation(
+    operation_name: str,
+    product_id: str,
+    project_id: str,
+    response: Response,
+    idempotency_key: str | None,
+    expected_revision: int | None,
+    db: AsyncSession,
+    actor: TokenContext,
+):
+    member, product, project = await binding_owner(db, actor, product_id, project_id)
+    if idempotency_key is None or expected_revision is None:
+        raise HTTPException(428, detail={"code": "precondition_required"})
+    if not KEY_PATTERN.fullmatch(idempotency_key) or not 1 <= expected_revision <= 9007199254740991:
+        raise HTTPException(422, detail={"code": "validation_error"})
+    body = {"product_id": product_id, "project_id": project_id, "expected_revision": expected_revision}
+    digest = hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    key_hash = hashlib.sha256(idempotency_key.encode()).hexdigest()
+    operation_query = select(ProductOperation).where(
+        ProductOperation.tenant_id == actor.org_id,
+        ProductOperation.actor_id == member.id,
+        ProductOperation.operation == operation_name,
+        ProductOperation.key_hash == key_hash,
+    )
+
+    async def replay(existing: ProductOperation):
+        if existing.request_hash != digest:
+            raise HTTPException(409, detail={"code": "idempotency_conflict"})
+        if existing.receipt is None or existing.expires_at.replace(tzinfo=UTC) <= utcnow():
+            raise HTTPException(410, detail={"code": "operation_expired"})
+        response.headers["Profile-Revision"] = str(existing.receipt["revision"])
+        response.headers["Cache-Control"] = "no-store"
+        return existing.receipt["profile"]
+
+    existing = await db.scalar(operation_query)
+    if existing is not None:
+        return await replay(existing)
+    if product.archived_at is not None:
+        raise HTTPException(409, detail={"code": "product_archived"})
+    if product.revision != expected_revision:
+        raise HTTPException(412, detail={"code": "stale_revision"})
+    current = await db.scalar(
+        select(ProductProjectBinding).where(
+            ProductProjectBinding.tenant_id == actor.org_id,
+            ProductProjectBinding.project_id == project_id,
+            ProductProjectBinding.valid_to.is_(None),
+        )
+    )
+    if operation_name == "bindProject":
+        if current is not None and current.product_id != product_id:
+            raise HTTPException(409, detail={"code": "binding_conflict"})
+        changed = current is None
+    else:
+        if current is None or current.product_id != product_id:
+            raise HTTPException(404, detail={"code": "not_found"})
+        changed = True
+    now = utcnow()
+    if operation_name == "unbindProject":
+        remaining = await db.scalar(
+            select(Project)
+            .join(
+                ProductProjectBinding,
+                (ProductProjectBinding.tenant_id == Project.tenant_id) & (ProductProjectBinding.project_id == Project.id),
+            )
+            .where(
+                ProductProjectBinding.tenant_id == actor.org_id,
+                ProductProjectBinding.product_id == product_id,
+                ProductProjectBinding.project_id != project_id,
+                ProductProjectBinding.valid_to.is_(None),
+            )
+            .order_by(Project.id)
+        )
+        if remaining is None:
+            raise HTTPException(409, detail={"code": "last_project"})
+    if changed:
+        applied = await db.execute(
+            update(Product)
+            .where(
+                Product.tenant_id == actor.org_id,
+                Product.id == product_id,
+                Product.revision == expected_revision,
+                Product.archived_at.is_(None),
+            )
+            .values(revision=expected_revision + 1, updated_at=now)
+        )
+        if applied.rowcount != 1:
+            raise HTTPException(412, detail={"code": "stale_revision"})
+        await db.refresh(product)
+    versions = []
+    if changed and operation_name == "bindProject":
+        current = ProductProjectBinding(
+            tenant_id=actor.org_id,
+            product_id=product_id,
+            project_id=project_id,
+            valid_from=now,
+            recorded_at=now,
+            provenance={"actor_id": member.id, "source": "direct_input"},
+        )
+        db.add(current)
+        await db.flush()
+        versions.append(
+            {
+                "binding_id": current.id,
+                "product_id": product_id,
+                "project_id": project_id,
+                "valid_from": now.isoformat(),
+                "mapping_version": current.mapping_version,
+            }
+        )
+    elif changed:
+        closed_at = max(now, current.valid_from.replace(tzinfo=UTC) + timedelta(microseconds=1))
+        current.valid_to = closed_at
+        versions.append(
+            {
+                "binding_id": current.id,
+                "product_id": product_id,
+                "project_id": project_id,
+                "valid_from": current.valid_from.replace(tzinfo=UTC).isoformat(),
+                "valid_to": closed_at.isoformat(),
+                "mapping_version": current.mapping_version,
+            }
+        )
+    result = profile(product, project if operation_name == "bindProject" else remaining)
+    operation = ProductOperation(
+        id=new_uuid(),
+        tenant_id=actor.org_id,
+        actor_id=member.id,
+        operation=operation_name,
+        key_hash=key_hash,
+        request_hash=digest,
+        request=body,
+        product_id=product_id,
+        project_id=project_id,
+        receipt={"revision": product.revision, "profile": result},
+        expires_at=now + timedelta(days=1),
+    )
+    try:
+        db.add(operation)
+        await db.flush()
+        if changed:
+            db.add(
+                ProductChange(
+                    tenant_id=actor.org_id,
+                    product_id=product_id,
+                    project_id=project_id,
+                    revision=product.revision,
+                    actor_id=member.id,
+                    operation_id=operation.id,
+                    changed_paths=["/project/binding"],
+                    snapshot=result,
+                    relationship_versions=versions,
+                    recorded_at=now,
+                )
+            )
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        existing = await db.scalar(operation_query)
+        if existing is not None:
+            return await replay(existing)
+        raise HTTPException(409, detail={"code": "binding_conflict"}) from None
+    response.headers["Profile-Revision"] = str(product.revision)
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@router.post("/{product_id}/projects", operation_id="bindProject", dependencies=[Depends(require_profile_admission)])
+async def bind_project(
+    product_id: str,
+    request: BindProject,
+    response: Response,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    expected_revision: int | None = Header(default=None, alias="If-Profile-Revision"),
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    return await binding_mutation("bindProject", product_id, request.project_id, response, idempotency_key, expected_revision, db, actor)
+
+
+@router.delete("/{product_id}/projects/{project_id}", operation_id="unbindProject", dependencies=[Depends(require_profile_admission)])
+async def unbind_project(
+    product_id: str,
+    project_id: str,
+    response: Response,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    expected_revision: int | None = Header(default=None, alias="If-Profile-Revision"),
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    return await binding_mutation("unbindProject", product_id, project_id, response, idempotency_key, expected_revision, db, actor)
+
+
+@router.get("/{product_id}/projects/{project_id}/bindings", operation_id="listProjectBindings")
+async def list_project_bindings(
+    product_id: str,
+    project_id: str,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    try:
+        await scoped_product(db, actor, product_id, project_id)
+    except HTTPException:
+        await binding_owner(db, actor, product_id, project_id)
+    history = (
+        await db.scalars(
+            select(ProductChange)
+            .where(
+                ProductChange.tenant_id == actor.org_id,
+                ProductChange.product_id == product_id,
+                ProductChange.project_id == project_id,
+            )
+            .order_by(ProductChange.revision)
+        )
+    ).all()
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "items": [
+            {"revision": change.revision, "relationship_versions": change.relationship_versions} for change in history if change.relationship_versions
+        ]
+    }
+
+
+class ProjectPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    configuration: ProjectConfiguration | None = None
+
+
+@router.patch("/{product_id}/projects/{project_id}/configuration", operation_id="updateProject", dependencies=[Depends(require_profile_admission)])
+async def update_project(
+    product_id: str,
+    project_id: str,
+    patch: ProjectPatch,
+    response: Response,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    expected_revision: int | None = Header(default=None, alias="If-Profile-Revision"),
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    member, product, project = await scoped_product(db, actor, product_id, project_id)
+    if idempotency_key is None or expected_revision is None:
+        raise HTTPException(428, detail={"code": "precondition_required"})
+    if not KEY_PATTERN.fullmatch(idempotency_key) or not 1 <= expected_revision <= 9007199254740991:
+        raise HTTPException(422, detail={"code": "validation_error"})
+    fields = patch.model_dump(exclude_unset=True)
+    if not fields or any(value is None for value in fields.values()):
+        raise HTTPException(422, detail={"code": "validation_error"})
+    if len(json.dumps(fields.get("configuration", {})).encode()) > 256 * 1024:
+        raise HTTPException(422, detail={"code": "validation_error"})
+    body = {"product_id": product_id, "project_id": project_id, "expected_revision": expected_revision, "patch": fields}
+    digest = hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    key_hash = hashlib.sha256(idempotency_key.encode()).hexdigest()
+    operation_query = select(ProductOperation).where(
+        ProductOperation.tenant_id == actor.org_id,
+        ProductOperation.actor_id == member.id,
+        ProductOperation.operation == "updateProject",
+        ProductOperation.key_hash == key_hash,
+    )
+    existing = await db.scalar(operation_query)
+    if existing is not None:
+        if existing.request_hash != digest:
+            raise HTTPException(409, detail={"code": "idempotency_conflict"})
+        if existing.receipt is None or existing.expires_at.replace(tzinfo=UTC) <= utcnow():
+            raise HTTPException(410, detail={"code": "operation_expired"})
+        response.headers["Profile-Revision"] = str(existing.receipt["revision"])
+        response.headers["Cache-Control"] = "no-store"
+        return existing.receipt["profile"]
+    if product.archived_at is not None:
+        raise HTTPException(409, detail={"code": "product_archived"})
+    if product.revision != expected_revision:
+        raise HTTPException(412, detail={"code": "stale_revision"})
+    changed = {field: value for field, value in fields.items() if getattr(project, field) != value}
+    now = utcnow()
+    if changed:
+        applied = await db.execute(
+            update(Product)
+            .where(
+                Product.tenant_id == actor.org_id,
+                Product.id == product_id,
+                Product.revision == expected_revision,
+                Product.archived_at.is_(None),
+            )
+            .values(revision=expected_revision + 1, updated_at=now)
+        )
+        if applied.rowcount != 1:
+            raise HTTPException(412, detail={"code": "stale_revision"})
+        await db.refresh(product)
+        for field, value in changed.items():
+            setattr(project, field, value)
+        project.updated_at = now
+        await db.flush()
+    result = profile(product, project)
+    operation = ProductOperation(
+        id=new_uuid(),
+        tenant_id=actor.org_id,
+        actor_id=member.id,
+        operation="updateProject",
+        key_hash=key_hash,
+        request_hash=digest,
+        request=body,
+        product_id=product_id,
+        project_id=project_id,
+        receipt={"revision": product.revision, "profile": result},
+        expires_at=now + timedelta(days=1),
+    )
+    try:
+        db.add(operation)
+        await db.flush()
+        if changed:
+            db.add(
+                ProductChange(
+                    tenant_id=actor.org_id,
+                    product_id=product_id,
+                    project_id=project_id,
+                    revision=product.revision,
+                    actor_id=member.id,
+                    operation_id=operation.id,
+                    changed_paths=[f"/project/{field}" for field in changed],
+                    snapshot=result,
+                )
+            )
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(409, detail={"code": "idempotency_conflict"}) from None
+    response.headers["Profile-Revision"] = str(product.revision)
+    response.headers["Cache-Control"] = "no-store"
+    return result

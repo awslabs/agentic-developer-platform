@@ -1,0 +1,144 @@
+"""Runtime models for the reviewed ProjectConfiguration document."""
+
+from datetime import date
+from typing import Annotated, Literal
+
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
+
+Identifier = Annotated[str, Field(min_length=1, max_length=255, pattern=r"^\S(?:.*\S)?$")]
+NativeIdentifier = Annotated[str, Field(min_length=1, max_length=512, pattern=r"^\S(?:.*\S)?$")]
+Name = Annotated[str, Field(min_length=1, max_length=200, pattern=r"\S")]
+Text = Annotated[str, Field(min_length=1, max_length=10000, pattern=r"\S")]
+
+
+def check_calendar_date(value: str) -> str:
+    date.fromisoformat(value)
+    return value
+
+
+def check_unique_items(values: list) -> list:
+    if any(value in values[:index] for index, value in enumerate(values)):
+        raise ValueError("items must be unique")
+    return values
+
+
+CalendarDate = Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$"), AfterValidator(check_calendar_date)]
+
+
+class ConfigurationObject(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class PrincipalRef(ConfigurationObject):
+    kind: Literal["user", "team", "service"]
+    id: Identifier
+
+
+class RecordRef(ConfigurationObject):
+    tenant_id: Identifier
+    project_id: Identifier
+    source_connection_id: NativeIdentifier
+    record_type: Name
+    record_id: NativeIdentifier
+    record_revision: str = Field(min_length=1, max_length=512)
+
+    @field_validator("record_revision")
+    @classmethod
+    def check_record_revision(cls, value: str) -> str:
+        if value in {"latest", "null"}:
+            raise ValueError("record_revision must identify a specific revision")
+        return value
+
+
+RefList = Annotated[list[RecordRef], Field(max_length=100), AfterValidator(check_unique_items)]
+
+
+class UserMapping(ConfigurationObject):
+    provider: Name
+    provider_user_id: NativeIdentifier
+    user_id: Identifier
+
+
+class Basic(ConfigurationObject):
+    repositories: RefList = None
+    trackers: RefList = None
+    documents: RefList = None
+    roadmap: RefList = None
+    architecture: RefList = None
+    collaboration: RefList = None
+    decisions: RefList = None
+    user_mappings: list[UserMapping] = Field(default=None, max_length=100)
+
+
+class Advanced(ConfigurationObject):
+    environments: RefList = None
+    deployments: RefList = None
+    pipelines: RefList = None
+    support: RefList = None
+    observability: RefList = None
+    runbooks: RefList = None
+    test_strategy: RefList = None
+    security_strategy: RefList = None
+    deployment_strategy: RefList = None
+    release_strategy: RefList = None
+    agent_policy_ref: RecordRef = None
+    skills: RefList = None
+
+
+class Money(ConfigurationObject):
+    amount: str = Field(pattern=r"^(0|[1-9][0-9]{0,13})(\.[0-9]{1,6})?$")
+    currency: str = Field(pattern=r"^[A-Z]{3}$")
+
+
+class Allocation(ConfigurationObject):
+    id: Identifier
+    name: Name
+    target_ref: RecordRef
+    amount: Money
+    category: Literal["ai", "cloud", "other"]
+    period_start: CalendarDate
+    period_end: CalendarDate
+    approval_status: Literal["proposed", "approved", "rejected", "withdrawn", "unknown"]
+    owner_ref: PrincipalRef
+    parent_allocation_ref: RecordRef = None
+    enforcement_policy_ref: RecordRef = None
+
+
+class Financials(ConfigurationObject):
+    business_cases: RefList = None
+    initiatives: RefList = None
+    allocations: list[Allocation] = Field(default=None, max_length=100)
+    release_target_date: CalendarDate = None
+    budget_policy_ref: RecordRef = None
+
+
+class Applicability(ConfigurationObject):
+    check_id: Name
+    state: Literal["applicable", "not_applicable", "later"]
+    reason: Text = None
+
+
+class CapabilitySelection(ConfigurationObject):
+    capability: Name
+    ownership_mode: Literal["managed", "integrated", "observed", "not_applicable"]
+    configuration_ref: RecordRef = None
+    reason: Text = None
+
+
+class Governance(ConfigurationObject):
+    criticality: Literal["low", "medium", "high", "critical"] = None
+    data_classification: Literal["public", "internal", "confidential", "restricted"] = None
+    cost_center: Name = None
+    support_channel_ref: RecordRef = None
+    access_review_date: CalendarDate = None
+    execution_policy_ref: RecordRef = None
+    retention_policy_ref: RecordRef = None
+
+
+class ProjectConfiguration(ConfigurationObject):
+    basic: Basic = None
+    advanced: Advanced = None
+    financials: Financials = None
+    selected_capabilities: Annotated[list[CapabilitySelection], Field(max_length=50), AfterValidator(check_unique_items)] = None
+    governance: Governance = None
+    applicability: list[Applicability] = Field(default=None, max_length=100)

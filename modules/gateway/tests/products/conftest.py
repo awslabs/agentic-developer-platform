@@ -22,5 +22,8 @@ def pytest_configure(config):
         "cli_install_and_create",
         "cli_errors",
         "cli_retry_compatibility",
+        "bind_close_history",
+        "binding_constraints",
+        "shared_team_permissions",
     ):
         config.addinivalue_line("python_functions", name)
