@@ -1,10 +1,10 @@
 /**
  * Settings → Dev Box page — Issues #8094 / #8109 / #8140 (AC-01).
  *
- * One primary action, "Open my Dev Box", drives everything through the shared `useDevBox`
- * hook against a mocked `apiClient`. Enrollment is automatic (mocked `enrollCrewHost`) and
- * nothing here ever answers `/ssh-access`: the SSH block must work without it, and the
- * assertions prove no credential-shaped text reaches the DOM.
+ * One primary action, "Open my Dev Box": the click synchronously opens the interstitial tab
+ * (`/settings/dev-box/open`, tested in DevBoxOpen.test.tsx), which runs the flow and becomes
+ * the dashboard; this page only watches. Nothing here ever answers `/ssh-access`: the SSH
+ * block must work without it, and the assertions prove no credential-shaped text reaches the DOM.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -12,6 +12,7 @@ import DevBoxPage from '@/pages/settings/DevBox';
 import { apiClient } from '@/services/api';
 import { resolveCrewDashboardDestination } from '@/services/crewDashboard';
 import { enrollCrewHost } from '@/services/crewHostEnrollment';
+import { DEV_BOX_OPEN_PATH, consumeDevBoxOpenIntent } from '@/services/devBoxOpen';
 
 vi.mock('@/services/api', () => ({ apiClient: { get: vi.fn(), request: vi.fn() } }));
 vi.mock('@/services/crewDashboard', () => ({ resolveCrewDashboardDestination: vi.fn() }));
@@ -21,6 +22,9 @@ const hasRole = vi.fn(() => false);
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ hasRole }) }));
 
 const DESTINATION = 'https://crew.example.test/?token=test';
+const INTERSTITIAL = new RegExp(`^${DEV_BOX_OPEN_PATH}\\?intent=[0-9a-f-]{36}$`);
+const openedHref = () => String(vi.mocked(window.open).mock.calls[0][0]);
+const openedTab = () => ({ closed: false, focus: vi.fn() }) as unknown as Window;
 const cost = { estimated_cost_usd: '1.25', reconciled_cost_usd: null, total_cost_usd: null, coverage: 'partial_unknown',
   retained_resources: [{ kind: 'workspace_disk', size_gb: 30 }] };
 const running = { desktop_id: 'owned', name: 'assistant', template: 'approved', template_revision: 3, profile: 'crew', status: 'running',
@@ -35,8 +39,6 @@ type Api = { items: unknown[]; operation: unknown; policy: unknown; target: () =
 const api: Api = { items: [], operation: null, policy: { contract_version: 1, admission_allowed: true, reason: null }, target: () => ready };
 const notEnrolled = () => { throw { status: 404, detail: { error: 'crew_target_missing' } }; };
 const fenced = () => { throw { status: 409, detail: { error: 'lease_fenced' } }; };
-/** 404 until enrollCrewHost has been called, then ready — the controller's view after a sealed enrollment. */
-const untilEnrolled = () => (vi.mocked(enrollCrewHost).mock.calls.length ? ready : notEnrolled());
 
 const renderPage = () => render(<DevBoxPage />);
 const primary = () => screen.getByRole('button', { name: /my Dev Box$/ });
@@ -50,7 +52,8 @@ beforeEach(() => {
   api.operation = { desktop_id: 'owned', operation_id: 'op', status: 'succeeded', progress: 'running' };
   api.policy = { contract_version: 1, admission_allowed: true, reason: null };
   api.target = () => ready;
-  vi.spyOn(window, 'open').mockReturnValue({} as Window);
+  localStorage.clear();
+  vi.spyOn(window, 'open').mockReturnValue(openedTab());
   vi.mocked(enrollCrewHost).mockReset().mockResolvedValue(undefined);
   vi.mocked(apiClient.get).mockReset().mockImplementation(async endpoint => {
     if (endpoint === '/cloud-desktops') return { contract_version: 1, items: api.items };
@@ -77,83 +80,71 @@ beforeEach(() => {
 });
 
 describe('the one primary action', () => {
-  it('no box: "Provision and open" provisions, enrolls the host, waits for Crew and opens, with the lifecycle timestamped', async () => {
-    api.target = untilEnrolled;
-    const view = renderPage();
-    const button = await screen.findByRole('button', { name: 'Provision and open my Dev Box' });
-    expect(screen.getAllByRole('button')).toEqual([button]);
-    fireEvent.click(button);
-    await waitFor(() => expect(window.open).toHaveBeenCalledExactlyOnceWith(DESTINATION, '_blank', 'noopener,noreferrer'), { timeout: 5000 });
-    expect(apiClient.request).toHaveBeenCalledWith('/cloud-desktops/ensure', expect.objectContaining({
-      method: 'POST', body: { template: 'approved', profile: 'crew' }, headers: { 'Idempotency-Key': expect.any(String) },
-    }));
-    expect(enrollCrewHost).toHaveBeenCalledExactlyOnceWith('owned', expect.any(AbortSignal));
-    const timeline = screen.getByRole('list', { name: 'Provisioning timeline' });
-    const steps = within(timeline).getAllByRole('listitem').map(item => item.textContent);
-    expect(steps).toHaveLength(7);
-    expect(steps[0]).toMatch(/^✓ Requested — /);
-    expect(steps[1]).toMatch(/^✓ Launching — /);
-    expect(steps[2]).toMatch(/^✓ Running — /);
-    expect(steps[3]).toMatch(/^✓ Installing Crew \(user-data bootstrap\) — /);
-    expect(steps[4]).toMatch(/^✓ Enrolling this host — /);
-    expect(steps[5]).toMatch(/^✓ Starting Crew — /);
-    expect(steps[6]).toMatch(/^✓ Crew ready — /);
-    for (const time of Array.from(timeline.querySelectorAll('time[datetime]'))) {
-      expect(Number.isNaN(Date.parse(time.getAttribute('datetime') ?? ''))).toBe(false);
-    }
-    expect(view.container.querySelectorAll('time[datetime]').length).toBeGreaterThanOrEqual(7);
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Open my Dev Box' })).toBeEnabled());
-    expect(screen.getByText(/Lease ends in 1 h 5\d min/)).toBeInTheDocument();
-    expect(screen.getByText(/workspace_disk 30 GB — retained.*encrypted; generation 2/)).toBeInTheDocument();
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-  });
-
-  it('stopped box: "Start and open" starts, enrolls, waits and opens in one click with the exact call sequence', async () => {
-    api.items = [stopped];
-    api.target = untilEnrolled;
-    const sequence: string[] = [];
-    vi.mocked(apiClient.get).getMockImplementation();
-    const getImpl = vi.mocked(apiClient.get).getMockImplementation()!;
-    vi.mocked(apiClient.get).mockImplementation(async (endpoint, signal) => { if (endpoint !== '/cloud-desktops/owned/resources') sequence.push(`GET ${endpoint}`); return getImpl(endpoint, signal); });
-    const requestImpl = vi.mocked(apiClient.request).getMockImplementation()!;
-    vi.mocked(apiClient.request).mockImplementation(async (endpoint, options) => { sequence.push(`POST ${endpoint}`); return requestImpl(endpoint, options); });
-    vi.mocked(enrollCrewHost).mockImplementation(async id => { sequence.push(`ENROLL ${id}`); });
-    vi.mocked(resolveCrewDashboardDestination).mockImplementation(async () => { sequence.push('RESOLVE'); return DESTINATION; });
-    vi.mocked(window.open).mockImplementation(() => { sequence.push('OPEN'); return {} as Window; });
-
+  it.each([
+    ['no box', [], 'Provision and open my Dev Box'],
+    ['stopped box', [stopped], 'Start and open my Dev Box'],
+    ['running box', [running], 'Open my Dev Box'],
+  ])('%s: the click opens the interstitial tab synchronously with a one-time intent and makes no call itself', async (_label, items, label) => {
+    api.items = items;
     renderPage();
-    const button = await screen.findByRole('button', { name: 'Start and open my Dev Box' });
-    sequence.length = 0;
+    const button = await screen.findByRole('button', { name: label });
+    const callsBefore = vi.mocked(apiClient.get).mock.calls.length;
     fireEvent.click(button);
-    await waitFor(() => expect(sequence).toContain('OPEN'), { timeout: 5000 });
-    expect(sequence.slice(0, 11)).toEqual([
-      'GET /cloud-desktops',
-      'POST /cloud-desktops/ensure',
-      'GET /cloud-desktops/owned/operations/op',
-      'GET /cloud-desktops/owned',
-      'GET /crew/target',
-      'ENROLL owned',
-      'GET /cloud-desktops/owned',
-      'GET /crew/target',
-      'GET /cloud-desktops/owned',
-      'RESOLVE',
-      'OPEN',
-    ]);
-    expect(posted()).toEqual(['ensure']);
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Open my Dev Box' })).toBeInTheDocument());
+    // Synchronous: the tab exists before any await in the handler, so no pop-up blocker is involved.
+    expect(window.open).toHaveBeenCalledOnce();
+    expect(openedHref()).toMatch(INTERSTITIAL);
+    expect(vi.mocked(window.open).mock.calls[0][1]).toBe('_blank');
+    expect(vi.mocked(window.open).mock.calls[0]).toHaveLength(2);
+    expect(consumeDevBoxOpenIntent(new URL(openedHref(), 'https://adp.example.test').searchParams.get('intent'))).toBe(true);
+    expect(apiClient.request).not.toHaveBeenCalled();
+    expect(enrollCrewHost).not.toHaveBeenCalled();
+    expect(resolveCrewDashboardDestination).not.toHaveBeenCalled();
+    expect(vi.mocked(apiClient.get).mock.calls.length).toBe(callsBefore);
+    expect(screen.getByTestId('connecting-in-tab')).toHaveTextContent('Connecting in a new tab');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Open in new tab' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Start' })).not.toBeInTheDocument();
   });
 
-  it('running and already enrolled: "Open" opens directly without enrolling', async () => {
+  it('while the tab works this page watches the box and stops once Crew is ready', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      api.items = [running];
+      api.target = notEnrolled;
+      renderPage();
+      const button = await screen.findByRole('button', { name: 'Open my Dev Box' });
+      await waitFor(() => expect(screen.getByTestId('crew-target')).toHaveTextContent('crew_target_missing'));
+      fireEvent.click(button);
+      const reads = () => vi.mocked(apiClient.get).mock.calls.filter(([endpoint]) => endpoint === '/cloud-desktops').length;
+      const before = reads();
+      api.target = () => ready;
+      // Tick 1: re-read → Crew is ready now. Tick 2: ready observed → the watch ends, no further read.
+      await vi.advanceTimersByTimeAsync(5_100);
+      await waitFor(() => expect(reads()).toBe(before + 1));
+      await waitFor(() => expect(screen.getByTestId('crew-target')).toHaveTextContent('ready'));
+      expect(screen.getByTestId('connecting-in-tab')).toBeInTheDocument();
+      await vi.advanceTimersByTimeAsync(5_100);
+      await waitFor(() => expect(screen.queryByTestId('connecting-in-tab')).not.toBeInTheDocument());
+      await vi.advanceTimersByTimeAsync(10_500);
+      expect(reads()).toBe(before + 1);
+      expect(apiClient.request).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a second click while the tab is open focuses it instead of opening another', async () => {
     api.items = [running];
+    const tab = openedTab();
+    vi.mocked(window.open).mockReturnValue(tab);
     renderPage();
     const button = await screen.findByRole('button', { name: 'Open my Dev Box' });
-    expect(screen.getByText('Crew is ready on this host.', { selector: '#open-my-dev-box-reason' })).toBeInTheDocument();
     fireEvent.click(button);
-    await waitFor(() => expect(window.open).toHaveBeenCalledExactlyOnceWith(DESTINATION, '_blank', 'noopener,noreferrer'));
-    expect(enrollCrewHost).not.toHaveBeenCalled();
-    expect(resolveCrewDashboardDestination).toHaveBeenCalledWith('https://crew.example.test/crew/handoff');
-    expect(posted()).toEqual(['ensure']);
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(window.open).toHaveBeenCalledOnce();
+    expect(tab.focus).toHaveBeenCalledTimes(2);
+    expect(apiClient.request).not.toHaveBeenCalled();
   });
 
   it('running but not enrolled: the page says enrollment is automatic and never offers a separate enrollment click', async () => {
@@ -169,90 +160,26 @@ describe('the one primary action', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it('pending enrollment is awaited, not re-submitted', async () => {
+  it('running and enrolled: the page names the ready state next to the button', async () => {
     api.items = [running];
-    let targetCalls = 0;
-    api.target = () => { targetCalls += 1; return targetCalls < 3 ? notEnrolled() : ready; };
-    vi.mocked(enrollCrewHost).mockRejectedValueOnce({ status: 409, detail: 'A host enrollment is pending' });
     renderPage();
-    fireEvent.click(await screen.findByRole('button', { name: 'Open my Dev Box' }));
-    await waitFor(() => expect(window.open).toHaveBeenCalledOnce(), { timeout: 5000 });
-    expect(enrollCrewHost).toHaveBeenCalledOnce();
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    expect(screen.getByRole('list', { name: 'Provisioning timeline' })).toHaveTextContent(/✓ Starting Crew — .*\(enrollment already pending\)/);
+    await screen.findByRole('button', { name: 'Open my Dev Box' });
+    expect(screen.getByText('Crew is ready on this host.', { selector: '#open-my-dev-box-reason' })).toBeInTheDocument();
   });
 
-  it('enrollment refusal is named and stops the flow with a Retry', async () => {
-    api.items = [running];
-    api.target = notEnrolled;
-    vi.mocked(enrollCrewHost).mockRejectedValueOnce({ status: 409, detail: 'Host enrollment requires a new public key' });
-    renderPage();
-    fireEvent.click(await screen.findByRole('button', { name: 'Open my Dev Box' }));
-    const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('Host enrollment refused: Host enrollment requires a new public key');
-    expect(alert.textContent).not.toMatch(/[{}"]/);
-    expect(within(alert).getByRole('button', { name: 'Retry' })).toBeInTheDocument();
-    expect(window.open).not.toHaveBeenCalled();
-    expect(resolveCrewDashboardDestination).not.toHaveBeenCalled();
-    expect(enrollCrewHost).toHaveBeenCalledOnce();
-  });
-
-  it('names a bootstrap failure from the operation error_class and progress without raw JSON', async () => {
-    api.operation = { desktop_id: 'owned', operation_id: 'op', status: 'failed', progress: 'installing_assistant', error_class: 'crew_bootstrap_failed' };
-    renderPage();
-    fireEvent.click(await screen.findByRole('button', { name: 'Provision and open my Dev Box' }));
-    const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('desktop_operation_failed — crew_bootstrap_failed at step “installing_assistant”');
-    expect(alert.textContent).not.toMatch(/[{}"]/);
-    expect(enrollCrewHost).not.toHaveBeenCalled();
-    expect(window.open).not.toHaveBeenCalled();
-    expect(resolveCrewDashboardDestination).not.toHaveBeenCalled();
-  });
-
-  it('shows the server refusal when EC2 Crew is not permitted', async () => {
-    vi.mocked(apiClient.get).mockImplementation(async endpoint => {
-      if (endpoint === '/cloud-desktops') return { contract_version: 1, items: [] };
-      if (endpoint === '/cloud-desktops/policy') return api.policy;
-      if (endpoint === '/cloud-desktops/crew-template') throw { status: 403, detail: 'EC2 Crew is not permitted' };
-      throw new Error(`Unexpected endpoint: ${endpoint}`);
-    });
-    renderPage();
-    fireEvent.click(await screen.findByRole('button', { name: 'Provision and open my Dev Box' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('EC2 Crew is not permitted');
-    expect(apiClient.request).not.toHaveBeenCalled();
-  });
-
-  it('shows an "Open in new tab" link instead of a blank tab when the pop-up is blocked', async () => {
+  it('offers the interstitial as an "Open in new tab" link (same origin, no noopener) when the browser refuses even a click-time open', async () => {
     api.items = [running];
     vi.mocked(window.open).mockReturnValue(null);
     renderPage();
     fireEvent.click(await screen.findByRole('button', { name: 'Open my Dev Box' }));
     const link = await screen.findByRole('link', { name: 'Open in new tab' });
-    expect(link).toHaveAttribute('href', DESTINATION);
+    expect(link.getAttribute('href')).toMatch(INTERSTITIAL);
+    expect(link.getAttribute('href')).toBe(openedHref());
     expect(link).toHaveAttribute('target', '_blank');
-    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(link).not.toHaveAttribute('rel');
     expect(screen.getByText(/The browser blocked the new tab/)).toBeInTheDocument();
+    expect(screen.queryByTestId('connecting-in-tab')).not.toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-  });
-
-  it('a second click while a run is in flight does nothing (idempotent)', async () => {
-    api.items = [running];
-    let release!: () => void;
-    api.target = () => new Promise(resolve => { release = () => resolve(ready); });
-    renderPage();
-    // autoLoad's refresh asks /crew/target; let it finish so the page settles first.
-    await waitFor(() => expect(release).toBeTypeOf('function'));
-    release();
-    const button = await screen.findByRole('button', { name: 'Open my Dev Box' });
-    await waitFor(() => expect(button).toBeEnabled());
-    fireEvent.click(button);
-    await waitFor(() => expect(button).toBeDisabled());
-    fireEvent.click(button);
-    fireEvent.click(button);
-    await waitFor(() => expect(apiClient.request).toHaveBeenCalledTimes(1));
-    release();
-    await waitFor(() => expect(window.open).toHaveBeenCalledOnce());
-    expect(posted()).toEqual(['ensure']);
   });
 });
 

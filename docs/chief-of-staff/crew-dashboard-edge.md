@@ -108,7 +108,10 @@ The handoff therefore runs as two first-party steps, in both edge modes:
    is on the configured Crew origin, has path `/crew/handoff` and exactly one
    `ticket` parameter; nothing is ever fetched from the Crew origin by the page.
 2. **Redemption (Crew origin, top-level navigation).** The frontend navigates
-   the reserved tab (or the current window) to that URL. The Crew host verifies
+   to that URL with `location.replace` from the tab it opened synchronously on the
+   owner's click (the `/settings/dev-box/open` interstitial, `pages/settings/DevBoxOpen`;
+   the ticket is requested from that tab, so no late pop-up is ever opened and nothing
+   blocks it). The Crew host verifies
    the signature and expiry, refuses any second query parameter, burns the nonce
    in Redis (`SET NX`, keyed by tenant, user and nonce), re-checks membership and
    that the lease is still active and identical to the ticket's claims, mints the

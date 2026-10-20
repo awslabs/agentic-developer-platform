@@ -1,20 +1,26 @@
-import { costSummary, describeFailure, useDevBox } from '@/hooks/useDevBox';
+import { useRef, useState } from 'react';
+import { openDevBoxTab } from '@/services/devBoxOpen';
 
 /**
- * Chat action for the owner's EC2 Crew box. One click runs `useDevBox().openBox()` (#8140):
- * ensure/start → enroll this host automatically when needed → wait for Crew → resolve the
- * dashboard destination → open it. The tab is opened only once the destination is known; if
- * the browser blocks that late pop-up the resolved URL is offered as a visible link.
+ * Chat action for the owner's EC2 Crew box. The click synchronously opens the interstitial
+ * tab (`pages/settings/DevBoxOpen`), which runs the one-click flow (#8140: ensure/start →
+ * enroll this host automatically when needed → wait for Crew → mint the ticket) and then
+ * becomes the Crew dashboard. A tab opened inside the click is never a pop-up; chat stays
+ * open here. If a blocker still refuses, the interstitial href is offered as a visible link.
+ * The chat action makes no API call itself.
  */
-export default function OpenMyCrewBox({ handoffUrl }: { handoffUrl: string }) {
-  const { phase, failure, cost, pendingDestination, openBox } = useDevBox();
-  const open = () => { void openBox(handoffUrl); };
+export default function OpenMyCrewBox() {
+  const [blockedHref, setBlockedHref] = useState<string | null>(null);
+  const openedTab = useRef<Window | null>(null);
+  const open = () => {
+    if (openedTab.current && !openedTab.current.closed) { openedTab.current.focus(); return; }
+    const { tab, href } = openDevBoxTab();
+    openedTab.current = tab;
+    setBlockedHref(tab ? null : href);
+  };
   return <section aria-label="EC2 Crew">
-    <button type="button" onClick={open} disabled={phase !== null}>Open my EC2 Crew</button>
-    {phase && <p role="status">{phase}</p>}
-    {pendingDestination && <p><a href={pendingDestination} target="_blank" rel="noopener noreferrer">Open in new tab</a></p>}
-    {failure && <p role="alert">{describeFailure(failure)}{' '}
-      {!pendingDestination && <button type="button" onClick={open}>Retry</button>}</p>}
-    <p>{costSummary(cost)}</p>
+    <button type="button" onClick={open}>Open my EC2 Crew</button>
+    {blockedHref && <p role="alert">The browser blocked the new tab.{' '}
+      <a href={blockedHref} target="_blank">Open in new tab</a></p>}
   </section>;
 }

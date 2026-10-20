@@ -40,6 +40,7 @@ const RateLimitManagement = lazy(() => import('./pages/RateLimitManagement')); /
 const MyChats = lazy(() => import('./pages/MyChats')); // Issue #179
 const SettingsRuntime = lazy(() => import('./pages/SettingsRuntime'));
 const DevBox = lazy(() => import('./pages/settings/DevBox')); // Issue #8094
+const DevBoxOpen = lazy(() => import('./pages/settings/DevBoxOpen')); // #8223: the tab that becomes the Crew dashboard
 const AgentChat = lazy(() => import('./pages/AgentChat')); // Issue #97
 const Connections = lazy(() => import('./pages/settings/Connections')); // Issue #465
 const SettingsCredentials = lazy(() => import('./pages/settings/SettingsCredentials')); // Issue #562
@@ -114,6 +115,8 @@ function App() {
             }
           >
             <Route path="/domain-mri" element={<DomainMRI />} />
+            {/* Outside MainLayout on purpose: this tab is handed to Kiro Crew, so no app chrome. */}
+            <Route path="/settings/dev-box/open" element={<FeatureGate feature="crew_dashboard"><DevBoxOpen /></FeatureGate>} />
             <Route element={<MainLayout />}>
               <Route path="/" element={<RoleBasedRedirect />} />
               <Route path="/dashboard" element={<DashboardRedirect />} />

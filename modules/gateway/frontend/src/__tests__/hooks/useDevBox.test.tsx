@@ -13,6 +13,7 @@ vi.mock('@/services/api', () => ({ apiClient: { get: vi.fn(), request: vi.fn() }
 vi.mock('@/services/crewDashboard', () => ({ resolveCrewDashboardDestination: vi.fn() }));
 vi.mock('@/services/crewHostEnrollment', () => ({ enrollCrewHost: vi.fn() }));
 
+const replace = vi.fn();
 const cost = { estimated_cost_usd: '0.10', reconciled_cost_usd: null, total_cost_usd: null, coverage: 'partial_unknown', retained_resources: [] };
 const box = { desktop_id: 'owned', name: 'assistant', template: 'approved', profile: 'crew', status: 'running', observed_state: 'running',
   machine_generation: 1, crew_bootstrap: 'image', infrastructure_cost: cost };
@@ -40,7 +41,9 @@ beforeEach(() => {
   });
   vi.mocked(resolveCrewDashboardDestination).mockReset().mockResolvedValue('https://crew.example.test/?token=test');
   vi.mocked(enrollCrewHost).mockReset().mockResolvedValue(undefined);
-  vi.spyOn(window, 'open').mockReturnValue({} as Window);
+  replace.mockReset();
+  // `openBox` delivers by default with a same-tab location.replace (the interstitial becomes the dashboard).
+  Object.defineProperty(window, 'location', { configurable: true, value: { ...window.location, replace } });
 });
 const HANDOFF = 'https://crew.example.test/crew/handoff';
 
@@ -127,28 +130,55 @@ it('sends a fresh idempotency key per action and polls the receipt', async () =>
   expect(vi.mocked(apiClient.get).mock.calls.filter(([endpoint]) => endpoint === '/cloud-desktops/owned/operations/op')).toHaveLength(2);
 });
 
-it('openBox resolves the destination first, opens it once, and falls back to a visible link when blocked', async () => {
-  const open = vi.mocked(window.open);
+it('openBox resolves the destination, delivers it once (same-tab replace by default, or to the given deliver), and nothing when refused', async () => {
   const { result } = renderHook(() => useDevBox());
   await act(async () => { await result.current.openBox(HANDOFF); });
-  expect(open).toHaveBeenCalledExactlyOnceWith('https://crew.example.test/?token=test', '_blank', 'noopener,noreferrer');
-  expect(result.current.pendingDestination).toBeNull();
+  expect(replace).toHaveBeenCalledExactlyOnceWith('https://crew.example.test/?token=test');
   expect(result.current.crewTarget).toBe('ready');
 
-  open.mockReturnValue(null);
-  await act(async () => { await result.current.openBox(HANDOFF); });
-  expect(result.current.pendingDestination).toBe('https://crew.example.test/?token=test');
-  expect(result.current.failure).toEqual({ code: 'popup_blocked' });
+  const deliver = vi.fn();
+  await act(async () => { await result.current.openBox(HANDOFF, { deliver }); });
+  expect(deliver).toHaveBeenCalledExactlyOnceWith('https://crew.example.test/?token=test');
+  expect(replace).toHaveBeenCalledOnce();
 
-  open.mockClear();
+  deliver.mockClear();
   vi.mocked(apiClient.get).mockImplementation(async endpoint => {
     if (endpoint === '/cloud-desktops') return { contract_version: 1, items: [{ ...box, profile: 'other' }] };
     throw new Error(`Unexpected endpoint: ${endpoint}`);
   });
-  await act(async () => { await result.current.openBox(HANDOFF); });
+  await act(async () => { await result.current.openBox(HANDOFF, { deliver }); });
   expect(result.current.failure).toEqual({ code: 'desktop_profile_conflict' });
-  expect(result.current.pendingDestination).toBeNull();
-  expect(open).not.toHaveBeenCalled();
+  expect(deliver).not.toHaveBeenCalled();
+  expect(replace).toHaveBeenCalledOnce();
+});
+
+it('connect-only (ensure: false) delivers for a running, ready box and never provisions, starts or enrolls otherwise', async () => {
+  items = [box];
+  const deliver = vi.fn();
+  const { result } = renderHook(() => useDevBox());
+  await act(async () => { await result.current.openBox(HANDOFF, { ensure: false, deliver }); });
+  expect(deliver).toHaveBeenCalledExactlyOnceWith('https://crew.example.test/?token=test');
+  expect(apiClient.request).not.toHaveBeenCalled();
+  expect(result.current.box).toEqual(box);
+
+  deliver.mockClear();
+  for (const current of [[], [{ ...box, status: 'stopped', observed_state: 'stopped' }]]) {
+    items = current;
+    await act(async () => { await result.current.openBox(HANDOFF, { ensure: false, deliver }); });
+    expect(result.current.failure).toEqual({ code: 'dev_box_not_ready' });
+  }
+  items = [box];
+  vi.mocked(apiClient.get).mockImplementation(async endpoint => {
+    if (endpoint === '/cloud-desktops') return { contract_version: 1, items };
+    if (endpoint === '/crew/target') throw { status: 404, detail: { error: 'crew_target_missing' } };
+    throw new Error(`Unexpected endpoint: ${endpoint}`);
+  });
+  await act(async () => { await result.current.openBox(HANDOFF, { ensure: false, deliver }); });
+  expect(result.current.failure).toEqual({ code: 'dev_box_not_ready' });
+  expect(describeFailure(result.current.failure)).toBe('Your Dev Box is not running with Crew ready. Open it from the Dev Box page.');
+  expect(deliver).not.toHaveBeenCalled();
+  expect(apiClient.request).not.toHaveBeenCalled();
+  expect(enrollCrewHost).not.toHaveBeenCalled();
 });
 
 it('one click from stopped: start → running → enroll → Crew ready → resolve → open, in that order', async () => {
@@ -172,7 +202,7 @@ it('one click from stopped: start → running → enroll → Crew ready → reso
   });
   vi.mocked(enrollCrewHost).mockImplementation(async desktopId => { sequence.push(`ENROLL ${desktopId}`); enrolled = true; });
   vi.mocked(resolveCrewDashboardDestination).mockImplementation(async () => { sequence.push('RESOLVE'); return 'https://crew.example.test/?token=test'; });
-  vi.mocked(window.open).mockImplementation(() => { sequence.push('OPEN'); return {} as Window; });
+  replace.mockImplementation(() => { sequence.push('OPEN'); });
 
   const { result } = renderHook(() => useDevBox());
   await act(async () => { await result.current.openBox(HANDOFF); });
@@ -211,7 +241,6 @@ it('a fenced lease after a restart is enrolled once, then awaited to ready (#822
   vi.mocked(apiClient.request).mockResolvedValue({ desktop_id: 'owned', operation_id: null, status: 'succeeded', progress: 'last_observed_running' });
   vi.mocked(enrollCrewHost).mockImplementation(async desktopId => { sequence.push(`ENROLL ${desktopId}`); enrolled = true; });
   vi.mocked(resolveCrewDashboardDestination).mockResolvedValue('https://crew.example.test/?token=test');
-  vi.mocked(window.open).mockImplementation(() => ({}) as Window);
 
   const { result } = renderHook(() => useDevBox());
   await act(async () => { await result.current.openBox(HANDOFF); });
@@ -239,7 +268,7 @@ it('awaits a pending enrollment instead of re-submitting, and refuses by name wh
   expect(enrollCrewHost).toHaveBeenCalledOnce();
   expect(result.current.failure).toBeNull();
   expect(result.current.timeline.find(event => event.step === 'starting_crew')?.detail).toBe('enrollment already pending');
-  expect(window.open).toHaveBeenCalledOnce();
+  expect(replace).toHaveBeenCalledOnce();
 
   vi.mocked(apiClient.get).mockImplementation(async endpoint => {
     if (endpoint === '/cloud-desktops') return { contract_version: 1, items };
@@ -253,7 +282,7 @@ it('awaits a pending enrollment instead of re-submitting, and refuses by name wh
   expect(result.current.failure).toEqual({ code: 'enrollment_refused', detail: 'Current host key has changed' });
   expect(describeFailure(result.current.failure)).toBe('Host enrollment refused: Current host key has changed');
   expect(enrollCrewHost).toHaveBeenCalledOnce();
-  expect(window.open).toHaveBeenCalledOnce();
+  expect(replace).toHaveBeenCalledOnce();
 }, 10000);
 
 it('retries enrollment on the next poll while the controller has not verified the host yet', async () => {
@@ -275,7 +304,7 @@ it('retries enrollment on the next poll while the controller has not verified th
   await act(async () => { await result.current.openBox(HANDOFF); });
   expect(enrollCrewHost).toHaveBeenCalledTimes(2);
   expect(result.current.failure).toBeNull();
-  expect(window.open).toHaveBeenCalledOnce();
+  expect(replace).toHaveBeenCalledOnce();
 }, 10000);
 
 it('names a Crew scope refusal from /crew/target instead of treating it as a missing target', async () => {

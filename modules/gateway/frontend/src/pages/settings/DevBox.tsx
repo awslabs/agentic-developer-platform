@@ -1,10 +1,13 @@
 /**
  * Settings → Dev Box — Issues #8094, #8109, #8140.
  *
- * Owner view of the one canonical EC2 Crew box. ONE primary action, "Open my Dev Box"
- * (`useDevBox().openBox()`): it provisions or starts the box, enrolls this host automatically
- * when the Crew target is missing, waits for Crew, resolves the dashboard destination and only
- * then opens it. The label adapts to what that click will do:
+ * Owner view of the one canonical EC2 Crew box. ONE primary action, "Open my Dev Box": the
+ * click synchronously opens the interstitial tab (`pages/settings/DevBoxOpen`, via
+ * `services/devBoxOpen`), and THAT tab provisions or starts the box, enrolls this host
+ * automatically when the Crew target is missing, waits for Crew, resolves the dashboard
+ * destination and becomes the dashboard. A tab opened inside the click is never treated as a
+ * pop-up; this page stays open and watches the box while the other tab works. The label
+ * adapts to what that click will do:
  *   no box   → "Provision and open my Dev Box"
  *   stopped  → "Start and open my Dev Box"
  *   otherwise → "Open my Dev Box"
@@ -19,7 +22,7 @@
  * Failures render the named reason (operation error_class/progress, enrollment refusal, server
  * detail) with a Retry; never raw JSON.
  */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Alert } from '@/components/ui/Alert';
 import { Button } from '@/components/ui/Button';
 import { Spinner } from '@/components/ui/Spinner';
@@ -29,15 +32,25 @@ import ReleaseDialog from '@/components/devbox/ReleaseDialog';
 import { useAuth } from '@/hooks/useAuth';
 import { useFeatures } from '@/hooks/useFeatures';
 import { CREW_TARGET_SENTENCE, boxState, costSummary, describeFailure, useDevBox, type WorkspaceRetention } from '@/hooks/useDevBox';
+import { openDevBoxTab } from '@/services/devBoxOpen';
 import { AdminRole } from '@/types';
+
+/** While the interstitial tab works, re-read the box this often, for at most this long. */
+const WATCH_INTERVAL_MS = 5_000;
+const WATCH_MAX_MS = 15 * 60_000;
 
 export default function DevBoxPage() {
   const features = useFeatures();
   const { hasRole } = useAuth();
   const devBox = useDevBox({ autoLoad: true });
-  const { box, cost, policy, resources, phase, failure, timeline, loading, busy, crewTarget, pendingDestination } = devBox;
+  const { box, cost, policy, resources, phase, failure, timeline, loading, busy, crewTarget } = devBox;
   const [showSsh, setShowSsh] = useState(false);
   const [releasing, setReleasing] = useState(false);
+  /** The interstitial href the browser refused to open (a blocker that ignores the click); shown as a link. */
+  const [blockedHref, setBlockedHref] = useState<string | null>(null);
+  /** Set while a tab opened from here is connecting; drives the watch below and the status line. */
+  const [watchingSince, setWatchingSince] = useState<number | null>(null);
+  const openedTab = useRef<Window | null>(null);
 
   const handoffUrl = features.crew_dashboard_origin ? `${features.crew_dashboard_origin}/crew/handoff` : null;
   const state = boxState(box);
@@ -46,14 +59,39 @@ export default function DevBoxPage() {
   const transitioning = state === 'transitioning';
   const isAdmin = hasRole(AdminRole.PLATFORM_ADMIN) || hasRole(AdminRole.ORG_ADMIN);
   const denied = !box && policy !== null && !policy.admission_allowed;
-  // A blocked pop-up is rendered as the "Open in new tab" line, not as an error.
-  const failureText = failure?.code === 'popup_blocked' ? null : describeFailure(failure);
+  const failureText = describeFailure(failure);
 
   const primaryLabel = !box ? 'Provision and open my Dev Box' : stopped ? 'Start and open my Dev Box' : 'Open my Dev Box';
   const primaryAvailable = !loading && !denied && state !== 'failed' && (box !== null || policy?.admission_allowed === true);
   const primaryReason = !handoffUrl ? 'Crew dashboard origin is not configured.' : null;
-  const open = () => { if (handoffUrl) void devBox.openBox(handoffUrl); };
+  /**
+   * Synchronous on purpose: `window.open` is allowed only inside the click. Re-clicking while
+   * the tab from the previous click is still open just focuses it (one flow at a time).
+   */
+  const open = () => {
+    if (!handoffUrl) return;
+    if (openedTab.current && !openedTab.current.closed) { openedTab.current.focus(); return; }
+    const { tab, href } = openDevBoxTab();
+    openedTab.current = tab;
+    setBlockedHref(tab ? null : href);
+    setWatchingSince(Date.now());
+  };
   const nextStep = running && crewTarget !== 'unknown' ? CREW_TARGET_SENTENCE[crewTarget] : null;
+  const watching = watchingSince !== null;
+  const crewReady = running && crewTarget === 'ready';
+
+  // The other tab does the work; this one keeps its view of the box current until Crew is
+  // ready, the tab is gone, or the watch has run long enough.
+  const { refresh } = devBox;
+  useEffect(() => {
+    if (watchingSince === null) return;
+    const timer = setInterval(() => {
+      const tabGone = openedTab.current !== null && openedTab.current.closed;
+      if (tabGone || crewReady || Date.now() - watchingSince > WATCH_MAX_MS) { setWatchingSince(null); return; }
+      void refresh({ quiet: true });
+    }, WATCH_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, [crewReady, refresh, watchingSince]);
 
   const confirmRelease = (retention: WorkspaceRetention) => {
     setReleasing(false);
@@ -86,8 +124,10 @@ export default function DevBoxPage() {
       <Button type="button" className="mt-3" disabled={busy || !handoffUrl} title={primaryReason ?? undefined}
         aria-describedby={primaryReason || nextStep ? 'open-my-dev-box-reason' : undefined} onClick={open}>{primaryLabel}</Button>
       {(primaryReason || nextStep) && <p id="open-my-dev-box-reason" className="mt-1 text-sm text-gray-600 dark:text-gray-300">{primaryReason ?? nextStep}</p>}
-      {pendingDestination && <p className="mt-2 text-sm">The browser blocked the new tab.{' '}
-        <a href={pendingDestination} target="_blank" rel="noopener noreferrer" className="underline">Open in new tab</a></p>}
+      {watching && !blockedHref && <p role="status" className="mt-2 text-sm" data-testid="connecting-in-tab">
+        Connecting in a new tab; it becomes the Crew dashboard when the host is ready. This page stays open.</p>}
+      {blockedHref && <p className="mt-2 text-sm">The browser blocked the new tab.{' '}
+        <a href={blockedHref} target="_blank" className="underline">Open in new tab</a></p>}
     </section>}
 
     {!loading && (box || busy || timeline.length > 0) && <>

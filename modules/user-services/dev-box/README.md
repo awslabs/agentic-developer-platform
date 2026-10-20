@@ -364,10 +364,16 @@ The page and the chat's "Open my EC2 Crew" action share one hook,
 never calls `POST /cloud-desktops/{id}/ssh-access`; that route mints 15-minute
 credentials for the CLI's `ProxyCommand` only.
 
-**One action.** `useDevBox().openBox()` is the only primary control (#8140, owner
+**One action.** *Open my Dev Box* is the only primary control (#8140, owner
 feedback: "one simple start devbox button and do enrollment behind it"). Its label
 adapts to what the click will do — *Provision and open my Dev Box* (no box), *Start
-and open my Dev Box* (stopped), *Open my Dev Box* (otherwise) — and it runs, in order:
+and open my Dev Box* (stopped), *Open my Dev Box* (otherwise). The click itself does
+one synchronous thing: it opens a new tab on the ADP route `/settings/dev-box/open`
+(`pages/settings/DevBoxOpen`, via `services/devBoxOpen`), carrying a one-time *open
+intent* nonce. Browsers allow `window.open` only inside the click, so a tab opened there
+is never a pop-up; the earlier design opened the tab *after* resolving the ticket and
+every browser blocked it. That interstitial tab — not the page — runs
+`useDevBox().openBox()`, in order:
 
 1. `GET /cloud-desktops` (and `GET /cloud-desktops/crew-template` when there is no box),
    `POST /cloud-desktops/ensure` with a fresh `Idempotency-Key`; poll
@@ -385,14 +391,28 @@ and open my Dev Box* (stopped), *Open my Dev Box* (otherwise) — and it runs, i
    detail>`) with Retry. 409 `lease_fenced` is shown as its own state while polling
    continues. 404 `crew_scope_refused` is a named refusal, not a missing target.
 4. Poll `GET /crew/target` until 200 naming exactly this `desktop_id` + `machine_generation`.
-5. `POST /crew/handoff-ticket` (resolve) and **only then** `window.open(destination)`
-   — never a blank tab that waits. A blocked late pop-up becomes a visible "Open in new
-   tab" link.
+5. `POST /crew/handoff-ticket` (resolve) and then `location.replace(handoff_url)` in
+   that same tab: a top-level navigation on the Crew origin (which is what lets it set
+   the first-party `adp_crew` cookie), so the interstitial becomes the Crew dashboard
+   and never stays in history. It is never a blank tab: it shows "Connecting to your
+   Dev Box…", the lifecycle timeline, and refusals by name with Retry and "Back to Dev
+   Box". ADP stays open in the first tab, which watches the box (re-reads every 5 s,
+   up to 15 min) until Crew is ready or the tab is gone; "coming back" is a tab switch.
+   If a blocker still refuses the click-time open, the page offers the interstitial as a
+   visible "Open in new tab" link (same origin, no `noopener` — `noopener` makes
+   `window.open` return `null` even on success, which is what made the old
+   blocked-tab detection unreliable).
 
-Re-clicking while a run is in flight does nothing. The lifecycle timeline records the
-first-observed time of requested → launching → running → installing Crew (`user-data
-bootstrap` when `crew_bootstrap=user-data`) → **enrolling this host** → **starting Crew**
-→ Crew ready.
+Re-clicking while that tab is open focuses it instead of opening another. The intent
+nonce lives for two minutes in `localStorage` and is consumed once; without it (direct
+visit, reload, stale link, or a cross-site navigation to the URL) the interstitial is
+**connect-only**: it hands over a box that is already running with Crew ready and
+otherwise names the state and points back to the Dev Box page — it never provisions,
+starts or enrolls. The flow therefore runs in exactly one tab; the page and the chat
+action make no API call on the click. The lifecycle timeline (shown in the
+interstitial) records the first-observed time of requested → launching → running →
+installing Crew (`user-data bootstrap` when `crew_bootstrap=user-data`) → **enrolling
+this host** → **starting Crew** → Crew ready.
 
 | State | What the owner sees | Source |
 |---|---|---|

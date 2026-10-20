@@ -24,6 +24,10 @@
  * running box whose Crew target is missing or fenced (#8223: every restart) is enrolled through the headless
  * `services/crewHostEnrollment.enrollCrewHost` before readiness is awaited. A pending
  * enrollment is awaited, never re-submitted; refusals surface by name.
+ *
+ * `openBox()` runs in the interstitial tab (`pages/settings/DevBoxOpen`) that the Dev Box page
+ * and the chat action open synchronously on the click (`services/devBoxOpen`); the page and
+ * the action themselves only watch (`refresh`) while that tab works.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiClient } from '@/services/api';
@@ -134,7 +138,7 @@ export function describeFailure(failure: DevBoxFailure | null): string | null {
   }
   if (failure.code === 'crew_target_missing') return CREW_TARGET_SENTENCE.crew_target_missing;
   if (failure.code === 'lease_fenced') return CREW_TARGET_SENTENCE.lease_fenced;
-  if (failure.code === 'popup_blocked') return 'The browser blocked the new tab. Use the "Open in new tab" link.';
+  if (failure.code === 'dev_box_not_ready') return 'Your Dev Box is not running with Crew ready. Open it from the Dev Box page.';
   if (failure.code === 'enrollment_refused') return `Host enrollment refused: ${failure.detail ?? 'Enrollment unavailable. Check your owned Crew box and try again.'}`;
   if (failure.detail) return failure.detail;
   // Names stay verbatim: they are the identifiers an operator will search the controller logs for.
@@ -241,6 +245,15 @@ async function enrollHost(desktopId: string, signal: AbortSignal): Promise<Enrol
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
+export type OpenBoxOptions = {
+  /** Receives the validated handoff URL; defaults to a same-tab `location.replace`. */
+  deliver?: (destination: string) => void;
+  /** `false`: connect only — never provision, start or enroll (the interstitial without a click intent). */
+  ensure?: boolean;
+};
+
+const replaceLocation = (destination: string) => { window.location.replace(destination); };
+
 function desktopPath(desktopId: string) {
   return `/cloud-desktops/${encodeURIComponent(desktopId)}`;
 }
@@ -254,8 +267,6 @@ export function useDevBox({ autoLoad = false }: { autoLoad?: boolean } = {}) {
   const [failure, setFailure] = useState<DevBoxFailure | null>(null);
   const [timeline, setTimeline] = useState<LifecycleEvent[]>([]);
   const [crewTarget, setCrewTarget] = useState<CrewTargetState>('unknown');
-  /** A resolved dashboard URL the browser refused to open in a new tab; rendered as a visible link. */
-  const [pendingDestination, setPendingDestination] = useState<string | null>(null);
   const [loading, setLoading] = useState(autoLoad);
   const request = useRef<AbortController | null>(null);
   const mounted = useRef(true);
@@ -466,32 +477,46 @@ export function useDevBox({ autoLoad = false }: { autoLoad?: boolean } = {}) {
   useEffect(() => { if (autoLoad) void refresh(); }, [autoLoad, refresh]);
 
   /**
+   * Connect-only check for a tab that was not opened by the primary action (the interstitial
+   * visited directly, reloaded, or reached from a stale link): never provisions or starts
+   * anything. Resolves only when the one owned box is running and GET /crew/target names it.
+   */
+  const requireReady = useCallback(async (signal: AbortSignal): Promise<DevBox> => {
+    setPhase('Checking your Dev Box…');
+    const current = await listCurrent(signal);
+    if (current.length !== 1 || current[0].profile !== 'crew') throw new DevBoxError({ code: 'dev_box_not_ready' });
+    adoptBox(current[0]);
+    if (current[0].status !== 'running' || current[0].observed_state !== 'running') throw new DevBoxError({ code: 'dev_box_not_ready' });
+    if (await checkTarget(current[0], signal) !== 'ready') throw new DevBoxError({ code: 'dev_box_not_ready' });
+    return current[0];
+  }, [adoptBox, checkTarget, listCurrent]);
+
+  /**
    * The one owner action (#8140): ensure/start the box → wait until it runs → enroll this host
    * automatically when the Crew target is missing (a pending enrollment is awaited, not
-   * re-submitted) → wait for GET /crew/target 200 → resolve the handoff destination → and only
-   * THEN open a tab on it. Never opens a blank tab that waits. If the browser blocks the late
-   * window.open, the URL is kept in `pendingDestination` for a visible "Open in new tab" link.
-   * Idempotent: a click while a run is in flight does nothing (`run` keeps one request).
+   * re-submitted) → wait for GET /crew/target 200 → resolve the handoff destination → deliver
+   * it. This runs in the tab that will BECOME the dashboard (`pages/settings/DevBoxOpen`), so
+   * the default delivery is a same-tab `location.replace`: the handoff is a top-level
+   * navigation, which is what lets the Crew origin set its first-party cookie, and the
+   * interstitial never stays in history. The page that owns the click opens that tab
+   * synchronously (see `services/devBoxOpen`), so no late pop-up exists to be blocked.
+   * `ensure: false` is the connect-only variant (`requireReady`).
+   * Idempotent: a call while a run is in flight does nothing (`run` keeps one request).
    */
-  const openBox = useCallback(async (handoffUrl: string) => {
+  const openBox = useCallback(async (handoffUrl: string, { deliver = replaceLocation, ensure = true }: OpenBoxOptions = {}) => {
     if (request.current) return null;
-    setPendingDestination(null);
     setCost(null);
     setTimeline([]);
     const opened = await run(async signal => {
-      await ensureReady(signal);
+      if (ensure) await ensureReady(signal); else await requireReady(signal);
       const destination = await resolveCrewDashboardDestination(handoffUrl);
       setPhase(null);
-      const tab = window.open(destination, '_blank', 'noopener,noreferrer');
-      if (!tab) {
-        setPendingDestination(destination);
-        throw new DevBoxError({ code: 'popup_blocked' });
-      }
+      deliver(destination);
       return destination;
     });
-    void refresh({ quiet: true });
+    if (ensure) void refresh({ quiet: true });
     return opened;
-  }, [ensureReady, refresh, run]);
+  }, [ensureReady, refresh, requireReady, run]);
 
   /** start | stop | replace | release with a fresh idempotency key; polls the receipt, then refreshes. */
   const act = useCallback(async (action: DevBoxAction, retention?: WorkspaceRetention) => {
@@ -521,7 +546,7 @@ export function useDevBox({ autoLoad = false }: { autoLoad?: boolean } = {}) {
   const cancel = useCallback(() => { request.current?.abort(); request.current = null; setPhase(null); }, []);
 
   return {
-    box, cost, policy, resources, phase, failure, timeline, loading, crewTarget, pendingDestination,
+    box, cost, policy, resources, phase, failure, timeline, loading, crewTarget,
     busy: phase !== null,
     refresh, openBox, act, cancel,
   };
