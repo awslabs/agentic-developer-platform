@@ -90,6 +90,40 @@ async def test_run_detail_refuses_repository_identity_mismatch(read_broker):
     assert error.value.status_code == 404
 
 
+async def test_product_worker_can_observe_completed_push_without_acceptance_evidence(read_broker, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    run, _authority_calls, provider_calls = read_broker
+    issued = SimpleNamespace(
+        repository="owner/repo",
+        permissions={"actions": "read", "metadata": "read"},
+        workflow_allowlist={"deploy.yml"},
+        product_cases="api_product_lifecycle,api_denial_oracle,api_recovery_cleanup",
+    )
+    binding = SimpleNamespace(repo="owner/repo", org_id="org", installation_id=12, provider_repository_id=789)
+    execution = {
+        "invocation_id": {"S": "run-1"},
+        "persona": {"S": "operations"},
+        "source_revision": {"S": "a" * 40},
+        "definition_revision": {"S": "a" * 40},
+        "default_branch": {"S": "main"},
+    }
+    run.update(event="push", head_branch="main", head_sha="a" * 40, run_attempt=1)
+    monkeypatch.setattr(actions_routes, "_authority", AsyncMock(return_value=(issued, binding, execution)))
+    sessions = AsyncMock(side_effect=AssertionError("a push must not record Product acceptance"))
+    monkeypatch.setattr(actions_routes, "get_session_factory", sessions)
+
+    result = await actions_routes._observe(None, None, run_id=42)
+
+    assert result["run"]["status"] == "completed"
+    assert result["run"]["conclusion"] == "success"
+    assert result["workflow_evidence_id"] is None
+    assert "workflow_dispatch" in result["observation_note"]
+    assert "runtime_evidence_id" not in result
+    assert len(provider_calls) == 1
+    sessions.assert_not_called()
+
+
 async def test_logs_return_only_masked_64kb_tail(read_broker):
     _run, _authority_calls, provider_calls = read_broker
     result = await actions_routes._observe(None, None, run_id=42, logs=True)
@@ -203,8 +237,9 @@ async def test_correlated_success_context_is_recorded_only_after_revalidation(mo
             await actions_routes._capture_correlated_run(None, None, execution=execution, binding=binding, raw=run, provider=provider)
         assert recorded.await_count == 1
         run["event"] = "push"
-        with pytest.raises(actions_routes.OperationRefusedError):
-            await actions_routes._capture_correlated_run(None, None, execution=execution, binding=binding, raw=run, provider=provider)
+        result = await actions_routes._capture_correlated_run(None, None, execution=execution, binding=binding, raw=run, provider=provider)
+        assert result["workflow_evidence_id"] is None
+        assert "runtime_evidence_id" not in result
         assert recorded.await_count == 1
         return
     run["head_sha"] = "c" * 40

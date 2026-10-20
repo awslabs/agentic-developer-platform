@@ -501,6 +501,14 @@ async def _capture_correlated_run(request, runtime, *, execution, binding, raw, 
         or raw["run_attempt"] < 1
     ):
         return
+    if raw["event"] == "push" and getattr(issued, "product_cases", "none") != "none":
+        # The worker must be able to finish observing an automatic rollout before
+        # dispatching its selected Product cases. A push cannot supply those
+        # cases, but that makes it ineligible as evidence, not unreadable.
+        return {
+            "workflow_evidence_id": None,
+            "observation_note": "Product acceptance requires a correlated workflow_dispatch run of the accepted workflow.",
+        }
     head = raw["head_sha"]
     if raw["event"] == "push" and pins["source_revision"] == pins["definition_revision"]:
         from src.orchestration.operations_workflow_evidence import current_push_head
