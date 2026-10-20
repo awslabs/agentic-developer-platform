@@ -68,6 +68,31 @@ run "gateway_backend_profile_is_bounded" {
     error_message = "Gateway profile exceeds IAM policy size limits."
   }
   assert {
+    condition = alltrue([for policy in [aws_iam_role_policy.gateway_backend[0].policy] :
+      try(one([for s in jsondecode(policy).Statement : s if try(s.Sid, "") == "GatewayCapacityLock"]).Resource == "arn:aws:dynamodb:us-east-1:123456789012:table/adp-terraform-locks" &&
+        toset(one([for s in jsondecode(policy).Statement : s if try(s.Sid, "") == "GatewayCapacityLock"]).Action) == toset(["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"]) &&
+        one([for s in jsondecode(policy).Statement : s if try(s.Sid, "") == "GatewayCapacityLock"]).Condition["ForAllValues:StringEquals"]["dynamodb:LeadingKeys"] == ["adp-gateway-capacity/123456789012/us-east-1/test/adp-test-eks-cluster/adp-gateway"] &&
+      one([for s in jsondecode(policy).Statement : s if try(s.Sid, "") == "GatewayCapacityLock"]).Condition.Null["dynamodb:LeadingKeys"] == "false", false)
+    ])
+    error_message = "The role must admit only item operations on the exact target's capacity lock."
+  }
+  assert {
+    condition = (
+      alltrue([for action in ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"] :
+        contains(jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement[1].NotAction, action) &&
+        contains(jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement[0].Action, action)
+      ]) &&
+      try(one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if try(s.Sid, "") == "DenyOtherCapacityTables"]).NotResource == "arn:aws:dynamodb:us-east-1:123456789012:table/adp-terraform-locks", false) &&
+      try(one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if try(s.Sid, "") == "DenyOtherCapacityKeys"]).Condition["ForAnyValue:StringNotEquals"]["dynamodb:LeadingKeys"] == ["adp-gateway-capacity/123456789012/us-east-1/test/adp-test-eks-cluster/adp-gateway"], false) &&
+      try(one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if try(s.Sid, "") == "DenyMissingCapacityKey"]).Condition.Null["dynamodb:LeadingKeys"] == "true", false) &&
+      alltrue([for sid in ["DenyOtherCapacityTables", "DenyOtherCapacityKeys", "DenyMissingCapacityKey"] :
+        try(one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if try(s.Sid, "") == sid]).Effect == "Deny" &&
+        one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if try(s.Sid, "") == sid]).Action == "dynamodb:*", false)
+      ])
+    )
+    error_message = "The capacity lock must not grant table-wide access, other target keys, or requests without a key."
+  }
+  assert {
     condition = (
       !can(regex("iam:PassRole|iam:CreateRole|sts:AssumeRole|secretsmanager:PutSecretValue|secretsmanager:CreateSecret", aws_iam_role_policy.gateway_backend[0].policy)) &&
       !contains(jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement[1].NotAction, "iam:PassRole")

@@ -63,6 +63,18 @@ locals {
   } }
   gateway_backend_parameter_key       = var.enable_gateway_backend_deployment ? data.aws_kms_key.gateway_backend_parameters[0].arn : ""
   gateway_backend_parameter_condition = { StringEquals = { "kms:ViaService" = "ssm.${var.aws_region}.amazonaws.com" } }
+  # Deployment and profile selection serialize on one target-specific item.
+  # This grants no Terraform state-lock, table-management or tenant-data access.
+  gateway_capacity_actions = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"]
+  gateway_capacity_table   = "arn:aws:dynamodb:${var.aws_region}:${local.gateway_backend_account}:table/adp-terraform-locks"
+  gateway_capacity_key     = "adp-gateway-capacity/${local.gateway_backend_account}/${var.aws_region}/${var.environment}/${var.cluster_name}/adp-gateway"
+  gateway_capacity_grant = {
+    Sid = "GatewayCapacityLock", Effect = "Allow", Action = local.gateway_capacity_actions, Resource = local.gateway_capacity_table,
+    Condition = {
+      "ForAllValues:StringEquals" = { "dynamodb:LeadingKeys" = [local.gateway_capacity_key] }
+      Null                        = { "dynamodb:LeadingKeys" = "false" }
+    }
+  }
   gateway_backend_api_id = var.enable_gateway_backend_deployment ? try(
     regex("^https://([a-z0-9]+)\\.execute-api\\.", nonsensitive(data.aws_ssm_parameter.gateway_backend_api_url[0].value))[0],
     "",
@@ -120,8 +132,16 @@ resource "aws_iam_policy" "gateway_backend_ceiling" {
   name        = "${var.name_prefix}-gateway-backend-ceiling"
   description = "Finite API ceiling for the gateway backend publisher"
   policy = jsonencode({ Version = "2012-10-17", Statement = [
-    { Sid = "AllowDeclaredAPIs", Effect = "Allow", Action = local.gateway_backend_actions, Resource = "*" },
-    { Sid = "DenyOtherAPIs", Effect = "Deny", NotAction = concat(local.gateway_backend_actions, ["kms:Decrypt", "kms:DescribeKey"]), Resource = "*" },
+    { Sid = "AllowDeclaredAPIs", Effect = "Allow", Action = concat(local.gateway_backend_actions, local.gateway_capacity_actions), Resource = "*" },
+    { Sid = "DenyOtherAPIs", Effect = "Deny", NotAction = concat(local.gateway_backend_actions, local.gateway_capacity_actions, ["kms:Decrypt", "kms:DescribeKey"]), Resource = "*" },
+    # Explicit denies keep attached/resource policies from admitting other keys.
+    { Sid = "DenyOtherCapacityTables", Effect = "Deny", Action = "dynamodb:*", NotResource = local.gateway_capacity_table },
+    { Sid       = "DenyOtherCapacityKeys", Effect = "Deny", Action = "dynamodb:*", Resource = "*",
+      Condition = { "ForAnyValue:StringNotEquals" = { "dynamodb:LeadingKeys" = [local.gateway_capacity_key] } },
+    },
+    { Sid       = "DenyMissingCapacityKey", Effect = "Deny", Action = "dynamodb:*", Resource = "*",
+      Condition = { Null = { "dynamodb:LeadingKeys" = "true" } },
+    },
     # The AWS-managed Secrets Manager key is shared across the account. Limit
     # decrypt to this key, this service, and the three stable gateway secrets.
     { Sid = "AllowGatewaySecretDecrypt", Effect = "Allow", Action = "kms:Decrypt", Resource = local.gateway_backend_kms_key, Condition = local.gateway_backend_kms_condition },
@@ -175,6 +195,7 @@ resource "aws_iam_role_policy" "gateway_backend" {
   }
   policy = jsonencode({ Version = "2012-10-17", Statement = [
     { Effect = "Allow", Action = "sts:GetCallerIdentity", Resource = "*" },
+    local.gateway_capacity_grant,
     # The clean-room evaluation's independent reference for the gateway's
     # count_tokens answer; reads nothing and writes nothing.
     { Effect = "Allow", Action = "bedrock:CountTokens", Resource = "*" },
