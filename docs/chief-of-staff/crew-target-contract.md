@@ -32,9 +32,13 @@ The control database is the authoritative **publication fence**. `record_ready`
 mirrors the trusted lease's generation and expiry into the inventory row.
 The lease writer implemented by #7203 must update/fence that row **before**
 changing or deleting the DynamoDB lease; no other writer may independently
-advance its generation. On renewal it must update the mirrored expiry through
-the same owner/generation guard; an unmirrored renewal fails closed when the
-control-store expiry elapses. `end` first changes the control row to `ending`
+advance its generation. An EC2 host lease is published once per machine
+generation when the controller verifies the host, with the expiry of the box's
+own lease (hours), and is ended by stop, replace or release; there is no
+heartbeat-driven renewal of a verified host lease (#8223 simplification). A pod
+lease that is renewed must update the mirrored expiry through the same
+owner/generation guard; an unmirrored renewal fails closed when the control-store
+expiry elapses. `end` first changes the control row to `ending`
 and clears the mirrored lease generation and expiry. Only after that commit
 may a worker clean up the old DynamoDB lease or pod. Do not treat DynamoDB
 TTL as revocation.

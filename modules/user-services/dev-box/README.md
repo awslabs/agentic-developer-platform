@@ -373,12 +373,22 @@ the verified current generation; do not hand-edit old run records. If the
 model-route ARN is absent, the controller retains registry fencing but cannot
 mark new enrollment ready or renew old runs.
 
-A live host run lasts at most five minutes. The controller rechecks the machine,
-current membership and policy and renews the same run before expiry without
-an open browser session. If renewal cannot be verified, the old run expires;
-it is not revived from a stale command or replaced by another owner's run.
-Stop, replacement and release wait for registry revocation before admitting a
-lifecycle action. Disabling owner policy or revoking membership denies the next
+A host run and its access session last as long as the box's own lease
+(`DevBox.lease_expires_at`, set from policy `max_lease_minutes` on every start) and
+end only through an explicit lifecycle action: stop, replace and release revoke
+the run and terminate the session before the action is admitted; the box lease
+itself retires what remains. There is no shorter run lease and no renewal tick:
+the five-minute lease renewed by a controller round-trip over SSM fenced a working
+dashboard whenever a gateway rollout, controller restart or SSM delay made one
+tick late (#8223). Idle-stop still runs on the activity heartbeat; it is a stop.
+
+A **stop keeps the generation's approved device** (`fence_host(keep_devices=True)`):
+the owner's browser approved this machine once, and the same machine comes back on
+the same generation. On the next start the controller alone re-binds the host run
+(`rebind_host_run`: new run, new access session, executor back to `provisioning`),
+then the readiness command verifies the host profile, bundle and certificate before
+any lease is published. Replace and release revoke the device: that machine is gone.
+A run is never revived from a stale command or replaced by another owner's run. Disabling owner policy or revoking membership denies the next
 model request; the controller also sweeps and revokes the remaining row.
 Only the non-streaming native `/model/{model_id}/invoke` route admits a host run;
 the gateway refuses host streaming and other model routes before invocation.
@@ -415,16 +425,19 @@ every browser blocked it. That interstitial tab — not the page — runs
    `GET …/operations/{op}` (up to 5 min) while the controller launches or starts the machine.
 2. Poll `GET /cloud-desktops/{id}` until `status=observed_state=running` (up to 10 min,
    covering a user-data Crew bootstrap).
-3. `GET /crew/target`. **404 `crew_target_missing` → enroll this host automatically**
-   through the headless `services/crewHostEnrollment.enrollCrewHost` (`GET
+3. `GET /crew/target`. **Enroll this host from the browser only when the desktop read says
+   `host_binding: "none"`** (no device approved for this generation yet), once, through the headless
+   `services/crewHostEnrollment.enrollCrewHost` (`GET
    …/host-enrollment-key` → `POST …/host-enrollment` → `POST …/host-enrollment/{device}/sealed`;
    the device key is generated in the browser and never leaves it). A 409 *"A host
    enrollment is pending"* / *"A host run is already active"* is **awaited, not
    re-submitted**; a 409 *"Current host has not been verified"* / *"…key is not
    available"* is retried on the next poll (the controller has not attested the host
    yet); any other refusal stops the flow **by name** (`Host enrollment refused: <server
-   detail>`) with Retry. 409 `lease_fenced` is shown as its own state while polling
-   continues. 404 `crew_scope_refused` is a named refusal, not a missing target.
+   detail>`) with Retry. 409 `lease_fenced` on an `enrolled` or `active` binding is the
+   controller's to resolve (it re-binds the run after every start by itself): the page shows
+   the controller's `host_readiness_refusal` when there is one and keeps polling; it never
+   enrolls a second time. 404 `crew_scope_refused` is a named refusal, not a missing target.
 4. Poll `GET /crew/target` until 200 naming exactly this `desktop_id` + `machine_generation`.
 5. `POST /crew/handoff-ticket` (resolve) and then `location.replace(handoff_url)` in
    that same tab: a top-level navigation on the Crew origin (which is what lets it set

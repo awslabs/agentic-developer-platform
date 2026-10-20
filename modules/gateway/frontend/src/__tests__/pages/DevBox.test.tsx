@@ -248,7 +248,7 @@ describe('secondary controls', () => {
     renderPage();
     await screen.findByRole('button', { name: 'Open my Dev Box' });
     await waitFor(() => expect(screen.getByTestId('crew-target')).toHaveTextContent('lease_fenced'));
-    expect(screen.getByText(/Host enrolled; the controller has not verified Crew on this host yet/, { selector: '#open-my-dev-box-reason' })).toBeInTheDocument();
+    expect(screen.getByText(/Host enrolled; the controller is binding this host and verifying Crew on it/, { selector: '#open-my-dev-box-reason' })).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.getByTestId('bootstrap-receipt')).toHaveTextContent('ok (profile crew-20261017-abc123def456)');
   });

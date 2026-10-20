@@ -4,7 +4,7 @@
  */
 import { beforeEach, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { useDevBox, boxState, costSummary, describeFailure, hostReadinessSentence } from '@/hooks/useDevBox';
+import { useDevBox, boxState, costSummary, describeFailure, hostReadinessSentence, needsBrowserEnrollment } from '@/hooks/useDevBox';
 import { apiClient } from '@/services/api';
 import { resolveCrewDashboardDestination } from '@/services/crewDashboard';
 import { enrollCrewHost } from '@/services/crewHostEnrollment';
@@ -231,32 +231,45 @@ it('one click from stopped: start → running → enroll → Crew ready → reso
   expect(result.current.crewTarget).toBe('ready');
 }, 10000);
 
-it('a fenced lease after a restart is enrolled once, then awaited to ready (#8223)', async () => {
-  // After every stop/start the gateway answers lease_fenced for the previous generation's run;
-  // the one-click flow used to treat that as "already enrolled" and never enrol this host.
-  items = [box];
-  let enrolled = false;
+it('a fenced lease after a restart is awaited, never enrolled again: the controller re-binds the host (#8223)', async () => {
+  // The stop kept the approved device (host_binding "enrolled"); the browser only waits for the
+  // controller's re-bind and readiness, naming the controller's reason while it does.
+  const enrolledBox = { ...box, host_binding: 'enrolled', host_readiness_refusal: null };
+  items = [enrolledBox];
+  let polls = 0;
   const sequence: string[] = [];
   vi.mocked(apiClient.get).mockImplementation(async endpoint => {
     if (endpoint !== '/cloud-desktops/owned/resources') sequence.push(`GET ${endpoint}`);
     if (endpoint === '/cloud-desktops') return { contract_version: 1, items };
-    if (endpoint === '/cloud-desktops/owned') return box;
+    if (endpoint === '/cloud-desktops/owned') return polls >= 2 ? { ...enrolledBox, host_binding: 'active' } : enrolledBox;
     if (endpoint === '/cloud-desktops/owned/resources') return { contract_version: 1, items: [] };
-    if (endpoint === '/crew/target') { if (!enrolled) throw { status: 409, detail: { error: 'lease_fenced' } }; return ready; }
+    if (endpoint === '/crew/target') { polls += 1; if (polls < 3) throw { status: 409, detail: { error: 'lease_fenced' } }; return ready; }
     throw new Error(`Unexpected endpoint: ${endpoint}`);
   });
   vi.mocked(apiClient.request).mockResolvedValue({ desktop_id: 'owned', operation_id: null, status: 'succeeded', progress: 'last_observed_running' });
-  vi.mocked(enrollCrewHost).mockImplementation(async desktopId => { sequence.push(`ENROLL ${desktopId}`); enrolled = true; });
   vi.mocked(resolveCrewDashboardDestination).mockResolvedValue('https://crew.example.test/?token=test');
 
   const { result } = renderHook(() => useDevBox());
   await act(async () => { await result.current.openBox(HANDOFF); });
-  expect(enrollCrewHost).toHaveBeenCalledTimes(1);
-  expect(sequence.filter(step => step.startsWith('ENROLL'))).toEqual(['ENROLL owned']);
-  expect(sequence.indexOf('ENROLL owned')).toBeGreaterThan(sequence.indexOf('GET /crew/target'));
+  expect(enrollCrewHost).not.toHaveBeenCalled();
+  expect(sequence.filter(step => step.startsWith('ENROLL'))).toEqual([]);
   expect(result.current.failure).toBeNull();
   expect(result.current.crewTarget).toBe('ready');
+  expect(replace).toHaveBeenCalledOnce();
 }, 10000);
+
+it('enrolls from the browser only a generation nobody approved yet', () => {
+  expect(needsBrowserEnrollment({ host_binding: 'none' }, 'crew_target_missing')).toBe(true);
+  expect(needsBrowserEnrollment({ host_binding: 'none' }, 'lease_fenced')).toBe(true);
+  expect(needsBrowserEnrollment({ host_binding: 'none' }, 'ready')).toBe(false);
+  for (const binding of ['enrolled', 'active', 'pending_enrollment']) {
+    expect(needsBrowserEnrollment({ host_binding: binding }, 'crew_target_missing')).toBe(false);
+    expect(needsBrowserEnrollment({ host_binding: binding }, 'lease_fenced')).toBe(false);
+  }
+  // Older gateways without the field: the pre-#8223 rule, a missing target only.
+  expect(needsBrowserEnrollment({}, 'crew_target_missing')).toBe(true);
+  expect(needsBrowserEnrollment({}, 'lease_fenced')).toBe(false);
+});
 
 it('awaits a pending enrollment instead of re-submitting, and refuses by name when the API refuses', async () => {
   items = [box];

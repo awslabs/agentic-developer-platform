@@ -407,6 +407,177 @@ async def resume_host_executor(db, box):
     return result.rowcount == 1
 
 
+HOST_BINDING_FALLBACK = timedelta(hours=8)
+
+
+def host_binding_expiry(box, now):
+    """When this generation's host run and access session expire: the box's own lease end.
+
+    A host binding used to last five minutes and be renewed by a controller tick that re-attested
+    the host over SSM; any late tick (gateway rollout, controller restart, SSM delay) fenced a
+    working dashboard (#8223). The binding now lasts as long as the box may run and is ended
+    only by an explicit stop, replace or release (fence_host) or the box lease itself.
+    """
+    lease_end = box.lease_expires_at
+    if lease_end is not None:
+        lease_end = lease_end.replace(tzinfo=lease_end.tzinfo or UTC)
+    if lease_end is None or lease_end <= now + timedelta(minutes=1):
+        lease_end = now + HOST_BINDING_FALLBACK
+    return lease_end
+
+
+async def rebind_host_run(
+    session_factory, ec2, ssm, store, box_id, *, launch_template=None
+):
+    """Bind a new host run to a started box on the generation its owner already approved.
+
+    After a stop the fence revoked the run and terminated the access session but kept the
+    consumed device (``fence_host(keep_devices=True)``). On the next start the machine, box and
+    generation are the same, so no browser enrollment is needed: the controller mints the run and
+    session itself (the sealed challenge was single-use proof at enrollment time; readiness still
+    verifies the host profile, bundle and certificate before any lease is published). Returns the
+    run id, or ``None`` when the box is not in that exact state.
+    """
+    async with session_factory() as db:
+        box = await db.scalar(
+            select(DevBox).where(DevBox.id == box_id).with_for_update()
+        )
+        if (
+            box is None
+            or box.profile != "crew"
+            or box.status != "running"
+            or box.desired_state != "running"
+            or box.observed_state != "running"
+            or box.auth_readiness not in ("fenced", "unknown")
+            or not await ec2_crew_allowed(db, box.org_id)
+        ):
+            await db.rollback()
+            return None
+        instance = await db.scalar(
+            select(DevBoxInstance).where(
+                DevBoxInstance.box_id == box.id,
+                DevBoxInstance.machine_generation == box.machine_generation,
+            )
+        )
+        if (
+            instance is None
+            or not instance.provider_instance_id
+            or instance.observed_state != "running"
+            or not release_image_matches(box, instance, launch_template)
+        ):
+            await db.rollback()
+            return None
+        device = await db.scalar(
+            select(DevBoxDevice)
+            .where(
+                DevBoxDevice.box_id == box.id,
+                DevBoxDevice.machine_generation == box.machine_generation,
+                DevBoxDevice.instance_id == instance.id,
+                DevBoxDevice.enrollment_consumed_at.is_not(None),
+                DevBoxDevice.revoked_at.is_(None),
+            )
+            .order_by(DevBoxDevice.enrollment_consumed_at.desc())
+            .limit(1)
+        )
+        now = datetime.now(UTC)
+        if (
+            device is None
+            or device.user_id != box.user_id
+            or device.org_id != box.org_id
+            or await current_host(
+                db,
+                box_id=box.id,
+                generation=box.machine_generation,
+                provider_instance_id=instance.provider_instance_id,
+                user_id=box.user_id,
+                org_id=box.org_id,
+                deployment_id=box.deployment_id,
+            )
+            is None
+            or not await retire_expired_host_session(db, store, box, now)
+        ):
+            await db.rollback()
+            return None
+        live = await db.scalar(
+            select(DevBoxAccessSession.id).where(
+                DevBoxAccessSession.box_id == box.id,
+                DevBoxAccessSession.machine_generation == box.machine_generation,
+                DevBoxAccessSession.terminated_at.is_(None),
+            )
+        )
+        if live is not None:
+            await db.rollback()
+            return None
+        try:
+            observed = await asyncio.to_thread(
+                owned_instance,
+                ec2,
+                instance.provider_instance_id,
+                ownership_tags(box, box),
+            )
+        except ValueError:
+            await db.rollback()
+            return None
+        if observed.get("State", {}).get("Name") != "running" or (
+            launch_template
+            and launch_template.image_id
+            and observed.get("ImageId") != launch_template.image_id
+        ):
+            await db.rollback()
+            return None
+        provisioning = bool(launch_template and launch_template.profile_revision)
+        if provisioning:
+            await resume_host_executor(db, box)
+        expiry = host_binding_expiry(box, now)
+        run_id = await asyncio.to_thread(
+            store.mint,
+            tenant_id=box.org_id,
+            user_id=box.user_id,
+            session_id=box.id,
+            lease_generation=box.machine_generation,
+            lease_expires_at=int(expiry.timestamp()),
+            target_kind="ec2-instance",
+            target_ref=instance.provider_instance_id,
+            deployment_id=box.deployment_id,
+            provisioning=provisioning,
+            now=int(now.timestamp()),
+        )
+        box.auth_readiness = "pending" if provisioning else "ready"
+        instance.readiness_class = None
+        db.add(
+            DevBoxAccessSession(
+                box_id=box.id,
+                user_id=box.user_id,
+                org_id=box.org_id,
+                deployment_id=box.deployment_id,
+                machine_generation=box.machine_generation,
+                device_id=device.id,
+                provider_session_ref=run_id,
+                expires_at=expiry,
+            )
+        )
+        try:
+            await db.commit()
+        except Exception:
+            await db.rollback()
+            await asyncio.to_thread(
+                store.revoke_for_lease,
+                tenant_id=box.org_id,
+                session_id=box.id,
+                lease_generation=box.machine_generation,
+                expected_run_id=run_id,
+            )
+            raise
+        logger.info(
+            "dev-box host run re-bound after start: box=%s instance=%s generation=%s expires=%s",
+            box.id,
+            instance.provider_instance_id,
+            box.machine_generation,
+            expiry.isoformat(),
+        )
+        return run_id
+
+
 async def reconcile_host_readiness(session_factory, ec2, ssm, store, instance_id, *, launch_template):
     if (not launch_template or not launch_template.profile_revision or not launch_template.source_revision
             or not launch_template.gateway_execute_arn or not launch_template.crew_model_id):
@@ -1120,7 +1291,8 @@ async def reconcile_enrollment(session_factory, ec2, ssm, store, device_id, *, l
             # Same generation, new run: a parked (stopped) or stale (ready, lease long expired)
             # executor is returned to provisioning so the readiness command runs for this run.
             await resume_host_executor(db, box)
-        lease_expiry = int((now + timedelta(minutes=5)).timestamp())
+        expiry = host_binding_expiry(box, now)
+        lease_expiry = int(expiry.timestamp())
         run_id = await asyncio.to_thread(
             store.mint,
             tenant_id=box.org_id,
@@ -1147,7 +1319,7 @@ async def reconcile_enrollment(session_factory, ec2, ssm, store, device_id, *, l
                 machine_generation=box.machine_generation,
                 device_id=device.id,
                 provider_session_ref=run_id,
-                expires_at=now + timedelta(minutes=5),
+                expires_at=expiry,
             )
         )
         try:
@@ -1163,116 +1335,3 @@ async def reconcile_enrollment(session_factory, ec2, ssm, store, device_id, *, l
             )
             raise
         return run_id
-
-
-async def renew_host_run(session_factory, ec2, ssm, store, access_session_id, *, launch_template=None):
-    async with session_factory() as db:
-        existing = await db.get(DevBoxAccessSession, access_session_id)
-        if existing is None:
-            return False
-        box = await db.scalar(
-            select(DevBox).where(DevBox.id == existing.box_id).with_for_update()
-        )
-        if box is None or not await ec2_crew_allowed(db, box.org_id):
-            return False
-        session = await db.scalar(
-            select(DevBoxAccessSession)
-            .where(
-                DevBoxAccessSession.id == access_session_id,
-            )
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-        if session is None or session.terminated_at or not session.provider_session_ref:
-            return False
-        now = datetime.now(UTC)
-        expiry = session.expires_at.replace(tzinfo=session.expires_at.tzinfo or UTC)
-        if expiry <= now or expiry > now + timedelta(seconds=90):
-            return False
-        device = await db.get(DevBoxDevice, session.device_id)
-        if device is None or device.revoked_at or not device.enrollment_consumed_at:
-            return False
-        instance = await db.get(DevBoxInstance, device.instance_id)
-        if instance is None or not instance.provider_instance_id:
-            return False
-        current = await current_host(
-            db,
-            box_id=box.id,
-            generation=session.machine_generation,
-            provider_instance_id=instance.provider_instance_id,
-            user_id=box.user_id,
-            org_id=box.org_id,
-            deployment_id=box.deployment_id,
-            run_id=session.provider_session_ref,
-        )
-        if (
-            current is None
-            or current.id != device.instance_id
-            or not release_image_matches(box, current, launch_template)
-            or not await attest_release_host(ec2, ssm, box, current, device, launch_template)
-        ):
-            return False
-        now = datetime.now(UTC)
-        if (
-            expiry <= now
-            or await current_host(
-                db,
-                box_id=box.id,
-                generation=session.machine_generation,
-                provider_instance_id=instance.provider_instance_id,
-                user_id=box.user_id,
-                org_id=box.org_id,
-                deployment_id=box.deployment_id,
-                run_id=session.provider_session_ref,
-            )
-            is None
-        ):
-            return False
-        if not await ec2_crew_allowed(db, box.org_id):
-            return False
-        new_expiry = now + timedelta(minutes=5)
-        await asyncio.to_thread(
-            store.renew_for_lease,
-            tenant_id=box.org_id,
-            user_id=box.user_id,
-            session_id=box.id,
-            lease_generation=box.machine_generation,
-            target_ref=current.provider_instance_id,
-            run_id=session.provider_session_ref,
-            lease_expires_at=int(new_expiry.timestamp()),
-            now=int(now.timestamp()),
-        )
-        if launch_template and launch_template.gateway_execute_arn and launch_template.profile_revision:
-            run_digest = hashlib.sha256(session.provider_session_ref.encode()).hexdigest()
-            renew_command = (
-                f"{host_profile_command(launch_template)}"
-                f" && python3 /opt/adp/crew/renew_crew_host.py --run-sha256 {run_digest}"
-                f" --generation {box.machine_generation} --expires-at {int(new_expiry.timestamp())}"
-            )
-            command = await asyncio.to_thread(
-                ssm.send_command, InstanceIds=[instance.provider_instance_id], DocumentName="AWS-RunShellScript",
-                Parameters={"commands": [renew_command]}, CloudWatchOutputConfig={"CloudWatchOutputEnabled": False},
-            )
-            try:
-                async with asyncio.timeout(ATTESTATION_TIMEOUT_SECONDS):
-                    while True:
-                        try:
-                            result = await asyncio.to_thread(
-                                ssm.get_command_invocation, CommandId=command["Command"]["CommandId"],
-                                InstanceId=instance.provider_instance_id,
-                            )
-                        except ClientError as error:
-                            if error.response.get("Error", {}).get("Code") != "InvocationDoesNotExist":
-                                raise
-                        else:
-                            if result.get("Status") not in {"Pending", "InProgress", "Delayed"}:
-                                break
-                        await asyncio.sleep(ATTESTATION_POLL_SECONDS)
-            except TimeoutError:
-                return False
-            if (result.get("Status") != "Success" or
-                    result.get("StandardOutputContent") != "crew-profile-ok\ncrew-lease-ok\n"):
-                return False
-        session.expires_at = new_expiry
-        await db.commit()
-        return True

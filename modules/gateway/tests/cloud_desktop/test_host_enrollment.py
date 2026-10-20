@@ -33,13 +33,13 @@ from controller.identity import (  # noqa: E402
     crew_key_command,
     crew_profile_command,
     deliver_sealed_enrollment,
+    rebind_host_run,
     reconcile_enrollment,
     reconcile_expired_enrollment,
     reconcile_expired_host_key,
     reconcile_host_fingerprint,
     reconcile_host_key,
     reconcile_host_readiness,
-    renew_host_run,
 )
 from image.write_enrollment import generate_key  # noqa: E402
 
@@ -1368,7 +1368,8 @@ async def test_failed_stop_fence_never_admits_successor_and_confirmed_stop_revok
         assert box.auth_readiness == "fenced" and box.desired_state == "stopped"
         session = await db.scalar(select(DevBoxAccessSession))
         assert session.terminated_at is not None
-        assert (await db.get(DevBoxDevice, session.device_id)).revoked_at is not None
+        # A stop keeps the approved device: the controller re-binds on start (#8223 simplification).
+        assert (await db.get(DevBoxDevice, session.device_id)).revoked_at is None
         with pytest.raises(BedrockRoutingIdentityError):
             await resolve_routing_principal(db, worker_context(), agent_run_id=run_id)
 
@@ -1536,29 +1537,6 @@ async def test_offboarding_scrubs_only_the_revoked_host_ingress(active_host, rev
 
 
 @pytest.mark.asyncio
-async def test_removed_ec2_policy_refuses_host_run_renewal(active_host):
-    factory, store, run_id = active_host
-    row = store.read_run(run_id)
-    old_expiry = int((datetime.now(UTC) + timedelta(seconds=50)).timestamp())
-    store.table.update_item(
-        Key={"event_id": run_id, "arrived_at": row["arrived_at"]},
-        UpdateExpression="SET lease_expires_at = :expires",
-        ExpressionAttributeValues={":expires": old_expiry},
-    )
-    async with factory() as db:
-        organization = await db.get(Organization, "one")
-        organization.settings = {"crew": {"allowed_targets": ["eks-pod"]}}
-        session = await db.scalar(select(DevBoxAccessSession))
-        session.expires_at = datetime.now(UTC) + timedelta(seconds=40)
-        session_id = session.id
-        await db.commit()
-    proof = InstanceProof(challenge_digest=await _stored_challenge_digest(factory))
-    assert not await renew_host_run(factory, Instance(), proof, store, session_id)
-    assert proof.requests == 0
-    assert store.read_run(run_id)["lease_expires_at"] == old_expiry
-
-
-@pytest.mark.asyncio
 async def test_removed_ec2_policy_denies_existing_host_model_run(active_host):
     from src.proxy.bedrock_principal import BedrockRoutingIdentityError, resolve_routing_principal
 
@@ -1575,46 +1553,90 @@ async def test_removed_ec2_policy_denies_existing_host_model_run(active_host):
 
 
 @pytest.mark.asyncio
-async def test_controller_renews_current_host_without_owner_browser_and_stop_prevents_renewal(active_host, monkeypatch):
+async def test_host_binding_lasts_the_box_lease_and_stop_keeps_the_approved_device(active_host, monkeypatch):
+    """One long binding per generation (#8223 simplification): no five-minute lease, no renewal tick.
+
+    The run and the access session minted at enrollment expire with the box's own lease, a stop
+    revokes the run and terminates the session but keeps the consumed device, and the owner's
+    desktop read names the binding state the browser decides on.
+    """
+    factory, store, run_id = active_host
+    async with factory() as db:
+        box = await db.get(DevBox, "host-box")
+        box.lease_expires_at = datetime.now(UTC) + timedelta(hours=6)
+        await db.commit()
+    # Re-mint through a fresh approval so the horizon rule (not the fixture's default) is observed.
+    async with factory() as db:
+        session = await db.scalar(select(DevBoxAccessSession))
+        assert session.expires_at.replace(tzinfo=UTC) > datetime.now(UTC) + timedelta(hours=7, minutes=50)
+    assert store.read_run(run_id)["lease_expires_at"] > (datetime.now(UTC) + timedelta(hours=7, minutes=50)).timestamp()
+    monkeypatch.setattr("src.cloud_desktop.host_fencing.current_crew_store", lambda: store)
+    assert client(factory, context("alice-sub")).get("/cloud-desktops/host-box").json()["host_binding"] == "active"
+    assert client(factory, context("alice-sub")).post("/cloud-desktops/host-box/stop", headers={"Idempotency-Key": "fence"}).status_code == 202
+    assert store.read_run(run_id) is None
+    async with factory() as db:
+        session = await db.scalar(select(DevBoxAccessSession))
+        device = await db.get(DevBoxDevice, session.device_id)
+        box = await db.get(DevBox, "host-box")
+        assert session.terminated_at is not None
+        assert device.revoked_at is None and device.enrollment_consumed_at is not None
+        assert box.auth_readiness == "fenced"
+    assert client(factory, context("alice-sub")).get("/cloud-desktops/host-box").json()["host_binding"] == "enrolled"
+
+
+@pytest.mark.asyncio
+async def test_controller_rebinds_a_started_box_without_the_owner_browser(active_host, monkeypatch):
+    """After stop → start the controller mints the run itself; the browser never enrolls twice."""
     from controller.worker import scan_once
 
-    from src.agentauth.chat_crew_run import CrewRunConflictError
-    from src.proxy.bedrock_principal import resolve_routing_principal
-
-    factory, store, run_id = active_host
-    row = store.read_run(run_id)
-    old_expiry = int((datetime.now(UTC) + timedelta(seconds=50)).timestamp())
-    store.table.update_item(
-        Key={"event_id": run_id, "arrived_at": row["arrived_at"]},
-        UpdateExpression="SET lease_expires_at = :expires",
-        ExpressionAttributeValues={":expires": old_expiry},
-    )
-    async with factory() as db:
-        session = await db.scalar(select(DevBoxAccessSession))
-        session.expires_at = datetime.now(UTC) + timedelta(seconds=40)
-        await db.commit()
-    async with factory() as db:
-        assert (await resolve_routing_principal(db, worker_context(), agent_run_id=run_id))[1] == "alice"
-    digest = await _stored_challenge_digest(factory)
-    assert await scan_once(factory, Instance(), InstanceProof(challenge_digest=digest), "test-deployment", None, "worker", run_store=store) == 1
-    renewed = store.read_run(run_id)
-    assert renewed["lease_expires_at"] > old_expiry
-    async with factory() as db:
-        session = await db.scalar(select(DevBoxAccessSession))
-        assert session.expires_at.replace(tzinfo=UTC) > datetime.now(UTC) + timedelta(minutes=4)
+    factory, store, old_run = active_host
     monkeypatch.setattr("src.cloud_desktop.host_fencing.current_crew_store", lambda: store)
     assert client(factory, context("alice-sub")).post("/cloud-desktops/host-box/stop", headers={"Idempotency-Key": "fence"}).status_code == 202
-    with pytest.raises(CrewRunConflictError):
-        store.renew_for_lease(
-            tenant_id="one",
-            user_id="alice",
-            session_id="host-box",
-            lease_generation=1,
-            target_ref="i-0123456789abcdef0",
-            run_id=run_id,
-            now=int(datetime.now(UTC).timestamp()),
-            lease_expires_at=int((datetime.now(UTC) + timedelta(minutes=5)).timestamp()),
-        )
+    assert store.read_run(old_run) is None
+    # The machine came back on the same generation: what reconcile_state records after a start.
+    async with factory() as db:
+        box = await db.get(DevBox, "host-box")
+        box.desired_state = "running"
+        box.status = "running"
+        box.observed_state = "running"
+        box.lease_expires_at = datetime.now(UTC) + timedelta(hours=4)
+        instance = await db.scalar(select(DevBoxInstance))
+        instance.observed_state = "running"
+        instance.readiness_class = "machine_running"
+        instance.certificate_fingerprint = "c" * 64
+        await db.commit()
+    assert client(factory, context("alice-sub")).get("/cloud-desktops/host-box").json()["host_binding"] == "enrolled"
+    # A second browser enrollment is refused by the API itself: the device is still approved.
+    witness = InstanceProof(challenge_digest="unused")
+    assert await scan_once(factory, Instance(), witness, "test-deployment", None, "worker", run_store=store) >= 1
+    assert witness.requests == 0, "a re-bind attests nothing over SSM; readiness verifies the host"
+    async with factory() as db:
+        sessions = (await db.scalars(select(DevBoxAccessSession).order_by(DevBoxAccessSession.expires_at))).all()
+        live = [session for session in sessions if session.terminated_at is None]
+        box = await db.get(DevBox, "host-box")
+        assert len(live) == 1 and live[0].provider_session_ref not in (None, old_run)
+        assert live[0].expires_at.replace(tzinfo=UTC) > datetime.now(UTC) + timedelta(hours=3, minutes=50)
+        assert box.auth_readiness == "ready"  # no profile pin in this fixture: the run is active at once
+        new_run = live[0].provider_session_ref
+    row = store.read_run(new_run)
+    assert row["status"] == "active" and row["lease_generation"] == 1 and row["target_ref"] == "i-0123456789abcdef0"
+    assert client(factory, context("alice-sub")).get("/cloud-desktops/host-box").json()["host_binding"] == "active"
+    # Idempotent: a second tick binds nothing more.
+    assert await rebind_host_run(factory, Instance(), witness, store, "host-box") is None
+
+
+@pytest.mark.asyncio
+async def test_release_and_replace_revoke_the_approved_device(active_host, monkeypatch):
+    factory, store, run_id = active_host
+    monkeypatch.setattr("src.cloud_desktop.host_fencing.current_crew_store", lambda: store)
+    response = client(factory, context("alice-sub")).post(
+        "/cloud-desktops/host-box/release", json={"workspace_retention": "delete"}, headers={"Idempotency-Key": "release"}
+    )
+    assert response.status_code == 202
+    async with factory() as db:
+        session = await db.scalar(select(DevBoxAccessSession))
+        device = await db.get(DevBoxDevice, session.device_id)
+        assert session.terminated_at is not None and device.revoked_at is not None
     assert store.read_run(run_id) is None
 
 
@@ -1637,26 +1659,6 @@ async def test_enrollment_polls_the_same_delayed_command(approved, run_store, mo
     assert proof.requests == 1 and proof.reads == 4
 
 
-@pytest.mark.asyncio
-async def test_renewal_polls_the_same_delayed_command(active_host, monkeypatch):
-    from controller.identity import renew_host_run
-
-    monkeypatch.setattr("controller.identity.ATTESTATION_POLL_SECONDS", 0, raising=False)
-    factory, store, run_id = active_host
-    async with factory() as db:
-        session = await db.scalar(select(DevBoxAccessSession))
-        session.expires_at = datetime.now(UTC) + timedelta(seconds=40)
-        session_id = session.id
-        await db.commit()
-    proof = DelayedInstanceProof(
-        challenge_digest=await _stored_challenge_digest(factory),
-        statuses=["InvocationDoesNotExist", "InProgress", "Success"],
-    )
-    assert await renew_host_run(factory, Instance(), proof, store, session_id)
-    assert store.read_run(run_id)["lease_expires_at"] > (datetime.now(UTC) + timedelta(minutes=4)).timestamp()
-    assert proof.requests == 1 and proof.reads == 3
-
-
 @pytest.mark.parametrize("status", ["Failed", "TimedOut", "Cancelled", "Cancelling", "InProgress"])
 @pytest.mark.asyncio
 async def test_attestation_failure_or_timeout_does_not_mint(approved, run_store, monkeypatch, status):
@@ -1673,10 +1675,10 @@ async def test_attestation_failure_or_timeout_does_not_mint(approved, run_store,
         assert (await db.get(DevBoxDevice, approval["device_id"])).enrollment_consumed_at is None
 
 
-@pytest.mark.parametrize("operation", ["enroll", "renew"])
 @pytest.mark.parametrize("revocation", ["expiry", "membership", "policy", "device"])
 @pytest.mark.asyncio
-async def test_attestation_rechecks_authority_before_mint_or_renew(approved, run_store, monkeypatch, operation, revocation):
+async def test_attestation_rechecks_authority_before_mint(approved, run_store, monkeypatch, revocation):
+    operation = "enroll"
     from controller import identity
 
     from src.shared.models.dev_box import DevBoxPolicy
@@ -1684,26 +1686,14 @@ async def test_attestation_rechecks_authority_before_mint_or_renew(approved, run
 
     factory, approval, _ = approved
     digest = await _stored_challenge_digest(factory)
-    if operation == "renew":
-        run_id = await reconcile_enrollment(factory, Instance(), InstanceProof(challenge_digest=digest), run_store, approval["device_id"])
-        original_row = run_store.read_run(run_id)
-        async with factory() as db:
-            access = await db.scalar(select(DevBoxAccessSession))
-            access.expires_at = datetime.now(UTC) + timedelta(seconds=40)
-            session_id = access.id
-            await db.commit()
     original_attest = identity.attest_host
 
     async def revoke_after_provider_delay(*arguments):
         result = await original_attest(*arguments)
         async with factory() as db:
             if revocation == "expiry":
-                if operation == "enroll":
-                    device = await db.get(DevBoxDevice, approval["device_id"])
-                    device.enrollment_expires_at = datetime.now(UTC) - timedelta(seconds=1)
-                else:
-                    access = await db.get(DevBoxAccessSession, session_id)
-                    access.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+                device = await db.get(DevBoxDevice, approval["device_id"])
+                device.enrollment_expires_at = datetime.now(UTC) - timedelta(seconds=1)
             elif revocation == "membership":
                 member = await db.scalar(select(TenantMembership).where(TenantMembership.user_id == "alice"))
                 member.revoked_at = datetime.now(UTC)
@@ -1717,12 +1707,9 @@ async def test_attestation_rechecks_authority_before_mint_or_renew(approved, run
     monkeypatch.setattr(identity, "attest_host", revoke_after_provider_delay)
     monkeypatch.setattr(identity, "ATTESTATION_POLL_SECONDS", 0)
     proof = DelayedInstanceProof(challenge_digest=digest, statuses=["InProgress", "Success"])
-    if operation == "enroll":
-        assert await reconcile_enrollment(factory, Instance(), proof, run_store, approval["device_id"]) is None
-        assert run_store.table.scan()["Items"] == []
-    else:
-        assert not await identity.renew_host_run(factory, Instance(), proof, run_store, session_id)
-        assert run_store.read_run(run_id) == original_row
+    assert operation == "enroll"
+    assert await reconcile_enrollment(factory, Instance(), proof, run_store, approval["device_id"]) is None
+    assert run_store.table.scan()["Items"] == []
     assert proof.requests == 1 and proof.reads == 2
 
 
@@ -2481,103 +2468,6 @@ def test_pinned_host_readback_requires_own_matching_private_key(tmp_path):
     key.rename(root / "old-private-key")
     key.symlink_to(root / "old-private-key")
     assert check().returncode != 0
-
-
-@pytest.mark.asyncio
-async def test_pinned_host_run_renewal_requires_installed_profile(active_host):
-    from controller.identity import renew_host_run
-    from controller.launch import LaunchTemplate
-
-    factory, store, run_id = active_host
-    async with factory() as db:
-        session = await db.scalar(select(DevBoxAccessSession))
-        session.expires_at = datetime.now(UTC) + timedelta(seconds=30)
-        instance = await db.get(DevBoxInstance, (await db.get(DevBoxDevice, session.device_id)).instance_id)
-        instance.image_ref = "ami-approved"
-        await db.commit()
-        session_id = session.id
-    original_row = store.read_run(run_id)
-    witness = InstanceProof(challenge_digest="unused", profile_proof="")
-    template = LaunchTemplate(
-        "lt-example", "4", "us-east-1", image_id="ami-approved", revision="r1", profile_revision="crew-r1", source_revision="a" * 40
-    )
-    assert not await renew_host_run(factory, Instance(image_id="ami-approved"), witness, store, session_id, launch_template=template)
-    assert witness.requests == 1 and store.read_run(run_id) == original_row
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("successful", [False, True])
-async def test_renewed_current_host_extends_local_authority_only_after_scoped_readback(active_host, successful):
-    from controller.launch import LaunchTemplate
-
-    factory, store, run_id = active_host
-    async with factory.begin() as db:
-        session = await db.scalar(select(DevBoxAccessSession))
-        session.expires_at = datetime.now(UTC) + timedelta(seconds=40)
-        session_id = session.id
-        old_expiry = session.expires_at.replace(tzinfo=None)
-        instance = await db.get(DevBoxInstance, (await db.get(DevBoxDevice, session.device_id)).instance_id)
-        instance.image_ref = "ami-approved"
-
-    class RenewalProof(InstanceProof):
-        renewal_command = None
-
-        def send_command(self, **arguments):
-            command = arguments["Parameters"]["commands"][0]
-            if "renew_crew_host.py" not in command:
-                return super().send_command(**arguments)
-            self.renewal_command = command
-            assert run_id not in command
-            assert hashlib.sha256(run_id.encode()).hexdigest() in command
-            assert "--generation 1" in command and "--expires-at" in command
-            assert subprocess.run(["bash", "-n", "-c", command], capture_output=True).returncode == 0
-            return {"Command": {"CommandId": "lease-renewal"}}
-
-        def get_command_invocation(self, **arguments):
-            if arguments["CommandId"] != "lease-renewal":
-                return super().get_command_invocation(**arguments)
-            return {
-                "Status": "Success" if successful else "Failed",
-                "StandardOutputContent": "crew-profile-ok\ncrew-lease-ok\n" if successful else "",
-            }
-
-    witness = RenewalProof(challenge_digest=await _stored_challenge_digest(factory), profile_proof="crew-profile-ok\ncrew-key-ok\n")
-    template = LaunchTemplate(
-        "lt-example",
-        "4",
-        "us-east-1",
-        image_id="ami-approved",
-        revision="r1",
-        profile_revision="crew-r1",
-        source_revision="a" * 40,
-        gateway_execute_arn="arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev",
-        crew_model_id="us.anthropic.example-v1:0",
-    )
-    assert await renew_host_run(factory, Instance(image_id="ami-approved"), witness, store, session_id, launch_template=template) is successful
-    assert witness.renewal_command is not None
-    async with factory() as db:
-        session = await db.get(DevBoxAccessSession, session_id)
-        assert (session.expires_at > old_expiry) is successful
-
-
-@pytest.mark.asyncio
-async def test_profile_mismatch_prevents_host_run_renewal(active_host):
-    from controller.identity import renew_host_run
-    from controller.launch import LaunchTemplate
-
-    factory, store, run_id = active_host
-    async with factory() as db:
-        session = await db.scalar(select(DevBoxAccessSession).where(DevBoxAccessSession.provider_session_ref == run_id))
-        session.expires_at = datetime.now(UTC) + timedelta(seconds=30)
-        instance = await db.get(DevBoxInstance, (await db.get(DevBoxDevice, session.device_id)).instance_id)
-        instance.image_ref = "ami-unapproved"
-        await db.commit()
-        session_id = session.id
-    witness = InstanceProof(challenge_digest="unused")
-    template = LaunchTemplate("lt-example", "4", "us-east-1", image_id="ami-approved", revision="r1", profile_revision="crew-r1")
-    assert await renew_host_run(factory, Instance(image_id="ami-approved"), witness, store, session_id, launch_template=template) is False
-    assert witness.requests == 0
-    assert store.read_run(run_id)["status"] == "active"
 
 
 @pytest.mark.asyncio

@@ -10,7 +10,15 @@ from src.agentauth.chat_crew_run import current_crew_store
 from src.shared.models.dev_box import DevBoxAccessSession, DevBoxDevice
 
 
-async def fence_host(db, box, run_store=None):
+async def fence_host(db, box, run_store=None, *, keep_devices=False):
+    """Revoke the generation's live run and access session; revoke its devices unless kept.
+
+    ``keep_devices=True`` is the owner-requested (or scheduled) **stop**: the machine comes back
+    on the same generation, so the device record that proved "the owner's browser approved this
+    host" stays valid and the controller re-binds a run on start without a second browser
+    enrollment (#8223 simplification). Replace and release revoke the devices as before: the
+    machine they approved is gone.
+    """
     sessions = (
         await db.scalars(
             select(DevBoxAccessSession).where(
@@ -58,9 +66,10 @@ async def fence_host(db, box, run_store=None):
         except Exception as error:
             raise HTTPException(503, "Host authority cannot be fenced") from error
         session.terminated_at = datetime.now(UTC)
-        device = await db.get(DevBoxDevice, session.device_id)
-        if device is not None:
-            device.revoked_at = session.terminated_at
+        if not keep_devices:
+            device = await db.get(DevBoxDevice, session.device_id)
+            if device is not None:
+                device.revoked_at = session.terminated_at
     pending = (
         await db.scalars(
             select(DevBoxDevice).where(

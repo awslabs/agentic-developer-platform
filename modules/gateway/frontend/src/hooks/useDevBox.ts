@@ -19,10 +19,11 @@
  * It never calls `/ssh-access`: that route mints short-lived credentials for the
  * CLI's ProxyCommand only, and nothing in the browser should ever hold them.
  *
- * Host enrollment (#8140) runs automatically inside `openBox()`: it needs no owner input,
+ * Host enrollment (#8140) runs automatically inside `openBox()` ONCE per machine generation: it needs no owner input,
  * only the owner's browser (the device key is generated here and sealed to the box), so a
- * running box whose Crew target is missing or fenced (#8223: every restart) is enrolled through the headless
- * `services/crewHostEnrollment.enrollCrewHost` before readiness is awaited. A pending
+ * running box whose generation no browser has approved (`host_binding === 'none'`) is enrolled through the headless
+ * `services/crewHostEnrollment.enrollCrewHost` before readiness is awaited. After a stop/start the
+ * controller re-binds the host run itself; the browser only waits. A pending
  * enrollment is awaited, never re-submitted; refusals surface by name.
  *
  * `openBox()` runs in the interstitial tab (`pages/settings/DevBoxOpen`) that the Dev Box page
@@ -61,6 +62,13 @@ export type DevBox = {
   crew_bootstrap_receipt?: { status?: string; profile_revision?: string; error?: string | null } | null;
   /** Controller-named reason the running host refuses readiness (`host_refused:<Class>`), else null (#8223). */
   host_readiness_refusal?: string | null;
+  /**
+   * Where this generation's host stands with the browser and the controller (#8223 simplification):
+   * `none` — no device approved yet, the browser enrolls once; `pending_enrollment` — approval awaiting
+   * the controller; `enrolled` — approval consumed, the controller owns the binding and re-binds a run
+   * after every start by itself; `active` — a live host run exists.
+   */
+  host_binding?: 'none' | 'pending_enrollment' | 'enrolled' | 'active' | string;
   infrastructure_cost: DevBoxCost;
 };
 
@@ -178,11 +186,22 @@ export function boxState(box: Pick<DevBox, 'status' | 'observed_state' | 'desire
 export const CREW_TARGET_SENTENCE: Record<Exclude<CrewTargetState, 'unknown'>, string> = {
   ready: 'Crew is ready on this host.',
   crew_target_missing: 'Crew is installed; opening the box enrolls this host automatically.',
-  lease_fenced: 'Host enrolled; the controller has not verified Crew on this host yet (lease fenced).',
+  lease_fenced: 'Host enrolled; the controller is binding this host and verifying Crew on it.',
 };
 
 /** Classify a thrown apiClient error from GET /crew/target; null when it is not one of the named states. */
 /** Why a running host is still fenced, when the controller has named the host's refusal; else null. */
+/**
+ * Only a generation nobody's browser has approved needs this browser's enrollment. With the binding
+ * state from the API, `none` is the one answer that means "enroll"; a fenced or missing target on an
+ * `enrolled`/`active`/`pending_enrollment` host is the controller's to resolve. Older gateways without
+ * the field keep the pre-#8223 rule: enroll on a missing target only.
+ */
+export function needsBrowserEnrollment(box: Pick<DevBox, 'host_binding'>, target: CrewTargetState): boolean {
+  if (typeof box.host_binding === 'string') return box.host_binding === 'none' && target !== 'ready';
+  return target === 'crew_target_missing';
+}
+
 export function hostReadinessSentence(box: Pick<DevBox, 'host_readiness_refusal'> | null | undefined): string | null {
   const refusal = box?.host_readiness_refusal;
   if (!refusal) return null;
@@ -406,12 +425,12 @@ export function useDevBox({ autoLoad = false }: { autoLoad?: boolean } = {}) {
           mark('crew_ready');
           return verified;
         }
-        if ((target === 'crew_target_missing' || target === 'lease_fenced') && !enrollment.submitted) {
-          // No usable lease for this host yet: enroll it from this browser, once. The device key never
-          // leaves here. `lease_fenced` is what the gateway answers after every stop/start (the previous
-          // generation's run is fenced, this host has none yet); treating it as "already enrolled" left
-          // the one-click flow waiting forever (dev 2026-10-19, #8223). A truly pending enrollment or
-          // active run is refused by the API itself and awaited through `enrollHost`'s 'pending'.
+        if (needsBrowserEnrollment(latest, target) && !enrollment.submitted) {
+          // This generation was never approved from a browser: enroll it from this one, once. The device
+          // key never leaves here. A stopped-and-started box is NOT enrolled again: its approved device
+          // survives the stop and the controller re-binds the host run on start by itself, so a fenced
+          // lease there is a wait, never a second enrollment (#8223 simplification). A truly pending
+          // enrollment or active run is refused by the API itself and awaited through `enrollHost`'s 'pending'.
           mark('enrolling_host');
           setPhase('Enrolling this host from your browser…');
           const outcome = await enrollHost(latest.desktop_id, signal);
@@ -423,7 +442,8 @@ export function useDevBox({ autoLoad = false }: { autoLoad?: boolean } = {}) {
             setPhase('Host enrolled; waiting for Crew to start…');
           }
         } else {
-          // Lease exists (enrolled earlier or fenced) or our enrollment is in: Crew is starting.
+          // Enrolled (this time or on an earlier start): the controller is binding the run and
+          // verifying Crew on the host; nothing for the browser to do but wait and name the reason.
           mark('enrolling_host');
           mark('starting_crew');
           setPhase(target === 'lease_fenced'

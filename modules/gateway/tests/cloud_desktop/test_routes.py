@@ -2883,6 +2883,8 @@ async def test_desktop_read_names_the_hosts_readiness_refusal_until_crew_is_read
     alice = client(database, context("alice-sub"))
     accepted = create(alice).json()
     assert alice.get(f"/cloud-desktops/{accepted['desktop_id']}").json()["host_readiness_refusal"] is None
+    # No device approved for this generation yet: the browser enrolls once (#8223 simplification).
+    assert alice.get(f"/cloud-desktops/{accepted['desktop_id']}").json()["host_binding"] == "none"
     async with database() as db:
         box = await db.get(DevBox, accepted["desktop_id"])
         box.status = "running"

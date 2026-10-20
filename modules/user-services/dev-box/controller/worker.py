@@ -36,9 +36,9 @@ from controller.identity import (
     reconcile_expired_host_key,
     reconcile_host_fingerprint,
     reconcile_host_key,
+    rebind_host_run,
     reconcile_host_readiness,
     reconcile_revoked_host_ingress,
-    renew_host_run,
 )
 from controller.launch import LaunchTemplate, reconcile_setup
 from controller.state import reconcile_state
@@ -141,7 +141,9 @@ async def schedule_stops(session_factory, deployment_id, *, now=None, run_store=
             )
             from src.cloud_desktop.host_fencing import fence_host
 
-            await fence_host(db, box, run_store)
+            # A scheduled stop is a stop: the approved device stays so the next start re-binds
+            # without the owner's browser (#8223 simplification).
+            await fence_host(db, box, run_store, keep_devices=True)
             box.desired_state = "stopped"
             db.add(operation)
             await db.flush()
@@ -374,6 +376,58 @@ async def scan_once(
         await db.commit()
     if run_store is None:
         return len(operations)
+    # A started box whose generation the owner already approved gets its host run back from
+    # the controller alone: the stop kept the consumed device, the start brought the same
+    # machine up, so nothing is left for a browser to do (#8223 simplification).
+    rebound = []
+    if run_store.host_role_arn:
+        async with session_factory() as db:
+            rebound = list(
+                (
+                    await db.scalars(
+                        select(DevBox.id)
+                        .join(
+                            DevBoxInstance,
+                            and_(
+                                DevBoxInstance.box_id == DevBox.id,
+                                DevBoxInstance.machine_generation
+                                == DevBox.machine_generation,
+                            ),
+                        )
+                        .join(
+                            DevBoxDevice,
+                            and_(
+                                DevBoxDevice.box_id == DevBox.id,
+                                DevBoxDevice.machine_generation
+                                == DevBox.machine_generation,
+                                DevBoxDevice.instance_id == DevBoxInstance.id,
+                                DevBoxDevice.enrollment_consumed_at.is_not(None),
+                                DevBoxDevice.revoked_at.is_(None),
+                            ),
+                        )
+                        .where(
+                            DevBox.deployment_id == deployment_id,
+                            DevBox.profile == "crew",
+                            DevBox.status == "running",
+                            DevBox.desired_state == "running",
+                            DevBox.observed_state == "running",
+                            DevBox.auth_readiness.in_(("fenced", "unknown")),
+                            DevBoxInstance.observed_state == "running",
+                        )
+                        .distinct()
+                        .limit(8)
+                    )
+                ).all()
+            )
+        for box_id in rebound:
+            await rebind_host_run(
+                session_factory,
+                ec2,
+                ssm,
+                run_store,
+                box_id,
+                launch_template=launch_template,
+            )
     from src.cloud_desktop.host_fencing import fence_host
     from src.cloud_desktop.host_identity import ec2_crew_allowed
 
@@ -661,41 +715,10 @@ async def scan_once(
                 instance_id,
                 launch_template=launch_template,
             )
-    async with session_factory() as db:
-        renewals = list(
-            (
-                await db.scalars(
-                    select(DevBoxAccessSession.id)
-                    .join(
-                        DevBox,
-                        DevBox.id == DevBoxAccessSession.box_id,
-                    )
-                    .where(
-                        DevBoxAccessSession.deployment_id == deployment_id,
-                        DevBoxAccessSession.terminated_at.is_(None),
-                        DevBoxAccessSession.expires_at > datetime.now(UTC),
-                        DevBoxAccessSession.expires_at
-                        <= datetime.now(UTC) + timedelta(seconds=90),
-                        DevBox.auth_readiness == "ready",
-                    )
-                    .limit(32)
-                )
-            ).all()
-        )
-    for access_session_id in renewals:
-        if run_store.host_role_arn:
-            await renew_host_run(
-                session_factory,
-                ec2,
-                ssm,
-                run_store,
-                access_session_id,
-                launch_template=launch_template,
-            )
     return (
         len(operations)
         + len(revoked_box_ids)
-        + (len(devices) + len(renewals) if run_store.host_role_arn else 0)
+        + (len(devices) + len(rebound) if run_store.host_role_arn else 0)
     )
 
 
@@ -719,7 +742,7 @@ async def _host_access_fence(run_store, db, box, action):
     if db is None or box is None:
         return False
     try:
-        await fence_host(db, box, run_store)
+        await fence_host(db, box, run_store, keep_devices=(action == "stop"))
     except HTTPException:
         return False
     return True

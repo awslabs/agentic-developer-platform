@@ -443,6 +443,44 @@ async def host_readiness_refusal(db: AsyncSession, box: DevBox) -> str | None:
     return instance.error_class if instance.error_class.startswith("host_refused:") else None
 
 
+async def host_binding_state(db: AsyncSession, box: DevBox) -> str:
+    """Where this generation's host stands with the owner's browser and the controller.
+
+    ``none``: no device approved for this generation yet (the browser must enroll once);
+    ``pending_enrollment``: an approval is awaiting the controller; ``enrolled``: the browser's
+    approval is consumed and the controller owns the binding (it re-binds a run after every
+    start by itself); ``active``: a live host run exists. The UI enrolls only on ``none`` (#8223).
+    """
+    now = datetime.now(UTC)
+    live = await db.scalar(
+        select(DevBoxAccessSession.id).where(
+            DevBoxAccessSession.box_id == box.id,
+            DevBoxAccessSession.machine_generation == box.machine_generation,
+            DevBoxAccessSession.terminated_at.is_(None),
+            DevBoxAccessSession.expires_at > now,
+        )
+    )
+    if live is not None:
+        return "active"
+    devices = (
+        await db.scalars(
+            select(DevBoxDevice).where(
+                DevBoxDevice.box_id == box.id,
+                DevBoxDevice.machine_generation == box.machine_generation,
+                DevBoxDevice.revoked_at.is_(None),
+            )
+        )
+    ).all()
+    if any(device.enrollment_consumed_at for device in devices):
+        return "enrolled"
+    if any(
+        device.enrollment_expires_at and device.enrollment_expires_at.replace(tzinfo=device.enrollment_expires_at.tzinfo or UTC) > now
+        for device in devices
+    ):
+        return "pending_enrollment"
+    return "none"
+
+
 async def box_response(db: AsyncSession, box: DevBox) -> dict:
     template = await db.get(DevBoxTemplate, box.template_id)
     return {
@@ -459,6 +497,7 @@ async def box_response(db: AsyncSession, box: DevBox) -> dict:
         "lease_expires_at": box.lease_expires_at,
         "crew_bootstrap": crew_bootstrap_mode(),
         "host_readiness_refusal": await host_readiness_refusal(db, box),
+        "host_binding": await host_binding_state(db, box),
         "infrastructure_cost": await infrastructure_status(db, box),
     }
 
@@ -934,7 +973,9 @@ async def change_state(
     if action in ("stop", "release"):
         from src.cloud_desktop.host_fencing import fence_host
 
-        await fence_host(db, box)
+        # A stop keeps the generation's approved device: the controller re-binds a host run on
+        # the next start without another browser enrollment. Release revokes it (#8223).
+        await fence_host(db, box, keep_devices=(action == "stop"))
     if policy is not None:
         await check_capacity(db, policy, deployment, new_box=False)
         box.lease_expires_at = datetime.now(UTC) + timedelta(minutes=policy.max_lease_minutes)
