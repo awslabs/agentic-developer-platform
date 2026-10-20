@@ -1,4 +1,4 @@
-"""Owner recovery of a delivered developer whose claim was prematurely released.
+"""Owner recovery of a delivered developer without a handoff receipt.
 
 The owner reserves a fresh claim generation for the engine, not for the exited
 developer. The missing handoff remains missing. A separate recovery receipt
@@ -9,7 +9,7 @@ import asyncio
 import json
 import os
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import NAMESPACE_URL, uuid5
 
 from sqlalchemy import and_, select
@@ -94,7 +94,7 @@ async def current_policy(session, *, services, context, node, binding, run_id, r
     )
     flow = await session.get(OrchestrationFlow, node.flow_id)
     require(flow is not None and not flow.execution_paused and flow.archived_at is None, "flow_paused_or_archived")
-    # Preview has already proved the exact released claim can be reserved by
+    # Preview has already proved the exact completed developer can be replaced by
     # this owner. Only that proposed ownership differs from the live read. Every
     # other policy check, including membership, expiry, spend and scope, remains.
     if preview:
@@ -150,13 +150,23 @@ async def current(session, *, org_id, node_id, request, actor_id, services, lock
         "pending_effect_requires_reconciliation",
     )
     claim = await session.get(OrchestrationWorkClaim, identity.claim_id, populate_existing=True)
-    require(
+    released = (
         claim is not None
         and claim.state == "released"
         and claim.release_reason == "completed"
         and claim.released_at is not None
-        and claim.generation == identity.claim_generation
         and claim.active_run_id is None
+    )
+    held = (
+        claim is not None
+        and claim.state == "held"
+        and claim.active_run_id == request.expected_run_id
+        and claim.release_reason is None
+        and claim.released_at is None
+    )
+    require(
+        (released or held)
+        and claim.generation == identity.claim_generation
         and claim.claim_event_id == request.expected_run_id
         and claim.owner_kind == "engine_flow"
         and claim.owner_ref == node.flow_id,
@@ -199,8 +209,9 @@ async def current(session, *, org_id, node_id, request, actor_id, services, lock
         execution_attempts=execution.attempts,
         claim_id=identity.claim_id,
         prior_claim_generation=identity.claim_generation,
+        prior_claim_state=claim.state,
         claim_generation=identity.claim_generation + 1,
-        released_at=claim.released_at.isoformat(),
+        released_at=claim.released_at.isoformat() if claim.released_at is not None else None,
         release_reason=claim.release_reason,
         prior_run_id=request.expected_run_id,
         binding_id=binding.id,
@@ -214,7 +225,7 @@ async def current(session, *, org_id, node_id, request, actor_id, services, lock
 
 async def request_recovery(session, *, org_id, node_id, actor_id, actor_role, request, accept=False, services=None):
     from .review_cycle_dispatch import ReviewCycleServices
-    from .work_claims import ClaimBinding, ClaimOwner, Disposition, OwnerKind, bind_run, claim_work
+    from .work_claims import DEFAULT_LEASE_SECONDS, ClaimBinding, ClaimOwner, Disposition, OwnerKind, bind_run, claim_work
 
     require(actor_id and actor_role in {"owner", "org_admin", "platform_admin"}, "human_plan_approver_required")
     services = services or ReviewCycleServices(None)
@@ -255,17 +266,30 @@ async def request_recovery(session, *, org_id, node_id, actor_id, actor_role, re
         return preview
     require(snapshot == request.expected_snapshot, "recovery_preview_changed")
     event = reservation_id(decision_id)
-    receipt = await claim_work(
-        session,
-        binding=ClaimBinding(org_id, binding.provider_repository_id, int(str(node.issue_ref).lstrip("#"))),
-        owner=ClaimOwner(OwnerKind.ENGINE_FLOW, node.flow_id),
-        event_id=event,
-    )
-    require(
-        receipt.disposition is Disposition.ADMITTED and receipt.claim_id == data["claim_id"] and receipt.generation == data["claim_generation"],
-        "recovery_claim_changed",
-    )
-    bound = await bind_run(session, org_id=org_id, claim_id=receipt.claim_id, generation=receipt.generation, run_id=event)
+    if data["prior_claim_state"] == "held":
+        # current(lock=True) holds the claim and verifies the exact completed
+        # protected worker, absent handoff, settled effects, policy and PR head.
+        # Reserve its next generation in the same transaction as the recovery
+        # receipt. Never release the lane or pretend a handoff was received.
+        claim = await session.get(OrchestrationWorkClaim, data["claim_id"])
+        claim.generation = data["claim_generation"]
+        claim.claim_event_id = event
+        claim.active_run_id = None
+        claim.claimed_at = claim.heartbeat_at = datetime.now(UTC)
+        claim.lease_expires_at = claim.claimed_at + timedelta(seconds=DEFAULT_LEASE_SECONDS)
+        await session.flush()
+    else:
+        receipt = await claim_work(
+            session,
+            binding=ClaimBinding(org_id, binding.provider_repository_id, int(str(node.issue_ref).lstrip("#"))),
+            owner=ClaimOwner(OwnerKind.ENGINE_FLOW, node.flow_id),
+            event_id=event,
+        )
+        require(
+            receipt.disposition is Disposition.ADMITTED and receipt.claim_id == data["claim_id"] and receipt.generation == data["claim_generation"],
+            "recovery_claim_changed",
+        )
+    bound = await bind_run(session, org_id=org_id, claim_id=data["claim_id"], generation=data["claim_generation"], run_id=event)
     require(bound.disposition is Disposition.ADMITTED, "recovery_claim_changed")
     session.add(
         OrchestrationDecision(
@@ -282,7 +306,7 @@ async def request_recovery(session, *, org_id, node_id, actor_id, actor_role, re
     )
     updated = await advance_execution(
         session,
-        identity=replace(context.identity, claim_generation=receipt.generation),
+        identity=replace(context.identity, claim_generation=data["claim_generation"]),
         advance=PhaseAdvance(
             phase=context.execution.phase,
             status=ExecutionStatus.RUNNABLE,

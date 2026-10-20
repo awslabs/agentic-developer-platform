@@ -33,11 +33,20 @@ from tests.orchestration.test_review_cycle import ORG, cycle, pg_server, pg_url,
 pytestmark = pytest.mark.parametrize("cycle", [{"missing_handoff": True, "plan_version": 2}], indirect=True)
 
 
-async def stranded(ctx):
+async def stranded(ctx, *, held=False):
     raw = ctx.store._read(f"TENANT#{ORG}", f"EXEC#{ctx.root}")
     raw["workload_binding"] = {"S": "pod:completed-developer"}
     ctx.store.client.put_item(TableName=ctx.store.table, Item=raw)
     async with ctx.factory() as db:
+        if held:
+            req = ReviewRecoveryRequest(
+                expected_attempt=1,
+                expected_plan_version=ctx.plan.version,
+                expected_run_id=ctx.root,
+                expected_head_sha=ctx.head,
+                reason="Owner authorizes first review after verified developer exit without handoff.",
+            )
+            return req, raw
         released = await release_work(
             db,
             org_id=ORG,
@@ -110,8 +119,79 @@ async def test_reacquires_once_and_dispatches_real_reviewer_preserving_delivery(
     assert (await call(cycle, req, accept=True))["created"] is False
 
 
-async def test_completed_block_notification_does_not_strand_delivered_developer(cycle):
-    req, raw = await stranded(cycle)
+async def test_held_completed_developer_recovers_once_without_releasing_lane(cycle):
+    req, raw = await stranded(cycle, held=True)
+    before = await state(cycle)
+    preview = await call(cycle, req)
+    assert preview["prior_claim_state"] == "held"
+    assert preview["released_at"] is None and preview["release_reason"] is None
+    assert preview["claim_generation"] == 6 and preview["prior_claim_generation"] == 5
+    assert (await state(cycle))[1].active_run_id == cycle.root and not cycle.calls
+    req.expected_snapshot = preview["snapshot"]
+    results = await asyncio.gather(call(cycle, req, accept=True), call(cycle, req, accept=True))
+    assert sorted(r["created"] for r in results) == [False, True]
+    accepted = next(r for r in results if r["created"])
+    execution, claim, node, actions = await state(cycle)
+    assert claim.state == "held" and claim.generation == 6
+    assert claim.active_run_id == claim.claim_event_id == reservation_id(accepted["decision_id"])
+    assert claim.released_at is None and claim.release_reason is None
+    assert execution.id == before[0].id and execution.handoff_receipt_ref is None
+    assert execution.attempts == before[0].attempts and node.attempts == 1 and not actions
+    async with cycle.factory() as db:
+        assert (await load_execution(db, identity=cycle.identity)).kind is OutcomeKind.CONFLICT
+    cycle.identity = replace(cycle.identity, claim_generation=6)
+    assert (await tick(cycle)).effects_succeeded == 1
+    execution, claim, node, actions = await state(cycle)
+    assert len(actions) == len(cycle.calls) == 1 and claim.active_run_id == cycle.calls[0]["message_id"]
+    assert cycle.calls[0]["review_expect"]["author_run_id"] == cycle.root
+    assert execution.handoff_receipt_ref is None and node.attempts == 1 and cycle.spend == Decimal(2)
+    assert cycle.store._read(f"TENANT#{ORG}", f"EXEC#{cycle.root}") == raw
+    assert (await call(cycle, req, accept=True))["created"] is False
+
+
+@pytest.mark.parametrize("change", ["active", "failed", "workload", "head", "owner", "event", "release", "pending_effect"])
+async def test_held_recovery_refuses_changed_or_unverified_source(cycle, change):
+    from src.orchestration.models import OrchestrationWorkClaim
+
+    req, raw = await stranded(cycle, held=True)
+    req.expected_snapshot = (await call(cycle, req))["snapshot"]
+    if change in {"active", "failed", "workload"}:
+        if change == "workload":
+            raw.pop("workload_binding")
+        else:
+            raw["terminal_outcome" if change == "failed" else "status"] = {"S": change}
+        cycle.store.client.put_item(TableName=cycle.store.table, Item=raw)
+    elif change == "head":
+        cycle.head = "d" * 40
+    else:
+        async with cycle.factory() as db:
+            claim = await db.get(OrchestrationWorkClaim, cycle.claim.id)
+            if change == "owner":
+                claim.active_run_id = "another-worker"
+            elif change == "event":
+                claim.claim_event_id = "another-event"
+            elif change == "release":
+                claim.state = "released"
+                claim.active_run_id = None
+                claim.release_reason = "completed"
+                claim.released_at = datetime.now(UTC)
+            else:
+                db.add(
+                    OrchestrationAction(org_id=ORG, execution_id=cycle.execution.id, operation_key="unknown", kind="provider-write", status="pending")
+                )
+            await db.commit()
+    with pytest.raises(CycleBlockedError):
+        await call(cycle, req, accept=True)
+    execution, claim, node, _ = await state(cycle)
+    assert claim.generation == 5 and node.attempts == 1 and not cycle.calls
+    assert execution.handoff_receipt_ref is None
+    async with cycle.factory() as db:
+        assert not list(await db.scalars(select(OrchestrationDecision).where(OrchestrationDecision.kind == KIND)))
+
+
+@pytest.mark.parametrize("held", [False, True])
+async def test_completed_block_notification_does_not_strand_delivered_developer(cycle, held):
+    req, raw = await stranded(cycle, held=held)
     async with cycle.factory() as db:
         execution = await db.get(OrchestrationExecution, cycle.execution.id)
         execution.notification_receipt_ref = "notification-receipt"
@@ -309,8 +389,9 @@ async def test_late_policy_change_rolls_back_dispatch_transfer(cycle):
         assert await db.get(OrchestrationDecision, receipt_id(actions[0].operation_key)) is None
 
 
-async def test_failed_generation_adoption_rolls_back_entire_acceptance(cycle, monkeypatch):
-    req, _ = await stranded(cycle)
+@pytest.mark.parametrize("held", [False, True])
+async def test_failed_generation_adoption_rolls_back_entire_acceptance(cycle, monkeypatch, held):
+    req, _ = await stranded(cycle, held=held)
     req.expected_snapshot = (await call(cycle, req))["snapshot"]
     monkeypatch.setattr(
         "src.orchestration.protected_developer_recovery.advance_execution", AsyncMock(return_value=SimpleNamespace(kind=OutcomeKind.CONFLICT))
@@ -318,8 +399,8 @@ async def test_failed_generation_adoption_rolls_back_entire_acceptance(cycle, mo
     with pytest.raises(CycleBlockedError, match="recovery_assignment_changed"):
         await call(cycle, req, accept=True)
     execution, claim, _, _ = await state(cycle)
-    assert execution.claim_generation == claim.generation == 5 and claim.state == "released"
-    assert claim.claim_event_id == cycle.root and claim.active_run_id is None
+    assert execution.claim_generation == claim.generation == 5 and claim.state == ("held" if held else "released")
+    assert claim.claim_event_id == cycle.root and claim.active_run_id == (cycle.root if held else None)
     async with cycle.factory() as db:
         assert not list(await db.scalars(select(OrchestrationDecision).where(OrchestrationDecision.kind == KIND)))
 
