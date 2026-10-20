@@ -1,8 +1,8 @@
 """Private AgentCore MCP target; identity signing stays inside the Gateway.
 
-Disabled until its private edge, source binding and IAM configuration are
-reviewed. Human calls use current canonical authority; run-bound and paid/write
-operations remain closed until their separate authority contracts are available.
+Human calls use current canonical authority. Memory calls additionally reopen
+their original budgeted admission and permanently fence a single dispatch.
+Run-bound operations retain their separate authority contract.
 """
 
 from __future__ import annotations
@@ -34,6 +34,7 @@ from src.agentauth.envelope import EnvelopeError
 from src.agentauth.knowledge_service import bounded_body, door_config, forward_door
 from src.auth.agent_registry import parse_assumed_role_arn
 from src.auth.caller_provenance import verified_caller_identity
+from src.internal import tools_knowledge_memory as memory
 from src.internal.mcp_params import operation_params
 from src.internal.tool_entitlements import effective_entitlement
 from src.internal.tools_dynamic_catalogue import canonical, publish_catalogue, target_binding, validate_tools
@@ -322,11 +323,15 @@ async def check_policy(claims, operation, db, runtime, *, namespace="knowledge")
     check_fresh(claims)
 
 
-def require_read_admission(operation, arguments):
-    # No payment or write admission is inferred from a discovery receipt. The
-    # separate bounded paid/test admission and durable write replay contracts
-    # must be integrated before those paths can execute.
-    if operation in {"remember", "experience"} or (operation == "search" and arguments.get("scope", "code") != "code"):
+def require_read_admission(operation, arguments, claims=None):
+    # A listing or ordinary signed call alone does not admit memory effects.
+    # The signed original-operation reference is reopened before dispatch.
+    if operation in {"remember", "experience"}:
+        if not claims or not claims.get("knowledge_memory") or claims.get("native_test") is not None:
+            raise HTTPException(503, "knowledge_admission_unavailable")
+        memory.validate_arguments(operation, arguments)
+        return
+    if operation == "search" and arguments.get("scope", "code") != "code":
         raise HTTPException(503, "knowledge_admission_unavailable")
     if operation not in {"search", "understand", "impact", "browse", "secure"}:
         raise HTTPException(404, "knowledge tool unavailable")
@@ -409,7 +414,7 @@ async def _serve(request: Request, packet: dict, runtime):
     arguments = dict(arguments)
     claims = await verify_facade(arguments.pop("adp_assertion", None), operation, arguments, request_id)
     try:
-        require_read_admission(operation, arguments)
+        require_read_admission(operation, arguments, claims)
     except HTTPException as exc:
         if exc.status_code != 503:
             raise
@@ -439,6 +444,7 @@ async def _serve(request: Request, packet: dict, runtime):
         await check_policy(claims, operation, db, runtime)
         check_fresh(claims)
         native = None
+        memory_binding = None
         if claims.get("native_test") is not None:
             from src.agentauth.native_test_knowledge_dispatch import NativeKnowledgeDispatch
             from src.agentauth.test_run_admission_store import AdmissionRefusedError
@@ -453,6 +459,9 @@ async def _serve(request: Request, packet: dict, runtime):
                 )
             except AdmissionRefusedError:
                 raise HTTPException(403, "native knowledge authority refused") from None
+        elif operation in {"remember", "experience"}:
+            memory_binding = await asyncio.to_thread(memory.claim_memory, claims, operation, arguments, runtime)
+            check_fresh(claims)
         else:
             await claim_request(claims, runtime)
         body = canonical({"jsonrpc": "2.0", "id": request_id, "method": "tools/call", "params": {"name": operation, "arguments": arguments}})
@@ -497,6 +506,10 @@ async def _serve(request: Request, packet: dict, runtime):
         if await asyncio.to_thread(current_binding) != binding:
             raise ValueError("knowledge deployment changed")
         check_fresh(claims)
+        if memory_binding is not None:
+            proof = memory.completion(memory_binding, operation, arguments, answer["result"])
+            if proof is not None:
+                answer = {**answer, "result": {**answer["result"], "_meta": {"adp_knowledge_memory": proof}}}
         if native is not None:
             await native.received(answer)
         return JSONResponse(answer, headers={"Cache-Control": "no-store"})

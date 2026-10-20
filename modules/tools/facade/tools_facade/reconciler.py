@@ -13,7 +13,7 @@ import httpx
 from botocore.config import Config
 
 from tools_facade.encoding import canonical
-from tools_facade.executions import STATELESS_READ_TOOLS, ExecutionStore
+from tools_facade.executions import SYNCHRONOUS_TOOLS, ExecutionStore
 from tools_facade.native_admission import NativeCleanupHandoff
 
 
@@ -197,7 +197,7 @@ def run_once(store=None, *, max_records=50, stop_provider=None, window=None, nat
                             store.cleanup_outcome(resumed, "native_funding_unavailable")
                             summary["processed"] += 1
                             continue
-                    if resumed.get("tool", {}).get("S") in STATELESS_READ_TOOLS:
+                    if resumed.get("tool", {}).get("S") in SYNCHRONOUS_TOOLS:
                         store.confirm_due_search(resumed)
                     elif stop_provider is None:
                         store.cleanup_outcome(resumed, "provider_unavailable")

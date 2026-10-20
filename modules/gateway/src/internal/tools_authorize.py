@@ -487,6 +487,12 @@ async def tools_authorize(
             return None, "tool_cost_policy_missing"
         if grant_ceiling is not None:
             ceiling = min(ceiling, grant_ceiling)
+        from src.internal.tools_knowledge_memory import MEMORY_ESTIMATE_USD, MEMORY_TOOLS
+
+        if tool in MEMORY_TOOLS:
+            if ceiling < MEMORY_ESTIMATE_USD:
+                return None, "tool_cost_ceiling_exceeded"
+            ceiling = MEMORY_ESTIMATE_USD
         if tool.split("___", 1)[0] in {"github", "jira", "slack"}:
             if tool in current_connection_scopes:
                 scopes = current_connection_scopes[tool]
@@ -557,6 +563,14 @@ async def tools_authorize(
 
     preflight = None
     if body.action == "call":
+        from src.internal.tools_knowledge_memory import MEMORY_TOOLS, validate_arguments
+
+        if body.tool in MEMORY_TOOLS:
+            if not bearer:
+                raise HTTPException(403, "knowledge memory human admission required")
+            if body.request_id is None:
+                raise HTTPException(422, "knowledge memory request id required")
+            validate_arguments(body.tool.split("___", 1)[1], body.arguments)
         preflight = await eligible(body.tool)
         if preflight[1] is not None:
             raise HTTPException(403, preflight[1])

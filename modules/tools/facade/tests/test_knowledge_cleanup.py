@@ -74,7 +74,8 @@ def test_unrelated_or_write_tools_cannot_inherit_stateless_read_cleanup(tool):
     key, operation, _ = store.claim(None, uuid4(), tool, {}, decision)
     identifier = UUID(operation["operation_execution_id"]["S"])
     store.dispatched(key)
-    store.confirmed(key, {"result": {"content": []}})
+    with pytest.raises(HTTPException, match="knowledge memory completion unavailable"):
+        store.confirmed(key, {"result": {"content": []}})
     store.close(identifier, tool, decision)
     assert not store.stateless_ready(identifier)
     assert not store.confirm_due_search(read_row(store, identifier))

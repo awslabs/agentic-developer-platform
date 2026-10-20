@@ -240,10 +240,22 @@ or by moving an existing subnet between owners.
 ## Remaining admission and live acceptance
 
 Read-only code search, structural understanding, impact, browse and secure reads
-use existing Door backends. Memory search, semantic search, remember and
-experience remain explicitly `not_ready` with `knowledge_admission_unavailable`
-until paid admission, settlement and durable write replay are integrated. Tool
-metadata visibility does not mean these actions are executable.
+use existing Door backends. Ordinary human `remember` and `experience` calls
+require tenant/team grants, user policy and consent, bounded arguments, and the
+original budgeted tool admission. The facade signs the original request and
+execution reference; the mediator reopens that admission and claims one durable
+dispatch without an expiry. Discovery receipts cannot authorize memory writes.
+Memory and semantic scopes of `search` remain `not_ready` with
+`knowledge_admission_unavailable`; native/run memory admission remains separate.
+
+Memory calls reserve a conservative $0.01 estimate through the existing budget
+hierarchy and reject a lower configured ceiling. This is an estimate, not a
+provider-billed final cost. Content is bounded to 8 KiB, recall queries to 2 KiB
+and recall limits to 25. A missing or uncertain write acknowledgement retains
+the original unknown operation: retries recover that operation instead of
+dispatching again. A completed memory operation closes only with a mediator
+receipt bound to its owner, arguments, request, execution and result. Closing
+settles execution bookkeeping and preserves the saved memory.
 
 | Released Door verb | Locally exercised path | Required backend or outstanding admission |
 |---|---|---|
@@ -251,8 +263,8 @@ metadata visibility does not mean these actions are executable.
 | `understand` | Symbol lookup | Structural index |
 | `impact` | Symbol blast-radius lookup | Structural index |
 | `browse` | `ls`, `tree`, `read`, `info` | Indexed content |
-| `remember` | Session save is refused before backend dispatch | Paid write admission and durable replay |
-| `experience` | `save`, `recall`, `list_syntheses` are refused before backend dispatch | Paid admission and durable replay for writes |
+| `remember` | Bounded session save under original human admission | Personal context store and embedding backend |
+| `experience` | `save`, `recall`, `list_syntheses` under original human admission | Personal context store and embedding backend |
 | `secure` | `identify`, `plan`, `verify` | Vulnerability index and ACL store |
 
 The shared runner records separate operation cells, the required backend state,

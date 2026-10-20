@@ -75,7 +75,7 @@ def deployed(monkeypatch):
 
     def put(**kwargs):
         with lock:
-            if kwargs["Item"]["pk"]["S"].startswith("TOOLS_KNOWLEDGE_REPLAY#") and key(kwargs["Item"]) in items:
+            if kwargs.get("ConditionExpression") == "attribute_not_exists(pk)" and key(kwargs["Item"]) in items:
                 raise ClientError(
                     {"Error": {"Code": "ConditionalCheckFailedException", "Message": "fixture replay"}},
                     "PutItem",

@@ -14,12 +14,14 @@ from fastapi import HTTPException
 
 from tools_facade.credential_results import PRIVATE_DELIVERY_REQUIRED, private_result, require_generic_tool
 from tools_facade.encoding import canonical
+from tools_facade.knowledge_memory import MEMORY_TOOLS, completion_matches
 
 ADMISSION_KEY = "CONTROL#admission-off"
 STATELESS_READ_TOOLS = frozenset({
     "websearch___search", "knowledge___search", "knowledge___understand",
     "knowledge___impact", "knowledge___browse", "knowledge___secure",
 })
+SYNCHRONOUS_TOOLS = STATELESS_READ_TOOLS | MEMORY_TOOLS
 
 
 class ExecutionStore:
@@ -187,6 +189,8 @@ class ExecutionStore:
             "receipt_id": {"S": decision.receipt_id}, "status": {"S": "pending"},
             "dispatch_intent": {"S": "claimed"}, "retention_ttl": {"N": str(now + 31 * 86400)},
         }
+        if tool in MEMORY_TOOLS and not decision.run_id and native is None:
+            operation["memory_contract"] = {"S": "1"}
         if tool in {"browser___start", "code_interpreter___start"}:
             operation["execution_deadline_at"] = {"N": str(deadline)}
         if native is not None:
@@ -200,6 +204,8 @@ class ExecutionStore:
             execution_item["original_request_id"] = {"S": str(request_id)}
             execution_item["accepted_operations"] = {"N": "1"}
             execution_item["unresolved_operations"] = {"N": "1"}
+            if "memory_contract" in operation:
+                execution_item["memory_contract"] = operation["memory_contract"]
             if native is not None:
                 execution_item.update({
                     "native_test_run_id": {"S": decision.run_id},
@@ -486,8 +492,12 @@ class ExecutionStore:
             item = self._client().get_item(TableName=self._table(),
                 Key={"execution_id": {"S": str(execution_id)}}, ConsistentRead=True)["Item"]
             root_tool = item["tool"]["S"]
-            if root_tool in STATELESS_READ_TOOLS:
+            if root_tool in SYNCHRONOUS_TOOLS:
                 evidence = "all_operations_settled"
+                if root_tool in MEMORY_TOOLS:
+                    if not self.tracked_reads_settled(item):
+                        return current
+                    evidence = "memory_operations_completed"
                 if item.get("operation_tracking", {}).get("S") == "1":
                     proof_condition = (" AND operation_tracking = :tracked AND accepted_operations > :zero "
                                        "AND unresolved_operations = :zero")
@@ -532,7 +542,10 @@ class ExecutionStore:
     @staticmethod
     def tracked_reads_settled(item):
         try:
-            return (item["tool"]["S"] in STATELESS_READ_TOOLS and
+            admitted = (item["tool"]["S"] in STATELESS_READ_TOOLS or
+                        item["tool"]["S"] in MEMORY_TOOLS and item.get("memory_contract") == {"S": "1"}
+                        and item.get("binding") == {"S": "human"} and "native_test_run_id" not in item)
+            return (admitted and
                     item["operation_tracking"]["S"] == "1" and
                     int(item["accepted_operations"]["N"]) > 0 and
                     item["unresolved_operations"]["N"] == "0")
@@ -546,6 +559,8 @@ class ExecutionStore:
         return (item.get("state", {}).get("S") == "closed" and
                 item.get("cleanup_status", {}).get("S") == "confirmed" and
                 ((evidence == "all_operations_settled" and ExecutionStore.tracked_reads_settled(item)) or
+                 (root in MEMORY_TOOLS and evidence == "memory_operations_completed" and
+                  ExecutionStore.tracked_reads_settled(item)) or
                  (root == "websearch___search" and evidence == "historical_operations_settled") or
                  (root in {"browser___start", "code_interpreter___start"} and
                   evidence == "provider_terminated") or
@@ -767,7 +782,10 @@ class ExecutionStore:
     def confirm_due_search(self, item):
         # The historical scan fallback remains specific to the original Search
         # contract. Knowledge may close only with durable tracked operations.
-        if item.get("tool", {}).get("S") not in STATELESS_READ_TOOLS:
+        if item.get("tool", {}).get("S") not in SYNCHRONOUS_TOOLS:
+            return False
+        memory = item.get("tool", {}).get("S") in MEMORY_TOOLS
+        if memory and not self.tracked_reads_settled(item):
             return False
         tracked = item.get("operation_tracking", {}).get("S") == "1"
         if not tracked and not self._legacy_search_settled(item):
@@ -776,6 +794,8 @@ class ExecutionStore:
                  "AND unresolved_operations = :zero" if tracked else
                  "attribute_not_exists(operation_tracking)")
         evidence = "all_operations_settled" if tracked else "historical_operations_settled"
+        if memory:
+            evidence = "memory_operations_completed"
         try:
             self._client().update_item(
                 TableName=self._table(), Key={"execution_id": item["execution_id"]},
@@ -860,6 +880,9 @@ class ExecutionStore:
             require_generic_tool(operation.get("tool", {}).get("S"))
             tool_result = result.get("result")
             failed = "error" in result or (isinstance(tool_result, dict) and tool_result.get("isError") is True)
+            if (operation.get("tool", {}).get("S") in MEMORY_TOOLS and not failed
+                    and not completion_matches(operation, result)):
+                raise HTTPException(503, "knowledge memory completion unavailable")
             outcome = "error" if failed else "success"
             identifier = operation["operation_execution_id"]["S"]
             execution = client.get_item(TableName=self._table(),

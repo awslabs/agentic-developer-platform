@@ -24,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError
 
 from tools_facade.credential_results import PRIVATE_DELIVERY_REQUIRED, PRIVATE_DELIVERY_TOOLS, require_generic_tool
 from tools_facade.encoding import canonical
+from tools_facade.knowledge_memory import MEMORY_TOOLS
 from tools_facade.native_admission import (
     NativeAdmission,
     NativeCleanupAdmission,
@@ -140,6 +141,7 @@ class Decision(BaseModel):
     native_admission: NativeAdmission | None = Field(default=None, repr=False, exclude=True)
     native_cleanup: NativeCleanupAdmission | None = Field(default=None, repr=False, exclude=True)
     _native_handoff: object = PrivateAttr(default=None)
+    _knowledge_memory: dict | None = PrivateAttr(default=None)
 
 
 class ToolDescription(BaseModel):
@@ -336,6 +338,10 @@ class AgentCoreClient:
         }
         if method == "tools/call" and gateway_tool.startswith(("knowledge___", "github___", "jira___", "slack___")):
             claims["rpc_id"] = packet["id"]
+        if method == "tools/call" and gateway_tool in MEMORY_TOOLS:
+            if decision.run_id or decision.native_admission is not None or decision._knowledge_memory is None:
+                raise ValueError("Original human memory operation required")
+            claims["knowledge_memory"] = decision._knowledge_memory
         if method == "tools/call" and gateway_tool in {"browser___start", "code-interpreter___start"}:
             claims["execution_deadline_at"] = getattr(decision, "execution_deadline_at", None)
         native = decision._native_handoff
@@ -412,7 +418,7 @@ class AgentCoreClient:
 
 
 def create_app(*, gateway=None, agentcore=None):
-    from tools_facade.executions import STATELESS_READ_TOOLS, ExecutionStore
+    from tools_facade.executions import SYNCHRONOUS_TOOLS, ExecutionStore
 
     app = FastAPI()
     authorizer = gateway or GatewayAuthorizer()
@@ -743,6 +749,12 @@ def create_app(*, gateway=None, agentcore=None):
         await asyncio.to_thread(executions.dispatched, operation_key)
         operation["dispatch_intent"] = {"S": "dispatched"}
         operation["status"] = {"S": "unknown"}
+        if body.tool in MEMORY_TOOLS:
+            decision._knowledge_memory = {
+                "schema_version": "1.0", "request_id": str(body.request_id),
+                "execution_id": operation["operation_execution_id"]["S"],
+                "requested_execution_id": str(body.execution_id) if body.execution_id else None,
+            }
         try:
             arguments = body.arguments
             if body.tool == "websearch___search" and isinstance(provider, AgentCoreClient):
@@ -978,7 +990,7 @@ def create_app(*, gateway=None, agentcore=None):
         """Direct and lifecycle close share the original execution handoff."""
         receipt = await asyncio.to_thread(executions.close, execution_id, tool, decision)
         root_tool = await asyncio.to_thread(executions.root_tool, execution_id, tool, decision)
-        if receipt["cleanup_status"] != "confirmed" and root_tool in STATELESS_READ_TOOLS:
+        if receipt["cleanup_status"] != "confirmed" and root_tool in SYNCHRONOUS_TOOLS:
             if await asyncio.to_thread(executions.stateless_ready, execution_id):
                 receipt = await asyncio.to_thread(executions.confirm_closed, execution_id, root_tool, decision)
         if (root_tool in {INTERPRETER_START, BROWSER_START} and isinstance(provider, AgentCoreClient)

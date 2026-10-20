@@ -151,6 +151,7 @@ class S3VectorsEmbeddingStore:
                 indexName=index_name,
                 queryVector={"float32": query_embedding},
                 topK=min(top_k, 100),
+                returnDistance=True,
             )
         except ClientError as e:
             error_code = e.response["Error"]["Code"]

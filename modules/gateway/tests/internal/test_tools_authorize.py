@@ -1749,3 +1749,46 @@ def test_jira_unqualified_direct_target_is_not_discoverable(decision_api, monkey
     assert not any(entry["name"] == "jira___get_issue" for entry in reply.json()["tools"])
     db.scalar.assert_not_awaited()
     budget.assert_not_awaited()
+
+
+@pytest.mark.parametrize("fault", [None, "ceiling", "oversized", "missing_request", "run", "budget_denied"])
+def test_memory_reserves_bounded_estimate_only_for_valid_human_call(decision_api, monkeypatch, fault):
+    client, _, _, policy, budget, _ = decision_api
+    client.app.state.native_test_runtime.store.document = Mock(return_value=None)
+    policy["allowed_tools"].append("knowledge.experience")
+    policy["consented_tools"].append("knowledge.experience")
+    policy["tool_max_cost_usd"]["knowledge.experience"] = "0.00001" if fault == "ceiling" else "1.00"
+    monkeypatch.setattr(routes, "gateway_catalogue", lambda: {"tools": [{"name": "knowledge.experience"}]})
+    context = SimpleNamespace(account_type="human", auth_source="jwt", org_id="tenant-one", user_id=HUMAN)
+    user = SimpleNamespace(id=HUMAN, team_id="team-one", user_kind="human", is_shadow=False)
+    monkeypatch.setattr(routes, "authenticate_human", AsyncMock(return_value=(context, user, "team-one")))
+    original_receipt = str(uuid4())
+    admission = SimpleNamespace(receipt_id=original_receipt, claim=Mock(return_value=True), finish=Mock())
+    monkeypatch.setattr(routes, "ToolCallAdmission", lambda **kwargs: admission)
+    if fault == "budget_denied":
+        budget.return_value = SimpleNamespace(allowed=False, deny_reason=DenyReason.BUDGET_EXCEEDED)
+    body = {
+        "schema_version": "1.0",
+        "tool": "knowledge___experience",
+        "request_id": str(uuid4()),
+        "arguments": {"action": "save", "persona": "developer", "content": "x" * (8193 if fault == "oversized" else 20)},
+    }
+    if fault == "missing_request":
+        del body["request_id"]
+    response = client.post(
+        "/internal/v1/tools/authorize", json=body, headers=HEADERS if fault == "run" else {"x-adp-user-authorization": "Bearer synthetic-owner-jwt"}
+    )
+    if fault is None:
+        assert response.status_code == 200, response.text
+        assert response.json()["receipt_id"] == original_receipt
+        budget.assert_awaited_once()
+        assert budget.await_args.args[1] == Decimal("0.01")
+        assert budget.await_args.kwargs == {"request_id": original_receipt, "reserve": True, "tool_estimate": True}
+        admission.finish.assert_called_once()
+    elif fault == "budget_denied":
+        assert response.status_code == 429
+        admission.finish.assert_not_called()
+    else:
+        assert response.status_code in {403, 422}
+        budget.assert_not_awaited()
+        admission.claim.assert_not_called()
