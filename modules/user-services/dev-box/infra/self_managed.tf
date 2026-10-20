@@ -126,6 +126,15 @@ variable "instance_hour_rate_usd" {
     error_message = "instance_hour_rate_usd must be a non-negative decimal string."
   }
 }
+variable "instance_hour_rates_usd" {
+  description = "Approved on-demand rate per fallback size (decimal strings); a size without an entry inherits instance_hour_rate_usd (#8423)."
+  type        = map(string)
+  default     = {}
+  validation {
+    condition     = alltrue([for rate in values(var.instance_hour_rates_usd) : can(regex("^[0-9]+(\\.[0-9]{1,6})?$", rate))])
+    error_message = "instance_hour_rates_usd values must be non-negative decimal strings."
+  }
+}
 variable "disk_gb_hour_rate_usd" {
   type    = string
   default = "0.00011"
@@ -179,6 +188,8 @@ locals {
   controller_runtime_role_name = "adp-${var.environment}-dev-box-controller-runtime"
   ssm_prefix                   = "/adp/${var.environment}/dev-box"
   allowed_sizes                = length(var.allowed_sizes) > 0 ? var.allowed_sizes : [var.instance_size]
+  instance_hour_rates          = { for size in local.fallback_sizes : size => lookup(var.instance_hour_rates_usd, size, var.instance_hour_rate_usd) }
+  private_subnets              = [for id in local.launch_subnet_ids : { subnet_id = id, availability_zone = data.aws_subnet.launch[id].availability_zone }]
   max_disk_gb                  = var.max_disk_gb > 0 ? var.max_disk_gb : var.workspace_disk_gb
   max_storage_gb               = var.max_storage_gb > 0 ? var.max_storage_gb : var.max_live_boxes * local.max_disk_gb * 2
   policy_spec = {
@@ -222,8 +233,11 @@ locals {
     instance_size                  = var.instance_size
     workspace_disk_gb              = var.workspace_disk_gb
     allowed_sizes                  = local.allowed_sizes
+    fallback_sizes                 = local.fallback_sizes
+    instance_hour_rates_usd        = local.instance_hour_rates
     max_disk_gb                    = local.max_disk_gb
     private_subnet_id              = var.private_subnet_id
+    private_subnets                = local.private_subnets
     gateway_security_group_id      = var.gateway_security_group_id
     ssm_endpoint_security_group_id = var.ssm_endpoint_security_group_id
     controller_principal_arn       = local.controller_principal_arn

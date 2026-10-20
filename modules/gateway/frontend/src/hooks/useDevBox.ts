@@ -141,6 +141,13 @@ export function describeFailure(failure: DevBoxFailure | null): string | null {
   if (failure.code === 'dev_box_not_ready') return 'Your Dev Box is not running with Crew ready. Open it from the Dev Box page.';
   if (failure.code === 'enrollment_refused') return `Host enrollment refused: ${failure.detail ?? 'Enrollment unavailable. Check your owned Crew box and try again.'}`;
   if (failure.detail) return failure.detail;
+  if (failure.errorClass === 'provider_refused:InsufficientInstanceCapacity' || failure.errorClass === 'provider_refused:Unsupported') {
+    // #8423: the controller already tried every approved size and subnet; a Retry admits a new launch.
+    return `EC2 had no capacity for any approved instance size in the approved subnets (${failure.errorClass}). Retry launches again; capacity usually returns within minutes.`;
+  }
+  if (failure.errorClass === 'workspace_zone_unavailable') {
+    return 'No approved subnet lies in the availability zone of your retained workspace disk; an administrator must approve one before the box can be replaced.';
+  }
   // Names stay verbatim: they are the identifiers an operator will search the controller logs for.
   const named = failure.errorClass && failure.errorClass !== failure.code ? `${failure.code} — ${failure.errorClass}` : failure.code;
   return failure.progress ? `${named} at step “${failure.progress}”` : named;

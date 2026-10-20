@@ -149,6 +149,14 @@ LIFECYCLE_ACTIONS = {
 }
 
 
+def _launch_plan(manifest: dict) -> tuple[list, list]:
+    """The manifest's ordered sizes and approved subnets (#8423); without a plan, exactly the template's own."""
+    plan_subnets = [item["subnet_id"] for item in manifest.get("private_subnets") or [{"subnet_id": manifest["private_subnet_id"]}]]
+    plan_sizes = list(manifest.get("fallback_sizes") or [manifest["instance_size"]])
+    require(plan_subnets[0] == manifest["private_subnet_id"] and plan_sizes[0] == manifest["instance_size"], "launch plan mismatch")
+    return plan_sizes, plan_subnets
+
+
 def _iam(manifest: dict, outputs: dict, iam) -> None:
     guest_arn = _output(outputs, "guest_role_arn")
     controller_arn = _output(outputs, "controller_role_arn")
@@ -255,9 +263,10 @@ def _iam(manifest: dict, outputs: dict, iam) -> None:
             f"controller {sid} action scope mismatch",
         )
     prefix = f"arn:aws:ec2:{manifest['region']}:{manifest['account_id']}"
+    plan_sizes, plan_subnets = _launch_plan(manifest)
     approved_resources = {
         f"arn:aws:ec2:{manifest['region']}::image/{manifest['image_id']}",
-        f"{prefix}:subnet/{manifest['private_subnet_id']}",
+        *(f"{prefix}:subnet/{subnet}" for subnet in plan_subnets),
         f"{prefix}:security-group/{_output(outputs, 'guest_security_group_id')}",
         # RunInstances through a launch template is authorized against the template too.
         f"{prefix}:launch-template/{_output(outputs, 'launch_template_id')}",
@@ -312,8 +321,10 @@ def _iam(manifest: dict, outputs: dict, iam) -> None:
             and condition.get("Null", {}).get("aws:RequestTag/adp:owner-id") == "false",
             f"controller {sid} request scope mismatch",
         )
+    admitted_types = statement_by_sid["LaunchOwnedInstance"]["Condition"]["StringEquals"].get("ec2:InstanceType")
+    admitted_types = [admitted_types] if isinstance(admitted_types, str) else admitted_types
     require(
-        statement_by_sid["LaunchOwnedInstance"]["Condition"]["StringEquals"].get("ec2:InstanceType") == manifest["instance_size"]
+        isinstance(admitted_types, list) and sorted(admitted_types) == sorted(plan_sizes)
         and statement_by_sid["LaunchOwnedInstance"]["Condition"]["StringEquals"].get("ec2:MetadataHttpTokens") == "required"
         and statement_by_sid["LaunchOwnedInterface"]["Condition"].get("Bool", {}).get("ec2:AssociatePublicIpAddress") == "false",
         "controller launch security mismatch",
@@ -461,6 +472,8 @@ def verify_release(manifest: dict, outputs: dict, ec2, iam, controller=None) -> 
         "guest_security_group_id": guest_group,
         "gateway_security_group_id": manifest["gateway_security_group_id"],
         "private_subnet_id": manifest["private_subnet_id"],
+        "fallback_sizes": _launch_plan(manifest)[0],
+        "private_subnets": _launch_plan(manifest)[1],
         "guest_instance_profile_arn": _output(outputs, "guest_instance_profile_arn"),
         "guest_role_arn": _output(outputs, "guest_role_arn"),
         "controller_role_arn": _output(outputs, "controller_role_arn"),

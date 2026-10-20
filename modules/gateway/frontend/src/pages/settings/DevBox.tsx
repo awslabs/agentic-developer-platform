@@ -17,7 +17,8 @@
  *                  verified workspace) / Release
  *   stopped        Replace / Release
  *   transitioning  (requested launch, replace in flight, start/stop not yet observed) Refresh only
- *   failed         Release only
+ *   failed         Release only (a setup whose launch EC2 refused stays `requested`: the failure
+ *                  alert's Retry calls ensure again, which admits a fresh setup — #8423)
  * There is no separate Start, Enroll or Open dashboard button: the primary action covers them.
  * Failures render the named reason (operation error_class/progress, enrollment refusal, server
  * detail) with a Retry; never raw JSON.

@@ -1,9 +1,11 @@
 """Reconcile admitted setup operations without replaying an uncertain launch."""
 
 import asyncio
+import hashlib
 import ipaddress
 import logging
 import os
+import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -50,6 +52,12 @@ PROVIDER_REFUSAL_CODES = frozenset({
     "InsufficientInstanceCapacity", "MissingParameter",
 })
 PROVIDER_REFUSAL_PREFIXES = ("InvalidParameter", "Unsupported", "InvalidAMIID")
+# #8423: synchronous refusals that mean "not this (type, zone) right now", so the next admitted
+# size or approved subnet is tried before the operation fails. Both are definite: nothing
+# launched, so the next attempt may carry a fresh ClientToken without risking a second machine.
+# `Unsupported` is EC2's answer when a type is not offered in the requested zone.
+CAPACITY_REFUSAL_CODES = frozenset({"InsufficientInstanceCapacity", "Unsupported"})
+LAUNCH_REF = re.compile(r"^launch:(?P<token>[0-9a-f]{64})(?:#(?P<attempt>[0-9]+))?$")
 # EC2 StateReason code for a stop the owner asked for; any other reason on a machine that never ran is a launch failure.
 USER_INITIATED_SHUTDOWN = "Client.UserInitiatedShutdown"
 
@@ -75,6 +83,14 @@ class LaunchTemplate:
     crew_bootstrap: str = "image"
     crew_bundle_sha256: str | None = None
     crew_source_revision: str | None = None
+    # Capacity fallback (#8423): ordered admitted sizes (preferred first) and approved private
+    # subnets as (subnet_id, availability_zone) pairs, the template's own subnet first. A subnet
+    # override needs the guest security group because RunInstances replaces the template's
+    # network interface wholesale. Rates price the size that actually launched (usage.py).
+    fallback_sizes: tuple = ()
+    subnets: tuple = ()
+    security_group_id: str | None = None
+    instance_hour_rates_usd: dict | None = None
 
 
 def ownership_tags(box, operation):
@@ -199,8 +215,90 @@ def log_outcome(operation, *, launched=False, provider_code=None, provider_messa
         "dev-box operation reconciled operation_id=%s box_id=%s action=%s launched=%s status=%s progress=%s "
         "error_class=%s provider_code=%s provider_message=%r retries=%s",
         operation.id, operation.box_id, operation.action, launched, operation.status, operation.progress,
-        operation.error_class, provider_code, (provider_message or "")[:200] or None, operation.retries,
+        operation.error_class, provider_code, (provider_message or "")[:400] or None, operation.retries,
     )
+
+
+def launch_attempts(launch_template, *, zone=None):
+    """Ordered (size, subnet_id, availability_zone) attempts for one launch (#8423).
+
+    Sizes vary first within a subnet, then the next approved subnet is tried, so a box lands in the
+    template's zone whenever any admitted size is available there. `zone` restricts the subnets to
+    one availability zone: a replace must launch where the retained workspace disk is (EBS volumes
+    never leave their zone). A manifest without a plan yields exactly the template's own launch.
+    """
+    sizes = tuple(launch_template.fallback_sizes) or (launch_template.instance_size,)
+    subnets = tuple(launch_template.subnets) or ((None, None),)
+    if zone is not None:
+        subnets = tuple(item for item in subnets if item[1] is None or item[1] == zone)
+    return [(size, subnet, subnet_zone) for subnet, subnet_zone in subnets for size in sizes]
+
+
+def attempt_token(base_token, attempt):
+    """ClientToken of attempt N: the operation's own token first, then a digest of it and the index."""
+    if attempt == 0:
+        return base_token
+    return hashlib.sha256(f"{base_token}:fallback:{attempt}".encode()).hexdigest()
+
+
+def launch_reference(operation):
+    """(base token, attempt index) recorded in provider_request_ref; (provider_token, 0) before any launch."""
+    match = LAUNCH_REF.match(operation.provider_request_ref or "")
+    if match is None:
+        return operation.provider_token, 0
+    return match.group("token"), int(match.group("attempt") or 0)
+
+
+def run_instances_arguments(launch_template, token, tag_list, attempt):
+    """RunInstances arguments for one attempt; attempt 0 is the template exactly as approved."""
+    size, subnet, _ = attempt
+    arguments = {
+        "ClientToken": token,
+        "LaunchTemplate": {"LaunchTemplateId": launch_template.template_id, "Version": launch_template.version},
+        "MinCount": 1, "MaxCount": 1,
+        # The controller policy authorizes RunInstances on instance, volume AND
+        # network-interface resources only when each carries the ownership
+        # request tags, so the primary ENI must be tagged at launch too.
+        "TagSpecifications": [{"ResourceType": kind, "Tags": tag_list} for kind in ("instance", "volume", "network-interface")],
+    }
+    if size is not None and size != launch_template.instance_size:
+        arguments["InstanceType"] = size
+    first_subnet = launch_template.subnets[0][0] if launch_template.subnets else None
+    if subnet is not None and subnet != first_subnet:
+        # Overriding the template's interface replaces it wholesale: keep the private placement
+        # and the guest group the template carries (IAM: LaunchOwnedInterface, LaunchApprovedInputs).
+        arguments["NetworkInterfaces"] = [{
+            "DeviceIndex": 0, "SubnetId": subnet, "Groups": [launch_template.security_group_id],
+            "AssociatePublicIpAddress": False,
+        }]
+    return arguments
+
+
+async def rotate_attempt(session_factory, operation_id, worker_id, claimed, base_token, attempt, size):
+    """Persist the next attempt's token and size before it is sent; False when the operation is no longer ours."""
+    async with session_factory() as db:
+        operation, box, eligibility = await current_operation(db, operation_id, worker_id, claimed)
+        if eligibility:
+            await db.rollback()
+            return False
+        operation.provider_token = attempt_token(base_token, attempt)
+        operation.provider_request_ref = f"launch:{base_token}#{attempt}"
+        instance = await db.scalar(select(DevBoxInstance).where(
+            DevBoxInstance.box_id == box.id, DevBoxInstance.machine_generation == operation.machine_generation,
+        ))
+        if instance is not None:
+            instance.instance_size = size
+        record_event(db, operation, "launch_capacity_fallback")
+        await db.commit()
+        return True
+
+
+def attempts_detail(tried):
+    """One line naming every (size, zone) EC2 refused, for the controller log and the operator."""
+    codes = sorted({code for *_, code in tried})
+    return "EC2 refused every approved launch: " + "; ".join(
+        f"{size or 'template size'} in {zone or subnet or 'template subnet'}" for size, subnet, zone, _ in tried
+    ) + f" ({', '.join(codes)})"
 
 
 async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_template, *, ssm=None, lease_seconds=60):
@@ -260,6 +358,16 @@ async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_
         instance = await db.scalar(
             select(DevBoxInstance).where(DevBoxInstance.box_id == box.id, DevBoxInstance.machine_generation == operation.machine_generation)
         )
+        # #8423: a replace must launch in the zone of the retained workspace disk, which is the
+        # zone of the machine it replaces; a fresh box may use any approved subnet.
+        zone = None
+        if operation.action == "replace":
+            zone = await db.scalar(select(DevBoxInstance.availability_zone).where(
+                DevBoxInstance.box_id == box.id, DevBoxInstance.machine_generation == operation.machine_generation - 1,
+            ))
+        attempts = launch_attempts(launch_template, zone=zone)
+        base_token, attempt_index = launch_reference(operation)
+        attempt_index = min(attempt_index, max(len(attempts) - 1, 0))
         first_attempt = operation.progress == "admitted" and instance is None
         # #8037: a launch that was sent (progress == "launch_intent") but never observed is re-sent with the
         # SAME ClientToken. EC2 de-duplicates RunInstances on that token for 24 h, so an earlier send that did
@@ -272,7 +380,8 @@ async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_
             instance = DevBoxInstance(
                 id=new_uuid(), box_id=box.id, user_id=box.user_id, org_id=box.org_id, deployment_id=box.deployment_id,
                 machine_generation=operation.machine_generation, template_revision=box.template_revision,
-                image_ref=template.image_ref, instance_size=template.instance_size, region=launch_template.region,
+                image_ref=template.image_ref, region=launch_template.region,
+                instance_size=(attempts[attempt_index][0] if attempts else None) or template.instance_size,
                 provider_account_ref=launch_template.account_id,
                 observed_state="unknown",
             )
@@ -280,7 +389,7 @@ async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_
         if operation.progress == "admitted":
             operation.progress = "launch_intent"
         if not operation.provider_request_ref:
-            operation.provider_request_ref = f"launch:{operation.provider_token}"
+            operation.provider_request_ref = f"launch:{base_token}"
         await db.commit()
 
     tags = ownership_tags(box, operation)
@@ -288,9 +397,14 @@ async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_
     observed = None
     launched = False
     refused = None
+    plan_exhausted = False
+    tried = []
     try:
         observed = await asyncio.to_thread(inventory, ec2, operation, tags)
-        if observed is None and (first_attempt or retry_launch):
+        if observed is None and (first_attempt or retry_launch) and not attempts:
+            # #8423: no approved subnet in the zone of the retained workspace disk; nothing to send.
+            plan_exhausted = True
+        elif observed is None and (first_attempt or retry_launch):
             async with session_factory() as db:
                 _, _, eligibility = await current_operation(db, operation_id, worker_id, claimed)
                 await db.rollback()
@@ -298,25 +412,34 @@ async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_
                 raise ValueError("Launch admission changed before provider call")
             tag_list = [{"Key": key, "Value": value} for key, value in tags.items()]
             launched = True
-            try:
-                async with maintained_lease(session_factory, operation_id, worker_id, claimed, lease_seconds):
-                    await asyncio.to_thread(
-                        ec2.run_instances,
-                        ClientToken=operation.provider_token,
-                        LaunchTemplate={"LaunchTemplateId": launch_template.template_id, "Version": launch_template.version},
-                        MinCount=1, MaxCount=1,
-                        # The controller policy authorizes RunInstances on instance, volume AND
-                        # network-interface resources only when each carries the ownership
-                        # request tags, so the primary ENI must be tagged at launch too.
-                        TagSpecifications=[{"ResourceType": kind, "Tags": tag_list} for kind in ("instance", "volume", "network-interface")],
-                    )
-            except ClientError as failure:
-                # Only a synchronous RunInstances error is classified: a refused describe says nothing about the launch.
-                refused = provider_refusal(failure)
-                if refused is None:
-                    raise
-            else:
-                observed = await asyncio.to_thread(inventory, ec2, operation, tags)
+            while True:
+                attempt = attempts[attempt_index]
+                try:
+                    async with maintained_lease(session_factory, operation_id, worker_id, claimed, lease_seconds):
+                        await asyncio.to_thread(
+                            ec2.run_instances, **run_instances_arguments(launch_template, operation.provider_token, tag_list, attempt),
+                        )
+                except ClientError as failure:
+                    # Only a synchronous RunInstances error is classified: a refused describe says nothing about the launch.
+                    refused = provider_refusal(failure)
+                    if refused is None:
+                        raise
+                    tried.append((*attempt, refused))
+                    if refused in CAPACITY_REFUSAL_CODES and attempt_index + 1 < len(attempts):
+                        # #8423: a definite refusal launched nothing, so the next (size, subnet) may go out
+                        # under a fresh ClientToken. The rotation is committed before the send so a controller
+                        # that dies in between re-sends exactly this attempt with this token (#8037 invariant).
+                        attempt_index += 1
+                        if not await rotate_attempt(session_factory, operation_id, worker_id, claimed, base_token, attempt_index, attempts[attempt_index][0]):
+                            raise ValueError("Launch admission changed before provider call")
+                        operation.provider_token = attempt_token(base_token, attempt_index)
+                        operation.provider_request_ref = f"launch:{base_token}#{attempt_index}"
+                        refused = None
+                        continue
+                    break
+                else:
+                    observed = await asyncio.to_thread(inventory, ec2, operation, tags)
+                    break
     except ValueError:
         error = "ambiguous_inventory"
     except (OSError, BotoCoreError, ClientError):
@@ -377,10 +500,20 @@ async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_
             record_event(db, current, "launch_terminated")
         elif refused and not eligibility:
             # EC2 rejected the request synchronously: nothing launched, so the owner may release or replace.
+            # After a capacity fallback (#8423) the log names every (size, subnet) that was refused.
             current.status = "failed"
             current.error_class = f"provider_refused:{refused}"[:64]
             current_box.observed_state = "unknown"
             record_event(db, current, "launch_refused")
+            if len(tried) > 1:
+                detail = attempts_detail(tried)
+        elif plan_exhausted and not eligibility:
+            # #8423: the retained workspace disk's zone has no approved subnet; an operator must add one.
+            current.status = "failed"
+            current.error_class = "workspace_zone_unavailable"
+            current_box.observed_state = "unknown"
+            record_event(db, current, "launch_refused")
+            detail = "no approved private subnet lies in the availability zone of the retained workspace disk"
         elif launch_exhausted and not error and not observed:
             # Retry bound or token window passed and a clean inventory read still shows nothing.
             current.status = "failed"

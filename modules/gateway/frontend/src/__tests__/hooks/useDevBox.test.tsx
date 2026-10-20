@@ -98,6 +98,13 @@ it('keeps the blocked-migration sentence and surfaces server detail for refusals
   expect(describeFailure({ code: 'crew_migration_blocked', errorClass: 'crew_migration_blocked', progress: 'installing_assistant' }))
     .toBe('Crew upgrade blocked: workspace compatibility is not verified; existing data is preserved.');
   expect(describeFailure({ code: 'desktop_request_refused', detail: 'EC2 Crew is not permitted' })).toBe('EC2 Crew is not permitted');
+  // #8423: a capacity refusal after the controller's fallback is a plain sentence that ends in Retry, not a raw class.
+  expect(describeFailure({ code: 'desktop_operation_failed', errorClass: 'provider_refused:InsufficientInstanceCapacity', progress: 'launch_intent' }))
+    .toMatch(/^EC2 had no capacity for any approved instance size .*Retry launches again/);
+  expect(describeFailure({ code: 'desktop_operation_failed', errorClass: 'workspace_zone_unavailable', progress: 'launch_intent' }))
+    .toMatch(/No approved subnet lies in the availability zone/);
+  expect(describeFailure({ code: 'desktop_operation_failed', errorClass: 'provider_refused:UnauthorizedOperation', progress: 'launch_intent' }))
+    .toBe('desktop_operation_failed — provider_refused:UnauthorizedOperation at step “launch_intent”');
   expect(describeFailure({ code: 'crew_target_mismatch' })).toBe('crew_target_mismatch');
   expect(describeFailure(null)).toBeNull();
   expect(costSummary(null)).toBe('Infrastructure cost: not yet observed.');

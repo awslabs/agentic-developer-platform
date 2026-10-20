@@ -851,3 +851,51 @@ def test_user_data_manifest_must_pin_profile_digest_location_and_source(provider
     sign(provider.manifest)
     with pytest.raises(RUNTIME.VerificationError, match=expected):
         RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)
+
+
+def planned_provider(provider):
+    """The provider fixture re-signed with a two-size, two-subnet plan and IAM that admits exactly it (#8423)."""
+    manifest = dict(provider.manifest)
+    manifest.pop("manifest_sha256")
+    manifest["allowed_sizes"] = ["t3.small", "t3a.small"]
+    manifest["fallback_sizes"] = ["t3.small", "t3a.small"]
+    manifest["instance_hour_rates_usd"] = {"t3.small": "0.0208", "t3a.small": "0.0188"}
+    manifest["private_subnets"] = [
+        {"subnet_id": manifest["private_subnet_id"], "availability_zone": "us-east-1a"},
+        {"subnet_id": "subnet-0fedcba9876543210", "availability_zone": "us-east-1b"},
+    ]
+    sign(manifest)
+    iam = IamFixture(manifest)
+    prefix = f"arn:aws:ec2:us-east-1:{ACCOUNT}"
+    for statement in iam.policies["owned-host-lifecycle"]["Statement"]:
+        if statement["Sid"] == "LaunchApprovedInputs":
+            statement["Resource"] = statement["Resource"] + [f"{prefix}:subnet/subnet-0fedcba9876543210"]
+        if statement["Sid"] == "LaunchOwnedInstance":
+            statement["Condition"]["StringEquals"]["ec2:InstanceType"] = ["t3.small", "t3a.small"]
+    return SimpleNamespace(manifest=manifest, outputs=provider.outputs, ec2=Ec2Fixture(manifest), iam=iam)
+
+
+def lifecycle_statement(iam, sid):
+    return next(item for item in iam.policies["owned-host-lifecycle"]["Statement"] if item["Sid"] == sid)
+
+
+def test_launch_plan_is_verified_against_iam_and_recorded_in_the_receipt(provider):
+    planned = planned_provider(provider)
+    receipt = RUNTIME.verify_release(planned.manifest, planned.outputs, planned.ec2, planned.iam)
+    assert receipt["fallback_sizes"] == ["t3.small", "t3a.small"]
+    assert receipt["private_subnets"] == [planned.manifest["private_subnet_id"], "subnet-0fedcba9876543210"]
+    # A manifest without a plan still verifies against the single-string condition Terraform wrote before #8423.
+    receipt = RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)
+    assert receipt["fallback_sizes"] == ["t3.small"] and receipt["private_subnets"] == [provider.manifest["private_subnet_id"]]
+
+
+@pytest.mark.parametrize("tamper, expected", [
+    (lambda iam: lifecycle_statement(iam, "LaunchOwnedInstance")["Condition"]["StringEquals"].__setitem__("ec2:InstanceType", ["t3.small"]), "launch security"),
+    (lambda iam: lifecycle_statement(iam, "LaunchOwnedInstance")["Condition"]["StringEquals"].__setitem__("ec2:InstanceType", ["t3.small", "t3a.small", "t3.large"]), "launch security"),
+    (lambda iam: lifecycle_statement(iam, "LaunchApprovedInputs").__setitem__("Resource", lifecycle_statement(iam, "LaunchApprovedInputs")["Resource"][:-1]), "resource scope"),
+])
+def test_iam_that_admits_less_or_more_than_the_plan_is_refused(provider, tamper, expected):
+    planned = planned_provider(provider)
+    tamper(planned.iam)
+    with pytest.raises(RUNTIME.VerificationError, match=expected):
+        RUNTIME.verify_release(planned.manifest, planned.outputs, planned.ec2, planned.iam)

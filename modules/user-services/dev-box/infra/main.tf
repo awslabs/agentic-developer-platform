@@ -61,6 +61,26 @@ variable "image_id" { type = string }
 variable "source_revision" { type = string }
 variable "template_revision" { type = string }
 variable "instance_size" { type = string }
+# Capacity fallback (#8423). A launch refused with InsufficientInstanceCapacity (or
+# Unsupported: type not offered in that zone) is retried by the controller through
+# these admitted sizes in order, and — for a box without a retained workspace disk —
+# through these subnets in order. Every entry is admitted by the controller IAM below
+# and priced by instance_hour_rates_usd (self_managed.tf); a retained disk pins its
+# availability zone, so a replace varies the size only.
+variable "fallback_sizes" {
+  description = "Ordered instance sizes the controller tries; empty = instance_size followed by the other allowed_sizes."
+  type        = list(string)
+  default     = []
+}
+variable "private_subnet_ids" {
+  description = "Further approved private subnets (other availability zones) tried after private_subnet_id for a fresh box."
+  type        = list(string)
+  default     = []
+  validation {
+    condition     = alltrue([for id in var.private_subnet_ids : can(regex("^subnet-[0-9a-f]{8,17}$", id))])
+    error_message = "Supply exact subnet IDs."
+  }
+}
 variable "workspace_disk_gb" { type = number }
 variable "kms_key_arn" { type = string }
 variable "dashboard_enabled" {
@@ -71,6 +91,11 @@ variable "dashboard_enabled" {
 locals {
   resource_prefix = "arn:aws:ec2:${var.region}:${var.account_id}"
   image_arn       = "arn:aws:ec2:${var.region}::image/${var.image_id}"
+  # Launch plan (#8423): preferred size first, then the other admitted sizes; the
+  # template's subnet first, then the other approved subnets. The IAM statements
+  # below admit exactly this plan and nothing else.
+  fallback_sizes    = length(var.fallback_sizes) > 0 ? var.fallback_sizes : concat([var.instance_size], [for size in local.allowed_sizes : size if size != var.instance_size])
+  launch_subnet_ids = distinct(concat([var.private_subnet_id], var.private_subnet_ids))
   tags = {
     "adp:component"       = "dev-box"
     "adp:deployment-id"   = var.deployment_id
@@ -84,6 +109,13 @@ locals {
     StringEquals = { "aws:RequestTag/adp:deployment-id" = var.deployment_id, "aws:RequestTag/adp:component" = "dev-box" }
     Null         = { "aws:RequestTag/adp:owner-id" = "false" }
   }
+}
+
+# Each approved subnet's availability zone enters the release manifest so the
+# controller can keep a replace in the zone of the retained workspace disk (#8423).
+data "aws_subnet" "launch" {
+  for_each = toset(local.launch_subnet_ids)
+  id       = each.value
 }
 
 resource "aws_security_group" "guest" {
@@ -225,6 +257,10 @@ resource "aws_launch_template" "guest" {
       error_message = "A bounded workspace disk is required; controller-created disks remain retained."
     }
     precondition {
+      condition     = local.fallback_sizes[0] == var.instance_size && alltrue([for size in local.fallback_sizes : contains(local.allowed_sizes, size)]) && length(distinct(local.fallback_sizes)) == length(local.fallback_sizes)
+      error_message = "fallback_sizes must start with instance_size, contain only allowed_sizes and no duplicates (#8423)."
+    }
+    precondition {
       condition     = !local.crew_user_data_bootstrap || local.crew_bootstrap_inputs_complete
       error_message = "crew_bootstrap = user-data needs crew_bundle_s3_uri, crew_bundle_sha256, crew_source_revision and crew_profile_revision, with the bundle and manifest addressed under dev-box/image-inputs/<crew_bundle_sha256>/."
     }
@@ -249,8 +285,8 @@ resource "aws_iam_role_policy" "controller" {
       { Sid = "Inventory", Effect = "Allow", Action = ["ec2:DescribeInstances", "ec2:DescribeVolumes", "ec2:DescribeImages", "ssm:DescribeInstanceInformation"], Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = var.region } } },
       # RunInstances through a launch template authorizes the template itself as a
       # resource (first live launch on dev was refused on launch-template/lt-…).
-      { Sid = "LaunchApprovedInputs", Effect = "Allow", Action = ["ec2:RunInstances"], Resource = [local.image_arn, "${local.resource_prefix}:subnet/${var.private_subnet_id}", aws_security_group.guest.arn, aws_launch_template.guest.arn] },
-      { Sid = "LaunchOwnedInstance", Effect = "Allow", Action = ["ec2:RunInstances"], Resource = "${local.resource_prefix}:instance/*", Condition = merge(local.requested, { StringEquals = merge(local.requested.StringEquals, { "ec2:InstanceType" = var.instance_size, "ec2:InstanceProfile" = aws_iam_instance_profile.guest.arn, "ec2:MetadataHttpTokens" = "required" }) }) },
+      { Sid = "LaunchApprovedInputs", Effect = "Allow", Action = ["ec2:RunInstances"], Resource = concat([local.image_arn], [for id in local.launch_subnet_ids : "${local.resource_prefix}:subnet/${id}"], [aws_security_group.guest.arn, aws_launch_template.guest.arn]) },
+      { Sid = "LaunchOwnedInstance", Effect = "Allow", Action = ["ec2:RunInstances"], Resource = "${local.resource_prefix}:instance/*", Condition = merge(local.requested, { StringEquals = merge(local.requested.StringEquals, { "ec2:InstanceType" = local.fallback_sizes, "ec2:InstanceProfile" = aws_iam_instance_profile.guest.arn, "ec2:MetadataHttpTokens" = "required" }) }) },
       { Sid = "LaunchOwnedInterface", Effect = "Allow", Action = ["ec2:RunInstances"], Resource = "${local.resource_prefix}:network-interface/*", Condition = merge(local.requested, { Bool = { "ec2:AssociatePublicIpAddress" = "false" } }) },
       { Sid = "LaunchOwnedVolume", Effect = "Allow", Action = ["ec2:RunInstances"], Resource = "${local.resource_prefix}:volume/*", Condition = local.requested },
       { Sid = "CreateOwnedDisk", Effect = "Allow", Action = ["ec2:CreateVolume"], Resource = "${local.resource_prefix}:volume/*", Condition = merge(local.requested, { Bool = { "ec2:Encrypted" = "true" }, NumericLessThanEquals = { "ec2:VolumeSize" = var.workspace_disk_gb }, NumericGreaterThanEquals = { "ec2:VolumeSize" = 8 } }) },
@@ -327,4 +363,6 @@ resource "aws_iam_role_policy" "controller_kms" {
 }
 
 output "launch_template_version" { value = aws_launch_template.guest.latest_version }
+output "fallback_sizes" { value = local.fallback_sizes }
+output "launch_subnet_ids" { value = local.launch_subnet_ids }
 output "guest_instance_profile_arn" { value = aws_iam_instance_profile.guest.arn }

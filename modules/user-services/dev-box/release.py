@@ -14,6 +14,36 @@ def _matches(value: object, pattern: str, label: str) -> str:
     return value
 
 
+def _launch_plan(dispatch: dict, size: str, allowed_sizes: list, subnet: str):
+    """Validate the optional capacity-fallback inputs (#8423); each returns None when absent."""
+    fallback_sizes = dispatch.get("fallback_sizes")
+    if fallback_sizes is not None:
+        if (not isinstance(fallback_sizes, list) or not fallback_sizes or fallback_sizes[0] != size
+                or len(set(fallback_sizes)) != len(fallback_sizes)
+                or any(not isinstance(item, str) or item not in allowed_sizes for item in fallback_sizes)):
+            raise ValueError("invalid fallback instance sizes")
+        fallback_sizes = list(fallback_sizes)
+    rates = dispatch.get("instance_hour_rates_usd")
+    if rates is not None:
+        if not isinstance(rates, dict) or any(
+            not isinstance(key, str) or key not in allowed_sizes or not isinstance(value, str)
+            or re.fullmatch(r"[0-9]+(\.[0-9]{1,6})?", value) is None for key, value in rates.items()
+        ) or any(item not in rates for item in (fallback_sizes or [size])):
+            raise ValueError("invalid instance hour rates")
+        rates = {key: rates[key] for key in sorted(rates)}
+    subnets = dispatch.get("private_subnets")
+    if subnets is not None:
+        if (not isinstance(subnets, list) or not subnets or not isinstance(subnets[0], dict) or subnets[0].get("subnet_id") != subnet
+                or any(not isinstance(item, dict) or set(item) != {"subnet_id", "availability_zone"}
+                       or not isinstance(item["subnet_id"], str) or re.fullmatch(r"subnet-[0-9a-f]{8,17}", item["subnet_id"]) is None
+                       or not isinstance(item["availability_zone"], str) or re.fullmatch(r"[a-z]{2}-[a-z]+-[0-9][a-z]", item["availability_zone"]) is None
+                       for item in subnets)
+                or len({item["subnet_id"] for item in subnets}) != len(subnets)):
+            raise ValueError("invalid private subnets")
+        subnets = [{"subnet_id": item["subnet_id"], "availability_zone": item["availability_zone"]} for item in subnets]
+    return fallback_sizes, rates, subnets
+
+
 def create_manifest(dispatch: dict, actual_source: str, actual_definition: str) -> dict:
     required = {
         "adp_correlation", "adp_source_revision", "adp_definition_revision",
@@ -24,7 +54,9 @@ def create_manifest(dispatch: dict, actual_source: str, actual_definition: str) 
         "deployment_id", "kms_key_arn", "dashboard_enabled",
     }
     optional = {"run_table_arn", "run_table_kms_key_arn", "gateway_execute_arn", "crew_profile_revision", "crew_model_id",
-                "crew_bootstrap", "crew_bundle_s3_uri", "crew_bundle_sha256", "crew_source_revision"}
+                "crew_bootstrap", "crew_bundle_s3_uri", "crew_bundle_sha256", "crew_source_revision",
+                # Capacity fallback (#8423): the ordered launch plan and its prices. Absent = one size, one subnet.
+                "fallback_sizes", "instance_hour_rates_usd", "private_subnets"}
     if not required.issubset(dispatch) or set(dispatch) - (required | optional):
         raise ValueError("missing or unexpected release context")
     source = _matches(dispatch["adp_source_revision"], r"[0-9a-f]{40}", "source revision")
@@ -66,6 +98,7 @@ def create_manifest(dispatch: dict, actual_source: str, actual_definition: str) 
         raise ValueError("invalid disk policy")
     if type(disk) is not int or not 8 <= disk <= max_disk_gb or size not in allowed_sizes:
         raise ValueError("invalid workspace disk size")
+    fallback_sizes, rates, subnets = _launch_plan(dispatch, size, allowed_sizes, subnet)
     manifest = {
         "schema_version": 1,
         "component": "dev-box",
@@ -96,6 +129,16 @@ def create_manifest(dispatch: dict, actual_source: str, actual_definition: str) 
     }
     if profile_revision:
         manifest["crew_profile_revision"] = profile_revision
+    # Capacity fallback (#8423): written only when the release declares a plan beyond
+    # the template's own size and subnet, so earlier manifests and their digests are
+    # unchanged. Rates are decimal strings keyed by size; subnets carry their zone so a
+    # replace can stay in the zone of the retained workspace disk.
+    if fallback_sizes is not None:
+        manifest["fallback_sizes"] = fallback_sizes
+    if rates is not None:
+        manifest["instance_hour_rates_usd"] = rates
+    if subnets is not None:
+        manifest["private_subnets"] = subnets
     # Crew bootstrap mode (#8055). Image mode writes nothing, so existing manifests and
     # their digests are unchanged; user-data mode pins the bundle the guest installs.
     bootstrap = dispatch.get("crew_bootstrap") or "image"
@@ -171,7 +214,8 @@ def main() -> None:
               "template_revision", "instance_size", "workspace_disk_gb", "allowed_sizes", "max_disk_gb", "infra_sha256", "module_sha256", "private_subnet_id",
               "gateway_security_group_id", "ssm_endpoint_security_group_id", "controller_principal_arn",
               "deployment_id", "kms_key_arn", "dashboard_enabled", "run_table_arn", "run_table_kms_key_arn", "gateway_execute_arn", "crew_profile_revision", "crew_model_id",
-              "crew_bootstrap", "crew_bundle_s3_uri", "crew_bundle_sha256", "crew_source_revision")
+              "crew_bootstrap", "crew_bundle_s3_uri", "crew_bundle_sha256", "crew_source_revision",
+              "fallback_sizes", "instance_hour_rates_usd", "private_subnets")
     dispatch = ({field: os.environ.get("DEV_BOX_" + field.upper(), "") for field in fields}
                 if arguments.from_env else json.loads(arguments.dispatch.read_text()))
     if arguments.from_env:
@@ -180,6 +224,12 @@ def main() -> None:
         try:
             dispatch["allowed_sizes"] = json.loads(dispatch["allowed_sizes"])
             dispatch["dashboard_enabled"] = json.loads(dispatch["dashboard_enabled"])
+            # Optional capacity-fallback plan (#8423): JSON when set, absent when empty.
+            for field in ("fallback_sizes", "instance_hour_rates_usd", "private_subnets"):
+                if dispatch.get(field):
+                    dispatch[field] = json.loads(dispatch[field])
+                else:
+                    dispatch.pop(field, None)
         except json.JSONDecodeError as exc:
             raise ValueError("invalid allowed instance sizes") from exc
     manifest = create_manifest(

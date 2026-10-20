@@ -264,3 +264,50 @@ def test_attachment_classifies_the_holder_against_target_and_previous():
     error = STORAGE.attached_elsewhere({"VolumeId": "vol-1", "Attachments": [{"InstanceId": "i-x", "State": "attached"}]}, "i-new", "i-old")
     assert error == "workspace_attached_elsewhere" and isinstance(error, str) and type(str(error)) is str
     assert "i-x (attached)" in error.detail and "i-old" in error.detail and "i-new" in error.detail
+
+
+# --- Capacity fallback on a replace (#8423): the retained disk pins the zone ----------------------
+
+ZONED_TEMPLATE = LAUNCH.LaunchTemplate(
+    "lt-example", "4", "us-east-1", account_id="000000000000", disk_gb=40, kms_key_arn="kms-example", instance_size="t3.small",
+    fallback_sizes=("t3.small", "t3a.small"), subnets=(("subnet-a", "us-east-1a"), ("subnet-b", "us-east-1b")), security_group_id="sg-guest",
+)
+
+
+class RefusingWorkspaceEC2(WorkspaceEC2):
+    """Every RunInstances is refused for lack of capacity; the calls record which (type, subnet) was asked."""
+
+    def run_instances(self, **kwargs):
+        from botocore.exceptions import ClientError
+
+        interfaces = kwargs.get("NetworkInterfaces")
+        self.calls.append(("run_instances", kwargs.get("InstanceType"), interfaces[0]["SubnetId"] if interfaces else None))
+        raise ClientError({"Error": {"Code": "InsufficientInstanceCapacity", "Message": "no capacity"}}, "RunInstances")
+
+
+@pytest.mark.asyncio
+async def test_replace_falls_back_through_sizes_but_never_leaves_the_workspace_disk_zone(controller_database):
+    await admit_replace(controller_database, progress="admitted", target_recorded=None)
+    ec2 = RefusingWorkspaceEC2(attached_to=None, replacement_visible=False)
+    assert await LAUNCH.reconcile_setup(controller_database, ec2, "replace", "worker", ZONED_TEMPLATE)
+    launches = [call for call in ec2.calls if call[0] == "run_instances"]
+    assert launches == [("run_instances", None, None), ("run_instances", "t3a.small", None)], launches
+    operation, box, _, events = await read(controller_database)
+    assert operation.status == "failed" and operation.error_class == "provider_refused:InsufficientInstanceCapacity"
+    assert box.status == "requested"
+    assert events == ["launch_capacity_fallback", "launch_refused"]
+
+
+@pytest.mark.asyncio
+async def test_replace_with_no_approved_subnet_in_the_disk_zone_fails_without_a_provider_call(controller_database):
+    await admit_replace(controller_database, progress="admitted", target_recorded=None)
+    ec2 = RefusingWorkspaceEC2(attached_to=None, replacement_visible=False)
+    elsewhere = LAUNCH.LaunchTemplate(
+        "lt-example", "4", "us-east-1", account_id="000000000000", disk_gb=40, kms_key_arn="kms-example", instance_size="t3.small",
+        fallback_sizes=("t3.small",), subnets=(("subnet-b", "us-east-1b"),), security_group_id="sg-guest",
+    )
+    assert await LAUNCH.reconcile_setup(controller_database, ec2, "replace", "worker", elsewhere)
+    assert not [call for call in ec2.calls if call[0] == "run_instances"]
+    operation, _, _, events = await read(controller_database)
+    assert operation.status == "failed" and operation.error_class == "workspace_zone_unavailable"
+    assert events == ["launch_refused"]

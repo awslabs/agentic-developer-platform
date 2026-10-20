@@ -2,6 +2,9 @@ mock_provider "aws" {
   mock_resource "aws_iam_instance_profile" {
     defaults = { arn = "arn:aws:iam::000000000000:instance-profile/example-guest" }
   }
+  mock_data "aws_subnet" {
+    defaults = { availability_zone = "us-east-1a" }
+  }
 }
 
 variables {
@@ -52,6 +55,14 @@ run "private_base" {
   assert {
     condition     = aws_iam_role_policy_attachment.guest_ssm.policy_arn == "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore" && !strcontains(aws_iam_role.guest.assume_role_policy, "bedrock")
     error_message = "Guest must not inherit the controller policy."
+  }
+  assert {
+    condition     = jsonencode(output.fallback_sizes) == jsonencode(["t3.small"]) && jsonencode(output.launch_subnet_ids) == jsonencode([var.private_subnet_id]) && jsonencode(output.release_context.private_subnets) == jsonencode([{ subnet_id = var.private_subnet_id, availability_zone = "us-east-1a" }]) && jsonencode(output.release_context.instance_hour_rates_usd) == jsonencode({ "t3.small" = "0.192" })
+    error_message = "Without fallback inputs the launch plan is exactly the template's size and subnet, priced at the preferred rate (#8423)."
+  }
+  assert {
+    condition     = length([for statement in jsondecode(aws_iam_role_policy.controller.policy).Statement : statement if try(statement.Sid == "LaunchOwnedInstance" && jsonencode(statement.Condition.StringEquals["ec2:InstanceType"]) == jsonencode(["t3.small"]), false)]) == 1
+    error_message = "The controller may launch only the admitted sizes."
   }
   assert {
     condition     = length([for statement in jsondecode(aws_iam_role_policy.controller.policy).Statement : statement if try(statement.Sid == "OperateOwnedInstances" && statement.Condition.StringEquals["aws:ResourceTag/adp:deployment-id"] == var.deployment_id && statement.Condition.Null["aws:ResourceTag/adp:owner-id"] == "false", false)]) == 1
@@ -220,4 +231,54 @@ run "gateway_route_requires_pinned_crew_profile" {
     condition     = aws_ssm_parameter.stage["gateway-execute-arn"].value == " " && aws_ssm_parameter.stage["run-table-arn"].value == var.run_table_arn
     error_message = "SSM reflects the effective route and the registry."
   }
+}
+
+run "capacity_fallback_plan" {
+  command = apply
+  variables {
+    allowed_sizes           = ["t3.small", "t3a.small", "t3.medium"]
+    fallback_sizes          = ["t3.small", "t3a.small"]
+    private_subnet_ids      = ["subnet-0fedcba9876543210", "subnet-0123456789abcdef0"]
+    instance_hour_rates_usd = { "t3a.small" = "0.0188" }
+    policy_org_id           = "example-org"
+  }
+
+  assert {
+    condition     = jsonencode(output.fallback_sizes) == jsonencode(["t3.small", "t3a.small"]) && jsonencode(output.launch_subnet_ids) == jsonencode(["subnet-0123456789abcdef0", "subnet-0fedcba9876543210"])
+    error_message = "The plan keeps the declared size order and de-duplicates subnets with the template's subnet first (#8423)."
+  }
+  assert {
+    condition     = jsonencode(output.release_context.instance_hour_rates_usd) == jsonencode({ "t3.small" = "0.192", "t3a.small" = "0.0188" }) && length(output.release_context.private_subnets) == 2 && output.release_context.private_subnets[1].subnet_id == "subnet-0fedcba9876543210"
+    error_message = "Every fallback size carries a rate (inherited when not given) and every subnet carries its zone."
+  }
+  assert {
+    condition     = length([for statement in jsondecode(aws_iam_role_policy.controller.policy).Statement : statement if try(statement.Sid == "LaunchOwnedInstance" && jsonencode(statement.Condition.StringEquals["ec2:InstanceType"]) == jsonencode(["t3.small", "t3a.small"]), false)]) == 1
+    error_message = "The controller IAM admits exactly the fallback sizes, not every allowed size."
+  }
+  assert {
+    condition     = length([for statement in jsondecode(aws_iam_role_policy.controller.policy).Statement : statement if try(statement.Sid == "LaunchApprovedInputs" && contains(statement.Resource, "arn:aws:ec2:us-east-1:000000000000:subnet/subnet-0fedcba9876543210") && contains(statement.Resource, "arn:aws:ec2:us-east-1:000000000000:subnet/subnet-0123456789abcdef0") && length(statement.Resource) == 5, false)]) == 1
+    error_message = "RunInstances is authorized on every approved subnet and nothing else."
+  }
+  assert {
+    condition     = jsonencode(output.policy_spec.allowed_sizes) == jsonencode(["t3.small", "t3a.small", "t3.medium"]) && aws_launch_template.guest.instance_type == "t3.small"
+    error_message = "The policy still admits every allowed size; the template keeps the preferred one."
+  }
+}
+
+run "reject_fallback_outside_allowed_sizes" {
+  command = plan
+  variables {
+    allowed_sizes  = ["t3.small"]
+    fallback_sizes = ["t3.small", "t3.large"]
+  }
+  expect_failures = [aws_launch_template.guest]
+}
+
+run "reject_fallback_not_starting_with_preferred_size" {
+  command = plan
+  variables {
+    allowed_sizes  = ["t3.small", "t3a.small"]
+    fallback_sizes = ["t3a.small", "t3.small"]
+  }
+  expect_failures = [aws_launch_template.guest]
 }

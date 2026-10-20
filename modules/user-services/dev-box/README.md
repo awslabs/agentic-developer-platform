@@ -178,7 +178,11 @@ synchronous refusal (`UnauthorizedOperation`, `InvalidParameter*`,
 `InsufficientInstanceCapacity`, `MissingParameter`) launched nothing: the
 operation becomes `failed` with `error_class = provider_refused:<Code>`, a
 `launch_refused` event is recorded and the box stays `requested` with observed
-state `unknown`, so the owner may release or replace it. A launch EC2 accepts
+state `unknown`, so the owner may release or replace it — or, for a failed
+setup, simply ensure again (see *Capacity fallback* below). Two refusals are
+tried further before that: `InsufficientInstanceCapacity` and `Unsupported`
+(type not offered in that zone) move the launch to the next admitted size, then
+to the next approved subnet. A launch EC2 accepts
 and then ends itself — inventory shows `shutting-down`/`terminated`, or
 `stopped` with a `StateReason` other than `Client.UserInitiatedShutdown` (for
 example `Client.InvalidKMSKey.InvalidState`) — is `failed` the same way with
@@ -207,6 +211,37 @@ inventory read that errors, keeps the release `unknown` with
 changes an operation writes
 one structured line (`operation_id`, action, status, progress, error class,
 provider code) to the controller pod log.
+
+### Capacity fallback (#8423)
+
+A release carries an ordered launch plan: `fallback_sizes` (the template's size
+first, then the other `allowed_sizes`, in the order the tfvars list them or as
+`fallback_sizes` overrides) and `private_subnets` (the template's subnet first,
+then `private_subnet_ids`, each with its availability zone from
+`data.aws_subnet`). The controller tries every size within a subnet before the
+next subnet, so a box lands in the template's zone whenever any admitted size
+is available there. A **replace** only varies the size: the retained workspace
+disk pins the zone (EBS volumes never leave it), and a plan with no approved
+subnet in that zone fails the replace with `workspace_zone_unavailable` and no
+provider call. Each fallback attempt carries a fresh `ClientToken` derived from
+the operation's token and the attempt index, committed (with the size on the
+instance row and a `launch_capacity_fallback` event) **before** it is sent, so a
+controller that dies between attempts re-sends exactly that attempt with its own
+token — the #8037 rule that an uncertain send is never replayed under a new
+token holds, because only a *definite* refusal advances the plan. When the plan
+is exhausted the operation fails as before and the controller log names every
+`(size, zone)` refused. The guest/controller IAM admits exactly the plan
+(`ec2:InstanceType` list, one subnet ARN per approved subnet), `runtime.py`
+verifies that, and usage is priced at the rate of the size that launched
+(`instance_hour_rates_usd`, a size without an entry inherits
+`instance_hour_rate_usd`).
+
+A **setup** whose launch was refused (`provider_refused:*`, `launch_unconfirmed`,
+`launch_abandoned`, `workspace_zone_unavailable`) with no machine recorded is
+retried by `POST /cloud-desktops/ensure`: the box advances a generation and a new
+setup is admitted under the normal capacity check (`setup_retry_admitted`
+event). The Dev Box page's failure alert offers that Retry. A failed replace is
+not retried this way; the owner releases or waits for the next tick as before.
 
 ### Recovery after a controller restart
 
@@ -421,7 +456,7 @@ this host** → **starting Crew** → Crew ready.
 | Stopped | **Start and open my Dev Box** (primary); Replace, Release | `boxState()` in `useDevBox.ts` |
 | Running | **Open my Dev Box** (primary) with the Crew-target state as help text (*Crew is ready on this host* / *Crew is installed; opening the box enrolls this host automatically* / *lease fenced…*); Connect via SSH (alias `adp-devbox-<name>`, prerequisites, copyable `adp update` / `adp devbox ssh-config <name>` / `adp devbox ssh <name>`, VS Code Remote - SSH hint), Stop, Replace (**disabled**: the API requires a stopped, verified workspace), Release; status/observed/desired, generation, template + revision, lease countdown, resources, bootstrap receipt when the desktop read carries `crew_bootstrap_receipt` | desktop read, `GET /crew/target`, `GET …/resources` |
 | Transitioning (`requested` launch, replace in flight, start/stop admitted but not yet observed) | **Open my Dev Box** (joins the in-flight operation) + Refresh; status line | `boxState()` |
-| Failed | Release only | — |
+| Failed | Release only; a setup whose launch EC2 refused stays `requested` and the failure alert's **Retry** admits a fresh setup (#8423) | `boxState()`; `ensure` |
 | Failure | Named: operation `desktop_operation_failed — <error_class> at step “<progress>”`, `Host enrollment refused: …`, server `detail` for 403/409 refusals, the blocked-migration sentence for `crew_migration_blocked`; Retry. No raw JSON | `OperationResponse`, enrollment routes |
 | Release | Modal that refuses to submit until **retain** or **delete** is chosen | `ReleaseRequest {workspace_retention}` |
 | Admin (org/platform admin only) | Read-only "Release values": bootstrap mode, template + revision, admission. Image revision, profile revision and model pin are SSM-only and are not exposed by the owner API | desktop/policy reads |

@@ -138,3 +138,18 @@ def test_user_data_context_without_its_pins_is_refused():
     with pytest.raises(ValueError, match="Crew bundle digest"):
         MODULE.build_manifest(outputs(crew_profile_revision="crew-r1", crew_bootstrap="user-data"),
                               source_revision=SOURCE, infra_sha256="d" * 64, module_sha256="e" * 64)
+
+
+def test_launch_plan_from_the_foundation_outputs_enters_the_manifest():
+    plain = MODULE.build_manifest(outputs(), source_revision=SOURCE, infra_sha256="1" * 64, module_sha256="2" * 64)
+    assert not {"fallback_sizes", "instance_hour_rates_usd", "private_subnets"} & set(plain)
+    planned = MODULE.build_manifest(outputs(
+        allowed_sizes=["m6a.xlarge", "m6i.xlarge"], instance_size="m6a.xlarge",
+        fallback_sizes=["m6a.xlarge", "m6i.xlarge"],
+        instance_hour_rates_usd={"m6a.xlarge": "0.1728", "m6i.xlarge": "0.192"},
+        private_subnets=[{"subnet_id": "subnet-0123456789abcdef0", "availability_zone": "us-east-1a"},
+                         {"subnet_id": "subnet-0fedcba9876543210", "availability_zone": "us-east-1b"}],
+    ), source_revision=SOURCE, infra_sha256="1" * 64, module_sha256="2" * 64)
+    assert planned["fallback_sizes"] == ["m6a.xlarge", "m6i.xlarge"]
+    assert planned["instance_hour_rates_usd"] == {"m6a.xlarge": "0.1728", "m6i.xlarge": "0.192"}
+    assert [item["availability_zone"] for item in planned["private_subnets"]] == ["us-east-1a", "us-east-1b"]

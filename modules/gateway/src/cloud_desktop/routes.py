@@ -328,7 +328,53 @@ async def ensure_box(
     if box.status == "running" and box.observed_state == "running" and box.desired_state == "running":
         response.status_code = status.HTTP_200_OK
         return EnsureResponse(desktop_id=box.id, operation_id=None, status="succeeded", progress="last_observed_running")
+    if await setup_launch_failed(db, box):
+        # #8423: the provider refused the launch (or it was never confirmed) and nothing exists for this
+        # generation, so a new ensure is a retry: a fresh setup on the next generation, under the same
+        # capacity rules as the first. Replace failures are not retried here (they rebind to the
+        # previous machine); a succeeded-but-unverified operation keeps the 409 below.
+        policy = await policy_for_update(db, context.org_id, deployment)
+        # The box already holds its live and running slot (desired running since the first setup).
+        await check_capacity(db, policy, deployment, new_box=False, admitted=True)
+        box.machine_generation = advance_owner_generation(await lock_owner_generation(db, context.org_id, user_id))
+        box.observed_state = "unknown"
+        box.status = "requested"
+        box.desired_state = "running"
+        box.lease_expires_at = datetime.now(UTC) + timedelta(minutes=policy.max_lease_minutes)
+        box.last_activity_at = datetime.now(UTC)
+        operation = await save_operation(db, box, "setup", idempotency_key, digest("setup", request.model_dump()))
+        db.add(DevBoxEvent(id=new_uuid(), **scope(box), operation_id=operation.id, event_type="setup_retry_admitted"))
+        await db.commit()
+        return receipt(operation)
     raise HTTPException(409, "The canonical desktop state has not been verified")
+
+
+LAUNCH_FAILURE_CLASSES = ("launch_unconfirmed", "launch_abandoned", "workspace_zone_unavailable")
+
+
+async def setup_launch_failed(db: AsyncSession, box: DevBox) -> bool:
+    """True when the box never got a machine because its latest operation, a setup, failed at the launch (#8423)."""
+    if box.status != "requested":
+        return False
+    latest = await db.scalar(
+        select(DevBoxOperation)
+        .where(DevBoxOperation.box_id == box.id)
+        .order_by(DevBoxOperation.created_at.desc(), DevBoxOperation.id.desc())
+        .limit(1)
+    )
+    if latest is None or latest.action != "setup" or latest.status != "failed":
+        return False
+    failure = latest.error_class or ""
+    if not (failure.startswith("provider_refused:") or failure in LAUNCH_FAILURE_CLASSES):
+        return False
+    launched = await db.scalar(
+        select(DevBoxInstance.id).where(
+            DevBoxInstance.box_id == box.id,
+            DevBoxInstance.machine_generation == box.machine_generation,
+            DevBoxInstance.provider_instance_id.is_not(None),
+        )
+    )
+    return launched is None
 
 
 @router.post("", response_model=OperationResponse, status_code=status.HTTP_202_ACCEPTED)

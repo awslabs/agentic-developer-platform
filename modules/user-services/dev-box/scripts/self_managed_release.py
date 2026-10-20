@@ -87,6 +87,17 @@ def dispatch_from_outputs(outputs: dict, *, source_revision: str, infra_sha256: 
     for key in ("run_table_arn", "run_table_kms_key_arn", "gateway_execute_arn", "crew_profile_revision", "crew_model_id"):
         if context.get(key):
             dispatch[key] = context[key]
+    # Capacity fallback (#8423): the ordered launch plan Terraform derived from
+    # fallback_sizes / private_subnet_ids / instance_hour_rates_usd. Older foundation
+    # outputs without these keys produce the one-size, one-subnet manifest as before.
+    if context.get("fallback_sizes"):
+        dispatch["fallback_sizes"] = list(context["fallback_sizes"])
+    if context.get("instance_hour_rates_usd"):
+        dispatch["instance_hour_rates_usd"] = dict(context["instance_hour_rates_usd"])
+    if context.get("private_subnets"):
+        dispatch["private_subnets"] = [
+            {"subnet_id": item["subnet_id"], "availability_zone": item["availability_zone"]} for item in context["private_subnets"]
+        ]
     # Crew bootstrap (#8055): user-data mode pins the bundle the guest installs at first
     # boot; image mode adds nothing, so the manifest digest is unchanged.
     if context.get("crew_bootstrap") == "user-data":

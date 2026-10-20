@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
 
 from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy import select
@@ -33,6 +34,22 @@ def snapshot(ec2, resource, tags):
     return recorded
 
 
+def instance_rate(policy, instance, launch_template):
+    """Hourly rate of the size that actually launched (#8423), else the policy's preferred-size rate.
+
+    A capacity fallback may launch a different admitted size than the template's; the release
+    manifest prices every size in the plan, and the instance row records which one it got.
+    """
+    rates = getattr(launch_template, "instance_hour_rates_usd", None) or {}
+    size = getattr(instance, "instance_size", None)
+    if size and size in rates:
+        try:
+            return Decimal(str(rates[size]))
+        except (InvalidOperation, ValueError):
+            return None
+    return policy.instance_hour_rate_usd
+
+
 async def observe_resource(session_factory, ec2, resource_id, launch_template, *, now=None):
     now = now or datetime.now(UTC)
     async with session_factory() as db:
@@ -52,7 +69,7 @@ async def observe_resource(session_factory, ec2, resource_id, launch_template, *
         provider_id = resource.provider_resource_id
         kind = resource.resource_kind
         rate = {
-            "instance": policy.instance_hour_rate_usd,
+            "instance": instance_rate(policy, instance, launch_template),
             "workspace_disk": policy.disk_gb_hour_rate_usd,
             "snapshot": policy.snapshot_gb_hour_rate_usd,
         }.get(kind)

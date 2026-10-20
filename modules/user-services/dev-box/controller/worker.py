@@ -260,6 +260,24 @@ def validate_release(manifest, outputs, deployment_id):
         or not re.fullmatch(r"[0-9a-f]{40}", manifest.get("crew_source_revision") or "")
     ):
         raise ValueError("Controller Crew user-data bootstrap is not pinned")
+    # Capacity fallback (#8423): the manifest's ordered plan, defaulting to the template's
+    # own size and subnet. The plan must start with the template's values, and every size
+    # must carry a rate, or the release is refused before any launch.
+    fallback_sizes = tuple(manifest.get("fallback_sizes") or [manifest["instance_size"]])
+    subnets = tuple(
+        (item["subnet_id"], item.get("availability_zone"))
+        for item in (manifest.get("private_subnets") or [{"subnet_id": manifest.get("private_subnet_id")}])
+    )
+    rates = dict(manifest.get("instance_hour_rates_usd") or {})
+    allowed_sizes = manifest.get("allowed_sizes") or [manifest["instance_size"]]
+    if (fallback_sizes[0] != manifest["instance_size"] or len(set(fallback_sizes)) != len(fallback_sizes)
+            or subnets[0][0] != manifest.get("private_subnet_id") or len({subnet for subnet, _ in subnets}) != len(subnets)
+            or any(size not in allowed_sizes for size in fallback_sizes)
+            or (rates and any(size not in rates for size in fallback_sizes))):
+        raise ValueError("Controller launch plan differs from approved release")
+    guest_security_group_id = outputs.get("guest_security_group_id", {}).get("value")
+    if len(subnets) > 1 and not str(guest_security_group_id or "").startswith("sg-"):
+        raise ValueError("Controller subnet fallback requires the guest security group")
     return LaunchTemplate(
         template_id=outputs["launch_template_id"]["value"],
         version=str(outputs["launch_template_version"]["value"]),
@@ -268,6 +286,10 @@ def validate_release(manifest, outputs, deployment_id):
         image_id=manifest["image_id"],
         revision=manifest["template_revision"],
         instance_size=manifest["instance_size"],
+        fallback_sizes=fallback_sizes,
+        subnets=subnets,
+        security_group_id=guest_security_group_id,
+        instance_hour_rates_usd=rates,
         disk_gb=manifest["workspace_disk_gb"],
         kms_key_arn=manifest["kms_key_arn"],
         profile_revision=manifest.get("crew_profile_revision"),

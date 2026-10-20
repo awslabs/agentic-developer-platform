@@ -285,3 +285,43 @@ def test_image_mode_refuses_stray_bundle_inputs(dispatch):
     dispatch["crew_bundle_sha256"] = BUNDLE_SHA
     with pytest.raises(ValueError, match="require user-data bootstrap"):
         MODULE.create_manifest(dispatch, "a" * 40, "b" * 40)
+
+
+# --- Capacity fallback plan (#8423) --------------------------------------------------------------
+
+PLAN = {
+    "fallback_sizes": ["t3.small", "t3a.small"],
+    "instance_hour_rates_usd": {"t3a.small": "0.0188", "t3.small": "0.0208"},
+    "private_subnets": [
+        {"subnet_id": "subnet-0123456789abcdef0", "availability_zone": "us-east-1a"},
+        {"subnet_id": "subnet-0fedcba9876543210", "availability_zone": "us-east-1b"},
+    ],
+}
+
+
+def test_launch_plan_is_opt_in_and_canonical(dispatch):
+    without = MODULE.create_manifest(dict(dispatch), "a" * 40, "b" * 40)
+    assert not {"fallback_sizes", "instance_hour_rates_usd", "private_subnets"} & set(without)
+    planned = MODULE.create_manifest({**dispatch, "allowed_sizes": ["t3.small", "t3a.small"], **PLAN}, "a" * 40, "b" * 40)
+    assert planned["fallback_sizes"] == ["t3.small", "t3a.small"]
+    assert list(planned["instance_hour_rates_usd"]) == ["t3.small", "t3a.small"]
+    assert planned["private_subnets"] == PLAN["private_subnets"]
+    assert planned["manifest_sha256"] != without["manifest_sha256"]
+
+
+@pytest.mark.parametrize("field, value, message", [
+    ("fallback_sizes", ["t3a.small", "t3.small"], "fallback instance sizes"),      # must start with the template's size
+    ("fallback_sizes", ["t3.small", "t3.large"], "fallback instance sizes"),       # only admitted sizes
+    ("fallback_sizes", ["t3.small", "t3.small"], "fallback instance sizes"),       # no duplicates
+    ("fallback_sizes", [], "fallback instance sizes"),
+    ("instance_hour_rates_usd", {"t3.small": "0.0208"}, "instance hour rates"),    # every fallback size priced
+    ("instance_hour_rates_usd", {"t3.small": "x", "t3a.small": "0.0188"}, "instance hour rates"),
+    ("instance_hour_rates_usd", {"t3.small": "0.0208", "t3a.small": "0.0188", "t3.large": "0.1"}, "instance hour rates"),
+    ("private_subnets", [{"subnet_id": "subnet-0fedcba9876543210", "availability_zone": "us-east-1b"}], "private subnets"),  # template subnet first
+    ("private_subnets", [{"subnet_id": "subnet-0123456789abcdef0", "availability_zone": "us-east-1a"}, {"subnet_id": "subnet-0123456789abcdef0", "availability_zone": "us-east-1a"}], "private subnets"),
+    ("private_subnets", [{"subnet_id": "subnet-0123456789abcdef0", "availability_zone": "nowhere"}], "private subnets"),
+    ("private_subnets", [{"subnet_id": "subnet-0123456789abcdef0"}], "private subnets"),
+])
+def test_invalid_launch_plan_is_refused(dispatch, field, value, message):
+    with pytest.raises(ValueError, match=message):
+        MODULE.create_manifest({**dispatch, "allowed_sizes": ["t3.small", "t3a.small"], **PLAN, field: value}, "a" * 40, "b" * 40)

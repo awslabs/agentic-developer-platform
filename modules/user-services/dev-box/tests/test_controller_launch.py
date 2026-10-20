@@ -728,7 +728,235 @@ def test_controller_carries_only_approved_image_profile_revision():
 
 def test_launch_tags_instance_volume_and_primary_interface(tmp_path):
     """The controller policy requires ownership request tags on instance, volume and ENI."""
-    import inspect
+    template = MODULE.LaunchTemplate("lt-example", "4", "us-east-1", instance_size="t3.small")
+    arguments = MODULE.run_instances_arguments(template, "a" * 64, [{"Key": "adp:box-id", "Value": "box"}], ("t3.small", None, None))
+    assert [item["ResourceType"] for item in arguments["TagSpecifications"]] == ["instance", "volume", "network-interface"]
+    assert "InstanceType" not in arguments and "NetworkInterfaces" not in arguments
 
-    source = inspect.getsource(MODULE.reconcile_setup)
-    assert '("instance", "volume", "network-interface")' in source
+
+# --- Capacity fallback (#8423) -----------------------------------------------------------------
+
+PLAN = MODULE.LaunchTemplate(
+    "lt-example", "4", "us-east-1", account_id="000000000000", instance_size="t3.small",
+    fallback_sizes=("t3.small", "t3a.small"), subnets=(("subnet-a", "us-east-1a"), ("subnet-b", "us-east-1b")),
+    security_group_id="sg-guest", instance_hour_rates_usd={"t3.small": "0.10", "t3a.small": "0.09"},
+)
+
+
+def attempt_of(call):
+    """(InstanceType override, SubnetId override) of one recorded RunInstances call; None = the template's own."""
+    interfaces = call.get("NetworkInterfaces")
+    return call.get("InstanceType"), interfaces[0]["SubnetId"] if interfaces else None
+
+
+class CapacityEC2(FakeEC2):
+    """RunInstances refuses the listed (type, subnet) attempts with InsufficientInstanceCapacity; any other launches."""
+
+    def __init__(self, refuse, code="InsufficientInstanceCapacity"):
+        super().__init__()
+        self.refuse = set(refuse)
+        self.code = code
+        self.lose_response = False
+
+    def run_instances(self, **kwargs):
+        from botocore.exceptions import ClientError
+
+        if attempt_of(kwargs) in self.refuse:
+            self.calls.append(kwargs)
+            raise ClientError({"Error": {"Code": self.code, "Message": "no capacity"}}, "RunInstances")
+        self.visible = True
+        return super().run_instances(**kwargs)
+
+
+def test_launch_attempts_vary_size_within_a_subnet_before_the_next_subnet_and_honour_the_disk_zone():
+    assert MODULE.launch_attempts(PLAN) == [
+        ("t3.small", "subnet-a", "us-east-1a"), ("t3a.small", "subnet-a", "us-east-1a"),
+        ("t3.small", "subnet-b", "us-east-1b"), ("t3a.small", "subnet-b", "us-east-1b"),
+    ]
+    # A retained workspace disk pins its zone: a replace never leaves it.
+    assert MODULE.launch_attempts(PLAN, zone="us-east-1b") == [("t3.small", "subnet-b", "us-east-1b"), ("t3a.small", "subnet-b", "us-east-1b")]
+    assert MODULE.launch_attempts(PLAN, zone="us-east-1c") == []
+    # A release without a plan is exactly the template's own launch, whatever the zone.
+    bare = MODULE.LaunchTemplate("lt-example", "4", "us-east-1", instance_size="t3.small")
+    assert MODULE.launch_attempts(bare) == [("t3.small", None, None)]
+    assert MODULE.launch_attempts(bare, zone="us-east-1a") == [("t3.small", None, None)]
+
+
+def test_attempt_tokens_are_distinct_and_derived_from_the_operation_token():
+    base = "a" * 64
+    tokens = [MODULE.attempt_token(base, index) for index in range(4)]
+    assert tokens[0] == base and len(set(tokens)) == 4 and all(len(token) == 64 for token in tokens)
+    reference = type("Operation", (), {"provider_token": base, "provider_request_ref": f"launch:{base}#2"})()
+    assert MODULE.launch_reference(reference) == (base, 2)
+    reference.provider_request_ref = "i-observed"
+    assert MODULE.launch_reference(reference) == (base, 0)
+
+
+def test_run_instances_arguments_override_only_what_differs_from_the_template():
+    tag_list = [{"Key": "adp:box-id", "Value": "box"}]
+    first = MODULE.run_instances_arguments(PLAN, "t" * 64, tag_list, ("t3.small", "subnet-a", "us-east-1a"))
+    assert "InstanceType" not in first and "NetworkInterfaces" not in first and first["ClientToken"] == "t" * 64
+    other_size = MODULE.run_instances_arguments(PLAN, "t" * 64, tag_list, ("t3a.small", "subnet-a", "us-east-1a"))
+    assert other_size["InstanceType"] == "t3a.small" and "NetworkInterfaces" not in other_size
+    other_subnet = MODULE.run_instances_arguments(PLAN, "t" * 64, tag_list, ("t3.small", "subnet-b", "us-east-1b"))
+    assert other_subnet["NetworkInterfaces"] == [{"DeviceIndex": 0, "SubnetId": "subnet-b", "Groups": ["sg-guest"], "AssociatePublicIpAddress": False}]
+    assert "InstanceType" not in other_subnet
+
+
+@pytest.mark.asyncio
+async def test_capacity_refusal_falls_back_to_the_next_admitted_size_with_a_fresh_token(controller_database, caplog):
+    import logging
+
+    ec2 = CapacityEC2(refuse={(None, None)})
+    with caplog.at_level(logging.INFO, logger=MODULE.__name__):
+        assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "worker-one", PLAN)
+    assert [attempt_of(call) for call in ec2.calls] == [(None, None), ("t3a.small", None)]
+    base = "a" * 64
+    assert ec2.calls[0]["ClientToken"] == base
+    assert ec2.calls[1]["ClientToken"] == MODULE.attempt_token(base, 1) != base
+    operation, box, events = await read_operation(controller_database)
+    assert operation.status == "succeeded" and operation.error_class is None
+    assert operation.provider_token == MODULE.attempt_token(base, 1)
+    assert operation.provider_request_ref == "i-owned-example"
+    assert box.status == "running"
+    assert events == ["launch_capacity_fallback"]
+    async with controller_database() as session:
+        instance = await session.scalar(select(DevBoxInstance))
+        assert instance.instance_size == "t3a.small" and instance.provider_instance_id == "i-owned-example"
+    line = next(record for record in caplog.records if "operation_id=operation" in record.getMessage())
+    assert "status=succeeded" in line.getMessage() and "launched=True" in line.getMessage()
+
+
+@pytest.mark.asyncio
+async def test_fresh_box_falls_back_to_the_next_approved_subnet_once_every_size_in_the_first_is_refused(controller_database):
+    ec2 = CapacityEC2(refuse={(None, None), ("t3a.small", None)})
+    assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "worker-one", PLAN)
+    assert [attempt_of(call) for call in ec2.calls] == [(None, None), ("t3a.small", None), (None, "subnet-b")]
+    assert ec2.calls[2]["NetworkInterfaces"][0]["Groups"] == ["sg-guest"]
+    assert len({call["ClientToken"] for call in ec2.calls}) == 3
+    operation, _, events = await read_operation(controller_database)
+    assert operation.status == "succeeded"
+    assert events == ["launch_capacity_fallback", "launch_capacity_fallback"]
+    async with controller_database() as session:
+        instance = await session.scalar(select(DevBoxInstance))
+        assert instance.instance_size == "t3.small"
+
+
+@pytest.mark.asyncio
+async def test_exhausted_plan_fails_once_naming_every_refused_attempt(controller_database, caplog):
+    import logging
+
+    ec2 = CapacityEC2(refuse={(None, None), ("t3a.small", None), (None, "subnet-b"), ("t3a.small", "subnet-b")})
+    with caplog.at_level(logging.INFO, logger=MODULE.__name__):
+        assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "worker-one", PLAN)
+    assert len(ec2.calls) == 4 and len({call["ClientToken"] for call in ec2.calls}) == 4
+    operation, box, events = await read_operation(controller_database)
+    assert operation.status == "failed"
+    assert operation.error_class == "provider_refused:InsufficientInstanceCapacity"
+    assert box.status == "requested" and box.observed_state == "unknown"
+    assert events == ["launch_capacity_fallback"] * 3 + ["launch_refused"]
+    line = next(record for record in caplog.records if "status=failed" in record.getMessage())
+    message = line.getMessage()
+    assert "EC2 refused every approved launch" in message and "t3a.small in us-east-1b (InsufficientInstanceCapacity)" in message
+    # Terminal: never claimed or sent again.
+    assert not await MODULE.reconcile_setup(controller_database, ec2, "operation", "worker-two", PLAN)
+    assert len(ec2.calls) == 4
+
+
+@pytest.mark.asyncio
+async def test_other_refusals_do_not_fall_back(controller_database):
+    ec2 = CapacityEC2(refuse={(None, None)}, code="UnauthorizedOperation")
+    assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "worker-one", PLAN)
+    assert len(ec2.calls) == 1
+    operation, _, events = await read_operation(controller_database)
+    assert operation.status == "failed" and operation.error_class == "provider_refused:UnauthorizedOperation"
+    assert events == ["launch_refused"]
+
+
+@pytest.mark.asyncio
+async def test_a_lost_response_after_a_fallback_is_re_sent_with_the_rotated_token_only(controller_database):
+    """#8037 invariant after #8423: the attempt that may have reached EC2 is re-sent with ITS token, never a new one."""
+
+    class LosingAfterFallback(CapacityEC2):
+        def run_instances(self, **kwargs):
+            if attempt_of(kwargs) == ("t3a.small", None) and len([call for call in self.calls if attempt_of(call) == ("t3a.small", None)]) == 0:
+                self.calls.append(kwargs)
+                FakeEC2.run_instances(self, **{**kwargs})  # EC2 accepted it; the response is lost
+                raise ConnectionError("the provider response was lost")
+            return super().run_instances(**kwargs)
+
+    ec2 = LosingAfterFallback(refuse={(None, None)})
+    ec2.lose_response = False
+    assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "worker-one", PLAN)
+    operation, _, events = await read_operation(controller_database)
+    base = "a" * 64
+    assert operation.status == "unknown" and operation.error_class == "provider_unknown"
+    assert operation.provider_token == MODULE.attempt_token(base, 1) and operation.provider_request_ref == f"launch:{base}#1"
+    assert events == ["launch_capacity_fallback"]
+    # Next tick: the same rotated token goes out again; EC2 de-duplicates and the instance is observed.
+    ec2.visible = True
+    assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "worker-one", PLAN)
+    assert [attempt_of(call) for call in ec2.calls] == [(None, None), ("t3a.small", None), ("t3a.small", None)]
+    assert ec2.calls[1]["ClientToken"] == ec2.calls[2]["ClientToken"] == MODULE.attempt_token(base, 1)
+    operation, _, _ = await read_operation(controller_database)
+    assert operation.status == "succeeded"
+
+
+def test_instance_rate_prices_the_launched_size_and_falls_back_to_the_policy_rate():
+    from decimal import Decimal
+    from types import SimpleNamespace
+
+    from controller.usage import instance_rate
+
+    policy = SimpleNamespace(instance_hour_rate_usd=Decimal("0.10"))
+    assert instance_rate(policy, SimpleNamespace(instance_size="t3a.small"), PLAN) == Decimal("0.09")
+    assert instance_rate(policy, SimpleNamespace(instance_size="t3.small"), PLAN) == Decimal("0.10")
+    assert instance_rate(policy, SimpleNamespace(instance_size="t3.large"), PLAN) == Decimal("0.10")
+    assert instance_rate(policy, SimpleNamespace(instance_size=None), PLAN) == Decimal("0.10")
+    bare = MODULE.LaunchTemplate("lt-example", "4", "us-east-1", instance_size="t3.small")
+    assert instance_rate(policy, SimpleNamespace(instance_size="t3a.small"), bare) == Decimal("0.10")
+
+
+def test_controller_release_carries_the_launch_plan_and_refuses_a_plan_that_disagrees_with_the_template():
+    import hashlib
+    import json
+
+    from controller.worker import validate_release
+
+    manifest = {"component": "dev-box", "deployment_id": "example-deployment", "account_id": "000000000000",
+                "image_id": "ami-example", "source_revision": "a" * 40, "template_revision": "r1", "dashboard_enabled": False,
+                "region": "us-east-1", "instance_size": "t3.small", "workspace_disk_gb": 40, "kms_key_arn": "arn:example",
+                "allowed_sizes": ["t3.small", "t3a.small"], "private_subnet_id": "subnet-a",
+                "fallback_sizes": ["t3.small", "t3a.small"], "instance_hour_rates_usd": {"t3.small": "0.10", "t3a.small": "0.09"},
+                "private_subnets": [{"subnet_id": "subnet-a", "availability_zone": "us-east-1a"}, {"subnet_id": "subnet-b", "availability_zone": "us-east-1b"}]}
+    outputs = {field: {"value": value} for field, value in {
+        "image_id": "ami-example", "source_revision": "a" * 40, "template_revision": "r1",
+        "launch_template_id": "lt-example", "launch_template_version": 4, "guest_security_group_id": "sg-guest",
+    }.items()}
+
+    def seal():
+        manifest["manifest_sha256"] = hashlib.sha256(json.dumps({
+            field: value for field, value in manifest.items() if field != "manifest_sha256"
+        }, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+    seal()
+    template = validate_release(manifest, outputs, "example-deployment")
+    assert template.fallback_sizes == ("t3.small", "t3a.small")
+    assert template.subnets == (("subnet-a", "us-east-1a"), ("subnet-b", "us-east-1b"))
+    assert template.security_group_id == "sg-guest" and template.instance_hour_rates_usd == {"t3.small": "0.10", "t3a.small": "0.09"}
+    for change in (
+        {"fallback_sizes": ["t3a.small", "t3.small"]},
+        {"fallback_sizes": ["t3.small", "t3.large"]},
+        {"private_subnets": [{"subnet_id": "subnet-b", "availability_zone": "us-east-1b"}]},
+        {"instance_hour_rates_usd": {"t3.small": "0.10"}},
+    ):
+        tampered = dict(manifest)
+        tampered.update(change)
+        tampered.pop("manifest_sha256")
+        tampered["manifest_sha256"] = hashlib.sha256(json.dumps(tampered, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        with pytest.raises(ValueError, match="launch plan"):
+            validate_release(tampered, outputs, "example-deployment")
+    # A subnet fallback without the guest group has nothing to put on the overriding interface.
+    outputs.pop("guest_security_group_id")
+    with pytest.raises(ValueError, match="guest security group"):
+        validate_release(manifest, outputs, "example-deployment")

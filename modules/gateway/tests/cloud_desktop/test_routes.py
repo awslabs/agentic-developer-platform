@@ -691,6 +691,68 @@ async def test_refused_launch_fails_operation_and_owner_can_release(database, mo
 
 
 @pytest.mark.asyncio
+async def test_ensure_retries_a_refused_setup_launch_on_a_new_generation(database, monkeypatch):
+    """#8423: a launch EC2 refused leaves nothing behind, so the next ensure is a fresh setup, not a 409."""
+    from botocore.exceptions import ClientError
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3] / "user-services" / "dev-box"))
+    from controller.launch import LaunchTemplate
+    from controller.worker import scan_once
+
+    class RefusingEC2(FakeEC2):
+        def run_instances(self, **kwargs):
+            self.launches.append(kwargs)
+            raise ClientError({"Error": {"Code": "InsufficientInstanceCapacity", "Message": "no capacity"}}, "RunInstances")
+
+    async with database() as db:
+        template = await db.get(DevBoxTemplate, "t1")
+        template.image_ref = "ami-example"
+        await db.commit()
+    http = client(database, context("alice-sub"))
+
+    def ensure(key):
+        return http.post("/cloud-desktops/ensure", headers={"Idempotency-Key": key}, json={"template": "assistant", "profile": "crew"})
+
+    first = ensure("ensure-first")
+    assert first.status_code == 202, first.text
+    identifier = first.json()["desktop_id"]
+    launch_template = LaunchTemplate("lt-example", "1", "us-east-1", "ami-example", "r1", "small", 30, "kms-example")
+    assert await scan_once(database, RefusingEC2(), FakeSSM(), "test-deployment", launch_template, "worker-one") == 1
+    failed = http.get(f"/cloud-desktops/{identifier}/operations/{first.json()['operation_id']}").json()
+    assert failed["status"] == "failed" and failed["error_class"] == "provider_refused:InsufficientInstanceCapacity"
+    before = http.get(f"/cloud-desktops/{identifier}").json()
+    assert before["status"] == "requested" and before["machine_generation"] == 1
+
+    retry = ensure("ensure-retry")
+    assert retry.status_code == 202, retry.text
+    assert retry.json()["desktop_id"] == identifier and retry.json()["operation_id"] != first.json()["operation_id"]
+    assert retry.json()["status"] == "pending"
+    after = http.get(f"/cloud-desktops/{identifier}").json()
+    assert after["status"] == "requested" and after["desired_state"] == "running" and after["machine_generation"] == 2
+    async with database() as db:
+        assert await db.scalar(select(func.count(DevBox.id))) == 1
+        operations = list(await db.scalars(select(DevBoxOperation).where(DevBoxOperation.box_id == identifier).order_by(DevBoxOperation.created_at)))
+        assert [(item.action, item.status, item.machine_generation) for item in operations] == [("setup", "failed", 1), ("setup", "pending", 2)]
+        events = list(await db.scalars(select(DevBoxEvent.event_type).where(DevBoxEvent.box_id == identifier).order_by(DevBoxEvent.created_at)))
+        assert events == ["setup_admitted", "launch_refused", "setup_admitted", "setup_retry_admitted"]
+    # The retried launch runs like any first launch, on the new generation.
+    ec2 = FakeEC2()
+    ec2.lose_response = False
+    ec2.visible = True
+    assert await scan_once(database, ec2, FakeSSM(), "test-deployment", launch_template, "worker-two") == 1
+    assert http.get(f"/cloud-desktops/{identifier}").json()["status"] == "running"
+    assert ensure("ensure-after-running").status_code == 200
+    # A failed setup that did launch a machine EC2 then ended is not retried here: the owner releases it.
+    async with database() as db:
+        box = await db.get(DevBox, identifier)
+        box.status, box.observed_state = "requested", "unknown"
+        operation = await db.scalar(select(DevBoxOperation).where(DevBoxOperation.machine_generation == 2))
+        operation.status, operation.error_class = "failed", "provider_refused:Client.InvalidKMSKey.InvalidState"
+        await db.commit()
+    assert ensure("ensure-after-terminated").status_code == 409
+
+
+@pytest.mark.asyncio
 async def test_abandoned_unknown_launch_admits_release_but_live_or_fresh_unknown_does_not(database):
     from src.cloud_desktop.routes import DEV_BOX_LAUNCH_RETRY_BOUND
 
