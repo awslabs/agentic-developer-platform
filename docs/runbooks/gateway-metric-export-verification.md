@@ -9,6 +9,255 @@ operator store, never in this repository, PR comments or public logs. The names
 `ADP/Gateway` and `ADP/UnrelatedExample` below illustrate an allowed and unrelated
 namespace; neither selects a deployment.
 
+## Scoped EMF collector repair (#8337)
+
+This is the log/EMF collector path, **not** the direct `PutMetricData`
+permission procedure below. The gateway emits root-level `_aws` in pod stdout,
+but the default Kubernetes log parser delivers it under `log_processed`.
+[`gateway-emf.conf`](../../platform/infra/modules/eks/gateway-emf.conf) routes
+only parsed `BedrockGateway` events from the gateway container to the existing
+application log group using their original `log` value and a per-source
+log stream. A Kubernetes tail tag looks like
+`application.var.log.containers.bedrockgateway-proof_adp-gateway_bedrockgateway-012345.log`:
+the fields are separated by **underscores**, not hyphens. The route also bounds
+its emitter memory, filesystem backlog and CloudWatch output retries. The
+default route keeps other logs in full. Terraform preserves addon configuration during ordinary
+upgrades; the separate [guarded addon command](../../platform/scripts/gateway_emf_addon.py)
+is the **only** step here that can update the addon. Deploying a gateway image or
+merging the PR does not install this collector change. Do not provision another
+collector, test service or logging destination, broaden IAM, or apply the whole
+platform for this repair.
+
+The delivery coordinator selects the **approved** target and update window; the
+human owner accepts the private live evidence. Before updating, privately pin
+the reviewed Git revision and collector-file hash, existing addon version and
+entire configuration, account, region, cluster, actual collector log-delivery
+identity, operator role, and rollback owner. Verify that the installed addon
+supports `containerLogs.fluentBit.config.extraFiles`; inspect its current
+Fluent Bit ConfigMap and confirm `application-log.conf` (including the
+Kubernetes `log_processed` parser) is included before `gateway-emf.conf`.
+Identify the actual Fluent Bit writer rather than assuming the addon service
+account role is its credential source. A denied `PutMetricData` call is **not**
+established by missing EMF datapoints. Stop on an unverified target, unexpected
+addon version, existing `gateway-emf.conf`, conflicting configuration or
+unattributed writer. Check for an already-running matching rollout before
+starting another.
+
+These commands run in **one operator-owned private terminal** at the reviewed
+repository revision, with `adp-cred`, AWS CLI, Python 3 and `jq` installed. Set
+`PRIVATE_DIR` to an access-controlled directory **outside the repository**;
+set `OPERATOR_LABEL`, `EXPECTED_ACCOUNT`, `EXPECTED_ASSUMED_ROLE`, `REGION`
+and `CLUSTER` from the approved private target binding. The expected role is
+the STS assumed-role ARN **without** its final `/session` segment, not the
+collector's role. These are placeholders, not permission to operate on an
+unverified account. Do not paste commands with unset values or publish the
+resulting snapshots, receipts, pod logs or operator identities.
+
+```sh
+umask 077
+mkdir -m 700 -p -- "$PRIVATE_DIR"
+git rev-parse HEAD > "$PRIVATE_DIR/source-revision.txt"
+sha256sum platform/infra/modules/eks/gateway-emf.conf > "$PRIVATE_DIR/collector-hash.txt"
+adp-cred assume --service aws --label "$OPERATOR_LABEL" --exec aws sts get-caller-identity > "$PRIVATE_DIR/operator-identity.json"
+adp-cred assume --service aws --label "$OPERATOR_LABEL" --exec aws eks describe-addon \
+  --region "$REGION" --cluster-name "$CLUSTER" --addon-name amazon-cloudwatch-observability \
+  > "$PRIVATE_DIR/baseline.json"
+```
+
+Privately compare **both** the account and exact assumed operator role with the
+binding before the next step. Confirm the baseline version, active status,
+configuration and writer identity against the approved target; save the
+before-state and evidence destination privately. `prepare` does not contact
+AWS. It refuses stale, unsupported and conflicting configuration and retains
+unrelated annotations and extra collector files.
+
+```sh
+python3 platform/scripts/gateway_emf_addon.py prepare \
+  --baseline "$PRIVATE_DIR/baseline.json" --before "$PRIVATE_DIR/baseline.json" \
+  --output "$PRIVATE_DIR/candidate.json"
+```
+
+Review the private candidate against the before-state: only the
+`containerLogs.fluentBit.config.extraFiles.gateway-emf.conf` member should be
+added. Before the following separately authorized step, the coordinator must
+establish **exclusive mutation ownership of this addon** through the target's
+approved deployment/change-control procedure: observe or stop any matching
+automatic update, confirm no other addon writer is active, and hold that
+ownership through readback or rollback. A Terraform state lock alone does not
+cover this direct EKS API call. If the coordinator cannot establish exclusive
+ownership, do not submit the update. Record the owner and window privately.
+`apply` re-verifies the
+selected role and reads the actual addon twice before calling `UpdateAddon`
+with `resolveConflicts=NONE`; no ambient AWS credentials are used. A stale
+baseline creates **no** receipt and sends **no** update. Immediately before
+submission it fsyncs a private, exclusive-create intent containing the reviewed
+source, target, baseline fingerprint and stable client request token. It never
+retries an unknown outcome. Reserve a fresh receipt filename in a private
+mode-0700 directory for each approved attempt. Do not reuse a receipt name.
+
+```sh
+python3 platform/scripts/gateway_emf_addon.py apply \
+  --baseline "$PRIVATE_DIR/baseline.json" --aws-label "$OPERATOR_LABEL" \
+  --expected-account "$EXPECTED_ACCOUNT" --expected-assumed-role "$EXPECTED_ASSUMED_ROLE" \
+  --region "$REGION" --cluster "$CLUSTER" --receipt "$PRIVATE_DIR/apply-receipt.json"
+```
+
+A receipt starts as an **intent**, not proof that the update was submitted.
+`state=submitted` contains an update ID at `.result.updateId`; `state=unknown`
+or `state=intent` after interruption requires reconciliation, not resubmission.
+Even a matching configuration alone is not proof that the specific update
+succeeded. Privately record the ID when present, then use the same selected
+connection for `eks describe-update`
+and `eks describe-addon`. Poll at most six times, 30 seconds apart (three
+minutes maximum). Require the specific update to report `Successful`, the
+addon to be `ACTIVE`, and the readback JSON to equal the reviewed candidate;
+verify the installed ConfigMap and route after the update. Save the update,
+readback, collector identity and log-stream evidence in the private directory.
+For example, one bounded poll/readback is:
+
+```sh
+adp-cred assume --service aws --label "$OPERATOR_LABEL" --exec aws eks describe-update \
+  --region "$REGION" --cluster-name "$CLUSTER" --name amazon-cloudwatch-observability \
+  --update-id "$(jq -er '.result.updateId' "$PRIVATE_DIR/apply-receipt.json")" \
+  > "$PRIVATE_DIR/update-check.json"
+adp-cred assume --service aws --label "$OPERATOR_LABEL" --exec aws eks describe-addon \
+  --region "$REGION" --cluster-name "$CLUSTER" --addon-name amazon-cloudwatch-observability \
+  > "$PRIVATE_DIR/after.json"
+jq -e --slurpfile expected "$PRIVATE_DIR/candidate.json" \
+  '(.addon.configurationValues | fromjson) == $expected[0]' "$PRIVATE_DIR/after.json" >/dev/null
+```
+
+Do not call an empty or failed query success. If the acknowledgement is lost
+or the process stops after writing intent, use `recover` at the **same pinned
+source revision**, with the **same** private baseline, target, role and receipt:
+
+```sh
+python3 platform/scripts/gateway_emf_addon.py recover \
+  --baseline "$PRIVATE_DIR/baseline.json" --aws-label "$OPERATOR_LABEL" \
+  --expected-account "$EXPECTED_ACCOUNT" --expected-assumed-role "$EXPECTED_ASSUMED_ROLE" \
+  --region "$REGION" --cluster "$CLUSTER" --receipt "$PRIVATE_DIR/apply-receipt.json" \
+  --expected-action apply
+```
+
+For a rollback receipt, use its separate path and `--expected-action revert`.
+Recovery reads the selected identity, specific update status when an ID was
+recorded, and current addon; it writes observations into the protected receipt
+but **never** submits an update. A missing update ID leaves its status unknown:
+coordinate independent investigation of the actual addon and updates before
+any further operation. If the receipt itself is missing, stop and investigate
+privately; never resend the request blindly. An update can race an
+unrelated edit between its final read and the EKS API mutation (there is no
+atomic compare-and-swap). `resolveConflicts=NONE` and two reads do **not**
+provide an atomic stale-writer fence; the exclusive coordinator-owned window
+is required, and this residual race still needs readback. On an unexpected
+readback, conflict or concurrent change, stop, preserve evidence, and seek a
+fresh approved baseline rather
+than overwriting newer configuration.
+
+For live extraction, use the bounded private observation below with
+`NAMESPACE=BedrockGateway` and `METRIC_NAME=ExporterEmitAttempt`: record a
+pre-event baseline, one approved **non-model** producer event and its controlled
+UTC timestamp, then query a narrow new window. Inspect the selected pod's
+stdout, the real collector log stream and ordinary/unrelated log envelopes to
+establish both metric arrival and intact log delivery. A passing local
+serializer test is not live extraction. Keep missing datapoints or damaged
+logs open for the coordinator and human to resolve.
+
+For SCN-03, the delivery coordinator must bind the controlled event to the
+**same reviewed source and addon update** before interpreting datapoints.
+Privately compare `git rev-parse HEAD` and the gateway file SHA-256 with the
+pinned `source-revision.txt` and `collector-hash.txt`, and record the installed
+addon version, successful specific update ID, active configuration and actual
+collector writer identity. Record the UTC timestamp immediately before and
+after exactly one approved non-model producer event, its selected pod and
+source stream, and the precise UTC baseline and post-event query windows.
+Poll the dimensionless `BedrockGateway/ExporterEmitAttempt` query at most six
+times, 30 seconds apart. In the private receipt, store the query arguments,
+observation timestamps, raw metric and log results, expected namespace and
+value, and whether the new datapoint appears **after** the controlled event
+rather than in the baseline. Preserve ordinary and unrelated log envelopes
+from the same observation period and the actual collector identity. A matching
+metric without attributable log evidence, an empty query, or a failed query is
+not live acceptance; stop on a mismatched source, configuration or writer.
+
+After the bounded observation, stop the controlled producer. Record a protected
+cleanup receipt with operator, UTC completion time, event window, temporary
+artifact disposition, final addon version/configuration and log-delivery
+readback, and any rollback update ID and status. If the authorized owner
+requires rollback, use the fresh-snapshot `rollback`/`revert` procedure below,
+verify only the owned routing delta was removed, and retain required audit and
+accounting logs; otherwise explicitly record that the approved routing remains
+installed. Record incomplete cleanup or unavailable readback as open work,
+never as successful acceptance. Keep the entire receipt and evidence location
+private for the coordinator and human reviewer.
+
+For an approved rollback, first stop probe traffic and take a **fresh** private
+addon snapshot. `rollback` prepares a candidate that removes only the still-
+owned gateway file; it refuses changed or originally owned routing and retains
+newer unrelated settings. Inspect the diff and obtain the rollback owner's
+approval before `revert`, which rechecks the live state and identity. Use a
+new receipt name; then apply the same bounded status, readback, ConfigMap and
+log-delivery checks. On interrupted rollback, use read-only `recover` for its
+receipt and `--expected-action revert` before any further mutation. Never
+restore the whole original configuration over later
+changes or erase required audit/accounting logs.
+
+```sh
+adp-cred assume --service aws --label "$OPERATOR_LABEL" --exec aws eks describe-addon \
+  --region "$REGION" --cluster-name "$CLUSTER" --addon-name amazon-cloudwatch-observability \
+  > "$PRIVATE_DIR/rollback-before.json"
+python3 platform/scripts/gateway_emf_addon.py rollback \
+  --baseline "$PRIVATE_DIR/baseline.json" --before "$PRIVATE_DIR/rollback-before.json" \
+  --output "$PRIVATE_DIR/rollback-candidate.json"
+python3 platform/scripts/gateway_emf_addon.py revert \
+  --baseline "$PRIVATE_DIR/baseline.json" --aws-label "$OPERATOR_LABEL" \
+  --expected-account "$EXPECTED_ACCOUNT" --expected-assumed-role "$EXPECTED_ASSUMED_ROLE" \
+  --region "$REGION" --cluster "$CLUSTER" --receipt "$PRIVATE_DIR/revert-receipt.json"
+```
+
+Hand the coordinator a protected receipt of before/after and actual writer
+identities, reviewed source and addon version, update/rollback IDs, controlled
+event window, bounded metric and log results, any error classification, and
+cleanup. Publish only a sanitized result; the human accepts live AC-04/SCN-03
+after the private evidence is checked. Filing, PR publication and merge do not
+authorize deployment or close those live rows.
+
+## Reproduce the local collector serialization check (SCN-01)
+
+This checks the **serializer**, not a deployed addon or live metric extraction.
+On a Linux x86-64 host with Bash, Python 3, OpenSSL, Docker and a local Docker daemon,
+run from the repository root. The reference is the reviewed collector image
+`public.ecr.aws/aws-observability/aws-for-fluent-bit:3.4.16`, pinned by digest;
+the test independently checks the extracted executable's SHA-256 before sending
+synthetic events. The image pull is the only remote prerequisite. No AWS
+connection, cluster, model inference or new validation service is required.
+
+```sh
+set -euo pipefail
+image='public.ecr.aws/aws-observability/aws-for-fluent-bit@sha256:7bece8651fc81b1bd7f904f7b71a3542b1abc8ba94dc989b4a326b576ab8f6bc'
+root_dir="$(mktemp -d)/root"
+mkdir "$root_dir"
+docker pull --platform linux/amd64 "$image"
+container_id="$(docker create --platform linux/amd64 "$image")"
+docker export "$container_id" | tar -xf - -C "$root_dir"
+docker rm "$container_id" >/dev/null
+printf '%s  %s\n' '4de1d009e42d84922f0b0531d642ee3639d50aaeff010f033b370a54f8a2b4c8' \
+  "$root_dir/fluent-bit/bin/fluent-bit" | sha256sum -c -
+FLUENT_BIT_ROOT="$root_dir" python3 -m unittest discover \
+  -s platform/infra/modules/eks/tests -p 'test_gateway_emf_collector.py' -v
+```
+
+Expected: three tests pass. Fixed real-form Kubernetes tail tags and gateway
+EMF payloads deliver exactly one root `_aws` with its referenced metric value
+per input and distinct pod streams. An ordinary gateway log, unrelated metric
+namespace, unrelated container, other Kubernetes namespace, sidecar and
+lookalike pod each retain the complete original envelope exactly once. The
+harness starts a loopback TLS fake CloudWatch Logs API, trusts its disposable
+certificate only for the local process, supplies dummy credentials, disables
+instance metadata lookup and uses the bounded collector retry setting. It
+stops the collector after a short deadline; no synthetic addon update is made.
+Remove the disposable extracted `root_dir` after checking the results.
+
 ## Identify the writer before changing permissions
 
 1. Privately record the approved target, revision, region, producer, collector

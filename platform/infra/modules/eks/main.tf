@@ -952,8 +952,12 @@ resource "aws_eks_addon" "cloudwatch_observability" {
 
   service_account_role_arn = aws_iam_role.cloudwatch_observability[0].arn
 
-  resolve_conflicts_on_create = "OVERWRITE"
-  resolve_conflicts_on_update = "OVERWRITE"
+  resolve_conflicts_on_create = "NONE"
+  resolve_conflicts_on_update = "PRESERVE"
+
+  lifecycle {
+    ignore_changes = [configuration_values]
+  }
 
   depends_on = [
     aws_eks_cluster.main,

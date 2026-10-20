@@ -1,0 +1,582 @@
+{
+  "version": 2,
+  "issue": 8337,
+  "updated_at": "2026-10-20T00:23:49.710Z",
+  "node_address": "gateway-performance-7030/epic-7030/reliability/collector-emf-repair",
+  "flow_id": "79251b14-80aa-4586-8152-c1292f52aba4",
+  "plan": [
+    {
+      "id": "route",
+      "title": "Deliver each gateway metric in the shape CloudWatch can extract",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "preserve",
+      "title": "Keep existing log delivery unchanged outside gateway metrics",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "retention",
+      "title": "Apply and undo only the collector routing change",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "handoff",
+      "title": "Make the deployed change independently verifiable and reversible",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "AC-04-t2",
+        "SCN-03-t2"
+      ],
+      "completed": 4,
+      "total": 6
+    },
+    {
+      "id": "fixtures",
+      "title": "Make local collector behavior reproducible without a live service",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Route gateway embedded metrics to a single raw-message CloudWatch output",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "platform/infra/modules/eks/gateway-emf.conf"
+      ],
+      "note": "Prior completion retained. Routing file is unchanged by the prepared merge.",
+      "planStep": {
+        "id": "route",
+        "title": "Deliver each gateway metric in the shape CloudWatch can extract"
+      },
+      "commits": [
+        "a301b0c",
+        "87851bb"
+      ],
+      "started_at": "2026-10-19T23:40:19.158Z",
+      "finished_at": "2026-10-19T23:45:45.112Z",
+      "run_id": "orch:8f38d696-2030-5992-ab4a-a51a71757dc3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Routing file is unchanged by the prepared merge."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Prove one root-level metric with referenced values using a pinned collector and fake Logs API",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "platform/infra/modules/eks/tests/test_gateway_emf_collector.py"
+      ],
+      "note": "Prior completion retained, not independently revalidated: serializer tests skipped because FLUENT_BIT_ROOT was unavailable.",
+      "planStep": {
+        "id": "route",
+        "title": "Deliver each gateway metric in the shape CloudWatch can extract"
+      },
+      "started_at": "2026-10-19T23:45:45.112Z",
+      "finished_at": "2026-10-19T23:45:45.112Z",
+      "run_id": "orch:8f38d696-2030-5992-ab4a-a51a71757dc3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained, not independently revalidated: serializer tests skipped because FLUENT_BIT_ROOT was unavailable."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject nested-only or duplicate metric deliveries in serializer fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "platform/infra/modules/eks/tests/test_gateway_emf_collector.py"
+      ],
+      "note": "Prior completion retained. Serializer execution skipped in this run.",
+      "planStep": {
+        "id": "route",
+        "title": "Deliver each gateway metric in the shape CloudWatch can extract"
+      },
+      "started_at": "2026-10-19T23:45:45.112Z",
+      "finished_at": "2026-10-19T23:45:45.112Z",
+      "run_id": "orch:8f38d696-2030-5992-ab4a-a51a71757dc3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Serializer execution skipped in this run."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Retain complete log envelopes outside the dedicated metric route",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "platform/infra/modules/eks/gateway-emf.conf"
+      ],
+      "note": "Prior completion retained. Routing file is unchanged by the prepared merge.",
+      "planStep": {
+        "id": "preserve",
+        "title": "Keep existing log delivery unchanged outside gateway metrics"
+      },
+      "started_at": "2026-10-19T23:45:45.112Z",
+      "finished_at": "2026-10-19T23:47:27.770Z",
+      "run_id": "orch:8f38d696-2030-5992-ab4a-a51a71757dc3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Routing file is unchanged by the prepared merge."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Compare ordinary gateway, other namespace and other-container serialized log fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "platform/infra/modules/eks/tests/test_gateway_emf_collector.py"
+      ],
+      "note": "Prior completion retained. Serializer execution skipped in this run.",
+      "planStep": {
+        "id": "preserve",
+        "title": "Keep existing log delivery unchanged outside gateway metrics"
+      },
+      "commits": [
+        "e78346a"
+      ],
+      "started_at": "2026-10-19T23:47:27.770Z",
+      "finished_at": "2026-10-19T23:47:27.770Z",
+      "run_id": "orch:8f38d696-2030-5992-ab4a-a51a71757dc3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Serializer execution skipped in this run."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject broad rewrites, overwritten envelopes and duplicate negative-case events",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "platform/infra/modules/eks/tests/test_gateway_emf_collector.py"
+      ],
+      "note": "Prior completion retained. Serializer execution skipped in this run.",
+      "planStep": {
+        "id": "preserve",
+        "title": "Keep existing log delivery unchanged outside gateway metrics"
+      },
+      "started_at": "2026-10-19T23:47:27.770Z",
+      "finished_at": "2026-10-19T23:47:27.770Z",
+      "run_id": "orch:8f38d696-2030-5992-ab4a-a51a71757dc3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Serializer execution skipped in this run."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Preserve retained addon configuration during adoption and upgrades",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "platform/scripts/gateway_emf_addon.py"
+      ],
+      "note": "Unchanged by the merge; retained-configuration regression tests passed.",
+      "planStep": {
+        "id": "retention",
+        "title": "Apply and undo only the collector routing change"
+      },
+      "commits": [
+        "8eb4ee7"
+      ],
+      "started_at": "2026-10-19T23:47:27.770Z",
+      "finished_at": "2026-10-19T23:50:24.732Z",
+      "run_id": "orch:8f38d696-2030-5992-ab4a-a51a71757dc3",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged by the merge; retained-configuration regression tests passed."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Connect the retained configuration to the real addon deployment path without broad IAM changes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "platform/scripts/gateway_emf_addon.py"
+      ],
+      "note": "Mocked update, identity, durable-intent, and read-only recovery tests passed. No AWS operation ran.",
+      "planStep": {
+        "id": "retention",
+        "title": "Apply and undo only the collector routing change"
+      },
+      "commits": [
+        "b985e60",
+        "d8d6a45"
+      ],
+      "started_at": "2026-10-19T23:50:24.732Z",
+      "finished_at": "2026-10-19T23:53:17.458Z",
+      "run_id": "orch:8f38d696-2030-5992-ab4a-a51a71757dc3",
+      "attempt": 1,
+      "checkpoint_note": "Mocked update, identity, durable-intent, and read-only recovery tests passed. No AWS operation ran."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Render adoption and upgrade with retained annotations and unrelated settings",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "platform/scripts/tests/test_gateway_emf_addon.py"
+      ],
+      "note": "Passed in the 23-test addon/runbook suite against the prepared merge.",
+      "planStep": {
+        "id": "retention",
+        "title": "Apply and undo only the collector routing change"
+      },
+      "started_at": "2026-10-19T23:50:24.732Z",
+      "finished_at": "2026-10-19T23:50:24.732Z",
+      "run_id": "orch:8f38d696-2030-5992-ab4a-a51a71757dc3",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the 23-test addon/runbook suite against the prepared merge."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Refuse conflicting or stale configuration before mutation",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "platform/scripts/tests/test_gateway_emf_addon.py"
+      ],
+      "note": "Stale-state, conflicting-configuration, and interrupted-response regression tests passed.",
+      "planStep": {
+        "id": "retention",
+        "title": "Apply and undo only the collector routing change"
+      },
+      "commits": [
+        "d3d44e4"
+      ],
+      "started_at": "2026-10-19T23:53:17.458Z",
+      "finished_at": "2026-10-19T23:54:38.565Z",
+      "run_id": "orch:8f38d696-2030-5992-ab4a-a51a71757dc3",
+      "attempt": 1,
+      "checkpoint_note": "Stale-state, conflicting-configuration, and interrupted-response regression tests passed."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify rollback retains newer unrelated settings and existing IAM policy",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "platform/scripts/tests/test_gateway_emf_addon.py"
+      ],
+      "note": "Owned-delta rollback and retained IAM policy regression tests passed.",
+      "planStep": {
+        "id": "retention",
+        "title": "Apply and undo only the collector routing change"
+      },
+      "commits": [
+        "fa40362"
+      ],
+      "started_at": "2026-10-19T23:54:38.565Z",
+      "finished_at": "2026-10-19T23:55:37.082Z",
+      "run_id": "orch:8f38d696-2030-5992-ab4a-a51a71757dc3",
+      "attempt": 1,
+      "checkpoint_note": "Owned-delta rollback and retained IAM policy regression tests passed."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Document scoped rollout, writer attribution, bounded observation and rollback handoff",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/runbooks/gateway-metric-export-verification.md"
+      ],
+      "note": "Runbook is unchanged by the merge; repository handoff regression tests passed.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Make the deployed change independently verifiable and reversible"
+      },
+      "commits": [
+        "9d2a5cf",
+        "357f96e"
+      ],
+      "started_at": "2026-10-19T23:55:37.082Z",
+      "finished_at": "2026-10-20T00:05:31.012Z",
+      "run_id": "orch:8f38d696-2030-5992-ab4a-a51a71757dc3",
+      "attempt": 1,
+      "checkpoint_note": "Runbook is unchanged by the merge; repository handoff regression tests passed."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Collect approved deployed baseline, controlled event, bounded metric/log queries and cleanup receipt",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Unchanged deferred acceptance: delivery coordinator must perform authorized deployment and collect private live evidence; human accepts. Not a code-merge blocker.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Make the deployed change independently verifiable and reversible"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged deferred acceptance: delivery coordinator must perform authorized deployment and collect private live evidence; human accepts. Not a code-merge blocker."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Provide deterministic metric and negative-case serializer fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "platform/infra/modules/eks/tests/test_gateway_emf_collector.py",
+        "docs/runbooks/gateway-metric-export-verification.md"
+      ],
+      "note": "Prior completion retained. Fixtures and extraction instructions are unchanged by the merge.",
+      "planStep": {
+        "id": "fixtures",
+        "title": "Make local collector behavior reproducible without a live service"
+      },
+      "started_at": "2026-10-20T00:05:31.012Z",
+      "finished_at": "2026-10-20T00:07:23.579Z",
+      "run_id": "orch:8f38d696-2030-5992-ab4a-a51a71757dc3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Fixtures and extraction instructions are unchanged by the merge."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Verify fixed tags and payloads against a fake destination with dummy credentials",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "platform/infra/modules/eks/tests/test_gateway_emf_collector.py"
+      ],
+      "note": "Prior completion retained, not independently revalidated: all 3 serializer tests skipped because the pinned image root was unavailable.",
+      "planStep": {
+        "id": "fixtures",
+        "title": "Make local collector behavior reproducible without a live service"
+      },
+      "commits": [
+        "f4291f1"
+      ],
+      "started_at": "2026-10-20T00:07:23.579Z",
+      "finished_at": "2026-10-20T00:07:23.579Z",
+      "run_id": "orch:8f38d696-2030-5992-ab4a-a51a71757dc3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained, not independently revalidated: all 3 serializer tests skipped because the pinned image root was unavailable."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Provide fixed retained, conflicting and stale rollback configuration inputs",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "platform/scripts/tests/test_gateway_emf_addon.py"
+      ],
+      "note": "Fixtures remain unchanged; their offline and mocked CLI tests passed.",
+      "planStep": {
+        "id": "retention",
+        "title": "Apply and undo only the collector routing change"
+      },
+      "started_at": "2026-10-20T00:07:23.579Z",
+      "finished_at": "2026-10-20T00:08:21.065Z",
+      "run_id": "orch:8f38d696-2030-5992-ab4a-a51a71757dc3",
+      "attempt": 1,
+      "checkpoint_note": "Fixtures remain unchanged; their offline and mocked CLI tests passed."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Compare independent retained values and assert stale mutation refusal",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "platform/scripts/tests/test_gateway_emf_addon.py"
+      ],
+      "note": "Retained-value and pre-mutation refusal assertions passed.",
+      "planStep": {
+        "id": "retention",
+        "title": "Apply and undo only the collector routing change"
+      },
+      "commits": [
+        "4dcb892"
+      ],
+      "started_at": "2026-10-20T00:08:21.065Z",
+      "finished_at": "2026-10-20T00:08:21.065Z",
+      "run_id": "orch:8f38d696-2030-5992-ab4a-a51a71757dc3",
+      "attempt": 1,
+      "checkpoint_note": "Retained-value and pre-mutation refusal assertions passed."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Specify pinned source, controlled timestamp, finite polling and protected cleanup receipt",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/runbooks/gateway-metric-export-verification.md"
+      ],
+      "note": "Repository handoff is unchanged; its regression test passed. Live verification remains separate.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Make the deployed change independently verifiable and reversible"
+      },
+      "commits": [
+        "2e294b2"
+      ],
+      "started_at": "2026-10-20T00:08:21.065Z",
+      "finished_at": "2026-10-20T00:09:59.897Z",
+      "run_id": "orch:8f38d696-2030-5992-ab4a-a51a71757dc3",
+      "attempt": 1,
+      "checkpoint_note": "Repository handoff is unchanged; its regression test passed. Live verification remains separate."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Verify approved deployed event and cleanup against the pinned revision",
+      "status": "blocked",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Unchanged deferred acceptance: delivery coordinator owns authorized deployed-event and cleanup evidence; human accepts. Not a code-merge blocker.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Make the deployed change independently verifiable and reversible"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged deferred acceptance: delivery coordinator owns authorized deployed-event and cleanup evidence; human accepts. Not a code-merge blocker."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Check repository runbook recovery and bounded handoff guidance",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "platform/scripts/tests/test_gateway_emf_addon.py",
+        "docs/runbooks/gateway-metric-export-verification.md"
+      ],
+      "note": "Runbook regression passed; public-docs check reported zero findings.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Make the deployed change independently verifiable and reversible"
+      },
+      "commits": [
+        "64bf008"
+      ],
+      "started_at": "2026-10-20T00:05:31.012Z",
+      "finished_at": "2026-10-20T00:05:31.012Z",
+      "run_id": "orch:8f38d696-2030-5992-ab4a-a51a71757dc3",
+      "attempt": 1,
+      "checkpoint_note": "Runbook regression passed; public-docs check reported zero findings."
+    },
+    {
+      "id": "SCN-03-t2",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Check pinned-event and protected-cleanup handoff in the repository runbook",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "platform/scripts/tests/test_gateway_emf_addon.py",
+        "docs/runbooks/gateway-metric-export-verification.md"
+      ],
+      "note": "Repository handoff regression passed; this does not establish live extraction.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Make the deployed change independently verifiable and reversible"
+      },
+      "started_at": "2026-10-20T00:09:59.897Z",
+      "finished_at": "2026-10-20T00:09:59.897Z",
+      "run_id": "orch:8f38d696-2030-5992-ab4a-a51a71757dc3",
+      "attempt": 1,
+      "checkpoint_note": "Repository handoff regression passed; this does not establish live extraction."
+    }
+  ]
+}
