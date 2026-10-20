@@ -37,7 +37,9 @@ Group=agent
 WorkingDirectory=/mnt/crew
 Environment=HOME=/mnt/crew
 Environment=KIROCREW_HOME=/mnt/crew
-Environment=PATH=/opt/adp/crew/current/clients/node_modules/.bin:/opt/adp/crew/current/venv/bin:/usr/local/bin:/usr/bin:/bin
+# host/ first: the Claude agent adapter Kiro Crew spawns is a "#!/usr/bin/env node" script and the
+# guest has no system Node (#8223 cause 31); the bundle also links clients/node_modules/.bin/node.
+Environment=PATH=/opt/adp/crew/current/host:/opt/adp/crew/current/clients/node_modules/.bin:/opt/adp/crew/current/venv/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/opt/adp/crew/current/host/node /opt/adp/crew/current/host/crew-host-model.js
 Restart=on-failure
 NoNewPrivileges=true
@@ -59,6 +61,7 @@ User=agent
 Group=agent
 WorkingDirectory=/mnt/crew
 Environment=HOME=/mnt/crew
+Environment=PATH=/opt/adp/crew/current/host:/opt/adp/crew/current/clients/node_modules/.bin:/opt/adp/crew/current/venv/bin:/usr/local/bin:/usr/bin:/bin
 ExecStartPre=+/usr/bin/python3 /opt/adp/crew/write_host_certificate.py
 ExecStart=/opt/adp/crew/current/host/node /opt/adp/crew/current/host/crew-host-dashboard.js
 Restart=on-failure
@@ -179,7 +182,7 @@ def _unpack(bundle: Path, destination: Path) -> None:
             raise ValueError("Crew bundle contains unsafe paths") from error
     _expose(destination)
     required = ("venv/bin/kirocrew", "clients/node_modules/.bin/claude",
-                "clients/node_modules/.bin/claude-agent-acp", "default-agent.json",
+                "clients/node_modules/.bin/claude-agent-acp", "clients/node_modules/.bin/node", "default-agent.json",
                 "models/qwen3-embedding-0.6b-q8_0.gguf", "host/node",
                 "host/crew-host-dashboard.js", "host/crew-host-model.js", "host/crew-host-bootstrap.js",
                 "host/adp/adp-mcp.py")

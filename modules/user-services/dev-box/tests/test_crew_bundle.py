@@ -9,6 +9,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import platform
 import resource
 import shutil
@@ -57,6 +58,8 @@ def make_stage(root: Path) -> Path:
     (stage / "clients/node_modules/.bin").mkdir(parents=True, exist_ok=True)
     (stage / "clients/node_modules/.bin/claude").symlink_to("../@anthropic-ai/claude-code/cli.js")
     (stage / "clients/node_modules/.bin/claude-agent-acp").symlink_to("../@agentclientprotocol/claude-agent-acp/dist/index.js")
+    # build-crew-bundle.sh exposes the bundle's Node beside the adapter for its "#!/usr/bin/env node" shebang (#8223 cause 31).
+    (stage / "clients/node_modules/.bin/node").symlink_to("../../../host/node")
     # Relocatable interpreter and a venv created against it (absolute links, as venv makes them).
     interpreter = stage / "python/bin/python3.12"
     interpreter.parent.mkdir(parents=True)
@@ -120,6 +123,8 @@ def test_pack_writes_an_installable_bundle_and_exact_manifest(stage, tmp_path):
     assert set(BUNDLE.required_members()) <= set(members)
     assert members["clients/node_modules/.bin/claude"].issym()
     assert members["clients/node_modules/.bin/claude"].linkname == "../@anthropic-ai/claude-code/cli.js"
+    assert members["clients/node_modules/.bin/node"].issym()
+    assert members["clients/node_modules/.bin/node"].linkname == "../../../host/node"
     assert members["venv/bin/python"].linkname == "../../python/bin/python3.12"
     assert all(member.uid == 0 and member.gid == 0 and member.mtime == 1700000000 for member in members.values())
     assert members["venv/bin/kirocrew"].mode == 0o755 and members["host/crew-host-model.js"].mode == 0o644
@@ -151,7 +156,9 @@ def test_pack_is_byte_deterministic(stage, tmp_path):
 @pytest.mark.parametrize("missing", ["host/node", "models/qwen3-embedding-0.6b-q8_0.gguf", "venv/bin/kirocrew", "default-agent.json"])
 def test_pack_rejects_an_incomplete_stage(stage, tmp_path, missing):
     (stage / missing).unlink()
-    with pytest.raises(ValueError, match=f"incomplete: missing {missing}"):
+    # Removing host/node also strands the .bin/node link, so the message may name both; the removed
+    # member must be named either way.
+    with pytest.raises(ValueError, match=rf"incomplete: missing .*{re.escape(missing)}"):
         BUNDLE.pack(stage, tmp_path / "out", revision="crew-r1", source_revision=SOURCE, crew_version="0.8.0")
     assert not (tmp_path / "out/crew.tar.gz").exists()
 

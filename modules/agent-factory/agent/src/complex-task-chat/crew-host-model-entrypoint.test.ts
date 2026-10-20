@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync }
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChildProcess } from 'node:child_process';
-import { currentCrewHostModel, currentCrewModelToken, startCrewHostModel, verifyCrewHostModelProfile } from './crew-host-model-entrypoint';
+import { currentCrewHostModel, currentCrewModelToken, probeClaudeBackend, startCrewHostModel, verifyCrewHostModelProfile } from './crew-host-model-entrypoint';
 import type { currentCrewHostAuthority } from './crew-host-entrypoint';
 
 const runId = '11111111-2222-4333-8444-555555555555';
@@ -39,8 +39,11 @@ it('boots Crew with only an ephemeral loopback key and refuses model calls after
   let environment: NodeJS.ProcessEnv = {};
   let command: string[] = [];
   const renderTools = jest.fn(async () => undefined);
+  const reported: string[] = [];
+  const probeBackend = jest.fn(async (env: NodeJS.ProcessEnv) => [
+    `probe saw ${env.CLAUDE_CODE_EXECUTABLE}`, 'Crew host model: claude-agent-acp --version failed (ENOENT)']);
   const child = Object.assign(new EventEmitter(), { kill: jest.fn(() => true) }) as unknown as ChildProcess;
-  const supervisor = await startCrewHostModel({ config: () => {
+  const supervisor = await startCrewHostModel({ probeBackend, report: line => reported.push(line), config: () => {
     if (!active) throw new Error('rotated');
     return { runId, modelId, region: 'us-east-1', gatewayUrl };
   }, credentials: async () => ({ accessKeyId: 'TESTACCESSKEY', secretAccessKey: 'synthetic', sessionToken: 'temporary' }),
@@ -55,7 +58,14 @@ it('boots Crew with only an ephemeral loopback key and refuses model calls after
     expect(environment.ANTHROPIC_BASE_URL).toBe(supervisor.adapter.baseUrl);
     expect(environment.ANTHROPIC_API_KEY).toBe(supervisor.adapter.secret);
     expect(environment.ANTHROPIC_MODEL).toBe(modelId);
+    // The bundle's Node must lead PATH: the Claude agent adapter is a `#!/usr/bin/env node` script (#8223 cause 31).
+    expect(environment.PATH?.startsWith('/opt/adp/crew/current/host:')).toBe(true);
     expect(command).toEqual(['gateway', '--no-open', '--no-tunnel', '--no-crons', '--port', '5476']);
+    // The Claude backend probe runs under the Crew environment, is reported line by line, and a
+    // failing component never stops Kiro Crew from starting (the ACP attempt is the authority).
+    expect(probeBackend).toHaveBeenCalledTimes(1);
+    expect(reported).toEqual(['probe saw /opt/adp/crew/current/clients/node_modules/.bin/claude',
+      'Crew host model: claude-agent-acp --version failed (ENOENT)']);
     expect(environment.AWS_ACCESS_KEY_ID).toBeUndefined();
     const invoke = () => fetch(`${supervisor.adapter.baseUrl}/v1/messages`, { method: 'POST',
       headers: { 'content-type': 'application/json', 'x-api-key': supervisor.adapter.secret },
@@ -148,4 +158,26 @@ test('a start-up refusal is named on stderr and a stale authority receipt is the
     expect(describeHostModelFailure(new Error('x\ny'))).toBe('Crew host model refused: Error: x y');
     expect(describeHostModelFailure('not an error')).toBe('Crew host model refused: Error');
   } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('the Claude backend probe names each component, bounds its output and never leaks the adapter secret', async () => {
+  const environment: NodeJS.ProcessEnv = {
+    CLAUDE_CODE_EXECUTABLE: '/opt/adp/crew/current/clients/node_modules/.bin/claude',
+    CLAUDE_AGENT_ACP_BIN: '/opt/adp/crew/current/clients/node_modules/.bin/claude-agent-acp',
+    ANTHROPIC_API_KEY: 'a'.repeat(64), HOME: '/mnt/crew',
+  };
+  const calls: Array<[string, string[]]> = [];
+  const runner = async (file: string, args: string[], env: NodeJS.ProcessEnv) => {
+    calls.push([file, args]);
+    expect(env).toBe(environment);
+    if (file.endsWith('/claude')) return `2.1.296 (Claude Code)\nsecond line ${'x'.repeat(300)}`;
+    throw Object.assign(new Error(`spawn ${file} ENOENT  with   spaces`), { code: 'ENOENT' });
+  };
+  const lines = await probeClaudeBackend(environment, runner);
+  expect(calls).toEqual([[environment.CLAUDE_CODE_EXECUTABLE, ['--version']], [environment.CLAUDE_AGENT_ACP_BIN, ['--version']]]);
+  expect(lines[0]).toBe('Crew host model: claude --version -> 2.1.296 (Claude Code)');
+  expect(lines[1]).toMatch(/^Crew host model: claude-agent-acp --version failed \(spawn .*ENOENT with spaces\)$/);
+  expect(lines.join('\n')).not.toContain('a'.repeat(64));
+  expect(await probeClaudeBackend({}, runner)).toEqual([
+    'Crew host model: claude not configured', 'Crew host model: claude-agent-acp not configured']);
 });

@@ -10,7 +10,8 @@
 #   python/                relocatable CPython 3.12 carried in the bundle (the
 #                          AL2023 guest has 3.9 and no package egress)
 #   default-agent.json     kiro_crew.config defaults from the installed wheel
-#   clients/node_modules   agent/kirocrew-clients (npm ci from the lock file)
+#   clients/node_modules   agent/kirocrew-clients (npm ci from the lock file);
+#                          .bin/node -> ../../../host/node for the adapter's shebang
 #   host/node              bin/node from the pinned Node 22 LTS tarball
 #   host/crew-host-*.js    npm run build:host-model / build:host-dashboard /
 #                          build:host-bootstrap in modules/agent-factory/agent
@@ -251,6 +252,11 @@ cp -f "$REPO_ROOT/$CLIENTS_DIR/package.json" "$REPO_ROOT/$CLIENTS_DIR/package-lo
 (cd "$STAGE/clients" && npm ci --omit=dev --no-audit --no-fund --loglevel=error) || fail "npm ci of the Crew clients failed"
 "$STAGE/clients/node_modules/.bin/claude" --version
 "$STAGE/clients/node_modules/.bin/claude-agent-acp" --version
+# The adapter is a "#!/usr/bin/env node" script and the guest has no system Node: expose the
+# bundle's own interpreter next to it so any PATH that reaches this bin dir resolves `node`
+# (dev 2026-10-20, #8223 cause 31: every Crew turn died with "env: 'node': No such file").
+ln -s ../../../host/node "$STAGE/clients/node_modules/.bin/node"
+"$STAGE/clients/node_modules/.bin/node" --version >/dev/null || fail "clients/node_modules/.bin/node does not resolve to host/node"
 rm -f "$STAGE/clients/package.json" "$STAGE/clients/package-lock.json"
 
 echo "build-crew-bundle.sh: [5/6] host supervisor, dashboard and bootstrap from ${AGENT_DIR}"

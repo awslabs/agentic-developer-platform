@@ -18,7 +18,7 @@ INSTALLER = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(INSTALLER)
 
 REQUIRED = ("venv/bin/kirocrew", "clients/node_modules/.bin/claude",
-            "clients/node_modules/.bin/claude-agent-acp", "default-agent.json", "host/crew-host-bootstrap.js",
+            "clients/node_modules/.bin/claude-agent-acp", "clients/node_modules/.bin/node", "default-agent.json", "host/crew-host-bootstrap.js",
             "models/qwen3-embedding-0.6b-q8_0.gguf", "host/node",
             "host/crew-host-dashboard.js", "host/crew-host-model.js", "host/adp/adp-mcp.py")
 
@@ -72,6 +72,9 @@ def test_installs_owner_service_once_and_reruns_without_touching_workspace(tmp_p
         assert directive not in unit, directive
     assert "NoNewPrivileges=true" in unit
     assert "ExecStart=/opt/adp/crew/current/host/node /opt/adp/crew/current/host/crew-host-model.js" in unit
+    # #8223 cause 31: the Claude agent adapter is a "#!/usr/bin/env node" script; the guest has no
+    # system Node, so the bundle's interpreter directory must lead PATH for Kiro Crew and its children.
+    assert "Environment=PATH=/opt/adp/crew/current/host:/opt/adp/crew/current/clients/node_modules/.bin:" in unit
     host_unit = (units / "adp-crew-host.service").read_text()
     assert "Requires=adp-crew.service" in host_unit
     assert "ConditionPathExists=/run/adp/crew-host.json" in host_unit
@@ -80,6 +83,7 @@ def test_installs_owner_service_once_and_reruns_without_touching_workspace(tmp_p
         assert directive not in host_unit, directive
     assert "NoNewPrivileges=true" in host_unit
     assert "ExecStart=/opt/adp/crew/current/host/node /opt/adp/crew/current/host/crew-host-dashboard.js" in host_unit
+    assert "Environment=PATH=/opt/adp/crew/current/host:/opt/adp/crew/current/clients/node_modules/.bin:" in host_unit
     # Checkpoints from the box (#8379): a periodic timer and a shutdown-time final capture, both
     # gated on the verified-host receipts and ordered so Crew is quiet and the network still up.
     checkpoint = (units / "adp-crew-checkpoint.service").read_text()
@@ -172,7 +176,7 @@ def test_failed_daemon_reload_restores_previous_units_and_current_profile(tmp_pa
     assert (prefix / "current").readlink() == Path("crew-r2")
 
 
-@pytest.mark.parametrize("missing", ["host/node", "host/crew-host-dashboard.js", "host/crew-host-model.js", "host/crew-host-bootstrap.js", "host/adp/adp-mcp.py"])
+@pytest.mark.parametrize("missing", ["host/node", "clients/node_modules/.bin/node", "host/crew-host-dashboard.js", "host/crew-host-model.js", "host/crew-host-bootstrap.js", "host/adp/adp-mcp.py"])
 def test_missing_pinned_host_transport_is_not_published(tmp_path, missing):
     archive, manifest = bundle(tmp_path, paths=tuple(path for path in REQUIRED if path != missing))
     with pytest.raises(ValueError, match="incomplete"):

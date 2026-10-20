@@ -1,4 +1,5 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFile as runFile, spawn, type ChildProcess } from 'node:child_process';
+import { promisify } from 'node:util';
 import { constants, closeSync, fstatSync, lstatSync, openSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { statSync } from 'node:fs';
@@ -79,6 +80,8 @@ export async function startCrewHostModel(options: {
   send?: typeof fetch;
   verifyProfile?: (home: string, modelId: string) => string;
   renderTools?: (home: string, shim: CrewToolsServer) => Promise<void>;
+  probeBackend?: typeof probeClaudeBackend;
+  report?: (line: string) => void;
 } = {}) {
   const config = options.config ?? currentCrewHostModel;
   const initial = config();
@@ -101,12 +104,21 @@ export async function startCrewHostModel(options: {
     currentRun();
     const environment: NodeJS.ProcessEnv = {
       HOME: '/mnt/crew', KIROCREW_HOME: '/mnt/crew',
-      PATH: '/opt/adp/crew/current/clients/node_modules/.bin:/opt/adp/crew/current/venv/bin:/usr/local/bin:/usr/bin:/bin',
+      // host/ first: the Claude agent adapter is a `#!/usr/bin/env node` script and the guest has no
+      // system Node (#8223 cause 31) — without it every ACP session died at exec and turns hung.
+      PATH: '/opt/adp/crew/current/host:/opt/adp/crew/current/clients/node_modules/.bin:/opt/adp/crew/current/venv/bin:/usr/local/bin:/usr/bin:/bin',
       CLAUDE_AGENT_ACP_BIN: '/opt/adp/crew/current/clients/node_modules/.bin/claude-agent-acp',
       CLAUDE_CODE_EXECUTABLE: '/opt/adp/crew/current/clients/node_modules/.bin/claude',
       ANTHROPIC_BASE_URL: adapter.baseUrl, ANTHROPIC_API_KEY: adapter.secret, ANTHROPIC_MODEL: initial.modelId,
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_TELEMETRY: '1',
     };
+    // Name the Claude backend's state in the journal before Kiro Crew starts (dev 2026-10-20:
+    // the dashboard offered "set up Kiro CLI" and nothing on the host said whether the Claude
+    // adapter and CLI it is configured to use were even runnable). Advisory: a failed probe is
+    // logged, never fatal, because the ACP attempt itself is the authority for a turn.
+    for (const line of await (options.probeBackend ?? probeClaudeBackend)(environment)) {
+      (options.report ?? (text => process.stderr.write(`${text}\n`)))(line);
+    }
     const args = ['gateway', '--no-open', '--no-tunnel', '--no-crons', '--port', '5476'];
     const child = options.launch?.(environment, args) ?? spawn('/opt/adp/crew/current/venv/bin/kirocrew',
       args,
@@ -122,6 +134,42 @@ export async function startCrewHostModel(options: {
     await adapter.close();
     throw error;
   }
+}
+
+const execFile = promisify(runFile);
+
+/**
+ * One journal line per Claude backend component Kiro Crew is configured to spawn.
+ *
+ * Kiro Crew's ``agent.acp_backend = claude`` drives Claude Code through the adapter named by
+ * ``CLAUDE_AGENT_ACP_BIN``, which in turn runs the CLI named by ``CLAUDE_CODE_EXECUTABLE`` in the
+ * Agent SDK's non-interactive stream-json mode (no first-run prompts). Both are shipped in the
+ * bundle; if either fails to run under the Crew environment the dashboard only shows Kiro Crew's
+ * generic prerequisite card, so this names the real state. ``--version`` costs no model call.
+ * Output is bounded and never includes the adapter secret (``--version`` prints a version).
+ */
+export async function probeClaudeBackend(environment: NodeJS.ProcessEnv,
+  runner: (file: string, args: string[], env: NodeJS.ProcessEnv) => Promise<string> = defaultProbeRunner,
+): Promise<string[]> {
+  const components: Array<[string, string | undefined]> = [
+    ['claude', environment.CLAUDE_CODE_EXECUTABLE], ['claude-agent-acp', environment.CLAUDE_AGENT_ACP_BIN]];
+  const lines: string[] = [];
+  for (const [name, file] of components) {
+    if (!file) { lines.push(`Crew host model: ${name} not configured`); continue; }
+    try {
+      const output = (await runner(file, ['--version'], environment)).trim().split('\n')[0]?.slice(0, 120) ?? '';
+      lines.push(`Crew host model: ${name} --version -> ${output || 'ok'}`);
+    } catch (error) {
+      const reason = error instanceof Error && error.message ? error.message.replace(/\s+/g, ' ').slice(0, 160) : 'failed';
+      lines.push(`Crew host model: ${name} --version failed (${reason})`);
+    }
+  }
+  return lines;
+}
+
+async function defaultProbeRunner(file: string, args: string[], env: NodeJS.ProcessEnv): Promise<string> {
+  const { stdout, stderr } = await execFile(file, args, { env, cwd: env.HOME ?? '/mnt/crew', timeout: 20_000, maxBuffer: 4096 });
+  return stdout || stderr;
 }
 
 /** One stderr line naming why the service stopped; messages are fixed constants, never secrets. */
