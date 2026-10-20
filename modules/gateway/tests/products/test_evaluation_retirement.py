@@ -1,0 +1,298 @@
+"""Exercise the registered owning-service route and real IAM authorization chain."""
+
+from copy import deepcopy
+from datetime import timedelta
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy import func, select
+
+from src.auth.dependencies import get_current_user
+from src.products.evaluation_cleanup_routes import CAPABILITY, EVALUATOR_REGISTRY_ID, RECOVERY_REGISTRY_ID
+from src.products.models import Product, ProductChange, ProductOperation, ProductProjectBinding, Project
+from src.shared.models.organization import Organization, User
+
+PATH = "/internal/v1/product-evaluation/retire"
+RUN = "product-42-1"
+SOURCE = "a" * 40
+ROLE = "arn:aws:iam::123456789012:role/product-evaluator-retirement"
+CALLER = "arn:aws:sts::123456789012:assumed-role/product-evaluator-retirement/evaluation"
+HEADERS = {"X-Caller-Identity": CALLER, "X-Adp-Edge-Provenance": "controlled-edge-proof"}
+
+
+@pytest.fixture
+def evaluator(monkeypatch):
+    monkeypatch.setenv("ADP_PRODUCT_EVALUATOR_ROLE_ARN", ROLE)
+    monkeypatch.setenv("BG_TRUST_APIGW_HEADERS", "true")
+    monkeypatch.setenv("BG_APIGW_PROVENANCE_SECRET", "controlled-edge-proof")
+    entry = {
+        "agent_id": EVALUATOR_REGISTRY_ID,
+        "agent_name": "Product fixture evaluator",
+        "scope": "internal",
+        "org_id": "__platform__",
+        "team_id": "evaluators",
+        "role_arn": ROLE,
+        "credential_scopes": [CAPABILITY],
+    }
+    monkeypatch.setattr("src.auth.agent_registry.get_agent_registry_service", lambda: SimpleNamespace(get_agent_by_role_arn=lambda role: entry))
+    return entry
+
+
+@pytest.fixture
+async def owned(test_client, app, db_session, valid_token_context, evaluator):
+    owner = valid_token_context
+    db_session.add(Organization(id=owner.org_id, name="eval-regression-product-browser"))
+    db_session.add(User(id=owner.user_id, org_id=owner.org_id, team_id=owner.team_id, email="owner@example.test", user_kind="human"))
+    await db_session.commit()
+    app.dependency_overrides[get_current_user] = lambda: owner
+    body = {
+        "name": f"eval-product-{RUN}",
+        "purpose": "Verify Product workspace",
+        "intended_users": ["Maintainers"],
+        "starting_point": "idea",
+        "project": {"mode": "create"},
+    }
+    created = await test_client.post("/v1/products", json=body, headers={"Idempotency-Key": "original_product_key_123"})
+    assert created.status_code == 201, created.text
+    receipt = created.json()
+    other = await test_client.post(
+        "/v1/products", json={**body, "name": "Unrelated Product"}, headers={"Idempotency-Key": "unrelated_product_key_123"}
+    )
+    assert other.status_code == 201, other.text
+    return (
+        {
+            "tenant_id": owner.org_id,
+            "actor_id": owner.user_id,
+            "run_id": RUN,
+            "source_revision": SOURCE,
+            "idempotency_key": "original_product_key_123",
+            "product_id": receipt["product_id"],
+            "project_id": receipt["project_id"],
+        },
+        receipt,
+        other.json(),
+    )
+
+
+@pytest.mark.asyncio
+async def test_owned_retirement_hides_only_fixture_and_retains_receipts_and_history(test_client, db_session, owned):
+    manifest, _, other = owned
+    original = await db_session.scalar(select(ProductChange).where(ProductChange.product_id == manifest["product_id"]))
+    original_id, snapshot = original.id, deepcopy(original.snapshot)
+    operation = await db_session.scalar(select(ProductOperation).where(ProductOperation.product_id == manifest["product_id"]))
+    original_receipt = deepcopy(operation.receipt)
+    await db_session.rollback()
+    response = await test_client.post(PATH, json=manifest, headers=HEADERS)
+    assert response.status_code == 200, response.text
+    receipt = response.json()
+    assert receipt == {**original_receipt, "fixture_removed": True, "run_id": RUN, "cleanup_revision": 2}
+    product_path = f"/v1/products/{manifest['product_id']}/projects/{manifest['project_id']}"
+    for suffix in ("", "/changes", "/revisions/1"):
+        assert (await test_client.get(product_path + suffix)).status_code == 404
+    assert [item["id"] for item in (await test_client.get("/v1/products")).json()["items"]] == [other["product_id"]]
+    assert (await test_client.get(f"/v1/products/{other['product_id']}/projects/{other['project_id']}")).json() == other
+    repeat = await test_client.post(PATH, json=manifest, headers=HEADERS)
+    assert repeat.status_code == 200 and repeat.json() == receipt
+    assert await db_session.scalar(select(func.count()).select_from(Product)) == 2
+    assert await db_session.scalar(select(func.count()).select_from(Project)) == 2
+    assert await db_session.scalar(select(func.count()).select_from(ProductOperation)) == 2
+    assert await db_session.scalar(select(func.count()).select_from(ProductChange)) == 3
+    assert (await db_session.get(ProductChange, (manifest["tenant_id"], original_id))).snapshot == snapshot
+    binding = await db_session.scalar(select(ProductProjectBinding).where(ProductProjectBinding.product_id == manifest["product_id"]))
+    assert binding.valid_to is not None
+    cleanup = await db_session.scalar(select(ProductChange).where(ProductChange.product_id == manifest["product_id"], ProductChange.revision == 2))
+    assert cleanup.changed_paths == ["/fixture_cleanup"] and cleanup.source_revisions == [SOURCE]
+
+
+@pytest.mark.asyncio
+async def test_lost_create_response_recovers_from_original_key(test_client, owned):
+    manifest, original, _ = owned
+    intent = {key: value for key, value in manifest.items() if key not in {"product_id", "project_id"}}
+    first = await test_client.post(PATH, json=intent, headers=HEADERS)
+    assert first.status_code == 200, first.text
+    assert first.json()["product_id"] == original["product_id"]
+    repeat = await test_client.post(PATH, json=intent, headers=HEADERS)
+    assert repeat.status_code == 200 and repeat.json() == first.json()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("actions", [("edit",), ("archive",), ("archive", "restore")])
+async def test_owned_retirement_accepts_product_wide_history(test_client, db_session, owned, actions):
+    manifest, _, other = owned
+    product_path = f"/v1/products/{manifest['product_id']}/projects/{manifest['project_id']}"
+    for revision, action in enumerate(actions, start=1):
+        headers = {"Idempotency-Key": f"owned_fixture_{action}_{revision}", "If-Profile-Revision": str(revision)}
+        if action == "edit":
+            response = await test_client.patch(product_path, json={"purpose": "Edited in browser"}, headers=headers)
+        else:
+            response = await test_client.post(product_path + "/lifecycle", json={"action": action, "reason": "Owned evaluation"}, headers=headers)
+        assert response.status_code == 200, response.text
+    changes = (
+        await db_session.scalars(
+            select(ProductChange).where(
+                ProductChange.product_id == manifest["product_id"],
+                ProductChange.revision > 1,
+            )
+        )
+    ).all()
+    assert len(changes) == len(actions) and all(change.project_id is None for change in changes)
+    snapshots = {change.id: deepcopy(change.snapshot) for change in changes}
+    await db_session.rollback()
+    response = await test_client.post(PATH, json=manifest, headers=HEADERS)
+    assert response.status_code == 200, response.text
+    assert response.json()["cleanup_revision"] == len(actions) + 2
+    repeat = await test_client.post(PATH, json=manifest, headers=HEADERS)
+    assert repeat.status_code == 200 and repeat.json() == response.json()
+    for suffix in ("", "/changes", "/revisions/1", "/revisions/2"):
+        assert (await test_client.get(product_path + suffix)).status_code == 404
+    for change_id, snapshot in snapshots.items():
+        assert (await db_session.get(ProductChange, (manifest["tenant_id"], change_id))).snapshot == snapshot
+    assert (await test_client.get(f"/v1/products/{other['product_id']}/projects/{other['project_id']}")).json() == other
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["actor_id", "project_id", "operation_id"])
+async def test_product_wide_history_still_requires_owned_operation(test_client, db_session, owned, field):
+    manifest, _, other = owned
+    product_path = f"/v1/products/{manifest['product_id']}/projects/{manifest['project_id']}"
+    edited = await test_client.patch(
+        product_path,
+        json={"purpose": "Edited in browser"},
+        headers={
+            "Idempotency-Key": "owned_fixture_edit_1",
+            "If-Profile-Revision": "1",
+        },
+    )
+    assert edited.status_code == 200, edited.text
+    change = await db_session.scalar(
+        select(ProductChange).where(
+            ProductChange.product_id == manifest["product_id"],
+            ProductChange.revision == 2,
+        )
+    )
+    assert change.project_id is None
+    foreign_operation = await db_session.scalar(select(ProductOperation).where(ProductOperation.product_id == other["product_id"]))
+    values = {"actor_id": "another-person", "project_id": other["project_id"], "operation_id": foreign_operation.id}
+    setattr(change, field, values[field])
+    await db_session.commit()
+    response = await test_client.post(PATH, json=manifest, headers=HEADERS)
+    assert response.status_code == 409, response.text
+    assert (await db_session.scalar(select(Product).where(Product.id == manifest["product_id"]))).archived_at is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [None, "evaluator-role", "evaluator-registry", "wrong-account", "forged-edge", "unconfigured"])
+async def test_recovery_retirement_requires_its_exact_protected_identity(test_client, db_session, owned, evaluator, monkeypatch, failure):
+    manifest, _, _ = owned
+    recovery_role = "arn:aws:iam::123456789012:role/product-recovery-retirement"
+    monkeypatch.setenv("ADP_PRODUCT_RECOVERY_ROLE_ARN", recovery_role)
+    evaluator.update(agent_id=RECOVERY_REGISTRY_ID, role_arn=recovery_role)
+    headers = {**HEADERS, "X-Caller-Identity": "arn:aws:sts::123456789012:assumed-role/product-recovery-retirement/recovery"}
+    if failure == "evaluator-role":
+        headers["X-Caller-Identity"] = CALLER
+    elif failure == "evaluator-registry":
+        evaluator["agent_id"] = EVALUATOR_REGISTRY_ID
+    elif failure == "wrong-account":
+        headers["X-Caller-Identity"] = headers["X-Caller-Identity"].replace("123456789012", "000000000000")
+    elif failure == "forged-edge":
+        headers["X-Adp-Edge-Provenance"] = "forged-proof"
+    elif failure == "unconfigured":
+        monkeypatch.delenv("ADP_PRODUCT_RECOVERY_ROLE_ARN")
+    intent = {key: value for key, value in manifest.items() if key not in {"product_id", "project_id"}}
+    response = await test_client.post(PATH, json=intent, headers=headers)
+    if failure is not None:
+        assert response.status_code == 403, response.text
+        assert (await db_session.scalar(select(Product).where(Product.id == manifest["product_id"]))).archived_at is None
+    else:
+        assert response.status_code == 200, response.text
+        assert response.json()["product_id"] == manifest["product_id"] and response.json()["fixture_removed"] is True
+        repeat = await test_client.post(PATH, json=intent, headers=headers)
+        assert repeat.status_code == 200 and repeat.json() == response.json()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"actor_id": "other-person"},
+        {"tenant_id": "other-tenant"},
+        {"run_id": "product-43-1"},
+        {"idempotency_key": "other_product_key_123"},
+        {"product_id": "other-product"},
+        {"project_id": "other-project"},
+    ],
+)
+async def test_wrong_owner_or_original_intent_cannot_retire(test_client, db_session, owned, changed):
+    manifest, _, _ = owned
+    response = await test_client.post(PATH, json={**manifest, **changed}, headers=HEADERS)
+    assert response.status_code == 409, response.text
+    assert await db_session.scalar(select(func.count()).select_from(ProductChange)) == 2
+    assert (await db_session.scalar(select(Product).where(Product.id == manifest["product_id"]))).archived_at is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["configured", "rebound", "foreign-history"])
+async def test_shared_or_configured_fixture_is_not_retired(test_client, db_session, owned, kind):
+    manifest, _, other = owned
+    if kind == "configured":
+        project = await db_session.scalar(select(Project).where(Project.id == manifest["project_id"]))
+        project.configuration = {"provider": "shared"}
+    elif kind == "rebound":
+        binding = await db_session.scalar(select(ProductProjectBinding).where(ProductProjectBinding.product_id == manifest["product_id"]))
+        binding.valid_to = binding.valid_from + timedelta(seconds=1)
+        await db_session.flush()
+        db_session.add(
+            ProductProjectBinding(
+                tenant_id=manifest["tenant_id"],
+                product_id=other["product_id"],
+                project_id=manifest["project_id"],
+                valid_from=binding.valid_to + timedelta(seconds=1),
+                provenance={"actor_id": manifest["actor_id"], "source": "direct_input"},
+            )
+        )
+    else:
+        change = await db_session.scalar(select(ProductChange).where(ProductChange.product_id == manifest["product_id"]))
+        change.actor_id = "another-person"
+    await db_session.commit()
+    response = await test_client.post(PATH, json=manifest, headers=HEADERS)
+    assert response.status_code == 409, response.text
+    assert (await db_session.scalar(select(Product).where(Product.id == manifest["product_id"]))).archived_at is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "no-iam",
+        "forged-edge",
+        "wrong-scope",
+        "missing-capability",
+        "wrong-registry-id",
+        "wrong-role",
+        "wrong-account",
+        "unconfigured",
+    ],
+)
+async def test_real_authorization_chain_refuses_unentitled_cleanup(test_client, db_session, owned, evaluator, monkeypatch, failure):
+    manifest, _, _ = owned
+    headers = dict(HEADERS)
+    if failure == "no-iam":
+        headers = {"Authorization": "Bearer ordinary-token"}
+    elif failure == "forged-edge":
+        headers["X-Adp-Edge-Provenance"] = "forged-proof"
+    elif failure == "wrong-scope":
+        evaluator["scope"] = "tenant"
+    elif failure == "missing-capability":
+        evaluator["credential_scopes"] = []
+    elif failure == "wrong-registry-id":
+        evaluator["agent_id"] = "another-evaluator"
+    elif failure == "wrong-role":
+        headers["X-Caller-Identity"] = CALLER.replace("product-evaluator-retirement", "other-role")
+    elif failure == "wrong-account":
+        headers["X-Caller-Identity"] = CALLER.replace("123456789012", "000000000000")
+    else:
+        monkeypatch.delenv("ADP_PRODUCT_EVALUATOR_ROLE_ARN")
+    response = await test_client.post(PATH, json=manifest, headers=headers)
+    assert response.status_code == 403, response.text
+    assert await db_session.scalar(select(func.count()).select_from(ProductChange)) == 2
+    assert (await db_session.scalar(select(Product).where(Product.id == manifest["product_id"]))).archived_at is None

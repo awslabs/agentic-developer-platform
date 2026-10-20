@@ -82,7 +82,7 @@ class WorkflowReceipt(BaseModel):
     artifact_id: int | None = Field(default=None, gt=0)
     artifact_ref: str | None = Field(
         default=None,
-        pattern=r"^s3://[a-z0-9-]+/deployment-evidence/v1/[0-9]+/[0-9]+/[0-9]+/context/(gateway-deploy|run-gateway-migrations)\.yml\.json\?versionId=[A-Za-z0-9%._~-]+$",
+        pattern=r"^s3://[a-z0-9-]+/deployment-evidence/v1/[0-9]+/[0-9]+/[0-9]+/context/(gateway-deploy|gateway-frontend-deploy|run-gateway-migrations)\.yml\.json\?versionId=[A-Za-z0-9%._~-]+$",
     )
     artifact_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
     target: dict

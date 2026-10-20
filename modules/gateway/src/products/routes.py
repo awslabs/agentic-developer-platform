@@ -1055,7 +1055,13 @@ class BindProject(BaseModel):
 
 async def binding_owner(db: AsyncSession, actor: TokenContext, product_id: str, project_id: str):
     member = await current_owner(db, actor)
-    product = await db.scalar(select(Product).where(Product.tenant_id == actor.org_id, Product.id == product_id))
+    retired_fixture = exists().where(
+        ProductOperation.tenant_id == Product.tenant_id,
+        ProductOperation.product_id == Product.id,
+        ProductOperation.operation == "createProduct",
+        ProductOperation.receipt["fixture_removed"].as_boolean().is_(True),
+    )
+    product = await db.scalar(select(Product).where(Product.tenant_id == actor.org_id, Product.id == product_id, ~retired_fixture))
     project = await db.scalar(select(Project).where(Project.tenant_id == actor.org_id, Project.id == project_id))
     if product is None or project is None or product.owner_user_id != member.id or project.owner_user_id != member.id:
         raise HTTPException(404, detail={"code": "not_found"})

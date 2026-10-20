@@ -26,6 +26,7 @@ PREFIX = "deployment-evidence/v1"
 CONTEXT_WORKFLOWS = frozenset(
     {
         "gateway-deploy.yml",
+        "gateway-frontend-deploy.yml",
         "run-gateway-migrations.yml",
         "security-scan.yml",
         "tools-interceptor-deploy.yml",

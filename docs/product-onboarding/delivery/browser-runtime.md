@@ -1,0 +1,198 @@
+# Product browser runtime integration
+
+The Product browser suite runs only through the maintained, main-only
+`e2e-new-ui-playwright.yml` workflow. Code checks are not live acceptance. The
+later verification node owns the matched deployment, browser execution, private
+packet publication and cleanup. The human reviews one B02 packet revision; this
+integration adds no human approval gate.
+
+## Browser evidence producer
+
+`tests/e2e/product_onboarding/product_v02_record.py` collects the actual pytest
+setup, call and teardown outcomes for all three Product scenarios. Browser tests
+record independent Product API response bodies, viewport artifacts and cleanup
+receipts. Session completion writes private per-case files, separate UI/API
+reports, a cleanup inventory and `test-results/product-v02-inputs.json`. Missing
+cases remain `not_run`, partial cases remain `interrupted`, and failed setup or
+cleanup cannot become a pass. Bearer headers are not copied to these files.
+
+The existing packet publisher checks these inputs against the separately produced
+JUnit and scenario inventory. It still requires signed deployment identities,
+independent runtime observations, both viewport traces, every cleanup receipt and
+successful private upload before exposing a packet digest. Missing metadata is
+not filled with the checkout revision or a success default.
+
+## Protected fixture lifecycle
+
+`tests/e2e/new_ui/product_fixture_provider.py` connects the three cases to real
+Cognito sessions, an encrypted S3 recovery store and existing service APIs. The
+owner and independent API observer authenticate separately as the same ordinary
+person, because newly created Products are owner-private. A different ordinary
+person in another tenant supplies the nonmember session. Administrative identity
+readback verifies both canonical user mappings before claiming the fixture.
+
+The owner workspace must be a dedicated `eval-regression-` workspace containing
+only the selected ordinary owner. Its membership starts active, with no team
+bindings. The provider uses the existing revision-guarded hierarchy removal API
+and canonical member-add API; it journals restoration before revocation and
+restores the baseline before retirement, including after assertions or lost
+responses. It refuses to overwrite an externally changed membership. The shared
+test administrator controls setup but is never the person revoked by a case.
+
+The store implements the existing `load(run_id)` / `save(run_id, document,
+manifest=...)` contract with one atomic encrypted document per run, separate
+case intents, conditional writes and a fixture ownership claim. A fresh holder
+invalidates a previous writer during explicit recovery. Original create keys and
+receipts survive interrupted runners; no replacement Product intent is invented.
+The workflow queues against the maintained environment concurrency group. Do not
+run an out-of-band recovery concurrently with the owning workflow.
+
+Retirement signs the retained V01 request contract:
+`POST /internal/v1/product-evaluation/retire`, with tenant, actor, run, source,
+original idempotency key and the reconciled Product/Project IDs. It uses a
+separate, exact-account evaluator role, never the browser checks role as a
+substitute. The owning service must enforce the V01 evaluator capability,
+ownership, history-retention and shared-resource guards. The adapter neither
+adds a public deletion API nor changes those guards. Ordinary public reads and
+bounded discovery then verify owned absence and unchanged other Products.
+
+The gateway registers the owning-service implementation in
+`src/products/evaluation_cleanup_routes.py` and `src/products/evaluation_cleanup.py`.
+It authenticates the existing API Gateway IAM provenance, the fixed V01 evaluator
+or recovery registry identity and `internal:product-fixture:retire` capability.
+The evaluator identity must match the complete caller role/account configured in
+`ADP_PRODUCT_EVALUATOR_ROLE_ARN`; the separate recovery identity must match
+`ADP_PRODUCT_RECOVERY_ROLE_ARN`. Both are backend environment settings maintained
+by the deployment owner. Missing configuration grants no authority for that path,
+and one identity cannot use the other's role. The evaluator setting must equal
+the private browser configuration's `retirement_role`; neither the request body
+nor the registry capability alone selects an authorized role. Original-instance-
+lost recovery uses the existing V01 recovery runner and its original owned intent,
+not an evaluator session or replacement create key.
+Retirement closes only the original owned binding, retains Products, Projects and
+operation receipts, and appends a cleanup history entry. Repeated original-key
+recovery returns the same receipt without adding another history entry.
+
+The conflict scenario treats two denials separately: a nonmember Product read
+must return 404, while a revoked tenant session must return the canonical
+403 `tenant_membership_revoked` response. Both assertions reject saved-field
+disclosure; production authorization is unchanged.
+
+All cases have provider-owned teardown, including conflict denial. The workflow
+also runs recovery after pytest and accepts no packet digest unless that cleanup
+step succeeds. An interrupted run can be selected by `product_recovery_run_id`;
+use its original source, target and protected configuration. This restores and
+retires existing intents, not a new browser pass. A subsequent fresh run may
+start only after the fixture claim is released.
+
+### Private configuration and deployment prerequisites
+
+The provider reads only the environment's fixed Secrets Manager entry
+`adp/<environment>/gateway/product-browser-fixtures`. Maintain it privately with:
+
+- `base_url`, `tenant_id`, `actor_id`, `owner_subject`, `nonmember_id`,
+  `nonmember_subject` and `nonmember_tenant_id`, matching actual identity readback.
+- `credentials.owner` and `credentials.nonmember`, each containing `username`,
+  `password`, `cognito_user_pool_id` and `cognito_client_id`. These are fixture
+  credentials, never public examples or evidence fields.
+- `state_bucket` and `state_kms_key_id`, permitting encrypted conditional writes
+  only under `cli-uplift-eval/state/product-browser/`. Retain run documents after
+  cleanup; do not remove a claim to bypass unfinished cleanup.
+- `retirement_role` and `internal_invoke_url`, naming the reviewed V01 evaluator
+  role and regional API Gateway stage. Its IAM authentication must map to V01's
+  protected retirement capability. No role or policy is provisioned by this suite.
+- `plan_revision`, `requirements_revision` and `backend_release` (its `run_id`,
+  `attempt` and `workflow_revision`). All revisions are immutable commit IDs.
+
+The fixture owner provisions these dedicated identities and the protected
+configuration. The deployment owner supplies a matched backend containing the
+V01 retirement route and its exact-role/account authorization, plus the selected
+frontend release. These are deployment prerequisites, not claims that V01 is
+merged, installed or qualified by a local test. Missing APIs or permissions fail
+closed; there is no archive, SQL or pod-execution fallback.
+
+Backend evidence comes from the signed release store and independent runtime
+inspection; frontend bytes are checked against their signed inventory before
+Product mutation. The collector binds that context to the exact workflow run and
+source. Controlled tests exercise provider construction, all three fixture-to-
+collector paths, durable recovery and refusal behavior; they do not establish
+live acceptance. Durable run intents are separate from the packet's prior-attempt
+evidence inventory, whose production history integration remains outstanding.
+
+## Native frontend observation and completion
+
+The native flow path is distinct from the workflow-local asset check:
+
+1. The `adp-dev-gateway-frontend` manifest entry selects `gateway-frontend`, the maintained frontend
+   publisher, a verified connection, immutable source/workflow revisions and the
+   approved physical target. The existing enabled `adp-dev-gateway` entry selects
+   only `gateway-backend`; it does not authorize a frontend dispatch.
+2. The frontend publisher accepts the engine's correlation and revision inputs,
+   rejects moved or malformed pins before checkout, checks main ancestry, and
+   uses evidence scripts from the workflow revision. Engine-correlated runs
+   publish a signed workflow-context object and a separate signed frontend
+   release object. Uncorrelated manual and push runs preserve their existing
+   release-only behavior and do not acquire a new cluster-read prerequisite.
+3. The context publisher verifies account and cluster identity. The evidence
+   store and `WorkflowReceipt` accept the frontend context name explicitly, not
+   arbitrary workflow names. `deployment_controller.py` and
+   `operations_runtime_evidence.py` bind context, source, attempt and release.
+4. `PilotRuntimeReader.frontend` reads the distribution through the selected
+   connection and hashes the served bytes against the signed inventory. Missing
+   permissions, a wrong account, a disabled distribution or wrong bytes fail.
+   The controller settles only fresh, matching runtime evidence; browser workflow
+   success cannot stand in for this observation.
+
+The frontend entry is enabled in the packaged manifest with an immutable baseline
+source/workflow pin, the existing verified connection and the same physical
+Gateway namespace target as the backend entry. It permits only the frontend
+component and `environment=dev`; it does not broaden the backend entry or grant
+rollback. The accepted operations release binding must select this entry and its
+reviewed definition predecessor when advancing to a later merged source. Runtime
+authority, main ancestry, signed context and served-byte checks still apply.
+
+The existing `eks-namespace` resolver remains the target authority. Distribution
+selection comes from the selected environment's protected
+`/adp/<environment>/gateway/cloudfront-id` parameter, read through that connection;
+the deployment owner must keep it bound to the reviewed distribution. No new
+resource kind, connection policy or IAM permission is introduced. The manifest
+and local resolver tests establish a reachable code path, not deployed authority
+or live acceptance. The deployment/connection owners still qualify the exact
+parameter/distribution reads through each selected identity before the live run.
+
+### Minimal maintained permission prerequisites
+
+The browser checks role and native flow connection role are different identities.
+Qualify each through its own selected connection; an operator's readback or a
+successful browser checks role does not prove the flow role has permission.
+
+Beyond the existing verified-connection, signed-store and cluster-read contract,
+the frontend observer requires exactly these additional reads, scoped to the
+selected parameter and distribution. These are fictional examples, not targets:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": "ssm:GetParameter",
+      "Resource": "arn:aws:ssm:us-east-1:123456789012:parameter/adp/example/gateway/cloudfront-id"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "cloudfront:GetDistribution",
+      "Resource": "arn:aws:cloudfront::123456789012:distribution/E0000000000000"
+    }
+  ]
+}
+```
+
+For engine-correlated runs, the frontend publisher's new context step also needs `eks:DescribeCluster` on
+the exact cluster ARN already named by its protected configuration, and its
+existing encrypted evidence-store write permission must cover the
+`context/gateway-frontend-deploy.yml.json` key for its run/attempt. The native
+reader needs the corresponding signed-object/version reads. These prerequisites
+do not require CloudFront updates, wildcard resources, IAM administration or
+pod execution. Deployment/connection owners qualify the permissions later;
+code review must not claim those live checks already passed.

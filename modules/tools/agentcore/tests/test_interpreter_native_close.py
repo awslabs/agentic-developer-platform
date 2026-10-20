@@ -28,6 +28,7 @@ class OfflineNativeAuthority(GatewayAuthorizer):
         self.owner = "user-one"
         self.reservation = "offline-original-reservation"
         self.requests = []
+        self.outcomes = []
         self.attempts = 0
         self.override = {}
 
@@ -38,6 +39,19 @@ class OfflineNativeAuthority(GatewayAuthorizer):
             "run_id": self.run_id, "workload_id": "native-test-offline", "run_expires_at": int(time.time()) + 600}
 
     async def _request(self, payload, headers, **kwargs):
+        if kwargs.get("outcome") is True:
+            assert payload["receipt_id"] == self.reservation
+            assert payload["execution_id"] == self.execution_id
+            assert payload["run_id"] == self.run_id
+            assert payload["user_id"] == self.owner
+            assert payload["tenant_id"] == "tenant-one" and payload["team_id"] == "team-one"
+            assert any(
+                request.get("request_id") == payload["request_id"]
+                and payload["tool"] == (CLOSE if request.get("action") == "close" else request.get("tool"))
+                for request in self.requests
+            )
+            self.outcomes.append(payload)
+            return {"status": "recorded"}
         self.requests.append(payload)
         now = time.time()
         if payload.get("action") == "recover":
@@ -55,6 +69,7 @@ class OfflineNativeAuthority(GatewayAuthorizer):
         body = {"action": "call", **payload}
         return {**self.decision(), "native_admission": {
             "operation_id": self.original_id, "proof": "a" * 43, "reservation_id": self.reservation,
+            "quoted_usd": "0.01", "reserved_usd": "0.01", "run_cap_usd": "20",
             "request_sha256": hashlib.sha256(canonical_call(body)).hexdigest(),
             "execution_id": self.execution_id, "new_execution": True,
             "session_deadline_at": int(now) + 300, "cleanup_deadline_at": int(now) + 600,
@@ -123,6 +138,9 @@ def test_direct_native_close_uses_original_funding_and_terminal_provider_proof(s
     response = client.get(f'/agent/tools/executions/{authority.execution_id}/operations/{receipt["request_id"]}',
                           params={"tool": CLOSE}, headers=HEADERS)
     assert response.status_code == 200 and response.json()["status"] == "confirmed"
+    assert authority.outcomes
+    assert authority.outcomes[-1]["tool"] == CLOSE
+    assert authority.outcomes[-1]["request_id"] == receipt["request_id"]
     assert provider.calls == ["start", "stop"]
 
 

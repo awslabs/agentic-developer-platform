@@ -41,7 +41,7 @@ def test_deployment_evidence_publishers_have_oidc_authority_and_no_github_artifa
     assert publishers[0]["env"]["ADP_WORKFLOW_REVISION"] == "${{ github.workflow_sha }}"
 
 
-@pytest.mark.parametrize("name", ["gateway-deploy.yml", "run-gateway-migrations.yml"])
+@pytest.mark.parametrize("name", ["gateway-deploy.yml", "run-gateway-migrations.yml", "gateway-frontend-deploy.yml"])
 def test_revision_guard_runs_before_checkout_and_rejects_moved_definition(name):
     document = workflow(name)
     events = document.get("on", document.get(True))
@@ -66,7 +66,7 @@ def test_revision_guard_runs_before_checkout_and_rejects_moved_definition(name):
         assert (result.returncode != 0) == bool(expected), result.stderr
 
 
-@pytest.mark.parametrize("name", ["gateway-deploy.yml", "run-gateway-migrations.yml"])
+@pytest.mark.parametrize("name", ["gateway-deploy.yml", "run-gateway-migrations.yml", "gateway-frontend-deploy.yml"])
 @pytest.mark.parametrize("variant", ["valid", "moved_definition", "missing_source", "malformed", "suffix", "shell"])
 def test_gateway_revision_guard_accepts_engine_attempt_identity_only_with_pinned_revisions(name, variant):
     from src.orchestration.dispatch_pass import attempt_run_id
@@ -150,6 +150,35 @@ def test_context_is_valid_bounded_and_contains_only_explicit_nonsecret_fields(ev
     assert accepted.resource_id == "adp-dev-eks-cluster/adp-gateway"
     assert "must-never" not in json.dumps(document) and "must-not" not in json.dumps(document)
     assert accepted.inputs["environment"] == "dev"
+
+
+def test_frontend_context_reaches_the_signed_store_and_workflow_receipt(evidence):
+    from typing import Annotated
+
+    from pydantic import TypeAdapter, ValidationError
+
+    from deployment_evidence.store import object_key
+    from src.orchestration.deployment_workflows import WorkflowReceipt
+
+    env, read = evidence
+    env.update(CONTEXT_WORKFLOW=".github/workflows/gateway-frontend-deploy.yml", INPUT_ADP_APPROVED_REVISION="")
+    context = WorkflowContext.model_validate(context_module.context(env, read))
+    assert context.workflow_path == env["CONTEXT_WORKFLOW"]
+    assert context.inputs == {"environment": "dev", "adp_approved_revision": ""}
+    key = object_key(123, 42, 1, "context", "gateway-frontend-deploy.yml")
+    reference = "s3://example-private-evidence/" + key + "?versionId=version-one"
+    adapter = TypeAdapter(Annotated[str | None, WorkflowReceipt.model_fields["artifact_ref"]])
+    assert adapter.validate_python(reference) == reference
+    with pytest.raises(ValidationError):
+        adapter.validate_python(reference.replace("gateway-frontend-deploy", "unreviewed"))
+    steps = workflow("gateway-frontend-deploy.yml")["jobs"]["publish"]["steps"]
+    publish = next(step for step in steps if " context " in step.get("run", ""))
+    assert "context gateway-frontend-deploy.yml" in publish["run"]
+    assert publish["if"] == "inputs.adp_correlation != ''"
+    record = next(step for step in steps if step.get("name") == "Record deployment workflow context")
+    assert record["if"] == "inputs.adp_correlation != ''"
+    assert record["env"]["CONTEXT_SOURCE"] == "${{ inputs.adp_source_revision || github.sha }}"
+    assert record["env"]["CONTEXT_CORRELATION"] == "${{ inputs.adp_correlation }}"
 
 
 @pytest.mark.parametrize("field,value", [("ACCOUNT_ID", "999999999999"), ("EKS_CLUSTER", "other-cluster"), ("AWS_REGION", "us-west-2")])

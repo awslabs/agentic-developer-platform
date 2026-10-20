@@ -1,0 +1,280 @@
+"""Protected browser fixtures using durable ownership and the V01 retirement API."""
+
+from contextlib import contextmanager
+from copy import deepcopy
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+from urllib.parse import quote
+from uuid import uuid4
+
+from tests.e2e.chat.helpers import TestCredentials, get_cognito_tokens
+from tests.e2e.new_ui.product_fixture_ports import Membership, ProtectedRetirement, checked_json
+from tests.e2e.new_ui.product_fixture_state import BrowserRunState, FixtureStore
+from tests.e2e.new_ui.product_live_release import selection_from_environment, verified_frontend_release
+from tests.e2e.new_ui.product_recovery import ProductRun
+from tests.e2e.new_ui.product_release import check_served_assets
+from tests.e2e.product_onboarding.product_v02_record import private_json
+
+
+class PrivateSession(dict):
+    def __repr__(self):
+        return "<protected Product fixture session>"
+
+
+class BrowserFixtureProvider:
+    def __init__(self, request, base_url, control, *, state, retire, frontend, evidence_context,
+                 credentials, recover=False, authenticate=None):
+        authenticate = authenticate or get_cognito_tokens
+        self.request, self.base_url, self.state, self.retire = request, base_url, state, retire
+        self.binding = state.binding
+        self.run_id = self.binding["run_id"]
+        self.frontend, self.evidence_context = frontend, evidence_context
+        self.membership = Membership(request, base_url, control, self.binding)
+        admin = checked_json(request.get(base_url + "/api/auth/cli/admin-session",
+                                        headers=self.headers(control), timeout=30_000))
+        if admin.get("verified") is not True or admin.get("role") != "platform_admin":
+            raise ValueError("fixture control session is not a verified administrator")
+        tenant = checked_json(request.get(
+            base_url + "/api/api/admin/identity/organizations/" + quote(self.binding["tenant_id"], safe=""),
+            headers=self.headers(control), timeout=30_000,
+        ))
+        if tenant.get("id") != self.binding["tenant_id"] or not tenant.get("name", "").startswith("eval-regression-"):
+            raise ValueError("browser fixture is not an isolated evaluation workspace")
+        for label, actor, subject, tenant_id in (
+            ("owner", self.binding["actor_id"], self.binding["owner_subject"], self.binding["tenant_id"]),
+            ("nonmember", self.binding["nonmember_id"], self.binding["nonmember_subject"], self.binding["nonmember_tenant_id"]),
+        ):
+            listing = checked_json(request.get(
+                base_url + "/api/api/admin/identity/organizations/" + quote(tenant_id, safe="") + "/users",
+                headers=self.headers(control), timeout=30_000,
+            ))
+            users = listing.get("users")
+            if not isinstance(users, list) or len(users) > 100 or (label == "owner" and len(users) != 1):
+                raise ValueError("fixture identity inventory is not bounded and isolated")
+            matching = [user for user in users if user.get("id") == actor and user.get("org_id") == tenant_id
+                        and user.get("cognito_sub") == subject and user.get("cognito_username") == credentials[label]["username"]
+                        and user.get("role") == "member"]
+            if len(matching) != 1:
+                raise ValueError("fixture login does not map to its ordinary canonical actor")
+        if recover:
+            state.claim(recover=True)
+            self.membership.restore(state)
+        baseline = self.membership.baseline()
+        self.owner = PrivateSession(authenticate(TestCredentials(**credentials["owner"])))
+        self.observer = PrivateSession(authenticate(TestCredentials(**credentials["owner"])))
+        self.nonmember = PrivateSession(authenticate(TestCredentials(**credentials["nonmember"])))
+        for tokens, actor, subject, tenant_id in (
+            (self.owner, self.binding["actor_id"], self.binding["owner_subject"], self.binding["tenant_id"]),
+            (self.observer, self.binding["actor_id"], self.binding["owner_subject"], self.binding["tenant_id"]),
+            (self.nonmember, self.binding["nonmember_id"], self.binding["nonmember_subject"], self.binding["nonmember_tenant_id"]),
+        ):
+            identity = checked_json(request.get(base_url + "/api/auth/me", headers=self.headers(tokens), timeout=30_000))
+            if (identity.get("account_type") != "human" or identity.get("is_admin") is not False
+                    or identity.get("user_id") not in {actor, subject} or identity.get("org_id") != tenant_id):
+                raise ValueError("authenticated peer differs from the ordinary protected fixture")
+            tokens.update(tenant_id=tenant_id, actor_id=actor)
+        if not recover:
+            state.claim()
+        if "membership" not in state.document and not state.document["cases"]:
+            state.save({**state.document, "membership": baseline})
+        elif Membership.shape(baseline) != Membership.shape(state.document["membership"]):
+            raise ValueError("recovery fixture membership differs from the original baseline")
+
+    @staticmethod
+    def headers(tokens):
+        return {"Authorization": "Bearer " + tokens["access_token"]}
+
+    def snapshot(self):
+        result, cursor, seen = {}, None, set()
+        for _ in range(5):
+            suffix = "?cursor=" + quote(cursor, safe="") if cursor else ""
+            page = checked_json(self.request.get(self.base_url + "/api/v1/products" + suffix,
+                                                headers=self.headers(self.observer), timeout=10_000))
+            if not isinstance(page.get("items"), list) or len(page["items"]) > 100:
+                raise ValueError("fixture discovery exceeded its bound")
+            for item in page["items"]:
+                if item["id"] in result:
+                    raise ValueError("fixture discovery repeated a Product")
+                result[item["id"]] = hashlib.sha256(json.dumps(item, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+            cursor = page.get("next_cursor")
+            if cursor is None:
+                return result
+            if not isinstance(cursor, str) or not cursor or cursor in seen:
+                raise ValueError("fixture discovery returned an invalid cursor")
+            seen.add(cursor)
+        raise RuntimeError("fixture discovery exceeded five pages")
+
+    def protected_retire(self, case, manifest):
+        stored = self.state.document["cases"][case]
+        if stored.get("manifest") != manifest:
+            raise ValueError("retirement does not match durable ownership")
+        receipt = self.retire(manifest)
+        if self.snapshot() != stored["before"]:
+            raise RuntimeError("other Product discovery changed during fixture execution")
+        return {**receipt, "shared_unchanged": True}
+
+    def run(self, case, document):
+        return ProductRun(
+            FixtureStore(self.state, case), lambda manifest: self.protected_retire(case, manifest),
+            run_id=self.run_id, tenant_id=self.binding["tenant_id"], actor_id=self.binding["actor_id"],
+            source_revision=self.binding["source_revision"], owner_token=self.owner["access_token"], request_body=document["request"],
+        )
+
+    def cleanup(self, case, request):
+        self.membership.restore(self.state)
+        document, _ = FixtureStore(self.state, case).load(self.run_id)
+        if document is not None:
+            cleanup = self.run(case, document).retire(request, self.base_url, self.observer)
+        else:
+            if self.snapshot() != self.state.document["cases"][case]["before"]:
+                raise RuntimeError("fixture discovery changed without a persisted intent")
+            cleanup = {"run_id": self.run_id, "no_mutation": True}
+        value = deepcopy(self.state.document)
+        value["cases"][case]["cleanup"] = cleanup
+        self.state.save(value)
+        return cleanup
+
+    @contextmanager
+    def fixture(self, case, record):
+        if case not in ("create", "conflict", "evidence") or case in self.state.document["cases"]:
+            raise ValueError("recover the original case instead of creating another browser intent")
+        value = deepcopy(self.state.document)
+        value["cases"][case] = {"before": self.snapshot(), "document": None, "manifest": None}
+        self.state.save(value)
+        fixture = {
+            **self.binding, "owner": self.owner, "observer": self.observer, "nonmember": self.nonmember,
+            "revoked": self.owner, "frontend_release": self.frontend, "state_store": FixtureStore(self.state, case),
+            "evidence_context": self.evidence_context,
+            "protected_cleanup": lambda manifest: self.protected_retire(case, manifest),
+            "revoke": lambda: self.membership.revoke(self.state),
+        }
+        try:
+            if case != "create":
+                body = {"name": "eval-product-" + self.run_id, "purpose": "Verify saved Product workspace information",
+                        "intended_users": ["Maintainers"], "starting_point": "idea", "project": {"mode": "create"}}
+                run = self.run(case, {"request": body})
+                key = uuid4().hex
+                run.record_intent(body, key)
+                fixture.update(run.reconcile(self.request, self.base_url), intent_key=key)
+            yield fixture
+        finally:
+            record.cleanup.append(self.cleanup(case, record.request(self.request)))
+
+    def recover(self):
+        self.membership.restore(self.state)
+        receipts = {case: self.cleanup(case, self.request) for case in self.state.document["cases"]}
+        self.state.release()
+        return {"run_id": self.run_id, "cases": receipts}
+
+
+def deployment_context(selection, frontend, config, session, request, base_url, directory):
+    from modules.gateway.deployment_evidence.store import EvidenceStore
+    from src.orchestration.deployment_runtime_contract import ReleaseArtifact
+    from src.orchestration.deployment_runtime_reader import PilotRuntimeReader
+
+    selected = config["backend_release"]
+    source = selection["source_revision"]
+    for revision in (config["plan_revision"], config["requirements_revision"], selected["workflow_revision"]):
+        if not re.fullmatch(r"[a-f0-9]{40}", revision):
+            raise ValueError("fixture release and requirements revisions must be pinned")
+    signed = EvidenceStore().read(
+        account=frontend["release"]["account_id"], environment=selection["environment"], region=selection["region"],
+        repository=selection["repository"], repository_id=selection["repository_id"], run_id=selected["run_id"],
+        attempt=selected["attempt"], kind="release", name="gateway-backend",
+        workflow_path=".github/workflows/gateway-deploy.yml", workflow_revision=selected["workflow_revision"],
+    )
+    if signed is None:
+        raise ValueError("signed Product backend release is missing")
+    payload, digest, reference = signed
+    artifact = ReleaseArtifact.model_validate_json(payload)
+    expected = {"source_revision": source, "component": "gateway-backend", "account_id": frontend["release"]["account_id"],
+                "region": selection["region"], "run_id": selected["run_id"], "run_attempt": selected["attempt"],
+                "workflow_revision": selected["workflow_revision"], "repository_id": selection["repository_id"],
+                "workflow_path": ".github/workflows/gateway-deploy.yml", "product_profile_enabled": True,
+                "product_onboarding_enabled": False, "product_profile_schema_version": "1.0"}
+    if any(getattr(artifact, key) != value for key, value in expected.items()):
+        raise ValueError("Product backend release differs from the selected fixture source")
+    cluster, namespace = artifact.resource_id.split("/")
+    description = session.client("eks").describe_cluster(name=cluster)["cluster"]
+    observed = PilotRuntimeReader().inspect(session, description, namespace, artifact=artifact, artifact_hash=digest,
+                                           evidence_ref=reference, environment=selection["environment"])
+    check_served_assets(request, base_url, frontend, source)
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    observation_ref = private_json(directory / "product-runtime-observation.json", observed.model_dump(mode="json"))
+    identities = {
+        "requirements_revision": config["requirements_revision"], "source_revision": source,
+        "api_workflow_revision": artifact.workflow_revision, "frontend_workflow_revision": frontend["release"]["workflow_revision"],
+        "schema_head": observed.migration_head, "api_image_digest": observed.image_digest,
+        "frontend_release_sha256": frontend["digest"], "frontend_release_ref": frontend["reference"],
+        "cli_checksum": observed.cli_manifest_sha256,
+    }
+    return {"plan_revision": config["plan_revision"], "identities": identities,
+            "deployment": {"receipt_ref": reference, "observation_ref": observation_ref,
+                           "observed": {**identities, "product_profile_enabled": observed.product_profile_enabled}},
+            "cli": {"status": "artifact_only", "artifact_kind": "command-manifest", "source_revision": source,
+                    "cli_checksum": observed.cli_manifest_sha256, "artifact_ref": reference}}
+
+
+def build_provider(environment, base_url, request, control, *, recovery_run_id=None):
+    import boto3
+
+    selection = selection_from_environment(environment)
+    session = boto3.Session(region_name=selection["region"])
+    frontend = verified_frontend_release(selection=selection, base_url=base_url, sts=session.client("sts"),
+                                         ssm=session.client("ssm"), cloudfront=session.client("cloudfront"))
+    secret = session.client("secretsmanager").get_secret_value(SecretId=f"adp/{selection['environment']}/gateway/product-browser-fixtures")
+    if len(secret["SecretString"]) > 65536:
+        raise ValueError("protected fixture configuration exceeds its bound")
+    config = json.loads(secret["SecretString"])
+    run_id = recovery_run_id or f"product-{environment['GITHUB_RUN_ID']}-{environment['GITHUB_RUN_ATTEMPT']}"
+    if config["base_url"] != base_url or not re.fullmatch(r"product-[1-9][0-9]{0,19}-[1-9][0-9]{0,5}", run_id):
+        raise ValueError("protected fixture configuration targets another origin or run")
+    binding = {key: config[key] for key in ("tenant_id", "actor_id", "owner_subject", "nonmember_id", "nonmember_subject", "nonmember_tenant_id")}
+    if (not all(isinstance(value, str) and value for value in binding.values())
+            or binding["tenant_id"] == binding["nonmember_tenant_id"] or binding["actor_id"] == binding["nonmember_id"]
+            or binding["owner_subject"] == binding["nonmember_subject"]):
+        raise ValueError("protected browser peers must be distinct ordinary identities")
+    binding.update(run_id=run_id, source_revision=selection["source_revision"], base_url=base_url,
+                   retirement_role=config["retirement_role"], internal_invoke_url=config["internal_invoke_url"])
+    state = BrowserRunState(session.client("s3"), config["state_bucket"], config["state_kms_key_id"], binding)
+    account = frontend["release"]["account_id"]
+    role = config["retirement_role"]
+    if not re.fullmatch(rf"arn:aws:iam::{re.escape(account)}:role/[A-Za-z0-9_+=,.@/-]+", role) or role == selection["checks_role"]:
+        raise ValueError("protected retirement role must be separate and in the selected account")
+    assumed = session.client("sts").assume_role(RoleArn=role, RoleSessionName=run_id, DurationSeconds=3600)["Credentials"]
+    retirement_session = boto3.Session(
+        aws_access_key_id=assumed["AccessKeyId"], aws_secret_access_key=assumed["SecretAccessKey"],
+        aws_session_token=assumed["SessionToken"], region_name=selection["region"],
+    )
+    retire = ProtectedRetirement(request, retirement_session, account=account, region=selection["region"], role_arn=role,
+                                checks_role=selection["checks_role"], origin=config["internal_invoke_url"])
+    context = {} if recovery_run_id else deployment_context(selection, frontend, config, session, request, base_url, Path("test-results").resolve())
+    return BrowserFixtureProvider(
+        request, base_url, control, state=state, retire=retire, frontend=frontend, evidence_context=context,
+        credentials=config["credentials"], recover=bool(recovery_run_id),
+    )
+
+
+def main():
+    from playwright.sync_api import sync_playwright
+    from tests.e2e.chat.helpers import CLOUDFRONT_URL, fetch_test_credentials
+
+    run_id = os.environ.get("PRODUCT_RECOVERY_RUN_ID") or f"product-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
+    control = PrivateSession(get_cognito_tokens(fetch_test_credentials()))
+    with sync_playwright() as playwright:
+        request = playwright.request.new_context()
+        try:
+            provider = build_provider(os.environ, CLOUDFRONT_URL.rstrip("/"), request, control, recovery_run_id=run_id)
+            receipt = provider.recover()
+            path = Path("test-results").resolve()
+            path.mkdir(parents=True, exist_ok=True, mode=0o700)
+            private_json(path / ("product-recovery-" + run_id + ".json"), receipt)
+        finally:
+            request.dispose()
+
+
+if __name__ == "__main__":
+    main()

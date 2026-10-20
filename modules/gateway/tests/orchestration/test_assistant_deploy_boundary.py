@@ -33,7 +33,7 @@ GUARDED_WORKFLOWS = [
 ]
 
 FRONTEND_PUBLISHERS = [
-    ("gateway-frontend-deploy.yml", "publish", "${{ github.sha }}"),
+    ("gateway-frontend-deploy.yml", "publish", "${{ inputs.adp_source_revision || github.sha }}"),
     ("gateway-deploy.yml", "deploy-frontend", "${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}"),
 ]
 
@@ -538,6 +538,24 @@ def test_frontend_publishers_guard_both_events_before_credentials(workflow, job,
     assert guard_step["run"] == 'bash "$RUNNER_TEMP/adp-frontend-assistant-guard.sh"'
     credentials = next(step for step in steps if step.get("uses") == "./.github/actions/trusted-deployment")
     assert steps.index(checkout) < steps.index(loader) < steps.index(guard_step) < steps.index(credentials)
+    if workflow == "gateway-frontend-deploy.yml":
+        source_input = triggers["workflow_dispatch"]["inputs"]["adp_source_revision"]
+        assert source_input["type"] == "string"
+        assert source_input["required"] is False
+        assert source_input["default"] == ""
+        pins = next(step for step in steps if step.get("name") == "Guard engine delivery revisions")
+        assert pins["env"] == {
+            "ADP_CORRELATION": "${{ inputs.adp_correlation }}",
+            "ADP_SOURCE": "${{ inputs.adp_source_revision }}",
+            "ADP_DEFINITION": "${{ inputs.adp_definition_revision }}",
+            "ACTUAL_DEFINITION": "${{ github.workflow_sha }}",
+        }
+        ancestry = next(step for step in steps if step.get("name") == "Verify reviewed main source")
+        assert 'git fetch --no-tags origin "$GITHUB_SHA"' in ancestry["run"]
+        assert "git merge-base --is-ancestor HEAD FETCH_HEAD" in ancestry["run"]
+        assert steps.index(pins) < steps.index(checkout) < steps.index(ancestry) < steps.index(loader)
+        for step in (pins, ancestry):
+            assert not step.get("if") and not step.get("continue-on-error")
     assert not guard_step.get("if") and not loader.get("if")
     assert not guard_step.get("continue-on-error") and not loader.get("continue-on-error")
     for step in steps[: steps.index(guard_step)]:

@@ -120,6 +120,19 @@ def test_frontend_provider_identity_cannot_redirect_readback(pilot):
         inspect(pilot, artifact("gateway-frontend", assets={"index.html": "f" * 64}))
 
 
+@pytest.mark.parametrize("service,method", [("ssm", "get_parameter"), ("cloudfront", "get_distribution")])
+def test_frontend_observer_requires_selected_identity_permissions(pilot, service, method):
+    from botocore.exceptions import ClientError
+
+    getattr(pilot.clients[service], method).side_effect = ClientError(
+        {"Error": {"Code": "AccessDenied", "Message": "Synthetic denied observer"}}, method
+    )
+    with pytest.raises(ClientError):
+        inspect(pilot, artifact("gateway-frontend", assets={"index.html": "f" * 64}))
+    pilot.clients["ssm"].get_parameter.assert_called_once_with(Name="/adp/dev/gateway/cloudfront-id")
+    assert not pilot.kube.gateway.called
+
+
 @pytest.fixture
 def cluster():
     deployment = {

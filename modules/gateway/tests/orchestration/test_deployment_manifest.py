@@ -1077,12 +1077,55 @@ class TestShippedManifest:
         ):
             assert not resolve(**overrides).resolved
 
+    def test_product_frontend_binding_resolves_only_the_reviewed_dev_surface(self):
+        from src.orchestration.deployment_controller import ADAPTERS
+
+        manifest = load_packaged_manifest()
+        entry = manifest.entry("adp-dev-gateway-frontend")
+        backend = manifest.entry("adp-dev-gateway")
+        assert entry.status is EntryStatus.ENABLED
+        assert entry.component_selectors == ("gateway-frontend",)
+        assert entry.connection_id == backend.connection_id
+        assert (entry.resource_kind, entry.resource_id) == (backend.resource_kind, backend.resource_id)
+        assert entry.workflow.path == ".github/workflows/gateway-frontend-deploy.yml"
+        assert entry.workflow.definition_revision == entry.artifact_revision == "4457463f86a74c34e75dae402cae4c942586012f"
+        assert entry.workflow.allowed_inputs == {"environment": frozenset({"dev"})}
+        assert entry.workflow.correlation_input == "adp_correlation"
+        assert "gateway-frontend" in ADAPTERS[entry.verification_adapter]
+        assert entry.rollback_adapter is None and not entry.docs_only
+
+        def resolve(**overrides):
+            arguments = dict(
+                entry_id=entry.entry_id,
+                component="gateway-frontend",
+                policy_connection_ids=frozenset({entry.connection_id}),
+                target_lookup=lambda _: _target(resource_id=entry.resource_id),
+                requested_inputs={"environment": "dev"},
+                resolved_workflow_revision=entry.workflow.definition_revision,
+            )
+            arguments.update(overrides)
+            return resolve_manifest_entry(manifest, **arguments)
+
+        assert resolve().resolved
+        for overrides in (
+            {"policy_connection_ids": frozenset()},
+            {"component": "gateway-backend"},
+            {"target_lookup": lambda _: _target(resource_id="another-cluster/adp-gateway")},
+            {"target_lookup": lambda _: _target(resource_kind="cloudfront-distribution", resource_id=entry.resource_id)},
+            {"requested_inputs": {"environment": "prod"}},
+            {"requested_inputs": {"account_id": "000000000000"}},
+            {"requested_inputs": {"adp_source_revision": entry.artifact_revision}},
+            {"resolved_workflow_revision": "f" * 40},
+        ):
+            assert not resolve(**overrides).resolved
+
     def test_no_other_runtime_entry_is_enabled(self):
         """Runtime grants remain explicit after temporary flow-read verification is retired."""
         manifest = load_packaged_manifest()
         enabled = sorted(e.entry_id for e in manifest.entries if e.status is EntryStatus.ENABLED and not e.docs_only)
         assert enabled == [
             "adp-dev-gateway",
+            "adp-dev-gateway-frontend",
             "adp-dev-knowledge-door",
             "adp-dev-tools-facade",
             "adp-dev-tools-interceptor",

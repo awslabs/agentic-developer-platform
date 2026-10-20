@@ -28,6 +28,7 @@ class RecoveryAuthority(OfflineNativeAuthority):
         operation = headers["x-adp-native-test-operation"]
         return {**self.decision(), "native_admission": {
             "operation_id": operation, "proof": "a" * 43, "reservation_id": self.reservation,
+            "quoted_usd": "0.01", "reserved_usd": "0.01", "run_cap_usd": "20",
             "request_sha256": hashlib.sha256(canonical_call(body)).hexdigest(),
             "execution_id": self.execution_id, "new_execution": payload.get("execution_id") is None,
             "session_deadline_at": self.started_at + 300, "cleanup_deadline_at": self.started_at + 600,

@@ -32,6 +32,26 @@ on:
         type: string
         required: false
         default: auto
+      product_source_revision:
+        type: string
+        required: false
+        default: ''
+      product_recovery_run_id:
+        type: string
+        required: false
+        default: ''
+      product_release_run_id:
+        type: string
+        required: false
+        default: ''
+      product_release_attempt:
+        type: string
+        required: false
+        default: ''
+      product_release_workflow_revision:
+        type: string
+        required: false
+        default: ''
   workflow_dispatch:
     inputs:
       environment:
@@ -51,6 +71,26 @@ on:
         type: choice
         options: [auto, 'on', 'off']
         default: auto
+      product_source_revision:
+        description: 'Matched frontend and API source commit for Product cases.'
+        required: false
+        default: ''
+      product_recovery_run_id:
+        description: 'Original Product run to recover before starting this attempt.'
+        required: false
+        default: ''
+      product_release_run_id:
+        description: 'Published frontend release workflow run ID.'
+        required: false
+        default: ''
+      product_release_attempt:
+        description: 'Published frontend release attempt.'
+        required: false
+        default: ''
+      product_release_workflow_revision:
+        description: 'Published frontend release workflow definition commit.'
+        required: false
+        default: ''
 
 permissions:
   id-token: write
@@ -71,11 +111,18 @@ jobs:
     runs-on: arc-runner-org
     timeout-minutes: 30
     env:
-      PYTHONPATH: ${{ github.workspace }}/.github/scripts:${{ github.workspace }}
+      PYTHONPATH: ${{ github.workspace }}/.github/scripts:${{ github.workspace }}/modules/gateway:${{ github.workspace }}
       REGRESSION_MODULES: ${{ inputs.modules }}
       REGRESSION_KIND: ${{ inputs.modules != '' && 'E2E' || 'all' }}
       E2E_SCREENSHOT_DIR: ${{ github.workspace }}/test-results/screenshots
       REGRESSION_INVENTORY: ${{ github.workspace }}/test-results/new-ui-inventory.json
+      ADP_CHECKS_ROLE_ARN: ${{ vars.ADP_CHECKS_ROLE_ARN }}
+      GITHUB_REPOSITORY_ID: ${{ github.repository_id }}
+      PRODUCT_EXPECTED_REVISION: ${{ inputs.product_source_revision }}
+      PRODUCT_RELEASE_RUN_ID: ${{ inputs.product_release_run_id }}
+      PRODUCT_RELEASE_ATTEMPT: ${{ inputs.product_release_attempt }}
+      PRODUCT_RELEASE_WORKFLOW_REVISION: ${{ inputs.product_release_workflow_revision }}
+      PRODUCT_BROWSER_WORKFLOW_REVISION: ${{ github.workflow_sha }}
 
     steps:
       - name: Checkout
@@ -175,7 +222,7 @@ jobs:
       # why the suite could not be run by hand.
       - name: Install dependencies
         run: |
-          pip install pytest pytest-html pytest-timeout playwright boto3 requests
+          pip install ./modules/gateway pytest pytest-html pytest-timeout playwright requests 'PyJWT[crypto]'
           for attempt in 1 2 3; do
             if playwright install chromium --with-deps; then break; fi
             if [ "$attempt" -eq 3 ]; then exit 1; fi
@@ -187,9 +234,19 @@ jobs:
       # so one failure must not hide the state of the remaining tests.
       # Credentials are read from Secrets Manager by the suite's shared helper
       # (tests/e2e/chat/helpers.py) at runtime; none appear in this file.
+      - name: Recover an interrupted owned Product run
+        if: inputs.product_source_revision != '' && inputs.product_recovery_run_id != ''
+        env:
+          PRODUCT_RECOVERY_RUN_ID: ${{ inputs.product_recovery_run_id }}
+        run: |
+          umask 077
+          python -m tests.e2e.new_ui.product_fixture_provider
+
       - name: Run E2E new UI suite
+        id: browser-run
         run: |
           set -euo pipefail
+          umask 077
           mkdir -p test-results
           python -m pytest tests/e2e/new_ui/ -p regression_pytest \
             -v \
@@ -205,6 +262,20 @@ jobs:
           E2E_CLOUDFRONT_URL: ${{ env.E2E_CLOUDFRONT_URL }}
           AWS_REGION: us-east-1
           ENVIRONMENT: ${{ env.ENVIRONMENT }}
+          ADP_CHECKS_ROLE_ARN: ${{ vars.ADP_CHECKS_ROLE_ARN }}
+          GITHUB_REPOSITORY_ID: ${{ github.repository_id }}
+          PRODUCT_EXPECTED_REVISION: ${{ inputs.product_source_revision }}
+          PRODUCT_RELEASE_RUN_ID: ${{ inputs.product_release_run_id }}
+          PRODUCT_RELEASE_ATTEMPT: ${{ inputs.product_release_attempt }}
+          PRODUCT_RELEASE_WORKFLOW_REVISION: ${{ inputs.product_release_workflow_revision }}
+          PRODUCT_BROWSER_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+
+      - name: Recover remaining owned Product fixtures
+        id: product-cleanup
+        if: always() && inputs.product_source_revision != ''
+        run: |
+          umask 077
+          python -m tests.e2e.new_ui.product_fixture_provider
 
       # The primary failure mode for this suite is a VACUOUS pass: a missing or
       # malformed E2E_NEW_UI_ENABLED makes conftest.py skip every test, and
@@ -250,20 +321,81 @@ jobs:
           PY
 
       - name: Verify complete scenario evidence
+        id: browser-report
         if: always()
-        run: >-
-          python .github/scripts/regression_report.py junit
-          --suite new-ui --junit test-results/e2e-new-ui-junit.xml
-          --inventory test-results/new-ui-inventory.json
-          --output test-results/new-ui-result.json
+        run: |
+          umask 077
+          python .github/scripts/regression_report.py junit \
+            --suite new-ui --junit test-results/e2e-new-ui-junit.xml \
+            --inventory test-results/new-ui-inventory.json \
+            --output test-results/new-ui-result.json
+
+      - name: Bind Product B02 evidence to the browser result
+        id: bind-product
+        if: always() && inputs.product_source_revision != ''
+        env:
+          PRODUCT_RELEASE_REVISION: ${{ inputs.product_source_revision }}
+          BROWSER_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+        run: |
+          umask 077
+          python -m tests.e2e.product_onboarding.product_v02_publish \
+            --inputs test-results/product-v02-inputs.json \
+            --junit test-results/e2e-new-ui-junit.xml \
+            --inventory test-results/new-ui-inventory.json \
+            --suite test-results/new-ui-result.json \
+            --output test-results/product-v02-packet.json \
+            --release-revision "$PRODUCT_RELEASE_REVISION" \
+            --checkout-revision "$GITHUB_SHA" \
+            --workflow-revision "$BROWSER_WORKFLOW_REVISION" \
+            --workflow-run-id "$GITHUB_RUN_ID" \
+            --workflow-attempt "$GITHUB_RUN_ATTEMPT"
 
       - name: Upload test results
+        id: upload-results
         if: always()
         uses: ./.github/actions/upload-ci-evidence-s3
         with:
           name: e2e-new-ui-results
           path: test-results/
           retention-days: 14
+
+      - name: Expose the reviewed B02 packet revision
+        if: always() && inputs.product_source_revision != ''
+        env:
+          PRODUCT_BROWSER_STATUS: ${{ steps.browser-run.outcome == 'success' && steps.product-cleanup.outcome == 'success' && 'success' || 'failure' }}
+          PRODUCT_REPORT_STATUS: ${{ steps.browser-report.outcome }}
+          PRODUCT_BIND_STATUS: ${{ steps.bind-product.outcome }}
+          PRODUCT_UPLOAD_STATUS: ${{ steps.upload-results.outcome }}
+          PRODUCT_MANIFEST_VERSION: ${{ steps.upload-results.outputs.manifest-version }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+          from tests.e2e.product_onboarding.product_v02_publish import review_status
+
+          try:
+              packet = json.loads(Path('test-results/product-v02-packet.json').read_text())
+          except (OSError, ValueError):
+              packet = {}
+          steps = {
+              'browser': os.environ.get('PRODUCT_BROWSER_STATUS'),
+              'report': os.environ.get('PRODUCT_REPORT_STATUS'),
+              'bind': os.environ.get('PRODUCT_BIND_STATUS'),
+              'upload': os.environ.get('PRODUCT_UPLOAD_STATUS'),
+          }
+          status = review_status(packet, steps, os.environ.get('PRODUCT_MANIFEST_VERSION'))
+          with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a') as summary:
+              summary.write('\n### Product B02 evidence\n')
+              if status == 'review_ready':
+                  summary.write('Review-ready packet revision: `' + packet['packet_revision'] + '`. '
+                                'Private report: `e2e-new-ui-results` in this run; human acceptance is separate.\n')
+              else:
+                  summary.write('Incomplete: no packet revision is ready for human acceptance.\n')
+          if status != 'review_ready':
+              sys.exit('::error::Product B02 evidence or private upload is incomplete')
+          PY
 
       # Screenshots contain real UI data (see tests/e2e/new_ui/README.md) and the
       # suite writes them 0600 locally; review before sharing.

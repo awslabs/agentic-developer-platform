@@ -33,6 +33,25 @@ class SessionTokens(dict):
 def pytest_configure(config):
     config.addinivalue_line("markers", "preview_on: requires a verified live flag-on deployment")
     config.addinivalue_line("markers", "preview_off: requires a verified live flag-off deployment")
+    if os.environ.get("PRODUCT_EXPECTED_REVISION") and os.environ.get("E2E_NEW_UI_ENABLED") == "1":
+        from tests.e2e.product_onboarding.product_v02_record import BrowserEvidence
+
+        config.product_evidence = BrowserEvidence(Path("test-results"), os.environ)
+
+
+def pytest_sessionfinish(session, exitstatus):
+    evidence = getattr(session.config, "product_evidence", None)
+    if evidence is not None:
+        evidence.write()
+
+
+@pytest.fixture
+def product_case_evidence(request, product_run_fixture):
+    evidence = getattr(request.config, "product_evidence", None)
+    if evidence is None:
+        pytest.fail("Product cases require the pinned browser workflow evidence context")
+    evidence.bind(product_run_fixture)
+    return evidence.case(request.node.nodeid)
 
 
 def pytest_collection_modifyitems(config, items):
@@ -110,10 +129,41 @@ def authed_page(page, cognito_tokens):
     yield page
 
 
+@pytest.fixture(scope="package")
+def product_provider(browser_instance, cognito_tokens, base_url):
+    from .product_fixture_provider import build_provider
+
+    context = browser_instance.new_context(service_workers="block")
+    try:
+        provider = build_provider(os.environ, base_url, context.request, cognito_tokens)
+        try:
+            yield provider
+        finally:
+            provider.recover()
+    finally:
+        context.close()
+
+
+@pytest.fixture
+def product_run_fixture(request, product_provider):
+    evidence = getattr(request.config, "product_evidence", None)
+    if evidence is None:
+        pytest.fail("Product fixture requires the pinned workflow evidence context")
+    case = {"test_product_create": "create", "test_product_conflict_denial": "conflict",
+            "test_product_evidence": "evidence"}[request.node.name]
+    with product_provider.fixture(case, evidence.case(request.node.nodeid)) as fixture:
+        evidence.bind(fixture)
+        yield fixture
+
+
 @pytest.hookimpl(tryfirst=True, hookwrapper=True)
 def pytest_runtest_makereport(item, call):
     outcome = yield
     report = outcome.get_result()
+    evidence = getattr(item.config, "product_evidence", None)
+    record = evidence.case(item.nodeid) if evidence is not None else None
+    if record is not None:
+        record.phases[report.when] = report.outcome
     if Path(item.path).resolve().is_relative_to(PACKAGE) and report.when == "call" and report.failed:
         page = item.funcargs.get("page")
         if page:

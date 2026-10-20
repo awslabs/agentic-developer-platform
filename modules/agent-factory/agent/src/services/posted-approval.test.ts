@@ -102,6 +102,28 @@ describe('SCN-04/05 posted plan approval', () => {
     ]);
   });
 
+  it('keeps hostile repository input on the fixed origin and refuses redirects for every approval request', async () => {
+    const owner = 'https://attacker.invalid/path?next=//elsewhere.invalid#fragment';
+    const repo = '//elsewhere.invalid\\@api.github.com';
+    const paths: string[] = [];
+    global.fetch = jest.fn(async (url: string, options: RequestInit) => {
+      const parsed = new URL(url);
+      expect(parsed.origin).toBe('https://api.github.com');
+      expect(parsed.username).toBe('');
+      expect(parsed.password).toBe('');
+      expect(parsed.pathname.startsWith(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues/`)).toBe(true);
+      expect(options.redirect).toBe('error');
+      paths.push(url);
+      return { ok: true, json: async () => url.includes('per_page=') ? [] : {
+        id: 10, body: receipt.body, created_at: time, updated_at: time,
+      } };
+    }) as unknown as typeof fetch;
+    await postApprovalPlan(owner, repo, 42, receipt.body, 'fixture-token');
+    await fetchApprovalPlan(owner, repo, 42, '10', 'fixture-token');
+    await fetchApprovalComments(owner, repo, 42, 'fixture-token');
+    expect(paths).toHaveLength(3);
+  });
+
   it('refuses a failed post or incomplete page without allowing a partial reply scan', async () => {
     global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 503 });
     await expect(postApprovalPlan('owner', 'repo', 42, receipt.body, 'fixture-token')).rejects.toThrow();
