@@ -122,6 +122,7 @@ LEGAL_TRANSITIONS: dict[NodeState, dict[NodeState, frozenset[ActorKind]]] = {
         NodeState.READY: _HUMAN_ONLY,  # Human re-open only
     },
     NodeState.FAILED: {
+        NodeState.SUPERSEDED: _HUMAN_ONLY,  # Explicit scope replacement retains failed attempts and history
         NodeState.READY: _HUMAN_ONLY,  # Resume/retry (R-O4b); increments attempts
         NodeState.RUNNING: _HUMAN_ONLY,  # Resume the same verified continuation after an outer timeout
     },

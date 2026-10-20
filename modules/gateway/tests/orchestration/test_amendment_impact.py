@@ -729,7 +729,8 @@ class TestBlockingDiagnostics:
 class TestSupersedeAuthority:
     """Whether the amendment may discard existing work is asked of the state machine."""
 
-    async def test_a_service_actor_cannot_supersede_passed_work_and_the_preview_says_so(self, session, approval):
+    @pytest.mark.parametrize("state", [NodeState.PASSED, NodeState.FAILED])
+    async def test_a_service_actor_cannot_supersede_terminal_work_and_the_preview_says_so(self, session, approval, state):
         """`passed -> superseded` is human-only, which no diff of two documents shows.
 
         This is the case the report exists for: an agent-proposed amendment that drops
@@ -737,7 +738,7 @@ class TestSupersedeAuthority:
         removed" would have no way to know.
         """
         flow_id = await accepted_flow(session, approval)
-        await set_state(session, flow_id, "u2", NodeState.PASSED)
+        await set_state(session, flow_id, "u2", state, attempts=3)
 
         impact = await assess_amendment(session, org_id=ORG_A, flow_id=flow_id, proposal=dropping("u2"), actor_kind=ActorKind.SERVICE)
 
@@ -745,14 +746,15 @@ class TestSupersedeAuthority:
         assert "amendment_cannot_supersede" in rules(impact)
         assert next(v for v in impact.blocking if v.rule == "amendment_cannot_supersede").where == at("u2")
 
-    async def test_the_same_document_is_acceptable_for_a_human(self, session, approval):
+    @pytest.mark.parametrize("state", [NodeState.PASSED, NodeState.FAILED])
+    async def test_the_same_document_is_acceptable_for_a_human(self, session, approval, state):
         """Which is why `actor_kind` is a parameter and not assumed.
 
         A preview that hard-coded `HUMAN` would under-report for the agent path; one
         that hard-coded `SERVICE` would block a legitimate human replan.
         """
         flow_id = await accepted_flow(session, approval)
-        await set_state(session, flow_id, "u2", NodeState.PASSED)
+        await set_state(session, flow_id, "u2", state, attempts=3)
 
         impact = await assess_amendment(session, org_id=ORG_A, flow_id=flow_id, proposal=dropping("u2"), actor_kind=ActorKind.HUMAN)
 

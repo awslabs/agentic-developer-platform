@@ -27,6 +27,7 @@ pass for the wrong reason).
 """
 
 import inspect
+from decimal import Decimal
 
 import pytest
 import sqlalchemy as sa
@@ -57,6 +58,7 @@ from src.orchestration.proposal import LoopProposal, ProposedEdge, ProposedNode
 from src.orchestration.repository import OrchestrationRepository
 from src.orchestration.state import ActorKind, NodeState
 from src.shared.models.base import Base
+from src.shared.models.usage import UsageLog
 
 ORG_A = "org-alpha"
 ORG_B = "org-beta"
@@ -375,7 +377,8 @@ class TestNodeStateOutcomes:
         assert after[address("story-b")].state == NodeState.SUPERSEDED.value
 
     @pytest.mark.asyncio
-    async def test_service_actor_cannot_supersede_passed_work(self, session, approval):
+    @pytest.mark.parametrize("state", [NodeState.PASSED, NodeState.FAILED])
+    async def test_service_actor_cannot_supersede_terminal_work(self, session, approval, state):
         """The vocabulary marks `passed -> superseded` human-only, and amendment
         must honour it: the engine cannot discard accepted work by re-planning.
 
@@ -384,7 +387,7 @@ class TestNodeStateOutcomes:
         """
         original = await compile_original(session, approval)
         nodes = await nodes_by_address(session)
-        nodes[address("story-b")].state = NodeState.PASSED.value
+        nodes[address("story-b")].state = state.value
         await session.flush()
 
         service_amender = AmendmentContext(
@@ -404,7 +407,59 @@ class TestNodeStateOutcomes:
         in_force = await repo.get_accepted_plan(org_id=ORG_A, flow_id=original.flow_id)
         assert in_force is not None and in_force.version == 1
         after = await nodes_by_address(session)
-        assert after[address("story-b")].state == NodeState.PASSED.value
+        assert after[address("story-b")].state == state.value
+
+    @pytest.mark.asyncio
+    async def test_human_can_replace_failed_scope_without_resetting_attempts_or_history(self, session, approval, amender):
+        original = await compile_original(session, approval)
+        retired = (await nodes_by_address(session))[address("story-b")]
+        retired.state = NodeState.FAILED.value
+        retired.attempts = 3
+        failure = OrchestrationDecision(
+            org_id=ORG_A,
+            flow_id=original.flow_id,
+            node_id=retired.id,
+            kind=DecisionKind.NODE_STALLED.value,
+            actor_id="engine",
+            actor_role="service",
+            actor_kind=ActorKind.SERVICE.value,
+            from_state="running",
+            to_state="failed",
+            reason="Required peer capability unavailable; three attempts exhausted.",
+        )
+        usage = UsageLog(
+            org_id=ORG_A,
+            department_id="dept",
+            team_id="team",
+            user_id="operator",
+            model="test-model",
+            input_tokens=100,
+            output_tokens=20,
+            cost_usd=Decimal("1.234567"),
+            latency_ms=10,
+            status_code=200,
+            agent_run_id="failed-worker",
+            graph_address=address("story-b"),
+        )
+        session.add_all([failure, usage])
+        await session.flush()
+        prior_id, failure_id, usage_id = retired.id, failure.id, usage.id
+
+        result = await amend_plan(session, original.flow_id, amended_proposal(), amender)
+
+        after = await nodes_by_address(session)
+        assert result.nodes_superseded == 1
+        assert after[address("story-b")].id == prior_id
+        assert after[address("story-b")].state == NodeState.SUPERSEDED.value
+        assert after[address("story-b")].attempts == 3
+        assert after[address("story-c")].id != prior_id
+        assert after[address("story-c")].state == NodeState.PENDING.value
+        assert after[address("story-c")].attempts == 0
+        await session.refresh(failure)
+        await session.refresh(usage)
+        assert failure.id == failure_id and failure.to_state == "failed" and failure.node_id == prior_id
+        assert usage.id == usage_id and usage.cost_usd == Decimal("1.234567")
+        assert usage.graph_address == address("story-b") and usage.agent_run_id == "failed-worker"
 
 
 class TestDecisionRecord:
