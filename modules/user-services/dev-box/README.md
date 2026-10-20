@@ -707,6 +707,16 @@ The controller passes the gateway's `CREW_DASHBOARD_ORIGIN` to the host as
 `dashboard.url`, whose derived Host allow-list is what the browser must match when it
 arrives through the edge (cause 20). Bundles that predate the variable ignore it.
 
+`--configure` also seeds Kiro Crew's own first-run marker (`.kiro_cli_setup_complete`,
+content `complete`, owner-only) and the second required agent spec
+`.kiro/agents/kirocrew-lite.json` when they are absent (#8223 cause 30). Kiro Crew wraps
+its dashboard in a Kiro CLI prerequisite gate that renders the application only when the
+install is "established" (that marker, or earlier sessions/history) or a signed-in
+`kiro-cli` is probed. A platform home runs the Claude Code backend and never has
+`kiro-cli`, so without the marker every fresh box showed "set up Kiro CLI" and no agent
+could start. The platform performed the setup, so it records it the way Kiro Crew does;
+nothing in Kiro Crew is changed and existing files are never rewritten.
+
 The controller has no Deployment env of its own: it reads `CREW_DASHBOARD_ORIGIN` and
 `FEATURE_CREW_DASHBOARD` from the shared `bedrockgateway-config` ConfigMap, which both
 gateway renderers fill from SSM `/adp/<env>/gateway/crew-dashboard-origin` and

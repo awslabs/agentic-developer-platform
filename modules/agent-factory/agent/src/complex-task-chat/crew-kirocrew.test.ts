@@ -1,9 +1,9 @@
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, readlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, readlinkSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { CREW_MODEL_SHA256, consolidateKiroCrew, renderCrewConfig, renderCrewToolsServer, startKiroCrew } from './crew-kirocrew';
+import { CREW_MODEL_SHA256, KIRO_CLI_SETUP_MARKER, consolidateKiroCrew, renderCrewConfig, renderCrewToolsServer, startKiroCrew } from './crew-kirocrew';
 import { crewHostToolsServer, crewToolsServer } from './crew-tools';
 import { crewHostModelClient } from './crew-host-model-client';
 import { startCrewModelAdapter } from './crew-model-adapter';
@@ -67,6 +67,30 @@ test('renders a native Claude ACP profile in the retained home and preserves unr
   expect(JSON.parse(readFileSync(join(home, '.kiro/agents/kirocrew.json'), 'utf8'))).toEqual({
     name: 'kirocrew', tools: ['fs_read', '@kirocrew-core'], allowedTools: [], model: 'approved-model',
   });
+});
+
+test('a fresh home passes Kiro Crew\'s first-run gate: setup marker and lite spec are seeded owner-only', async () => {
+  await renderCrewConfig(home, 'approved-model', model, modelSha256, defaults);
+  const marker = join(home, KIRO_CLI_SETUP_MARKER);
+  expect(readFileSync(marker, 'utf8')).toBe('complete\n');
+  expect(statSync(marker).mode & 0o777).toBe(0o600);
+  const lite = join(home, '.kiro/agents/kirocrew-lite.json');
+  expect(JSON.parse(readFileSync(lite, 'utf8'))).toEqual({ name: 'kirocrew-lite', model: 'approved-model', tools: [], mcpServers: {}, prompt: '' });
+  expect(statSync(lite).mode & 0o777).toBe(0o600);
+  // The Claude backend configuration is untouched by the seeding.
+  const config = JSON.parse(readFileSync(join(home, 'config.json'), 'utf8'));
+  expect(config.agent.acp_backend).toBe('claude');
+  expect(JSON.parse(readFileSync(join(home, '.kiro/agents/kirocrew.json'), 'utf8')).name).toBe('kirocrew');
+});
+
+test('an existing marker or lite spec is never rewritten by a re-render', async () => {
+  mkdirSync(join(home, '.kiro', 'agents'), { recursive: true });
+  writeFileSync(join(home, KIRO_CLI_SETUP_MARKER), 'complete\n', { mode: 0o644 });
+  writeFileSync(join(home, '.kiro/agents/kirocrew-lite.json'), JSON.stringify({ name: 'kirocrew-lite', model: 'auto', tools: ['fs_read'] }));
+  await renderCrewConfig(home, 'approved-model', model, modelSha256, defaults);
+  await renderCrewConfig(home, 'approved-model', model, modelSha256, defaults);
+  expect(statSync(join(home, KIRO_CLI_SETUP_MARKER)).mode & 0o777).toBe(0o644);
+  expect(JSON.parse(readFileSync(join(home, '.kiro/agents/kirocrew-lite.json'), 'utf8'))).toEqual({ name: 'kirocrew-lite', model: 'auto', tools: ['fs_read'] });
 });
 
 test('healthy response only admits a rendered Claude backend', async () => {

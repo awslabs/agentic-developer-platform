@@ -15,6 +15,8 @@ const CREW_BIN = '/opt/kirocrew/venv/bin/kirocrew';
 const ACP_BIN = '/opt/kirocrew/clients/node_modules/.bin/claude-agent-acp';
 const CLAUDE_BIN = '/opt/kirocrew/clients/node_modules/.bin/claude';
 const DEFAULT_AGENT = '/opt/kirocrew/default-agent.json';
+/** Kiro Crew's own first-run marker (`kiro_crew/kiro_prerequisite.py::_SETUP_COMPLETE_FILENAME`). */
+export const KIRO_CLI_SETUP_MARKER = '.kiro_cli_setup_complete';
 const execFile = promisify(runFile);
 
 export async function consolidateKiroCrew(home: string, modelId: string,
@@ -104,10 +106,45 @@ export async function renderCrewConfig(home: string, modelId: string, modelPath 
   if (agent.name !== 'kirocrew' || !Array.isArray(agent.tools)) throw new Error('Invalid Kiro Crew agent specification');
   if (shim) await writeClaudeToolsServer(home, shim);
   await writeConfig(agentFile, { ...(shim ? withToolsServer(agent, shim) : agent), model: modelId });
+  await seedKiroCrewFirstRun(home, agents, modelId);
   const result = JSON.parse(await readFile(configFile, 'utf8'));
   if (result.agent?.acp_backend !== 'claude' || result.agent?.member_acp_backend !== 'claude') {
     throw new Error('Kiro Crew Claude ACP backend unavailable');
   }
+}
+
+/**
+ * Pass Kiro Crew's first-run gate on a home this platform provisioned (#8223).
+ *
+ * Kiro Crew wraps its dashboard in the Kiro CLI prerequisite gate: the application renders
+ * only when `GET /api/kiro-prerequisite` reports `initial_setup_complete` or `ready`
+ * (kiro_crew/kiro_prerequisite.py, `_established_installation`). `ready` comes from probing
+ * `kiro-cli`, which a Crew home on this platform never has (the backend is Claude Code), and
+ * `initial_setup_complete` is the marker Kiro Crew writes after a successful Kiro CLI setup, or
+ * non-empty sessions/history from earlier use. A fresh platform home has neither, so every new
+ * box showed "set up Kiro CLI" and no agent could start. The platform performed the setup, so
+ * it records the marker exactly as Kiro Crew does (`complete\n`, owner-only) and seeds the
+ * second required agent spec (`REQUIRED_KIRO_AGENT_FILES` = kirocrew.json, kirocrew-lite.json)
+ * the way Kiro Crew's own `_install_lite_agent_fallback` writes it, so the gate's spec overlay
+ * has nothing to repair. The lite spec pins the approved model: the loopback adapter admits
+ * only that model, and Kiro Crew's `"auto"` is resolved by a Kiro account this home has none of.
+ * Existing files are never rewritten; a later Kiro Crew write wins.
+ */
+async function seedKiroCrewFirstRun(home: string, agents: string, modelId: string): Promise<void> {
+  await writeIfAbsent(join(home, KIRO_CLI_SETUP_MARKER), 'complete\n');
+  await writeIfAbsent(join(agents, 'kirocrew-lite.json'),
+    `${JSON.stringify({ name: 'kirocrew-lite', model: modelId, tools: [], mcpServers: {}, prompt: '' })}\n`);
+}
+
+async function writeIfAbsent(path: string, content: string): Promise<void> {
+  let handle;
+  try { handle = await open(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return;
+    throw error;
+  }
+  try { await handle.writeFile(content); }
+  finally { await handle.close(); }
 }
 
 function withToolsServer(agent: Record<string, unknown>, shim: CrewToolsServer): Record<string, unknown> {
