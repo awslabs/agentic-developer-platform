@@ -315,6 +315,9 @@ async def request_recovery(session, *, org_id, node_id, actor_id, actor_role, re
         ),
     )
     require(updated.kind is OutcomeKind.APPLIED, "recovery_assignment_changed")
+    # An accepted recovery begins a fresh bounded wait for its first reviewer.
+    # The exited developer's old node clock must not time out that reservation.
+    node.updated_at = datetime.now(UTC)
     await session.flush()
     return dict(accepted=True, created=True, decision_id=decision_id, **preview)
 

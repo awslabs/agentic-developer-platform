@@ -247,7 +247,15 @@ async def test_legacy_stall_proposal_rechecks_merge_wait_under_flow_lock(merge, 
     await stranded(merge)
     apply = AsyncMock(side_effect=AssertionError("Stale clock must not fail this completed merge wait"))
     monkeypatch.setattr(stall, "apply_guarded_transition", apply)
-    candidate = SimpleNamespace(org_id=ORG, flow_id=merge.node.flow_id, node_id=merge.node.id, attempts=1, observed_state="running")
+    node = (await state(merge))[2]
+    candidate = SimpleNamespace(
+        org_id=ORG,
+        flow_id=merge.node.flow_id,
+        node_id=merge.node.id,
+        attempts=1,
+        observed_state="running",
+        since=node.updated_at or node.created_at,
+    )
     async with merge.factory() as db:
         await stall._propose(
             db,

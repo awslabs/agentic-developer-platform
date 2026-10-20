@@ -38,8 +38,28 @@ class RecoveryRefusedError(ValueError):
     pass
 
 
+async def verify_developer_reservation(session, *, node, request, execution, identity):
+    from .execution_runner import RunnerContext
+    from .protected_developer_recovery import verified_decision
+    from .review_cycle_dispatch import ReviewCycleServices
+
+    binding = await active_binding_for_node(session, org_id=node.org_id, node_id=node.id, attempt=node.attempts)
+    if binding is None or not binding_scope_matches(binding, node):
+        raise RecoveryRefusedError("bound_delivery_missing")
+    services = ReviewCycleServices(None)
+    await verified_decision(
+        session,
+        decision_id=request.expected_run_id.removeprefix("recovery:"),
+        context=RunnerContext(identity, execution, utcnow()),
+        node=node,
+        binding=binding,
+        services=services,
+        head_sha=await services.head(binding),
+    )
+
+
 async def protected_assignment(session, *, node, request):
-    """Recover a finished protected reviewer without re-running development."""
+    """Recover a finished reviewer or reserved first review on the same attempt."""
     from src.agentauth.bootstrap import BootstrapRefusedError
     from src.agentauth.engine import get_engine_authority_writer
 
@@ -77,6 +97,15 @@ async def protected_assignment(session, *, node, request):
     loaded = await load_execution(session, identity=identity)
     if loaded is None or loaded.record is None:
         raise RecoveryRefusedError("current_execution_changed")
+    if request.expected_run_id.startswith("recovery:"):
+        if loaded.record.phase != "admitted" or loaded.record.pending_action_key is not None:
+            raise RecoveryRefusedError("pending_effect_requires_reconciliation")
+        if node.state == "running":
+            await verify_developer_reservation(session, node=node, request=request, execution=loaded.record, identity=identity)
+        # Full authority validation needs a running outer node. After proving the
+        # timeout and exact claim below, validate within the same transaction as
+        # restoration. Any refusal rolls back the tentative node transition.
+        return SimpleNamespace(run_id=request.expected_run_id, developer_recovery=True), loaded.record, identity
     store = get_engine_authority_writer().store
     raw = await asyncio.to_thread(store._read, f"TENANT#{node.org_id}", f"EXEC#{request.expected_run_id}")
     if (
@@ -295,5 +324,22 @@ async def resume_continuation(session, *, org_id, node_id, actor_id, actor_role,
         ),
     )
     session.add(decision)
+    if getattr(row, "developer_recovery", False):
+        from .execution_state import ExecutionStatus, OutcomeKind, PhaseAdvance
+        from .execution_store import advance_execution
+
+        await verify_developer_reservation(session, node=node, request=request, execution=execution, identity=identity)
+        resumed = await advance_execution(
+            session,
+            identity=identity,
+            advance=PhaseAdvance(
+                phase=execution.phase,
+                status=ExecutionStatus.RUNNABLE,
+                expected_revision=execution.revision,
+                next_check_at=utcnow(),
+            ),
+        )
+        if resumed.kind is not OutcomeKind.APPLIED:
+            raise RecoveryRefusedError("current_execution_changed")
     await session.flush()
     return {"node_id": node_id, "run_id": row.run_id, "attempt": node.attempts, "resumed": True, "decision_id": decision.id}

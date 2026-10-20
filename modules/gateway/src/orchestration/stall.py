@@ -839,6 +839,22 @@ async def _propose(
         return
 
     if kind is DecisionKind.NODE_STALLED and candidate.observed_state == NodeState.RUNNING.value and fence is None:
+        node = await session.scalar(
+            select(OrchestrationNode)
+            .where(
+                OrchestrationNode.org_id == candidate.org_id,
+                OrchestrationNode.flow_id == candidate.flow_id,
+                OrchestrationNode.id == candidate.node_id,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        since = (node.updated_at or node.created_at) if node is not None else None
+        if since is None or (since if since.tzinfo else since.replace(tzinfo=UTC)) != candidate.since:
+            # Recovery may refresh the same running state after the scan. Its
+            # new clock invalidates the earlier timeout observation.
+            report.record(candidate.org_id, "lost_races")
+            return
         managed, worker_since = await _continuation_clock(session, candidate)
         if managed and worker_since is None:
             # Recheck under the flow lock: the completed assignment may have
