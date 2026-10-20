@@ -60,10 +60,17 @@ const expectedScope = (overrides: Record<string, unknown> = {}) => ({
   restore_manifest_version: 7, checkpoint_id: 'checkpoint', manifest_sha256: 'a'.repeat(64), ...overrides,
 });
 
-/** A provisioner double: answers the probe with `verdict`, records every request. */
+/**
+ * A provisioner double: the first `ensure` answers `verdict` (`ready` | `resumed` | `needs_grant` | a
+ * refusal for an unknown home), an `ensure` carrying a grant answers `restored`; records every request.
+ */
 function provisioner(verdict: string) {
   const calls: ProvisionRequest[] = [];
-  const provision = jest.fn((request: ProvisionRequest) => { calls.push(request); return request.mode === 'probe' ? `${verdict}\n` : ''; });
+  const provision = jest.fn((request: ProvisionRequest) => {
+    calls.push(request);
+    if (verdict === 'unknown') throw new CrewHomeUnknownProvenanceError('Crew provisioning marker missing');
+    return request.grant ? 'restored\n' : `${verdict}\n`;
+  });
   return { provision, calls };
 }
 
@@ -73,14 +80,14 @@ test('selected scope and grant reach the restorer, and the pin is released', asy
   const send = jest.fn(async (url) => new Response(JSON.stringify(String(url).endsWith('/context') ? scope
     : String(url).endsWith('/grant') ? grant : { id: 'checkpoint', status: 'released' }))) as unknown as typeof fetch;
   const publish = jest.fn();
-  const { provision, calls } = provisioner('empty');
+  const { provision, calls } = provisioner('needs_grant');
   await expect(bootstrapCrewHost(gatewayExecuteArn, 'us.anthropic.example-v1:0', {
     credentials, send, currentInstance: async () => instanceRef, profile: () => 'profile-r1', publish, provision,
   })).resolves.toBe('restored');
   expect(publish).toHaveBeenCalledWith(scope, gatewayExecuteArn, 'us.anthropic.example-v1:0', 'profile-r1');
-  expect(calls.map(call => call.mode)).toEqual(['probe', 'restore']);
-  expect(calls[0]).toEqual({ mode: 'probe', scope: expectedScope(), grant: null, model_id: 'us.anthropic.example-v1:0' });
-  expect(calls[1]).toEqual({ mode: 'restore', scope: expectedScope(), grant, model_id: 'us.anthropic.example-v1:0' });
+  expect(calls.map(call => call.mode)).toEqual(['ensure', 'ensure']);
+  expect(calls[0]).toEqual({ mode: 'ensure', scope: expectedScope(), grant: null, model_id: 'us.anthropic.example-v1:0' });
+  expect(calls[1]).toEqual({ mode: 'ensure', scope: expectedScope(), grant, model_id: 'us.anthropic.example-v1:0' });
   expect(jest.mocked(send).mock.calls.map(([url]) => String(url).split('/').pop())).toEqual(['context', 'grant', 'release']);
   await expect(bootstrapCrewHost(gatewayExecuteArn, 'us.anthropic.example-v1:0', {
     credentials, send, currentInstance: async () => 'i-aaaaaaaaaaaaaaaaa', profile: () => 'profile-r1', publish, provision,
@@ -94,12 +101,12 @@ test('a home this box provisioned before is resumed: no grant, no release, data 
     if (!String(url).endsWith('/context')) throw new Error(`unexpected call ${url}`);
     return new Response(JSON.stringify(scope));
   }) as unknown as typeof fetch;
-  const { provision, calls } = provisioner('resumable');
+  const { provision, calls } = provisioner('resumed');
   await expect(bootstrapCrewHost(gatewayExecuteArn, 'us.anthropic.example-v1:0', {
     credentials, send, currentInstance: async () => instanceRef, profile: () => 'profile-r1', publish: jest.fn(), provision,
   })).resolves.toBe('resumed');
-  expect(calls.map(call => call.mode)).toEqual(['probe', 'resume']);
-  expect(calls[1]).toEqual({ mode: 'resume', scope: expectedScope(), grant: null, model_id: 'us.anthropic.example-v1:0' });
+  expect(calls.map(call => call.mode)).toEqual(['ensure']);
+  expect(calls[0]).toEqual({ mode: 'ensure', scope: expectedScope(), grant: null, model_id: 'us.anthropic.example-v1:0' });
   expect(jest.mocked(send).mock.calls.map(([url]) => String(url).split('/').pop())).toEqual(['context']);
 });
 
@@ -109,7 +116,7 @@ test('an occupied home of unknown provenance is refused by name before any grant
   await expect(bootstrapCrewHost(gatewayExecuteArn, 'us.anthropic.example-v1:0', {
     credentials, send, currentInstance: async () => instanceRef, profile: () => 'profile-r1', publish: jest.fn(), provision,
   })).rejects.toBeInstanceOf(CrewHomeUnknownProvenanceError);
-  expect(calls.map(call => call.mode)).toEqual(['probe']);
+  expect(calls.map(call => call.mode)).toEqual(['ensure']);
   expect(jest.mocked(send).mock.calls.map(([url]) => String(url).split('/').pop())).toEqual(['context']);
   expect(new CrewHomeUnknownProvenanceError().name).toBe('CrewHomeUnknownProvenanceError');
 });
@@ -121,13 +128,13 @@ test('a first host with no checkpoint is initialised fresh: no grant, no release
     return new Response(JSON.stringify(fresh));
   }) as unknown as typeof fetch;
   const publish = jest.fn();
-  const { provision, calls } = provisioner('empty');
+  const { provision, calls } = provisioner('restored');
   await bootstrapCrewHost(gatewayExecuteArn, 'us.anthropic.example-v1:0', {
     credentials, send, currentInstance: async () => instanceRef, profile: () => 'profile-r1', publish, provision,
   });
   expect(publish).toHaveBeenCalledWith(fresh, gatewayExecuteArn, 'us.anthropic.example-v1:0', 'profile-r1');
-  expect(calls.map(call => call.mode)).toEqual(['probe', 'restore']);
-  expect(calls[1]).toEqual({ mode: 'restore', scope: expectedScope({ restore_manifest_version: 0, checkpoint_id: null, manifest_sha256: null }),
+  expect(calls.map(call => call.mode)).toEqual(['ensure']);
+  expect(calls[0]).toEqual({ mode: 'ensure', scope: expectedScope({ restore_manifest_version: 0, checkpoint_id: null, manifest_sha256: null }),
     grant: null, model_id: 'us.anthropic.example-v1:0' });
   expect(jest.mocked(send).mock.calls.map(([url]) => String(url).split('/').pop())).toEqual(['context']);
 });

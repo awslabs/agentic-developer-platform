@@ -2425,7 +2425,6 @@ def test_installed_profile_readback_checks_source_and_required_services(tmp_path
     (prefix / "current").symlink_to("crew-r1")
     (revision / "profile.json").write_text(json.dumps({"revision": "crew-r1", "source_revision": "a" * 40}))
     (revision / "venv/bin/kirocrew").touch()
-    (prefix / "renew_crew_host.py").touch()
     (revision / "host/crew-host-dashboard.js").touch()
     (revision / "host/crew-host-model.js").touch()
     (revision / "host/crew-host-bootstrap.js").touch()

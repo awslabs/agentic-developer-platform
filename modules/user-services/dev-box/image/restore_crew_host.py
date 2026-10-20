@@ -1,6 +1,16 @@
-"""Provision the Crew home before publishing a scoped host receipt: restore, or resume.
+"""Make Crew configured and running for this box: one idempotent ``ensure`` entry.
 
-Three modes, selected by the bootstrap (crew-host-bootstrap.ts) through ``mode`` on stdin:
+The bootstrap (crew-host-bootstrap.ts) asks for ``ensure`` on stdin and acts on one verdict:
+
+* ``ready``       — this run's receipts are already published and Crew was started: nothing to do;
+* ``resumed``     — a home this box provisioned before (root-only marker ``.adp-host/provision.json``)
+  was re-pinned to the new run and Crew started on it, data untouched;
+* ``needs_grant`` — the home is empty and the scope pins a checkpoint: call again with the grant;
+* ``restored``    — the empty home was initialised fresh (#8171) or from the pinned checkpoint.
+
+An occupied home without a trusted marker is refused by name (``CrewHomeUnknownProvenance``);
+receipts for another run are refused rather than replaced. The older per-mode entries stay
+callable for one release (``probe``/``restore``/``resume``) and are what ``ensure`` composes:
 
 * ``probe``   — classify the mounted home: ``empty`` (first provision or a verified
   restore), ``resumable`` (a home this box provisioned before, proven by the root-only
@@ -368,6 +378,47 @@ def restore_host(scope: dict, grant: dict, *, home: Path = Path("/mnt/crew"), ro
     _activate(scope, root, uid, agent_gid, run)
 
 
+def _receipt_run(root: Path, uid: int):
+    """The run id the published readiness receipt names, or ``None`` when none is published."""
+    ready = root / "crew-ready"
+    if not (ready.exists() or ready.is_symlink()):
+        return None
+    try:
+        value = json.loads(_trusted_file(ready, uid))
+    except (InvalidCheckpoint, OSError, ValueError) as error:
+        raise InvalidCheckpoint("untrusted Crew readiness receipt") from error
+    return value.get("run_id") if isinstance(value, dict) else None
+
+
+def ensure_host(scope: dict, grant, *, home: Path = Path("/mnt/crew"), root: Path = Path("/run/adp"),
+                uid: int = 0, agent_uid: int | None = None, agent_gid: int | None = None,
+                opener=None, run=subprocess.run, configure=None, now=None) -> str:
+    """Make Crew configured and running for ``scope``; idempotent within a boot.
+
+    Returns ``ready`` | ``resumed`` | ``needs_grant`` | ``restored``. The only decision the
+    caller has to make is to fetch the restore grant when asked (#8459, epic #8456).
+    """
+    _validate_scope(scope, None, allow_grantless=True)
+    _trusted_directory(root, uid)
+    published = _receipt_run(root, uid)
+    if published is not None:
+        if published != scope["run_id"]:
+            raise InvalidCheckpoint("host receipts belong to another run")
+        return "ready"
+    verdict = probe_home(scope, home=home, root=root, uid=uid)
+    if verdict == "resumable":
+        resume_host(scope, home=home, root=root, uid=uid, agent_uid=agent_uid, agent_gid=agent_gid,
+                    run=run, configure=configure, now=now)
+        return "resumed"
+    if verdict != "empty":
+        raise CrewHomeUnknownProvenance("Crew home was never provisioned by this box")
+    if scope.get("checkpoint_id") is not None and grant is None:
+        return "needs_grant"
+    restore_host(scope, grant, home=home, root=root, uid=uid, agent_uid=agent_uid, agent_gid=agent_gid,
+                 opener=opener, run=run, configure=configure, now=now)
+    return "restored"
+
+
 def configure_arguments(model_id: str, environment=os.environ) -> list:
     """``--configure`` arguments: the model, plus the Crew dashboard origin when the controller gave one.
 
@@ -387,8 +438,8 @@ def main() -> None:
     if len(payload) > 65_536:
         raise SystemExit(1)
     request = json.loads(payload)
-    mode = request.pop("mode", "restore")
-    if (set(request) != {"scope", "grant", "model_id"} or mode not in ("probe", "restore", "resume")
+    mode = request.pop("mode", "ensure")
+    if (set(request) != {"scope", "grant", "model_id"} or mode not in ("ensure", "probe", "restore", "resume")
             or not isinstance(request["model_id"], str)
             or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,256}", request["model_id"])):
         raise SystemExit(1)
@@ -399,7 +450,9 @@ def main() -> None:
             "/opt/adp/crew/current/host/crew-host-bootstrap.js", *configure_arguments(request["model_id"]),
         ], check=True, capture_output=True)
 
-    if mode == "probe":
+    if mode == "ensure":
+        print(ensure_host(request["scope"], request["grant"], configure=configure))
+    elif mode == "probe":
         print(probe_home(request["scope"]))
     elif mode == "resume":
         resume_host(request["scope"], configure=configure)

@@ -214,7 +214,6 @@ def test_crew_image_uses_only_pinned_local_profile_artifacts():
         "install -m 0700 -o root -g root /tmp/adp-write-host-certificate.py",
         "install -m 0700 -o root -g root /tmp/adp-verify-crew-ready.py",
         "install -m 0700 -o root -g root /tmp/adp-restore-crew-host.py",
-        "install -m 0700 -o root -g root /tmp/adp-renew-crew-host.py",
         "install -m 0700 -o root -g root /tmp/adp-checkpoint-crew-host.py",
         "install -m 0600 -o root -g root /tmp/adp-crew-checkpoint.py",
         '"${path.root}/checkpoint_crew_host.py"',
@@ -240,7 +239,7 @@ def test_crew_image_uses_only_pinned_local_profile_artifacts():
     ):
         assert forbidden not in source.lower()
     # Eight root-only helpers plus profile.json travel through the tunnel; the bundle does not.
-    assert source.count('provisioner "file"') == 9
+    assert source.count('provisioner "file"') == 8
     assert "crew.tar.gz" not in "".join(
         re.findall(r'provisioner "file" \{[^}]*\}', source)
     )

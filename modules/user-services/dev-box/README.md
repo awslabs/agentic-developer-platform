@@ -382,6 +382,9 @@ the five-minute lease renewed by a controller round-trip over SSM fenced a worki
 dashboard whenever a gateway rollout, controller restart or SSM delay made one
 tick late (#8223). Idle-stop still runs on the activity heartbeat; it is a stop.
 
+`renew_crew_host.py` (the host side of the five-minute renewal) is gone from the image,
+the user-data bundle and the controller's required-file check.
+
 A **stop keeps the generation's approved device** (`fence_host(keep_devices=True)`):
 the owner's browser approved this machine once, and the same machine comes back on
 the same generation. On the next start the controller alone re-binds the host run
@@ -687,20 +690,17 @@ Two legs make a same-generation restart a *resume* instead of a dead end:
   which is the state readiness, the gateway's host-restore context and lease
   activation all key on. Without it no readiness command was ever sent and the UI
   showed `lease_fenced` forever.
-* **Host.** The bootstrap first asks `restore_crew_host.py` (mode `probe`) what the
-  mounted home is: `empty` → restore (fresh or from the pinned checkpoint, as before);
-  `resumable` → resume (mode `resume`: re-render only the run-scoped configuration,
-  republish the receipts for the new run, start the services — never fetch, never
-  touch the owner's data); anything else → refused as
-  `CrewHomeUnknownProvenanceError`, named on stderr and in the controller log
-  (`dev-box readiness refused`). Resumability is proven by the root-only marker
-  `/mnt/crew/.adp-host/provision.json` (0700/0600, root; excluded from checkpoints)
-  that a successful provision writes *before* configuring, bound to tenant, user and
-  box — not to the machine generation, so a **Replace onto the retained disk resumes
-  the workspace too**, re-pinned to its new run and generation. A failed `--configure`
-  therefore leaves a home the next tick resumes rather than one it can neither
-  restore nor adopt. Republishing an identical scope within one boot is accepted, so a
-  retried bootstrap no longer fails on its own receipts.
+* **Host.** The bootstrap issues **one idempotent command** to `restore_crew_host.py`
+  (mode `ensure`, #8459): the restorer answers `ready` (this run's receipts are already
+  published), `resumed` (a home this box provisioned — root-only marker
+  `.adp-host/provision.json` — was re-pinned to the new run and Crew started, data untouched),
+  `needs_grant` (empty home, the scope pins a checkpoint: the bootstrap fetches the restore
+  grant and asks again) or `restored` (fresh first host, or restored from the pinned
+  checkpoint). An occupied home without a trusted marker is refused by name
+  (`CrewHomeUnknownProvenance`); receipts for another run are refused, never replaced. The
+  marker is bound to tenant, user and box — not to the machine generation, so a **Replace onto
+  the retained disk resumes the workspace** too. The older `probe`/`restore`/`resume` modes
+  stay callable for one release; nothing calls them.
 
 The controller passes the gateway's `CREW_DASHBOARD_ORIGIN` to the host as
 `ADP_CREW_DASHBOARD_ORIGIN`; `--configure` renders it into Kiro Crew's

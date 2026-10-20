@@ -372,6 +372,58 @@ def test_probe_classifies_empty_homes_and_rejects_malformed_scopes(host):
         RESTORE.probe_home({**scope, "lease_generation": 0}, root=root, home=home, uid=os.getuid())
 
 
+def test_ensure_is_one_idempotent_command_for_every_home_state(host):
+    """``ensure`` (#8459): ready | resumed | needs_grant | restored, decided by the restorer alone."""
+    root, home, scope, grant, opener = host
+    common = dict(root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(), opener=opener,
+                  run=lambda *_a, **_k: None, configure=lambda _home: None, now=1_700_000_000)
+    # An empty home whose scope pins a checkpoint: the caller must bring the grant.
+    assert RESTORE.ensure_host(scope, None, **common) == "needs_grant"
+    assert not any(home.iterdir()) and not (root / "crew-ready").exists()
+    assert RESTORE.ensure_host(scope, grant, **common) == "restored"
+    assert (home / "memory.db").read_bytes() == b"verified Crew state"
+    # Same run again within the boot: nothing to do.
+    assert RESTORE.ensure_host(scope, None, **common) == "ready"
+    # Receipts for another run while this run's receipt is published: refused by name.
+    with pytest.raises(RESTORE.InvalidCheckpoint, match="another run"):
+        RESTORE.ensure_host({**scope, "run_id": "other-run"}, None, **common)
+    # After a reboot (/run/adp empty, home kept) the same command resumes the home for the new run.
+    resumed = _resume_receipts(host)
+    assert RESTORE.ensure_host(resumed, None, **common) == "resumed"
+    assert json.loads((root / "crew-ready").read_text())["run_id"] == "resumed-run"
+    assert RESTORE.ensure_host(resumed, None, **common) == "ready"
+
+
+def test_ensure_initialises_a_fresh_first_host_without_a_grant(host):
+    root, home, scope, _grant, opener = host
+    fresh = {**scope, "restore_manifest_version": 0, "checkpoint_id": None, "manifest_sha256": None}
+    authority = json.loads((root / "crew-host.json").read_text())
+    authority["restore_manifest_version"] = 0  # the gateway publishes a fresh scope for a first host (#8171)
+    (root / "crew-host.json").write_text(json.dumps(authority))
+    verdict = RESTORE.ensure_host(fresh, None, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
+                                  opener=opener, run=lambda *_a, **_k: None, configure=lambda _home: None)
+    assert verdict == "restored" and (root / "crew-ready").exists()
+
+
+def test_ensure_refuses_an_occupied_home_of_unknown_provenance(host):
+    root, home, scope, grant, opener = host
+    (home / "somebody-elses.db").write_text("x")
+    with pytest.raises(RESTORE.CrewHomeUnknownProvenance):
+        RESTORE.ensure_host(scope, grant, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
+                            opener=opener, run=lambda *_a, **_k: None, configure=lambda _home: None)
+    assert not (root / "crew-ready").exists()
+
+
+def test_main_defaults_to_ensure_and_prints_the_verdict(host, monkeypatch, capsys):
+    root, home, scope, grant, opener = host
+    monkeypatch.setattr(RESTORE.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(RESTORE.sys, "stdin", type("Stdin", (), {"buffer": io.BytesIO(json.dumps(
+        {"scope": scope, "grant": None, "model_id": "model-x"}).encode())})())
+    monkeypatch.setattr(RESTORE, "ensure_host", lambda scope_seen, grant_seen, *, configure: "needs_grant")
+    RESTORE.main()
+    assert capsys.readouterr().out.strip() == "needs_grant"
+
+
 def test_configure_arguments_carry_only_an_https_edge_origin():
     assert RESTORE.configure_arguments("model-x", {}) == ["--configure", "model-x"]
     assert RESTORE.configure_arguments("model-x", {"ADP_CREW_DASHBOARD_ORIGIN": "https://d1example.cloudfront.net"}) == [

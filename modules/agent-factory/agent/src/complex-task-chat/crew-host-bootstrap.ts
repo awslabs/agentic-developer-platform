@@ -22,7 +22,8 @@ export class CrewHomeUnknownProvenanceError extends Error {
   }
 }
 
-export type ProvisionMode = 'probe' | 'restore' | 'resume';
+export type ProvisionMode = 'ensure' | 'probe' | 'restore' | 'resume';
+export type EnsureVerdict = 'ready' | 'resumed' | 'needs_grant' | 'restored';
 export type ProvisionRequest = { mode: ProvisionMode; scope: Record<string, unknown>; grant: HostRestoreGrant | null; model_id: string };
 
 function trustedDirectory(path: string, uid: number): void {
@@ -139,7 +140,7 @@ export async function bootstrapCrewHost(gatewayExecuteArn: string, modelId: stri
   credentials?: ReturnType<typeof defaultProvider>; send?: typeof fetch; currentInstance?: () => Promise<string>;
   profile?: () => string; publish?: typeof publishCrewHostScope;
   provision?: (request: ProvisionRequest) => string;
-} = {}): Promise<'restored' | 'resumed'> {
+} = {}): Promise<'ready' | 'restored' | 'resumed'> {
   const transport = { gatewayExecuteArn, credentials: options.credentials ?? defaultProvider(), send: options.send };
   const scope = await discoverCrewHostRestore({ ...transport, currentInstance: options.currentInstance ?? readCrewInstanceId });
   const profile = options.profile?.() ?? readTrustedJson(PROFILE, 0).revision as string;
@@ -152,17 +153,16 @@ export async function bootstrapCrewHost(gatewayExecuteArn: string, modelId: stri
     restore_manifest_version: scope.restore_manifest_version, checkpoint_id: scope.checkpoint_id,
     manifest_sha256: scope.manifest_sha256,
   }, grant, model_id: modelId });
-  // /run/adp is tmpfs: after a stop/start (or a Replace onto the same workspace disk) the
-  // receipts are gone but the Crew home is still there. A home this box provisioned before is
-  // resumed for the new run without touching its data (#8223 causes 18/19); an occupied home
-  // of unknown provenance is refused by name rather than restored over or silently adopted.
-  const verdict = provision(request('probe', null)).trim();
-  if (verdict === 'resumable') { provision(request('resume', null)); return 'resumed'; }
-  if (verdict !== 'empty') throw new CrewHomeUnknownProvenanceError();
-  // A first host (#8171) has no checkpoint to pin: no grant is requested and the restorer
-  // initialises an empty, owner-scoped Crew home under the same scoped receipts.
-  if (isFreshCrewHostScope(scope)) { provision(request('restore', null)); return 'restored'; }
-  await withCrewHostRestoreGrant(transport, scope, async grant => { provision(request('restore', grant)); });
+  // One idempotent host command (#8459, epic #8456): the restorer decides between "already
+  // ready", "resume the home this box provisioned" (/run/adp is tmpfs, the workspace disk is
+  // not), "initialise an empty home" and "refuse an occupied home of unknown provenance". The
+  // only thing left to this side is fetching the restore grant when the restorer asks for it.
+  const verdict = provision(request('ensure', null)).trim() as EnsureVerdict | string;
+  if (verdict === 'ready' || verdict === 'resumed' || verdict === 'restored') return verdict;
+  if (verdict !== 'needs_grant') throw new Error(`Crew host ensure answered ${verdict || 'nothing'}`);
+  let outcome: EnsureVerdict | string = '';
+  await withCrewHostRestoreGrant(transport, scope, async grant => { outcome = provision(request('ensure', grant)).trim(); });
+  if (outcome !== 'restored') throw new Error(`Crew host ensure with grant answered ${outcome || 'nothing'}`);
   return 'restored';
 }
 

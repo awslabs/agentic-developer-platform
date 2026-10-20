@@ -63,7 +63,7 @@ def crew_profile_command(profile_revision, source_revision, bundle_sha256=None):
         "profile=json.loads((current/'profile.json').read_text()); "
         "required=('/etc/systemd/system/adp-crew.service', "
         "'/etc/systemd/system/adp-crew-host.service', "
-        "'/opt/adp/crew/current/venv/bin/kirocrew', '/opt/adp/crew/renew_crew_host.py', "
+        "'/opt/adp/crew/current/venv/bin/kirocrew', "
         "'/opt/adp/crew/current/host/crew-host-dashboard.js', '/opt/adp/crew/current/host/crew-host-model.js', '/opt/adp/crew/current/host/crew-host-bootstrap.js'); "
         "sys.exit(not (current.is_symlink() and current.readlink()==Path(sys.argv[1]) "
         "and profile.get('revision')==sys.argv[1] "

@@ -61,7 +61,6 @@ def host(tmp_path):
         (revision / relative).write_text("")
     (revision / "profile.json").write_text(json.dumps({"revision": PROFILE, "source_revision": BUNDLE_SOURCE}))
     (prefix / "current").symlink_to(PROFILE)
-    (prefix / "renew_crew_host.py").write_text("")
     unit_dir.mkdir()
     for unit in ("adp-crew.service", "adp-crew-host.service"):
         (unit_dir / unit).write_text("[Unit]\n")
