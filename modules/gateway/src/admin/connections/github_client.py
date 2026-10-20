@@ -171,6 +171,18 @@ class GitHubAppClient:
         resp.raise_for_status()
         return resp.json().get("token", "")
 
+    async def get_installation_repository(self, installation_id: int, repository_id: int) -> dict[str, Any]:
+        """Read a repository by immutable ID with this installation's authority."""
+        token = await self.get_installation_token(installation_id)
+        if not token:
+            raise ValueError("installation access token unavailable")
+        resp = await self._http_client.get(
+            f"/repositories/{repository_id}",
+            headers={"Authorization": f"token {token}", "Accept": "application/vnd.github+json"},
+        )
+        resp.raise_for_status()
+        return resp.json()
+
     async def create_issue_comment(
         self,
         *,

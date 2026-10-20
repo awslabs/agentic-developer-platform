@@ -60,10 +60,18 @@ def seed_catalog(cursor):
     )
 
 
-@pytest.mark.parametrize("starting_revision", ["119_metering_binding_fence", "116_catalog_initiatives"])
+@pytest.mark.parametrize(
+    "starting_revision",
+    [
+        "119_metering_binding_fence",
+        "116_catalog_initiatives",
+        "118_product_verification_ops",
+        "120_merge_metering_initiatives",
+    ],
+)
 def test_parent_upgrade_and_refused_rollback_preserve_both_histories(pg_url, starting_revision):
     upgrade(pg_url, starting_revision)
-    starts_with_metering = starting_revision == "119_metering_binding_fence"
+    starts_with_metering = starting_revision in ("119_metering_binding_fence", "120_merge_metering_initiatives")
     existing_tables = METERING_TABLES if starts_with_metering else CATALOG_TABLES
     seed_existing = seed_metering if starts_with_metering else seed_catalog
     seed_incoming = seed_catalog if starts_with_metering else seed_metering
@@ -86,9 +94,13 @@ def test_parent_upgrade_and_refused_rollback_preserve_both_histories(pg_url, sta
     assert snapshot(existing_tables) == before_upgrade
     with psycopg2.connect(pg_url) as connection, connection.cursor() as cursor:
         cursor.execute("SELECT version_num FROM alembic_version")
-        assert cursor.fetchall() == [("120_merge_metering_initiatives",)]
+        assert cursor.fetchall() == [("121_merge_metering_sources",)]
         cursor.execute("SELECT to_regclass('product_onboarding_sessions'), to_regclass('metering_reconciliation_events')")
         assert cursor.fetchone() == ("product_onboarding_sessions", "metering_reconciliation_events")
+        cursor.execute("SELECT to_regclass('product_source_bindings')")
+        assert cursor.fetchone() == ("product_source_bindings",)
+        cursor.execute("SELECT column_name FROM information_schema.columns WHERE table_name='product_operations' AND column_name='lease_owner'")
+        assert cursor.fetchall() == [("lease_owner",)]
         cursor.execute("SELECT tgname FROM pg_trigger WHERE tgname = 'trg_metering_user_deletion_guard'")
         assert cursor.fetchall() == [("trg_metering_user_deletion_guard",)]
         seed_incoming(cursor)
@@ -99,7 +111,7 @@ def test_parent_upgrade_and_refused_rollback_preserve_both_histories(pg_url, sta
     assert "Metering identity and membership fences must survive rollback" in refused.stderr
     with psycopg2.connect(pg_url) as connection, connection.cursor() as cursor:
         cursor.execute("SELECT version_num FROM alembic_version")
-        assert cursor.fetchall() == [("120_merge_metering_initiatives",)]
+        assert cursor.fetchall() == [("121_merge_metering_sources",)]
     assert snapshot(METERING_TABLES + CATALOG_TABLES) == before_rollback
     upgrade(pg_url, "head")
     assert snapshot(METERING_TABLES + CATALOG_TABLES) == before_rollback

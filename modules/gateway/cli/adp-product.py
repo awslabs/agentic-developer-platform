@@ -139,7 +139,7 @@ def execute_project(args, client):
 
     path = "/v1/products/" + identifier(args.product) + "/projects"
     if args.project_verb == "bindings":
-        return client.request("GET", path + "/" + identifier(args.project) + "/bindings")
+        return client.request("GET", path + "/" + identifier(args.project) + "/project-bindings")
     headers = mutation_headers(args)
     operation = "product.project." + args.project_verb
     if args.project_verb == "bind":

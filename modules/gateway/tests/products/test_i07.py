@@ -314,6 +314,7 @@ async def session_state_freshness(test_client, test_engine, member, monkeypatch,
         assert failed["state"] == "open" and failed["progress"]["maturity"] == "getting_started"
 
         monkeypatch.setattr("src.product_onboarding.routes.utcnow", lambda: clock + timedelta(hours=2))
+        monkeypatch.setattr("src.products.routes.utcnow", lambda: clock + timedelta(hours=2))
         expired_response = await restarted.get(f"{root}/{session_id}")
         assert expired_response.status_code == 200, expired_response.text
         expired = expired_response.json()

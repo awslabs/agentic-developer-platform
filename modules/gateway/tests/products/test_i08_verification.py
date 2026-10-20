@@ -1,0 +1,147 @@
+"""Provider observation must prove immutable identity with the selected connection."""
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+
+import httpx
+import pytest
+
+from src.admin.connections.github_client import GitHubAppClient
+from src.products.models import ProductSourceBinding
+from src.products.verification import observe_binding
+from src.shared.models.vault import ChannelTenantMap
+
+
+class FakeGitHub:
+    def __init__(self, *, repository_id=35, owner_id=27):
+        self.repository_id = repository_id
+        self.owner_id = owner_id
+        self.calls = []
+
+    async def get_installation(self, installation_id):
+        self.calls.append(("installation", installation_id))
+        return {"id": 17, "account": {"id": 27, "login": "example"}}
+
+    async def get_installation_repository(self, installation_id, repository_id):
+        self.calls.append(("repository", installation_id, repository_id))
+        return {"id": self.repository_id, "owner": {"id": self.owner_id}, "updated_at": "2026-01-01T12:00:00Z"}
+
+
+def selection():
+    binding = ProductSourceBinding(
+        tenant_id="tenant",
+        project_id="project",
+        kind="repository",
+        provider="github",
+        installation_id="connection",
+        namespace="0027",
+        native_id="0035",
+        desired={},
+    )
+    installation = ChannelTenantMap(
+        id="connection",
+        org_id="tenant",
+        provider="github",
+        provider_scope_id="27",
+        installation_id="17",
+        ownership_disputed=False,
+    )
+    return binding, installation
+
+
+@pytest.mark.asyncio
+async def test_selected_repository_read_proves_original_identity():
+    binding, installation = selection()
+    client = FakeGitHub()
+    observed_at = datetime(2026, 1, 1, 12, 30, tzinfo=UTC)
+    result = await observe_binding(binding, installation, github_client=client, now=observed_at)
+    assert client.calls == [("installation", 17), ("repository", 17, 35)]
+    assert result == {
+        "coverage": "complete",
+        "status": "healthy",
+        "observed": {
+            "observed_at": observed_at.isoformat(),
+            "stale_after": (observed_at + timedelta(minutes=15)).isoformat(),
+            "source_revision": "2026-01-01T12:00:00Z",
+            "namespace": "0027",
+            "native_id": "0035",
+        },
+    }
+    assert binding.observed is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("repository_id,owner_id", [(36, 27), (35, 28)])
+async def test_mismatched_repository_or_owner_does_not_produce_evidence(repository_id, owner_id):
+    binding, installation = selection()
+    result = await observe_binding(binding, installation, github_client=FakeGitHub(repository_id=repository_id, owner_id=owner_id))
+    assert result == {"coverage": "denied", "reason": "source_access_denied", "status": "revoked"}
+    assert binding.observed is None
+
+
+@pytest.mark.asyncio
+async def test_wrong_tenant_and_unsupported_kind_never_call_provider():
+    binding, installation = selection()
+    client = FakeGitHub()
+    installation.org_id = "different"
+    assert (await observe_binding(binding, installation, github_client=client))["coverage"] == "denied"
+    installation.org_id = "tenant"
+    binding.kind = "tracker"
+    assert (await observe_binding(binding, installation, github_client=client)) == {
+        "coverage": "unavailable",
+        "reason": "unsupported_adapter",
+        "status": "unverified",
+    }
+    assert client.calls == []
+
+
+@pytest.mark.asyncio
+async def test_read_only_github_client_uses_selected_installation_token(monkeypatch):
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        if request.method == "POST" and request.url.path == "/app/installations/17/access_tokens":
+            return httpx.Response(201, json={"token": "ephemeral-test-token"})
+        if request.method == "GET" and request.url.path == "/repositories/35":
+            assert request.headers["Authorization"] == "token ephemeral-test-token"
+            return httpx.Response(200, json={"id": 35, "owner": {"id": 27}})
+        return httpx.Response(404)
+
+    monkeypatch.setattr("src.admin.connections.github_client._mint_app_jwt", lambda *_: "test-jwt")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond), base_url="https://api.github.test") as transport:
+        client = GitHubAppClient("app-id", "test-key", http_client=transport)
+        assert (await client.get_installation_repository(17, 35))["id"] == 35
+    assert [(request.method, request.url.path) for request in requests] == [
+        ("POST", "/app/installations/17/access_tokens"),
+        ("GET", "/repositories/35"),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status_code,coverage", [(403, "denied"), (503, "unavailable")])
+async def test_provider_failure_never_produces_evidence(status_code, coverage):
+    binding, installation = selection()
+
+    class FailingGitHub(FakeGitHub):
+        async def get_installation_repository(self, installation_id, repository_id):
+            response = httpx.Response(status_code, request=httpx.Request("GET", "https://api.github.test/repositories/35"))
+            response.raise_for_status()
+
+    result = await observe_binding(binding, installation, github_client=FailingGitHub())
+    assert result["coverage"] == coverage and "observed" not in result
+    assert binding.observed is None
+
+
+@pytest.mark.asyncio
+async def test_bounded_provider_read_reports_unavailable(monkeypatch):
+    binding, installation = selection()
+
+    class SlowGitHub(FakeGitHub):
+        async def get_installation(self, installation_id):
+            await asyncio.sleep(0.1)
+            return await super().get_installation(installation_id)
+
+    monkeypatch.setattr("src.products.verification.OBSERVATION_TIMEOUT", 0.001)
+    result = await observe_binding(binding, installation, github_client=SlowGitHub())
+    assert result["coverage"] == "unavailable" and "observed" not in result

@@ -1,0 +1,901 @@
+{
+  "version": 2,
+  "issue": 8253,
+  "updated_at": "2026-10-20T08:06:56.236Z",
+  "node_address": "product-onboarding-8141/epic-8141/b05-build/i08",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "select",
+      "title": "Select an authorized existing source without changing its provider",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "AC-01-t4"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "freshness",
+      "title": "Show honest freshness and hide revoked source details everywhere",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "recovery",
+      "title": "Recover retries safely and keep unlink final",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-c3",
+        "AC-03-t4",
+        "AC-03-t5",
+        "AC-03-t6"
+      ],
+      "completed": 9,
+      "total": 10
+    },
+    {
+      "id": "scenarios",
+      "title": "Prove each binding lifecycle scenario through the real gateway surface",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "merge-repair",
+      "title": "Integrate the current base while preserving source-binding behavior",
+      "status": "done",
+      "taskIds": [
+        "merge-c1",
+        "merge-t1",
+        "merge-migrations-c1",
+        "merge-migrations-t1"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "ci-repair",
+      "title": "Restore the required gateway lint check without changing behavior",
+      "status": "done",
+      "taskIds": [
+        "ci-format-c1",
+        "ci-format-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Persist scoped typed source bindings with exact native identity",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; this batch changes formatting only.",
+      "planStep": {
+        "id": "select",
+        "title": "Select an authorized existing source without changing its provider"
+      },
+      "commits": [
+        "ef88412"
+      ],
+      "started_at": "2026-10-20T06:01:38.048Z",
+      "finished_at": "2026-10-20T06:05:42.165Z",
+      "run_id": "orch:efe14954-00e8-57c4-9bb7-918368b427e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; this batch changes formatting only."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Verify selected connection by bounded read-only observation",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; this batch changes formatting only.",
+      "planStep": {
+        "id": "select",
+        "title": "Select an authorized existing source without changing its provider"
+      },
+      "commits": [
+        "724375b"
+      ],
+      "started_at": "2026-10-20T06:05:42.165Z",
+      "finished_at": "2026-10-20T06:07:51.078Z",
+      "run_id": "orch:efe14954-00e8-57c4-9bb7-918368b427e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; this batch changes formatting only."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect typed binding create/list/verify routes to existing permissions",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; this batch changes formatting only.",
+      "planStep": {
+        "id": "select",
+        "title": "Select an authorized existing source without changing its provider"
+      },
+      "commits": [
+        "fd0c1d6"
+      ],
+      "started_at": "2026-10-20T06:07:51.078Z",
+      "finished_at": "2026-10-20T06:13:39.289Z",
+      "run_id": "orch:efe14954-00e8-57c4-9bb7-918368b427e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; this batch changes formatting only."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway unit and fixture integration tests for verified identity",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "I08 fixture suite passed after formatting.",
+      "planStep": {
+        "id": "select",
+        "title": "Select an authorized existing source without changing its provider"
+      },
+      "started_at": "2026-10-20T06:13:39.289Z",
+      "finished_at": "2026-10-20T06:13:39.289Z",
+      "run_id": "orch:efe14954-00e8-57c4-9bb7-918368b427e0",
+      "attempt": 1,
+      "checkpoint_note": "I08 fixture suite passed after formatting."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run unauthorized source and unavailable adapter rejection fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "I08 fixture suite passed after formatting.",
+      "planStep": {
+        "id": "select",
+        "title": "Select an authorized existing source without changing its provider"
+      },
+      "started_at": "2026-10-20T06:13:39.289Z",
+      "finished_at": "2026-10-20T06:13:39.289Z",
+      "run_id": "orch:efe14954-00e8-57c4-9bb7-918368b427e0",
+      "attempt": 1,
+      "checkpoint_note": "I08 fixture suite passed after formatting."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Project expired and revoked bindings without disclosing revoked identity",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; this batch changes formatting only.",
+      "planStep": {
+        "id": "freshness",
+        "title": "Show honest freshness and hide revoked source details everywhere"
+      },
+      "commits": [
+        "7ecfa6f"
+      ],
+      "started_at": "2026-10-20T06:13:39.289Z",
+      "finished_at": "2026-10-20T06:16:45.908Z",
+      "run_id": "orch:efe14954-00e8-57c4-9bb7-918368b427e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; this batch changes formatting only."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Propagate binding freshness and redaction to Profile and session readers",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; this batch changes formatting only.",
+      "planStep": {
+        "id": "freshness",
+        "title": "Show honest freshness and hide revoked source details everywhere"
+      },
+      "commits": [
+        "b80d434"
+      ],
+      "started_at": "2026-10-20T06:16:45.908Z",
+      "finished_at": "2026-10-20T06:25:29.656Z",
+      "run_id": "orch:efe14954-00e8-57c4-9bb7-918368b427e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; this batch changes formatting only."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run timed fixture tests for original observation and stale status",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "I08 freshness and downstream fixtures passed after formatting.",
+      "planStep": {
+        "id": "freshness",
+        "title": "Show honest freshness and hide revoked source details everywhere"
+      },
+      "started_at": "2026-10-20T06:25:29.656Z",
+      "finished_at": "2026-10-20T06:25:29.656Z",
+      "run_id": "orch:efe14954-00e8-57c4-9bb7-918368b427e0",
+      "attempt": 1,
+      "checkpoint_note": "I08 freshness and downstream fixtures passed after formatting."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run revoked-scope fixtures across binding and downstream readers",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "I08 revocation and cached-replay fixtures passed after formatting.",
+      "planStep": {
+        "id": "freshness",
+        "title": "Show honest freshness and hide revoked source details everywhere"
+      },
+      "started_at": "2026-10-20T06:25:29.656Z",
+      "finished_at": "2026-10-20T06:25:29.656Z",
+      "run_id": "orch:efe14954-00e8-57c4-9bb7-918368b427e0",
+      "attempt": 1,
+      "checkpoint_note": "I08 revocation and cached-replay fixtures passed after formatting."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Persist idempotent bounded verification operations and leases",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; this batch changes formatting only.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover retries safely and keep unlink final"
+      },
+      "commits": [
+        "09727a7"
+      ],
+      "started_at": "2026-10-20T06:25:29.656Z",
+      "finished_at": "2026-10-20T06:42:46.170Z",
+      "run_id": "orch:efe14954-00e8-57c4-9bb7-918368b427e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; this batch changes formatting only."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Tombstone unlink and fence pending completion by generation",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; this batch changes formatting only.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover retries safely and keep unlink final"
+      },
+      "commits": [
+        "d278124",
+        "ecf315c",
+        "8f3feef",
+        "c78fc17",
+        "bc20e92"
+      ],
+      "started_at": "2026-10-20T06:42:46.170Z",
+      "finished_at": "2026-10-20T07:00:23.958Z",
+      "run_id": "orch:efe14954-00e8-57c4-9bb7-918368b427e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; this batch changes formatting only."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Expose replay-safe verify/status/unlink through product routes",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; this batch changes formatting only.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover retries safely and keep unlink final"
+      },
+      "commits": [
+        "0502e54"
+      ],
+      "started_at": "2026-10-20T07:00:23.958Z",
+      "finished_at": "2026-10-20T07:12:23.494Z",
+      "run_id": "orch:efe14954-00e8-57c4-9bb7-918368b427e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; this batch changes formatting only."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run persistent-store restart and duplicate-request fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "I08 operation and restart fixtures passed after formatting.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover retries safely and keep unlink final"
+      },
+      "started_at": "2026-10-20T07:12:23.494Z",
+      "finished_at": "2026-10-20T07:12:23.494Z",
+      "run_id": "orch:efe14954-00e8-57c4-9bb7-918368b427e0",
+      "attempt": 1,
+      "checkpoint_note": "I08 operation and restart fixtures passed after formatting."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run unlink-versus-late-completion and retained-connection fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "I08 unlink fixtures passed after formatting.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover retries safely and keep unlink final"
+      },
+      "started_at": "2026-10-20T07:12:23.494Z",
+      "finished_at": "2026-10-20T07:12:23.494Z",
+      "run_id": "orch:efe14954-00e8-57c4-9bb7-918368b427e0",
+      "attempt": 1,
+      "checkpoint_note": "I08 unlink fixtures passed after formatting."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire authorized binding and observed verification into scenario surface",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; formatting only.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove each binding lifecycle scenario through the real gateway surface"
+      },
+      "commits": [
+        "3aefe04"
+      ],
+      "started_at": "2026-10-20T07:12:23.494Z",
+      "finished_at": "2026-10-20T07:17:53.961Z",
+      "run_id": "orch:efe14954-00e8-57c4-9bb7-918368b427e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; formatting only."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run binding_verified_identity automatic integration fixture",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i08.py"
+      ],
+      "note": "Passed after formatting.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove each binding lifecycle scenario through the real gateway surface"
+      },
+      "started_at": "2026-10-20T07:17:53.961Z",
+      "finished_at": "2026-10-20T07:17:53.961Z",
+      "run_id": "orch:efe14954-00e8-57c4-9bb7-918368b427e0",
+      "attempt": 1,
+      "checkpoint_note": "Passed after formatting."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Wire downstream freshness and redaction into scenario surface",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i08.py",
+        "modules/gateway/tests/products/test_i08_downstream.py",
+        "modules/gateway/tests/products/conftest.py"
+      ],
+      "note": "Prior completion retained; formatting only.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove each binding lifecycle scenario through the real gateway surface"
+      },
+      "commits": [
+        "190fda3"
+      ],
+      "started_at": "2026-10-20T07:17:53.961Z",
+      "finished_at": "2026-10-20T07:24:43.326Z",
+      "run_id": "orch:efe14954-00e8-57c4-9bb7-918368b427e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; formatting only."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run binding_freshness_redaction automatic integration fixture",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i08.py"
+      ],
+      "note": "Passed after formatting.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove each binding lifecycle scenario through the real gateway surface"
+      },
+      "started_at": "2026-10-20T07:24:43.326Z",
+      "finished_at": "2026-10-20T07:24:43.326Z",
+      "run_id": "orch:efe14954-00e8-57c4-9bb7-918368b427e0",
+      "attempt": 1,
+      "checkpoint_note": "Passed after formatting."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Wire persisted retry and unlink fencing into scenario surface",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i08.py",
+        "modules/gateway/tests/products/conftest.py"
+      ],
+      "note": "Prior completion retained; formatting only.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove each binding lifecycle scenario through the real gateway surface"
+      },
+      "commits": [
+        "7aac4d4"
+      ],
+      "started_at": "2026-10-20T07:24:43.326Z",
+      "finished_at": "2026-10-20T07:30:45.920Z",
+      "run_id": "orch:efe14954-00e8-57c4-9bb7-918368b427e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; formatting only."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run binding_retry_unlink automatic integration fixture",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i08.py"
+      ],
+      "note": "Passed after formatting.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove each binding lifecycle scenario through the real gateway surface"
+      },
+      "started_at": "2026-10-20T07:30:45.920Z",
+      "finished_at": "2026-10-20T07:30:45.920Z",
+      "run_id": "orch:efe14954-00e8-57c4-9bb7-918368b427e0",
+      "attempt": 1,
+      "checkpoint_note": "Passed after formatting."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run scoped storage fixture for exact native identity and connection exclusivity",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "I08 storage fixtures passed after formatting.",
+      "planStep": {
+        "id": "select",
+        "title": "Select an authorized existing source without changing its provider"
+      },
+      "started_at": "2026-10-20T06:05:42.165Z",
+      "finished_at": "2026-10-20T06:05:42.165Z",
+      "run_id": "orch:efe14954-00e8-57c4-9bb7-918368b427e0",
+      "attempt": 1,
+      "checkpoint_note": "I08 storage fixtures passed after formatting."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run bounded provider observation tests with simulated installation fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "I08 verification fixtures passed after formatting.",
+      "planStep": {
+        "id": "select",
+        "title": "Select an authorized existing source without changing its provider"
+      },
+      "started_at": "2026-10-20T06:07:51.078Z",
+      "finished_at": "2026-10-20T06:07:51.078Z",
+      "run_id": "orch:efe14954-00e8-57c4-9bb7-918368b427e0",
+      "attempt": 1,
+      "checkpoint_note": "I08 verification fixtures passed after formatting."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run controlled-clock binding-read tests for expiration and revocation",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "I08 controlled-clock fixtures passed after formatting.",
+      "planStep": {
+        "id": "freshness",
+        "title": "Show honest freshness and hide revoked source details everywhere"
+      },
+      "started_at": "2026-10-20T06:16:45.908Z",
+      "finished_at": "2026-10-20T06:16:45.908Z",
+      "run_id": "orch:efe14954-00e8-57c4-9bb7-918368b427e0",
+      "attempt": 1,
+      "checkpoint_note": "I08 controlled-clock fixtures passed after formatting."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run persistent lease and attempt-bound gateway fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "I08 operation fixtures passed after formatting.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover retries safely and keep unlink final"
+      },
+      "started_at": "2026-10-20T06:42:46.170Z",
+      "finished_at": "2026-10-20T06:42:46.170Z",
+      "run_id": "orch:efe14954-00e8-57c4-9bb7-918368b427e0",
+      "attempt": 1,
+      "checkpoint_note": "I08 operation fixtures passed after formatting."
+    },
+    {
+      "id": "AC-03-c3",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Integrate source-binding migrations after the merged Initiative migration",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/alembic/versions/118_product_verification_operations.py",
+        "modules/gateway/alembic/versions/121_merge_metering_sources.py"
+      ],
+      "note": "Prior migration repair retained; migration implementations were not changed in this batch.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover retries safely and keep unlink final"
+      },
+      "commits": [
+        "c352c3a",
+        "ecf315c",
+        "8f3feef",
+        "c78fc17",
+        "bc20e92"
+      ],
+      "started_at": "2026-10-20T07:00:23.958Z",
+      "finished_at": "2026-10-20T07:00:23.958Z",
+      "run_id": "orch:efe14954-00e8-57c4-9bb7-918368b427e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior migration repair retained; migration implementations were not changed in this batch."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run pending, failed and in-flight unlink fencing fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "I08 unlink fencing fixtures passed after formatting.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover retries safely and keep unlink final"
+      },
+      "commits": [
+        "ecf315c",
+        "8f3feef",
+        "c78fc17",
+        "bc20e92"
+      ],
+      "started_at": "2026-10-20T07:00:23.958Z",
+      "finished_at": "2026-10-20T07:00:23.958Z",
+      "run_id": "orch:efe14954-00e8-57c4-9bb7-918368b427e0",
+      "attempt": 1,
+      "checkpoint_note": "I08 unlink fencing fixtures passed after formatting."
+    },
+    {
+      "id": "AC-03-t5",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run single-head migration and affected Product/catalog fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c3"
+      ],
+      "files": [],
+      "note": "Prior broad validation retained; affected offline migration checks and I08 fixtures passed again.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover retries safely and keep unlink final"
+      },
+      "commits": [
+        "ecf315c",
+        "8f3feef",
+        "c78fc17",
+        "bc20e92"
+      ],
+      "started_at": "2026-10-20T07:00:23.958Z",
+      "finished_at": "2026-10-20T07:00:23.958Z",
+      "run_id": "orch:efe14954-00e8-57c4-9bb7-918368b427e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior broad validation retained; affected offline migration checks and I08 fixtures passed again."
+    },
+    {
+      "id": "AC-03-t6",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run real PostgreSQL upgrade from shared predecessor through both features",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c3"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_i08_migration_chain.py"
+      ],
+      "note": "Remains unfinished. The PostgreSQL-dependent fixture skipped; formatting and offline checks do not establish a real PostgreSQL upgrade.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover retries safely and keep unlink final"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Remains unfinished. The PostgreSQL-dependent fixture skipped; formatting and offline checks do not establish a real PostgreSQL upgrade."
+    },
+    {
+      "id": "merge-c1",
+      "kind": "code",
+      "criterion": "Preserve story and current base behavior",
+      "title": "Resolve the prepared merge conflicts without losing either feature",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/routes.py",
+        "modules/gateway/tests/products/conftest.py"
+      ],
+      "note": "Previous conflict repair retained; formatting preserves identical syntax trees.",
+      "planStep": {
+        "id": "merge-repair",
+        "title": "Integrate the current base while preserving source-binding behavior"
+      },
+      "started_at": "2026-10-20T07:48:32.837Z",
+      "finished_at": "2026-10-20T07:48:32.837Z",
+      "run_id": "133cbdf6-617b-53cc-b66b-0e93c149596e",
+      "attempt": 1,
+      "checkpoint_note": "Previous conflict repair retained; formatting preserves identical syntax trees."
+    },
+    {
+      "id": "merge-t1",
+      "kind": "test",
+      "criterion": "Preserve story and current base behavior",
+      "title": "Verify source-binding and financial behavior together after conflict resolution",
+      "status": "done",
+      "covers": [
+        "merge-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i08.py",
+        "modules/gateway/tests/products/test_i14.py"
+      ],
+      "note": "Previous 177-test Product result retained. I08 fixtures passed again; the financial suite was not rerun for this formatting-only repair.",
+      "planStep": {
+        "id": "merge-repair",
+        "title": "Integrate the current base while preserving source-binding behavior"
+      },
+      "started_at": "2026-10-20T07:48:32.837Z",
+      "finished_at": "2026-10-20T07:48:32.837Z",
+      "run_id": "133cbdf6-617b-53cc-b66b-0e93c149596e",
+      "attempt": 1,
+      "checkpoint_note": "Previous 177-test Product result retained. I08 fixtures passed again; the financial suite was not rerun for this formatting-only repair."
+    },
+    {
+      "id": "merge-migrations-c1",
+      "kind": "code",
+      "criterion": "Merge compatibility and migration validity",
+      "title": "Join metering and source-binding migration histories with valid revision identifiers",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/alembic/versions/118_product_verification_operations.py",
+        "modules/gateway/alembic/versions/121_merge_metering_sources.py"
+      ],
+      "note": "Previous migration repair retained unchanged.",
+      "planStep": {
+        "id": "merge-repair",
+        "title": "Integrate the current base while preserving source-binding behavior"
+      },
+      "started_at": "2026-10-20T07:58:17.276Z",
+      "finished_at": "2026-10-20T07:58:17.276Z",
+      "run_id": "133cbdf6-617b-53cc-b66b-0e93c149596e",
+      "attempt": 1,
+      "checkpoint_note": "Previous migration repair retained unchanged."
+    },
+    {
+      "id": "merge-migrations-t1",
+      "kind": "test",
+      "criterion": "Merge compatibility and migration validity",
+      "title": "Verify migration convergence and preservation from either parent",
+      "status": "done",
+      "covers": [
+        "merge-migrations-c1",
+        "AC-03-c3"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_113_metering_authority.py",
+        "modules/gateway/tests/migrations/test_116_catalog_initiatives.py",
+        "modules/gateway/tests/migrations/test_116_metering_admin_result.py",
+        "modules/gateway/tests/migrations/test_120_merge_metering_initiatives.py",
+        "modules/gateway/tests/migrations/test_121_merge_metering_sources.py",
+        "modules/gateway/tests/migrations/test_i08_migration_chain.py"
+      ],
+      "note": "Previous broad migration result retained. Reformatted offline tests passed again; PostgreSQL-dependent cases remain skipped.",
+      "planStep": {
+        "id": "merge-repair",
+        "title": "Integrate the current base while preserving source-binding behavior"
+      },
+      "started_at": "2026-10-20T07:58:17.276Z",
+      "finished_at": "2026-10-20T07:58:17.276Z",
+      "run_id": "133cbdf6-617b-53cc-b66b-0e93c149596e",
+      "attempt": 1,
+      "checkpoint_note": "Previous broad migration result retained. Reformatted offline tests passed again; PostgreSQL-dependent cases remain skipped."
+    },
+    {
+      "id": "ci-format-c1",
+      "kind": "code",
+      "criterion": "Required gateway Ruff check",
+      "title": "Apply required formatting without changing source-binding behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/models.py",
+        "modules/gateway/src/products/routes.py",
+        "modules/gateway/src/products/source_routes.py",
+        "modules/gateway/src/products/verification.py",
+        "modules/gateway/src/products/verification_operations.py",
+        "modules/gateway/tests/migrations/test_120_merge_metering_initiatives.py",
+        "modules/gateway/tests/migrations/test_121_merge_metering_sources.py",
+        "modules/gateway/tests/migrations/test_i08_migration_chain.py",
+        "modules/gateway/tests/products/conftest.py",
+        "modules/gateway/tests/products/test_i08.py",
+        "modules/gateway/tests/products/test_i08_api.py",
+        "modules/gateway/tests/products/test_i08_downstream.py",
+        "modules/gateway/tests/products/test_i08_freshness.py",
+        "modules/gateway/tests/products/test_i08_operations.py",
+        "modules/gateway/tests/products/test_i08_routes.py",
+        "modules/gateway/tests/products/test_i08_storage.py",
+        "modules/gateway/tests/products/test_i08_unlink.py",
+        "modules/gateway/tests/products/test_i08_verification.py"
+      ],
+      "note": "Applied Ruff 0.9.6 formatting to the 18 rejected files. Every changed file retains an identical Python syntax tree. No check suppression or configuration changes.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore the required gateway lint check without changing behavior"
+      },
+      "started_at": "2026-10-20T08:06:56.236Z",
+      "finished_at": "2026-10-20T08:06:56.236Z",
+      "run_id": "133cbdf6-617b-53cc-b66b-0e93c149596e",
+      "attempt": 1,
+      "checkpoint_note": "Applied Ruff 0.9.6 formatting to the 18 rejected files. Every changed file retains an identical Python syntax tree. No check suppression or configuration changes."
+    },
+    {
+      "id": "ci-format-t1",
+      "kind": "test",
+      "criterion": "Required gateway Ruff check",
+      "title": "Verify exact CI formatting checks and affected regression tests",
+      "status": "done",
+      "covers": [
+        "ci-format-c1"
+      ],
+      "files": [],
+      "note": "Both workflow Ruff commands pass across src, tests, pricing_policy and deployment_evidence; 2285 files satisfy formatting. Affected tests: 36 passed, 5 skipped, 42 warnings. Syntax-tree comparison and git diff --check pass. Remote CI remains controller-owned.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore the required gateway lint check without changing behavior"
+      },
+      "started_at": "2026-10-20T08:06:56.236Z",
+      "finished_at": "2026-10-20T08:06:56.236Z",
+      "run_id": "133cbdf6-617b-53cc-b66b-0e93c149596e",
+      "attempt": 1,
+      "checkpoint_note": "Both workflow Ruff commands pass across src, tests, pricing_policy and deployment_evidence; 2285 files satisfy formatting. Affected tests: 36 passed, 5 skipped, 42 warnings. Syntax-tree comparison and git diff --check pass. Remote CI remains controller-owned."
+    }
+  ]
+}

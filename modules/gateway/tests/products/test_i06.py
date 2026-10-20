@@ -240,7 +240,7 @@ async def scope_drafts_and_links(test_client, db_session, scope_owner, tmp_path,
     first = (await test_client.get(f"/v1/products/{product_id}/projects/{first_id}")).json()
     assert first["configuration"] == {} and first["product"] == scoped["product"]
     history = await invoke("project", "bindings", "--product", product_id, "--project", existing_id)
-    observed = (await test_client.get(f"/v1/products/{product_id}/projects/{existing_id}/bindings")).json()
+    observed = (await test_client.get(f"/v1/products/{product_id}/projects/{existing_id}/project-bindings")).json()
     assert history == observed
     version = history["items"][0]["relationship_versions"][0]
     binding_id = version["relationship_id"]

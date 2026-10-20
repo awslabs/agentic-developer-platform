@@ -67,7 +67,7 @@ export type ProjectBindingVersion = { valid_to?: string } & (
 export interface ProjectBindingHistory { items: { relationship_versions: ProjectBindingVersion[] }[] }
 
 export const listProjectBindings = (productId: string, projectId: string) =>
-  apiClient.get<ProjectBindingHistory>(`/v1${productPath(productId, projectId)}/bindings`);
+  apiClient.get<ProjectBindingHistory>(`/v1${productPath(productId, projectId)}/project-bindings`);
 
 export const listProjects = (cursor?: string) =>
   apiClient.get<ProjectPage>(`/v1/projects${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);

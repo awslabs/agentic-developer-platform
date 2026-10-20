@@ -183,6 +183,25 @@ def profile(product: Product, project: Project) -> dict:
     }
 
 
+async def projected_profile(
+    db: AsyncSession,
+    actor: TokenContext,
+    product: Product,
+    project: Project,
+    snapshot: dict | None = None,
+    now: datetime | None = None,
+) -> dict:
+    from src.products.source_routes import source_overlay
+
+    observed_now = now or utcnow()
+    result = json.loads(json.dumps(snapshot if snapshot is not None else profile(product, project)))
+    projected, evidence = await source_overlay(db, actor, project, snapshot=result, now=observed_now)
+    result["configuration"] = projected.configuration
+    result["provenance"] = projected.provenance
+    result["progress"] = profile_progress(product, projected, now=observed_now, source_evidence=evidence)
+    return result
+
+
 async def scoped_snapshots(db: AsyncSession, product: Product) -> dict:
     projects = (
         await db.scalars(
@@ -239,7 +258,7 @@ async def create_product(
         response.headers["Location"] = f"/api/v1/products/{found[0].id}/projects/{found[1].id}"
         response.headers["Profile-Revision"] = str(found[0].revision)
         response.headers["Cache-Control"] = "no-store"
-        return profile(*found)
+        return await projected_profile(db, actor, found[0], found[1])
 
     existing = await db.scalar(operation_query)
     if existing is not None:
@@ -365,7 +384,7 @@ async def update_product(
             raise HTTPException(410, detail={"code": "operation_expired"})
         response.headers["Profile-Revision"] = str(existing.receipt["revision"])
         response.headers["Cache-Control"] = "no-store"
-        return existing.receipt["profile"]
+        return await projected_profile(db, actor, product, project, existing.receipt["profile"])
 
     if existing is not None:
         return await replay(existing)
@@ -429,7 +448,7 @@ async def update_product(
             return await replay(existing)
         response.headers["Profile-Revision"] = str(product.revision)
         response.headers["Cache-Control"] = "no-store"
-        return result
+        return await projected_profile(db, actor, product, project, result)
     now = utcnow()
     applied = await db.execute(
         update(Product)
@@ -478,7 +497,7 @@ async def update_product(
         return await replay(existing)
     response.headers["Profile-Revision"] = str(product.revision)
     response.headers["Cache-Control"] = "no-store"
-    return result
+    return await projected_profile(db, actor, product, project, result)
 
 
 async def scoped_product(db: AsyncSession, actor: TokenContext, product_id: str, project_id: str):
@@ -538,7 +557,7 @@ async def change_lifecycle(
             raise HTTPException(410, detail={"code": "operation_expired"})
         response.headers["Profile-Revision"] = str(existing.receipt["revision"])
         response.headers["Cache-Control"] = "no-store"
-        return existing.receipt["profile"]
+        return await projected_profile(db, actor, product, project, existing.receipt["profile"])
 
     existing = await db.scalar(operation_query)
     if existing is not None:
@@ -621,7 +640,7 @@ async def change_lifecycle(
         return await replay(existing)
     response.headers["Profile-Revision"] = str(product.revision)
     response.headers["Cache-Control"] = "no-store"
-    return snapshot
+    return await projected_profile(db, actor, product, project, snapshot)
 
 
 def change_cursor(payload: list, secret: str) -> str:
@@ -758,13 +777,20 @@ def record_financial_edits(project: Project, product: Product, previous: dict, u
     project.provenance = retained
 
 
-def has_unverified_source(value, tenant_id: str, project_id: str) -> bool:
+def has_unverified_source(value, tenant_id: str, project_id: str, permitted: set[tuple[str, str]] | None = None) -> bool:
     if isinstance(value, list):
-        return any(has_unverified_source(item, tenant_id, project_id) for item in value)
+        return any(has_unverified_source(item, tenant_id, project_id, permitted) for item in value)
     if isinstance(value, dict):
         if {"tenant_id", "project_id", "source_connection_id", "record_id", "record_revision"} <= value.keys():
-            return not authorized_profile_ref(value, tenant_id, project_id)
-        return any(has_unverified_source(item, tenant_id, project_id) for item in value.values())
+            return not (
+                authorized_profile_ref(value, tenant_id, project_id)
+                or (
+                    value["tenant_id"] == tenant_id
+                    and value["project_id"] == project_id
+                    and (value["source_connection_id"], value["record_id"]) in (permitted or set())
+                )
+            )
+        return any(has_unverified_source(item, tenant_id, project_id, permitted) for item in value.values())
     return False
 
 
@@ -903,8 +929,6 @@ async def get_revision(
     snapshot = json.loads(json.dumps(change.snapshot))
     if "scope_snapshots" in snapshot:
         snapshot = snapshot["scope_snapshots"].get(project_id, {})
-    if has_unverified_source(snapshot, actor.org_id, project_id):
-        raise HTTPException(404, detail={"code": "not_found"})
     if snapshot.get("project_id") != project_id:
         legacy_fields = ("name", "purpose", "intended_users", "starting_point")
         if not (
@@ -939,9 +963,12 @@ async def get_revision(
             "configuration": {},
             "provenance": [],
         }
-    current = profile(product, project)
-    snapshot["progress"] = current["progress"]
-    snapshot["context_status"] = current["context_status"]
+    from src.products.source_routes import permitted_source_refs
+
+    snapshot = await projected_profile(db, actor, product, project, snapshot=snapshot)
+    if has_unverified_source(snapshot, actor.org_id, project_id, await permitted_source_refs(db, actor, project_id)):
+        raise HTTPException(404, detail={"code": "not_found"})
+    snapshot["context_status"] = "unavailable"
     response.headers["Profile-Revision"] = str(revision)
     response.headers["Cache-Control"] = "no-store"
     return snapshot
@@ -969,9 +996,10 @@ async def get_profile(
     found = row.first()
     if found is None:
         raise HTTPException(404, detail={"code": "not_found"})
+    result = await projected_profile(db, actor, found[0], found[1])
     response.headers["Profile-Revision"] = str(found[0].revision)
     response.headers["Cache-Control"] = "no-store"
-    return profile(*found)
+    return result
 
 
 @router.get("", operation_id="listProducts")
@@ -1110,7 +1138,11 @@ async def binding_mutation(
             raise HTTPException(410, detail={"code": "operation_expired"})
         response.headers["Profile-Revision"] = str(existing.receipt["revision"])
         response.headers["Cache-Control"] = "no-store"
-        return existing.receipt["profile"]
+        scope_id = existing.receipt["profile"]["project_id"]
+        scoped_project = await db.get(Project, (actor.org_id, scope_id))
+        if scoped_project is None or scoped_project.owner_user_id != member.id:
+            raise HTTPException(404, detail={"code": "not_found"})
+        return await projected_profile(db, actor, product, scoped_project, existing.receipt["profile"])
 
     existing = await db.scalar(operation_query)
     if existing is not None:
@@ -1236,7 +1268,7 @@ async def binding_mutation(
         raise HTTPException(409, detail={"code": "binding_conflict"}) from None
     response.headers["Profile-Revision"] = str(product.revision)
     response.headers["Cache-Control"] = "no-store"
-    return result
+    return await projected_profile(db, actor, product, project if operation_name == "bindProject" else remaining, result)
 
 
 @router.post("/{product_id}/projects", operation_id="bindProject", dependencies=[Depends(require_profile_admission)])
@@ -1269,7 +1301,7 @@ async def unbind_project(
     return await binding_mutation("unbindProject", product_id, project_id, response, idempotency_key, expected_revision, db, actor)
 
 
-@router.get("/{product_id}/projects/{project_id}/bindings", operation_id="listProjectBindings")
+@router.get("/{product_id}/projects/{project_id}/project-bindings", operation_id="listProjectBindings")
 async def list_project_bindings(
     product_id: str,
     project_id: str,
@@ -1348,7 +1380,7 @@ async def update_project(
             raise HTTPException(410, detail={"code": "operation_expired"})
         response.headers["Profile-Revision"] = str(existing.receipt["revision"])
         response.headers["Cache-Control"] = "no-store"
-        return existing.receipt["profile"]
+        return await projected_profile(db, actor, product, project, existing.receipt["profile"])
     if product.archived_at is not None:
         raise HTTPException(409, detail={"code": "product_archived"})
     if product.revision != expected_revision:
@@ -1413,4 +1445,4 @@ async def update_project(
         raise HTTPException(409, detail={"code": "idempotency_conflict"}) from None
     response.headers["Profile-Revision"] = str(product.revision)
     response.headers["Cache-Control"] = "no-store"
-    return result
+    return await projected_profile(db, actor, product, project, result)

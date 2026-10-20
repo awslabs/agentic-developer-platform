@@ -1,0 +1,604 @@
+"""Scoped Product source selections and read-only verification."""
+
+from datetime import UTC, datetime, timedelta
+from typing import Literal
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from sqlalchemy import or_, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.admin.installations.resolver import InstallationOwnershipError, assert_installation_owned_by
+from src.auth.dependencies import get_current_user
+from src.auth.vault_service import _visible_credential_filter
+from src.product_onboarding.routes import fingerprint, headers, preconditions
+from src.products.models import Product, ProductChange, ProductOperation, ProductSourceBinding, Project
+from src.products.routes import profile, require_profile_admission, scoped_product, scoped_snapshots
+from src.products.verification import observe_binding
+from src.products.verification_operations import _aware, operation_view, tombstone_binding
+from src.shared.database import get_db
+from src.shared.models.base import utcnow
+from src.shared.models.vault import ChannelTenantMap, UserCredential
+from src.shared.schemas.auth import TokenContext
+
+router = APIRouter(prefix="/v1/products/{product_id}/projects/{project_id}", tags=["products"])
+bindings_router = APIRouter(prefix="/bindings")
+KINDS = Literal["repository", "tracker", "document", "environment", "pipeline", "support", "communication", "finance"]
+
+
+class ConnectionRef(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["github_installation", "credential"]
+    id: str = Field(min_length=1, max_length=36)
+
+
+class EnvironmentSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=200)
+    environment_class: Literal["development", "test", "staging", "production", "other"]
+    production: bool
+
+
+class BindingInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    kind: KINDS
+    provider: str = Field(min_length=1, max_length=64)
+    connection_ref: ConnectionRef
+    namespace: str = Field(min_length=1, max_length=512)
+    native_id: str = Field(min_length=1, max_length=512)
+    environment: EnvironmentSelection | None = None
+
+    @model_validator(mode="after")
+    def validate_selection(self):
+        if self.kind == "environment" and self.environment is None:
+            raise ValueError("environment selection requires environment metadata")
+        if any(not value or value != value.strip() for value in (self.namespace, self.native_id)):
+            raise ValueError("native identities cannot be blank or padded")
+        return self
+
+
+async def connection_access(db: AsyncSession, actor: TokenContext, binding: ProductSourceBinding):
+    if binding.installation_id is not None:
+        mapping = await db.get(ChannelTenantMap, binding.installation_id)
+        if (
+            mapping is None
+            or mapping.org_id != actor.org_id
+            or mapping.provider != binding.provider
+            or mapping.ownership_disputed
+            or not mapping.installation_id
+            or (mapping.provider_scope_id.startswith("personal:") and mapping.installed_by_user_id != actor.user_id)
+        ):
+            return None
+        try:
+            await assert_installation_owned_by(actor.org_id, int(mapping.installation_id), db=db)
+        except (InstallationOwnershipError, ValueError):
+            return None
+        return mapping
+    visible = _visible_credential_filter(actor)
+    if not visible:
+        return None
+    credential = await db.scalar(
+        select(UserCredential).where(
+            UserCredential.id == binding.credential_id,
+            UserCredential.org_id == actor.org_id,
+            or_(*visible),
+        )
+    )
+    if credential is None or (credential.provider or credential.service) != binding.provider:
+        return None
+    if credential.expires_at is not None:
+        expiry = credential.expires_at.replace(tzinfo=UTC) if credential.expires_at.tzinfo is None else credential.expires_at
+        if expiry <= utcnow():
+            return None
+    return credential
+
+
+def binding_view(binding: ProductSourceBinding, accessible: bool, now: datetime | None = None) -> dict:
+    view = {
+        "id": binding.id,
+        "project_id": binding.project_id,
+        "generation": binding.generation,
+        "revision": binding.revision,
+    }
+    if binding.status == "unlinked":
+        return {**view, "status": "unlinked"}
+    if not accessible or binding.status == "revoked":
+        return {**view, "status": "restricted"}
+    status = binding.status
+    if status == "healthy":
+        observed = binding.observed or {}
+        try:
+            observed_at = datetime.fromisoformat(observed["observed_at"].replace("Z", "+00:00"))
+            stale_after = datetime.fromisoformat(observed["stale_after"].replace("Z", "+00:00"))
+            current = now or utcnow()
+            if observed_at.tzinfo is None or stale_after.tzinfo is None or not observed_at <= current < stale_after:
+                status = "degraded"
+        except (KeyError, TypeError, ValueError, AttributeError):
+            status = "degraded"
+    view.update(selection=binding.desired, status=status)
+    if binding.observed:
+        view.update(
+            {
+                key: value
+                for key, value in binding.observed.items()
+                if key in ("observed_at", "stale_after", "source_revision", "verified_ref", "verified_environment", "web_url")
+            }
+        )
+    return view
+
+
+_SOURCE_CHECKS = {
+    "repository": "repository",
+    "tracker": "planning",
+    "document": "documents",
+    "environment": "environment",
+    "pipeline": "pipeline",
+}
+
+
+def _redact_refs(value, restricted: set[tuple[str, str]]):
+    if isinstance(value, list):
+        return [safe for item in value if (safe := _redact_refs(item, restricted)) is not None]
+    if isinstance(value, dict):
+        if (value.get("source_connection_id"), value.get("record_id")) in restricted:
+            return None
+        return {key: _redact_refs(item, restricted) for key, item in value.items()}
+    return value
+
+
+async def source_overlay(db: AsyncSession, actor: TokenContext, project: Project, *, snapshot: dict | None = None, now: datetime | None = None):
+    """Apply live source authorization to current and frozen profile projections."""
+    rows = (
+        await db.scalars(
+            select(ProductSourceBinding).where(
+                ProductSourceBinding.tenant_id == actor.org_id,
+                ProductSourceBinding.project_id == project.id,
+            )
+        )
+    ).all()
+    evidence = {}
+    restricted = set()
+    authorized = set()
+    for binding in rows:
+        source_ref = (binding.installation_id or binding.credential_id, binding.native_id)
+        if binding.unlinked_at is not None:
+            restricted.add(source_ref)
+            continue
+        view = binding_view(binding, await connection_access(db, actor, binding) is not None, now)
+        if view["status"] == "restricted":
+            restricted.add(source_ref)
+        else:
+            authorized.add(source_ref)
+        check = _SOURCE_CHECKS.get(binding.kind)
+        if check is None:
+            continue
+        status = {"healthy": "complete", "degraded": "stale"}.get(view["status"], "missing")
+        if check not in evidence or {"complete": 2, "stale": 1, "missing": 0}[status] > {"complete": 2, "stale": 1, "missing": 0}[evidence[check]]:
+            evidence[check] = status
+    restricted.difference_update(authorized)
+    source = snapshot or {"configuration": project.configuration, "provenance": project.provenance}
+    configuration = _redact_refs(source.get("configuration") or {}, restricted)
+    provenance = [item for item in source.get("provenance") or [] if _redact_refs(item, restricted) == item]
+    projected = Project(
+        tenant_id=project.tenant_id,
+        id=project.id,
+        configuration=configuration,
+        provenance=provenance,
+    )
+    return projected, evidence
+
+
+async def permitted_source_refs(db: AsyncSession, actor: TokenContext, project_id: str) -> set[tuple[str, str]]:
+    rows = (
+        await db.scalars(
+            select(ProductSourceBinding).where(
+                ProductSourceBinding.tenant_id == actor.org_id,
+                ProductSourceBinding.project_id == project_id,
+                ProductSourceBinding.unlinked_at.is_(None),
+                ProductSourceBinding.status != "revoked",
+            )
+        )
+    ).all()
+    return {
+        (binding.installation_id or binding.credential_id, binding.native_id)
+        for binding in rows
+        if await connection_access(db, actor, binding) is not None
+    }
+
+
+async def scoped_binding(db, actor, product_id, project_id, binding_id):
+    member, product, project = await scoped_product(db, actor, product_id, project_id)
+    binding = await db.get(ProductSourceBinding, (actor.org_id, binding_id))
+    if binding is None or binding.project_id != project.id or binding.unlinked_at is not None:
+        raise HTTPException(404, detail={"code": "not_found"})
+    return member, product, project, binding
+
+
+@bindings_router.get("", operation_id="listBindings")
+async def list_bindings(
+    product_id: str,
+    project_id: str,
+    response: Response,
+    limit: int = Query(50, ge=1, le=100),
+    cursor: str | None = None,
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    _, product, _ = await scoped_product(db, actor, product_id, project_id)
+    rows = (
+        await db.scalars(
+            select(ProductSourceBinding)
+            .where(
+                ProductSourceBinding.tenant_id == actor.org_id,
+                ProductSourceBinding.project_id == project_id,
+                ProductSourceBinding.id > (cursor or ""),
+            )
+            .order_by(ProductSourceBinding.id)
+            .limit(limit + 1)
+        )
+    ).all()
+    page = rows[:limit]
+    headers(response, product.revision)
+    return {
+        "items": [binding_view(row, await connection_access(db, actor, row) is not None) for row in page],
+        "next_cursor": page[-1].id if len(rows) > limit else None,
+    }
+
+
+@bindings_router.post("", operation_id="createBinding", status_code=201, dependencies=[Depends(require_profile_admission)])
+async def create_binding(
+    product_id: str,
+    project_id: str,
+    selection: BindingInput,
+    response: Response,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    expected_revision: int | None = Header(default=None, alias="If-Profile-Revision"),
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    member, product, project = await scoped_product(db, actor, product_id, project_id)
+    preconditions(idempotency_key, expected_revision)
+    desired = selection.model_dump(exclude_none=True)
+    if len(str(desired).encode()) > 65536:
+        raise HTTPException(422, detail={"code": "validation_error"})
+    key_hash = fingerprint({"key": idempotency_key})
+    request_hash = fingerprint({"selection": desired, "product_id": product_id, "project_id": project_id, "expected_revision": expected_revision})
+    prior = await db.scalar(
+        select(ProductOperation).where(
+            ProductOperation.tenant_id == actor.org_id,
+            ProductOperation.actor_id == member.id,
+            ProductOperation.operation == "createBinding",
+            ProductOperation.key_hash == key_hash,
+        )
+    )
+    if prior is not None:
+        if prior.request_hash != request_hash:
+            raise HTTPException(409, detail={"code": "idempotency_conflict"})
+        binding = await db.get(ProductSourceBinding, (actor.org_id, prior.receipt["binding_id"]))
+        if binding is None or binding.unlinked_at is not None:
+            raise HTTPException(409, detail={"code": "binding_conflict"})
+        headers(response, product.revision)
+        response.status_code = 200
+        return binding_view(binding, await connection_access(db, actor, binding) is not None)
+    if product.archived_at is not None:
+        raise HTTPException(409, detail={"code": "product_archived"})
+    if product.revision != expected_revision:
+        raise HTTPException(412, detail={"code": "stale_revision"})
+    connection_id = selection.connection_ref.id
+    binding = ProductSourceBinding(
+        tenant_id=actor.org_id,
+        project_id=project_id,
+        kind=selection.kind,
+        provider=selection.provider,
+        namespace=selection.namespace,
+        native_id=selection.native_id,
+        desired=desired,
+        installation_id=connection_id if selection.connection_ref.kind == "github_installation" else None,
+        credential_id=connection_id if selection.connection_ref.kind == "credential" else None,
+        revision=product.revision + 1,
+    )
+    if await connection_access(db, actor, binding) is None:
+        raise HTTPException(404, detail={"code": "connection_unavailable"})
+    existing = await db.scalar(
+        select(ProductSourceBinding).where(
+            ProductSourceBinding.tenant_id == actor.org_id,
+            ProductSourceBinding.project_id == project_id,
+            ProductSourceBinding.kind == selection.kind,
+            ProductSourceBinding.provider == selection.provider,
+            ProductSourceBinding.namespace == selection.namespace,
+            ProductSourceBinding.native_id == selection.native_id,
+            ProductSourceBinding.unlinked_at.is_(None),
+        )
+    )
+    if existing is not None:
+        if existing.desired != desired:
+            raise HTTPException(409, detail={"code": "binding_conflict"})
+        headers(response, product.revision)
+        response.status_code = 200
+        return binding_view(existing, True)
+    now = utcnow()
+    applied = await db.execute(
+        update(Product)
+        .where(
+            Product.tenant_id == actor.org_id,
+            Product.id == product_id,
+            Product.revision == expected_revision,
+            Product.archived_at.is_(None),
+        )
+        .values(revision=expected_revision + 1, updated_at=now)
+    )
+    if applied.rowcount != 1:
+        raise HTTPException(412, detail={"code": "stale_revision"})
+    await db.refresh(product)
+    operation = ProductOperation(
+        tenant_id=actor.org_id,
+        actor_id=member.id,
+        operation="createBinding",
+        key_hash=key_hash,
+        request_hash=request_hash,
+        request={"selection": desired, "expected_revision": expected_revision},
+        product_id=product_id,
+        project_id=project_id,
+        receipt={"binding_id": binding.id},
+        expires_at=now + timedelta(days=1),
+    )
+    db.add(binding)
+    await db.flush()
+    operation.receipt = {"binding_id": binding.id}
+    db.add(operation)
+    await db.flush()
+    db.add(
+        ProductChange(
+            tenant_id=actor.org_id,
+            product_id=product_id,
+            project_id=project_id,
+            revision=product.revision,
+            actor_id=member.id,
+            operation_id=operation.id,
+            changed_paths=["/bindings"],
+            snapshot={**profile(product, project), **await scoped_snapshots(db, product)},
+        )
+    )
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(409, detail={"code": "binding_conflict"}) from None
+    headers(response, product.revision)
+    return binding_view(binding, True)
+
+
+@bindings_router.post("/{binding_id}/verify", operation_id="verifyBinding", status_code=202, dependencies=[Depends(require_profile_admission)])
+async def verify_binding(
+    product_id: str,
+    project_id: str,
+    binding_id: str,
+    response: Response,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    expected_revision: int | None = Header(default=None, alias="If-Profile-Revision"),
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    member, product, _, binding = await scoped_binding(db, actor, product_id, project_id, binding_id)
+    product_revision = product.revision
+    member_id = member.id
+    preconditions(idempotency_key, expected_revision)
+    if await connection_access(db, actor, binding) is None:
+        raise HTTPException(404, detail={"code": "not_found"})
+    digest = fingerprint(
+        {
+            "binding_id": binding_id,
+            "product_id": product_id,
+            "project_id": project_id,
+            "generation": binding.generation,
+            "expected_revision": expected_revision,
+        }
+    )
+    key_hash = fingerprint({"key": idempotency_key})
+    existing = await db.scalar(
+        select(ProductOperation).where(
+            ProductOperation.tenant_id == actor.org_id,
+            ProductOperation.actor_id == member.id,
+            ProductOperation.operation == "verifyBinding",
+            ProductOperation.key_hash == key_hash,
+        )
+    )
+    if existing is not None:
+        if existing.request_hash != digest:
+            raise HTTPException(409, detail={"code": "idempotency_conflict"})
+        operation = existing
+    else:
+        if product.revision != expected_revision:
+            raise HTTPException(412, detail={"code": "stale_revision"})
+        operation = ProductOperation(
+            tenant_id=actor.org_id,
+            actor_id=member.id,
+            operation="verifyBinding",
+            key_hash=key_hash,
+            request_hash=digest,
+            state="pending",
+            request={"binding_id": binding_id, "generation": binding.generation},
+            product_id=product_id,
+            project_id=project_id,
+            binding_id=binding_id,
+            binding_generation=binding.generation,
+            expected_revision=expected_revision,
+            expires_at=utcnow() + timedelta(days=1),
+        )
+        db.add(operation)
+        try:
+            await db.commit()
+        except IntegrityError:
+            await db.rollback()
+            await db.refresh(binding)
+            operation = await db.scalar(
+                select(ProductOperation).where(
+                    ProductOperation.tenant_id == actor.org_id,
+                    ProductOperation.actor_id == member_id,
+                    ProductOperation.operation == "verifyBinding",
+                    ProductOperation.key_hash == key_hash,
+                )
+            )
+            if operation is None or operation.request_hash != digest:
+                raise HTTPException(409, detail={"code": "idempotency_conflict"}) from None
+    from src.products.verification_operations import run_verification
+
+    result = await run_verification(db, actor, operation, binding, observe_binding, connection_access)
+    headers(response, product_revision)
+    return result
+
+
+@bindings_router.delete("/{binding_id}", operation_id="unlinkBinding", dependencies=[Depends(require_profile_admission)])
+async def unlink_binding(
+    product_id: str,
+    project_id: str,
+    binding_id: str,
+    response: Response,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    expected_revision: int | None = Header(default=None, alias="If-Profile-Revision"),
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    member, product, project = await scoped_product(db, actor, product_id, project_id)
+    preconditions(idempotency_key, expected_revision)
+    key_hash = fingerprint({"key": idempotency_key})
+    request_hash = fingerprint({"binding_id": binding_id, "product_id": product_id, "project_id": project_id, "expected_revision": expected_revision})
+    prior_query = select(ProductOperation).where(
+        ProductOperation.tenant_id == actor.org_id,
+        ProductOperation.actor_id == member.id,
+        ProductOperation.operation == "unlinkBinding",
+        ProductOperation.key_hash == key_hash,
+    )
+    prior = await db.scalar(prior_query)
+    if prior is not None:
+        if prior.request_hash != request_hash:
+            raise HTTPException(409, detail={"code": "idempotency_conflict"})
+        binding = await db.get(ProductSourceBinding, (actor.org_id, binding_id))
+        if binding is None or binding.project_id != project_id:
+            raise HTTPException(404, detail={"code": "not_found"})
+        headers(response, product.revision)
+        return binding_view(binding, False)
+    binding = await db.get(ProductSourceBinding, (actor.org_id, binding_id))
+    if binding is None or binding.project_id != project_id or binding.unlinked_at is not None:
+        raise HTTPException(404, detail={"code": "not_found"})
+    if product.archived_at is not None:
+        raise HTTPException(409, detail={"code": "product_archived"})
+    if product.revision != expected_revision:
+        raise HTTPException(412, detail={"code": "stale_revision"})
+    now = utcnow()
+    applied = await db.execute(
+        update(Product)
+        .where(
+            Product.tenant_id == actor.org_id,
+            Product.id == product_id,
+            Product.revision == expected_revision,
+            Product.archived_at.is_(None),
+        )
+        .values(revision=expected_revision + 1, updated_at=now)
+    )
+    if applied.rowcount != 1:
+        await db.rollback()
+        prior = await db.scalar(prior_query)
+        if prior is not None:
+            if prior.request_hash != request_hash:
+                raise HTTPException(409, detail={"code": "idempotency_conflict"})
+            _, current_product, _ = await scoped_product(db, actor, product_id, project_id)
+            current_binding = await db.get(ProductSourceBinding, (actor.org_id, binding_id))
+            if current_binding is None or current_binding.project_id != project_id:
+                raise HTTPException(404, detail={"code": "not_found"})
+            headers(response, current_product.revision)
+            return binding_view(current_binding, False)
+        raise HTTPException(412, detail={"code": "stale_revision"})
+    previous_generation = binding.generation
+    await tombstone_binding(db, binding)
+    await db.refresh(product)
+    operation = ProductOperation(
+        tenant_id=actor.org_id,
+        actor_id=member.id,
+        operation="unlinkBinding",
+        key_hash=key_hash,
+        request_hash=request_hash,
+        state="succeeded",
+        request={"binding_id": binding_id},
+        receipt={"binding_id": binding_id, "revision": product.revision},
+        product_id=product_id,
+        project_id=project_id,
+        binding_id=binding_id,
+        binding_generation=previous_generation,
+        expected_revision=expected_revision,
+        expires_at=now + timedelta(days=1),
+    )
+    db.add(operation)
+    await db.flush()
+    db.add(
+        ProductChange(
+            tenant_id=actor.org_id,
+            product_id=product_id,
+            project_id=project_id,
+            revision=product.revision,
+            actor_id=member.id,
+            operation_id=operation.id,
+            changed_paths=["/bindings"],
+            snapshot={**profile(product, project), **await scoped_snapshots(db, product)},
+        )
+    )
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(409, detail={"code": "binding_conflict"}) from None
+    await db.refresh(binding)
+    headers(response, product.revision)
+    return binding_view(binding, False)
+
+
+@router.get("/operations/{operation_id}", operation_id="getOperation")
+async def get_operation(
+    product_id: str,
+    project_id: str,
+    operation_id: str,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    member, product, _ = await scoped_product(db, actor, product_id, project_id)
+    operation = await db.get(ProductOperation, (actor.org_id, operation_id))
+    if (
+        operation is None
+        or operation.actor_id != member.id
+        or operation.product_id != product_id
+        or operation.project_id != project_id
+        or operation.operation not in ("verifyBinding", "unlinkBinding")
+    ):
+        raise HTTPException(404, detail={"code": "not_found"})
+    view = operation_view(operation)
+    state, coverage = view["status"], view["coverage"]
+    if operation.operation == "verifyBinding":
+        binding = await db.get(ProductSourceBinding, (actor.org_id, operation.binding_id))
+        if binding is None or binding.project_id != project_id or binding.generation != operation.binding_generation:
+            state, coverage = "cancelled", "denied"
+        else:
+            current = binding_view(binding, await connection_access(db, actor, binding) is not None)
+            if current["status"] in ("restricted", "unlinked"):
+                state, coverage = "cancelled", "denied"
+            elif current["status"] == "degraded" and coverage == "complete":
+                state, coverage = "expired", "unavailable"
+    if state in ("pending", "running", "failed") and _aware(operation.expires_at) <= utcnow():
+        state, coverage = "expired", "unavailable"
+    result = {
+        "id": operation.id,
+        "tenant_id": actor.org_id,
+        "product_id": product_id,
+        "project_id": project_id,
+        "revision": operation.expected_revision + (operation.operation == "unlinkBinding"),
+        "kind": operation.operation,
+        "state": state,
+    }
+    if coverage is not None:
+        result["coverage"] = coverage
+    headers(response, product.revision)
+    return result
+
+
+router.include_router(bindings_router)

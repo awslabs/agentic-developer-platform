@@ -69,7 +69,7 @@ async def bind_close_history(test_client, db_session, app, owner, monkeypatch):
     await db_session.refresh(binding)
     assert binding.valid_to.replace(tzinfo=UTC) == closed_at
     assert (await db_session.get(Project, (owner.org_id, new_id))).configuration == configuration
-    history = (await test_client.get(f"{path}/{new_id}/bindings")).json()["items"]
+    history = (await test_client.get(f"{path}/{new_id}/project-bindings")).json()["items"]
     assert [entry["revision"] for entry in history] == [2, 3]
     assert history[0]["relationship_versions"][0]["relationship_id"] == binding.id
     assert history[0]["relationship_versions"][0]["mapping_version"] == "profile-registry-1"
@@ -98,7 +98,7 @@ async def bind_close_history(test_client, db_session, app, owner, monkeypatch):
     )
     await db_session.commit()
     app.dependency_overrides[get_current_user] = lambda: foreign
-    assert (await test_client.get(f"{path}/{new_id}/bindings")).status_code == 404
+    assert (await test_client.get(f"{path}/{new_id}/project-bindings")).status_code == 404
     assert (await test_client.get("/v1/products")).json()["items"] == []
 
 
@@ -127,7 +127,7 @@ async def test_authorized_project_discovery_and_edit(test_client, db_session, ap
     await db_session.commit()
     app.dependency_overrides[get_current_user] = lambda: stranger
     assert [item["id"] for item in (await test_client.get("/v1/projects")).json()["items"]] == [foreign_id]
-    assert (await test_client.get(f"/v1/products/{product_id}/projects/{project_id}/bindings")).status_code == 404
+    assert (await test_client.get(f"/v1/products/{product_id}/projects/{project_id}/project-bindings")).status_code == 404
     assert (await test_client.patch(path, json={"name": "No"}, headers=headers(2, "unauthorized_project_edit_01"))).status_code == 404
 
 
@@ -243,7 +243,7 @@ async def shared_team_permissions(test_client, db_session, app, owner, monkeypat
     assert mapped.status_code == 200, mapped.text
     app.dependency_overrides[get_current_user] = lambda: editor
     assert {item["id"] for item in (await test_client.get("/v1/projects")).json()["items"]} == {first_id, second_id}
-    assert (await test_client.get(f"{second_path}/bindings")).status_code == 200
+    assert (await test_client.get(f"{second_path}/project-bindings")).status_code == 200
     for revision, path in ((3, first_path), (4, second_path)):
         assert (await test_client.get(path)).status_code == 200
         changed = await test_client.patch(
@@ -298,7 +298,7 @@ async def shared_team_permissions(test_client, db_session, app, owner, monkeypat
     before_denial = [await db_session.scalar(select(func.count()).select_from(model)) for model in (ProductOperation, ProductChange)]
     for path in (first_path, second_path):
         assert (await test_client.get(path)).status_code == 404
-        assert (await test_client.get(f"{path}/bindings")).status_code == 404
+        assert (await test_client.get(f"{path}/project-bindings")).status_code == 404
         assert (await test_client.get(f"{path}/changes")).status_code == 404
         assert (await test_client.get(f"{path}/revisions/4")).status_code == 404
         assert (

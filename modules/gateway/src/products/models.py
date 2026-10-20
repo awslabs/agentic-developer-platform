@@ -89,13 +89,63 @@ class ProductProjectBinding(Base):
     provenance: Mapped[dict] = mapped_column(ProfileJSON, nullable=False)
 
 
+class ProductSourceBinding(Base):
+    __tablename__ = "product_source_bindings"
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "project_id"], ["projects.tenant_id", "projects.id"]),
+        ForeignKeyConstraint(["installation_id"], ["channel_tenant_map.id"]),
+        ForeignKeyConstraint(["credential_id"], ["user_credentials.id"]),
+        CheckConstraint("(installation_id IS NOT NULL) != (credential_id IS NOT NULL)"),
+        CheckConstraint("(status = 'unlinked') = (unlinked_at IS NOT NULL)"),
+        CheckConstraint("status IN ('unverified', 'healthy', 'degraded', 'revoked', 'unlinked')"),
+        CheckConstraint("generation >= 1 AND revision >= 1"),
+        Index("ix_source_bindings_project", "tenant_id", "project_id", "status", "id"),
+        Index("ix_source_bindings_installation", "installation_id"),
+        Index("ix_source_bindings_credential", "credential_id"),
+        Index(
+            "uq_source_bindings_active_identity",
+            "tenant_id",
+            "project_id",
+            "kind",
+            "provider",
+            "namespace",
+            "native_id",
+            unique=True,
+            postgresql_where=text("unlinked_at IS NULL"),
+            sqlite_where=text("unlinked_at IS NULL"),
+        ),
+    )
+
+    tenant_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    project_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    kind: Mapped[str] = mapped_column(String(24), nullable=False)
+    provider: Mapped[str] = mapped_column(String(64), nullable=False)
+    installation_id: Mapped[str | None] = mapped_column(String(36))
+    credential_id: Mapped[str | None] = mapped_column(String(36))
+    namespace: Mapped[str] = mapped_column(String(512), nullable=False)
+    native_id: Mapped[str] = mapped_column(String(512), nullable=False)
+    desired: Mapped[dict] = mapped_column(ProfileJSON, nullable=False)
+    observed: Mapped[dict | None] = mapped_column(ProfileJSON)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="unverified", server_default="unverified")
+    generation: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1, server_default="1")
+    revision: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1, server_default="1")
+    unlinked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
 class ProductOperation(Base):
     __tablename__ = "product_operations"
     __table_args__ = (
         ForeignKeyConstraint(["tenant_id", "product_id"], ["products.tenant_id", "products.id"]),
         ForeignKeyConstraint(["tenant_id", "project_id"], ["projects.tenant_id", "projects.id"]),
         ForeignKeyConstraint(["tenant_id", "session_id"], ["product_onboarding_sessions.tenant_id", "product_onboarding_sessions.id"]),
+        ForeignKeyConstraint(["tenant_id", "binding_id"], ["product_source_bindings.tenant_id", "product_source_bindings.id"]),
+        CheckConstraint("(lease_owner IS NULL) = (lease_until IS NULL)"),
+        CheckConstraint("attempt_count >= 0 AND attempt_count <= 10"),
         UniqueConstraint("tenant_id", "actor_id", "operation", "key_hash"),
+        Index("ix_product_operation_recovery", "state", "retry_at", "lease_until"),
     )
 
     tenant_id: Mapped[str] = mapped_column(String(255), primary_key=True)
@@ -103,6 +153,13 @@ class ProductOperation(Base):
     product_id: Mapped[str | None] = mapped_column(String(36))
     project_id: Mapped[str | None] = mapped_column(String(255))
     session_id: Mapped[str | None] = mapped_column(String(36))
+    binding_id: Mapped[str | None] = mapped_column(String(36))
+    binding_generation: Mapped[int | None] = mapped_column(BigInteger)
+    expected_revision: Mapped[int | None] = mapped_column(BigInteger)
+    lease_owner: Mapped[str | None] = mapped_column(String(64))
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    attempt_count: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
+    retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     actor_id: Mapped[str] = mapped_column(String(255), nullable=False)
     operation: Mapped[str] = mapped_column(String(64), nullable=False)
     key_hash: Mapped[str] = mapped_column(String(64), nullable=False)

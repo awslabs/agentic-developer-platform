@@ -76,7 +76,7 @@ def headers(response: Response, revision: int):
     response.headers["Cache-Control"] = "no-store"
 
 
-async def session_view(db: AsyncSession, session: ProductOnboardingSession, product: Product, project: Project) -> dict:
+async def session_view(db: AsyncSession, session: ProductOnboardingSession, product: Product, project: Project, actor: TokenContext) -> dict:
     now = utcnow()
     operations = (
         await db.scalars(
@@ -92,8 +92,11 @@ async def session_view(db: AsyncSession, session: ProductOnboardingSession, prod
             .limit(100)
         )
     ).all()
-    progress = profile_progress(product, project, session.steps, now)
-    steps, operation_ids = section_states(session.steps, progress, operations, project, now)
+    from src.products.source_routes import source_overlay
+
+    projected, evidence = await source_overlay(db, actor, project, now=now)
+    progress = profile_progress(product, projected, session.steps, now, source_evidence=evidence)
+    steps, operation_ids = section_states(session.steps, progress, operations, projected, now, source_evidence=evidence)
     if session.state == "cancelled":
         state = "cancelled"
     elif any(step["status"] == "waiting_external" for step in steps.values()):
@@ -159,7 +162,7 @@ async def start_onboarding(
             raise HTTPException(404, detail={"code": "not_found"})
         response.status_code = 200
         headers(response, product.revision)
-        return await session_view(db, session, product, project)
+        return await session_view(db, session, product, project, actor)
     if product.revision != expected_revision:
         raise HTTPException(412, detail={"code": "stale_revision"})
     session = await db.scalar(
@@ -206,7 +209,7 @@ async def start_onboarding(
         await db.rollback()
         raise HTTPException(409, detail={"code": "idempotency_conflict"}) from None
     headers(response, product.revision)
-    return await session_view(db, session, product, project)
+    return await session_view(db, session, product, project, actor)
 
 
 @router.get("/{session_id}", operation_id="getOnboarding")
@@ -220,7 +223,7 @@ async def get_onboarding(
 ):
     _, product, project, session = await scoped_session(db, actor, product_id, project_id, session_id)
     headers(response, product.revision)
-    return await session_view(db, session, product, project)
+    return await session_view(db, session, product, project, actor)
 
 
 @router.put("/{session_id}/steps/{step_id}", operation_id="updateStep", dependencies=[Depends(require_profile_admission)])
@@ -276,7 +279,7 @@ async def update_step(
         if existing.expires_at.replace(tzinfo=UTC) <= utcnow() or existing.receipt is None:
             raise HTTPException(410, detail={"code": "operation_expired"})
         headers(response, product.revision)
-        return await session_view(db, session, product, project)
+        return await session_view(db, session, product, project, actor)
     if product.revision != expected_revision:
         raise HTTPException(412, detail={"code": "stale_revision"})
     if request.action == "save" and step_id == "financials":
@@ -314,7 +317,7 @@ async def update_step(
         record_financial_edits(project, product, previous_configuration, project.configuration, member.id, expected_revision + 1)
     unchanged = next_steps == session.steps and not values_changed and previous_configuration == project.configuration
     if unchanged:
-        result = await session_view(db, session, product, project)
+        result = await session_view(db, session, product, project, actor)
         revision = product.revision
     else:
         claimed = await db.execute(
@@ -335,7 +338,7 @@ async def update_step(
         session.last_product_revision = product.revision
         session.updated_at = utcnow()
         revision = product.revision
-        result = await session_view(db, session, product, project)
+        result = await session_view(db, session, product, project, actor)
     operation = ProductOperation(
         tenant_id=actor.org_id,
         product_id=product_id,

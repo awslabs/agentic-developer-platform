@@ -2,6 +2,9 @@
 
 import pytest
 
+from src.auth.dependencies import get_current_user
+from src.shared.models.organization import Organization, User
+
 
 @pytest.fixture(autouse=True)
 def product_profile_enabled(monkeypatch):
@@ -34,8 +37,28 @@ def pytest_configure(config):
         "session_minimal_resume",
         "progress_applicability",
         "session_state_freshness",
+        "binding_verified_identity",
+        "binding_freshness_redaction",
+        "binding_retry_unlink",
         "financial_roundtrip",
         "financial_validation",
         "financial_scope_provenance",
     ):
         config.addinivalue_line("python_functions", name)
+
+
+@pytest.fixture
+async def source_member(db_session, app, valid_token_context):
+    db_session.add(Organization(id=valid_token_context.org_id, name="Test workspace"))
+    db_session.add(
+        User(
+            id=valid_token_context.user_id,
+            org_id=valid_token_context.org_id,
+            team_id=valid_token_context.team_id,
+            email="member@example.test",
+            user_kind="human",
+        )
+    )
+    await db_session.commit()
+    app.dependency_overrides[get_current_user] = lambda: valid_token_context
+    return valid_token_context

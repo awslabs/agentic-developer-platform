@@ -36,7 +36,7 @@ describe('Product API client', () => {
       method: 'DELETE', headers: { 'Idempotency-Key': 'unlink_old_project_01', 'If-Profile-Revision': '5' },
     });
     expect(apiClient.get).toHaveBeenCalledWith('/v1/projects?cursor=next%2B%3D');
-    expect(apiClient.get).toHaveBeenCalledWith('/v1/products/one/projects/other/bindings');
+    expect(apiClient.get).toHaveBeenCalledWith('/v1/products/one/projects/other/project-bindings');
   });
 
   it('creates a default first scope with a unique idempotency receipt and no unrelated fields', async () => {

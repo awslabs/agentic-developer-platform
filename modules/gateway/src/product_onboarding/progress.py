@@ -16,7 +16,7 @@ CHECK_SECTIONS = {
 }
 
 
-def selected_checks(product: Product, project: Project, steps: dict | None = None) -> set[str]:
+def selected_checks(product: Product, project: Project, steps: dict | None = None, source_evidence: dict | None = None) -> set[str]:
     config = project.configuration or {}
     basic = config.get("basic") or {}
     advanced = config.get("advanced") or {}
@@ -34,6 +34,7 @@ def selected_checks(product: Product, project: Project, steps: dict | None = Non
             selected.add(check_id)
     if product.team_id:
         selected.add("team_mapping")
+    selected.update(source_evidence or ())
     for check_id, fields in {
         "environment": ("environments",),
         "pipeline": ("pipelines",),
@@ -100,7 +101,15 @@ def evidence_status(project: Project, check_id: str, now: datetime) -> tuple[str
     return ("stale" if has_stale else "missing"), []
 
 
-def section_states(steps: dict, progress: dict, operations: list, project: Project, now: datetime) -> tuple[dict, list]:
+def current_evidence(project: Project, check_id: str, now: datetime, source_evidence: dict | None = None) -> tuple[str, list]:
+    if source_evidence is not None and check_id in source_evidence:
+        return source_evidence[check_id], []
+    return evidence_status(project, check_id, now)
+
+
+def section_states(
+    steps: dict, progress: dict, operations: list, project: Project, now: datetime, source_evidence: dict | None = None
+) -> tuple[dict, list]:
     by_section = {}
     operation_ids = []
     for operation in operations:
@@ -145,7 +154,7 @@ def section_states(steps: dict, progress: dict, operations: list, project: Proje
         if status == "complete":
             for check in checks:
                 if check["status"] == "complete":
-                    _, verified = evidence_status(project, check["id"], now)
+                    _, verified = current_evidence(project, check["id"], now, source_evidence)
                     for ref in verified:
                         if ref not in refs:
                             refs.append(ref)
@@ -164,11 +173,13 @@ def section_states(steps: dict, progress: dict, operations: list, project: Proje
     return projected, operation_ids
 
 
-def profile_progress(product: Product, project: Project, steps: dict | None = None, now: datetime | None = None) -> dict:
+def profile_progress(
+    product: Product, project: Project, steps: dict | None = None, now: datetime | None = None, source_evidence: dict | None = None
+) -> dict:
     now = now or datetime.now(UTC)
     config = project.configuration or {}
     choices = {entry["check_id"]: entry for entry in config.get("applicability") or []}
-    selected = selected_checks(product, project, steps)
+    selected = selected_checks(product, project, steps, source_evidence)
     required = required_checks(product)
     checks = []
     for check_id in ("information", "project_scope", *CHECK_SECTIONS):
@@ -185,7 +196,7 @@ def profile_progress(product: Product, project: Project, steps: dict | None = No
             checks.append({"id": check_id, "status": status, "required": False, "reason": reason})
             continue
         if status == "later":
-            if evidence_status(project, check_id, now)[0] == "stale":
+            if current_evidence(project, check_id, now, source_evidence)[0] == "stale":
                 checks.append(
                     {"id": check_id, "status": "stale", "required": check_id in required, "reason": "Verified evidence has expired; verify again."}
                 )
@@ -197,7 +208,7 @@ def profile_progress(product: Product, project: Project, steps: dict | None = No
         elif check_id == "project_scope":
             complete = bool(project.id and project.tenant_id == product.tenant_id)
         else:
-            evidence, _ = evidence_status(project, check_id, now)
+            evidence, _ = current_evidence(project, check_id, now, source_evidence)
             if evidence == "stale":
                 checks.append(
                     {
