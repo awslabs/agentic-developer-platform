@@ -77,6 +77,23 @@ React + Tailwind admin dashboard. Provides:
 - Usage analytics and cost dashboards
 - Agent onboarding and credential management
 
+### Opt-in metering recovery
+
+After the metering migration and versioned journal permissions are installed,
+`BG_METERING_JOURNAL_BUCKET` starts a bounded background scan using the gateway's
+accounting database and configured Mantle region. Leave it unset until the
+journal is accessible and writers are compatible. It does **not** activate
+metered admission or supply the physical-send guard. An attempt with no trusted
+final usage remains held as unknown; a verified receipt can settle without
+replaying inference. On rollback, retain the schema, journal and recovery
+worker wherever outstanding metering attempts exist.
+
+Human-rooted metered requests require a verified run binding and active person
+scope gates. Previously bound person aliases continue to block unresolved spend
+after an identity link changes; strict flow/policy scopes fail closed until a
+compatible durable writer is available. Turning off numeric caps does not
+remove unknown-accounting holds.
+
 ### Infrastructure (`infra/`)
 
 Terraform modules (14 total):

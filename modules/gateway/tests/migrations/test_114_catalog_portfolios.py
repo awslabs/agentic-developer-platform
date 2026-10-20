@@ -127,7 +127,12 @@ def test_catalog_postgres_upgrade_and_rollback_retention(pg_url, target_revision
             assert inspect(connection).has_table("product_onboarding_sessions") == (target_revision == "head")
         refused = run_alembic(pg_url, "downgrade", "113_product_scope_guard")
         assert refused.returncode != 0
-        assert "Catalog history and receipts must be retained on rollback" in refused.stderr
+        barrier = (
+            "Metering identity and membership fences must survive rollback"
+            if target_revision == "head"
+            else "Catalog history and receipts must be retained on rollback"
+        )
+        assert barrier in refused.stderr
         with engine.connect() as connection:
             assert connection.scalar(text("SELECT version_num FROM alembic_version")) == upgraded_revision
             assert inspect(connection).has_table("product_onboarding_sessions") == (target_revision == "head")

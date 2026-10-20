@@ -1,0 +1,1234 @@
+{
+  "version": 2,
+  "issue": 7032,
+  "updated_at": "2026-10-20T07:24:26.347Z",
+  "node_address": "gateway-performance-7030/epic-7030/reliability/durable-accounting",
+  "flow_id": "79251b14-80aa-4586-8152-c1292f52aba4",
+  "plan": [
+    {
+      "id": "stream",
+      "title": "Finish streams promptly without losing usage",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-c2",
+        "AC-01-t2",
+        "AC-01-c3",
+        "AC-01-t3",
+        "AC-01-t4",
+        "AC-01-t5"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "accounting",
+      "title": "Keep spending safe through crashes and recovery",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-c2",
+        "AC-02-t2",
+        "AC-02-c3",
+        "AC-02-t3",
+        "AC-02-c4",
+        "AC-02-t4",
+        "AC-02-t5",
+        "AC-02-c5",
+        "AC-02-t6",
+        "AC-02-c6",
+        "AC-02-t7",
+        "AC-02-c7",
+        "AC-02-t8",
+        "AC-02-c8",
+        "AC-02-t9",
+        "AC-02-c9",
+        "AC-02-t10",
+        "AC-02-t11",
+        "AC-02-c10",
+        "AC-02-t12",
+        "AC-02-c11",
+        "AC-02-t13",
+        "AC-02-c12",
+        "AC-02-t14",
+        "AC-02-c13",
+        "AC-02-t15",
+        "AC-02-t16",
+        "AC-02-c14",
+        "AC-02-t17"
+      ],
+      "completed": 30,
+      "total": 31
+    },
+    {
+      "id": "live",
+      "title": "Measure deployed performance and reconcile usage",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "faults",
+      "title": "Prove recovery and isolation through real requests",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-01-t2",
+        "SCN-01-t3"
+      ],
+      "completed": 4,
+      "total": 4
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Bound post-stream finalization without premature success",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation status preserved; unchanged in this repair.",
+      "planStep": {
+        "id": "stream",
+        "title": "Finish streams promptly without losing usage"
+      },
+      "commits": [
+        "68781e7"
+      ],
+      "started_at": "2026-10-19T23:40:30.456Z",
+      "finished_at": "2026-10-19T23:44:00.719Z",
+      "run_id": "orch:dec05273-9c7b-5cc1-ad1d-01b300fe59b1",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation status preserved; unchanged in this repair."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify delayed and failed persistence lifecycle",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Passed in the prior repair run; not rerun in this migration repair.",
+      "planStep": {
+        "id": "stream",
+        "title": "Finish streams promptly without losing usage"
+      },
+      "started_at": "2026-10-19T23:44:00.719Z",
+      "finished_at": "2026-10-19T23:44:00.719Z",
+      "run_id": "orch:dec05273-9c7b-5cc1-ad1d-01b300fe59b1",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the prior repair run; not rerun in this migration repair."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Persist admission before dispatch and receipt before success",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation status preserved; unchanged in this repair.",
+      "planStep": {
+        "id": "stream",
+        "title": "Finish streams promptly without losing usage"
+      },
+      "commits": [
+        "16cc192",
+        "09ec7dd"
+      ],
+      "started_at": "2026-10-19T23:44:00.719Z",
+      "finished_at": "2026-10-20T00:06:50.761Z",
+      "run_id": "orch:dec05273-9c7b-5cc1-ad1d-01b300fe59b1",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation status preserved; unchanged in this repair."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify real-route admission and final receipt order",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Previously passed against PostgreSQL; status preserved.",
+      "planStep": {
+        "id": "stream",
+        "title": "Finish streams promptly without losing usage"
+      },
+      "commits": [
+        "bd2ddeb"
+      ],
+      "started_at": "2026-10-20T00:06:50.761Z",
+      "finished_at": "2026-10-20T00:06:50.761Z",
+      "run_id": "orch:dec05273-9c7b-5cc1-ad1d-01b300fe59b1",
+      "attempt": 1,
+      "checkpoint_note": "Previously passed against PostgreSQL; status preserved."
+    },
+    {
+      "id": "AC-01-c3",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Hand off settlement beyond HTTP lifetime with bounded drain",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation status preserved; unchanged in this repair.",
+      "planStep": {
+        "id": "stream",
+        "title": "Finish streams promptly without losing usage"
+      },
+      "commits": [
+        "2695181"
+      ],
+      "started_at": "2026-10-20T00:06:50.761Z",
+      "finished_at": "2026-10-20T00:13:56.587Z",
+      "run_id": "orch:dec05273-9c7b-5cc1-ad1d-01b300fe59b1",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation status preserved; unchanged in this repair."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify bounded handoff and shutdown",
+      "status": "done",
+      "covers": [
+        "AC-01-c3"
+      ],
+      "files": [],
+      "note": "Passed in the prior repair run; not rerun in this migration repair.",
+      "planStep": {
+        "id": "stream",
+        "title": "Finish streams promptly without losing usage"
+      },
+      "commits": [
+        "92e424b"
+      ],
+      "started_at": "2026-10-20T00:13:56.587Z",
+      "finished_at": "2026-10-20T00:13:56.587Z",
+      "run_id": "orch:dec05273-9c7b-5cc1-ad1d-01b300fe59b1",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the prior repair run; not rerun in this migration repair."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify crash-before-and-after-receipt pending work",
+      "status": "done",
+      "covers": [
+        "AC-01-c2",
+        "AC-01-c3"
+      ],
+      "files": [],
+      "note": "Previously passed; status preserved.",
+      "planStep": {
+        "id": "stream",
+        "title": "Finish streams promptly without losing usage"
+      },
+      "commits": [
+        "0253d57"
+      ],
+      "started_at": "2026-10-20T00:13:56.587Z",
+      "finished_at": "2026-10-20T00:18:42.389Z",
+      "run_id": "orch:dec05273-9c7b-5cc1-ad1d-01b300fe59b1",
+      "attempt": 1,
+      "checkpoint_note": "Previously passed; status preserved."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Migrate five durable metering tables",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Published schema migrations preserved unchanged.",
+      "planStep": {
+        "id": "accounting",
+        "title": "Keep spending safe through crashes and recovery"
+      },
+      "commits": [
+        "4337de5"
+      ],
+      "started_at": "2026-10-19T23:54:34.019Z",
+      "finished_at": "2026-10-19T23:54:34.019Z",
+      "run_id": "orch:dec05273-9c7b-5cc1-ad1d-01b300fe59b1",
+      "attempt": 1,
+      "checkpoint_note": "Published schema migrations preserved unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify metering migration and constraints",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Metering authority migration and constraint tests passed on the repaired combined tree.",
+      "planStep": {
+        "id": "accounting",
+        "title": "Keep spending safe through crashes and recovery"
+      },
+      "commits": [
+        "a2f1b79"
+      ],
+      "started_at": "2026-10-19T23:54:34.019Z",
+      "finished_at": "2026-10-19T23:54:34.019Z",
+      "run_id": "orch:dec05273-9c7b-5cc1-ad1d-01b300fe59b1",
+      "attempt": 1,
+      "checkpoint_note": "Metering authority migration and constraint tests passed on the repaired combined tree."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reserve scoped exposure under ordered gates",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation status preserved; unchanged in this repair.",
+      "planStep": {
+        "id": "accounting",
+        "title": "Keep spending safe through crashes and recovery"
+      },
+      "commits": [
+        "7f074d5",
+        "b96a002"
+      ],
+      "started_at": "2026-10-20T00:18:42.389Z",
+      "finished_at": "2026-10-20T00:27:27.241Z",
+      "run_id": "orch:dec05273-9c7b-5cc1-ad1d-01b300fe59b1",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation status preserved; unchanged in this repair."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify admission concurrency, isolation and Redis expiry",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "Previously passed; Redis-expiry scenarios were not rerun.",
+      "planStep": {
+        "id": "accounting",
+        "title": "Keep spending safe through crashes and recovery"
+      },
+      "commits": [
+        "7931ee1",
+        "749bd93"
+      ],
+      "started_at": "2026-10-20T00:27:27.241Z",
+      "finished_at": "2026-10-20T00:27:27.241Z",
+      "run_id": "orch:dec05273-9c7b-5cc1-ad1d-01b300fe59b1",
+      "attempt": 1,
+      "checkpoint_note": "Previously passed; Redis-expiry scenarios were not rerun."
+    },
+    {
+      "id": "AC-02-c3",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Fence prepare, arm and accounting dispatch permit",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Accounting permit implemented; #7033 owns physical-send integration.",
+      "planStep": {
+        "id": "accounting",
+        "title": "Keep spending safe through crashes and recovery"
+      },
+      "commits": [
+        "c1bd6da"
+      ],
+      "started_at": "2026-10-20T00:27:27.241Z",
+      "finished_at": "2026-10-20T00:44:21.942Z",
+      "run_id": "orch:dec05273-9c7b-5cc1-ad1d-01b300fe59b1",
+      "attempt": 1,
+      "checkpoint_note": "Accounting permit implemented; #7033 owns physical-send integration."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify expiry, policy, pricing and accounting permit",
+      "status": "done",
+      "covers": [
+        "AC-02-c3"
+      ],
+      "files": [],
+      "note": "Accounting checks previously passed; physical-send evidence belongs to #7033.",
+      "planStep": {
+        "id": "accounting",
+        "title": "Keep spending safe through crashes and recovery"
+      },
+      "commits": [
+        "f9f9219"
+      ],
+      "started_at": "2026-10-20T00:44:21.942Z",
+      "finished_at": "2026-10-20T00:44:21.942Z",
+      "run_id": "orch:dec05273-9c7b-5cc1-ad1d-01b300fe59b1",
+      "attempt": 1,
+      "checkpoint_note": "Accounting checks previously passed; physical-send evidence belongs to #7033."
+    },
+    {
+      "id": "AC-02-c4",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Atomically settle trusted receipts and debits",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation status preserved; unchanged in this repair.",
+      "planStep": {
+        "id": "accounting",
+        "title": "Keep spending safe through crashes and recovery"
+      },
+      "commits": [
+        "29d75d7",
+        "77e4a02",
+        "82b5740",
+        "7e04bdc",
+        "4ea5eb1"
+      ],
+      "started_at": "2026-10-20T00:44:21.942Z",
+      "finished_at": "2026-10-20T01:13:47.467Z",
+      "run_id": "orch:dec05273-9c7b-5cc1-ad1d-01b300fe59b1",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation status preserved; unchanged in this repair."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify duplicate and conflicting receipt accounting",
+      "status": "done",
+      "covers": [
+        "AC-02-c4"
+      ],
+      "files": [],
+      "note": "Previously passed against PostgreSQL/Moto; status preserved.",
+      "planStep": {
+        "id": "accounting",
+        "title": "Keep spending safe through crashes and recovery"
+      },
+      "commits": [
+        "29d75d7",
+        "dde6eb5",
+        "82b5740",
+        "7e04bdc",
+        "4ea5eb1"
+      ],
+      "started_at": "2026-10-20T01:13:47.467Z",
+      "finished_at": "2026-10-20T01:13:47.467Z",
+      "run_id": "orch:dec05273-9c7b-5cc1-ad1d-01b300fe59b1",
+      "attempt": 1,
+      "checkpoint_note": "Previously passed against PostgreSQL/Moto; status preserved."
+    },
+    {
+      "id": "AC-02-t5",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify process-kill unknown containment and recovery",
+      "status": "done",
+      "covers": [
+        "AC-02-c3",
+        "AC-02-c4"
+      ],
+      "files": [],
+      "note": "Previously passed; status preserved.",
+      "planStep": {
+        "id": "accounting",
+        "title": "Keep spending safe through crashes and recovery"
+      },
+      "commits": [
+        "85d0f63"
+      ],
+      "started_at": "2026-10-20T01:13:47.467Z",
+      "finished_at": "2026-10-20T01:29:34.278Z",
+      "run_id": "orch:dec05273-9c7b-5cc1-ad1d-01b300fe59b1",
+      "attempt": 1,
+      "checkpoint_note": "Previously passed; status preserved."
+    },
+    {
+      "id": "AC-02-c5",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Recover pending attempts with fenced scans",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation status preserved; unchanged in this repair.",
+      "planStep": {
+        "id": "accounting",
+        "title": "Keep spending safe through crashes and recovery"
+      },
+      "commits": [
+        "c52d0ed"
+      ],
+      "started_at": "2026-10-20T01:29:34.278Z",
+      "finished_at": "2026-10-20T01:46:45.275Z",
+      "run_id": "orch:dec05273-9c7b-5cc1-ad1d-01b300fe59b1",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation status preserved; unchanged in this repair."
+    },
+    {
+      "id": "AC-02-t6",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify competing recovery and stale epochs",
+      "status": "done",
+      "covers": [
+        "AC-02-c5"
+      ],
+      "files": [],
+      "note": "Previously passed; status preserved.",
+      "planStep": {
+        "id": "accounting",
+        "title": "Keep spending safe through crashes and recovery"
+      },
+      "commits": [
+        "461e3a0"
+      ],
+      "started_at": "2026-10-20T01:46:45.275Z",
+      "finished_at": "2026-10-20T01:46:45.275Z",
+      "run_id": "orch:dec05273-9c7b-5cc1-ad1d-01b300fe59b1",
+      "attempt": 1,
+      "checkpoint_note": "Previously passed; status preserved."
+    },
+    {
+      "id": "AC-02-c6",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Preserve person aliases and hierarchy holds",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation status preserved; unchanged in this repair.",
+      "planStep": {
+        "id": "accounting",
+        "title": "Keep spending safe through crashes and recovery"
+      },
+      "commits": [
+        "7f4b638"
+      ],
+      "started_at": "2026-10-20T01:46:45.275Z",
+      "finished_at": "2026-10-20T02:23:22.040Z",
+      "run_id": "orch:dec05273-9c7b-5cc1-ad1d-01b300fe59b1",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation status preserved; unchanged in this repair."
+    },
+    {
+      "id": "AC-02-t7",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify person and cross-organization isolation",
+      "status": "done",
+      "covers": [
+        "AC-02-c6"
+      ],
+      "files": [],
+      "note": "Prior status preserved; retained-alias and isolation checks in the binding-fence module passed again.",
+      "planStep": {
+        "id": "accounting",
+        "title": "Keep spending safe through crashes and recovery"
+      },
+      "commits": [
+        "0c3a34a"
+      ],
+      "started_at": "2026-10-20T02:23:22.040Z",
+      "finished_at": "2026-10-20T02:23:22.040Z",
+      "run_id": "orch:dec05273-9c7b-5cc1-ad1d-01b300fe59b1",
+      "attempt": 1,
+      "checkpoint_note": "Prior status preserved; retained-alias and isolation checks in the binding-fence module passed again."
+    },
+    {
+      "id": "AC-02-c7",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Order tracker and legacy budget debits with gates",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation status preserved; unchanged in this repair.",
+      "planStep": {
+        "id": "accounting",
+        "title": "Keep spending safe through crashes and recovery"
+      },
+      "commits": [
+        "74a81e5"
+      ],
+      "started_at": "2026-10-20T02:23:22.040Z",
+      "finished_at": "2026-10-20T02:41:57.956Z",
+      "run_id": "orch:dec05273-9c7b-5cc1-ad1d-01b300fe59b1",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation status preserved; unchanged in this repair."
+    },
+    {
+      "id": "AC-02-t8",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify tracker and budget writer integration",
+      "status": "done",
+      "covers": [
+        "AC-02-c7"
+      ],
+      "files": [],
+      "note": "Previously passed; status preserved.",
+      "planStep": {
+        "id": "accounting",
+        "title": "Keep spending safe through crashes and recovery"
+      },
+      "commits": [
+        "7d86950",
+        "718029d"
+      ],
+      "started_at": "2026-10-20T02:41:57.956Z",
+      "finished_at": "2026-10-20T02:41:57.956Z",
+      "run_id": "orch:dec05273-9c7b-5cc1-ad1d-01b300fe59b1",
+      "attempt": 1,
+      "checkpoint_note": "Previously passed; status preserved."
+    },
+    {
+      "id": "AC-02-c8",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reject unsafe activation and retain rollback holds",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Local control implemented; deployed verification remains AC-02-t16.",
+      "planStep": {
+        "id": "accounting",
+        "title": "Keep spending safe through crashes and recovery"
+      },
+      "commits": [
+        "fc0b699",
+        "011f46a",
+        "0244747",
+        "53cebff",
+        "a43ca8a"
+      ],
+      "started_at": "2026-10-20T03:41:01.597Z",
+      "finished_at": "2026-10-20T03:55:00.185Z",
+      "run_id": "orch:dec05273-9c7b-5cc1-ad1d-01b300fe59b1",
+      "attempt": 2,
+      "checkpoint_note": "Local control implemented; deployed verification remains AC-02-t16."
+    },
+    {
+      "id": "AC-02-t9",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify local legacy-cohort activation and rollback",
+      "status": "done",
+      "covers": [
+        "AC-02-c8"
+      ],
+      "files": [],
+      "note": "Local controls previously passed; pending-cohort rollback-preservation checks passed again.",
+      "planStep": {
+        "id": "accounting",
+        "title": "Keep spending safe through crashes and recovery"
+      },
+      "commits": [
+        "3dcc9a6",
+        "5fe19b4",
+        "b73c9c5",
+        "17d3d4e",
+        "572cc66",
+        "8e0d602",
+        "62a8744"
+      ],
+      "started_at": "2026-10-20T03:55:00.185Z",
+      "finished_at": "2026-10-20T03:55:00.185Z",
+      "run_id": "orch:dec05273-9c7b-5cc1-ad1d-01b300fe59b1",
+      "attempt": 2,
+      "checkpoint_note": "Local controls previously passed; pending-cohort rollback-preservation checks passed again."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Expose separate provider and gateway lifecycle timings",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation status preserved; unchanged in this repair.",
+      "planStep": {
+        "id": "live",
+        "title": "Measure deployed performance and reconcile usage"
+      },
+      "commits": [
+        "2322a25"
+      ],
+      "started_at": "2026-10-20T03:31:10.489Z",
+      "finished_at": "2026-10-20T03:41:01.597Z",
+      "run_id": "orch:dec05273-9c7b-5cc1-ad1d-01b300fe59b1",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation status preserved; unchanged in this repair."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify synthetic lifecycle timing and usage correlation",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Passed in the prior repair run; not live SLO proof and not rerun here.",
+      "planStep": {
+        "id": "live",
+        "title": "Measure deployed performance and reconcile usage"
+      },
+      "commits": [
+        "647d04b"
+      ],
+      "started_at": "2026-10-20T03:41:01.597Z",
+      "finished_at": "2026-10-20T03:41:01.597Z",
+      "run_id": "orch:dec05273-9c7b-5cc1-ad1d-01b300fe59b1",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the prior repair run; not live SLO proof and not rerun here."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run finite live Astra ramp and reconciliation",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Live-validation owner needs an authorized deployment, #7031 integration, private target and cost authority. Not attempted; outside this repair and merge decision.",
+      "planStep": {
+        "id": "live",
+        "title": "Measure deployed performance and reconcile usage"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Live-validation owner needs an authorized deployment, #7031 integration, private target and cost authority. Not attempted; outside this repair and merge decision."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire fault probes through authenticated Responses path",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Previously implemented; physical-send integration belongs to #7033.",
+      "planStep": {
+        "id": "faults",
+        "title": "Prove recovery and isolation through real requests"
+      },
+      "commits": [
+        "110eae8"
+      ],
+      "started_at": "2026-10-20T03:55:00.185Z",
+      "finished_at": "2026-10-20T04:30:23.318Z",
+      "run_id": "orch:dec05273-9c7b-5cc1-ad1d-01b300fe59b1",
+      "attempt": 1,
+      "checkpoint_note": "Previously implemented; physical-send integration belongs to #7033."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Verify F01–F04 real-route crash and isolation",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Previously passed; status preserved. Fault campaign not rerun.",
+      "planStep": {
+        "id": "faults",
+        "title": "Prove recovery and isolation through real requests"
+      },
+      "commits": [
+        "ca7b627",
+        "f1ca5fe"
+      ],
+      "started_at": "2026-10-20T04:30:23.318Z",
+      "finished_at": "2026-10-20T04:30:23.318Z",
+      "run_id": "orch:dec05273-9c7b-5cc1-ad1d-01b300fe59b1",
+      "attempt": 1,
+      "checkpoint_note": "Previously passed; status preserved. Fault campaign not rerun."
+    },
+    {
+      "id": "SCN-01-t2",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Verify F05–F08 real-route unknown, replay, late evidence and forbidden release",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1",
+        "AC-02-c14"
+      ],
+      "files": [],
+      "note": "Previously passed; status preserved. Fault campaign not rerun.",
+      "planStep": {
+        "id": "faults",
+        "title": "Prove recovery and isolation through real requests"
+      },
+      "commits": [
+        "5c23350",
+        "e652976",
+        "7b5783e",
+        "06767e8",
+        "42a5119",
+        "6a5b324"
+      ],
+      "started_at": "2026-10-20T05:08:04.377Z",
+      "finished_at": "2026-10-20T05:39:47.951Z",
+      "run_id": "orch:72be374a-5e3d-567b-9e26-7c52815689c3",
+      "attempt": 2,
+      "checkpoint_note": "Previously passed; status preserved. Fault campaign not rerun."
+    },
+    {
+      "id": "SCN-01-t3",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Verify F09–F12/F14 dispatch, fencing and rollback",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Local accounting-side probes previously passed; #7033 owns physical handoff. Status preserved.",
+      "planStep": {
+        "id": "faults",
+        "title": "Prove recovery and isolation through real requests"
+      },
+      "commits": [
+        "7eaa03a",
+        "1b193d0",
+        "f1694db",
+        "6c26677",
+        "ab97671",
+        "e663b54",
+        "d1f0fa8",
+        "d6a19c3",
+        "1913b8d",
+        "774e38c"
+      ],
+      "started_at": "2026-10-20T05:39:47.951Z",
+      "finished_at": "2026-10-20T05:49:36.343Z",
+      "run_id": "orch:72be374a-5e3d-567b-9e26-7c52815689c3",
+      "attempt": 1,
+      "checkpoint_note": "Local accounting-side probes previously passed; #7033 owns physical handoff. Status preserved."
+    },
+    {
+      "id": "AC-02-c9",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Converge metering and Product migration heads",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/alembic/versions/120_merge_metering_initiatives.py"
+      ],
+      "note": "Added a no-op merge joining published 119_metering_binding_fence and 116_catalog_initiatives. Confirmed one head: 120_merge_metering_initiatives. Both parents remain unchanged.",
+      "planStep": {
+        "id": "accounting",
+        "title": "Keep spending safe through crashes and recovery"
+      },
+      "commits": [
+        "83088c9",
+        "29d75d7",
+        "82b5740",
+        "7e04bdc",
+        "4ea5eb1",
+        "605d8a9",
+        "d592f6e"
+      ],
+      "started_at": "2026-10-20T01:13:47.467Z",
+      "finished_at": "2026-10-20T01:13:47.467Z",
+      "run_id": "orch:dec05273-9c7b-5cc1-ad1d-01b300fe59b1",
+      "attempt": 1,
+      "checkpoint_note": "Added a no-op merge joining published 119_metering_binding_fence and 116_catalog_initiatives. Confirmed one head: 120_merge_metering_initiatives. Both parents remain unchanged."
+    },
+    {
+      "id": "AC-02-t10",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify fresh and current-main database upgrades",
+      "status": "done",
+      "covers": [
+        "AC-02-c9"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_120_merge_metering_initiatives.py",
+        "modules/gateway/tests/migrations/test_113_metering_authority.py",
+        "modules/gateway/tests/migrations/test_116_catalog_initiatives.py",
+        "modules/gateway/tests/migrations/test_116_metering_admin_result.py"
+      ],
+      "note": "Fresh upgrades and upgrades from both published parents passed against PostgreSQL. Independent row snapshots prove existing evidence survives. Fresh required CI remains pending.",
+      "planStep": {
+        "id": "accounting",
+        "title": "Keep spending safe through crashes and recovery"
+      },
+      "commits": [
+        "096131f",
+        "29d75d7",
+        "82b5740",
+        "7e04bdc",
+        "4ea5eb1"
+      ],
+      "started_at": "2026-10-20T01:13:47.467Z",
+      "finished_at": "2026-10-20T01:13:47.467Z",
+      "run_id": "orch:dec05273-9c7b-5cc1-ad1d-01b300fe59b1",
+      "attempt": 1,
+      "checkpoint_note": "Fresh upgrades and upgrades from both published parents passed against PostgreSQL. Independent row snapshots prove existing evidence survives. Fresh required CI remains pending."
+    },
+    {
+      "id": "AC-01-t5",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify slow-close lifecycle under CI load",
+      "status": "done",
+      "covers": [
+        "AC-01-c3"
+      ],
+      "files": [],
+      "note": "Previously passed; fresh required CI remains controller-owned.",
+      "planStep": {
+        "id": "stream",
+        "title": "Finish streams promptly without losing usage"
+      },
+      "commits": [
+        "31b49ae",
+        "5509ae3"
+      ],
+      "started_at": "2026-10-20T02:23:22.040Z",
+      "finished_at": "2026-10-20T02:23:22.040Z",
+      "run_id": "orch:dec05273-9c7b-5cc1-ad1d-01b300fe59b1",
+      "attempt": 1,
+      "checkpoint_note": "Previously passed; fresh required CI remains controller-owned."
+    },
+    {
+      "id": "AC-02-t11",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify historical rollback and current-head refusal",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c9"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_120_merge_metering_initiatives.py",
+        "modules/gateway/tests/migrations/test_metering_rollback_preservation.py",
+        "modules/gateway/tests/migrations/test_074_budget_settlement_receipts.py",
+        "modules/gateway/tests/migrations/test_114_catalog_portfolios.py",
+        "modules/gateway/tests/migrations/test_116_catalog_initiatives.py"
+      ],
+      "note": "Historical refusal and repaired-head rollback tests passed. Catalog histories, mutation/settlement receipts and unresolved accounting rows remain unchanged after refusal and re-upgrade.",
+      "planStep": {
+        "id": "accounting",
+        "title": "Keep spending safe through crashes and recovery"
+      },
+      "commits": [
+        "b8b5324",
+        "abbbe3a"
+      ],
+      "started_at": "2026-10-20T02:41:57.956Z",
+      "finished_at": "2026-10-20T02:41:57.956Z",
+      "run_id": "orch:dec05273-9c7b-5cc1-ad1d-01b300fe59b1",
+      "attempt": 1,
+      "checkpoint_note": "Historical refusal and repaired-head rollback tests passed. Catalog histories, mutation/settlement receipts and unresolved accounting rows remain unchanged after refusal and re-upgrade."
+    },
+    {
+      "id": "AC-02-c10",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Fence budget and person-cap mutations",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation status preserved; unchanged in this repair.",
+      "planStep": {
+        "id": "accounting",
+        "title": "Keep spending safe through crashes and recovery"
+      },
+      "commits": [
+        "c9a4d03"
+      ],
+      "started_at": "2026-10-20T05:01:11.100Z",
+      "finished_at": "2026-10-20T05:01:11.100Z",
+      "run_id": "orch:dec05273-9c7b-5cc1-ad1d-01b300fe59b1",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation status preserved; unchanged in this repair."
+    },
+    {
+      "id": "AC-02-t12",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify mutation-versus-admission database races",
+      "status": "done",
+      "covers": [
+        "AC-02-c10"
+      ],
+      "files": [],
+      "note": "Previously passed; status preserved.",
+      "planStep": {
+        "id": "accounting",
+        "title": "Keep spending safe through crashes and recovery"
+      },
+      "commits": [
+        "54b1d5c",
+        "9b2e258"
+      ],
+      "started_at": "2026-10-20T05:01:11.100Z",
+      "finished_at": "2026-10-20T05:01:11.100Z",
+      "run_id": "orch:dec05273-9c7b-5cc1-ad1d-01b300fe59b1",
+      "attempt": 1,
+      "checkpoint_note": "Previously passed; status preserved."
+    },
+    {
+      "id": "AC-02-c11",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Fence pricing corrections against admission and settlement",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation, including identity revalidation, preserved unchanged.",
+      "planStep": {
+        "id": "accounting",
+        "title": "Keep spending safe through crashes and recovery"
+      },
+      "commits": [
+        "acf9995",
+        "1a92aee"
+      ],
+      "started_at": "2026-10-20T05:49:36.343Z",
+      "finished_at": "2026-10-20T06:09:19.218Z",
+      "run_id": "orch:72be374a-5e3d-567b-9e26-7c52815689c3",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation, including identity revalidation, preserved unchanged."
+    },
+    {
+      "id": "AC-02-t13",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify correction-versus-admission and replay database races",
+      "status": "done",
+      "covers": [
+        "AC-02-c11"
+      ],
+      "files": [],
+      "note": "Passed in the prior repair run; not rerun in this migration repair.",
+      "planStep": {
+        "id": "accounting",
+        "title": "Keep spending safe through crashes and recovery"
+      },
+      "commits": [
+        "a308a93",
+        "b02152b",
+        "1a92aee"
+      ],
+      "started_at": "2026-10-20T06:09:19.218Z",
+      "finished_at": "2026-10-20T06:09:19.218Z",
+      "run_id": "orch:72be374a-5e3d-567b-9e26-7c52815689c3",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the prior repair run; not rerun in this migration repair."
+    },
+    {
+      "id": "AC-02-c12",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Fence identity-link and membership mutations",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/alembic/versions/119_metering_binding_fence.py",
+        "modules/gateway/src/budget/metering_admission.py",
+        "modules/gateway/src/budget/metering_policy_gates.py",
+        "modules/gateway/src/budget/pricing_correction.py"
+      ],
+      "note": "Published production implementation preserved. Parent-upgrade tests confirm the user-deletion guard remains installed.",
+      "planStep": {
+        "id": "accounting",
+        "title": "Keep spending safe through crashes and recovery"
+      },
+      "commits": [
+        "ee14151"
+      ],
+      "started_at": "2026-10-20T06:09:19.218Z",
+      "finished_at": "2026-10-20T06:35:52.551Z",
+      "run_id": "orch:72be374a-5e3d-567b-9e26-7c52815689c3",
+      "attempt": 1,
+      "checkpoint_note": "Published production implementation preserved. Parent-upgrade tests confirm the user-deletion guard remains installed."
+    },
+    {
+      "id": "AC-02-t14",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify authenticated identity and membership races",
+      "status": "done",
+      "covers": [
+        "AC-02-c12"
+      ],
+      "files": [
+        "modules/gateway/tests/budget/test_metering_binding_fence.py",
+        "modules/gateway/tests/budget/test_pricing_correction_metering.py",
+        "modules/gateway/tests/migrations/test_074_budget_settlement_receipts.py",
+        "modules/gateway/tests/migrations/test_113_metering_authority.py",
+        "modules/gateway/tests/migrations/test_114_catalog_portfolios.py",
+        "modules/gateway/tests/migrations/test_116_metering_admin_result.py",
+        "modules/gateway/tests/migrations/test_metering_rollback_preservation.py"
+      ],
+      "note": "Earlier Cognito fixture repair preserved unchanged. All eight binding-fence tests passed again on the repaired combined tree.",
+      "planStep": {
+        "id": "accounting",
+        "title": "Keep spending safe through crashes and recovery"
+      },
+      "commits": [
+        "e85b1e2"
+      ],
+      "started_at": "2026-10-20T06:35:52.551Z",
+      "finished_at": "2026-10-20T06:35:52.551Z",
+      "run_id": "orch:72be374a-5e3d-567b-9e26-7c52815689c3",
+      "attempt": 1,
+      "checkpoint_note": "Earlier Cognito fixture repair preserved unchanged. All eight binding-fence tests passed again on the repaired combined tree."
+    },
+    {
+      "id": "AC-02-c13",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Expose evidence-backed administrator reconciliation",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation status preserved; unchanged in this repair.",
+      "planStep": {
+        "id": "accounting",
+        "title": "Keep spending safe through crashes and recovery"
+      },
+      "commits": [
+        "1430bd0",
+        "bc37c11"
+      ],
+      "started_at": "2026-10-20T05:15:17.013Z",
+      "finished_at": "2026-10-20T05:39:47.951Z",
+      "run_id": "orch:72be374a-5e3d-567b-9e26-7c52815689c3",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation status preserved; unchanged in this repair."
+    },
+    {
+      "id": "AC-02-t15",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify reconciliation authority, idempotency and denial",
+      "status": "done",
+      "covers": [
+        "AC-02-c13"
+      ],
+      "files": [],
+      "note": "Previously passed against PostgreSQL/Redis; status preserved.",
+      "planStep": {
+        "id": "accounting",
+        "title": "Keep spending safe through crashes and recovery"
+      },
+      "commits": [
+        "9c684b4"
+      ],
+      "started_at": "2026-10-20T05:39:47.951Z",
+      "finished_at": "2026-10-20T05:39:47.951Z",
+      "run_id": "orch:72be374a-5e3d-567b-9e26-7c52815689c3",
+      "attempt": 1,
+      "checkpoint_note": "Previously passed against PostgreSQL/Redis; status preserved."
+    },
+    {
+      "id": "AC-02-t16",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify deployed older-binary drain and ingress isolation",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c8"
+      ],
+      "files": [],
+      "note": "Deployment owner must verify fleet revisions, ingress isolation and pending-provider backlog before activation. No authorized target supplied; outside this repair and merge decision.",
+      "planStep": {
+        "id": "accounting",
+        "title": "Keep spending safe through crashes and recovery"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deployment owner must verify fleet revisions, ingress isolation and pending-provider backlog before activation. No authorized target supplied; outside this repair and merge decision."
+    },
+    {
+      "id": "AC-02-c14",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Contain known final-receipt failures under scoped gates",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation status preserved; unchanged in this repair.",
+      "planStep": {
+        "id": "accounting",
+        "title": "Keep spending safe through crashes and recovery"
+      },
+      "commits": [
+        "3b450e7"
+      ],
+      "started_at": "2026-10-20T04:30:23.318Z",
+      "finished_at": "2026-10-20T04:30:23.318Z",
+      "run_id": "orch:dec05273-9c7b-5cc1-ad1d-01b300fe59b1",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation status preserved; unchanged in this repair."
+    },
+    {
+      "id": "AC-02-t17",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify final failure and receipt precedence",
+      "status": "done",
+      "covers": [
+        "AC-02-c14"
+      ],
+      "files": [],
+      "note": "Previously passed; status preserved.",
+      "planStep": {
+        "id": "accounting",
+        "title": "Keep spending safe through crashes and recovery"
+      },
+      "commits": [
+        "0fed669"
+      ],
+      "started_at": "2026-10-20T04:30:23.318Z",
+      "finished_at": "2026-10-20T04:30:23.318Z",
+      "run_id": "orch:dec05273-9c7b-5cc1-ad1d-01b300fe59b1",
+      "attempt": 1,
+      "checkpoint_note": "Previously passed; status preserved."
+    }
+  ]
+}

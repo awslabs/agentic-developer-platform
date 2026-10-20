@@ -27,6 +27,14 @@ from src.shared.models.dev_box import (
     DevBoxTemplate,
     DevBoxUsage,
 )
+from src.shared.models.metering import (
+    MeteringAttempt,
+    MeteringAttemptScope,
+    MeteringLegacyAdmission,
+    MeteringReconciliationEvent,
+    MeteringScopeAlias,
+    MeteringScopeGate,
+)
 from src.shared.models.native_credentials import NativeCredentialRequest
 from src.shared.models.onboarding import TenantMembership
 from src.shared.models.organization import (
@@ -54,6 +62,12 @@ from src.shared.models.vault import (
 )
 
 __all__ = [
+    "MeteringAttempt",
+    "MeteringAttemptScope",
+    "MeteringLegacyAdmission",
+    "MeteringReconciliationEvent",
+    "MeteringScopeAlias",
+    "MeteringScopeGate",
     "NativeCredentialRequest",
     "CliAuthRequest",
     "CrewCheckpoint",

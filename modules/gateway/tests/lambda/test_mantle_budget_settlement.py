@@ -107,7 +107,9 @@ async def test_responses_settle_person_and_tenant_budgets(metering, monkeypatch,
     from pricing_policy.storage import V2RateCache
 
     rate_source = V2RateCache().state(monotonic=0.0, now_iso="2026-09-12T00:00:00+00:00")
-    tracker.process_chat_log(MagicMock(), event, rate_source, chat_log_s3_key="metered.json")
+    connection = MagicMock()
+    connection.cursor.return_value.__enter__.return_value.fetchone.return_value = (None,)
+    tracker.process_chat_log(connection, event, rate_source, chat_log_s3_key="metered.json")
 
     expected_entities = {("org", "tenant"), ("team", "team"), ("user", "worker" if hosted else "cognito-sub")}
     if hosted:

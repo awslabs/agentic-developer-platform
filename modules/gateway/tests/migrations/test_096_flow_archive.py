@@ -72,5 +72,11 @@ def test_archive_upgrade_preserves_flows_and_downgrade_refuses_hidden_work(pg_ur
                 "running",
                 False,
             )
+        upgrade(pg_url, "head")
+        with engine.connect() as connection:
+            retained = connection.execute(
+                text("SELECT slug, state, execution_paused, archived_at FROM orchestration_flows WHERE id='retained'")
+            ).one()
+            assert retained == ("reserved-slug", "running", False, None)
     finally:
         engine.dispose()

@@ -575,6 +575,12 @@ class AdminService:
         return entity_id, department
 
     async def exact_budget(self, org_id, entity_type, entity_id, period_type, *, lock=False):
+        if lock:
+            from src.budget.metering_policy_gates import lock_policy_mutation
+
+            await lock_policy_mutation(
+                self.db, tenant_id=org_id, scope_kind="user" if entity_type == "service_account" else entity_type, identity=entity_id
+            )
         query = select(BudgetConfig).where(
             BudgetConfig.org_id == org_id,
             BudgetConfig.entity_type == entity_type,
@@ -2504,6 +2510,15 @@ class AdminService:
         # uq_budget_config.
         entity_id = await self._resolve_person_entity_id(org_id, request.entity_type, request.entity_id)
 
+        from src.budget.metering_policy_gates import lock_policy_mutation
+
+        await lock_policy_mutation(
+            self.db,
+            tenant_id=org_id,
+            scope_kind="user" if request.entity_type == "service_account" else request.entity_type,
+            identity=entity_id,
+        )
+
         # Check for existing budget with same entity and period
         existing = await self.db.execute(
             select(BudgetConfig).where(
@@ -2616,6 +2631,11 @@ class AdminService:
         Raises:
             ResourceNotFoundError: If budget not found
         """
+        from src.budget.metering_policy_gates import lock_policy_mutation
+
+        await lock_policy_mutation(
+            self.db, tenant_id=org_id, scope_kind="user" if entity_type == "service_account" else entity_type, identity=entity_id
+        )
         result = await self.db.execute(
             select(BudgetConfig).where(
                 BudgetConfig.org_id == org_id,

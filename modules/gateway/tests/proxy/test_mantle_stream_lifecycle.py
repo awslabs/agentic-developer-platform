@@ -11,7 +11,7 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-from src.proxy.mantle_service import _MAX_SNIFF_BUFFER_BYTES, MantlePassthroughService, _StreamUsageSniffer
+from src.proxy.mantle_service import _MAX_SNIFF_BUFFER_BYTES, MantlePassthroughService, _StreamUsageSniffer, drain_usage_finalizers
 from src.proxy.stream_handler import merge_with_keepalive
 from src.shared.config import Settings
 from src.shared.schemas.auth import TokenContext
@@ -211,6 +211,17 @@ def test_stream_read_timeout_is_configurable_and_bounded(monkeypatch):
     assert Settings().mantle_stream_read_timeout_seconds == 900
     for value in ("0", "-1", "inf", "nan", "3601"):
         monkeypatch.setenv("BG_MANTLE_STREAM_READ_TIMEOUT_SECONDS", value)
+        with pytest.raises(ValidationError):
+            Settings()
+
+
+def test_stream_finalization_timeout_is_configurable_and_bounded(monkeypatch):
+    monkeypatch.delenv("BG_MANTLE_STREAM_FINALIZATION_TIMEOUT_SECONDS", raising=False)
+    assert Settings().mantle_stream_finalization_timeout_seconds == 3
+    monkeypatch.setenv("BG_MANTLE_STREAM_FINALIZATION_TIMEOUT_SECONDS", "0.05")
+    assert Settings().mantle_stream_finalization_timeout_seconds == 0.05
+    for value in ("0", "-1", "inf", "nan", "3.1"):
+        monkeypatch.setenv("BG_MANTLE_STREAM_FINALIZATION_TIMEOUT_SECONDS", value)
         with pytest.raises(ValidationError):
             Settings()
 
@@ -417,6 +428,43 @@ async def test_completed_event_waits_for_usage_receipt(context, newline, split):
         assert await asyncio.wait_for(completion, 1) == completed
         await result.aclose()
     service._log_usage.assert_awaited_once()
+
+
+@pytest.mark.parametrize("persist_result", [True, False])
+async def test_completed_event_times_out_without_cancelling_settlement_or_reporting_success(context, persist_result):
+    started = asyncio.Event()
+    release = asyncio.Event()
+    finished = asyncio.Event()
+    stream = ScriptedStream([DELTA + COMPLETED])
+    service, client = service_for(stream)
+    service._stream_finalization_timeout = 0.03
+
+    async def persist(*args, **kwargs):
+        started.set()
+        await release.wait()
+        finished.set()
+        return persist_result
+
+    service._log_usage.side_effect = persist
+    try:
+        async with client:
+            result = await open_stream(service, context)
+            assert await anext(result) == DELTA
+            start = asyncio.get_running_loop().time()
+            response = b"".join([chunk async for chunk in result])
+            elapsed = asyncio.get_running_loop().time() - start
+        assert started.is_set()
+        assert elapsed < 0.5
+        assert response.startswith(b"event: error\n")
+        assert b"usage_settlement_unconfirmed" in response
+        assert b"response.completed" not in response
+        assert not finished.is_set()
+        assert stream.closed
+        service._log_usage.assert_awaited_once()
+    finally:
+        release.set()
+        assert await drain_usage_finalizers(1) == 0
+    assert finished.is_set()
 
 
 @pytest.mark.parametrize("newline", [b"\n", b"\r\n", b"\r"])

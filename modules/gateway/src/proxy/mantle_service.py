@@ -36,10 +36,10 @@ import json
 import logging
 import re
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 from urllib.parse import urlparse
 from uuid import uuid4
 
@@ -50,6 +50,14 @@ import httpx
 from pricing_policy import RoutingEvidence, normalize_billing_model_id
 from pricing_policy.policy import MissingUsageError, geography_from_model_prefix
 from src.budget.enforcement_service import reconcile_budget_reservation
+from src.budget.metering_admission import (
+    MeteringAccountingUnresolvedError,
+    MeteringAdmission,
+    MeteringAdmissionError,
+    MeteringBudgetExceededError,
+    MeteringDispatchPermit,
+    PreparedMeteringAttempt,
+)
 from src.budget.pricing_decisions import price_completed_usage
 from src.chat_logging.service import ChatLoggingService
 from src.proxy.bedrock_enforcement import RoutingDecision, resolve_routing_decision
@@ -61,6 +69,7 @@ from src.shared.database import get_accounting_session_factory as get_session_fa
 from src.shared.exceptions import BedrockGatewayError
 from src.shared.metrics import emit_stream_outcome
 from src.shared.schemas.auth import TokenContext
+from src.usage.metering_journal import MeteringObjectReceipt
 from src.usage.service import UsageService
 
 if TYPE_CHECKING:  # Imported lazily at call time to keep the proxy import graph acyclic.
@@ -115,6 +124,25 @@ class RoutedMantleRequest:
     @property
     def upstream_url(self) -> str:
         return self.base_url + MANTLE_RESPONSES_PATH
+
+
+class MeteredResponseTransport(Protocol):
+    async def dispatch_once(
+        self,
+        client: httpx.AsyncClient,
+        request: httpx.Request,
+        permit: MeteringDispatchPermit,
+        *,
+        model: str,
+        stream: bool,
+    ) -> httpx.Response:
+        """#7033: consume after pool/TLS/credential waits at physical submission.
+
+        Return a response or a typed proven-unsent/ambiguous failure. Never use
+        an awaited HTTPX send as the final guard: no await or queue may occur
+        between permit.consume and submission of the bound request bytes.
+        """
+        ...
 
 
 # Bedrock cross-region inference-profile geo prefixes. A model id already starting
@@ -311,6 +339,9 @@ class MantlePassthroughService:
         http_client: httpx.AsyncClient | None = None,
         timeout: float = 120.0,
         stream_read_timeout: float = 600.0,
+        stream_finalization_timeout: float = 3.0,
+        metering: MeteringAdmission | None = None,
+        metered_transport: MeteredResponseTransport | None = None,
     ) -> None:
         self._auth = auth
         self._base_url = base_url.rstrip("/")
@@ -320,7 +351,10 @@ class MantlePassthroughService:
         self._on_demand_patterns = [p.strip() for p in on_demand_models.split(",") if p.strip()]
         self._timeout = timeout
         self._stream_timeout = httpx.Timeout(timeout, read=stream_read_timeout, connect=10.0, pool=10.0)
+        self._stream_finalization_timeout = stream_finalization_timeout
         self._http_client = http_client
+        self._metering = metering
+        self._metered_transport = metered_transport
         self._chat_logger: ChatLoggingService | None = None
 
     @property
@@ -432,16 +466,176 @@ class MantlePassthroughService:
         Returns:
             A ``MantleResponse`` for non-streaming calls, or an async byte
             iterator that yields upstream chunks verbatim for streaming calls.
+
+        Structured service lifecycle logs join usage by request_id. Their start
+        excludes auth and budget middleware; the request-end log reports full
+        gateway latency. Upstream durations include local transport, network
+        and client backpressure, not just provider compute. Stream terminal
+        timing starts only after a complete SSE terminal record; it cannot be
+        included in a response-start timing header.
         """
         # Forward the profile-qualified body (bedrock-runtime needs it); keep the
         # caller's bare `model` for metering/pricing/logging (passed through below).
+        service_start = time.monotonic()
         request_id = request_id or str(uuid4())
         decision = await resolve_routing_decision(context, agent_run_id=agent_run_id)
         routed = self._routed_request(decision)
         upstream_body = self._apply_inference_profile(body, prefix=routed.inference_profile_prefix)
+        attempt = None
+        if self._metering is not None:
+            if self._metered_transport is None:
+                raise MantleUpstreamError(503, b'{"error":"metering_transport_unavailable","retryable":false}')
+            try:
+                attempt = await self._metering.prepare(
+                    context=context,
+                    request_id=request_id,
+                    model=model,
+                    original=body,
+                    submitted=upstream_body,
+                    deadline=asyncio.get_running_loop().time() + 5,
+                    completion_timeout_seconds=self._timeout + self._stream_timeout.read + self._stream_finalization_timeout + 5,
+                )
+            except MeteringBudgetExceededError as exc:
+                raise MantleUpstreamError(402, b'{"error":"budget_exceeded","retryable":false}') from exc
+            except MeteringAccountingUnresolvedError as exc:
+                raise MantleUpstreamError(503, b'{"error":"accounting_unresolved","retryable":false}') from exc
+            except Exception as exc:
+                logger.warning("Responses metering admission unavailable", extra={"request_id": request_id, "error_type": type(exc).__name__})
+                raise MantleUpstreamError(503, b'{"error":"metering_admission_unavailable","retryable":false}') from exc
         if stream:
-            return await self._stream(upstream_body, context, model=model, request_id=request_id, agent_run_id=agent_run_id, routed=routed)
-        return await self._invoke(upstream_body, context, model=model, request_id=request_id, agent_run_id=agent_run_id, routed=routed)
+            try:
+                return await self._stream(
+                    upstream_body,
+                    context,
+                    model=model,
+                    request_id=request_id,
+                    agent_run_id=agent_run_id,
+                    routed=routed,
+                    attempt=attempt,
+                    service_start=service_start,
+                )
+            except BaseException as exc:
+                logger.warning(
+                    "mantle stream setup lifecycle",
+                    extra={
+                        "request_id": request_id,
+                        "status_code": 499 if isinstance(exc, asyncio.CancelledError) else getattr(exc, "status_code", 502),
+                        "stream_outcome": "setup_failed",
+                        "terminal_event": None,
+                        "service_before_dispatch_ms": None,
+                        "upstream_headers_ms": None,
+                        "upstream_terminal_ms": None,
+                        "service_after_upstream_ms": None,
+                        "service_lifecycle_ms": round((time.monotonic() - service_start) * 1000, 1),
+                    },
+                )
+                raise
+        return await self._invoke(
+            upstream_body,
+            context,
+            model=model,
+            request_id=request_id,
+            agent_run_id=agent_run_id,
+            routed=routed,
+            attempt=attempt,
+            service_start=service_start,
+        )
+
+    async def _arm_metering(
+        self,
+        attempt: PreparedMeteringAttempt | None,
+        request_id: str,
+        *,
+        body: bytes,
+        model: str,
+        destination: str,
+    ) -> MeteringDispatchPermit | None:
+        if attempt is None:
+            return None
+        try:
+            return await self._metering.arm(attempt, submitted=body, model=model, destination=destination)
+        except Exception as exc:
+            try:
+                await asyncio.wait_for(self._metering.cancel_unarmed(attempt), timeout=1)
+            except Exception as cancel_error:
+                logger.warning(
+                    "Responses prepared exposure remains pending", extra={"request_id": request_id, "error_type": type(cancel_error).__name__}
+                )
+            logger.warning("Responses metering dispatch unavailable", extra={"request_id": request_id, "error_type": type(exc).__name__})
+            raise MantleUpstreamError(503, b'{"error":"metering_dispatch_unavailable","retryable":false}') from exc
+
+    def _schedule_receipted_settlement(self, attempt: PreparedMeteringAttempt, receipt: MeteringObjectReceipt, request_id: str) -> None:
+        async def settle() -> bool:
+            confirmed = await self._metering.settle_receipt(attempt, receipt)
+            if not confirmed:
+                logger.info("Responses receipt already settled", extra={"request_id": request_id})
+            return confirmed
+
+        task = asyncio.create_task(settle(), name=f"mantle_receipted_settlement_{request_id}")
+        register_usage_finalizer(task)
+
+    async def _write_final_metering(
+        self,
+        attempt: PreparedMeteringAttempt | None,
+        usage: dict[str, Any],
+        provider_request_id: str | None,
+        request_id: str,
+        *,
+        deadline: float | None = None,
+        on_receipt: Callable[[MeteringObjectReceipt], None] | None = None,
+        routing: RoutingEvidence | None = None,
+        latency_ms: int = 0,
+    ) -> bool:
+        if attempt is None:
+            return True
+
+        async def persist() -> bool:
+            trusted = await self._trusted_usage(usage)
+            if not trusted.known or routing is None:
+                raise MeteringAdmissionError("trusted routing and usage are required for final settlement")
+            decision = self._metering.price_final(
+                pricing_basis=attempt.pricing_basis,
+                usage=usage,
+                routing=routing,
+                request_id=attempt.receipt.request_id,
+                tenant_id=attempt.receipt.tenant_id,
+                bound=attempt.quote.total_usd,
+            )
+            receipt = await self._metering.write_final(
+                attempt=attempt,
+                usage=usage,
+                trusted=trusted,
+                provider_request_id=provider_request_id,
+                decision=decision,
+                latency_ms=latency_ms,
+            )
+            if on_receipt is not None:
+                on_receipt(receipt)
+            return True
+
+        async def persist_or_mark_unknown() -> bool:
+            try:
+                return await persist()
+            except Exception:
+                try:
+                    remaining = 1 if deadline is None else max(0, deadline - asyncio.get_running_loop().time())
+                    await asyncio.wait_for(self._metering.mark_unknown(attempt), timeout=remaining)
+                except Exception as mark_error:
+                    logger.warning(
+                        "Responses unknown containment unavailable",
+                        extra={"request_id": request_id, "error_type": type(mark_error).__name__},
+                    )
+                raise
+
+        try:
+            if deadline is None:
+                return await persist_or_mark_unknown()
+            task = asyncio.create_task(persist_or_mark_unknown(), name=f"mantle_final_receipt_{request_id}")
+            register_usage_finalizer(task)
+            return await asyncio.wait_for(asyncio.shield(task), timeout=max(0, deadline - asyncio.get_running_loop().time()))
+        except Exception as exc:
+            logger.warning("Responses final usage receipt unavailable", extra={"request_id": request_id, "error_type": type(exc).__name__})
+            return False
 
     async def _invoke(
         self,
@@ -452,65 +646,125 @@ class MantlePassthroughService:
         request_id: str | None,
         agent_run_id: str | None,
         routed: RoutedMantleRequest,
+        attempt: PreparedMeteringAttempt | None = None,
+        service_start: float,
     ) -> MantleResponse:
         start = time.monotonic()
+        upstream_start: float | None = None
+        upstream_end: float | None = None
         status_code = 502
         explicit_server_failure = False
         usage: dict[str, Any] = {}
         metadata: dict[str, str] = {}
-        headers = self._headers(body, routed)
-        client = self._client()
+        failure: BaseException | None = None
         try:
-            from src.agentauth.native_test_model import begin_native_model_dispatch
-
-            await begin_native_model_dispatch(
-                context,
-                body=body,
-                model=model,
-                route=MANTLE_RESPONSES_PATH,
-                request_id=request_id,
-                client=client,
-            )
-            if context._native_test_handoff is not None:
-                context._native_test_handoff.before_submit()
-            context._budget_provider_started = True
-            resp = await client.post(routed.upstream_url, content=body, headers=headers)
-            status_code = resp.status_code
-            explicit_server_failure = 500 <= status_code < 600
-            metadata["provider_request_id"] = resp.headers.get("x-amzn-requestid") or resp.headers.get("x-request-id")
-            content = resp.content
-            # Only extract usage on success bodies; upstream errors pass through untouched.
-            if 200 <= status_code < 300:
-                usage = self._extract_usage(content)
-                metadata.update(self._response_metadata_from_bytes(content))
-            result = MantleResponse(
-                status_code=status_code,
-                content=content,
-                media_type=resp.headers.get("content-type", "application/json"),
-                usage=usage,
-            )
-        finally:
-            if self._http_client is None:
-                await client.aclose()
-            latency_ms = (time.monotonic() - start) * 1000
+            headers = self._headers(body, routed)
+            client = self._client()
             try:
-                settled = await self._log_usage(
+                from src.agentauth.native_test_model import begin_native_model_dispatch
+
+                await begin_native_model_dispatch(
                     context,
-                    model,
-                    self._capture_usage(usage, body, model, metadata, base_url=routed.base_url),
-                    int(latency_ms),
-                    status_code,
-                    request_id,
-                    agent_run_id,
-                    routing_decision=routed.decision,
-                    **({"retain_failed_bound": True} if explicit_server_failure else {}),
+                    body=body,
+                    model=model,
+                    route=MANTLE_RESPONSES_PATH,
+                    request_id=request_id,
+                    client=client,
                 )
-            except Exception:
-                logger.exception("Mantle usage settlement could not be confirmed", extra={"request_id": request_id})
-                settled = False
-            if 200 <= status_code < 300 and not settled:
-                raise MantleUpstreamError(502, _settlement_error(request_id))
-        return result
+                if context._native_test_handoff is not None:
+                    context._native_test_handoff.before_submit()
+                permit = await self._arm_metering(attempt, request_id, body=body, model=model, destination=routed.upstream_url)
+                context._budget_provider_started = True
+                upstream_start = time.monotonic()
+                if permit is None:
+                    resp = await client.post(routed.upstream_url, content=body, headers=headers)
+                else:
+                    upstream_request = client.build_request("POST", routed.upstream_url, content=body, headers=headers)
+                    resp = await self._metered_transport.dispatch_once(client, upstream_request, permit, model=model, stream=False)
+                status_code = resp.status_code
+                explicit_server_failure = 500 <= status_code < 600
+                metadata["provider_request_id"] = resp.headers.get("x-amzn-requestid") or resp.headers.get("x-request-id")
+                content = resp.content
+                upstream_end = time.monotonic()
+                # Only extract usage on success bodies; upstream errors pass through untouched.
+                if 200 <= status_code < 300:
+                    usage = self._extract_usage(content)
+                    metadata.update(self._response_metadata_from_bytes(content))
+                result = MantleResponse(
+                    status_code=status_code,
+                    content=content,
+                    media_type=resp.headers.get("content-type", "application/json"),
+                    usage=usage,
+                )
+            except MeteringAdmissionError as exc:
+                raise MantleUpstreamError(503, b'{"error":"metering_dispatch_unavailable","retryable":false}') from exc
+            finally:
+                if self._http_client is None:
+                    if attempt is None:
+                        await client.aclose()
+                    else:
+
+                        async def close_owned_client() -> bool:
+                            await client.aclose()
+                            return True
+
+                        close_task = asyncio.create_task(close_owned_client(), name=f"mantle_owned_client_close_{request_id}")
+                        register_usage_finalizer(close_task)
+                latency_ms = (time.monotonic() - start) * 1000
+                receipted = True
+                if 200 <= status_code < 300 and attempt is not None:
+                    captured = self._capture_usage(usage, body, model, metadata, base_url=routed.base_url)
+                    receipted = await self._write_final_metering(
+                        attempt,
+                        usage,
+                        metadata.get("provider_request_id"),
+                        request_id,
+                        deadline=asyncio.get_running_loop().time() + self._stream_finalization_timeout,
+                        on_receipt=lambda receipt: self._schedule_receipted_settlement(attempt, receipt, request_id),
+                        routing=captured.routing,
+                        latency_ms=int(latency_ms),
+                    )
+                    settled = receipted
+                elif attempt is not None:
+                    settled = True
+                else:
+                    try:
+                        settled = await self._log_usage(
+                            context,
+                            model,
+                            self._capture_usage(usage, body, model, metadata, base_url=routed.base_url),
+                            int(latency_ms),
+                            status_code,
+                            request_id,
+                            agent_run_id,
+                            routing_decision=routed.decision,
+                            **({"retain_failed_bound": True} if explicit_server_failure else {}),
+                        )
+                    except Exception:
+                        logger.exception("Mantle usage settlement could not be confirmed", extra={"request_id": request_id})
+                        settled = False
+                if 200 <= status_code < 300 and not settled:
+                    raise MantleUpstreamError(502, _settlement_error(request_id))
+            return result
+        except BaseException as exc:
+            failure = exc
+            raise
+        finally:
+            finished = time.monotonic()
+            logger.info(
+                "mantle response lifecycle",
+                extra={
+                    "request_id": request_id,
+                    "status_code": (499 if isinstance(failure, asyncio.CancelledError) else getattr(failure, "status_code", status_code)),
+                    "service_complete": failure is None,
+                    "service_before_dispatch_ms": round((upstream_start - service_start) * 1000, 1) if upstream_start is not None else None,
+                    "upstream_response_ms": round((upstream_end - upstream_start) * 1000, 1)
+                    if upstream_end is not None and upstream_start is not None
+                    else None,
+                    "service_after_upstream_ms": round((finished - upstream_end) * 1000, 1) if upstream_end is not None else None,
+                    "service_lifecycle_ms": round((finished - service_start) * 1000, 1),
+                },
+            )
 
     async def _stream(
         self,
@@ -521,8 +775,11 @@ class MantlePassthroughService:
         request_id: str | None,
         agent_run_id: str | None,
         routed: RoutedMantleRequest,
+        attempt: PreparedMeteringAttempt | None = None,
+        service_start: float,
     ) -> AsyncIterator[bytes]:
         start = time.monotonic()
+        upstream_start: float | None = None
         headers = self._headers(body, routed)
         client = self._client()
         owns_client = self._http_client is None
@@ -549,25 +806,40 @@ class MantlePassthroughService:
             )
             if context._native_test_handoff is not None:
                 context._native_test_handoff.before_submit()
+            permit = await self._arm_metering(attempt, request_id, body=body, model=model, destination=routed.upstream_url)
             context._budget_provider_started = True
-            resp = await client.send(upstream_request, stream=True)
+            upstream_start = time.monotonic()
+            if permit is None:
+                resp = await client.send(upstream_request, stream=True)
+            else:
+                resp = await self._metered_transport.dispatch_once(client, upstream_request, permit, model=model, stream=True)
+            upstream_headers = time.monotonic()
         except asyncio.CancelledError:
             # A caller deadline can expire before upstream headers arrive.
             # Preserve the full admitted cost even though no receipt exists.
             with anyio.CancelScope(shield=True):
                 if owns_client:
                     await client.aclose()
-                await self._log_usage(
-                    context,
-                    model,
-                    {},
-                    int((time.monotonic() - start) * 1000),
-                    499,
-                    request_id,
-                    agent_run_id,
-                    routing_decision=routed.decision,
-                    retain_failed_bound=True,
-                )
+                if attempt is None:
+                    await self._log_usage(
+                        context,
+                        model,
+                        {},
+                        int((time.monotonic() - start) * 1000),
+                        499,
+                        request_id,
+                        agent_run_id,
+                        routing_decision=routed.decision,
+                        retain_failed_bound=True,
+                    )
+            raise
+        except MeteringAdmissionError as exc:
+            if owns_client:
+                await client.aclose()
+            raise MantleUpstreamError(503, b'{"error":"metering_dispatch_unavailable","retryable":false}') from exc
+        except MantleUpstreamError:
+            if owns_client:
+                await client.aclose()
             raise
         except httpx.HTTPError as exc:
             if owns_client:
@@ -580,7 +852,8 @@ class MantlePassthroughService:
                 request_id,
                 latency_ms,
             )
-            await self._log_usage(context, model, {}, latency_ms, 502, request_id, agent_run_id, routing_decision=routed.decision)
+            if attempt is None:
+                await self._log_usage(context, model, {}, latency_ms, 502, request_id, agent_run_id, routing_decision=routed.decision)
             raise MantleUpstreamError(
                 502,
                 json.dumps({"error": "mantle_upstream_unreachable", "message": str(exc)}).encode(),
@@ -602,17 +875,18 @@ class MantlePassthroughService:
                 error_body[:512].decode("utf-8", errors="replace"),
             )
             metadata = {"provider_request_id": resp.headers.get("x-amzn-requestid") or resp.headers.get("x-request-id")}
-            await self._log_usage(
-                context,
-                model,
-                self._capture_usage({}, body, model, metadata, base_url=routed.base_url),
-                latency_ms,
-                status_code,
-                request_id,
-                agent_run_id,
-                routing_decision=routed.decision,
-                **({"retain_failed_bound": True} if 500 <= status_code < 600 else {}),
-            )
+            if attempt is None:
+                await self._log_usage(
+                    context,
+                    model,
+                    self._capture_usage({}, body, model, metadata, base_url=routed.base_url),
+                    latency_ms,
+                    status_code,
+                    request_id,
+                    agent_run_id,
+                    routing_decision=routed.decision,
+                    **({"retain_failed_bound": True} if 500 <= status_code < 600 else {}),
+                )
             raise MantleUpstreamError(
                 status_code,
                 error_body,
@@ -630,6 +904,8 @@ class MantlePassthroughService:
             settled = False
             finalizer_task: asyncio.Task[bool] | None = None
             pending_event = bytearray()
+            terminal_deadline: float | None = None
+            upstream_terminal: float | None = None
 
             def error_event(code: str, message: str) -> bytes:
                 # No response.completed fabrication or automatic replay after
@@ -643,8 +919,10 @@ class MantlePassthroughService:
                 }
                 return b"event: error\ndata: " + json.dumps(payload).encode() + b"\n\n"
 
-            async def finalize_usage(final_status: int) -> bool:
+            async def finalize_usage(final_status: int, *, deadline: float | None = None) -> bool:
                 nonlocal finalizer_task
+                if attempt is not None:
+                    return False
                 if finalizer_task is not None:
                     return await asyncio.shield(finalizer_task)
                 finalizer_task = asyncio.create_task(
@@ -663,7 +941,11 @@ class MantlePassthroughService:
                 )
                 register_usage_finalizer(finalizer_task)
                 try:
-                    return await asyncio.shield(finalizer_task)
+                    remaining = self._stream_finalization_timeout if deadline is None else max(0, deadline - asyncio.get_running_loop().time())
+                    return await asyncio.wait_for(asyncio.shield(finalizer_task), timeout=remaining)
+                except TimeoutError:
+                    logger.warning("Mantle usage finalization exceeded stream deadline", extra={"request_id": request_id})
+                    return False
                 except Exception:
                     logger.exception("Mantle usage settlement could not be confirmed", extra={"request_id": request_id})
                     return False
@@ -682,8 +964,25 @@ class MantlePassthroughService:
                         event = bytes(pending_event[: match.end()])
                         del pending_event[: match.end()]
                         sniffer.feed(event)
+                        if sniffer.terminal_event is not None and upstream_terminal is None:
+                            upstream_terminal = time.monotonic()
                         if sniffer.terminal_event == "response.completed":
-                            settled = await finalize_usage(status_code)
+                            terminal_deadline = asyncio.get_running_loop().time() + self._stream_finalization_timeout
+                            if attempt is not None:
+                                captured = self._capture_usage(sniffer.usage, body, model, sniffer.metadata, base_url=routed.base_url)
+                                receipted = await self._write_final_metering(
+                                    attempt,
+                                    sniffer.usage,
+                                    sniffer.metadata.get("provider_request_id"),
+                                    request_id,
+                                    deadline=terminal_deadline,
+                                    on_receipt=lambda receipt: self._schedule_receipted_settlement(attempt, receipt, request_id),
+                                    routing=captured.routing,
+                                    latency_ms=int((time.monotonic() - start) * 1000),
+                                )
+                                settled = receipted
+                            else:
+                                settled = await finalize_usage(status_code, deadline=terminal_deadline)
                             if not settled:
                                 outcome = "settlement_unconfirmed"
                                 result_status = 502
@@ -691,6 +990,11 @@ class MantlePassthroughService:
                                 return
                         boundary.feed(event)
                         yield event
+                        if attempt is not None and sniffer.terminal_event is not None:
+                            break
+                    if attempt is not None and sniffer.terminal_event is not None:
+                        pending_event.clear()
+                        break
                     if len(pending_event) > _MAX_SNIFF_BUFFER_BYTES:
                         raise httpx.RemoteProtocolError("Upstream SSE event exceeds settlement buffer limit")
                     if chunk is None:
@@ -724,13 +1028,35 @@ class MantlePassthroughService:
                 # closing the upstream or preserving this request's spend.
                 with anyio.CancelScope(shield=True):
                     sniffer.finish()
-                    await resp.aclose()
-                    if owns_client:
-                        await client.aclose()
+                    if attempt is not None and terminal_deadline is not None:
+
+                        async def close_upstream() -> bool:
+                            try:
+                                await resp.aclose()
+                            finally:
+                                if owns_client:
+                                    await client.aclose()
+                            return True
+
+                        close_task = asyncio.create_task(close_upstream(), name=f"mantle_upstream_close_{request_id}")
+                        register_usage_finalizer(close_task)
+                        try:
+                            await asyncio.wait_for(asyncio.shield(close_task), timeout=max(0, terminal_deadline - asyncio.get_running_loop().time()))
+                        except TimeoutError:
+                            logger.warning("Responses upstream close exceeded stream deadline", extra={"request_id": request_id})
+                        except Exception as exc:
+                            logger.warning("Responses upstream close failed", extra={"request_id": request_id, "error_type": type(exc).__name__})
+                    else:
+                        await resp.aclose()
+                        if owns_client:
+                            await client.aclose()
                     latency_ms = (time.monotonic() - start) * 1000
                     if sniffer.terminal_event and outcome != "settlement_unconfirmed":
                         outcome = sniffer.terminal_event.removeprefix("response.")
                         result_status = 502 if sniffer.terminal_event in {"error", "response.failed"} else status_code
+                    if finalizer_task is None and not settled and outcome != "settlement_unconfirmed":
+                        await finalize_usage(result_status)
+                    finished = time.monotonic()
                     logger.log(
                         logging.WARNING if result_status >= 400 else logging.INFO,
                         "mantle stream %s (model=%s request_id=%s latency_ms=%d)",
@@ -744,11 +1070,17 @@ class MantlePassthroughService:
                             "stream_read_timeout_seconds": self._stream_timeout.read,
                             "upstream_status": status_code,
                             "status_code": result_status,
+                            "request_id": request_id,
+                            "service_before_dispatch_ms": round((upstream_start - service_start) * 1000, 1) if upstream_start is not None else None,
+                            "upstream_headers_ms": round((upstream_headers - upstream_start) * 1000, 1) if upstream_start is not None else None,
+                            "upstream_terminal_ms": round((upstream_terminal - upstream_start) * 1000, 1)
+                            if upstream_terminal is not None and upstream_start is not None
+                            else None,
+                            "service_after_upstream_ms": round((finished - upstream_terminal) * 1000, 1) if upstream_terminal is not None else None,
+                            "service_lifecycle_ms": round((finished - service_start) * 1000, 1),
                         },
                     )
                     emit_stream_outcome(outcome)
-                    if finalizer_task is None and not settled and outcome != "settlement_unconfirmed":
-                        await finalize_usage(result_status)
 
         return _passthrough()
 

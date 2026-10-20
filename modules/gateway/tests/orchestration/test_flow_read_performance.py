@@ -761,8 +761,8 @@ async def test_core_graph_skips_activity(activity_session, activity_app_with_rou
 @pytest.mark.asyncio
 async def test_activity_deadline_and_concurrency(monkeypatch):
     import asyncio
-    import time
     from threading import Event, Lock
+    from types import SimpleNamespace
 
     from src.activity.schemas import InvocationChainResponse
     from src.orchestration import node_activity
@@ -772,18 +772,22 @@ async def test_activity_deadline_and_concurrency(monkeypatch):
     lock = Lock()
     active = 0
     peak = 0
+    calls = []
+
+    monkeypatch.setattr(node_activity, "time", SimpleNamespace(monotonic=lambda: 100.0))
 
     class Reader:
         def get_chain_bounded(self, run_id, *, tenant_id, deadline, cancelled):
             nonlocal active, peak
             assert tenant_id == activity_fixtures.ORG_A
             with lock:
+                calls.append(run_id)
                 active += 1
                 peak = max(peak, active)
                 if active == 4:
                     started.set()
             try:
-                assert release.wait(2)
+                assert release.wait(10)
                 return InvocationChainResponse(correlation_id=run_id, total_count=0, items=[])
             finally:
                 with lock:
@@ -791,17 +795,68 @@ async def test_activity_deadline_and_concurrency(monkeypatch):
 
     monkeypatch.setattr(node_activity, "_bounded_activity_service", Reader)
     run_ids = [f"run-{index}" for index in range(20)]
-    task = asyncio.create_task(
-        node_activity.load_bounded_story_execution(org_id=activity_fixtures.ORG_A, run_ids=run_ids, deadline=time.monotonic() + 3)
-    )
+    task = asyncio.create_task(node_activity.load_bounded_story_execution(org_id=activity_fixtures.ORG_A, run_ids=run_ids, deadline=120.0))
     try:
-        assert await asyncio.to_thread(started.wait, 1)
+        assert await asyncio.to_thread(started.wait, 5)
     finally:
         release.set()
-    results = await asyncio.wait_for(task, 2)
+        results = await asyncio.wait_for(task, 15)
     assert peak == 4
+    assert active == 0
+    assert sorted(calls) == sorted(run_ids)
     assert list(results) == run_ids
-    assert all(execution.run_id == run_id and not execution.history_complete for run_id, execution in results.items())
+    assert all(execution is not None and execution.run_id == run_id and not execution.history_complete for run_id, execution in results.items())
+
+
+@pytest.mark.parametrize("remaining_seconds,expected_calls", [(2.001, 1), (2.0, 0), (1.0, 0), (0.0, 0)])
+def test_activity_read_respects_deadline_before_start(monkeypatch, remaining_seconds, expected_calls):
+    from threading import Event
+    from types import SimpleNamespace
+
+    from src.activity.schemas import InvocationChainResponse
+    from src.orchestration import node_activity
+
+    service = MagicMock()
+    service.get_chain_bounded.return_value = InvocationChainResponse(correlation_id="bounded-run", total_count=0, items=[])
+    factory = MagicMock(return_value=service)
+    monkeypatch.setattr(node_activity, "_bounded_activity_service", factory)
+    monkeypatch.setattr(node_activity, "time", SimpleNamespace(monotonic=lambda: 100.0))
+    cancelled = Event()
+    deadline = 100.0 + remaining_seconds
+
+    result = node_activity._read_bounded_execution(activity_fixtures.ORG_A, "bounded-run", deadline, cancelled)
+
+    assert factory.call_count == service.get_chain_bounded.call_count == expected_calls
+    if expected_calls:
+        assert result.run_id == "bounded-run"
+        service.get_chain_bounded.assert_called_once_with(
+            "bounded-run", tenant_id=activity_fixtures.ORG_A, deadline=deadline, cancelled=cancelled.is_set
+        )
+    else:
+        assert result is None
+
+
+def test_activity_read_discards_result_at_deadline(monkeypatch):
+    from threading import Event
+    from types import SimpleNamespace
+
+    from src.activity.schemas import InvocationChainResponse
+    from src.orchestration import node_activity
+
+    now = 100.0
+
+    def read(*args, **kwargs):
+        nonlocal now
+        now = 110.0
+        return InvocationChainResponse(correlation_id="bounded-run", total_count=0, items=[])
+
+    service = MagicMock()
+    service.get_chain_bounded.side_effect = read
+    monkeypatch.setattr(node_activity, "_bounded_activity_service", lambda: service)
+    monkeypatch.setattr(node_activity, "time", SimpleNamespace(monotonic=lambda: now))
+
+    assert node_activity._read_bounded_execution(activity_fixtures.ORG_A, "bounded-run", 110.0, Event()) is None
+    service.get_chain_bounded.assert_called_once()
 
 
 @pytest.mark.asyncio

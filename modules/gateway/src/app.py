@@ -140,6 +140,7 @@ UNIT_MODULES = [
     "src.product_onboarding.routes",
     "src.budget.routes",
     "src.budget.enforcement_routes",
+    "src.budget.metering_reconciliation_routes",
     # Issue #4397: own-scope budget read API (GET /me/budget). A SEPARATE module
     # from src.budget.routes on purpose — that router takes entity_type/entity_id
     # unscoped from the request (open IDOR #4384), so this one takes identity from
@@ -348,6 +349,7 @@ async def lifespan(app: FastAPI):
                     inference_profile_prefix=settings.mantle_inference_profile_prefix,
                     on_demand_models=settings.mantle_on_demand_models,
                     stream_read_timeout=settings.mantle_stream_read_timeout_seconds,
+                    stream_finalization_timeout=settings.mantle_stream_finalization_timeout_seconds,
                 )
             )
             logger.info("Mantle passthrough service initialized", extra={"auth_mode": "sigv4"})
@@ -367,6 +369,23 @@ async def lifespan(app: FastAPI):
     from src.agentauth.chat_notifications import maintain_chat_notifications
 
     notifications_task = asyncio.create_task(maintain_chat_notifications(), name="chat_notification_recovery")
+    metering_task = None
+    if journal_bucket := os.getenv("BG_METERING_JOURNAL_BUCKET"):
+        import boto3
+        from botocore.config import Config
+
+        from src.budget.metering_recovery import maintain_metering_recovery
+        from src.shared.database import get_accounting_session_factory
+        from src.usage.metering_journal import ImmutableMeteringJournal
+
+        region = get_settings().mantle_region
+        journal_client = boto3.client("s3", region_name=region, config=Config(connect_timeout=2, read_timeout=3, retries={"max_attempts": 1}))
+        metering_task = asyncio.create_task(
+            maintain_metering_recovery(
+                get_accounting_session_factory(), ImmutableMeteringJournal(journal_bucket, region=region, client=journal_client)
+            ),
+            name="metering_receipt_recovery",
+        )
     try:
         yield
     finally:
@@ -374,6 +393,14 @@ async def lifespan(app: FastAPI):
         from src.proxy.mantle_service import drain_usage_finalizers
 
         await drain_usage_finalizers()
+        if metering_task is not None:
+            metering_task.cancel()
+            done, _ = await asyncio.wait({metering_task}, timeout=2)
+            if not done:
+                logger.warning("Metering recovery did not stop within shutdown drain")
+            else:
+                with suppress(asyncio.CancelledError):
+                    metering_task.result()
         notifications_task.cancel()
         with suppress(asyncio.CancelledError):
             await notifications_task

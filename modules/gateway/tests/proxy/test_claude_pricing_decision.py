@@ -308,9 +308,10 @@ async def test_public_claude_cost_and_compatibility_helper_use_v2(metering, monk
     assert response.cost_usd == Decimal(".001750")
     assert response.input_cost_per_1k_tokens == Decimal(".005")
     assert calculate_model_cost(FORWARDED, 100, 50) == (Decimal(".001750"), Decimal(".005"), Decimal(".025"))
-    service.record_cost = AsyncMock()
+    service._record_cost_in_session = AsyncMock()
     await service.record_usage(metering.context, tokens_in=100, tokens_out=50, model=FORWARDED)
-    assert all(call.args[0].request_cost_usd == Decimal(".001750") for call in service.record_cost.await_args_list)
+    assert service._record_cost_in_session.await_count == 4
+    assert all(call.args[1].request_cost_usd == Decimal(".001750") for call in service._record_cost_in_session.await_args_list)
 
 
 @pytest.mark.asyncio

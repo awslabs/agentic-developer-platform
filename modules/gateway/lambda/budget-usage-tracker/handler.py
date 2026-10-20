@@ -364,6 +364,70 @@ def bridge_cost_to_usage_logs(
         return False
 
 
+def legacy_metering_gate_state(
+    conn, org_id: str, user_id: str, root_user_id: str, account_type: str | None, request_id: str | None
+) -> tuple[bool, bool]:
+    with conn.cursor() as cur:
+        cur.execute("SELECT to_regclass('metering_scope_gates')")
+        found = cur.fetchone()
+        if not found or found[0] is None:
+            return False, False
+        cur.execute("SET LOCAL lock_timeout = '500ms'")
+        cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"metering-gates:tenant:{org_id}",))
+        if not root_user_id and account_type != "service":
+            cur.execute(
+                "SELECT id FROM users WHERE org_id = %s AND (id = %s OR cognito_sub = %s) LIMIT 1",
+                (org_id, user_id, user_id),
+            )
+            identity = cur.fetchone()
+            if identity is None:
+                cur.execute("SELECT 1 FROM metering_scope_gates WHERE scope_kind = 'person' AND activation = 'active' LIMIT 1")
+                if cur.fetchone() is not None:
+                    raise ValueError("direct human identity cannot be resolved against active person gates")
+            else:
+                root_user_id = identity[0]
+        cur.execute(
+            """SELECT scope_key, activation FROM metering_scope_gates
+               WHERE tenant_id = %s OR scope_key IN
+                   (SELECT scope_key FROM metering_scope_aliases
+                    WHERE alias_kind = 'person_user' AND stable_alias = %s)
+               ORDER BY scope_key FOR UPDATE""",
+            (org_id, root_user_id),
+        )
+        active = any(row[1] == "active" for row in cur.fetchall())
+        if not request_id:
+            return active, False
+        cur.execute(
+            "SELECT owner_id, state FROM metering_attempts WHERE tenant_id = %s AND request_id = %s",
+            (org_id, request_id),
+        )
+        attempt = cur.fetchone()
+        if attempt is not None and (attempt[0] != user_id or attempt[1] not in {"dispatch_armed", "unknown", "quarantined", "settled"}):
+            raise ValueError("transcript conflicts with metered attempt identity or dispatch")
+        return active, attempt is not None
+
+
+def mark_legacy_cohort_settled(conn, org_id: str, request_id: str, user_id: str) -> None:
+    with conn.cursor() as cur:
+        cur.execute("SELECT to_regclass('metering_legacy_admissions')")
+        if cur.fetchone()[0] is None:
+            return
+        cur.execute(
+            "SELECT owner_id, state FROM metering_legacy_admissions WHERE tenant_id=%s AND request_id=%s FOR UPDATE",
+            (org_id, request_id),
+        )
+        found = cur.fetchone()
+        if found is not None:
+            if found[0] != user_id:
+                raise ValueError("legacy cohort settlement owner mismatch")
+            if found[1] == "not_dispatched":
+                raise ValueError("legacy cohort has contradictory financial evidence")
+            cur.execute(
+                "UPDATE metering_legacy_admissions SET state='settled' WHERE tenant_id=%s AND request_id=%s",
+                (org_id, request_id),
+            )
+
+
 def process_chat_log(conn, chat_log: dict[str, Any], rate_source, chat_log_s3_key: str | None = None):
     """
     Process a single chat log and record usage.
@@ -412,6 +476,12 @@ def process_chat_log(conn, chat_log: dict[str, Any], rate_source, chat_log_s3_ke
 
     # Issue #4300: the human who initiated this agent chain, if any.
     root_human_id = parsed.get("root_human_id")
+    person_root = root_human_id if root_human_id and not root_human_id.startswith("service:") else ""
+    active, metered = legacy_metering_gate_state(conn, org_id, user_id, person_root, account_type, request_id)
+    if metered:
+        return
+    if active:
+        raise ValueError("active metering gate requires a prepared usage receipt")
 
     # Resolve cross-region model ID
     resolved_model_id = resolve_model_id(model_id)
@@ -546,6 +616,8 @@ def process_chat_log(conn, chat_log: dict[str, Any], rate_source, chat_log_s3_ke
                 raise ValueError("Conflicting settlement replay")
             if cost > 0 or chat_log_s3_key:
                 bridge_cost_to_usage_logs(conn, request_id, cost, chat_log_s3_key=chat_log_s3_key, org_id=org_id, user_id=user_id, atomic=True)
+            if not settlement.estimated:
+                mark_legacy_cohort_settled(conn, org_id, request_id, user_id)
             return
 
     if cost > 0 or chat_log_s3_key:
@@ -564,6 +636,8 @@ def process_chat_log(conn, chat_log: dict[str, Any], rate_source, chat_log_s3_ke
                 total_tokens,
             )
 
+    if not settlement.estimated:
+        mark_legacy_cohort_settled(conn, org_id, request_id, user_id)
     logger.info(f"Recorded usage for {len(entities)} entities x {len(periods)} periods")
 
 

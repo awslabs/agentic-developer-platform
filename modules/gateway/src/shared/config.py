@@ -212,6 +212,7 @@ class Settings(BaseSettings):
     # A thinking model can leave the upstream response body quiet for minutes.
     # Downstream SSE keep-alives do not extend HTTPX's upstream read deadline.
     mantle_stream_read_timeout_seconds: float = Field(default=600.0, gt=0, le=3600, allow_inf_nan=False)
+    mantle_stream_finalization_timeout_seconds: float = Field(default=3.0, gt=0, le=3.0, allow_inf_nan=False)
     # Geo prefix for the cross-region inference profile the mantle route forwards
     # under. bedrock-runtime rejects bare foundation-model ids for the flagship
     # OpenAI families on this path ("Invocation ... with on-demand throughput isn't

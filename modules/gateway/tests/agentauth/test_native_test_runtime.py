@@ -154,6 +154,7 @@ async def runtime(native, monkeypatch):
         monkeypatch.setattr(rate, name, AsyncMock(return_value=RateLimitCheckResult(allowed=True, limit=100, remaining=99)))
     monkeypatch.setattr(rate, "release_concurrent", AsyncMock())
     ordinary_budget = SimpleNamespace(
+        _get_session=lambda **kwargs: native.sessions(),
         prepare_enforcement_context=AsyncMock(return_value=None),
         check_budget_hierarchy=AsyncMock(return_value=EnforcementResult(allowed=True)),
         reconcile_reservation=AsyncMock(),

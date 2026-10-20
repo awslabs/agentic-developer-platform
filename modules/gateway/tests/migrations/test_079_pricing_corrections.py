@@ -20,3 +20,7 @@ def test_audit_survives_code_rollback_and_reupgrade(pg_url, connect):
         from decimal import Decimal
 
         assert cursor.fetchall() == [("tenant", "request", Decimal("0.500000"), "operator")]
+    upgrade(pg_url, "head")
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT org_id,request_id,credit_usd,actor FROM budget_pricing_corrections")
+        assert cursor.fetchall() == [("tenant", "request", Decimal("0.500000"), "operator")]

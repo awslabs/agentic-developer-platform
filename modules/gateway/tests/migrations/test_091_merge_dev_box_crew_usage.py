@@ -93,5 +93,18 @@ def test_upgrade_from_either_branch_preserves_rows_and_rolls_back(pg_url, initia
             assert connection.scalar(text("SELECT status FROM dev_box_operations WHERE id='merge-release'")) == "pending"
             assert connection.scalar(text("SELECT input_tokens FROM usage_logs WHERE id='merge-usage'")) == 10
             assert connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all() == ["089_merge_dev_box_crew"]
+        upgrade(pg_url, "head")
+        with engine.connect() as connection:
+            assert len(connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all()) == 1
+            assert connection.execute(text("SELECT user_id,status,retention_choice FROM dev_box_operations WHERE id='merge-release'")).one() == (
+                "merge-owner",
+                "pending",
+                None,
+            )
+            assert connection.execute(text("SELECT user_id,input_tokens,root_human_id FROM usage_logs WHERE id='merge-usage'")).one() == (
+                "merge-worker",
+                10,
+                None,
+            )
     finally:
         engine.dispose()

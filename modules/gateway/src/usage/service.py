@@ -61,6 +61,8 @@ class UsageService(IUsageService):
         reservation_usage_known: bool = False,
         provider_request_id: str | None = None,
         destination_region: str | None = None,
+        commit: bool = True,
+        settlement_already_claimed: bool = False,
     ) -> None:
         """
         Log a Bedrock API request.
@@ -128,7 +130,7 @@ class UsageService(IUsageService):
             **self._pricing_revision_for(pricing_decision),
         )
 
-        if isinstance(pricing_decision, PricingDecision) and request_id:
+        if isinstance(pricing_decision, PricingDecision) and request_id and not settlement_already_claimed:
             from src.budget.settlement import settle_priced_usage
 
             fresh = await settle_priced_usage(
@@ -161,7 +163,10 @@ class UsageService(IUsageService):
                     await self.db.commit()
                     return
         self.db.add(log_entry)
-        await self.db.commit()
+        if commit:
+            await self.db.commit()
+        else:
+            await self.db.flush()
 
     @staticmethod
     def _persona_evidence_for(context: TokenContext, agent_run_id: str | None) -> dict[str, str | None]:

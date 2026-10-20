@@ -21,10 +21,13 @@ Issue #4287: the pre-request estimate is model- and size-aware instead of a flat
             $0.05. Still no body read — see _estimate_cost.
 """
 
+import asyncio
 import json
+import os
 from decimal import Decimal
 from uuid import uuid4
 
+from sqlalchemy import text
 from starlette.requests import Request
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -35,6 +38,7 @@ from src.shared.schemas.budget import DenyReason, EnforcementResult
 from src.shared.timing import get_timings
 
 from .enforcement_service import BudgetEnforcementService, budget_enforcement_service
+from .metering_activation import mark_legacy_cohort_not_dispatched, record_legacy_cohort_admission, require_non_draining_admission
 
 logger = get_logger(__name__)
 
@@ -75,6 +79,7 @@ class BudgetEnforcementMiddleware:
     ):
         self.app = app
         self.enforcement_service = enforcement_service or budget_enforcement_service
+        self._production_gate_fence = enforcement_service is None or enforcement_service is budget_enforcement_service
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -95,6 +100,42 @@ class BudgetEnforcementMiddleware:
             await self.app(scope, receive, send)
             return
 
+        if scope.get("method") == "POST" and (self._production_gate_fence or os.environ.get("BG_METERING_GATE_DRAIN_ENABLED") == "true"):
+            try:
+                record_cohort = os.environ.get("BG_METERING_GATE_DRAIN_ENABLED") == "true"
+                async with asyncio.timeout(2):
+                    async with self.enforcement_service._get_session() as session:
+                        for tenant_id in sorted({token_context.org_id, token_context.attributed_org_id}):
+                            await require_non_draining_admission(session, tenant_id=tenant_id)
+                        if record_cohort:
+                            request_id = state.get("request_id") or str(uuid4())
+                            state["request_id"] = request_id
+                            await record_legacy_cohort_admission(
+                                session,
+                                tenant_id=token_context.attributed_org_id,
+                                authenticated_tenant_id=token_context.org_id,
+                                request_id=request_id,
+                                owner_id=token_context.user_id,
+                            )
+                        await session.commit()
+                        if record_cohort:
+                            state["metering_legacy_cohort_admitted"] = True
+            except Exception:
+                from starlette.responses import JSONResponse
+
+                logger.warning("Provider admission refused while metering gate is draining or unavailable")
+                try:
+                    message = await asyncio.wait_for(receive(), timeout=0.02)
+                    if message.get("type") == "http.disconnect":
+                        return
+                except TimeoutError:
+                    pass
+                headers = {"Connection": "close"} if scope.get("http_version", "1.1").startswith("1.") else None
+                await JSONResponse({"error": "metering_admission_unavailable", "retryable": False}, status_code=503, headers=headers)(
+                    scope, receive, send
+                )
+                return
+
         if token_context._native_test_handoff is not None:
             from src.agentauth.native_test_model import native_handoff
 
@@ -103,6 +144,8 @@ class BudgetEnforcementMiddleware:
             # The native primitive already reserved all hierarchy + test scopes
             # atomically. Generic admission/zero cleanup would lose that scope.
             await self.app(scope, receive, send)
+            if not token_context._budget_provider_started:
+                await self._disposition_if_unsent(state, token_context, "pre_provider_return")
             return
 
         if any(name.lower() in {b"x-adp-native-test-capability", b"x-adp-native-test-operation"} for name, _ in scope.get("headers", [])):
@@ -110,6 +153,7 @@ class BudgetEnforcementMiddleware:
 
             # An asserted test scope without the adopted native middleware may
             # never silently enter ordinary paid admission.
+            await self._disposition_if_unsent(state, token_context, "native_header_denied")
             await JSONResponse({"error": "mandatory_native_test_enforcement_unavailable", "retryable": False}, status_code=403)(scope, receive, send)
             return
 
@@ -157,6 +201,7 @@ class BudgetEnforcementMiddleware:
             )
 
         if not result.allowed:
+            await self._disposition_if_unsent(state, token_context, "budget_denied")
             # Drain the request body — some ASGI servers (Uvicorn/h11)
             # require the request body to be fully consumed before a
             # response can be sent, otherwise the connection hangs.
@@ -183,10 +228,14 @@ class BudgetEnforcementMiddleware:
         # Release only a request rejected before provider dispatch. Unknown
         # provider outcomes retain their estimates, and measured charges must
         # never be overwritten by a generic error-response cleanup.
+        returned = False
         try:
             await self.app(scope, receive, send)
+            returned = True
         finally:
             if not token_context._budget_provider_started:
+                if returned:
+                    await self._disposition_if_unsent(state, token_context, "pre_provider_return")
                 await self.enforcement_service.reconcile_reservation(
                     context=token_context,
                     request_id=state.get("request_id"),
@@ -195,6 +244,21 @@ class BudgetEnforcementMiddleware:
                     output_tokens=0,
                     actual_cost_usd=Decimal("0"),
                 )
+
+    async def _disposition_if_unsent(self, state: dict, token_context: TokenContext, reason: str) -> None:
+        if not state.get("metering_legacy_cohort_admitted"):
+            return
+        async with asyncio.timeout(2):
+            async with self.enforcement_service._get_session() as session:
+                await session.execute(text("SET LOCAL lock_timeout = '500ms'"))
+                await mark_legacy_cohort_not_dispatched(
+                    session,
+                    tenant_id=token_context.attributed_org_id,
+                    request_id=state["request_id"],
+                    owner_id=token_context.user_id,
+                    disposition=reason,
+                )
+                await session.commit()
 
     def _should_enforce(self, path: str) -> bool:
         return path != "/v1/messages/count_tokens" and any(path.startswith(p) for p in ENFORCED_PATHS)

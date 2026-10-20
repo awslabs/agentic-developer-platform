@@ -23,3 +23,7 @@ def test_revocation_tombstone_survives_refused_downgrade(pg_url):
     with psycopg2.connect(pg_url) as connection, connection.cursor() as cursor:
         cursor.execute("SELECT revoked_at IS NOT NULL FROM tenant_memberships WHERE id='revoked-member'")
         assert cursor.fetchone() == (True,)
+    upgrade(pg_url, "head")
+    with psycopg2.connect(pg_url) as connection, connection.cursor() as cursor:
+        cursor.execute("SELECT revoked_at IS NOT NULL FROM tenant_memberships WHERE id='revoked-member'")
+        assert cursor.fetchone() == (True,)
