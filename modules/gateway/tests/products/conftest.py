@@ -44,6 +44,9 @@ def pytest_configure(config):
         "financial_roundtrip",
         "financial_validation",
         "financial_scope_provenance",
+        "source_reuse",
+        "source_bounds_coverage",
+        "source_untrusted_metadata",
     ):
         config.addinivalue_line("python_functions", name)
 

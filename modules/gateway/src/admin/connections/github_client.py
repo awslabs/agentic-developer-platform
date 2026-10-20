@@ -183,6 +183,19 @@ class GitHubAppClient:
         resp.raise_for_status()
         return resp.json()
 
+    async def list_installation_repositories_page(self, installation_id: int, page: int, limit: int) -> dict[str, Any]:
+        """Read one bounded page with the installation's repository permissions."""
+        token = await self.get_installation_token(installation_id)
+        if not token:
+            raise ValueError("installation access token unavailable")
+        response = await self._http_client.get(
+            "/installation/repositories",
+            headers={"Authorization": f"token {token}", "Accept": "application/vnd.github+json"},
+            params={"per_page": limit, "page": page},
+        )
+        response.raise_for_status()
+        return response.json()
+
     async def create_issue_comment(
         self,
         *,

@@ -215,6 +215,92 @@ async def scoped_binding(db, actor, product_id, project_id, binding_id):
     return member, product, project, binding
 
 
+@router.get("/sources", operation_id="listSources", dependencies=[Depends(require_profile_admission)])
+async def list_sources(
+    product_id: str,
+    project_id: str,
+    response: Response,
+    limit: int = Query(50, ge=1, le=100),
+    cursor: str | None = Query(None, max_length=2048),
+    connection_id: str | None = None,
+    connection_kind: Literal["github_installation", "credential"] | None = None,
+    resource_cursor: str | None = Query(None, max_length=2048),
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    from src.product_onboarding.source_discovery import associated_records, authorized_connections, github_resources, gitlab_resources
+
+    _, product, project = await scoped_product(db, actor, product_id, project_id)
+    if (connection_id is None) != (connection_kind is None) or (resource_cursor is not None and connection_id is None):
+        raise HTTPException(400, detail={"code": "invalid_cursor"})
+    connections = await authorized_connections(db, actor)
+    if connection_id is not None:
+        matches = [pair for pair in connections if pair[0]["connection_ref"] == {"kind": connection_kind, "id": connection_id}]
+        if not matches:
+            raise HTTPException(404, detail={"code": "not_found"})
+        source, connection = matches[0]
+        linked = await associated_records(db, actor, project, connection_id)
+        if resource_cursor is not None and resource_cursor.startswith("linked:"):
+            offset = resource_cursor.removeprefix("linked:")
+            if not offset.isascii() or not offset.isdecimal() or int(offset) >= len(linked):
+                raise HTTPException(400, detail={"code": "invalid_cursor"})
+            start = int(offset)
+            source.update(resources=linked[start : start + limit], coverage="partial")
+            if start + limit < len(linked):
+                source["resource_cursor"] = f"linked:{start + limit}"
+            headers(response, product.revision)
+            return {"items": [source], "next_cursor": None, "coverage": "partial"}
+        if source["provider"] == "github" and connection_kind == "github_installation":
+            if resource_cursor is not None and (
+                not resource_cursor.isascii() or not resource_cursor.isdecimal() or not 1 <= int(resource_cursor) <= 100000
+            ):
+                raise HTTPException(400, detail={"code": "invalid_cursor"})
+            resources, continuation, coverage = await github_resources(connection, page=int(resource_cursor or 1), limit=limit)
+            source.update(resources=resources, coverage=coverage)
+            if continuation:
+                source["resource_cursor"] = continuation
+        elif source["provider"] == "gitlab" and connection_kind == "credential":
+            if resource_cursor is not None and (
+                not resource_cursor.isascii() or not resource_cursor.isdecimal() or not 1 <= int(resource_cursor) <= 100000
+            ):
+                raise HTTPException(400, detail={"code": "invalid_cursor"})
+            resources, continuation, coverage = await gitlab_resources(db, actor, connection, page=int(resource_cursor or 1), limit=limit)
+            source.update(resources=resources, coverage=coverage)
+            if continuation:
+                source["resource_cursor"] = continuation
+        else:
+            if resource_cursor is not None:
+                raise HTTPException(400, detail={"code": "invalid_cursor"})
+            source["coverage"] = "unavailable"
+        db.expire(connection)
+        if not any(current["connection_ref"] == source["connection_ref"] for current, _ in await authorized_connections(db, actor)):
+            raise HTTPException(404, detail={"code": "not_found"})
+        if linked and "resource_cursor" not in source and source["coverage"] != "denied":
+            resources = source.get("resources") or []
+            available = max(0, limit - len(resources))
+            source["resources"] = resources + linked[:available]
+            if available < len(linked):
+                source["resource_cursor"] = f"linked:{available}"
+            if source["coverage"] == "complete":
+                source["coverage"] = "partial"
+        headers(response, product.revision)
+        return {"items": [source], "next_cursor": None, "coverage": "partial" if source["coverage"] != "complete" else "complete"}
+    if cursor is not None and cursor not in [f"{source['connection_ref']['kind']}:{source['connection_ref']['id']}" for source, _ in connections]:
+        raise HTTPException(400, detail={"code": "invalid_cursor"})
+    pairs = [
+        (source, connection)
+        for source, connection in connections
+        if f"{source['connection_ref']['kind']}:{source['connection_ref']['id']}" > (cursor or "")
+    ]
+    page = pairs[:limit]
+    headers(response, product.revision)
+    return {
+        "items": [{**source, "coverage": "unavailable"} for source, _ in page],
+        "next_cursor": f"{page[-1][0]['connection_ref']['kind']}:{page[-1][0]['connection_ref']['id']}" if len(pairs) > limit else None,
+        "coverage": "partial" if page or len(pairs) > limit else "complete",
+    }
+
+
 @bindings_router.get("", operation_id="listBindings")
 async def list_bindings(
     product_id: str,
@@ -569,9 +655,29 @@ async def get_operation(
         or operation.actor_id != member.id
         or operation.product_id != product_id
         or operation.project_id != project_id
-        or operation.operation not in ("verifyBinding", "unlinkBinding")
+        or operation.operation not in ("verifyBinding", "unlinkBinding", "discoverSources")
     ):
         raise HTTPException(404, detail={"code": "not_found"})
+    if operation.operation == "discoverSources":
+        from src.product_onboarding.discovery import view as discovery_view
+
+        for binding_id, generation in zip(operation.request["binding_ids"], operation.request["generations"], strict=True):
+            binding = await db.get(ProductSourceBinding, (actor.org_id, binding_id))
+            if (
+                binding is None
+                or binding.project_id != project_id
+                or binding.generation != generation
+                or binding.unlinked_at is not None
+                or binding_view(binding, await connection_access(db, actor, binding) is not None)["status"] in ("restricted", "unlinked")
+            ):
+                result = discovery_view(operation, operation.expected_revision, coverage="denied", resources=[])
+                result["state"] = "cancelled"
+                result.pop("cursor", None)
+                headers(response, product.revision)
+                return result
+        result = discovery_view(operation, operation.expected_revision)
+        headers(response, product.revision)
+        return result
     view = operation_view(operation)
     state, coverage = view["status"], view["coverage"]
     if operation.operation == "verifyBinding":

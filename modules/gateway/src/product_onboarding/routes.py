@@ -38,6 +38,18 @@ class SessionStart(BaseModel):
     selected_binding_ids: list[str] = Field(default_factory=list, max_length=10)
 
 
+class DiscoveryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    binding_ids: list[str] = Field(min_length=1, max_length=10)
+    cursor: str | None = Field(default=None, max_length=2048)
+
+    @model_validator(mode="after")
+    def unique_bindings(self):
+        if len(set(self.binding_ids)) != len(self.binding_ids):
+            raise ValueError("Each selected binding must occur once")
+        return self
+
+
 class StepUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     action: Literal["save", "confirm", "not_applicable", "later"]
@@ -224,6 +236,114 @@ async def get_onboarding(
     _, product, project, session = await scoped_session(db, actor, product_id, project_id, session_id)
     headers(response, product.revision)
     return await session_view(db, session, product, project, actor)
+
+
+@router.post("/{session_id}/discoveries", status_code=202, operation_id="discoverSources", dependencies=[Depends(require_profile_admission)])
+async def discover_sources(
+    product_id: str,
+    project_id: str,
+    session_id: str,
+    request: DiscoveryRequest,
+    response: Response,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    expected_revision: int | None = Header(default=None, alias="If-Profile-Revision"),
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    from src.product_onboarding.discovery import progress, run_attempt
+    from src.products.models import ProductSourceBinding
+    from src.products.source_routes import connection_access
+
+    member, product, _, session = await scoped_session(db, actor, product_id, project_id, session_id)
+    preconditions(idempotency_key, expected_revision)
+    digest = fingerprint(
+        {"product_id": product_id, "project_id": project_id, "session_id": session_id, "revision": expected_revision, "request": request.model_dump()}
+    )
+    key_hash = fingerprint({"key": idempotency_key})
+    previous = await db.scalar(
+        select(ProductOperation).where(
+            ProductOperation.tenant_id == actor.org_id,
+            ProductOperation.actor_id == member.id,
+            ProductOperation.operation == "discoverSources",
+            ProductOperation.key_hash == key_hash,
+        )
+    )
+    if previous is not None:
+        if previous.expires_at.replace(tzinfo=UTC) <= utcnow():
+            raise HTTPException(410, detail={"code": "operation_expired"})
+        if previous.request_hash != digest or previous.session_id != session_id:
+            raise HTTPException(409, detail={"code": "idempotency_conflict"})
+        from src.products.source_routes import get_operation
+
+        response.headers["Location"] = f"/products/{product_id}/projects/{project_id}/operations/{previous.id}"
+        return await get_operation(product_id, project_id, previous.id, response, db, actor)
+    if product.revision != expected_revision:
+        raise HTTPException(412, detail={"code": "stale_revision"})
+    if product.archived_at is not None or session.state not in ("open", "waiting_external"):
+        raise HTTPException(409, detail={"code": "session_closed"})
+    parent = None
+    if request.cursor is not None:
+        parent = await db.get(ProductOperation, (actor.org_id, request.cursor), with_for_update=True)
+        if (
+            parent is None
+            or parent.actor_id != member.id
+            or parent.operation != "discoverSources"
+            or parent.session_id != session_id
+            or parent.project_id != project_id
+            or parent.request.get("binding_ids") != request.binding_ids
+            or not (parent.receipt or {}).get("cursor")
+            or (parent.receipt or {}).get("consumed")
+        ):
+            raise HTTPException(400, detail={"code": "invalid_cursor"})
+        if parent.state == "running" and parent.lease_until is not None and parent.lease_until.replace(tzinfo=UTC) > utcnow():
+            raise HTTPException(409, detail={"code": "attempt_in_progress"})
+        if parent.expires_at.replace(tzinfo=UTC) <= utcnow():
+            raise HTTPException(410, detail={"code": "operation_expired"})
+    bindings = []
+    for binding_id in request.binding_ids:
+        binding = await db.get(ProductSourceBinding, (actor.org_id, binding_id))
+        if (
+            binding is None
+            or binding.project_id != project_id
+            or binding.unlinked_at is not None
+            or await connection_access(db, actor, binding) is None
+        ):
+            raise HTTPException(404, detail={"code": "not_found"})
+        bindings.append(binding)
+    if parent is not None and parent.request.get("generations") != [binding.generation for binding in bindings]:
+        raise HTTPException(400, detail={"code": "invalid_cursor"})
+    operation = ProductOperation(
+        tenant_id=actor.org_id,
+        actor_id=member.id,
+        product_id=product_id,
+        project_id=project_id,
+        session_id=session_id,
+        operation="discoverSources",
+        key_hash=key_hash,
+        request_hash=digest,
+        state="pending",
+        expected_revision=expected_revision,
+        request={"binding_ids": request.binding_ids, "generations": [binding.generation for binding in bindings]},
+        receipt=progress(parent.receipt if parent is not None else {}),
+        expires_at=utcnow() + timedelta(days=1),
+    )
+    operation.receipt["cursor"] = True
+    db.add(operation)
+    if parent is not None:
+        parent.receipt = {**parent.receipt, "consumed": True}
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(409, detail={"code": "idempotency_conflict"}) from None
+    await run_attempt(db, actor, operation)
+    operation_id = operation.id
+    db.expire_all()
+    from src.products.source_routes import get_operation
+
+    result = await get_operation(product_id, project_id, operation_id, response, db, actor)
+    response.headers["Location"] = f"/products/{product_id}/projects/{project_id}/operations/{operation_id}"
+    return result
 
 
 @router.put("/{session_id}/steps/{step_id}", operation_id="updateStep", dependencies=[Depends(require_profile_admission)])

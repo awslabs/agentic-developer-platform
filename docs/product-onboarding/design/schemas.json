@@ -481,7 +481,7 @@
     "DiscoveredResource": {
       "type": "object", "additionalProperties": false, "required": ["kind", "namespace", "native_id", "name", "source_revision", "observed_at"],
       "properties": {
-        "kind": {"enum": ["repository", "tracker", "document", "environment", "pipeline", "support", "communication", "finance"]}, "namespace": {"$ref": "#/$defs/NativeId"}, "native_id": {"$ref": "#/$defs/NativeId"}, "name": {"$ref": "#/$defs/Name"}, "source_revision": {"$ref": "#/$defs/NativeId"}, "observed_at": {"$ref": "#/$defs/Instant"}, "web_url": {"$ref": "#/$defs/HttpsUrl"}, "record_ref": {"$ref": "#/$defs/RecordRef"}, "default_branch": {"$ref": "#/$defs/Name"},
+        "kind": {"enum": ["repository", "tracker", "document", "environment", "pipeline", "support", "communication", "finance"]}, "namespace": {"$ref": "#/$defs/NativeId"}, "native_id": {"$ref": "#/$defs/NativeId"}, "name": {"$ref": "#/$defs/Name"}, "source_revision": {"$ref": "#/$defs/NativeId"}, "observed_at": {"$ref": "#/$defs/Instant"}, "binding_id": {"$ref": "#/$defs/Id"}, "web_url": {"$ref": "#/$defs/HttpsUrl"}, "record_ref": {"$ref": "#/$defs/RecordRef"}, "default_branch": {"$ref": "#/$defs/Name"},
         "languages": {"type": "array", "maxItems": 100, "items": {"$ref": "#/$defs/Name"}}, "build_commands": {"type": "array", "maxItems": 20, "items": {"$ref": "#/$defs/Text"}}, "test_commands": {"type": "array", "maxItems": 20, "items": {"$ref": "#/$defs/Text"}}
       }
     },
@@ -727,7 +727,7 @@
       "properties": {
         "id": {"$ref": "#/$defs/Id"}, "tenant_id": {"$ref": "#/$defs/Id"}, "product_id": {"$ref": "#/$defs/Id"}, "project_id": {"$ref": "#/$defs/Id"}, "revision": {"$ref": "#/$defs/Revision"}, "kind": {"$ref": "#/$defs/Name"},
         "state": {"enum": ["pending", "running", "waiting_external", "succeeded", "failed", "outcome_unknown", "cancelled", "expired"]},
-        "proposals": {"type": "array", "maxItems": 100, "items": {"$ref": "#/$defs/Proposal"}}, "coverage": {"enum": ["complete", "partial", "unavailable", "denied"]}, "cursor": {"type": "string", "maxLength": 2048},
+        "proposals": {"type": "array", "maxItems": 100, "items": {"$ref": "#/$defs/Proposal"}}, "resources": {"type": "array", "maxItems": 500, "items": {"$ref": "#/$defs/DiscoveredResource"}}, "coverage": {"enum": ["complete", "partial", "unavailable", "denied"]}, "cursor": {"type": "string", "maxLength": 2048},
         "next_action": {"$ref": "#/$defs/Text"}, "resume_path": {"type": "string", "pattern": "^/"}, "peer_receipt": {"$ref": "#/$defs/PeerReceipt"}, "error": {"$ref": "#/$defs/ErrorDetail"}
       }
     },
