@@ -53,7 +53,7 @@ export default function ProductOnboarding({ productId, projectId, revision, user
     setLoadedKey('');
     if (sessionId) {
       void getOnboarding(productId, projectId, sessionId).then((saved) => {
-        if (active) { setSession(saved); setLoadedKey(storageKey); }
+        if (active) { setSession(saved); setGuidanceProposals(saved.proposals ?? []); setLoadedKey(storageKey); }
       }).catch(() => {
         if (active) { sessionStorage.removeItem(storageKey); setLoadedKey(storageKey); }
       });
@@ -210,6 +210,7 @@ export default function ProductOnboarding({ productId, projectId, revision, user
       sessionStorage.setItem(storageKey, saved.id);
       sessionStorage.removeItem(receiptKey);
       setSession(saved);
+      setGuidanceProposals(saved.proposals ?? []);
       setLoadedKey(storageKey);
     } catch {
       if (scopeRef.current !== storageKey) return;
@@ -251,7 +252,8 @@ export default function ProductOnboarding({ productId, projectId, revision, user
       {guidanceProposals.length > 0 && <div aria-label="Review-only suggestions">
         <p>Review-only suggestions; nothing has been applied. Use a direct edit to save a chosen change.</p>
         <ul>{guidanceProposals.map((proposal) => <li key={proposal.id}>
-          <p>Suggested Product values at revision {proposal.base_revision}</p>
+          <p>Proposal {proposal.id} at revision {proposal.base_revision}</p>
+          <p>Remaining paths: {proposal.remaining_paths.join(', ')}</p>
           <pre className="whitespace-pre-wrap">{JSON.stringify(proposal.product, null, 2)}</pre>
         </li>)}</ul>
       </div>}

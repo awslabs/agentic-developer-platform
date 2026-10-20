@@ -24,6 +24,8 @@ def pytest_configure(config):
     config.addinivalue_line("python_functions", "live_sources_reuse")
     config.addinivalue_line("python_functions", "live_source_status")
     config.addinivalue_line("python_functions", "live_source_recovery")
+    config.addinivalue_line("python_functions", "live_guided_journeys")
+    config.addinivalue_line("python_functions", "live_guidance_effects")
     config.addinivalue_line("python_functions", "portfolio_many_to_many")
     config.addinivalue_line("python_functions", "portfolio_history")
     config.addinivalue_line("python_functions", "portfolio_denials")

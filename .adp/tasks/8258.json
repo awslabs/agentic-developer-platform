@@ -1,0 +1,692 @@
+{
+  "version": 2,
+  "issue": 8258,
+  "updated_at": "2026-10-20T22:01:11.353Z",
+  "node_address": "product-onboarding-8141/epic-8141/b06-build/v07",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Verify guided journeys without replacing direct forms",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "P2",
+      "title": "Prove guidance stays authorized and bounded",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 6,
+      "total": 7
+    },
+    {
+      "id": "P3",
+      "title": "Verify safe recovery and owned-fixture cleanup",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 7,
+      "total": 8
+    },
+    {
+      "id": "P4",
+      "title": "Publish evidence that can support one human decision",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "SCN-04-c1",
+        "SCN-04-t1",
+        "SCN-04-t2"
+      ],
+      "completed": 4,
+      "total": 6
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Exercise three guided starting points and direct forms through browser and installed CLI",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/new_ui/test_product_guidance.py",
+        "tests/e2e/cli_uplift/product_guidance.py"
+      ],
+      "note": "Direct-save keys now include the session ID. All three cases and same-save retries pass through the local gateway; deployed behavior remains unverified.",
+      "planStep": {
+        "id": "P1",
+        "title": "Verify guided journeys without replacing direct forms"
+      },
+      "commits": [
+        "a3762ac"
+      ],
+      "started_at": "2026-10-20T20:28:28.503Z",
+      "finished_at": "2026-10-20T20:35:39.759Z",
+      "run_id": "orch:c6a6abd1-7ffa-59a9-bead-6e5f401d9a45",
+      "attempt": 1,
+      "checkpoint_note": "Direct-save keys now include the session ID. All three cases and same-save retries pass through the local gateway; deployed behavior remains unverified."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire guided client observations into Product acceptance reporting",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing per-case browser, CLI, API and cleanup reporting preserved.",
+      "planStep": {
+        "id": "P1",
+        "title": "Verify guided journeys without replacing direct forms"
+      },
+      "started_at": "2026-10-20T20:35:39.759Z",
+      "finished_at": "2026-10-20T20:35:39.759Z",
+      "run_id": "orch:c6a6abd1-7ffa-59a9-bead-6e5f401d9a45",
+      "attempt": 1,
+      "checkpoint_note": "Existing per-case browser, CLI, API and cleanup reporting preserved."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run fixture-based browser and CLI journey assertions for all starting points and direct save",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v07_retirement.py"
+      ],
+      "note": "New regression reproduces the former 409 collision and passes for three cases under one actor/run, including retries and retained operation history.",
+      "planStep": {
+        "id": "P1",
+        "title": "Verify guided journeys without replacing direct forms"
+      },
+      "commits": [
+        "4e7c69e"
+      ],
+      "started_at": "2026-10-20T20:35:39.759Z",
+      "finished_at": "2026-10-20T20:35:39.759Z",
+      "run_id": "orch:c6a6abd1-7ffa-59a9-bead-6e5f401d9a45",
+      "attempt": 1,
+      "checkpoint_note": "New regression reproduces the former 409 collision and passes for three cases under one actor/run, including retries and retained operation history."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run installed-client and served-browser journeys against deployed artifacts",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Deferred to the assigned verification owner; requires an authorized pinned deployment and protected verified provider sources.",
+      "planStep": {
+        "id": "P1",
+        "title": "Verify guided journeys without replacing direct forms"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred to the assigned verification owner; requires an authorized pinned deployment and protected verified provider sources."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Expose explicit live_guided_journeys selection and separate surface reports",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/test_v07.py"
+      ],
+      "note": "Existing pinned, opt-in selector and separate reports preserved.",
+      "planStep": {
+        "id": "P1",
+        "title": "Verify guided journeys without replacing direct forms"
+      },
+      "commits": [
+        "f8fa261"
+      ],
+      "started_at": "2026-10-20T20:35:39.759Z",
+      "finished_at": "2026-10-20T20:38:02.330Z",
+      "run_id": "orch:c6a6abd1-7ffa-59a9-bead-6e5f401d9a45",
+      "attempt": 1,
+      "checkpoint_note": "Existing pinned, opt-in selector and separate reports preserved."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Check fixture-based selector rejection, bounded observation and per-surface reporting",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v07.py"
+      ],
+      "note": "Local selector fixtures passed; live invocation remains deferred.",
+      "planStep": {
+        "id": "P1",
+        "title": "Verify guided journeys without replacing direct forms"
+      },
+      "started_at": "2026-10-20T20:38:02.330Z",
+      "finished_at": "2026-10-20T20:38:02.330Z",
+      "run_id": "orch:c6a6abd1-7ffa-59a9-bead-6e5f401d9a45",
+      "attempt": 1,
+      "checkpoint_note": "Local selector fixtures passed; live invocation remains deferred."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Capture authorized proposals and independently observed model-call and effect counts",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved; live observation still requires authorized usage and provider readers.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prove guidance stays authorized and bounded"
+      },
+      "commits": [
+        "b481d55"
+      ],
+      "started_at": "2026-10-20T20:38:02.330Z",
+      "finished_at": "2026-10-20T20:43:47.336Z",
+      "run_id": "orch:c6a6abd1-7ffa-59a9-bead-6e5f401d9a45",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; live observation still requires authorized usage and provider readers."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Connect model and no-model measurements to Product evidence",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing pinned-scope and before/after evidence reporting preserved.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prove guidance stays authorized and bounded"
+      },
+      "started_at": "2026-10-20T20:43:47.336Z",
+      "finished_at": "2026-10-20T20:43:47.336Z",
+      "run_id": "orch:c6a6abd1-7ffa-59a9-bead-6e5f401d9a45",
+      "attempt": 1,
+      "checkpoint_note": "Existing pinned-scope and before/after evidence reporting preserved."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run deterministic authorized-model, no-model and direct-save metering fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Local guidance and metering fixtures passed; no deployed model was exercised.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prove guidance stays authorized and bounded"
+      },
+      "started_at": "2026-10-20T20:43:47.336Z",
+      "finished_at": "2026-10-20T20:43:47.336Z",
+      "run_id": "orch:c6a6abd1-7ffa-59a9-bead-6e5f401d9a45",
+      "attempt": 1,
+      "checkpoint_note": "Local guidance and metering fixtures passed; no deployed model was exercised."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject wrong-scope proposals and unselected or duplicate external effects",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Local negative-path guidance fixtures passed; new cleanup regressions also reject pending proposals and provider operations.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prove guidance stays authorized and bounded"
+      },
+      "commits": [
+        "48b9d4c"
+      ],
+      "started_at": "2026-10-20T20:43:47.336Z",
+      "finished_at": "2026-10-20T20:46:51.800Z",
+      "run_id": "orch:c6a6abd1-7ffa-59a9-bead-6e5f401d9a45",
+      "attempt": 1,
+      "checkpoint_note": "Local negative-path guidance fixtures passed; new cleanup regressions also reject pending proposals and provider operations."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Observe bounded live metering and independent effect readback",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Deferred to the assigned verification owner; requires pinned model-enabled artifacts, authorized usage readback and protected provider observations.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prove guidance stays authorized and bounded"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred to the assigned verification owner; requires pinned model-enabled artifacts, authorized usage readback and protected provider observations."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Expose explicit live_guidance_effects selection",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/test_v07.py"
+      ],
+      "note": "Existing pinned, protected effects-report selector preserved.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prove guidance stays authorized and bounded"
+      },
+      "commits": [
+        "7a42d07"
+      ],
+      "started_at": "2026-10-20T20:46:51.800Z",
+      "finished_at": "2026-10-20T20:49:03.211Z",
+      "run_id": "orch:c6a6abd1-7ffa-59a9-bead-6e5f401d9a45",
+      "attempt": 1,
+      "checkpoint_note": "Existing pinned, protected effects-report selector preserved."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Check fixture-based effect selector and failed-metering handling",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v07.py"
+      ],
+      "note": "Local selector and failed-metering fixtures passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prove guidance stays authorized and bounded"
+      },
+      "started_at": "2026-10-20T20:49:03.211Z",
+      "finished_at": "2026-10-20T20:49:03.211Z",
+      "run_id": "orch:c6a6abd1-7ffa-59a9-bead-6e5f401d9a45",
+      "attempt": 1,
+      "checkpoint_note": "Local selector and failed-metering fixtures passed."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Preserve proposal identity and remaining paths across interruption and client change",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing server-authorized proposal restoration preserved; prior frontend evidence retained.",
+      "planStep": {
+        "id": "P3",
+        "title": "Verify safe recovery and owned-fixture cleanup"
+      },
+      "commits": [
+        "86cecc7"
+      ],
+      "started_at": "2026-10-20T20:49:03.211Z",
+      "finished_at": "2026-10-20T20:53:54.603Z",
+      "run_id": "orch:c6a6abd1-7ffa-59a9-bead-6e5f401d9a45",
+      "attempt": 1,
+      "checkpoint_note": "Existing server-authorized proposal restoration preserved; prior frontend evidence retained."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Record outage, revocation and durable cleanup observations in acceptance evidence",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/evaluation_cleanup.py"
+      ],
+      "note": "Protected retirement now supports the three guidance fixture names and exact mutations while retaining history and ownership safeguards.",
+      "planStep": {
+        "id": "P3",
+        "title": "Verify safe recovery and owned-fixture cleanup"
+      },
+      "commits": [
+        "b86717e"
+      ],
+      "started_at": "2026-10-20T20:53:54.603Z",
+      "finished_at": "2026-10-20T20:56:40.445Z",
+      "run_id": "orch:c6a6abd1-7ffa-59a9-bead-6e5f401d9a45",
+      "attempt": 1,
+      "checkpoint_note": "Protected retirement now supports the three guidance fixture names and exact mutations while retaining history and ownership safeguards."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run interrupted cross-client resume and deterministic outage fallback fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Local recovery fixtures passed; prior frontend reload verification remains recorded. No deployed recovery run occurred.",
+      "planStep": {
+        "id": "P3",
+        "title": "Verify safe recovery and owned-fixture cleanup"
+      },
+      "started_at": "2026-10-20T20:53:54.603Z",
+      "finished_at": "2026-10-20T20:53:54.603Z",
+      "run_id": "orch:c6a6abd1-7ffa-59a9-bead-6e5f401d9a45",
+      "attempt": 1,
+      "checkpoint_note": "Local recovery fixtures passed; prior frontend reload verification remains recorded. No deployed recovery run occurred."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject stale or revoked source disclosure on resume",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Local negative guidance fixtures passed; deployed revocation remains unverified.",
+      "planStep": {
+        "id": "P3",
+        "title": "Verify safe recovery and owned-fixture cleanup"
+      },
+      "commits": [
+        "e53f637"
+      ],
+      "started_at": "2026-10-20T20:56:40.445Z",
+      "finished_at": "2026-10-20T20:59:50.312Z",
+      "run_id": "orch:c6a6abd1-7ffa-59a9-bead-6e5f401d9a45",
+      "attempt": 1,
+      "checkpoint_note": "Local negative guidance fixtures passed; deployed revocation remains unverified."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Fail evidence on missing attempt or owned-fixture cleanup receipt",
+      "status": "done",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v07_retirement.py"
+      ],
+      "note": "Local evidence rejection fixtures passed. New integrations verify cleanup after setup/save interruption, lost cleanup responses, safe retry and rejection of unrelated work.",
+      "planStep": {
+        "id": "P3",
+        "title": "Verify safe recovery and owned-fixture cleanup"
+      },
+      "started_at": "2026-10-20T20:56:40.445Z",
+      "finished_at": "2026-10-20T20:56:40.445Z",
+      "run_id": "orch:c6a6abd1-7ffa-59a9-bead-6e5f401d9a45",
+      "attempt": 1,
+      "checkpoint_note": "Local evidence rejection fixtures passed. New integrations verify cleanup after setup/save interruption, lost cleanup responses, safe retry and rejection of unrelated work."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Observe cross-client live resume, revocation and recovery cleanup",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Deferred to the assigned verification owner; requires protected real peer/provider fixtures and authorized cleanup.",
+      "planStep": {
+        "id": "P3",
+        "title": "Verify safe recovery and owned-fixture cleanup"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred to the assigned verification owner; requires protected real peer/provider fixtures and authorized cleanup."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Expose explicit live_guidance_resume selection",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/test_v07.py"
+      ],
+      "note": "Existing opt-in selector for pinned private recovery reports preserved.",
+      "planStep": {
+        "id": "P3",
+        "title": "Verify safe recovery and owned-fixture cleanup"
+      },
+      "commits": [
+        "07a78f5"
+      ],
+      "started_at": "2026-10-20T20:59:50.312Z",
+      "finished_at": "2026-10-20T21:03:07.688Z",
+      "run_id": "orch:c6a6abd1-7ffa-59a9-bead-6e5f401d9a45",
+      "attempt": 1,
+      "checkpoint_note": "Existing opt-in selector for pinned private recovery reports preserved."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Check fixture-based resume selector and failed cleanup handling",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v07.py"
+      ],
+      "note": "Local scope, stale-readback and failed-cleanup fixtures passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Verify safe recovery and owned-fixture cleanup"
+      },
+      "started_at": "2026-10-20T21:03:07.688Z",
+      "finished_at": "2026-10-20T21:03:07.688Z",
+      "run_id": "orch:c6a6abd1-7ffa-59a9-bead-6e5f401d9a45",
+      "attempt": 1,
+      "checkpoint_note": "Local scope, stale-readback and failed-cleanup fixtures passed."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Assemble versioned combined evidence with separate client artifacts and every attempt",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/product_v07_evidence.py"
+      ],
+      "note": "Existing private versioned packet assembler preserved; no live packet published.",
+      "planStep": {
+        "id": "P4",
+        "title": "Publish evidence that can support one human decision"
+      },
+      "commits": [
+        "9bf26fa"
+      ],
+      "started_at": "2026-10-20T21:03:07.688Z",
+      "finished_at": "2026-10-20T21:09:08.913Z",
+      "run_id": "orch:c6a6abd1-7ffa-59a9-bead-6e5f401d9a45",
+      "attempt": 1,
+      "checkpoint_note": "Existing private versioned packet assembler preserved; no live packet published."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Reject packet with missing revisions, required artifacts, failed attempts or cleanup",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_v07_evidence.py"
+      ],
+      "note": "Synthetic packet rejection fixtures passed; these are not live evidence.",
+      "planStep": {
+        "id": "P4",
+        "title": "Publish evidence that can support one human decision"
+      },
+      "started_at": "2026-10-20T21:09:08.913Z",
+      "finished_at": "2026-10-20T21:09:08.913Z",
+      "run_id": "orch:c6a6abd1-7ffa-59a9-bead-6e5f401d9a45",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic packet rejection fixtures passed; these are not live evidence."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Publish actual versioned packet with live UI, CLI and API observations",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Deferred to the assigned verification owner; requires live runs, verified cleanup and artifact revisions.",
+      "planStep": {
+        "id": "P4",
+        "title": "Publish evidence that can support one human decision"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred to the assigned verification owner; requires live runs, verified cleanup and artifact revisions."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Link exact packet revision to the existing single BOLT decision path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/product_v07_evidence.py"
+      ],
+      "note": "Existing pending review binding preserved; no human decision recorded.",
+      "planStep": {
+        "id": "P4",
+        "title": "Publish evidence that can support one human decision"
+      },
+      "commits": [
+        "d273ab5"
+      ],
+      "started_at": "2026-10-20T21:09:08.913Z",
+      "finished_at": "2026-10-20T21:12:10.421Z",
+      "run_id": "orch:c6a6abd1-7ffa-59a9-bead-6e5f401d9a45",
+      "attempt": 1,
+      "checkpoint_note": "Existing pending review binding preserved; no human decision recorded."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Verify packet revision and ADP decision linkage for human review",
+      "status": "blocked",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Deferred to the human acceptance owner after actual packet publication; local tests and PR merge do not establish acceptance.",
+      "planStep": {
+        "id": "P4",
+        "title": "Publish evidence that can support one human decision"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred to the human acceptance owner after actual packet publication; local tests and PR merge do not establish acceptance."
+    },
+    {
+      "id": "SCN-04-t2",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Reject mismatched packet and plan review bindings in local fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_v07_evidence.py"
+      ],
+      "note": "Local pending, incomplete and tampered-binding fixtures passed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Publish evidence that can support one human decision"
+      },
+      "started_at": "2026-10-20T21:12:10.421Z",
+      "finished_at": "2026-10-20T21:12:10.421Z",
+      "run_id": "orch:c6a6abd1-7ffa-59a9-bead-6e5f401d9a45",
+      "attempt": 1,
+      "checkpoint_note": "Local pending, incomplete and tampered-binding fixtures passed."
+    }
+  ]
+}

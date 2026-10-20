@@ -87,6 +87,29 @@ it('requires a deliberate metered choice and displays only reviewable suggestion
   expect(await screen.findByText(/Model unavailable. No missing steps/)).toBeInTheDocument();
 });
 
+it('restores only server-authorized pending proposals after interruption or CLI handoff', async () => {
+  const proposal = { id: 'pending-1', base_revision: 1, product: { purpose: 'Review before saving' },
+    remaining_paths: ['/product/purpose'], expires_at: '2099-01-01T00:00:00Z' };
+  const safe = { ...proposal, id: 'safe-1', product: { goals: ['Keep unrelated suggestion'] },
+    remaining_paths: ['/product/goals'] };
+  const pending = { ...saved, proposals: [proposal, safe] };
+  vi.mocked(getOnboarding).mockResolvedValue(pending);
+  sessionStorage.setItem('product-onboarding:org-1:actor-1:product-1:project-1', saved.id);
+  const view = render(<ProductOnboarding {...props} />);
+  expect(await screen.findByText('Proposal pending-1 at revision 1')).toBeInTheDocument();
+  expect(screen.getByText('Remaining paths: /product/purpose')).toBeInTheDocument();
+  expect(screen.getByText(/Review before saving/)).toBeInTheDocument();
+  expect(guideOnboarding).not.toHaveBeenCalled();
+  view.unmount();
+  vi.mocked(getOnboarding).mockResolvedValue({ ...pending, proposals: [safe] });
+  render(<ProductOnboarding {...props} />);
+  await screen.findByText(/Session saved-session · Revision 1/);
+  await screen.findByText('Proposal safe-1 at revision 1');
+  expect(screen.queryByText(/Review before saving/)).not.toBeInTheDocument();
+  expect(screen.getByText(/Keep unrelated suggestion/)).toBeInTheDocument();
+  expect(guideOnboarding).not.toHaveBeenCalled();
+});
+
 it('edits a proposed allocation and displays confirmed Financials without converting its decimal', async () => {
   render(<ProductOnboarding {...props} />);
   fireEvent.click(screen.getByRole('button', { name: 'Start or resume onboarding' }));

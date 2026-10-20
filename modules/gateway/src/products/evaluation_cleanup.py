@@ -79,9 +79,19 @@ async def retire_run_product(db: AsyncSession, manifest: dict) -> dict:
         and isinstance(body, dict)
         and body.get("name") in tuple(f"eval-product-{run_id}-{case}" for case in ("resume_ui", "resume_cli", "progress", "recovery"))
     )
+    guidance_starting_point = next(
+        (
+            starting_point
+            for starting_point in ("idea", "existing_assets", "running_product")
+            if re.fullmatch(r"product-[1-9][0-9]{0,19}-[1-9][0-9]{0,5}", run_id)
+            and isinstance(body, dict)
+            and body.get("name") == f"eval-product-{run_id}-guidance_{starting_point}"
+        ),
+        None,
+    )
     require(
         isinstance(body, dict)
-        and (body.get("name") in (f"eval-product-{run_id}", f"Owned Product {run_id}") or resume_fixture)
+        and (body.get("name") in (f"eval-product-{run_id}", f"Owned Product {run_id}") or resume_fixture or guidance_starting_point)
         and body.get("starting_point") == "idea"
         and body.get("project") == {"mode": "create"}
         and create.request_hash == hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
@@ -139,17 +149,35 @@ async def retire_run_product(db: AsyncSession, manifest: dict) -> dict:
             )
         )
     ).all()
-    resume_operations = {op.id: op for op in operations if resume_fixture and op.operation in ("startOnboarding", "updateStep")}
+    onboarding_operations = {
+        op.id: op for op in operations if (resume_fixture or guidance_starting_point) and op.operation in ("startOnboarding", "updateStep")
+    }
+    guidance_updates = {op.id: op for op in operations if guidance_starting_point and op.operation == "updateProduct"}
     require(
         all(
             op.actor_id == actor_id
             and op.project_id == project.id
-            and (op.operation in ("createProduct", "updateProduct", "changeLifecycle") or op.id in resume_operations)
+            and (op.operation in ("createProduct", "updateProduct", "changeLifecycle") or op.id in onboarding_operations)
             for op in operations
         ),
         "Product fixture has an unknown or external operation",
     )
-    for operation in resume_operations.values():
+    for operation in guidance_updates.values():
+        request = operation.request
+        require(
+            guidance_starting_point in ("existing_assets", "running_product")
+            and operation.state == "succeeded"
+            and operation.binding_id is None
+            and operation.provider_operation_id is None
+            and isinstance(operation.receipt, dict)
+            and isinstance(request, dict)
+            and request.get("product_id") == product.id
+            and request.get("project_id") == project.id
+            and request.get("patch") == {"starting_point": guidance_starting_point}
+            and operation.request_hash == hashlib.sha256(json.dumps(request, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
+            "Product fixture has an unsafe guidance starting-point update",
+        )
+    for operation in onboarding_operations.values():
         request = operation.request
         require(
             operation.state == "succeeded"
@@ -175,6 +203,12 @@ async def retire_run_product(db: AsyncSession, manifest: dict) -> dict:
         intent = request.get("request")
         if operation.operation == "startOnboarding":
             safe_intent = intent == {"mode": "direct", "selected_binding_ids": []}
+        elif guidance_starting_point:
+            safe_intent = (
+                request.get("session_id") == session.id
+                and request.get("step_id") == "information"
+                and intent == {"action": "save", "product": {"purpose": "Confirmed by direct edit"}}
+            )
         else:
             safe_intent = (
                 request.get("session_id") == session.id
@@ -208,6 +242,13 @@ async def retire_run_product(db: AsyncSession, manifest: dict) -> dict:
         "/product/archived_at",
         "/fixture_cleanup",
     }
+    operation_paths = {
+        operation_id: (
+            {"/steps/information", "/product/purpose"} if guidance_starting_point else allowed_paths | {"/steps/financials", "/project/configuration"}
+        )
+        for operation_id in onboarding_operations
+    }
+    operation_paths.update({operation_id: {"/product/starting_point"} for operation_id in guidance_updates})
     require(
         all(
             change.actor_id == actor_id
@@ -225,8 +266,7 @@ async def retire_run_product(db: AsyncSession, manifest: dict) -> dict:
                 )
             )
             and change.operation_id in {op.id for op in operations}
-            and set(change.changed_paths)
-            <= (allowed_paths | {"/steps/financials", "/project/configuration"} if change.operation_id in resume_operations else allowed_paths)
+            and set(change.changed_paths) <= operation_paths.get(change.operation_id, allowed_paths)
             for change in changes
         ),
         "Product fixture has external or configured history",
@@ -241,6 +281,16 @@ async def retire_run_product(db: AsyncSession, manifest: dict) -> dict:
         and project.execution_policy_ref is None
         and project.budget_policy_ref is None,
         "Product fixture has configured or provider resources",
+    )
+    require(
+        not guidance_starting_point
+        or (
+            product.starting_point == (guidance_starting_point if guidance_updates else "idea")
+            and product.name == body["name"]
+            and product.purpose in (body.get("purpose"), "Confirmed by direct edit")
+            and product.intended_users == body.get("intended_users")
+        ),
+        "Product fixture differs from the guidance journey",
     )
     receipt = create.receipt or {}
     if receipt.get("fixture_removed") is True:

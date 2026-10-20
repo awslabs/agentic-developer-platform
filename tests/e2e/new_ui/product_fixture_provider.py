@@ -38,6 +38,7 @@ class BrowserFixtureProvider:
                                         headers=self.headers(control), timeout=30_000))
         if admin.get("verified") is not True or admin.get("role") != "platform_admin":
             raise ValueError("fixture control session is not a verified administrator")
+        self.usage_control = control
         tenant = checked_json(request.get(
             base_url + "/api/api/admin/identity/organizations/" + quote(self.binding["tenant_id"], safe=""),
             headers=self.headers(control), timeout=30_000,
@@ -122,7 +123,8 @@ class BrowserFixtureProvider:
             FixtureStore(self.state, case), lambda manifest: self.protected_retire(case, manifest),
             run_id=self.run_id, tenant_id=self.binding["tenant_id"], actor_id=self.binding["actor_id"],
             source_revision=self.binding["source_revision"], owner_token=self.owner["access_token"], request_body=document["request"],
-            name_suffix="-" + case if case in ("resume_ui", "resume_cli", "progress", "recovery") else "",
+            name_suffix="-" + case if case in ("resume_ui", "resume_cli", "progress", "recovery",
+                                               "guidance_idea", "guidance_existing_assets", "guidance_running_product") else "",
         )
 
     def cleanup(self, case, request):
@@ -143,7 +145,9 @@ class BrowserFixtureProvider:
 
     @contextmanager
     def fixture(self, case, record):
-        if case not in ("create", "conflict", "evidence", "resume_ui", "resume_cli", "progress", "recovery") or case in self.state.document["cases"]:
+        guidance_cases = {"guidance_idea": "idea", "guidance_existing_assets": "existing_assets",
+                          "guidance_running_product": "running_product"}
+        if case not in ("create", "conflict", "evidence", "resume_ui", "resume_cli", "progress", "recovery", *guidance_cases) or case in self.state.document["cases"]:
             raise ValueError("recover the original case instead of creating another browser intent")
         value = deepcopy(self.state.document)
         value["cases"][case] = {"before": self.snapshot(), "document": None, "manifest": None}
@@ -157,13 +161,24 @@ class BrowserFixtureProvider:
         }
         try:
             if case != "create":
-                name = "eval-product-" + self.run_id + ("-" + case if case in ("resume_ui", "resume_cli", "progress", "recovery") else "")
+                name = "eval-product-" + self.run_id + ("-" + case if case in ("resume_ui", "resume_cli", "progress", "recovery", *guidance_cases) else "")
                 body = {"name": name, "purpose": "Verify saved Product workspace information",
                         "intended_users": ["Maintainers"], "starting_point": "idea", "project": {"mode": "create"}}
                 run = self.run(case, {"request": body})
                 key = uuid4().hex
                 run.record_intent(body, key)
                 fixture.update(run.reconcile(self.request, self.base_url), intent_key=key)
+                if case in guidance_cases and guidance_cases[case] != "idea":
+                    scope = (f"/api/v1/products/{quote(fixture['product_id'], safe='')}/projects/"
+                             f"{quote(fixture['project_id'], safe='')}")
+                    current = checked_json(record.request(self.request).get(
+                        self.base_url + scope, headers=self.headers(self.observer), timeout=30_000))
+                    updated = checked_json(record.request(self.request).patch(
+                        self.base_url + scope, headers={**self.headers(self.owner),
+                            "Idempotency-Key": uuid4().hex, "If-Profile-Revision": str(current["revision"])},
+                        data={"starting_point": guidance_cases[case]}, timeout=30_000))
+                    if updated["revision"] != current["revision"] + 1 or updated["product"]["starting_point"] != guidance_cases[case]:
+                        raise ValueError("Guided fixture starting point was not saved")
             yield fixture
         finally:
             receipt = self.cleanup(case, record.request(self.request))

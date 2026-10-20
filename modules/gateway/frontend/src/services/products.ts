@@ -182,6 +182,7 @@ export interface OnboardingSession {
   state: string;
   steps: Record<'information' | 'basic' | 'advanced' | 'financials', { status: string; reason?: string }>;
   progress: { completed: number; applicable: number; percentage: number; maturity: string };
+  proposals?: OnboardingProposal[];
 }
 
 export const startOnboarding = (productId: string, projectId: string, revision: number, receipt = productReceipt()) =>

@@ -19,7 +19,8 @@ class ProductRun:
             raise ValueError("Product run requires the reviewed three-field create request")
         if not isinstance(request_body.get("name"), str) or not request_body["name"] or not isinstance(request_body.get("purpose"), str) or not request_body["purpose"] or not isinstance(request_body.get("intended_users"), list) or not request_body["intended_users"]:
             raise ValueError("Product run requires all three fields before mutation")
-        if (name_suffix not in ("", "-resume_ui", "-resume_cli", "-progress", "-recovery")
+        if (name_suffix not in ("", "-resume_ui", "-resume_cli", "-progress", "-recovery",
+                                "-guidance_idea", "-guidance_existing_assets", "-guidance_running_product")
                 or set(request_body) != {"name", "purpose", "intended_users", "starting_point", "project"}
                 or request_body["name"] != f"eval-product-{run_id}{name_suffix}"):
             raise ValueError("Product create name differs from the protected V01 run")
