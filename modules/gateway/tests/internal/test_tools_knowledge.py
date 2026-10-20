@@ -157,6 +157,35 @@ async def test_real_edge_proof_and_signature_forward_only_current_owned_identity
     assert set(bridge.forwards[0][2]) == {"x-adp-door-identity", "content-type", "accept"}
 
 
+@pytest.mark.parametrize(
+    "metadata", [None, {}, {"progressToken": "progress-one", "principal": {"user_id": "foreign"}, "arguments": {"query": "foreign"}}]
+)
+async def test_mcp_metadata_preserves_signed_arguments_and_owned_identity(bridge, metadata):
+    body = packet()
+    body["params"]["_meta"] = metadata
+    response = await bridge.client.post(mediator.PATH, json=body, headers=HEADERS)
+    assert response.status_code == 200
+    assert bridge.identities == [PRINCIPAL] and len(bridge.checks) == 1
+    forwarded = json.loads(bridge.forwards[0][3])
+    assert forwarded["params"] == {"name": "search", "arguments": {"query": "own-sentinel"}}
+    assert "foreign" not in response.text
+
+
+@pytest.mark.parametrize("fault", ["changed_arguments", "assertion_only_in_metadata", "unsigned_parameter"])
+async def test_metadata_cannot_replace_signed_authority_or_admit_extra_parameters(bridge, fault):
+    body = packet()
+    body["params"]["_meta"] = {"progressToken": "progress-one", "adp_assertion": body["params"]["arguments"]["adp_assertion"]}
+    if fault == "changed_arguments":
+        body["params"]["arguments"]["query"] = "foreign"
+    elif fault == "assertion_only_in_metadata":
+        del body["params"]["arguments"]["adp_assertion"]
+    else:
+        body["params"]["principal"] = PRINCIPAL
+    response = await bridge.client.post(mediator.PATH, json=body, headers=HEADERS)
+    assert response.status_code == (400 if fault == "unsigned_parameter" else 403)
+    assert not bridge.forwards and not bridge.identities and not bridge.deployed.writes
+
+
 async def test_valid_assertion_claims_once_and_denies_replay_before_door(bridge):
     body = packet()
     first = await bridge.client.post(mediator.PATH, json=body, headers=HEADERS)
@@ -398,14 +427,16 @@ async def test_unadmitted_actions_never_spend_or_write_without_durable_replay(br
     assert not bridge.forwards and not bridge.identities and not bridge.deployed.writes
 
 
-async def test_metadata_publishes_actual_schema_without_human_or_policy_grant(bridge):
-    response = await bridge.client.post(mediator.PATH, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}, headers=HEADERS)
+@pytest.mark.parametrize("params", [{}, {"_meta": {"progressToken": "catalogue-one"}}])
+async def test_metadata_publishes_actual_schema_without_human_or_policy_grant(bridge, params):
+    response = await bridge.client.post(mediator.PATH, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": params}, headers=HEADERS)
     assert response.status_code == 200
     assert response.json()["result"]["tools"][0]["name"] == "search"
     assert "adp_assertion" in response.json()["result"]["tools"][0]["inputSchema"]["properties"]
     assert not bridge.identities and not bridge.checks and len(bridge.deployed.writes) == 1
     document = json.loads(bridge.deployed.writes[0]["Item"]["document"]["S"])
     assert document["tools"] == TOOLS and "adp_assertion" not in json.dumps(document)
+    assert json.loads(bridge.forwards[0][3])["params"] == {}
 
 
 async def test_seven_verb_native_listing_is_published_without_hidden_transport_argument(bridge, monkeypatch):

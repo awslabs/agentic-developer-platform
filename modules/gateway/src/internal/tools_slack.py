@@ -18,6 +18,7 @@ from starlette.responses import JSONResponse, Response
 from src.agentauth.knowledge_service import bounded_body
 from src.auth.connections_routes import get_identity_client
 from src.internal.credential_routes import _identity_access_token
+from src.internal.mcp_params import operation_params
 from src.internal.slack_oauth import selected_slack_connection
 from src.internal.slack_poster import approved_post_fixture, configured_post_fixture, fixture_text, post_slack_fixture
 from src.internal.slack_reader import SlackIdentityObservation, read_slack_user
@@ -82,7 +83,7 @@ async def claim_receipt(claims, *, operation="get_user", run_marker=None):
 
 
 async def serve(packet, runtime):
-    method, request_id, params = packet["method"], packet.get("id"), packet.get("params", {})
+    method, request_id, params = packet["method"], packet.get("id"), operation_params(packet)
     deployment = await asyncio.to_thread(current_binding, metadata_only=method != "tools/call", namespace="slack")
     if method == "initialize":
         if not isinstance(params, dict) or params.get("protocolVersion") not in {"2024-11-05", "2025-03-26", "2025-06-18"}:

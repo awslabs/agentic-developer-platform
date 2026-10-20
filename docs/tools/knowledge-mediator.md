@@ -34,6 +34,13 @@ argument is stripped before Door dispatch. Any run or
 workload binding is refused until the original run authority can be revalidated;
 no human or worker identity is synthesized.
 
+Private Knowledge, GitHub, Jira and Slack mediators accept the optional MCP
+`params._meta` object (or a serialized null) for transport metadata such as
+progress tokens. It is removed before method validation and never becomes tool
+arguments, caller authority or downstream provider input. Other extra operation
+parameters and malformed metadata remain refused; signed argument and request-ID
+checks are unchanged.
+
 The mediator locks the current human User, active non-revoked tenant membership,
 canonical team membership, and real linked GitHub identity. It derives Cognito
 owner subject and optional GitHub login from those rows. It never maps platform

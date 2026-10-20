@@ -33,6 +33,7 @@ from src.agentauth.envelope import EnvelopeError
 from src.agentauth.knowledge_service import bounded_body, door_config, forward_door
 from src.auth.agent_registry import parse_assumed_role_arn
 from src.auth.caller_provenance import verified_caller_identity
+from src.internal.mcp_params import operation_params
 from src.internal.tool_entitlements import effective_entitlement
 from src.internal.tools_dynamic_catalogue import canonical, publish_catalogue, target_binding, validate_tools
 from src.internal.tools_policy import ToolsPolicyStore
@@ -303,7 +304,7 @@ def require_read_admission(operation, arguments):
 async def _serve(request: Request, packet: dict, runtime):
     method, request_id = packet["method"], packet.get("id")
     binding = await asyncio.to_thread(current_binding, metadata_only=method != "tools/call")
-    params = packet.get("params", {})
+    params = operation_params(packet)
     if method == "initialize":
         if not isinstance(params, dict) or params.get("protocolVersion") not in {"2024-11-05", "2025-03-26", "2025-06-18"}:
             raise HTTPException(400, "unsupported MCP initialization")

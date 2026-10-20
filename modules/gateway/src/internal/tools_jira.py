@@ -21,6 +21,7 @@ from src.internal.credential_routes import _identity_access_token
 from src.internal.github_oauth import canonical
 from src.internal.jira_oauth import protected_sites, selected_jira_connection
 from src.internal.jira_provider import CLOUD_ID, ISSUE_ID, ISSUE_KEY, observe_jira_sites, observe_jira_user, read_jira_issue, select_jira_site
+from src.internal.mcp_params import operation_params
 from src.internal.tools_dynamic_catalogue import publish_catalogue
 from src.internal.tools_human_authority import current_tools_human
 from src.internal.tools_knowledge import check_fresh, check_policy, current_binding, require_transport, verify_facade
@@ -72,7 +73,7 @@ async def claim_receipt(claims):
 
 
 async def serve(packet, runtime):
-    method, request_id, params = packet["method"], packet.get("id"), packet.get("params", {})
+    method, request_id, params = packet["method"], packet.get("id"), operation_params(packet)
     deployment = await asyncio.to_thread(current_binding, metadata_only=method != "tools/call", namespace="jira")
     if method == "initialize":
         if not isinstance(params, dict) or params.get("protocolVersion") not in {"2024-11-05", "2025-03-26", "2025-06-18"}:
