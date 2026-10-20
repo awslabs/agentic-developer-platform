@@ -1,0 +1,934 @@
+{
+  "version": 2,
+  "issue": 8256,
+  "updated_at": "2026-10-20T19:19:13.161Z",
+  "node_address": "product-onboarding-8141/epic-8141/b05-build/v06",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "source-reuse",
+      "title": "Verify discovered sources retain their real identities without changing providers",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-01-t2",
+        "AC-01-t3"
+      ],
+      "completed": 6,
+      "total": 8
+    },
+    {
+      "id": "source-status",
+      "title": "Report partial, expired, and revoked connections truthfully across clients",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4",
+        "AC-02-t5",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-02-t2"
+      ],
+      "completed": 8,
+      "total": 10
+    },
+    {
+      "id": "source-recovery",
+      "title": "Resume discovery safely and clean up only owned selections",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4",
+        "AC-03-t5",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-03-t2"
+      ],
+      "completed": 8,
+      "total": 10
+    },
+    {
+      "id": "evidence",
+      "title": "Publish complete evidence for one human decision on the combined BOLT",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "SCN-04-c1",
+        "SCN-04-t1",
+        "SCN-04-t2"
+      ],
+      "completed": 4,
+      "total": 6
+    },
+    {
+      "id": "merge-repair",
+      "title": "Preserve both branches and clear reproduced integration-check failures",
+      "status": "done",
+      "taskIds": [
+        "REVIEW-lint-repair",
+        "REVIEW-merge-validation"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Implement native-ID source discovery and verification checks",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/source_reuse.py"
+      ],
+      "note": "Existing completed implementation preserved.",
+      "planStep": {
+        "id": "source-reuse",
+        "title": "Verify discovered sources retain their real identities without changing providers"
+      },
+      "commits": [
+        "ce4158a"
+      ],
+      "started_at": "2026-10-20T18:10:42.937Z",
+      "finished_at": "2026-10-20T18:13:21.416Z",
+      "run_id": "orch:334a714c-f20b-5c7d-a395-d6cdc6f6ca9b",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed implementation preserved."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire repository and AWS discovery checks into API, CLI, and browser paths",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i13.py",
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductSources.test.tsx"
+      ],
+      "note": "Existing implementation preserved; import ordering corrected without changing assertions.",
+      "planStep": {
+        "id": "source-reuse",
+        "title": "Verify discovered sources retain their real identities without changing providers"
+      },
+      "commits": [
+        "1096a5b"
+      ],
+      "started_at": "2026-10-20T18:13:21.416Z",
+      "finished_at": "2026-10-20T18:19:10.513Z",
+      "run_id": "orch:334a714c-f20b-5c7d-a395-d6cdc6f6ca9b",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; import ordering corrected without changing assertions."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run local fixture tests for native IDs, no repeated questions, and read-only selection",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_source_reuse.py"
+      ],
+      "note": "Passed within the 125-test local scenario/evidence run.",
+      "planStep": {
+        "id": "source-reuse",
+        "title": "Verify discovered sources retain their real identities without changing providers"
+      },
+      "started_at": "2026-10-20T18:13:21.416Z",
+      "finished_at": "2026-10-20T18:13:21.416Z",
+      "run_id": "orch:334a714c-f20b-5c7d-a395-d6cdc6f6ca9b",
+      "attempt": 1,
+      "checkpoint_note": "Passed within the 125-test local scenario/evidence run."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run live read-only source reuse checks with independent provider observation",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged post-deployment task: verification owner needs compatible deployed artifacts and authorized fixtures.",
+      "planStep": {
+        "id": "source-reuse",
+        "title": "Verify discovered sources retain their real identities without changing providers"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged post-deployment task: verification owner needs compatible deployed artifacts and authorized fixtures."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Expose bounded live source-reuse scenario with revision and cleanup recording",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/test_v06.py",
+        "tests/e2e/product_onboarding/conftest.py"
+      ],
+      "note": "Existing completed implementation preserved.",
+      "planStep": {
+        "id": "source-reuse",
+        "title": "Verify discovered sources retain their real identities without changing providers"
+      },
+      "commits": [
+        "d554350"
+      ],
+      "started_at": "2026-10-20T18:19:10.513Z",
+      "finished_at": "2026-10-20T18:24:59.026Z",
+      "run_id": "orch:334a714c-f20b-5c7d-a395-d6cdc6f6ca9b",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed implementation preserved."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run local scenario-contract tests with protected fixture controls",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v06.py"
+      ],
+      "note": "Local contract tests passed; live selector remained skipped.",
+      "planStep": {
+        "id": "source-reuse",
+        "title": "Verify discovered sources retain their real identities without changing providers"
+      },
+      "started_at": "2026-10-20T18:24:59.026Z",
+      "finished_at": "2026-10-20T18:24:59.026Z",
+      "run_id": "orch:334a714c-f20b-5c7d-a395-d6cdc6f6ca9b",
+      "attempt": 1,
+      "checkpoint_note": "Local contract tests passed; live selector remained skipped."
+    },
+    {
+      "id": "SCN-01-t2",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Execute live_sources_reuse against deployed clients and read-only fixtures",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Unchanged post-deployment task: verification owner supplies actual client/provider observations and cleanup receipts.",
+      "planStep": {
+        "id": "source-reuse",
+        "title": "Verify discovered sources retain their real identities without changing providers"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged post-deployment task: verification owner supplies actual client/provider observations and cleanup receipts."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Check coverage, observed expiry, and revoked readiness across source surfaces",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/source_status.py"
+      ],
+      "note": "Existing behavior preserved; formatting corrected.",
+      "planStep": {
+        "id": "source-status",
+        "title": "Report partial, expired, and revoked connections truthfully across clients"
+      },
+      "commits": [
+        "aa66726"
+      ],
+      "started_at": "2026-10-20T18:24:59.026Z",
+      "finished_at": "2026-10-20T18:27:39.951Z",
+      "run_id": "orch:334a714c-f20b-5c7d-a395-d6cdc6f6ca9b",
+      "attempt": 1,
+      "checkpoint_note": "Existing behavior preserved; formatting corrected."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Wire status checks across source, profile, export, and session surfaces",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_v06_source_surfaces.py"
+      ],
+      "note": "Existing behavior preserved; formatting corrected.",
+      "planStep": {
+        "id": "source-status",
+        "title": "Report partial, expired, and revoked connections truthfully across clients"
+      },
+      "commits": [
+        "196f63d"
+      ],
+      "started_at": "2026-10-20T18:27:39.951Z",
+      "finished_at": "2026-10-20T18:31:38.584Z",
+      "run_id": "orch:334a714c-f20b-5c7d-a395-d6cdc6f6ca9b",
+      "attempt": 1,
+      "checkpoint_note": "Existing behavior preserved; formatting corrected."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run local clock-controlled expiry and status tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_v06_source_surfaces.py"
+      ],
+      "note": "Passed in the post-repair affected gateway run.",
+      "planStep": {
+        "id": "source-status",
+        "title": "Report partial, expired, and revoked connections truthfully across clients"
+      },
+      "started_at": "2026-10-20T18:31:38.584Z",
+      "finished_at": "2026-10-20T18:31:38.584Z",
+      "run_id": "orch:334a714c-f20b-5c7d-a395-d6cdc6f6ca9b",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the post-repair affected gateway run."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run local unavailable-connection coverage test",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_v06_source_status.py"
+      ],
+      "note": "Passed in the post-repair affected gateway run.",
+      "planStep": {
+        "id": "source-status",
+        "title": "Report partial, expired, and revoked connections truthfully across clients"
+      },
+      "started_at": "2026-10-20T18:27:39.951Z",
+      "finished_at": "2026-10-20T18:27:39.951Z",
+      "run_id": "orch:334a714c-f20b-5c7d-a395-d6cdc6f6ca9b",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the post-repair affected gateway run."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run local partial-connection coverage test",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_v06_source_status.py"
+      ],
+      "note": "Passed in the post-repair affected gateway run.",
+      "planStep": {
+        "id": "source-status",
+        "title": "Report partial, expired, and revoked connections truthfully across clients"
+      },
+      "started_at": "2026-10-20T18:27:39.951Z",
+      "finished_at": "2026-10-20T18:27:39.951Z",
+      "run_id": "orch:334a714c-f20b-5c7d-a395-d6cdc6f6ca9b",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the post-repair affected gateway run."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run local revoked-detail nondisclosure test",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_v06_source_surfaces.py"
+      ],
+      "note": "Passed in the post-repair affected gateway run.",
+      "planStep": {
+        "id": "source-status",
+        "title": "Report partial, expired, and revoked connections truthfully across clients"
+      },
+      "started_at": "2026-10-20T18:31:38.584Z",
+      "finished_at": "2026-10-20T18:31:38.584Z",
+      "run_id": "orch:334a714c-f20b-5c7d-a395-d6cdc6f6ca9b",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the post-repair affected gateway run."
+    },
+    {
+      "id": "AC-02-t5",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Observe live status transitions independently on deployed surfaces",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged post-deployment task: verification owner needs deployed artifacts and authorized status-transition fixtures.",
+      "planStep": {
+        "id": "source-status",
+        "title": "Report partial, expired, and revoked connections truthfully across clients"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged post-deployment task: verification owner needs deployed artifacts and authorized status-transition fixtures."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Expose bounded live source-status scenario with observed-time recording",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/test_v06_status.py"
+      ],
+      "note": "Existing completed implementation preserved.",
+      "planStep": {
+        "id": "source-status",
+        "title": "Report partial, expired, and revoked connections truthfully across clients"
+      },
+      "commits": [
+        "b3f790d"
+      ],
+      "started_at": "2026-10-20T18:31:38.584Z",
+      "finished_at": "2026-10-20T18:34:24.692Z",
+      "run_id": "orch:334a714c-f20b-5c7d-a395-d6cdc6f6ca9b",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed implementation preserved."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run local scenario-contract tests using pinned clock and source fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v06_status.py"
+      ],
+      "note": "Local scenario tests passed; live selection remained skipped.",
+      "planStep": {
+        "id": "source-status",
+        "title": "Report partial, expired, and revoked connections truthfully across clients"
+      },
+      "started_at": "2026-10-20T18:34:24.692Z",
+      "finished_at": "2026-10-20T18:34:24.692Z",
+      "run_id": "orch:334a714c-f20b-5c7d-a395-d6cdc6f6ca9b",
+      "attempt": 1,
+      "checkpoint_note": "Local scenario tests passed; live selection remained skipped."
+    },
+    {
+      "id": "SCN-02-t2",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Execute live_source_status and record independent deployed observations",
+      "status": "blocked",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Unchanged post-deployment task: verification owner supplies real-client and independent-provider reports.",
+      "planStep": {
+        "id": "source-status",
+        "title": "Report partial, expired, and revoked connections truthfully across clients"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged post-deployment task: verification owner supplies real-client and independent-provider reports."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Check cursor resume, repeat verification, unlink, and owned cleanup",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/source_recovery.py",
+        "modules/gateway/tests/products/test_v06_recovery.py"
+      ],
+      "note": "Existing behavior preserved; formatting corrected.",
+      "planStep": {
+        "id": "source-recovery",
+        "title": "Resume discovery safely and clean up only owned selections"
+      },
+      "commits": [
+        "76e4b49"
+      ],
+      "started_at": "2026-10-20T18:34:24.692Z",
+      "finished_at": "2026-10-20T18:40:05.159Z",
+      "run_id": "orch:334a714c-f20b-5c7d-a395-d6cdc6f6ca9b",
+      "attempt": 1,
+      "checkpoint_note": "Existing behavior preserved; formatting corrected."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Wire interrupted discovery and cleanup checks to live client paths",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_v06_recovery.py",
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductSources.test.tsx"
+      ],
+      "note": "Existing completed implementation preserved.",
+      "planStep": {
+        "id": "source-recovery",
+        "title": "Resume discovery safely and clean up only owned selections"
+      },
+      "commits": [
+        "07a2375"
+      ],
+      "started_at": "2026-10-20T18:40:05.159Z",
+      "finished_at": "2026-10-20T18:45:41.037Z",
+      "run_id": "orch:334a714c-f20b-5c7d-a395-d6cdc6f6ca9b",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed implementation preserved."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run local cursor-resume and repeat-verification tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_v06_recovery.py",
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductSources.test.tsx"
+      ],
+      "note": "Gateway recovery and mocked frontend tests passed.",
+      "planStep": {
+        "id": "source-recovery",
+        "title": "Resume discovery safely and clean up only owned selections"
+      },
+      "started_at": "2026-10-20T18:45:41.037Z",
+      "finished_at": "2026-10-20T18:45:41.037Z",
+      "run_id": "orch:334a714c-f20b-5c7d-a395-d6cdc6f6ca9b",
+      "attempt": 1,
+      "checkpoint_note": "Gateway recovery and mocked frontend tests passed."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run local duplicate-binding prevention test",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_v06_recovery.py"
+      ],
+      "note": "Passed in the post-repair affected gateway run.",
+      "planStep": {
+        "id": "source-recovery",
+        "title": "Resume discovery safely and clean up only owned selections"
+      },
+      "started_at": "2026-10-20T18:40:05.159Z",
+      "finished_at": "2026-10-20T18:40:05.159Z",
+      "run_id": "orch:334a714c-f20b-5c7d-a395-d6cdc6f6ca9b",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the post-repair affected gateway run."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run local unrelated-confirmed-value preservation test",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_v06_recovery.py"
+      ],
+      "note": "Passed in the post-repair affected gateway run.",
+      "planStep": {
+        "id": "source-recovery",
+        "title": "Resume discovery safely and clean up only owned selections"
+      },
+      "started_at": "2026-10-20T18:40:05.159Z",
+      "finished_at": "2026-10-20T18:40:05.159Z",
+      "run_id": "orch:334a714c-f20b-5c7d-a395-d6cdc6f6ca9b",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the post-repair affected gateway run."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run local owned-only cleanup and shared-provider preservation test",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_v06_recovery.py",
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductSources.test.tsx"
+      ],
+      "note": "Gateway recovery and mocked frontend tests passed; no live cleanup performed.",
+      "planStep": {
+        "id": "source-recovery",
+        "title": "Resume discovery safely and clean up only owned selections"
+      },
+      "started_at": "2026-10-20T18:45:41.037Z",
+      "finished_at": "2026-10-20T18:45:41.037Z",
+      "run_id": "orch:334a714c-f20b-5c7d-a395-d6cdc6f6ca9b",
+      "attempt": 1,
+      "checkpoint_note": "Gateway recovery and mocked frontend tests passed; no live cleanup performed."
+    },
+    {
+      "id": "AC-03-t5",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Observe live recovery, provider state, and owned cleanup",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged post-deployment task: verification owner needs deployed clients and run-owned bindings.",
+      "planStep": {
+        "id": "source-recovery",
+        "title": "Resume discovery safely and clean up only owned selections"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged post-deployment task: verification owner needs deployed clients and run-owned bindings."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Expose bounded live recovery scenario with durable cleanup reporting",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/test_v06.py",
+        "tests/e2e/product_onboarding/conftest.py"
+      ],
+      "note": "Existing completed implementation preserved.",
+      "planStep": {
+        "id": "source-recovery",
+        "title": "Resume discovery safely and clean up only owned selections"
+      },
+      "commits": [
+        "d48eb20"
+      ],
+      "started_at": "2026-10-20T18:45:41.037Z",
+      "finished_at": "2026-10-20T18:50:51.636Z",
+      "run_id": "orch:334a714c-f20b-5c7d-a395-d6cdc6f6ca9b",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed implementation preserved."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run local scenario-contract tests for interruption and recovery controls",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v06_source_recovery.py"
+      ],
+      "note": "Synthetic recovery tests passed; deployed selector remained skipped.",
+      "planStep": {
+        "id": "source-recovery",
+        "title": "Resume discovery safely and clean up only owned selections"
+      },
+      "started_at": "2026-10-20T18:50:51.636Z",
+      "finished_at": "2026-10-20T18:50:51.636Z",
+      "run_id": "orch:334a714c-f20b-5c7d-a395-d6cdc6f6ca9b",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic recovery tests passed; deployed selector remained skipped."
+    },
+    {
+      "id": "SCN-03-t2",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Execute live_source_recovery and independently verify cleanup",
+      "status": "blocked",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Unchanged post-deployment task owned by the assigned verification owner.",
+      "planStep": {
+        "id": "source-recovery",
+        "title": "Resume discovery safely and clean up only owned selections"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged post-deployment task owned by the assigned verification owner."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Assemble versioned evidence packet with revisions, attempts, results, and cleanup",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/product_v06_evidence.py"
+      ],
+      "note": "Existing builder preserved; live packet publication remains pending.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Publish complete evidence for one human decision on the combined BOLT"
+      },
+      "commits": [
+        "15da174"
+      ],
+      "started_at": "2026-10-20T18:50:51.636Z",
+      "finished_at": "2026-10-20T18:57:22.204Z",
+      "run_id": "orch:334a714c-f20b-5c7d-a395-d6cdc6f6ca9b",
+      "attempt": 1,
+      "checkpoint_note": "Existing builder preserved; live packet publication remains pending."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run local packet-completeness and required-evidence rejection tests",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_v06_evidence.py"
+      ],
+      "note": "Passed within the 125-test synthetic scenario/evidence run.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Publish complete evidence for one human decision on the combined BOLT"
+      },
+      "started_at": "2026-10-20T18:57:22.204Z",
+      "finished_at": "2026-10-20T18:57:22.204Z",
+      "run_id": "orch:334a714c-f20b-5c7d-a395-d6cdc6f6ca9b",
+      "attempt": 1,
+      "checkpoint_note": "Passed within the 125-test synthetic scenario/evidence run."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Verify published packet contains live attempts and cleanup after deployment",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Unchanged post-deployment task: verification owner publishes after live checks and cleanup.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Publish complete evidence for one human decision on the combined BOLT"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged post-deployment task: verification owner publishes after live checks and cleanup."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Connect packet revision to combined BOLT decision procedure",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/product_v06_evidence.py"
+      ],
+      "note": "Existing decision-binding implementation preserved; no human decision recorded.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Publish complete evidence for one human decision on the combined BOLT"
+      },
+      "commits": [
+        "472c831"
+      ],
+      "started_at": "2026-10-20T18:57:22.204Z",
+      "finished_at": "2026-10-20T19:02:21.886Z",
+      "run_id": "orch:334a714c-f20b-5c7d-a395-d6cdc6f6ca9b",
+      "attempt": 1,
+      "checkpoint_note": "Existing decision-binding implementation preserved; no human decision recorded."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run local decision-link and packet-revision contract checks",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_v06_evidence.py"
+      ],
+      "note": "Synthetic decision-binding tests passed; not evidence of human acceptance.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Publish complete evidence for one human decision on the combined BOLT"
+      },
+      "started_at": "2026-10-20T19:02:21.886Z",
+      "finished_at": "2026-10-20T19:02:21.886Z",
+      "run_id": "orch:334a714c-f20b-5c7d-a395-d6cdc6f6ca9b",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic decision-binding tests passed; not evidence of human acceptance."
+    },
+    {
+      "id": "SCN-04-t2",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Record human acceptance or rejection against the exact combined packet revision",
+      "status": "blocked",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Unchanged task: human BOLT owner decides after complete live evidence is published.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Publish complete evidence for one human decision on the combined BOLT"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged task: human BOLT owner decides after complete live evidence is published."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run local API, CLI, and browser source wiring, known-ID, and read-only selection tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i13.py",
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductSources.test.tsx"
+      ],
+      "note": "Gateway and mocked frontend tests passed; affected gateway tests passed again after repair.",
+      "planStep": {
+        "id": "source-reuse",
+        "title": "Verify discovered sources retain their real identities without changing providers"
+      },
+      "commits": [
+        "d895b71"
+      ],
+      "started_at": "2026-10-20T18:19:10.513Z",
+      "finished_at": "2026-10-20T18:19:10.513Z",
+      "run_id": "orch:334a714c-f20b-5c7d-a395-d6cdc6f6ca9b",
+      "attempt": 1,
+      "checkpoint_note": "Gateway and mocked frontend tests passed; affected gateway tests passed again after repair."
+    },
+    {
+      "id": "REVIEW-lint-repair",
+      "kind": "code",
+      "criterion": "Required gateway CI",
+      "title": "Correct reproduced import-order and formatting failures without changing behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i13.py",
+        "modules/gateway/tests/products/source_recovery.py",
+        "modules/gateway/tests/products/source_status.py",
+        "modules/gateway/tests/products/test_v06_recovery.py",
+        "modules/gateway/tests/products/test_v06_source_status.py",
+        "modules/gateway/tests/products/test_v06_source_surfaces.py"
+      ],
+      "note": "Mechanical repair applied locally using Ruff 0.9.6 output. Syntax-tree comparison confirmed unchanged code apart from import ordering; no changes staged or committed.",
+      "planStep": {
+        "id": "merge-repair",
+        "title": "Preserve both branches and clear reproduced integration-check failures"
+      },
+      "started_at": "2026-10-20T19:19:13.161Z",
+      "finished_at": "2026-10-20T19:19:13.161Z",
+      "run_id": "b36e1334-707f-5186-ba2c-ed584736a804",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair applied locally using Ruff 0.9.6 output. Syntax-tree comparison confirmed unchanged code apart from import ordering; no changes staged or committed."
+    },
+    {
+      "id": "REVIEW-merge-validation",
+      "kind": "test",
+      "criterion": "Merge compatibility and affected checks",
+      "title": "Verify the prepared merge and repaired source-acceptance tests",
+      "status": "done",
+      "covers": [
+        "REVIEW-lint-repair"
+      ],
+      "files": [],
+      "note": "No unresolved index entries; incoming base files match the base. Gateway 41 passed, post-repair affected gateway 25 passed, scenario/evidence 125 passed with four live skips, frontend 52 passed; TypeScript, scoped Ruff, documentation and whitespace checks passed.",
+      "planStep": {
+        "id": "merge-repair",
+        "title": "Preserve both branches and clear reproduced integration-check failures"
+      },
+      "started_at": "2026-10-20T19:19:13.161Z",
+      "finished_at": "2026-10-20T19:19:13.161Z",
+      "run_id": "b36e1334-707f-5186-ba2c-ed584736a804",
+      "attempt": 1,
+      "checkpoint_note": "No unresolved index entries; incoming base files match the base. Gateway 41 passed, post-repair affected gateway 25 passed, scenario/evidence 125 passed with four live skips, frontend 52 passed; TypeScript, scoped Ruff, documentation and whitespace checks passed."
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 """Repository plans and existing-source adoption through Product routes."""
 
+import asyncio
 import json
 import os
 import subprocess
@@ -18,7 +19,9 @@ from src.product_onboarding.handoffs import verify_repository_plan
 from src.product_onboarding.routes import fingerprint
 from src.products.models import Product, ProductOperation, ProductSourceBinding
 from src.shared.models.vault import ChannelTenantMap
+from tests.products.source_reuse import assert_source_reuse
 from tests.products.test_i01 import HEADERS, REQUEST
+from tests.products.test_i04 import GatewayClient, cli
 from tests.products.test_i08_api import mutation, setup_source
 from tests.products.test_i10 import setup_aws
 
@@ -950,6 +953,7 @@ async def running_product_adoption(test_client, test_engine, db_session, app, so
             "environment": {
                 "account_id": identity["account_id"],
                 "region": identity["default_region"],
+                "role_ref": identity["role_arn"],
                 "source_revision": served_version,
             },
         }
@@ -976,6 +980,19 @@ async def running_product_adoption(test_client, test_engine, db_session, app, so
     assert aws.status_code == 200, aws.text
     selected_environment = aws.json()["items"][0]["resources"][0]
     assert (selected_environment["kind"], selected_environment["source_revision"]) == ("environment", secret.version)
+    assert_source_reuse(selected_repository, selected_environment, baseline["repository"], baseline["environment"])
+    gateway = GatewayClient(test_client, asyncio.get_running_loop())
+    scope = ("--product", product_id, "--project", project_id)
+    cli_resources = []
+    for connection_kind, connection_id, observed in (
+        ("github_installation", "run-owned-connection", selected_repository),
+        ("credential", credential.id, selected_environment),
+    ):
+        args = cli.parser().parse_args(("sources", *scope, "--connection-kind", connection_kind, "--connection-id", connection_id))
+        result = await asyncio.to_thread(cli.execute, args, gateway)
+        cli_resources.append(result["detail"]["items"][0]["resources"][0])
+        assert cli_resources[-1]["native_id"] == observed["native_id"]
+    assert_source_reuse(*cli_resources, baseline["repository"], baseline["environment"])
     assert await provider_readback() == baseline
 
     repository = {

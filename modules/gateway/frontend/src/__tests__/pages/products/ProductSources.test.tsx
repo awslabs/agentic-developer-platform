@@ -52,6 +52,25 @@ describe('Product sources', () => {
     }), 'i10_browser_receipt_123'));
   });
 
+  it('selects an already discovered repository using its native IDs without asking for them again', async () => {
+    const github: ProductSource = { connection_ref: { kind: 'github_installation', id: 'connection-2' }, provider: 'github',
+      label: 'Existing GitHub', health: 'healthy', coverage: 'complete', capabilities: ['repository'] };
+    vi.mocked(listProductSources).mockResolvedValue({ items: [github], next_cursor: null });
+    vi.mocked(inspectProductSource).mockResolvedValue({ items: [{ ...github, resources: [
+      { kind: 'repository', namespace: '27', native_id: '35', name: 'existing', source_revision: 'repo-rev' },
+    ] }] });
+    renderPicker();
+    fireEvent.click(await screen.findByRole('button', { name: /Inspect Existing GitHub/ }));
+    expect(await screen.findByText('repository: existing · 35')).toBeInTheDocument();
+    expect(screen.queryByLabelText(/repository id|account id/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Select repository' }));
+    await waitFor(() => expect(bindProductSource).toHaveBeenCalledWith('product-1', 'project-1', 1, {
+      kind: 'repository', provider: 'github', namespace: '27', native_id: '35',
+      connection_ref: github.connection_ref,
+    }, 'i10_browser_receipt_123'));
+    expect(inspectProductSource).toHaveBeenCalledWith('product-1', 'project-1', github.connection_ref);
+  });
+
   it('loads subsequent connection and resource pages before offering their native IDs', async () => {
     const nextConnection: ProductSource = {
       connection_ref: { kind: 'github_installation', id: 'connection-2' }, provider: 'github',
@@ -78,6 +97,42 @@ describe('Product sources', () => {
     expect(await screen.findByText('repository: second · 102')).toBeInTheDocument();
     expect(screen.getByText('repository: first · 101')).toBeInTheDocument();
     expect(inspectProductSource).toHaveBeenCalledWith('product-1', 'project-1', nextConnection.connection_ref, '2');
+  });
+
+  it('resumes an interrupted resource page without selecting another binding', async () => {
+    const github: ProductSource = { connection_ref: { kind: 'github_installation', id: 'connection-2' }, provider: 'github',
+      label: 'Existing GitHub', health: 'healthy', coverage: 'partial', capabilities: ['repository'] };
+    vi.mocked(listProductSources).mockResolvedValue({ items: [github], next_cursor: null });
+    const owned = { id: 'binding-owned', project_id: 'project-1', status: 'healthy',
+      selection: { kind: 'repository', provider: 'github', namespace: '27', native_id: '35' } };
+    const shared = { id: 'binding-shared', project_id: 'project-1', status: 'healthy',
+      selection: { kind: 'repository', provider: 'github', namespace: '27', native_id: '36' } };
+    vi.mocked(listSourceBindings).mockResolvedValueOnce({ items: [owned, shared] })
+      .mockResolvedValue({ items: [{ ...owned, status: 'unlinked' }, shared] });
+    let interrupted = true;
+    vi.mocked(inspectProductSource).mockImplementation(async (_product, _project, _connection, cursor) => {
+      if (cursor === '2' && interrupted) {
+        interrupted = false;
+        throw new Error('Interrupted page');
+      }
+      return { items: [{ ...github, resource_cursor: cursor ? undefined : '2', resources: [{
+        kind: 'repository', namespace: '27', native_id: cursor ? '36' : '35',
+        name: cursor ? 'second' : 'first', source_revision: cursor ? 'rev-2' : 'rev-1',
+      }] }] };
+    });
+    renderPicker();
+    fireEvent.click(await screen.findByRole('button', { name: /Inspect Existing GitHub/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'More resources' }));
+    expect(await screen.findByText(/Source access changed/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Inspect Existing GitHub/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'More resources' }));
+    expect(await screen.findByText('repository: second · 36')).toBeInTheDocument();
+    expect(screen.getAllByText('repository: first · 35')).toHaveLength(1);
+    expect(inspectProductSource).toHaveBeenLastCalledWith('product-1', 'project-1', github.connection_ref, '2');
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh sources' }));
+    expect(await screen.findByText('repository: 35 · unlinked')).toBeInTheDocument();
+    expect(screen.getByText('repository: 36 · healthy')).toBeInTheDocument();
+    expect(bindProductSource).not.toHaveBeenCalled();
   });
 
   it('selects a discovered existing pipeline without asking for provider write authority', async () => {
