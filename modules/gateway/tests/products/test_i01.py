@@ -3,7 +3,8 @@
 from datetime import UTC, datetime
 
 import pytest
-from sqlalchemy import func, inspect, select
+from sqlalchemy import event, func, inspect, select
+from sqlalchemy.exc import IntegrityError
 
 from src.auth.dependencies import get_current_user
 from src.products.models import Product, ProductChange, ProductOperation, ProductProjectBinding, Project
@@ -53,7 +54,12 @@ async def test_persistence_schema(test_engine):
 
 
 @pytest.mark.asyncio
-async def minimal_create_replay(test_client, db_session, member, monkeypatch):
+@pytest.mark.parametrize("foreign_keys", [False, True])
+async def minimal_create_replay(test_client, db_session, test_engine, member, monkeypatch, foreign_keys):
+    if foreign_keys:
+        async with test_engine.connect() as connection:
+            await connection.exec_driver_sql("PRAGMA foreign_keys=ON")
+            assert (await connection.exec_driver_sql("PRAGMA foreign_keys")).scalar_one() == 1
     observed_at = datetime(2026, 1, 1, tzinfo=UTC)
     monkeypatch.setattr("src.products.routes.utcnow", lambda: observed_at)
     monkeypatch.setattr("boto3.client", lambda *args, **kwargs: pytest.fail("Product creation must not call a provider"))
@@ -75,6 +81,29 @@ async def minimal_create_replay(test_client, db_session, member, monkeypatch):
 
     conflict = await test_client.post("/v1/products", json={**REQUEST, "name": "Changed"}, headers=HEADERS)
     assert conflict.status_code == 409 and conflict.json()["detail"]["code"] == "idempotency_conflict"
+    assert await counts(db_session) == [1, 1, 1, 1, 1]
+
+
+@pytest.mark.asyncio
+async def test_create_history_failure_rolls_back_and_allows_retry(test_client, db_session, test_engine, member):
+    async with test_engine.connect() as connection:
+        await connection.exec_driver_sql("PRAGMA foreign_keys=ON")
+        assert (await connection.exec_driver_sql("PRAGMA foreign_keys")).scalar_one() == 1
+
+    def reject_history(connection, cursor, statement, parameters, context, executemany):
+        if statement.startswith("INSERT INTO product_changes"):
+            raise IntegrityError(statement, parameters, RuntimeError("injected history write failure"))
+
+    event.listen(test_engine.sync_engine, "before_cursor_execute", reject_history)
+    try:
+        with pytest.raises(IntegrityError, match="injected history write failure"):
+            await test_client.post("/v1/products", json=REQUEST, headers=HEADERS)
+    finally:
+        event.remove(test_engine.sync_engine, "before_cursor_execute", reject_history)
+    assert await counts(db_session) == [0, 0, 0, 0, 0]
+
+    retry = await test_client.post("/v1/products", json=REQUEST, headers=HEADERS)
+    assert retry.status_code == 201, retry.text
     assert await counts(db_session) == [1, 1, 1, 1, 1]
 
 

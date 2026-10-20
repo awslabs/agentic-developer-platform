@@ -328,9 +328,15 @@ async def create_product(
     change.relationship_versions = [registry_relationship(binding, change.id, now)]
     operation.receipt = {"product_id": product.id, "project_id": project.id, "revision": 1}
     try:
-        db.add_all([product, project, binding, operation, change])
+        # Scalar foreign keys do not order these ORM objects through the
+        # onboarding/source-operation cycles. Flush parents before dependants,
+        # retaining a single transaction for the profile and its history.
+        db.add_all([product, project])
+        await db.flush()
+        db.add_all([binding, operation])
         await db.flush()
         change.snapshot = profile(product, project)
+        db.add(change)
         await db.commit()
     except IntegrityError:
         await db.rollback()
