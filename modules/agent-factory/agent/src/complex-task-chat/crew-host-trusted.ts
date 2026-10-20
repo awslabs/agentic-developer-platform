@@ -3,7 +3,7 @@
  * bootstrap). This module has NO entry-point side effects on purpose: each bundle is built
  * with esbuild from its own entry file, and anything it imports is inlined. When the
  * bootstrap and the model supervisor imported these helpers from `crew-host-entrypoint.ts`,
- * that file's `if (require.main === module) runCrewHostDashboard()` ran inside every bundle:
+ * that file's main-module guard started `runCrewHostDashboard()` inside every bundle:
  * `--configure` as the agent user and the model service exited 1 with no output while the
  * real work had succeeded (dev 2026-10-19, #8223).
  */

@@ -1,4 +1,19 @@
-"""Restore a selected Crew checkpoint before publishing a scoped host receipt."""
+"""Provision the Crew home before publishing a scoped host receipt: restore, or resume.
+
+Three modes, selected by the bootstrap (crew-host-bootstrap.ts) through ``mode`` on stdin:
+
+* ``probe``   — classify the mounted home: ``empty`` (first provision or a verified
+  restore), ``resumable`` (a home this box provisioned before, proven by the root-only
+  marker ``.adp-host/provision.json``), or ``unknown`` (occupied, no trusted marker).
+* ``restore`` — the original path: an empty home is initialised fresh (#8171) or from the
+  pinned checkpoint, then the marker is written so later boots can resume.
+* ``resume``  — a same-box restart (#8223 causes 18/19): /run/adp is tmpfs, so a stop/start
+  loses every receipt while the retained workspace disk keeps the Crew home. The resume
+  re-renders only the run-scoped configuration, republishes the receipts for the new run
+  and starts the services. It never fetches checkpoint objects and keeps the home's data.
+  A Replace keeps the same disk: the marker is bound to tenant, user and box, not to the
+  machine generation, so a replaced box resumes the workspace too (re-pinned to its run).
+"""
 
 # The guest runs these helpers on AL2023's system Python (3.9) from systemd units and the
 # controller's SSM commands; keep `X | None` annotations lazy so they never evaluate there.
@@ -15,6 +30,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
@@ -25,6 +41,19 @@ from crew_checkpoint import InvalidCheckpoint, restore_empty_mount
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, request, response, code, message, headers, new_url):
         return None
+
+
+class CrewHomeUnknownProvenance(InvalidCheckpoint):
+    """The mounted home holds data this box did not provision: refuse rather than adopt it."""
+
+
+CREW_VERSION = "0.8.0"
+MARKER_DIRECTORY = ".adp-host"   # excluded from checkpoints (crew_checkpoint.EXCLUDED_ROOTS)
+MARKER_FILE = "provision.json"
+MARKER_BOUND_FIELDS = ("tenant_id", "user_id", "box_id")
+SCOPE_FIELDS = ("run_id", "tenant_id", "user_id", "box_id", "instance_ref", "private_ip",
+                "profile_revision", "lease_generation", "restore_manifest_version")
+DASHBOARD_ORIGIN_ENV = "ADP_CREW_DASHBOARD_ORIGIN"
 
 
 def _trusted_directory(path: Path, uid: int) -> None:
@@ -93,11 +122,9 @@ def _fetch_versioned(objects: dict, bucket: str, key: str, version: str, *, open
     return content
 
 
-def restore_host(scope: dict, grant: dict, *, home: Path = Path("/mnt/crew"), root: Path = Path("/run/adp"),
-                 uid: int = 0, agent_uid: int | None = None, agent_gid: int | None = None,
-                 opener=None, run=subprocess.run, configure=None) -> None:
-    fields = ("run_id", "tenant_id", "user_id", "box_id", "instance_ref", "private_ip",
-              "profile_revision", "lease_generation", "restore_manifest_version")
+def _validate_scope(scope: dict, grant, *, allow_grantless: bool = False) -> bool:
+    """Return whether the scope is fresh; raise when it is neither fresh nor a pinned restore."""
+    fields = SCOPE_FIELDS
     if (set(scope) != set(fields) | {"checkpoint_id", "manifest_sha256"}
             or any(not isinstance(scope[field], str) or not scope[field] for field in fields[:7])
             or type(scope["lease_generation"]) is not int or scope["lease_generation"] < 1
@@ -109,13 +136,16 @@ def restore_host(scope: dict, grant: dict, *, home: Path = Path("/mnt/crew"), ro
     if fresh:
         if scope["manifest_sha256"] is not None or scope["restore_manifest_version"] != 0 or grant is not None:
             raise InvalidCheckpoint("invalid fresh host scope")
-    elif (grant is None or scope["restore_manifest_version"] < 1
+    elif ((grant is None and not allow_grantless) or scope["restore_manifest_version"] < 1
             or not isinstance(scope["checkpoint_id"], str) or not scope["checkpoint_id"]
             or not isinstance(scope["manifest_sha256"], str)
             or not re.fullmatch(r"[0-9a-f]{64}", scope["manifest_sha256"])):
         raise InvalidCheckpoint("invalid host restore scope")
-    _trusted_directory(root, uid)
-    _trusted_directory(home, uid)
+    return fresh
+
+
+def _verify_authority(scope: dict, root: Path, uid: int) -> None:
+    """The receipts the bootstrap published this boot must name exactly this scope."""
     authority = json.loads(_trusted_file(root / "crew-host.json", uid))
     model = json.loads(_trusted_file(root / "crew-model.json", uid))
     client_ca = _trusted_file(root / "crew-host" / "client-ca.pem", uid).decode("ascii")
@@ -123,16 +153,155 @@ def restore_host(scope: dict, grant: dict, *, home: Path = Path("/mnt/crew"), ro
         fingerprint = hashlib.sha256(ssl.PEM_cert_to_DER_cert(client_ca)).hexdigest()
     except ValueError as error:
         raise InvalidCheckpoint("invalid gateway client certificate") from error
-    if (any(authority.get(field) != scope[field] for field in fields)
+    if (any(authority.get(field) != scope[field] for field in SCOPE_FIELDS)
             or authority.get("gateway_fingerprint") != fingerprint
             or model.get("run_id") != scope["run_id"]
             or model.get("lease_generation") != scope["lease_generation"]):
         raise InvalidCheckpoint("host trust or model authority differs from restore scope")
-    if any(home.iterdir()) or any((root / name).exists() or (root / name).is_symlink()
-                               for name in ("crew-ready", "crew-restore.json")):
-        raise InvalidCheckpoint("host restore requires an empty, unready box")
+
+
+def _require_unready(root: Path) -> None:
+    if any((root / name).exists() or (root / name).is_symlink() for name in ("crew-ready", "crew-restore.json")):
+        raise InvalidCheckpoint("host provisioning requires an unready box")
+
+
+def _home_entries(home: Path) -> list:
+    return [entry for entry in home.iterdir() if entry.name != MARKER_DIRECTORY]
+
+
+def read_marker(home: Path, uid: int):
+    """The trusted provisioning marker, ``None`` when absent; an untrusted marker is refused."""
+    directory = home / MARKER_DIRECTORY
+    if not directory.exists() and not directory.is_symlink():
+        return None
+    entry = directory.lstat()
+    if not stat.S_ISDIR(entry.st_mode) or entry.st_uid != uid or entry.st_mode & 0o077:
+        raise CrewHomeUnknownProvenance("untrusted Crew provisioning marker directory")
+    path = directory / MARKER_FILE
+    if not path.exists() and not path.is_symlink():
+        raise CrewHomeUnknownProvenance("Crew provisioning marker missing")
+    try:
+        marker = json.loads(_trusted_file(path, uid))
+    except (InvalidCheckpoint, OSError, ValueError) as error:  # a symlinked marker is an OSError (O_NOFOLLOW)
+        raise CrewHomeUnknownProvenance("untrusted Crew provisioning marker") from error
+    if (not isinstance(marker, dict) or marker.get("schema_version") != 1
+            or any(not isinstance(marker.get(field), str) or not marker[field] for field in MARKER_BOUND_FIELDS)):
+        raise CrewHomeUnknownProvenance("invalid Crew provisioning marker")
+    return marker
+
+
+def _marker_matches(marker: dict, scope: dict) -> bool:
+    return (marker.get("crew_version") == CREW_VERSION
+            and all(marker.get(field) == scope[field] for field in MARKER_BOUND_FIELDS))
+
+
+def write_marker(home: Path, scope: dict, uid: int, *, previous=None, now=None) -> dict:
+    """Record (root-only, atomically) that this box provisioned the home; replaces a previous marker."""
+    now = int(time.time()) if now is None else now
+    directory = home / MARKER_DIRECTORY
+    if directory.is_symlink():
+        raise CrewHomeUnknownProvenance("untrusted Crew provisioning marker directory")
+    if not directory.exists():
+        directory.mkdir(mode=0o700)
+    os.chown(directory, uid, -1)
+    os.chmod(directory, 0o700)
+    marker = {
+        "schema_version": 1, "crew_version": CREW_VERSION,
+        "tenant_id": scope["tenant_id"], "user_id": scope["user_id"], "box_id": scope["box_id"],
+        "lease_generation": scope["lease_generation"], "instance_ref": scope["instance_ref"],
+        "profile_revision": scope["profile_revision"],
+        "provisioned_from": {"checkpoint_id": scope["checkpoint_id"], "manifest_sha256": scope["manifest_sha256"]}
+        if previous is None else previous.get("provisioned_from"),
+        "provisioned_at": now if previous is None else previous.get("provisioned_at", now),
+        "resumed_at": None if previous is None else now,
+        "resume_count": 0 if previous is None else int(previous.get("resume_count", 0)) + 1,
+        "run_id_sha256": hashlib.sha256(scope["run_id"].encode()).hexdigest(),
+    }
+    descriptor, pending = tempfile.mkstemp(prefix=".provision-", dir=directory)
+    try:
+        with os.fdopen(descriptor, "w") as destination:
+            os.fchmod(destination.fileno(), 0o600)
+            json.dump(marker, destination, sort_keys=True)
+            destination.flush()
+            os.fsync(destination.fileno())
+        os.replace(pending, directory / MARKER_FILE)
+    finally:
+        Path(pending).unlink(missing_ok=True)
+    return marker
+
+
+def probe_home(scope: dict, *, home: Path = Path("/mnt/crew"), root: Path = Path("/run/adp"), uid: int = 0) -> str:
+    """Classify the mounted home for the bootstrap: ``empty``, ``resumable`` or ``unknown``."""
+    _validate_scope(scope, None, allow_grantless=True)
+    _trusted_directory(root, uid)
+    _trusted_directory(home, uid)
+    try:
+        marker = read_marker(home, uid)
+    except CrewHomeUnknownProvenance:
+        return "unknown"
+    if marker is None:
+        return "empty" if not _home_entries(home) else "unknown"
+    return "resumable" if _marker_matches(marker, scope) else "unknown"
+
+
+def _activate(scope: dict, root: Path, uid: int, agent_gid: int, run) -> None:
+    _publish(root / "crew-restore.json", {"checkpoint_id": scope["checkpoint_id"],
+                                        "manifest_sha256": scope["manifest_sha256"]}, uid)
+    ready = {field: scope[field] for field in SCOPE_FIELDS}
+    _publish(root / "crew-ready", ready, uid, agent_gid)
+    try:
+        run(["systemctl", "start", "adp-crew.service"], check=True)
+        run(["systemctl", "start", "adp-crew-host.service"], check=True)
+    except Exception:
+        (root / "crew-ready").unlink(missing_ok=True)
+        run(["systemctl", "stop", "adp-crew-host.service"], check=False)
+        run(["systemctl", "stop", "adp-crew.service"], check=False)
+        raise
+
+
+def resume_host(scope: dict, *, home: Path = Path("/mnt/crew"), root: Path = Path("/run/adp"),
+                uid: int = 0, agent_uid: int | None = None, agent_gid: int | None = None,
+                run=subprocess.run, configure=None, now=None) -> dict:
+    """Re-pin a home this box provisioned before to the new run, then start Crew on it."""
+    _validate_scope(scope, None, allow_grantless=True)
+    _trusted_directory(root, uid)
+    _trusted_directory(home, uid)
+    _verify_authority(scope, root, uid)
+    _require_unready(root)
+    marker = read_marker(home, uid)
+    if marker is None:
+        raise CrewHomeUnknownProvenance("Crew home was never provisioned by this box")
+    if not _marker_matches(marker, scope):
+        raise CrewHomeUnknownProvenance("Crew home belongs to another owner or Crew version")
+    if agent_uid is None:
+        agent = pwd.getpwnam("agent")
+        agent_uid, agent_gid = agent.pw_uid, agent.pw_gid
+    if agent_gid is None:
+        raise InvalidCheckpoint("Crew agent group unavailable")
+    # Only the run-scoped configuration is re-rendered; the home's memory, sessions and
+    # artifacts are the owner's and stay exactly as the previous session left them.
+    if configure is not None:
+        configure(home)
+    marker = write_marker(home, scope, uid, previous=marker, now=now)
+    _activate(scope, root, uid, agent_gid, run)
+    return marker
+
+
+def restore_host(scope: dict, grant: dict, *, home: Path = Path("/mnt/crew"), root: Path = Path("/run/adp"),
+                 uid: int = 0, agent_uid: int | None = None, agent_gid: int | None = None,
+                 opener=None, run=subprocess.run, configure=None, now=None) -> None:
+    fresh = _validate_scope(scope, grant)
+    _trusted_directory(root, uid)
+    _trusted_directory(home, uid)
+    _verify_authority(scope, root, uid)
+    _require_unready(root)
+    if any(home.iterdir()):
+        # An occupied home is never restored over. The bootstrap probes first and resumes a
+        # home this box provisioned; anything else is refused with its provenance named.
+        raise (CrewHomeUnknownProvenance if read_marker(home, uid) is None else InvalidCheckpoint)(
+            "host restore requires an empty, unready box")
     if not fresh:
-        if (grant.get("id") != scope["checkpoint_id"] or grant.get("crew_version") != "0.8.0"
+        if (grant.get("id") != scope["checkpoint_id"] or grant.get("crew_version") != CREW_VERSION
                 or grant.get("schema_version") != 1 or grant.get("manifest_version") != scope["restore_manifest_version"]
                 or not isinstance(grant.get("restore_token"), str) or len(grant["restore_token"]) < 32):
             raise InvalidCheckpoint("incompatible host restore grant")
@@ -161,20 +330,24 @@ def restore_host(scope: dict, grant: dict, *, home: Path = Path("/mnt/crew"), ro
                 raise InvalidCheckpoint("unsafe restored Crew entry")
             os.chown(entry, agent_uid, agent_gid)
         os.chown(directory, agent_uid, agent_gid)
+    # The marker precedes configuration on purpose: a failed configure leaves a home the
+    # next attempt resumes (and re-renders) instead of one it can neither restore nor adopt.
+    write_marker(home, scope, uid, now=now)
     if configure is not None:
         configure(home)
-    _publish(root / "crew-restore.json", {"checkpoint_id": scope["checkpoint_id"],
-                                        "manifest_sha256": scope["manifest_sha256"]}, uid)
-    ready = {field: scope[field] for field in fields}
-    _publish(root / "crew-ready", ready, uid, agent_gid)
-    try:
-        run(["systemctl", "start", "adp-crew.service"], check=True)
-        run(["systemctl", "start", "adp-crew-host.service"], check=True)
-    except Exception:
-        (root / "crew-ready").unlink(missing_ok=True)
-        run(["systemctl", "stop", "adp-crew-host.service"], check=False)
-        run(["systemctl", "stop", "adp-crew.service"], check=False)
-        raise
+    _activate(scope, root, uid, agent_gid, run)
+
+
+def configure_arguments(model_id: str, environment=os.environ) -> list:
+    """``--configure`` arguments: the model, plus the Crew dashboard origin when the controller gave one.
+
+    Kiro Crew's host validation admits only the Host header derived from ``dashboard.url``; the
+    browser reaches the dashboard through the gateway's edge origin, not 127.0.0.1 (#8223 cause 20).
+    """
+    origin = environment.get(DASHBOARD_ORIGIN_ENV, "")
+    if origin and re.fullmatch(r"https://[a-z0-9][a-z0-9.-]{0,252}", origin):
+        return ["--configure", model_id, origin]
+    return ["--configure", model_id]
 
 
 def main() -> None:
@@ -184,18 +357,24 @@ def main() -> None:
     if len(payload) > 65_536:
         raise SystemExit(1)
     request = json.loads(payload)
-    if set(request) != {"scope", "grant", "model_id"} or not isinstance(request["model_id"], str) or not re.fullmatch(
-        r"[A-Za-z0-9_.:-]{1,256}", request["model_id"]
-    ):
+    mode = request.pop("mode", "restore")
+    if (set(request) != {"scope", "grant", "model_id"} or mode not in ("probe", "restore", "resume")
+            or not isinstance(request["model_id"], str)
+            or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,256}", request["model_id"])):
         raise SystemExit(1)
 
     def configure(_home):
         subprocess.run([
             "runuser", "-u", "agent", "--", "/opt/adp/crew/current/host/node",
-            "/opt/adp/crew/current/host/crew-host-bootstrap.js", "--configure", request["model_id"],
+            "/opt/adp/crew/current/host/crew-host-bootstrap.js", *configure_arguments(request["model_id"]),
         ], check=True, capture_output=True)
 
-    restore_host(request["scope"], request["grant"], configure=configure)
+    if mode == "probe":
+        print(probe_home(request["scope"]))
+    elif mode == "resume":
+        resume_host(request["scope"], configure=configure)
+    else:
+        restore_host(request["scope"], request["grant"], configure=configure)
 
 
 if __name__ == "__main__":

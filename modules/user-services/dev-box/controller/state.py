@@ -1,9 +1,11 @@
 """Reconcile fenced instance start and stop; uncertainty is observed, never replayed."""
 
 import asyncio
+from datetime import UTC, datetime
 
 from botocore.exceptions import BotoCoreError, ClientError
-from sqlalchemy import select
+from sqlalchemy import select, update
+from src.shared.models.crew_executor import CrewExecutor
 from src.shared.models.dev_box import DevBoxInstance, DevBoxOperation
 
 from controller.fencing import (
@@ -117,6 +119,8 @@ async def reconcile_state(session_factory, ec2, operation_id, worker_id, launch_
             # (dev 2026-10-19, gen 13 after its third start; #8223). Forget the pin too, so the
             # next tick writes a fresh certificate and store_host_fingerprint re-pins it.
             instance.certificate_fingerprint = None
+            if target == "stopped":
+                await park_host_executor(db, box)
             box.observed_state = target
             box.status = target
             current_operation.status = "succeeded"
@@ -127,3 +131,23 @@ async def reconcile_state(session_factory, ec2, operation_id, worker_id, launch_
         finish(current_operation, error)
         await db.commit()
     return True
+
+
+async def park_host_executor(db, box):
+    """Mark the generation's Crew executor ``stopped`` once the machine is observed stopped.
+
+    The gateway's lease activation leaves the executor ``ready``; a later same-generation
+    start must be re-verified (readiness only runs for ``provisioning``), so the enrollment
+    that follows the start moves ``stopped`` back to ``provisioning`` (identity.py,
+    ``resume_host_executor``). Without this leg a stopped-and-started box stayed
+    ``lease_fenced`` forever (#8223 cause 18).
+    """
+    await db.execute(
+        update(CrewExecutor)
+        .where(
+            CrewExecutor.tenant_id == box.org_id, CrewExecutor.user_id == box.user_id,
+            CrewExecutor.target_kind == "ec2-instance", CrewExecutor.dev_box_id == box.id,
+            CrewExecutor.generation == box.machine_generation, CrewExecutor.state == "ready",
+        )
+        .values(state="stopped", lease_generation=None, lease_expires_at=None, last_stopped_at=datetime.now(UTC))
+    )

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, chownSync, constants, closeSync, fchownSync, fstatSync, lstatSync, openSync, writeFileSync } from 'node:fs';
+import { chmodSync, chownSync, constants, closeSync, fchownSync, fstatSync, lstatSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { defaultProvider } from '@aws-sdk/credential-provider-node';
 import { CREW_MODEL_SHA256, renderCrewConfig } from './crew-kirocrew';
@@ -12,6 +12,15 @@ const PROFILE = '/opt/adp/crew/current/profile.json';
 const MODEL = '/opt/adp/crew/current/models/qwen3-embedding-0.6b-q8_0.gguf';
 const DEFAULT_AGENT = '/opt/adp/crew/current/default-agent.json';
 const IMAGE = '/opt/adp/crew/current/host/crew-host-bootstrap.js';
+const PROVISIONER = '/opt/adp/crew/restore_crew_host.py';
+
+/** The mounted home holds data this box never provisioned; the operator must replace or clear it. */
+export class CrewHomeUnknownProvenanceError extends Error {
+  constructor() { super('Crew home has unknown provenance'); this.name = 'CrewHomeUnknownProvenanceError'; }
+}
+
+export type ProvisionMode = 'probe' | 'restore' | 'resume';
+export type ProvisionRequest = { mode: ProvisionMode; scope: Record<string, unknown>; grant: HostRestoreGrant | null; model_id: string };
 
 function trustedDirectory(path: string, uid: number): void {
   const info = lstatSync(path);
@@ -20,9 +29,27 @@ function trustedDirectory(path: string, uid: number): void {
   }
 }
 
+function samePublication(path: string, value: string, uid: number, groupId: number): boolean {
+  const handle = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const info = fstatSync(handle);
+    return info.isFile() && info.uid === uid && info.gid === groupId && (info.mode & 0o027) === 0 &&
+      readFileSync(handle, 'utf8') === value;
+  } finally { closeSync(handle); }
+}
+
 function publish(path: string, value: string, uid: number, groupId: number): void {
   trustedDirectory(join(path, '..'), uid);
-  const handle = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+  let handle: number;
+  try {
+    handle = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+  } catch (error) {
+    // A bootstrap that failed after publishing (a refused restore, a slow host) is retried by
+    // the controller on the next tick within the same boot; the identical scope is accepted,
+    // a different one is still refused (#8223: "bootstrap publish not idempotent").
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST' && samePublication(path, value, uid, groupId)) return;
+    throw error;
+  }
   try {
     const created = fstatSync(handle);
     if (created.uid !== uid || created.gid !== groupId) fchownSync(handle, uid, groupId);
@@ -63,49 +90,69 @@ export function publishCrewHostScope(scope: HostRestoreScope, gatewayExecuteArn:
     lease_generation: scope.lease_generation, gateway_execute_arn: gatewayExecuteArn, model_id: modelId }), uid, key.gid);
 }
 
+export function provisionCrewHost(request: ProvisionRequest): string {
+  const result = spawnSync('python3', [PROVISIONER], {
+    input: JSON.stringify(request), encoding: 'utf8', timeout: 180_000, maxBuffer: 4096,
+  });
+  if (result.status !== 0 || result.error) {
+    // The helper names the refusal class on stderr (e.g. CrewHomeUnknownProvenance); carry it.
+    const detail = /refused: ([A-Za-z]+)/.exec(result.stderr ?? '')?.[1];
+    if (detail === 'CrewHomeUnknownProvenance') throw new CrewHomeUnknownProvenanceError();
+    throw new Error(`Crew host ${request.mode} failed${detail ? ` (${detail})` : ''}`);
+  }
+  return result.stdout ?? '';
+}
+
 export async function bootstrapCrewHost(gatewayExecuteArn: string, modelId: string, options: {
   credentials?: ReturnType<typeof defaultProvider>; send?: typeof fetch; currentInstance?: () => Promise<string>;
   profile?: () => string; publish?: typeof publishCrewHostScope;
-  restore?: (payload: unknown) => void;
-} = {}): Promise<void> {
+  provision?: (request: ProvisionRequest) => string;
+} = {}): Promise<'restored' | 'resumed'> {
   const transport = { gatewayExecuteArn, credentials: options.credentials ?? defaultProvider(), send: options.send };
   const scope = await discoverCrewHostRestore({ ...transport, currentInstance: options.currentInstance ?? readCrewInstanceId });
   const profile = options.profile?.() ?? readTrustedJson(PROFILE, 0).revision as string;
   (options.publish ?? publishCrewHostScope)(scope, gatewayExecuteArn, modelId, profile);
-  const restore = (grant: HostRestoreGrant | null) => {
-    const payload = { scope: {
-      run_id: scope.run_id, tenant_id: scope.tenant_id, user_id: scope.user_id,
-      box_id: scope.box_id, instance_ref: scope.instance_ref, private_ip: scope.private_ip,
-      profile_revision: profile, lease_generation: scope.lease_generation,
-      restore_manifest_version: scope.restore_manifest_version, checkpoint_id: scope.checkpoint_id,
-      manifest_sha256: scope.manifest_sha256,
-    }, grant, model_id: modelId };
-    if (options.restore) return options.restore(payload);
-    const result = spawnSync('python3', ['/opt/adp/crew/restore_crew_host.py'], {
-      input: JSON.stringify(payload), encoding: 'utf8', timeout: 180_000, maxBuffer: 2048,
-    });
-    if (result.status !== 0 || result.error) throw new Error('Crew host verified restore failed');
-  };
+  const provision = options.provision ?? provisionCrewHost;
+  const request = (mode: ProvisionMode, grant: HostRestoreGrant | null): ProvisionRequest => ({ mode, scope: {
+    run_id: scope.run_id, tenant_id: scope.tenant_id, user_id: scope.user_id,
+    box_id: scope.box_id, instance_ref: scope.instance_ref, private_ip: scope.private_ip,
+    profile_revision: profile, lease_generation: scope.lease_generation,
+    restore_manifest_version: scope.restore_manifest_version, checkpoint_id: scope.checkpoint_id,
+    manifest_sha256: scope.manifest_sha256,
+  }, grant, model_id: modelId });
+  // /run/adp is tmpfs: after a stop/start (or a Replace onto the same workspace disk) the
+  // receipts are gone but the Crew home is still there. A home this box provisioned before is
+  // resumed for the new run without touching its data (#8223 causes 18/19); an occupied home
+  // of unknown provenance is refused by name rather than restored over or silently adopted.
+  const verdict = provision(request('probe', null)).trim();
+  if (verdict === 'resumable') { provision(request('resume', null)); return 'resumed'; }
+  if (verdict !== 'empty') throw new CrewHomeUnknownProvenanceError();
   // A first host (#8171) has no checkpoint to pin: no grant is requested and the restorer
   // initialises an empty, owner-scoped Crew home under the same scoped receipts.
-  if (isFreshCrewHostScope(scope)) { restore(null); return; }
-  await withCrewHostRestoreGrant(transport, scope, async grant => { restore(grant); });
+  if (isFreshCrewHostScope(scope)) { provision(request('restore', null)); return 'restored'; }
+  await withCrewHostRestoreGrant(transport, scope, async grant => { provision(request('restore', grant)); });
+  return 'restored';
 }
 
 async function main() {
-  if (process.argv[2] === '--configure' && process.argv.length === 4 && process.getuid?.() !== 0) {
-    await renderCrewConfig('/mnt/crew', process.argv[3], MODEL, CREW_MODEL_SHA256, DEFAULT_AGENT);
+  // `--configure <model> [dashboard-origin]`, run as the agent user by restore_crew_host.py. The
+  // origin is the gateway's Crew edge: Kiro Crew admits only Host headers derived from
+  // `dashboard.url`, and the browser arrives through that edge, not 127.0.0.1 (#8223 cause 20).
+  if (process.argv[2] === '--configure' && (process.argv.length === 4 || process.argv.length === 5) && process.getuid?.() !== 0) {
+    await renderCrewConfig('/mnt/crew', process.argv[3], MODEL, CREW_MODEL_SHA256, DEFAULT_AGENT, process.argv[4]);
     return;
   }
   if (process.getuid?.() !== 0 || process.argv.length !== 6 || process.argv[2] !== '--gateway-arn' ||
       process.argv[4] !== '--model-id') throw new Error('Crew host bootstrap requires root and approved inputs');
-  await bootstrapCrewHost(process.argv[3], process.argv[5]);
+  const outcome = await bootstrapCrewHost(process.argv[3], process.argv[5]);
+  // The controller accepts exactly `crew-bootstrap-ok`; the outcome goes to stderr for the SSM log.
+  process.stderr.write(`crew-bootstrap: ${outcome}\n`);
   process.stdout.write('crew-bootstrap-ok\n');
 }
 
 if (require.main === module) {
   main().catch(error => {
-    process.stderr.write(`Crew host bootstrap refused: ${error instanceof Error ? error.constructor.name : 'Error'}\n`);
+    process.stderr.write(`Crew host bootstrap refused: ${error instanceof Error ? error.name || error.constructor.name : 'Error'}\n`);
     process.exitCode = 1;
   });
 }

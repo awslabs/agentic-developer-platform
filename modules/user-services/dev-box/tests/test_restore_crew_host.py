@@ -1,4 +1,4 @@
-"""The box does not claim readiness without a matching, verified restore."""
+"""The box does not claim readiness without a matching, verified restore — or a proven resume (#8223)."""
 
 import hashlib
 import importlib.util
@@ -184,7 +184,7 @@ def test_fresh_first_host_starts_on_an_empty_owner_home_without_a_grant(host):
     RESTORE.restore_host(scope, None, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
                          opener=NoFetch(), run=lambda command, *, check: commands.append(command), configure=configured.append)
     assert commands == [["systemctl", "start", "adp-crew.service"], ["systemctl", "start", "adp-crew-host.service"]]
-    assert configured == [home] and list(home.iterdir()) == []
+    assert configured == [home] and [entry.name for entry in home.iterdir()] == [RESTORE.MARKER_DIRECTORY]
     assert json.loads((root / "crew-restore.json").read_text()) == {"checkpoint_id": None, "manifest_sha256": None}
     ready = json.loads((root / "crew-ready").read_text())
     assert ready["restore_manifest_version"] == 0 and ready["lease_generation"] == 2
@@ -218,3 +218,159 @@ def test_fresh_host_refuses_mixed_pins_and_occupied_homes(host, change):
         RESTORE.restore_host(scope, given, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
                              opener=opener, run=lambda *_args, **_kwargs: None)
     assert not (root / "crew-ready").exists() and not (root / "crew-restore.json").exists()
+
+
+def _resume_receipts(host, new_run="resumed-run"):
+    """A later boot: /run/adp is empty again, the bootstrap republished receipts for a NEW run."""
+    root, home, scope, _grant, _opener = host
+    for name in ("crew-ready", "crew-restore.json"):
+        (root / name).unlink(missing_ok=True)
+    scope = {**scope, "run_id": new_run}
+    authority = json.loads((root / "crew-host.json").read_text())
+    authority["run_id"] = new_run
+    (root / "crew-host.json").write_text(json.dumps(authority))
+    (root / "crew-model.json").write_text(json.dumps({"run_id": new_run, "lease_generation": scope["lease_generation"]}))
+    return scope
+
+
+def test_restore_writes_a_root_only_marker_before_configuring(host):
+    root, home, scope, grant, opener = host
+    seen = []
+
+    def configure(mount):
+        seen.append(RESTORE.read_marker(home, os.getuid()))
+
+    RESTORE.restore_host(scope, grant, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
+                         opener=opener, run=lambda *_a, **_k: None, configure=configure, now=1_700_000_000)
+    marker = seen[0]
+    assert marker["tenant_id"] == "tenant" and marker["box_id"] == "box" and marker["resume_count"] == 0
+    assert marker["provisioned_from"] == {"checkpoint_id": "checkpoint", "manifest_sha256": scope["manifest_sha256"]}
+    assert marker["provisioned_at"] == 1_700_000_000 and marker["crew_version"] == "0.8.0"
+    assert "example-run" not in json.dumps(marker)  # only a digest of the run id is kept
+    directory = home / RESTORE.MARKER_DIRECTORY
+    assert directory.stat().st_mode & 0o777 == 0o700 and (directory / "provision.json").stat().st_mode & 0o777 == 0o600
+    assert RESTORE.probe_home(scope, root=root, home=home, uid=os.getuid()) == "resumable"
+
+
+def test_same_box_restart_resumes_the_provisioned_home_for_the_new_run(host):
+    root, home, scope, grant, opener = host
+    RESTORE.restore_host(scope, grant, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
+                         opener=opener, run=lambda *_a, **_k: None, now=1_700_000_000)
+    (home / "sessions").mkdir()
+    (home / "sessions" / "turn.jsonl").write_text("the owner's work")
+    (home / "crew.sock").touch()  # a live Crew home has entries a restore would refuse
+    resumed = _resume_receipts(host)
+    assert RESTORE.probe_home(resumed, root=root, home=home, uid=os.getuid()) == "resumable"
+    commands, configured = [], []
+    marker = RESTORE.resume_host(resumed, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
+                                 run=lambda command, *, check: commands.append(command), configure=configured.append,
+                                 now=1_700_009_000)
+    assert configured == [home]
+    assert commands == [["systemctl", "start", "adp-crew.service"], ["systemctl", "start", "adp-crew-host.service"]]
+    assert (home / "memory.db").read_bytes() == b"verified Crew state"
+    assert (home / "sessions" / "turn.jsonl").read_text() == "the owner's work"
+    assert marker["resume_count"] == 1 and marker["resumed_at"] == 1_700_009_000 and marker["provisioned_at"] == 1_700_000_000
+    assert marker["run_id_sha256"] == hashlib.sha256(b"resumed-run").hexdigest()
+    ready = json.loads((root / "crew-ready").read_text())
+    assert ready["run_id"] == "resumed-run" and ready["lease_generation"] == 2
+    profile = root / "profile.json"
+    profile.write_text(json.dumps({"revision": scope["profile_revision"]}))
+    expected = {field: value for field, value in resumed.items() if field != "run_id"}
+    expected["run_id_sha256"] = hashlib.sha256(b"resumed-run").hexdigest()
+    assert VERIFY.verify(expected, root=root, profile=profile, uid=os.getuid(), run=lambda *_a, **_k: SimpleNamespace(returncode=0))
+
+
+def test_replace_onto_the_retained_disk_resumes_across_generations(host):
+    root, home, scope, grant, opener = host
+    RESTORE.restore_host(scope, grant, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
+                         opener=opener, run=lambda *_a, **_k: None)
+    resumed = {**_resume_receipts(host), "lease_generation": 3, "instance_ref": "i-22222222"}
+    authority = json.loads((root / "crew-host.json").read_text())
+    authority.update(lease_generation=3, instance_ref="i-22222222")
+    (root / "crew-host.json").write_text(json.dumps(authority))
+    (root / "crew-model.json").write_text(json.dumps({"run_id": "resumed-run", "lease_generation": 3}))
+    marker = RESTORE.resume_host(resumed, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
+                                 run=lambda *_a, **_k: None, configure=lambda _home: None)
+    assert marker["lease_generation"] == 3 and marker["instance_ref"] == "i-22222222"
+    assert (home / "memory.db").read_bytes() == b"verified Crew state"
+
+
+def test_failed_configure_leaves_a_home_the_next_attempt_resumes(host):
+    root, home, scope, grant, opener = host
+
+    def failing(_home):
+        raise ValueError("model profile cannot start")
+
+    with pytest.raises(ValueError, match="model profile"):
+        RESTORE.restore_host(scope, grant, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
+                             opener=opener, run=lambda *_a, **_k: None, configure=failing)
+    assert not (root / "crew-ready").exists()
+    assert RESTORE.probe_home(scope, root=root, home=home, uid=os.getuid()) == "resumable"
+    RESTORE.resume_host(scope, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
+                        run=lambda *_a, **_k: None, configure=lambda _home: None)
+    assert json.loads((root / "crew-ready").read_text())["run_id"] == scope["run_id"]
+
+
+@pytest.mark.parametrize("change", ["no_marker", "agent_owned_marker", "foreign_owner", "other_crew_version", "symlinked_marker"])
+def test_occupied_home_of_unknown_provenance_is_refused_by_name(host, change, tmp_path):
+    root, home, scope, grant, opener = host
+    if change == "no_marker":
+        (home / "memory.db").write_bytes(b"someone's data")
+    else:
+        RESTORE.restore_host(scope, grant, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
+                             opener=opener, run=lambda *_a, **_k: None)
+        marker_file = home / RESTORE.MARKER_DIRECTORY / "provision.json"
+        if change == "agent_owned_marker":
+            marker_file.chmod(0o666)  # writable by others: not the controller's root-only receipt
+        elif change == "foreign_owner":
+            marker = json.loads(marker_file.read_text())
+            marker["user_id"] = "someone-else"
+            marker_file.write_text(json.dumps(marker))
+        elif change == "other_crew_version":
+            marker = json.loads(marker_file.read_text())
+            marker["crew_version"] = "0.7.0"
+            marker_file.write_text(json.dumps(marker))
+        else:
+            marker_file.unlink()
+            marker_file.symlink_to(root / "crew-host.json")
+    resumed = _resume_receipts(host)
+    assert RESTORE.probe_home(resumed, root=root, home=home, uid=os.getuid()) == "unknown"
+    with pytest.raises(RESTORE.CrewHomeUnknownProvenance):
+        RESTORE.resume_host(resumed, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
+                            run=lambda *_a, **_k: None, configure=lambda _home: None)
+    with pytest.raises(ValueError):
+        RESTORE.restore_host(resumed, grant, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
+                             opener=opener, run=lambda *_a, **_k: None)
+    assert not (root / "crew-ready").exists()
+    assert (home / "memory.db").exists()  # nothing of the occupant was touched
+
+
+def test_resume_never_fetches_and_requires_fresh_receipts_for_its_run(host):
+    root, home, scope, grant, opener = host
+    RESTORE.restore_host(scope, grant, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
+                         opener=opener, run=lambda *_a, **_k: None)
+    # Receipts from the previous run are still there: the box is not "unready".
+    with pytest.raises(ValueError, match="unready"):
+        RESTORE.resume_host(scope, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
+                            run=lambda *_a, **_k: None)
+    resumed = _resume_receipts(host)
+    stale = {**resumed, "run_id": "a-third-run"}  # authority names resumed-run, not this
+    with pytest.raises(ValueError, match="authority"):
+        RESTORE.resume_host(stale, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
+                            run=lambda *_a, **_k: None)
+    assert not (root / "crew-ready").exists()
+
+
+def test_probe_classifies_empty_homes_and_rejects_malformed_scopes(host):
+    root, home, scope, _grant, _opener = host
+    assert RESTORE.probe_home(scope, root=root, home=home, uid=os.getuid()) == "empty"
+    with pytest.raises(ValueError):
+        RESTORE.probe_home({**scope, "lease_generation": 0}, root=root, home=home, uid=os.getuid())
+
+
+def test_configure_arguments_carry_only_an_https_edge_origin():
+    assert RESTORE.configure_arguments("model-x", {}) == ["--configure", "model-x"]
+    assert RESTORE.configure_arguments("model-x", {"ADP_CREW_DASHBOARD_ORIGIN": "https://d1example.cloudfront.net"}) == [
+        "--configure", "model-x", "https://d1example.cloudfront.net"]
+    for bad in ("http://edge.example", "https://edge.example/path", "https://EDGE.example", "javascript:alert(1)", ""):
+        assert RESTORE.configure_arguments("model-x", {"ADP_CREW_DASHBOARD_ORIGIN": bad}) == ["--configure", "model-x"]

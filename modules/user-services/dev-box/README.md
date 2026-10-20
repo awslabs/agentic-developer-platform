@@ -605,6 +605,39 @@ signing secret is embedded in the profile. The controller sets database `crew_re
 restore, trusted gateway client CA publication, receipt readback and service
 health succeed; the offline installer does not assert those steps happened.
 
+### Stop/start and Replace resume the Crew home (#8223 causes 18/19)
+
+`/run/adp` is tmpfs: a stop/start loses every host receipt (enrollment key, host
+certificate, `crew-ready`) while the retained workspace disk keeps the Crew home.
+Two legs make a same-generation restart a *resume* instead of a dead end:
+
+* **Controller.** An observed stop parks the owner's `CrewExecutor` for that
+  generation (`ready` → `stopped`, `state.py::park_host_executor`). The enrollment
+  that follows the start mints a new provisioning run and returns the executor to
+  `provisioning` (`identity.py::resume_host_executor`, also from a stale `ready`),
+  which is the state readiness, the gateway's host-restore context and lease
+  activation all key on. Without it no readiness command was ever sent and the UI
+  showed `lease_fenced` forever.
+* **Host.** The bootstrap first asks `restore_crew_host.py` (mode `probe`) what the
+  mounted home is: `empty` → restore (fresh or from the pinned checkpoint, as before);
+  `resumable` → resume (mode `resume`: re-render only the run-scoped configuration,
+  republish the receipts for the new run, start the services — never fetch, never
+  touch the owner's data); anything else → refused as
+  `CrewHomeUnknownProvenanceError`, named on stderr and in the controller log
+  (`dev-box readiness refused`). Resumability is proven by the root-only marker
+  `/mnt/crew/.adp-host/provision.json` (0700/0600, root; excluded from checkpoints)
+  that a successful provision writes *before* configuring, bound to tenant, user and
+  box — not to the machine generation, so a **Replace onto the retained disk resumes
+  the workspace too**, re-pinned to its new run and generation. A failed `--configure`
+  therefore leaves a home the next tick resumes rather than one it can neither
+  restore nor adopt. Republishing an identical scope within one boot is accepted, so a
+  retried bootstrap no longer fails on its own receipts.
+
+The controller passes the gateway's `CREW_DASHBOARD_ORIGIN` to the host as
+`ADP_CREW_DASHBOARD_ORIGIN`; `--configure` renders it into Kiro Crew's
+`dashboard.url`, whose derived Host allow-list is what the browser must match when it
+arrives through the edge (cause 20). Bundles that predate the variable ignore it.
+
 ## Crew bootstrap modes (#8055)
 
 The Crew profile reaches a guest in one of two ways, selected by the foundation

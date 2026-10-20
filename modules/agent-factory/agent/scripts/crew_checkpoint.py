@@ -16,7 +16,8 @@ import tempfile
 CREW_VERSION = "0.8.0"
 FILES = frozenset({"memory.db", "memory_index.db", "lessons.jsonl", "notifications.jsonl", "telemetry_salt"})
 TREES = frozenset({".kiro", "workspace", "memory_stores", "sessions", "trust", "members", "artifacts", "uploads", "crew-teams", "plan_memory", "skills", "crew-log", "adp-crew-session-map"})
-EXCLUDED_ROOTS = frozenset({"config.json", "crons.json", "snapshots", "backup"})
+# .adp-host is the Dev Box host's root-only provisioning marker (restore_crew_host.py): box-bound, never portable.
+EXCLUDED_ROOTS = frozenset({"config.json", "crons.json", "snapshots", "backup", ".adp-host"})
 EXCLUDED_NAMES = frozenset({"sel_hmac.key", ".env", ".aws", ".ssh", "credentials", "credentials.json", "tokens", "agents"})
 EXCLUDED_SUFFIXES = ("-wal", "-shm", ".pid", ".lock", ".sock", ".tmp")
 

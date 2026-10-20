@@ -10,6 +10,7 @@ from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 from src.shared.models.base import Base
+from src.shared.models.crew_executor import CrewExecutor
 from src.shared.models.dev_box import (
     DevBox,
     DevBoxEvent,
@@ -83,7 +84,7 @@ async def controller_database(monkeypatch):
 
     tables = [Organization.__table__, User.__table__, UserIdentity.__table__, TenantMembership.__table__, DevBoxPolicy.__table__, DevBoxTemplate.__table__,
               DevBox.__table__, DevBoxInstance.__table__, DevBoxResource.__table__, DevBoxUsage.__table__, DevBoxOperation.__table__,
-              DevBoxEvent.__table__]
+              DevBoxEvent.__table__, CrewExecutor.__table__]  # the stop leg parks the owner's executor (#8223)
     async with engine.begin() as connection:
         await connection.run_sync(lambda sync: Base.metadata.create_all(sync, tables=tables))
     factory = async_sessionmaker(engine, expire_on_commit=False)

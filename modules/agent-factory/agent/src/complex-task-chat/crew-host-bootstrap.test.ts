@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { bootstrapCrewHost, publishCrewHostScope } from './crew-host-bootstrap';
+import { CrewHomeUnknownProvenanceError, bootstrapCrewHost, publishCrewHostScope, type ProvisionRequest } from './crew-host-bootstrap';
 
 const gatewayExecuteArn = 'arn:aws:execute-api:us-east-1:000000000000:abcdefghij/prod';
 const runId = '00000000-0000-4000-8000-000000000001';
@@ -43,10 +43,29 @@ test('only public bootstrap material is readable by the agent and an existing sc
     expect(JSON.parse(readFileSync(join(root, 'crew-host.json'), 'utf8'))).toMatchObject({
       run_id: runId, lease_generation: 2, profile_revision: 'profile-r1', gateway_fingerprint: fingerprint,
     });
+    // The identical scope may be republished (a retried bootstrap within one boot, #8223); a
+    // different one is still refused.
     expect(() => publishCrewHostScope(scope, gatewayExecuteArn, 'us.anthropic.example-v1:0', 'profile-r1', root,
+      lstatSync(root).uid)).not.toThrow();
+    expect(() => publishCrewHostScope({ ...scope, lease_generation: 3 }, gatewayExecuteArn, 'us.anthropic.example-v1:0',
+      'profile-r1', root, lstatSync(root).uid)).toThrow();
+    expect(() => publishCrewHostScope(scope, gatewayExecuteArn, 'us.anthropic.other-v1:0', 'profile-r1', root,
       lstatSync(root).uid)).toThrow();
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+const expectedScope = (overrides: Record<string, unknown> = {}) => ({
+  run_id: runId, tenant_id: 'tenant', user_id: 'owner', box_id: 'box', instance_ref: instanceRef,
+  private_ip: '10.2.3.4', profile_revision: 'profile-r1', lease_generation: 2,
+  restore_manifest_version: 7, checkpoint_id: 'checkpoint', manifest_sha256: 'a'.repeat(64), ...overrides,
+});
+
+/** A provisioner double: answers the probe with `verdict`, records every request. */
+function provisioner(verdict: string) {
+  const calls: ProvisionRequest[] = [];
+  const provision = jest.fn((request: ProvisionRequest) => { calls.push(request); return request.mode === 'probe' ? `${verdict}\n` : ''; });
+  return { provision, calls };
+}
 
 test('selected scope and grant reach the restorer, and the pin is released', async () => {
   const grant = { id: 'checkpoint', restore_token: 'a'.repeat(32), crew_version: '0.8.0', schema_version: 1,
@@ -54,22 +73,45 @@ test('selected scope and grant reach the restorer, and the pin is released', asy
   const send = jest.fn(async (url) => new Response(JSON.stringify(String(url).endsWith('/context') ? scope
     : String(url).endsWith('/grant') ? grant : { id: 'checkpoint', status: 'released' }))) as unknown as typeof fetch;
   const publish = jest.fn();
-  const restore = jest.fn();
-  await bootstrapCrewHost(gatewayExecuteArn, 'us.anthropic.example-v1:0', {
-    credentials, send, currentInstance: async () => instanceRef, profile: () => 'profile-r1', publish, restore,
-  });
+  const { provision, calls } = provisioner('empty');
+  await expect(bootstrapCrewHost(gatewayExecuteArn, 'us.anthropic.example-v1:0', {
+    credentials, send, currentInstance: async () => instanceRef, profile: () => 'profile-r1', publish, provision,
+  })).resolves.toBe('restored');
   expect(publish).toHaveBeenCalledWith(scope, gatewayExecuteArn, 'us.anthropic.example-v1:0', 'profile-r1');
-  expect(restore).toHaveBeenCalledWith({ scope: {
-    run_id: runId, tenant_id: 'tenant', user_id: 'owner', box_id: 'box', instance_ref: instanceRef,
-    private_ip: '10.2.3.4', profile_revision: 'profile-r1', lease_generation: 2,
-    restore_manifest_version: 7, checkpoint_id: 'checkpoint', manifest_sha256: 'a'.repeat(64),
-  }, grant, model_id: 'us.anthropic.example-v1:0' });
+  expect(calls.map(call => call.mode)).toEqual(['probe', 'restore']);
+  expect(calls[0]).toEqual({ mode: 'probe', scope: expectedScope(), grant: null, model_id: 'us.anthropic.example-v1:0' });
+  expect(calls[1]).toEqual({ mode: 'restore', scope: expectedScope(), grant, model_id: 'us.anthropic.example-v1:0' });
   expect(jest.mocked(send).mock.calls.map(([url]) => String(url).split('/').pop())).toEqual(['context', 'grant', 'release']);
   await expect(bootstrapCrewHost(gatewayExecuteArn, 'us.anthropic.example-v1:0', {
-    credentials, send, currentInstance: async () => 'i-aaaaaaaaaaaaaaaaa', profile: () => 'profile-r1', publish, restore,
+    credentials, send, currentInstance: async () => 'i-aaaaaaaaaaaaaaaaa', profile: () => 'profile-r1', publish, provision,
   })).rejects.toThrow('identity mismatch');
   expect(publish).toHaveBeenCalledTimes(1);
-  expect(restore).toHaveBeenCalledTimes(1);
+  expect(provision).toHaveBeenCalledTimes(2);
+});
+
+test('a home this box provisioned before is resumed: no grant, no release, data untouched (#8223)', async () => {
+  const send = jest.fn(async (url) => {
+    if (!String(url).endsWith('/context')) throw new Error(`unexpected call ${url}`);
+    return new Response(JSON.stringify(scope));
+  }) as unknown as typeof fetch;
+  const { provision, calls } = provisioner('resumable');
+  await expect(bootstrapCrewHost(gatewayExecuteArn, 'us.anthropic.example-v1:0', {
+    credentials, send, currentInstance: async () => instanceRef, profile: () => 'profile-r1', publish: jest.fn(), provision,
+  })).resolves.toBe('resumed');
+  expect(calls.map(call => call.mode)).toEqual(['probe', 'resume']);
+  expect(calls[1]).toEqual({ mode: 'resume', scope: expectedScope(), grant: null, model_id: 'us.anthropic.example-v1:0' });
+  expect(jest.mocked(send).mock.calls.map(([url]) => String(url).split('/').pop())).toEqual(['context']);
+});
+
+test('an occupied home of unknown provenance is refused by name before any grant is requested', async () => {
+  const send = jest.fn(async () => new Response(JSON.stringify(scope))) as unknown as typeof fetch;
+  const { provision, calls } = provisioner('unknown');
+  await expect(bootstrapCrewHost(gatewayExecuteArn, 'us.anthropic.example-v1:0', {
+    credentials, send, currentInstance: async () => instanceRef, profile: () => 'profile-r1', publish: jest.fn(), provision,
+  })).rejects.toBeInstanceOf(CrewHomeUnknownProvenanceError);
+  expect(calls.map(call => call.mode)).toEqual(['probe']);
+  expect(jest.mocked(send).mock.calls.map(([url]) => String(url).split('/').pop())).toEqual(['context']);
+  expect(new CrewHomeUnknownProvenanceError().name).toBe('CrewHomeUnknownProvenanceError');
 });
 
 test('a first host with no checkpoint is initialised fresh: no grant, no release, pins stay null', async () => {
@@ -79,15 +121,13 @@ test('a first host with no checkpoint is initialised fresh: no grant, no release
     return new Response(JSON.stringify(fresh));
   }) as unknown as typeof fetch;
   const publish = jest.fn();
-  const restore = jest.fn();
+  const { provision, calls } = provisioner('empty');
   await bootstrapCrewHost(gatewayExecuteArn, 'us.anthropic.example-v1:0', {
-    credentials, send, currentInstance: async () => instanceRef, profile: () => 'profile-r1', publish, restore,
+    credentials, send, currentInstance: async () => instanceRef, profile: () => 'profile-r1', publish, provision,
   });
   expect(publish).toHaveBeenCalledWith(fresh, gatewayExecuteArn, 'us.anthropic.example-v1:0', 'profile-r1');
-  expect(restore).toHaveBeenCalledWith({ scope: {
-    run_id: runId, tenant_id: 'tenant', user_id: 'owner', box_id: 'box', instance_ref: instanceRef,
-    private_ip: '10.2.3.4', profile_revision: 'profile-r1', lease_generation: 2,
-    restore_manifest_version: 0, checkpoint_id: null, manifest_sha256: null,
-  }, grant: null, model_id: 'us.anthropic.example-v1:0' });
+  expect(calls.map(call => call.mode)).toEqual(['probe', 'restore']);
+  expect(calls[1]).toEqual({ mode: 'restore', scope: expectedScope({ restore_manifest_version: 0, checkpoint_id: null, manifest_sha256: null }),
+    grant: null, model_id: 'us.anthropic.example-v1:0' });
   expect(jest.mocked(send).mock.calls.map(([url]) => String(url).split('/').pop())).toEqual(['context']);
 });

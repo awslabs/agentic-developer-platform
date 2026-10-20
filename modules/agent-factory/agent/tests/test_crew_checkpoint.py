@@ -49,6 +49,10 @@ class CrewCheckpointTest(unittest.TestCase):
                 db.commit()
         (self.home / "config.json").write_text('{"credential":"managed"}')
         (self.home / "trust" / "sel_hmac.key").write_bytes(b"managed-secret")
+        # The Dev Box host's root-only provisioning marker (restore_crew_host.py) is box-bound
+        # and unreadable by the agent: it must never enter (or fail) a capture.
+        (self.home / ".adp-host").mkdir(mode=0o700)
+        (self.home / ".adp-host" / "provision.json").write_text('{"box_id":"this-box"}')
 
     def captured(self):
         manifest = capture(self.home, self.archive, self.manifest, quiesced=True,
@@ -64,6 +68,8 @@ class CrewCheckpointTest(unittest.TestCase):
         self.assertTrue(manifest["quiesced"])
         self.assertIn("config.json", manifest["excluded"])
         self.assertIn("trust/sel_hmac.key", manifest["excluded"])
+        self.assertIn(".adp-host", manifest["excluded"])
+        self.assertNotIn(b"this-box", archive)
         self.assertNotIn(b"managed-secret", archive)
         self.assertNotIn(b"managed", archive)
         new_home = self.root / "replacement-volume" / "crew"

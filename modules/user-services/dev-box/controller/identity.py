@@ -4,13 +4,15 @@ import asyncio
 import base64
 import hashlib
 import json
+import logging
+import os
 import re
 import shlex
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from botocore.exceptions import BotoCoreError, ClientError
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from src.cloud_desktop.host_identity import current_host, ec2_crew_allowed, store_host_fingerprint
 from src.shared.models.crew_checkpoint import CrewCheckpoint
@@ -27,6 +29,8 @@ from src.shared.models.onboarding import TenantMembership
 
 from controller.launch import ownership_tags, private_host_address
 from controller.state import owned_instance
+
+logger = logging.getLogger(__name__)
 
 ATTESTATION_TIMEOUT_SECONDS = 30
 ATTESTATION_POLL_SECONDS = 1
@@ -263,6 +267,55 @@ async def reconcile_host_fingerprint(session_factory, ec2, ssm, instance_id, *, 
         return True
 
 
+DASHBOARD_ORIGIN_ENV = "ADP_CREW_DASHBOARD_ORIGIN"
+
+
+def crew_dashboard_origin(environment=None):
+    """The Crew edge origin the host must render into Kiro Crew's ``dashboard.url``, or ``None``.
+
+    The controller shares the gateway ConfigMap (CREW_DASHBOARD_ORIGIN). Kiro Crew's host
+    validation admits only Host headers derived from ``dashboard.url``; the browser arrives
+    through the gateway edge, so 127.0.0.1 there meant "Host header not allowed" (#8223 cause 20).
+    """
+    origin = (os.environ if environment is None else environment).get("CREW_DASHBOARD_ORIGIN", "").rstrip("/")
+    return origin if re.fullmatch(r"https://[a-z0-9][a-z0-9.-]{0,252}", origin) else None
+
+
+def crew_bootstrap_command(launch_template, *, dashboard_origin=None):
+    """The host bootstrap invocation; the dashboard origin travels as an environment variable.
+
+    An environment prefix keeps the command valid for bundles that predate the flag: an older
+    bootstrap ignores the variable, a newer one passes it to ``--configure``.
+    """
+    prefix = f"{DASHBOARD_ORIGIN_ENV}={shlex.quote(dashboard_origin)} " if dashboard_origin else ""
+    return (
+        f"{prefix}/opt/adp/crew/current/host/node /opt/adp/crew/current/host/crew-host-bootstrap.js"
+        f" --gateway-arn {shlex.quote(launch_template.gateway_execute_arn)}"
+        f" --model-id {shlex.quote(launch_template.crew_model_id)}"
+    )
+
+
+async def resume_host_executor(db, box):
+    """Return the generation's parked or stale executor to ``provisioning`` for a fresh verification.
+
+    Called where a provisioning run is minted for the box (``reconcile_enrollment``), after
+    ``retire_expired_host_session`` proved no live access session remains. ``stopped`` is what
+    ``park_host_executor`` leaves after an observed stop; ``ready`` covers boxes stopped before
+    that leg existed (and a host whose lease simply expired). Readiness, the gateway's
+    host-restore context and lease activation all key on ``provisioning`` (#8223 cause 18).
+    """
+    result = await db.execute(
+        update(CrewExecutor)
+        .where(
+            CrewExecutor.tenant_id == box.org_id, CrewExecutor.user_id == box.user_id,
+            CrewExecutor.target_kind == "ec2-instance", CrewExecutor.dev_box_id == box.id,
+            CrewExecutor.generation == box.machine_generation, CrewExecutor.state.in_(("ready", "stopped")),
+        )
+        .values(state="provisioning", lease_generation=None, lease_expires_at=None)
+    )
+    return result.rowcount == 1
+
+
 async def reconcile_host_readiness(session_factory, ec2, ssm, store, instance_id, *, launch_template):
     if (not launch_template or not launch_template.profile_revision or not launch_template.source_revision
             or not launch_template.gateway_execute_arn or not launch_template.crew_model_id):
@@ -336,11 +389,7 @@ async def reconcile_host_readiness(session_factory, ec2, ssm, store, instance_id
         }
         public_scope = {key: value for key, value in scope.items() if key != "run_id"}
         public_scope["run_id_sha256"] = hashlib.sha256(scope["run_id"].encode()).hexdigest()
-        bootstrap = (
-            "/opt/adp/crew/current/host/node /opt/adp/crew/current/host/crew-host-bootstrap.js"
-            f" --gateway-arn {shlex.quote(launch_template.gateway_execute_arn)}"
-            f" --model-id {shlex.quote(launch_template.crew_model_id)}"
-        )
+        bootstrap = crew_bootstrap_command(launch_template, dashboard_origin=crew_dashboard_origin())
         # The Crew home is the owner's retained workspace disk; it must be mounted before the
         # bootstrap restores into it. Without a recorded disk the chain runs as before.
         workspace = await db.scalar(select(DevBoxResource.provider_resource_id).where(
@@ -376,6 +425,14 @@ async def reconcile_host_readiness(session_factory, ec2, ssm, store, instance_id
             return False
         if (result.get("Status") != "Success" or result.get("StandardOutputContent") not in
                 ("crew-profile-ok\ncrew-ready-ok\n", "crew-profile-ok\ncrew-bootstrap-ok\ncrew-ready-ok\n")):
+            # The host names its refusal class on stderr (e.g. "Crew host bootstrap refused:
+            # CrewHomeUnknownProvenanceError"); secret-free, bounded, and the only on-controller
+            # signal an operator gets without reading the SSM invocation (#8223 follow-up).
+            logger.warning(
+                "dev-box readiness refused: box=%s instance=%s status=%s stdout=%r stderr=%r",
+                box.id, instance.provider_instance_id, result.get("Status"),
+                (result.get("StandardOutputContent") or "")[-200:], (result.get("StandardErrorContent") or "")[-400:],
+            )
             return False
         await db.refresh(box)
         await db.refresh(instance)
@@ -954,6 +1011,10 @@ async def reconcile_enrollment(session_factory, ec2, ssm, store, device_id, *, l
             return None
         if not await ec2_crew_allowed(db, box.org_id):
             return None
+        if launch_template and launch_template.profile_revision:
+            # Same generation, new run: a parked (stopped) or stale (ready, lease long expired)
+            # executor is returned to provisioning so the readiness command runs for this run.
+            await resume_host_executor(db, box)
         lease_expiry = int((now + timedelta(minutes=5)).timestamp())
         run_id = await asyncio.to_thread(
             store.mint,
