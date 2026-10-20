@@ -70,8 +70,8 @@ def test_upgrade_from_either_branch_preserves_rows_and_rolls_back(pg_url, initia
             if initial_head == "090_crew_usage_root":
                 connection.execute(text("UPDATE usage_logs SET root_human_id='merge-owner' WHERE id='merge-usage'"))
 
-        upgrade(pg_url, "head")
-        upgrade(pg_url, "head")
+        upgrade(pg_url, "091_merge_dev_box_crew_usage")
+        upgrade(pg_url, "091_merge_dev_box_crew_usage")
         with engine.connect() as connection:
             assert len(connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all()) == 1
             assert connection.execute(text("SELECT user_id,status,retention_choice FROM dev_box_operations WHERE id='merge-release'")).one() == (

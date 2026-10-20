@@ -134,6 +134,7 @@ UNIT_MODULES = [
     "src.admin.onboarding.handler",  # Issue #538: Self-serve onboarding flow
     "src.pool.routes",
     "src.products.routes",
+    "src.catalog.routes",
     "src.products.project_routes",
     "src.budget.routes",
     "src.budget.enforcement_routes",

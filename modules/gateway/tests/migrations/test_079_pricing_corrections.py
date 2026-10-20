@@ -4,7 +4,7 @@ from tests.migrations.conftest_postgres import downgrade, upgrade
 
 
 def test_audit_survives_code_rollback_and_reupgrade(pg_url, connect):
-    upgrade(pg_url, "head")
+    upgrade(pg_url, "079_budget_pricing_corrections")
     connection = connect()
     with connection.cursor() as cursor:
         cursor.execute("""

@@ -29,7 +29,8 @@ def test_last_scope_migration_is_deferred_and_reversible(monkeypatch):
     config = Config(str(Path(__file__).resolve().parents[2] / "alembic.ini"))
     config.set_main_option("script_location", str(Path(__file__).resolve().parents[2] / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == [migration.revision]
+    assert len(scripts.get_heads()) == 1
+    assert migration.revision in {revision.revision for revision in scripts.walk_revisions()}
     assert migration.down_revision == "112_product_profile_foundation"
     commands = Mock()
     monkeypatch.setattr(migration, "op", commands)

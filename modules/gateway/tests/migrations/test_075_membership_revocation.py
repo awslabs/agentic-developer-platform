@@ -6,7 +6,7 @@ from tests.migrations.conftest_postgres import run_alembic, upgrade
 
 
 def test_revocation_tombstone_survives_refused_downgrade(pg_url):
-    upgrade(pg_url, "head")
+    upgrade(pg_url, "075_membership_revocation")
     with psycopg2.connect(pg_url) as connection, connection.cursor() as cursor:
         cursor.execute(
             "INSERT INTO organizations (id,name,aws_accounts,role_mappings,settings,created_at) "

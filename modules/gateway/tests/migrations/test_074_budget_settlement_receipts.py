@@ -8,7 +8,7 @@ from tests.migrations.conftest_postgres import GATEWAY_ROOT, run_alembic, upgrad
 
 
 def test_current_head_installs_and_preserves_settlement_receipts(pg_url):
-    upgrade(pg_url, "head")
+    upgrade(pg_url, "113_product_scope_guard")
     config = Config(str(GATEWAY_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(GATEWAY_ROOT / "alembic"))
     expected_head = ScriptDirectory.from_config(config).get_current_head()

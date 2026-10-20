@@ -1,0 +1,685 @@
+{
+  "version": 2,
+  "issue": 8270,
+  "updated_at": "2026-10-20T05:00:54.969Z",
+  "node_address": "product-onboarding-8141/epic-8149/b10-build/i18",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Make optional Portfolios and overlapping Product memberships available",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P2",
+      "title": "Preserve membership history while showing current grouping separately",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-c2",
+        "AC-02-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P3",
+      "title": "Deny invalid or revoked access without partial effects or disclosure",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P4",
+      "title": "Verify the three planned scenarios without deploying a test service",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "R1",
+      "title": "Clear review failures while preserving existing behavior",
+      "status": "done",
+      "taskIds": [
+        "REVIEW-merge",
+        "REVIEW-format",
+        "REVIEW-storage",
+        "REVIEW-validation"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "R2",
+      "title": "Repair CI migration and routing failures",
+      "status": "done",
+      "taskIds": [
+        "CI-migration-boundaries",
+        "CI-origin-route",
+        "CI-repair-verification"
+      ],
+      "completed": 3,
+      "total": 3
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Persist Portfolio records and many-to-many Product memberships with qualified endpoint identities",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/catalog/models.py",
+        "modules/gateway/alembic/versions/114_catalog_portfolios.py"
+      ],
+      "note": "Prior implementation and insertion-order repair preserved; PostgreSQL catalog persistence checks now also pass.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make optional Portfolios and overlapping Product memberships available"
+      },
+      "commits": [
+        "be8c747"
+      ],
+      "started_at": "2026-10-20T03:34:14.614Z",
+      "finished_at": "2026-10-20T03:38:28.111Z",
+      "run_id": "orch:c82e4bab-45be-5359-9e6b-d25be216ecc3",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and insertion-order repair preserved; PostgreSQL catalog persistence checks now also pass."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire authorized Portfolio lookup, creation, edits and memberships into gateway routes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/app.py",
+        "modules/gateway/src/catalog/routes.py"
+      ],
+      "note": "Origin prefix corrected without changing the public CloudFront URL; routing guard and API tests pass.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make optional Portfolios and overlapping Product memberships available"
+      },
+      "started_at": "2026-10-20T03:38:28.111Z",
+      "finished_at": "2026-10-20T03:38:28.111Z",
+      "run_id": "orch:c82e4bab-45be-5359-9e6b-d25be216ecc3",
+      "attempt": 1,
+      "checkpoint_note": "Origin prefix corrected without changing the public CloudFront URL; routing guard and API tests pass."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway unit and local database fixture tests for Portfolio CRUD and overlapping memberships",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_catalog_portfolios.py"
+      ],
+      "note": "Prior 111-test Product/migration result retained; catalog API tests reran successfully at the corrected origin path.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make optional Portfolios and overlapping Product memberships available"
+      },
+      "started_at": "2026-10-20T03:38:28.111Z",
+      "finished_at": "2026-10-20T03:38:28.111Z",
+      "run_id": "orch:c82e4bab-45be-5359-9e6b-d25be216ecc3",
+      "attempt": 1,
+      "checkpoint_note": "Prior 111-test Product/migration result retained; catalog API tests reran successfully at the corrected origin path."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Record dated corrections and closures without rewriting earlier membership versions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/catalog/routes.py"
+      ],
+      "note": "Temporal behavior unchanged; history scenarios pass after the routing repair.",
+      "planStep": {
+        "id": "P2",
+        "title": "Preserve membership history while showing current grouping separately"
+      },
+      "commits": [
+        "12f963a"
+      ],
+      "started_at": "2026-10-20T03:38:28.111Z",
+      "finished_at": "2026-10-20T03:41:22.427Z",
+      "run_id": "orch:c82e4bab-45be-5359-9e6b-d25be216ecc3",
+      "attempt": 1,
+      "checkpoint_note": "Temporal behavior unchanged; history scenarios pass after the routing repair."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway unit and local database fixture tests for effective-time readback, correction and close",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_catalog_portfolios.py"
+      ],
+      "note": "Controlled-clock history tests pass at the corrected origin path.",
+      "planStep": {
+        "id": "P2",
+        "title": "Preserve membership history while showing current grouping separately"
+      },
+      "started_at": "2026-10-20T03:41:22.427Z",
+      "finished_at": "2026-10-20T03:41:22.427Z",
+      "run_id": "orch:c82e4bab-45be-5359-9e6b-d25be216ecc3",
+      "attempt": 1,
+      "checkpoint_note": "Controlled-clock history tests pass at the corrected origin path."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Enforce current tenant, Project and source permissions and reject unsupported Portfolio endpoint kinds",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/catalog/routes.py"
+      ],
+      "note": "Authorization remains unchanged; the prefix repair retains the existing authenticated route handlers.",
+      "planStep": {
+        "id": "P3",
+        "title": "Deny invalid or revoked access without partial effects or disclosure"
+      },
+      "commits": [
+        "071002c"
+      ],
+      "started_at": "2026-10-20T03:41:22.427Z",
+      "finished_at": "2026-10-20T03:46:45.283Z",
+      "run_id": "orch:c82e4bab-45be-5359-9e6b-d25be216ecc3",
+      "attempt": 1,
+      "checkpoint_note": "Authorization remains unchanged; the prefix repair retains the existing authenticated route handlers."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway unit fixture tests for authorized scope and atomic rejection",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_catalog_portfolios.py"
+      ],
+      "note": "Atomic rejection assertions pass after routing repair.",
+      "planStep": {
+        "id": "P3",
+        "title": "Deny invalid or revoked access without partial effects or disclosure"
+      },
+      "started_at": "2026-10-20T03:46:45.283Z",
+      "finished_at": "2026-10-20T03:46:45.283Z",
+      "run_id": "orch:c82e4bab-45be-5359-9e6b-d25be216ecc3",
+      "attempt": 1,
+      "checkpoint_note": "Atomic rejection assertions pass after routing repair."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway negative fixture tests for foreign Product denial and hidden counts",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_catalog_portfolios.py"
+      ],
+      "note": "Foreign-record denial and hidden-count assertions pass.",
+      "planStep": {
+        "id": "P3",
+        "title": "Deny invalid or revoked access without partial effects or disclosure"
+      },
+      "started_at": "2026-10-20T03:46:45.283Z",
+      "finished_at": "2026-10-20T03:46:45.283Z",
+      "run_id": "orch:c82e4bab-45be-5359-9e6b-d25be216ecc3",
+      "attempt": 1,
+      "checkpoint_note": "Foreign-record denial and hidden-count assertions pass."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway negative fixture tests for revoked caller and stale-scope denial",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_catalog_portfolios.py"
+      ],
+      "note": "Revocation and scope-bound cursor tests pass.",
+      "planStep": {
+        "id": "P3",
+        "title": "Deny invalid or revoked access without partial effects or disclosure"
+      },
+      "started_at": "2026-10-20T03:46:45.283Z",
+      "finished_at": "2026-10-20T03:46:45.283Z",
+      "run_id": "orch:c82e4bab-45be-5359-9e6b-d25be216ecc3",
+      "attempt": 1,
+      "checkpoint_note": "Revocation and scope-bound cursor tests pass."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway negative fixture tests for nested Portfolio and allocation-target rejection",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_catalog_portfolios.py"
+      ],
+      "note": "Unsupported endpoint and allocation-field rejection tests pass.",
+      "planStep": {
+        "id": "P3",
+        "title": "Deny invalid or revoked access without partial effects or disclosure"
+      },
+      "started_at": "2026-10-20T03:46:45.283Z",
+      "finished_at": "2026-10-20T03:46:45.283Z",
+      "run_id": "orch:c82e4bab-45be-5359-9e6b-d25be216ecc3",
+      "attempt": 1,
+      "checkpoint_note": "Unsupported endpoint and allocation-field rejection tests pass."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Add the local many-to-many scenario selector using independent authorized readback",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/test_i18.py",
+        "tests/e2e/product_onboarding/conftest.py"
+      ],
+      "note": "Direct-origin URL updated; independent database observations preserved.",
+      "planStep": {
+        "id": "P4",
+        "title": "Verify the three planned scenarios without deploying a test service"
+      },
+      "commits": [
+        "264511a"
+      ],
+      "started_at": "2026-10-20T03:46:45.283Z",
+      "finished_at": "2026-10-20T03:48:51.059Z",
+      "run_id": "orch:c82e4bab-45be-5359-9e6b-d25be216ecc3",
+      "attempt": 1,
+      "checkpoint_note": "Direct-origin URL updated; independent database observations preserved."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run local pytest fixture selector portfolio_many_to_many",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_i18.py"
+      ],
+      "note": "Passed in the current 15-test onboarding run.",
+      "planStep": {
+        "id": "P4",
+        "title": "Verify the three planned scenarios without deploying a test service"
+      },
+      "started_at": "2026-10-20T03:48:51.059Z",
+      "finished_at": "2026-10-20T03:48:51.059Z",
+      "run_id": "orch:c82e4bab-45be-5359-9e6b-d25be216ecc3",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the current 15-test onboarding run."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Add the local dated-membership history scenario selector",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/test_i18.py"
+      ],
+      "note": "History assertions preserved while updating the direct-origin URL.",
+      "planStep": {
+        "id": "P4",
+        "title": "Verify the three planned scenarios without deploying a test service"
+      },
+      "commits": [
+        "1a54ef3"
+      ],
+      "started_at": "2026-10-20T03:48:51.059Z",
+      "finished_at": "2026-10-20T03:49:50.188Z",
+      "run_id": "orch:c82e4bab-45be-5359-9e6b-d25be216ecc3",
+      "attempt": 1,
+      "checkpoint_note": "History assertions preserved while updating the direct-origin URL."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run local pytest fixture selector portfolio_history",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_i18.py"
+      ],
+      "note": "Passed in the current 15-test onboarding run.",
+      "planStep": {
+        "id": "P4",
+        "title": "Verify the three planned scenarios without deploying a test service"
+      },
+      "started_at": "2026-10-20T03:49:50.188Z",
+      "finished_at": "2026-10-20T03:49:50.188Z",
+      "run_id": "orch:c82e4bab-45be-5359-9e6b-d25be216ecc3",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the current 15-test onboarding run."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Add the local foreign, revoked and unsupported-operation denial scenario selector",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/test_i18.py",
+        "tests/e2e/product_onboarding/conftest.py"
+      ],
+      "note": "Denial fixtures and independent no-partial-effect observations preserved.",
+      "planStep": {
+        "id": "P4",
+        "title": "Verify the three planned scenarios without deploying a test service"
+      },
+      "commits": [
+        "6479c9b"
+      ],
+      "started_at": "2026-10-20T03:49:50.188Z",
+      "finished_at": "2026-10-20T03:59:51.596Z",
+      "run_id": "orch:c82e4bab-45be-5359-9e6b-d25be216ecc3",
+      "attempt": 1,
+      "checkpoint_note": "Denial fixtures and independent no-partial-effect observations preserved."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run local pytest fixture selector portfolio_denials",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_i18.py"
+      ],
+      "note": "Passed in the current 15-test onboarding run.",
+      "planStep": {
+        "id": "P4",
+        "title": "Verify the three planned scenarios without deploying a test service"
+      },
+      "started_at": "2026-10-20T03:59:51.596Z",
+      "finished_at": "2026-10-20T03:59:51.596Z",
+      "run_id": "orch:c82e4bab-45be-5359-9e6b-d25be216ecc3",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the current 15-test onboarding run."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Keep historical versions immutable and preserve revision-pinned change evidence on rollback",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/catalog/models.py",
+        "modules/gateway/src/catalog/routes.py",
+        "modules/gateway/alembic/versions/114_catalog_portfolios.py"
+      ],
+      "note": "No storage or downgrade safeguard was weakened to repair CI.",
+      "planStep": {
+        "id": "P2",
+        "title": "Preserve membership history while showing current grouping separately"
+      },
+      "commits": [
+        "4d84a6e"
+      ],
+      "started_at": "2026-10-20T03:59:51.596Z",
+      "finished_at": "2026-10-20T03:59:51.596Z",
+      "run_id": "orch:c82e4bab-45be-5359-9e6b-d25be216ecc3",
+      "attempt": 1,
+      "checkpoint_note": "No storage or downgrade safeguard was weakened to repair CI."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run local immutable-version, change-receipt and rollback-refusal fixture tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_catalog_portfolios.py",
+        "modules/gateway/tests/migrations/test_114_catalog_portfolios.py"
+      ],
+      "note": "Existing history tests pass. New PostgreSQL readback verifies all six catalog tables remain unchanged after refused downgrade.",
+      "planStep": {
+        "id": "P2",
+        "title": "Preserve membership history while showing current grouping separately"
+      },
+      "started_at": "2026-10-20T03:59:51.596Z",
+      "finished_at": "2026-10-20T03:59:51.596Z",
+      "run_id": "orch:c82e4bab-45be-5359-9e6b-d25be216ecc3",
+      "attempt": 1,
+      "checkpoint_note": "Existing history tests pass. New PostgreSQL readback verifies all six catalog tables remain unchanged after refused downgrade."
+    },
+    {
+      "id": "REVIEW-merge",
+      "kind": "code",
+      "criterion": "Current-base compatibility",
+      "title": "Preserve Portfolio and current-base behavior in the prepared merge",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior repair is present in 7ee2a2f; no unresolved merge entries. Controller must refresh latest main before delivery.",
+      "planStep": {
+        "id": "R1",
+        "title": "Clear review failures while preserving existing behavior"
+      },
+      "started_at": "2026-10-20T04:16:12.075Z",
+      "finished_at": "2026-10-20T04:16:12.075Z",
+      "run_id": "9e6319ef-bfda-503e-874d-c3dfd07c6bca",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair is present in 7ee2a2f; no unresolved merge entries. Controller must refresh latest main before delivery."
+    },
+    {
+      "id": "REVIEW-format",
+      "kind": "code",
+      "criterion": "Required Gateway CI formatting",
+      "title": "Apply the exact CI formatter to the three failing catalog files",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/catalog/models.py",
+        "modules/gateway/src/catalog/routes.py",
+        "modules/gateway/tests/products/test_catalog_portfolios.py"
+      ],
+      "note": "Prior fix preserved; current full Ruff 0.9.6 lint and formatting checks pass for 2223 files.",
+      "planStep": {
+        "id": "R1",
+        "title": "Clear review failures while preserving existing behavior"
+      },
+      "started_at": "2026-10-20T04:16:12.075Z",
+      "finished_at": "2026-10-20T04:16:12.075Z",
+      "run_id": "9e6319ef-bfda-503e-874d-c3dfd07c6bca",
+      "attempt": 1,
+      "checkpoint_note": "Prior fix preserved; current full Ruff 0.9.6 lint and formatting checks pass for 2223 files."
+    },
+    {
+      "id": "REVIEW-storage",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Insert immutable versions before their current-head references",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/catalog/routes.py"
+      ],
+      "note": "Prior flush-before-head repair preserved; enforced-foreign-key API regressions pass.",
+      "planStep": {
+        "id": "R1",
+        "title": "Clear review failures while preserving existing behavior"
+      },
+      "started_at": "2026-10-20T04:16:12.075Z",
+      "finished_at": "2026-10-20T04:16:12.075Z",
+      "run_id": "9e6319ef-bfda-503e-874d-c3dfd07c6bca",
+      "attempt": 1,
+      "checkpoint_note": "Prior flush-before-head repair preserved; enforced-foreign-key API regressions pass."
+    },
+    {
+      "id": "REVIEW-validation",
+      "kind": "test",
+      "criterion": "AC-01, AC-02, AC-03 and required formatting",
+      "title": "Reproduce creation failures and verify repaired behavior",
+      "status": "done",
+      "covers": [
+        "REVIEW-merge",
+        "REVIEW-format",
+        "REVIEW-storage"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_catalog_portfolios.py"
+      ],
+      "note": "Prior 111-test result retained; affected catalog regressions reran successfully. Newly reported CI failures are tracked below.",
+      "planStep": {
+        "id": "R1",
+        "title": "Clear review failures while preserving existing behavior"
+      },
+      "started_at": "2026-10-20T04:16:12.075Z",
+      "finished_at": "2026-10-20T04:16:12.075Z",
+      "run_id": "9e6319ef-bfda-503e-874d-c3dfd07c6bca",
+      "attempt": 1,
+      "checkpoint_note": "Prior 111-test result retained; affected catalog regressions reran successfully. Newly reported CI failures are tracked below."
+    },
+    {
+      "id": "CI-migration-boundaries",
+      "kind": "test",
+      "criterion": "Required CI and AC-02",
+      "title": "Keep migration rollback tests valid across the catalog retention boundary",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_074_budget_settlement_receipts.py",
+        "modules/gateway/tests/migrations/test_075_membership_revocation.py",
+        "modules/gateway/tests/migrations/test_079_pricing_corrections.py",
+        "modules/gateway/tests/migrations/test_091_merge_dev_box_crew_usage.py",
+        "modules/gateway/tests/migrations/test_096_flow_archive.py",
+        "modules/gateway/tests/migrations/test_113_product_scope_guard.py",
+        "modules/gateway/tests/migrations/test_114_catalog_portfolios.py"
+      ],
+      "note": "Reproduced stale-head and premature downgrade-refusal failures. Pinned rollback setups to relevant revisions, retained safety assertions, and added PostgreSQL catalog upgrade/retention coverage. Final targeted tests pass.",
+      "planStep": {
+        "id": "R2",
+        "title": "Repair CI migration and routing failures"
+      },
+      "started_at": "2026-10-20T05:00:54.969Z",
+      "finished_at": "2026-10-20T05:00:54.969Z",
+      "run_id": "9e6319ef-bfda-503e-874d-c3dfd07c6bca",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced stale-head and premature downgrade-refusal failures. Pinned rollback setups to relevant revisions, retained safety assertions, and added PostgreSQL catalog upgrade/retention coverage. Final targeted tests pass."
+    },
+    {
+      "id": "CI-origin-route",
+      "kind": "code",
+      "criterion": "Required CI and AC-01",
+      "title": "Make public catalog requests reach the gateway origin",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/catalog/routes.py",
+        "modules/gateway/src/catalog/README.md",
+        "modules/gateway/tests/products/test_catalog_portfolios.py",
+        "tests/e2e/product_onboarding/test_i18.py"
+      ],
+      "note": "Removed the origin-only /api prefix mismatch. Public URL and authorization remain unchanged; no routing-guard exemption or infrastructure change was added.",
+      "planStep": {
+        "id": "R2",
+        "title": "Repair CI migration and routing failures"
+      },
+      "started_at": "2026-10-20T05:00:54.969Z",
+      "finished_at": "2026-10-20T05:00:54.969Z",
+      "run_id": "9e6319ef-bfda-503e-874d-c3dfd07c6bca",
+      "attempt": 1,
+      "checkpoint_note": "Removed the origin-only /api prefix mismatch. Public URL and authorization remain unchanged; no routing-guard exemption or infrastructure change was added."
+    },
+    {
+      "id": "CI-repair-verification",
+      "kind": "test",
+      "criterion": "Required CI and AC-01 through AC-03",
+      "title": "Reproduce shard failures and verify the affected repairs",
+      "status": "done",
+      "covers": [
+        "CI-migration-boundaries",
+        "CI-origin-route"
+      ],
+      "files": [
+        "modules/gateway/tests/test_route_prefix_convention.py",
+        "modules/gateway/tests/products/test_catalog_portfolios.py",
+        "modules/gateway/tests/migrations/test_114_catalog_portfolios.py",
+        "tests/e2e/product_onboarding/test_i18.py"
+      ],
+      "note": "Ran both failed shard groups to identify defects. Final targeted rerun: 37 passed, including all locally identified shard 7 failures. Catalog/routing-focused run: 21 passed; onboarding: 15 passed. Three unchanged shard 8 publisher-fixture cases remain limited by absent /usr/bin/python3. Required remote CI remains pending; no full-shard green result is claimed.",
+      "planStep": {
+        "id": "R2",
+        "title": "Repair CI migration and routing failures"
+      },
+      "started_at": "2026-10-20T05:00:54.969Z",
+      "finished_at": "2026-10-20T05:00:54.969Z",
+      "run_id": "9e6319ef-bfda-503e-874d-c3dfd07c6bca",
+      "attempt": 1,
+      "checkpoint_note": "Ran both failed shard groups to identify defects. Final targeted rerun: 37 passed, including all locally identified shard 7 failures. Catalog/routing-focused run: 21 passed; onboarding: 15 passed. Three unchanged shard 8 publisher-fixture cases remain limited by absent /usr/bin/python3. Required remote CI remains pending; no full-shard green result is claimed."
+    }
+  ]
+}

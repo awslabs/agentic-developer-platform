@@ -37,7 +37,7 @@ def test_archive_upgrade_preserves_flows_and_downgrade_refuses_hidden_work(pg_ur
                     "VALUES ('retained', 'tenant', 'reserved-slug', 'Retained flow', 'running', false)"
                 )
             )
-        upgrade(pg_url)
+        upgrade(pg_url, "096_flow_archive")
         with engine.begin() as connection:
             columns = {column["name"]: column for column in inspect(connection).get_columns("orchestration_flows")}
             assert columns["archived_at"]["nullable"] is True

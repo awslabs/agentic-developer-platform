@@ -6,3 +6,6 @@ def pytest_configure(config):
     config.addinivalue_line("python_functions", "reject_false_green")
     config.addinivalue_line("python_functions", "rollout_recovery")
     config.addinivalue_line("python_functions", "automatic_release_handoff")
+    config.addinivalue_line("python_functions", "portfolio_many_to_many")
+    config.addinivalue_line("python_functions", "portfolio_history")
+    config.addinivalue_line("python_functions", "portfolio_denials")
