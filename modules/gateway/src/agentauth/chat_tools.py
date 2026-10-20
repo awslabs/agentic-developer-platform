@@ -61,6 +61,23 @@ async def authenticate_crew(request):
     )
 
 
+def facade_endpoint() -> str:
+    """The tools façade base URL: the in-cluster service, or a validated HTTPS override."""
+    endpoint = os.environ.get("ADP_TOOLS_GATEWAY_URL", FACADE_URL).rstrip("/")
+    target = urlsplit(endpoint)
+    if endpoint != FACADE_URL and (
+        target.scheme != "https"
+        or not target.hostname
+        or target.username
+        or target.password
+        or target.query
+        or target.fragment
+        or target.path not in ("/agent/tools", "/api/agent/tools")
+    ):
+        raise HTTPException(503, "tools endpoint unavailable")
+    return endpoint
+
+
 @router.post("/v1/chat/data/tools")
 @contract_errors
 async def tools_request(body: ToolsRequest, request: Request, services=Depends(runtime)):
@@ -77,18 +94,7 @@ async def tools_request(body: ToolsRequest, request: Request, services=Depends(r
         or (body.method == "GET" and body.body is not None)
     ):
         raise HTTPException(400, "invalid tools route")
-    endpoint = os.environ.get("ADP_TOOLS_GATEWAY_URL", FACADE_URL).rstrip("/")
-    target = urlsplit(endpoint)
-    if endpoint != FACADE_URL and (
-        target.scheme != "https"
-        or not target.hostname
-        or target.username
-        or target.password
-        or target.query
-        or target.fragment
-        or target.path not in ("/agent/tools", "/api/agent/tools")
-    ):
-        raise HTTPException(503, "tools endpoint unavailable")
+    endpoint = facade_endpoint()
     headers = {
         CREW_HEADERS[0]: token,
         CREW_HEADERS[1]: body.run_id,

@@ -3,8 +3,9 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { CREW_MODEL_SHA256, consolidateKiroCrew, renderCrewConfig, startKiroCrew } from './crew-kirocrew';
-import { crewToolsServer } from './crew-tools';
+import { CREW_MODEL_SHA256, consolidateKiroCrew, renderCrewConfig, renderCrewToolsServer, startKiroCrew } from './crew-kirocrew';
+import { crewHostToolsServer, crewToolsServer } from './crew-tools';
+import { crewHostModelClient } from './crew-host-model-client';
 import { startCrewModelAdapter } from './crew-model-adapter';
 import { ChatDataClient } from './gateway/chat-data-client';
 
@@ -274,7 +275,7 @@ test('production Crew configuration runs the bundled shim through its scoped gat
     const config = JSON.parse(readFileSync(join(home, '.claude.json'), 'utf8')).mcpServers['adp-tools'];
     const cli = join(__dirname, '..', '..', '..', '..', 'gateway', 'cli', 'adp');
     const messages = [{ jsonrpc: '2.0', id: 1, method: 'tools/list' }, { jsonrpc: '2.0', id: 2, method: 'tools/call',
-      params: { name: 'websearch___search', arguments: { query: 'example' }, request_id: '00000000-0000-4000-8000-000000000003' } }];
+      params: { name: 'websearch___search', arguments: { query: 'example' } } }];
     const replies = await new Promise<Array<any>>((resolve, reject) => {
       const shim = spawn('bash', [cli, ...config.args], { env: { PATH: process.env.PATH, HOME: home, ...config.env } });
       let output = '';
@@ -311,3 +312,87 @@ test('production Crew configuration runs the bundled shim through its scoped gat
     });
   }
 }, 20_000);
+
+test('a Dev Box registers the bundled shim on its configured home without touching the rest (#8380)', async () => {
+  mkdirSync(join(home, '.kiro', 'agents'), { recursive: true });
+  writeFileSync(join(home, 'config.json'), JSON.stringify({ agent: { model: 'approved-model' } }));
+  writeFileSync(join(home, '.claude.json'), JSON.stringify({ theme: 'dark', mcpServers: { other: { command: 'other' } } }));
+  writeFileSync(join(home, '.kiro', 'agents', 'kirocrew.json'), JSON.stringify({
+    name: 'kirocrew', model: 'approved-model', tools: ['@kirocrew-core'], mcpServers: { other: { command: 'other' } },
+  }));
+  const runId = '00000000-0000-4000-8000-000000000001';
+  const shim = crewHostToolsServer(adapter, runId);
+  expect(shim).toEqual({ command: '/opt/adp/crew/current/venv/bin/python3', args: ['/opt/adp/crew/current/host/adp/adp-mcp.py'],
+    env: { ADP_CREW_TOOLS_URL: adapter.baseUrl, ADP_CREW_TOOLS_TOKEN: adapter.secret, ADP_CREW_RUN_ID: runId } });
+  await renderCrewToolsServer(home, shim);
+  const claude = JSON.parse(readFileSync(join(home, '.claude.json'), 'utf8'));
+  const crew = JSON.parse(readFileSync(join(home, '.kiro', 'agents', 'kirocrew.json'), 'utf8'));
+  expect(claude).toEqual({ theme: 'dark', mcpServers: { other: { command: 'other' }, 'adp-tools': shim } });
+  expect(crew).toEqual({ name: 'kirocrew', model: 'approved-model', tools: ['@kirocrew-core', '@adp-tools'],
+    mcpServers: { other: { command: 'other' }, 'adp-tools': shim }, allowedTools: ['@adp-tools'] });
+  expect(JSON.parse(readFileSync(join(home, 'config.json'), 'utf8'))).toEqual({ agent: { model: 'approved-model' } });
+  // A new boot re-registers with the new adapter binding; nothing accumulates.
+  const rotated = crewHostToolsServer({ baseUrl: 'http://127.0.0.1:4777', secret: 'b'.repeat(64) }, runId);
+  await renderCrewToolsServer(home, rotated);
+  expect(JSON.parse(readFileSync(join(home, '.kiro', 'agents', 'kirocrew.json'), 'utf8')).mcpServers).toEqual({ other: { command: 'other' }, 'adp-tools': rotated });
+  expect(JSON.parse(readFileSync(join(home, '.kiro', 'agents', 'kirocrew.json'), 'utf8')).tools).toEqual(['@kirocrew-core', '@adp-tools']);
+  expect(() => crewHostToolsServer(adapter, runId, '/opt/../etc')).toThrow('unavailable');
+  expect(() => crewHostToolsServer(adapter, undefined)).toThrow('unavailable');
+});
+
+test('a Dev Box refuses to invent a Crew agent specification for the shim (#8380)', async () => {
+  mkdirSync(join(home, '.kiro', 'agents'), { recursive: true });
+  const shim = crewHostToolsServer(adapter, '00000000-0000-4000-8000-000000000001');
+  await expect(renderCrewToolsServer(home, shim)).rejects.toThrow('Invalid Kiro Crew agent specification');
+  writeFileSync(join(home, '.kiro', 'agents', 'kirocrew.json'), JSON.stringify({ name: 'other', tools: [] }));
+  await expect(renderCrewToolsServer(home, shim)).rejects.toThrow('Invalid Kiro Crew agent specification');
+  expect(() => readFileSync(join(home, '.claude.json'))).toThrow();
+});
+
+test('the bundled shim on a Dev Box lists and calls ADP tools through the host adapter (#8380)', async () => {
+  const runId = '00000000-0000-4000-8000-000000000001';
+  const relayed: Array<Record<string, unknown>> = [];
+  const send = jest.fn(async (url: string | URL | Request, init?: RequestInit) => {
+    if (String(url).endsWith('/model-token/refresh')) return new Response(null, { status: 204 });
+    expect(String(url)).toBe('https://exampleapi.execute-api.us-east-1.amazonaws.com/dev/agent/crew/tools');
+    expect(init?.headers).toMatchObject({ 'x-agent-runid': runId, 'x-adp-crew-model-token': 'eyJ0ZXN0IjoidG9rZW4ifQ.signature' });
+    const request = JSON.parse(String(init?.body));
+    relayed.push(request);
+    const body = request.path === '/tools' ? { tools: [{ name: 'websearch___search', description: 'Search', inputSchema: { type: 'object' } }] } :
+      { request_id: request.body.request_id, execution_id: '00000000-0000-4000-8000-000000000002',
+        status: 'confirmed', result_status: 'success', receipt_id: 'receipt-one', root_human_id: 'human-one', result: { text: 'found' } };
+    return new Response(JSON.stringify({ status: 200, body }), { status: 200 });
+  });
+  const local = await startCrewModelAdapter(crewHostModelClient({
+    gatewayUrl: 'https://exampleapi.execute-api.us-east-1.amazonaws.com/dev', region: 'us-east-1', modelId: 'approved-model', runId,
+    currentRun: () => runId, send, modelToken: async () => 'eyJ0ZXN0IjoidG9rZW4ifQ.signature',
+    credentials: async () => ({ accessKeyId: 'TESTACCESSKEY', secretAccessKey: 'synthetic-key', sessionToken: 'synthetic-session' }),
+  }), 'approved-model');
+  try {
+    const shim = crewHostToolsServer(local, runId);
+    const script = join(__dirname, '..', '..', '..', '..', 'gateway', 'cli', 'adp-mcp.py');
+    const messages = [{ jsonrpc: '2.0', id: 1, method: 'tools/list' }, { jsonrpc: '2.0', id: 2, method: 'tools/call',
+      params: { name: 'websearch___search', arguments: { query: 'example' } } }];
+    const replies = await new Promise<Array<any>>((resolve, reject) => {
+      const child = spawn('python3', [script], { env: { PATH: process.env.PATH, HOME: home, ...shim.env } });
+      let output = '';
+      let errors = '';
+      const timeout = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('shim timed out')); }, 10_000);
+      child.stdout.on('data', chunk => { output += chunk; });
+      child.stderr.on('data', chunk => { errors += chunk; });
+      child.on('error', reject);
+      child.on('exit', code => {
+        clearTimeout(timeout);
+        if (code !== 0) reject(new Error(`shim exited ${code}: ${errors}`));
+        else resolve(output.trim().split('\n').map(line => JSON.parse(line)));
+      });
+      child.stdin.end(messages.map(message => JSON.stringify(message)).join('\n') + '\n');
+    });
+    expect(replies[0].result.tools.map((tool: { name: string }) => tool.name)).toContain('websearch___search');
+    expect(replies[1].error).toBeUndefined();
+    expect(replies[1].result.isError).toBe(false);
+    expect(JSON.parse(replies[1].result.content[0].text)).toMatchObject({ status: 'confirmed', root_human_id: 'human-one' });
+    expect(relayed.map(request => request.path)).toEqual(['/tools', '/tools/call']);
+    expect(relayed[1].body).toMatchObject({ tool: 'websearch___search', arguments: { query: 'example' } });
+  } finally { await local.close(); }
+});

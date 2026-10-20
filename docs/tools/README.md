@@ -294,6 +294,21 @@ without calling them. Listing a server alone does not verify a live tool call.
 An expired or revoked lease must prevent further actions, including after
 reconnecting; do not restart paid actions with new IDs to test recovery.
 
+### Dev Box hosts (EC2)
+
+A Kiro Crew session on your ADP Dev Box has the same `adp-tools` server as a pod,
+with no `adp login` on the box (#8380). The Crew bundle ships the `adp mcp` shim;
+the box's model supervisor registers it against the loopback adapter it already
+uses for models, bound to the current host run. Each tool request leaves the box
+as a signed `POST /agent/crew/tools` call carrying the instance identity and the
+gateway's 60-second model token; the gateway relays it to the façade under a
+short-lived host assertion and the authorize plane resolves you from the live
+lease. Discovery is filtered by your tools policy and every call is authorised,
+consented and receipted under your user, exactly as from a laptop. When the box
+stops, is replaced, or its lease ends, tools stop with it. If the dashboard's
+client shows no `adp-tools` server, the bundle or release is stale; do not
+enter a personal token on the box.
+
 ### Engine workers
 
 Engine Task hosts send provider calls to the signed `POST /agent/tools/call`

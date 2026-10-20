@@ -190,6 +190,7 @@ def _iam(manifest: dict, outputs: dict, iam) -> None:
                         f"{gateway_arn}/POST/agent/crew/host-restore/context",
                         f"{gateway_arn}/POST/agent/crew/host-restore/grant",
                         f"{gateway_arn}/POST/agent/crew/host-restore/release",
+                        f"{gateway_arn}/POST/agent/crew/tools",
                     ],
                 }
             ],

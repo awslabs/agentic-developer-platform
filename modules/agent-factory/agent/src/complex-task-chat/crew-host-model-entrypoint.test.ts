@@ -38,13 +38,20 @@ it('boots Crew with only an ephemeral loopback key and refuses model calls after
     stop_reason: 'end_turn', usage: { input_tokens: 2, output_tokens: 1 } })));
   let environment: NodeJS.ProcessEnv = {};
   let command: string[] = [];
+  const renderTools = jest.fn(async () => undefined);
   const child = Object.assign(new EventEmitter(), { kill: jest.fn(() => true) }) as unknown as ChildProcess;
   const supervisor = await startCrewHostModel({ config: () => {
     if (!active) throw new Error('rotated');
     return { runId, modelId, region: 'us-east-1', gatewayUrl };
   }, credentials: async () => ({ accessKeyId: 'TESTACCESSKEY', secretAccessKey: 'synthetic', sessionToken: 'temporary' }),
-  send, modelToken: async () => 'eyJ0ZXN0IjoidG9rZW4ifQ.signature', verifyProfile: () => modelId, launch: (env, args) => { environment = env; command = args; return child; } });
+  send, modelToken: async () => 'eyJ0ZXN0IjoidG9rZW4ifQ.signature', verifyProfile: () => modelId, renderTools,
+  launch: (env, args) => { environment = env; command = args; return child; } });
   try {
+    // #8380: the ADP tools shim is registered for this boot's adapter and run before Crew starts.
+    expect(renderTools).toHaveBeenCalledWith('/mnt/crew', {
+      command: '/opt/adp/crew/current/venv/bin/python3', args: ['/opt/adp/crew/current/host/adp/adp-mcp.py'],
+      env: { ADP_CREW_TOOLS_URL: supervisor.adapter.baseUrl, ADP_CREW_TOOLS_TOKEN: supervisor.adapter.secret, ADP_CREW_RUN_ID: runId },
+    });
     expect(environment.ANTHROPIC_BASE_URL).toBe(supervisor.adapter.baseUrl);
     expect(environment.ANTHROPIC_API_KEY).toBe(supervisor.adapter.secret);
     expect(environment.ANTHROPIC_MODEL).toBe(modelId);

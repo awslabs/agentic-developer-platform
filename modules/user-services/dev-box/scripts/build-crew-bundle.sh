@@ -14,6 +14,8 @@
 #   host/node              bin/node from the pinned Node 22 LTS tarball
 #   host/crew-host-*.js    npm run build:host-model / build:host-dashboard /
 #                          build:host-bootstrap in modules/agent-factory/agent
+#   host/adp/*.py          the ADP tools MCP shim (modules/gateway/cli/adp-mcp.py and the
+#                          modules it imports), run by venv/bin/python3 (#8380)
 #   models/*.gguf          the pinned embedding model
 # The archive is written deterministically by scripts/crew_bundle.py (sorted
 # members, root ownership, commit-time mtimes, gzip without a timestamp) and
@@ -261,6 +263,13 @@ cp -R "$REPO_ROOT/$AGENT_DIR/src" "$WORK_DIR/agent/src"
   || fail "building the host JavaScript failed"
 for artifact in crew-host-model.js crew-host-dashboard.js crew-host-bootstrap.js; do
   install -m 0644 "$WORK_DIR/agent/dist/$artifact" "$STAGE/host/$artifact"
+done
+# The ADP tools MCP shim (#8380): stdlib-only Python from the gateway CLI, run by the bundle's
+# own interpreter (venv/bin/python3) with the siblings it imports. Kiro Crew and Claude Code on
+# the box reach ADP tools through it and the loopback model adapter; no `adp login` on the box.
+mkdir -p "$STAGE/host/adp"
+for helper in adp-mcp.py adp_common.py adp_native_test.py adp_native_credential_handoff.py; do
+  install -m 0644 "$REPO_ROOT/modules/gateway/cli/$helper" "$STAGE/host/adp/$helper"
 done
 # The agent's node_modules (~0.5 GB) and the Node distribution are build-time
 # only; free the scratch before the model lands so nothing is kept twice.

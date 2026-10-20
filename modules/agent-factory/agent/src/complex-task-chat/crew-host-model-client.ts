@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { ChatDataError, type ChatDataClient } from './gateway/chat-data-client';
 import { modelOutputBlock, type ChatModelRequest } from './gateway/chat-model-contract';
-import { CrewHostModelRouteError, invokeCrewHostModel } from './crew-host-model-route';
+import { CrewHostModelRouteError, invokeCrewHostModel, invokeCrewHostTools } from './crew-host-model-route';
 
 const replySchema = z.object({
   content: z.array(modelOutputBlock).max(64),
@@ -14,7 +14,22 @@ type Route = Parameters<typeof invokeCrewHostModel>[0];
 export function crewHostModelClient(route: Route, signal?: AbortSignal): ChatDataClient {
   const client = {
     withSignal: (next: AbortSignal) => crewHostModelClient(route, next),
-    requestTools: async () => { throw new ChatDataError('denied'); },
+    // #8380: the adapter's `/tools*` branch hands the shim's request here; it rides the same
+    // signed host identity as a model call and is refused with it.
+    requestTools: async (method: 'GET' | 'POST', path: string, body?: unknown) => {
+      signal?.throwIfAborted();
+      if (!/^\/tools(?:[/?]|$)/.test(path)) throw new ChatDataError('invalid_request');
+      try {
+        const reply = await invokeCrewHostTools(route, method, path, body);
+        signal?.throwIfAborted();
+        return reply;
+      } catch (error) {
+        if (error instanceof ChatDataError) throw error;
+        if (error instanceof CrewHostModelRouteError) throw new ChatDataError(
+          error.status === 429 ? 'rate_limited' : error.status >= 500 ? 'unavailable' : 'denied', error.status);
+        throw new ChatDataError('unavailable');
+      }
+    },
     invokeModel: async (_operation: string, request: ChatModelRequest) => {
       signal?.throwIfAborted();
       try {

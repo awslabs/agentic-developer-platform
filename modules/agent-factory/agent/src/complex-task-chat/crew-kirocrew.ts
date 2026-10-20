@@ -6,7 +6,7 @@ import { isIPv4 } from 'node:net';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
-import { crewToolsServer } from './crew-tools';
+import { crewToolsServer, type CrewToolsServer } from './crew-tools';
 
 export const CREW_URL = 'http://127.0.0.1:5476';
 export const CREW_MODEL_PATH = '/opt/kirocrew/models/qwen3-embedding-0.6b-q8_0.gguf';
@@ -102,19 +102,46 @@ export async function renderCrewConfig(home: string, modelId: string, modelPath 
   const agentFile = join(agents, 'kirocrew.json');
   const agent = await readConfig(agentFile, await readConfig(defaultAgent, {}));
   if (agent.name !== 'kirocrew' || !Array.isArray(agent.tools)) throw new Error('Invalid Kiro Crew agent specification');
-  if (shim) {
-    const claudeFile = join(home, '.claude.json');
-    const claude = await readConfig(claudeFile, {});
-    await writeConfig(claudeFile, { ...claude, mcpServers: { ...section(claude.mcpServers), 'adp-tools': shim } });
-  }
-  await writeConfig(agentFile, { ...agent, model: modelId,
-    ...(shim ? { mcpServers: { ...section(agent.mcpServers), 'adp-tools': shim },
-      tools: [...new Set([...agent.tools, '@adp-tools'])],
-      allowedTools: [...new Set([...(Array.isArray(agent.allowedTools) ? agent.allowedTools : []), '@adp-tools'])] } : {}) });
+  if (shim) await writeClaudeToolsServer(home, shim);
+  await writeConfig(agentFile, { ...(shim ? withToolsServer(agent, shim) : agent), model: modelId });
   const result = JSON.parse(await readFile(configFile, 'utf8'));
   if (result.agent?.acp_backend !== 'claude' || result.agent?.member_acp_backend !== 'claude') {
     throw new Error('Kiro Crew Claude ACP backend unavailable');
   }
+}
+
+function withToolsServer(agent: Record<string, unknown>, shim: CrewToolsServer): Record<string, unknown> {
+  const tools = Array.isArray(agent.tools) ? agent.tools as unknown[] : [];
+  return { ...agent, mcpServers: { ...section(agent.mcpServers), 'adp-tools': shim },
+    tools: [...new Set([...tools, '@adp-tools'])],
+    allowedTools: [...new Set([...(Array.isArray(agent.allowedTools) ? agent.allowedTools as unknown[] : []), '@adp-tools'])] };
+}
+
+async function writeClaudeToolsServer(home: string, shim: CrewToolsServer): Promise<void> {
+  const claudeFile = join(home, '.claude.json');
+  const claude = await readConfig(claudeFile, {});
+  await writeConfig(claudeFile, { ...claude, mcpServers: { ...section(claude.mcpServers), 'adp-tools': shim } });
+}
+
+/**
+ * Register (or re-register) the `adp-tools` server on an already configured Crew home (#8380).
+ *
+ * A Dev Box renders its Crew configuration at bootstrap, before the loopback adapter exists;
+ * the host model supervisor calls this once the adapter is listening so Kiro Crew and Claude
+ * Code learn the current adapter address, secret and host run. Everything else in the agent
+ * specification and Claude settings is preserved. Refuses a home whose agent specification is
+ * missing or not the Kiro Crew one rather than inventing it.
+ */
+export async function renderCrewToolsServer(home: string, shim: CrewToolsServer): Promise<void> {
+  const agents = join(home, '.kiro', 'agents');
+  if (await realpath(agents) !== join(await realpath(home), '.kiro', 'agents')) {
+    throw new Error('Kiro Crew agent directory must be inside the retained home');
+  }
+  const agentFile = join(agents, 'kirocrew.json');
+  const agent = await readConfig(agentFile, {});
+  if (agent.name !== 'kirocrew' || !Array.isArray(agent.tools)) throw new Error('Invalid Kiro Crew agent specification');
+  await writeClaudeToolsServer(home, shim);
+  await writeConfig(agentFile, withToolsServer(agent, shim));
 }
 
 export async function startKiroCrew(

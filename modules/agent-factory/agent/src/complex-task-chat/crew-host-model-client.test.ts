@@ -75,3 +75,50 @@ it('returns a refusal without a fallback or second invocation after gateway deni
     expect(send).toHaveBeenCalledTimes(1);
   } finally { await adapter.close(); }
 });
+
+it('serves the shim\'s tools requests through the signed host tools relay (#8380)', async () => {
+  const send = jest.fn(async (url: string | URL | Request, init?: RequestInit) => {
+    if (String(url).endsWith('/model-token/refresh')) return new Response(null, { status: 204 });
+    expect(String(url)).toBe(`${gatewayUrl}/agent/crew/tools`);
+    const request = JSON.parse(String(init?.body));
+    expect((init?.headers as Record<string, string>)['x-adp-crew-model-token']).toBe('eyJ0ZXN0IjoidG9rZW4ifQ.signature');
+    const body = request.path === '/tools' ? { tools: [{ name: 'websearch___search' }] }
+      : { request_id: request.body.request_id, status: 'confirmed' };
+    return new Response(JSON.stringify({ status: request.path === '/tools' ? 200 : 202, body }), { status: 200 });
+  });
+  const adapter = await startCrewModelAdapter(crewHostModelClient({ gatewayUrl, region: 'us-east-1', modelId,
+    runId, credentials, modelToken, currentRun: () => runId, send }), modelId);
+  try {
+    const listing = await fetch(`${adapter.baseUrl}/tools`, { headers: { authorization: `Bearer ${adapter.secret}` } });
+    expect(listing.status).toBe(200);
+    expect(await listing.json()).toEqual({ tools: [{ name: 'websearch___search' }] });
+    const call = await fetch(`${adapter.baseUrl}/tools/call`, { method: 'POST',
+      headers: { authorization: `Bearer ${adapter.secret}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ tool: 'websearch___search', arguments: { query: 'x' }, request_id: '00000000-0000-4000-8000-000000000099' }) });
+    expect(call.status).toBe(202);
+    expect(await call.json()).toEqual({ request_id: '00000000-0000-4000-8000-000000000099', status: 'confirmed' });
+    expect(send).toHaveBeenCalledTimes(4);
+    const unauthenticated = await fetch(`${adapter.baseUrl}/tools`);
+    expect(unauthenticated.status).toBe(401);
+  } finally { await adapter.close(); }
+});
+
+it('refuses tools once the host run is fenced and maps a gateway refusal to a denial (#8380)', async () => {
+  const send = jest.fn(async (url: string | URL | Request) => String(url).endsWith('/model-token/refresh')
+    ? new Response(null, { status: 204 }) : new Response('{}', { status: 403 }));
+  const live = await startCrewModelAdapter(crewHostModelClient({ gatewayUrl, region: 'us-east-1', modelId,
+    runId, credentials, modelToken, currentRun: () => runId, send }), modelId);
+  try {
+    const denied = await fetch(`${live.baseUrl}/tools`, { headers: { authorization: `Bearer ${live.secret}` } });
+    expect(denied.status).toBe(403);
+    expect(send).toHaveBeenCalledTimes(2);
+  } finally { await live.close(); }
+  send.mockClear();
+  const fenced = await startCrewModelAdapter(crewHostModelClient({ gatewayUrl, region: 'us-east-1', modelId,
+    runId, credentials, modelToken, currentRun: () => 'retired', send }), modelId);
+  try {
+    const refused = await fetch(`${fenced.baseUrl}/tools`, { headers: { authorization: `Bearer ${fenced.secret}` } });
+    expect(refused.status).toBe(403);
+    expect(send).not.toHaveBeenCalled();
+  } finally { await fenced.close(); }
+});

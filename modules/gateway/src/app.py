@@ -65,6 +65,7 @@ UNIT_MODULES = [
     "src.agentauth.chat_tools",
     "src.crew.proxy",
     "src.crew.checkpoint_routes",
+    "src.crew.host_tools",  # #8380: Dev Box Crew tools under the host's signed model identity.
     "src.agentauth.installation_ui",
     "src.agentauth.chat_cancellation",
     "src.agentauth.work_routes",  # Producer signature and protected invocation; no worker-selected ownership.

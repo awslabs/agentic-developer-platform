@@ -20,7 +20,7 @@ SPEC.loader.exec_module(INSTALLER)
 REQUIRED = ("venv/bin/kirocrew", "clients/node_modules/.bin/claude",
             "clients/node_modules/.bin/claude-agent-acp", "default-agent.json", "host/crew-host-bootstrap.js",
             "models/qwen3-embedding-0.6b-q8_0.gguf", "host/node",
-            "host/crew-host-dashboard.js", "host/crew-host-model.js")
+            "host/crew-host-dashboard.js", "host/crew-host-model.js", "host/adp/adp-mcp.py")
 
 
 def bundle(tmp_path, paths=REQUIRED):
@@ -159,7 +159,7 @@ def test_failed_daemon_reload_restores_previous_units_and_current_profile(tmp_pa
     assert (prefix / "current").readlink() == Path("crew-r2")
 
 
-@pytest.mark.parametrize("missing", ["host/node", "host/crew-host-dashboard.js", "host/crew-host-model.js", "host/crew-host-bootstrap.js"])
+@pytest.mark.parametrize("missing", ["host/node", "host/crew-host-dashboard.js", "host/crew-host-model.js", "host/crew-host-bootstrap.js", "host/adp/adp-mcp.py"])
 def test_missing_pinned_host_transport_is_not_published(tmp_path, missing):
     archive, manifest = bundle(tmp_path, paths=tuple(path for path in REQUIRED if path != missing))
     with pytest.raises(ValueError, match="incomplete"):

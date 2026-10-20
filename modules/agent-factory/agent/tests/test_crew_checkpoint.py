@@ -53,6 +53,8 @@ class CrewCheckpointTest(unittest.TestCase):
         # and unreadable by the agent: it must never enter (or fail) a capture.
         (self.home / ".adp-host").mkdir(mode=0o700)
         (self.home / ".adp-host" / "provision.json").write_text('{"box_id":"this-box"}')
+        (self.home / ".adp").mkdir(mode=0o700)  # the adp mcp shim's operation ledger (#8380)
+        (self.home / ".adp" / "operations.json").write_text('{"operations":[]}')
 
     def captured(self):
         manifest = capture(self.home, self.archive, self.manifest, quiesced=True,
@@ -69,6 +71,7 @@ class CrewCheckpointTest(unittest.TestCase):
         self.assertIn("config.json", manifest["excluded"])
         self.assertIn("trust/sel_hmac.key", manifest["excluded"])
         self.assertIn(".adp-host", manifest["excluded"])
+        self.assertIn(".adp", manifest["excluded"])
         self.assertNotIn(b"this-box", archive)
         self.assertNotIn(b"managed-secret", archive)
         self.assertNotIn(b"managed", archive)

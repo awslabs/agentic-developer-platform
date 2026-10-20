@@ -1,4 +1,4 @@
-import { invokeCrewHostModel } from './crew-host-model-route';
+import { CrewHostModelRouteError, invokeCrewHostModel, invokeCrewHostTools } from './crew-host-model-route';
 
 const runId = '11111111-2222-3333-4444-555555555555';
 const gatewayUrl = 'https://exampleapi.execute-api.us-east-1.amazonaws.com/dev';
@@ -103,5 +103,50 @@ describe('signed Crew host model forwarding', () => {
     });
     await expect(invokeCrewHostModel(options(() => current), body)).rejects.toThrow('fenced');
     expect(send).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('signed Crew host tools relay (#8380)', () => {
+  const send = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>();
+  const options = (currentRun: () => string = () => runId) => ({
+    gatewayUrl, region: 'us-east-1', modelId: 'us.anthropic.example-v1:0', runId, currentRun, credentials,
+    modelToken: async () => 'eyJ0ZXN0IjoidG9rZW4ifQ.signature', send,
+  });
+  beforeEach(() => send.mockReset().mockImplementation(async url => String(url).includes('/model-token/refresh')
+    ? new Response(null, { status: 204 })
+    : new Response(JSON.stringify({ status: 200, body: { tools: [{ name: 'websearch___search' }] } }), { status: 200 })));
+
+  it('refreshes the token, then signs the relay with the run and token for the shim request', async () => {
+    const reply = await invokeCrewHostTools(options(), 'POST', '/tools/call', { tool: 'websearch___search', arguments: { query: 'x' } });
+    expect(reply).toEqual({ status: 200, body: { tools: [{ name: 'websearch___search' }] } });
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[0][0]).toBe(`${gatewayUrl}/agent/crew/model-token/refresh`);
+    const [url, init] = send.mock.calls[1];
+    expect(url).toBe(`${gatewayUrl}/agent/crew/tools`);
+    expect(JSON.parse(String(init?.body))).toEqual({ method: 'POST', path: '/tools/call', body: { tool: 'websearch___search', arguments: { query: 'x' } } });
+    const headers = init?.headers as Record<string, string>;
+    expect(headers['x-agent-runid']).toBe(runId);
+    expect(headers['x-adp-crew-model-token']).toBe('eyJ0ZXN0IjoidG9rZW4ifQ.signature');
+    expect(headers.authorization).toContain('Credential=TESTACCESSKEY/');
+    expect(headers.authorization).toContain('x-adp-crew-model-token');
+    expect(headers['x-amz-security-token']).toBe('synthetic-session');
+  });
+
+  it('never signs a request outside the tools routes or for a fenced run', async () => {
+    await expect(invokeCrewHostTools(options(), 'GET', '/internal/tools')).rejects.toThrow('Crew tools route unavailable');
+    await expect(invokeCrewHostTools(options(), 'GET', '/tools', { unexpected: true })).rejects.toThrow('Crew tools route unavailable');
+    await expect(invokeCrewHostTools(options(() => 'retired'), 'GET', '/tools')).rejects.toThrow('unavailable');
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('surfaces a gateway refusal of the host as a route error and an odd reply as invalid', async () => {
+    send.mockImplementation(async url => String(url).includes('/model-token/refresh')
+      ? new Response(null, { status: 204 }) : new Response('{"error":"crew_model_credential_denied"}', { status: 403 }));
+    await expect(invokeCrewHostTools(options(), 'GET', '/tools')).rejects.toBeInstanceOf(CrewHostModelRouteError);
+    send.mockImplementation(async () => new Response(null, { status: 409 }));
+    await expect(invokeCrewHostTools(options(), 'GET', '/tools')).rejects.toMatchObject({ status: 409 });
+    send.mockImplementation(async url => String(url).includes('/model-token/refresh')
+      ? new Response(null, { status: 204 }) : new Response(JSON.stringify({ tools: [] }), { status: 200 }));
+    await expect(invokeCrewHostTools(options(), 'GET', '/tools')).rejects.toThrow();
   });
 });

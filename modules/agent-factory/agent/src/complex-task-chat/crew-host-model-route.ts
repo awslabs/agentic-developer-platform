@@ -1,5 +1,6 @@
 import { Hash } from '@smithy/hash-node';
 import { SignatureV4 } from '@smithy/signature-v4';
+import { z } from 'zod';
 
 type Credentials = { accessKeyId: string; secretAccessKey: string; sessionToken?: string };
 
@@ -7,13 +8,16 @@ export class CrewHostModelRouteError extends Error {
   constructor(readonly status: number) { super(`Crew host model route refused (${status})`); }
 }
 
-export async function invokeCrewHostModel(options: {
+export type CrewHostRouteOptions = {
   gatewayUrl: string; region: string; modelId: string; runId: string;
   currentRun: () => string;
   credentials: () => Promise<Credentials>;
   modelToken: () => Promise<string>;
   send?: typeof fetch;
-}, body: unknown): Promise<unknown> {
+};
+
+/** The approved Regional API Gateway stage URL for this run, or a refusal; shared by every host route. */
+function approvedHostRoute(options: CrewHostRouteOptions): URL {
   const url = new URL(options.gatewayUrl);
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || url.port ||
       !/^[a-z0-9-]+$/.test(options.region) ||
@@ -24,6 +28,67 @@ export async function invokeCrewHostModel(options: {
       options.currentRun() !== options.runId) {
     throw new Error('Approved Crew host model route unavailable');
   }
+  return url;
+}
+
+const toolsReplySchema = z.object({ status: z.number().int().min(200).max(599), body: z.unknown() }).strict();
+
+/**
+ * Relay one `adp mcp` request through the signed host tools route (#8380).
+ *
+ * Same proof as a model call: instance-role SigV4 plus the current gateway-minted model token,
+ * refreshed first so the gateway has pushed a token for this run. The gateway answers with the
+ * façade's status and body; a refusal of the host itself is a thrown route error.
+ */
+export async function invokeCrewHostTools(options: CrewHostRouteOptions, method: 'GET' | 'POST', path: string,
+  body?: unknown): Promise<{ status: number; body: unknown }> {
+  const url = approvedHostRoute(options);
+  if (!/^\/tools(?:[/?]|$)/.test(path) || path.length > 2048 || (method === 'GET' && body !== undefined)) {
+    throw new Error('Crew tools route unavailable');
+  }
+  const credentials = await options.credentials();
+  if (!credentials.sessionToken || options.currentRun() !== options.runId) {
+    throw new Error('Current Crew host identity unavailable');
+  }
+  const signer = new SignatureV4({ credentials, region: options.region, service: 'execute-api',
+    sha256: Hash.bind(null, 'sha256') });
+  const stage = url.pathname.replace(/\/$/, '');
+  const refreshPath = `${stage}/agent/crew/model-token/refresh`;
+  const refresh = await signer.sign({ method: 'POST', protocol: 'https:', hostname: url.hostname,
+    path: refreshPath, body: '{}',
+    headers: { host: url.hostname, 'content-type': 'application/json', 'x-agent-runid': options.runId } });
+  if (options.currentRun() !== options.runId) throw new Error('Crew host run was fenced');
+  const delivered = await (options.send ?? fetch)(`${url.origin}${refreshPath}`, {
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000), headers: refresh.headers, body: '{}',
+  });
+  await delivered.body?.cancel();
+  if (delivered.status !== 204) throw new CrewHostModelRouteError(delivered.status);
+  const token = await options.modelToken();
+  if (!token || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token) || options.currentRun() !== options.runId) {
+    throw new Error('Current Crew host identity unavailable');
+  }
+  const payload = JSON.stringify({ method, path, ...(body === undefined ? {} : { body }) });
+  if (Buffer.byteLength(payload) > 65_536) throw new Error('Crew tools request too large');
+  const toolsPath = `${stage}/agent/crew/tools`;
+  const signed = await signer.sign({ method: 'POST', protocol: 'https:', hostname: url.hostname, path: toolsPath, body: payload,
+    headers: { host: url.hostname, 'content-type': 'application/json', 'x-agent-runid': options.runId, 'x-adp-crew-model-token': token } });
+  if (options.currentRun() !== options.runId) throw new Error('Crew host run was fenced');
+  const response = await (options.send ?? fetch)(`${url.origin}${toolsPath}`, {
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(30_000), headers: signed.headers, body: payload,
+  });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new CrewHostModelRouteError(response.status);
+  }
+  if (options.currentRun() !== options.runId) {
+    await response.body?.cancel();
+    throw new Error('Crew host run was fenced');
+  }
+  return toolsReplySchema.parse(await response.json());
+}
+
+export async function invokeCrewHostModel(options: CrewHostRouteOptions, body: unknown): Promise<unknown> {
+  const url = approvedHostRoute(options);
   const credentials = await options.credentials();
   if (!credentials.sessionToken || options.currentRun() !== options.runId) {
     throw new Error('Current Crew host identity unavailable');

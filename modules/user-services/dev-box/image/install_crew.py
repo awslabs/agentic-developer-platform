@@ -129,7 +129,8 @@ def _unpack(bundle: Path, destination: Path) -> None:
     required = ("venv/bin/kirocrew", "clients/node_modules/.bin/claude",
                 "clients/node_modules/.bin/claude-agent-acp", "default-agent.json",
                 "models/qwen3-embedding-0.6b-q8_0.gguf", "host/node",
-                "host/crew-host-dashboard.js", "host/crew-host-model.js", "host/crew-host-bootstrap.js")
+                "host/crew-host-dashboard.js", "host/crew-host-model.js", "host/crew-host-bootstrap.js",
+                "host/adp/adp-mcp.py")
     if any(not (destination / path).is_file() for path in required):
         raise ValueError("Crew bundle is incomplete")
 

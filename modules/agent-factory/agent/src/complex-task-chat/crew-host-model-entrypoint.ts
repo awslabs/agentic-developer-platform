@@ -6,6 +6,8 @@ import { defaultProvider } from '@aws-sdk/credential-provider-node';
 import { z } from 'zod';
 import { startCrewModelAdapter } from './crew-model-adapter';
 import { crewHostModelClient } from './crew-host-model-client';
+import { renderCrewToolsServer } from './crew-kirocrew';
+import { crewHostToolsServer, type CrewToolsServer } from './crew-tools';
 import { currentCrewHostAuthority, readTrustedJson } from './crew-host-trusted';
 
 const modelConfigSchema = z.object({
@@ -76,6 +78,7 @@ export async function startCrewHostModel(options: {
   launch?: (environment: NodeJS.ProcessEnv, args: string[]) => ChildProcess;
   send?: typeof fetch;
   verifyProfile?: (home: string, modelId: string) => string;
+  renderTools?: (home: string, shim: CrewToolsServer) => Promise<void>;
 } = {}) {
   const config = options.config ?? currentCrewHostModel;
   const initial = config();
@@ -91,6 +94,10 @@ export async function startCrewHostModel(options: {
   const adapter = await startCrewModelAdapter(crewHostModelClient({ ...initial, currentRun, credentials,
     modelToken: options.modelToken ?? modelToken, send: options.send }), initial.modelId);
   try {
+    currentRun();
+    // #8380: Kiro Crew and Claude Code reach ADP tools through this adapter; register the shim
+    // now that the adapter's address and secret exist for this boot and this run.
+    await (options.renderTools ?? renderCrewToolsServer)('/mnt/crew', crewHostToolsServer(adapter, initial.runId));
     currentRun();
     const environment: NodeJS.ProcessEnv = {
       HOME: '/mnt/crew', KIROCREW_HOME: '/mnt/crew',

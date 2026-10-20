@@ -209,6 +209,7 @@ class GatewayAuthorizer:
         proofs = {}
         for name in ("x-adp-run-credential", "x-adp-workload-token", "x-adp-chat-capability",
                      "x-adp-chat-run-id", "x-adp-chat-session-id", "x-agent-runid",
+                     "x-adp-crew-host-assertion",  # #8380: Dev Box host, minted by the gateway relay
                      "x-adp-native-test-capability", "x-adp-native-test-operation"):
             if hasattr(headers, "getlist") and len(headers.getlist(name)) > 1:
                 raise HTTPException(403, "ambiguous tool authority")
@@ -432,6 +433,15 @@ def create_app(*, gateway=None, agentcore=None):
     def require_identity(request):
         bearer = request.headers.getlist("authorization")
         crew = request.headers.getlist("x-adp-chat-capability")
+        host = request.headers.getlist("x-adp-crew-host-assertion")
+        if host:
+            # #8380: a Dev Box host assertion is the whole identity; it never combines with a
+            # bearer, crew or run proof, and names the host run it was minted for.
+            if (bearer or crew or request.headers.get("x-adp-run-credential")
+                    or request.headers.get("x-adp-workload-token") or len(host) != 1 or not host[0]
+                    or len(request.headers.getlist("x-agent-runid")) != 1 or not request.headers["x-agent-runid"]):
+                raise HTTPException(403, "ambiguous tool identity")
+            return
         if crew:
             if bearer or request.headers.get("x-adp-run-credential") or any(
                 len(request.headers.getlist(name)) != 1 or not request.headers[name]
@@ -615,7 +625,8 @@ def create_app(*, gateway=None, agentcore=None):
         if not decision.allowed or decision.principal.user_id != decision.principal.root_human_id:
             raise HTTPException(403, "tool authority refused")
         require_generic_tool(body.tool)
-        if (request.headers.get("x-adp-run-credential") or request.headers.get("x-adp-chat-capability")) and not (
+        if (request.headers.get("x-adp-run-credential") or request.headers.get("x-adp-chat-capability")
+                or request.headers.get("x-adp-crew-host-assertion")) and not (
             decision.run_id and decision.workload_id and decision.run_expires_at
         ):
             raise HTTPException(503, "tool authority unavailable")
@@ -949,7 +960,8 @@ def create_app(*, gateway=None, agentcore=None):
             raise HTTPException(503, "tool authority unavailable") from exc
         if not decision.allowed or decision.principal.user_id != decision.principal.root_human_id:
             raise HTTPException(403, "tool authority refused")
-        if (request.headers.get("x-adp-run-credential") or request.headers.get("x-adp-chat-capability")) and not (
+        if (request.headers.get("x-adp-run-credential") or request.headers.get("x-adp-chat-capability")
+                or request.headers.get("x-adp-crew-host-assertion")) and not (
             decision.run_id and decision.workload_id and decision.run_expires_at
         ):
             raise HTTPException(503, "tool authority unavailable")
@@ -979,7 +991,8 @@ def create_app(*, gateway=None, agentcore=None):
             raise HTTPException(503, "tool authority unavailable") from exc
         if not decision.allowed or decision.principal.user_id != decision.principal.root_human_id:
             raise HTTPException(403, "tool authority refused")
-        if (request.headers.get("x-adp-run-credential") or request.headers.get("x-adp-chat-capability")) and not (
+        if (request.headers.get("x-adp-run-credential") or request.headers.get("x-adp-chat-capability")
+                or request.headers.get("x-adp-crew-host-assertion")) and not (
             decision.run_id and decision.workload_id and decision.run_expires_at
         ):
             raise HTTPException(503, "tool authority unavailable")

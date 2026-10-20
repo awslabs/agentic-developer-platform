@@ -35,6 +35,8 @@ from src.auth.caller_provenance import verified_caller_identity
 from src.auth.middleware import validate_cognito_jwt
 from src.auth.tenant_context import membership
 from src.budget.enforcement_service import BudgetEnforcementService
+from src.crew.host_tools import ASSERTION_HEADER as HOST_ASSERTION_HEADER
+from src.crew.host_tools import authenticate_crew_host
 from src.internal.tool_entitlements import effective_entitlement
 from src.internal.tools_admissions import ToolCallAdmission
 from src.internal.tools_catalogue import gateway_catalogue
@@ -348,9 +350,19 @@ async def tools_authorize(
     require_facade(request)
     bearer = bool(request.headers.getlist("x-adp-user-authorization"))
     crew = bool(request.headers.getlist("x-adp-chat-capability"))
+    host = bool(request.headers.getlist(HOST_ASSERTION_HEADER))
     run_id = workload_id = run_expires_at = task_id = story_id = None
-    if crew and bearer:
+    if bearer + crew + host > 1:
         raise HTTPException(403, "ambiguous tool identity")
+
+    async def reauthenticate():
+        """The non-bearer identity re-read before a decision is released."""
+        if crew:
+            return await authenticate_crew(request)
+        if host:
+            return await authenticate_crew_host(request)
+        return await authenticate_workload(request, runtime)
+
     if bearer:
         context, user, team_id = await authenticate_human(request, db)
         tenant_id, human_id = context.org_id, user.id
@@ -359,6 +371,17 @@ async def tools_authorize(
         launch, identity = context
         tenant_id, human_id = launch.tenant_id, launch.user_id
         run_id, workload_id, run_expires_at = identity.run_id, launch.sandbox_uid, launch.expires_at
+        user = await db.scalar(select(User).where(User.id == human_id, User.org_id == tenant_id))
+        if user is None or user.user_kind != "human" or user.is_shadow or not user.team_id:
+            raise HTTPException(403, "tool authority refused")
+        team_id = user.team_id
+    elif host:
+        # #8380: a Dev Box host. The gateway relay already proved the instance identity and
+        # model token; the assertion carries that proof to this plane, and the live target is
+        # resolved again here so tools end with the lease, like model calls do.
+        context = await authenticate_crew_host(request)
+        tenant_id, human_id = context.tenant_id, context.user_id
+        run_id, workload_id, run_expires_at = context.run_id, context.instance_id, context.expires_at
         user = await db.scalar(select(User).where(User.id == human_id, User.org_id == tenant_id))
         if user is None or user.user_kind != "human" or user.is_shadow or not user.team_id:
             raise HTTPException(403, "tool authority refused")
@@ -419,7 +442,7 @@ async def tools_authorize(
             refreshed, owner, refreshed_team = await authenticate_human(request, db)
             if not same_principal(context, refreshed) or owner.id != human_id or refreshed_team != team_id:
                 raise HTTPException(403, "tool authority refused")
-        elif (await authenticate_crew(request) if crew else await authenticate_workload(request, runtime)) != context:
+        elif await reauthenticate() != context:
             raise HTTPException(404, "unknown_run")
         await check_native_designation()
         return {
@@ -701,7 +724,7 @@ async def tools_authorize(
         refreshed, owner, refreshed_team = await authenticate_human(request, db)
         if not same_principal(context, refreshed) or owner.id != human_id or refreshed_team != team_id:
             raise HTTPException(403, "tool authority refused")
-    elif (await authenticate_crew(request) if crew else await authenticate_workload(request, runtime)) != context:
+    elif await reauthenticate() != context:
         raise HTTPException(404, "unknown_run")
     await check_native_designation()
     decision = {

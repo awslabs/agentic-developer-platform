@@ -527,6 +527,27 @@ delivery path before activating a host run. No plaintext run ID may be placed
 in SSM command parameters. Offline adapter tests do not prove installed model
 usage or live revocation.
 
+**ADP tools in Crew on the box (#8380).** The same supervisor is the box's tools
+path. The bundle carries the ADP tools MCP shim under `host/adp/` (`adp-mcp.py`
+and the modules it imports, run by the bundle's own `venv/bin/python3`). When the
+supervisor has started the loopback adapter it registers the `adp-tools` server in
+the Crew agent specification and Claude Code settings on `/mnt/crew`
+(`renderCrewToolsServer`), pointing the shim at that adapter with the adapter's
+secret and the current host run (`ADP_CREW_TOOLS_URL`, `ADP_CREW_TOOLS_TOKEN`,
+`ADP_CREW_RUN_ID`). The shim's `GET /tools`, `POST /tools/call`, recovery and
+receipt routes reach the adapter, which forwards each one through the signed
+`POST /agent/crew/tools` gateway route with the instance-role SigV4 signature and
+the current model token, after a token refresh, exactly like a model call. The
+gateway proves the caller is the current host of the owner's live run, mints a
+30-second host assertion bound to tenant, owner, run, box, instance and
+generation, and relays to the tools façade with that assertion as the only
+identity; the façade forwards it to the gateway's tools authorize plane, which
+resolves the owner's live target again and applies the owner's policy, consent,
+entitlements, budgets and receipts as for a laptop call. Nothing on the box runs
+`adp login`; a stopped or replaced box loses tools with its lease. The guest role
+gains exactly one route, `POST /agent/crew/tools`. The shim keeps its operation
+ledger in `/mnt/crew/.adp`, which checkpoints exclude.
+
 The Crew image also contains a root-only enrollment input writer. It accepts
 the challenge and public-key bytes only on standard input, rejects untrusted
 paths and writes mode-0600 files under `/run/adp` without printing their
