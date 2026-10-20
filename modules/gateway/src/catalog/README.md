@@ -2,8 +2,8 @@
 
 This gateway module owns optional Portfolio records and dated, many-to-many
 Product membership. Product creation and governed Project bindings stay in the
-existing Profile registry. This implementation does not provide Initiatives,
-Contributions, a catalog UI, nested Portfolios, or a financial allocation target.
+existing Profile registry. Initiatives and Contributions are optional; this module does not own native work,
+provide a catalog UI, support nested Portfolios, or create a financial allocation target.
 
 ## Operations and authority
 
@@ -30,11 +30,38 @@ available when writes are disabled. Do not enable writes before the approved
 target's schema, resolver, source mapping, and client artifacts are confirmed
 compatible. This flag is not a substitute for request-time authorization.
 
+## Initiative contributions
+
+Gateway-origin `/v1/catalog/initiatives` supports authorized list, get, create,
+and complete replacement (`PATCH`). Project-scoped
+`/v1/catalog/projects/{project_id}/contributions` supports list, get, create,
+and complete replacement. A Contribution pins the Initiative, Product, governed
+Project and explicit Epic/Story/Release source references; it never copies work
+or infers that one Product owns another Product's stories. Native work revisions
+are pinned opaque source tokens; overlapping links to one native work identity
+are rejected even when the source revisions differ. Work links have dated
+intervals and immutable correction revisions, with one current tuple enforced
+in storage. Historical reads use effective and decision times. Only authorized
+Project and configured tracker-source references are returned, and removing a
+tracker source hides its links and invalidates list cursors.
+
+Configured tracker-source records are Project scope evidence, **not native work
+record verification**. The gateway currently has no provider-native work-item
+resolver that proves an arbitrary Epic, Story or Release ID exists or is visible
+within that tracker. Without an authorized provider resolver, work-link writes
+fail with `503 dependency_unavailable` and reads omit previously linked work;
+passing a source check does not establish native-record access. An in-process
+test double exercises the proposed verification boundary with synthetic IDs,
+not a live provider. Do not enable catalog writes on a protected target on the
+strength of these local tests alone.
+
 ## Storage and recovery
 
 Gateway migration `114_catalog_portfolios` adds immutable Portfolio and dated
 membership versions, separate current pointers, revision-pinned change records,
-and idempotency receipts. Closing a membership appends a correction with its
+and idempotency receipts. Additive migration `116_catalog_initiatives` adds
+Initiative and Contribution versions and current pointers without replacing
+those histories or receipts. Closing a membership appends a correction with its
 recorded and effective times. Reopening later uses a new relationship ID;
 earlier versions are not edited. Disable new admissions before rolling back an
 image; never down-migrate these tables to erase accepted history or receipts.

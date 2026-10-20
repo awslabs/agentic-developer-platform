@@ -1,0 +1,552 @@
+{
+  "version": 2,
+  "issue": 8271,
+  "updated_at": "2026-10-20T06:19:25.796Z",
+  "node_address": "product-onboarding-8141/epic-8149/b10-build/i19",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "p1",
+      "title": "Let multiple Products contribute existing work to the same Initiative",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "p2",
+      "title": "Keep each commitment’s history accurate without duplicating work",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "p3",
+      "title": "Preserve optional work and deny unauthorized business context",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4",
+        "AC-03-c2",
+        "AC-03-t5"
+      ],
+      "completed": 5,
+      "total": 7
+    },
+    {
+      "id": "p4",
+      "title": "Prove the three acceptance scenarios with independent readback",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Represent Initiatives and independently scoped Product–Project Contributions with native work identities",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/catalog/models.py",
+        "modules/gateway/alembic/versions/116_catalog_initiatives.py"
+      ],
+      "note": "Existing status retained. Qualified identity storage is preserved; native-record verification remains AC-03-c2.",
+      "planStep": {
+        "id": "p1",
+        "title": "Let multiple Products contribute existing work to the same Initiative"
+      },
+      "commits": [
+        "167d12d"
+      ],
+      "started_at": "2026-10-20T05:30:57.083Z",
+      "finished_at": "2026-10-20T05:35:35.507Z",
+      "run_id": "orch:15de8332-d30e-5bc4-908c-ea2d76dd2b01",
+      "attempt": 1,
+      "checkpoint_note": "Existing status retained. Qualified identity storage is preserved; native-record verification remains AC-03-c2."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire authorized Initiative and Contribution lookup and mutations into the catalog API",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/catalog/initiative_routes.py",
+        "modules/gateway/src/app.py"
+      ],
+      "note": "Route integration is preserved in the prepared merge; focused gateway tests passed.",
+      "planStep": {
+        "id": "p1",
+        "title": "Let multiple Products contribute existing work to the same Initiative"
+      },
+      "started_at": "2026-10-20T05:35:35.507Z",
+      "finished_at": "2026-10-20T05:35:35.507Z",
+      "run_id": "orch:15de8332-d30e-5bc4-908c-ea2d76dd2b01",
+      "attempt": 1,
+      "checkpoint_note": "Route integration is preserved in the prepared merge; focused gateway tests passed."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run catalog integration tests for cross-Portfolio Initiative commitments and native Epic/Story/Release links",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_catalog_initiatives.py"
+      ],
+      "note": "Reran successfully using synthetic native records, not provider proof.",
+      "planStep": {
+        "id": "p1",
+        "title": "Let multiple Products contribute existing work to the same Initiative"
+      },
+      "started_at": "2026-10-20T05:35:35.507Z",
+      "finished_at": "2026-10-20T05:35:35.507Z",
+      "run_id": "orch:15de8332-d30e-5bc4-908c-ea2d76dd2b01",
+      "attempt": 1,
+      "checkpoint_note": "Reran successfully using synthetic native records, not provider proof."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Persist immutable Contribution revisions and effective-dated work selection with a unique current tuple",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/catalog/initiative_routes.py",
+        "modules/gateway/alembic/versions/116_catalog_initiatives.py"
+      ],
+      "note": "Existing implementation preserved. Versioning tests passed; migration 116 remains the single head after migration 115.",
+      "planStep": {
+        "id": "p2",
+        "title": "Keep each commitment’s history accurate without duplicating work"
+      },
+      "commits": [
+        "bc0a599",
+        "9a00b84",
+        "2ee5a33"
+      ],
+      "started_at": "2026-10-20T05:35:35.507Z",
+      "finished_at": "2026-10-20T05:38:41.439Z",
+      "run_id": "orch:15de8332-d30e-5bc4-908c-ea2d76dd2b01",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved. Versioning tests passed; migration 116 remains the single head after migration 115."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run catalog versioning tests for revised outcomes, dated links, and current/historical readback",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_catalog_initiatives.py",
+        "modules/gateway/tests/migrations/test_116_catalog_initiatives.py"
+      ],
+      "note": "Local history and migration-structure checks passed. PostgreSQL upgrade execution remains skipped without pgserver.",
+      "planStep": {
+        "id": "p2",
+        "title": "Keep each commitment’s history accurate without duplicating work"
+      },
+      "commits": [
+        "9c10c32"
+      ],
+      "started_at": "2026-10-20T05:38:41.439Z",
+      "finished_at": "2026-10-20T05:38:41.439Z",
+      "run_id": "orch:15de8332-d30e-5bc4-908c-ea2d76dd2b01",
+      "attempt": 1,
+      "checkpoint_note": "Local history and migration-structure checks passed. PostgreSQL upgrade execution remains skipped without pgserver."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run negative integration test rejecting a duplicate current Contribution tuple",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_catalog_initiatives.py"
+      ],
+      "note": "Duplicate-tuple and overlapping-native-identity regression tests passed.",
+      "planStep": {
+        "id": "p2",
+        "title": "Keep each commitment’s history accurate without duplicating work"
+      },
+      "started_at": "2026-10-20T05:38:41.439Z",
+      "finished_at": "2026-10-20T05:38:41.439Z",
+      "run_id": "orch:15de8332-d30e-5bc4-908c-ea2d76dd2b01",
+      "attempt": 1,
+      "checkpoint_note": "Duplicate-tuple and overlapping-native-identity regression tests passed."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run negative integration test preventing inherited attribution of another Product’s stories",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_catalog_initiatives.py"
+      ],
+      "note": "Independent Product contribution readback tests passed.",
+      "planStep": {
+        "id": "p2",
+        "title": "Keep each commitment’s history accurate without duplicating work"
+      },
+      "started_at": "2026-10-20T05:38:41.439Z",
+      "finished_at": "2026-10-20T05:38:41.439Z",
+      "run_id": "orch:15de8332-d30e-5bc4-908c-ea2d76dd2b01",
+      "attempt": 1,
+      "checkpoint_note": "Independent Product contribution readback tests passed."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Enforce existing Project and work-reference authorization without requiring Initiative for routine work",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/catalog/initiative_routes.py",
+        "modules/gateway/src/catalog/README.md"
+      ],
+      "note": "Existing scope checks, optionality, cursor invalidation, and fail-closed behavior are preserved.",
+      "planStep": {
+        "id": "p3",
+        "title": "Preserve optional work and deny unauthorized business context"
+      },
+      "commits": [
+        "548990f"
+      ],
+      "started_at": "2026-10-20T05:38:41.439Z",
+      "finished_at": "2026-10-20T05:43:58.315Z",
+      "run_id": "orch:15de8332-d30e-5bc4-908c-ea2d76dd2b01",
+      "attempt": 1,
+      "checkpoint_note": "Existing scope checks, optionality, cursor invalidation, and fail-closed behavior are preserved."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run catalog access tests for authorized links and routine Product work without Initiative or invented work",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_catalog_initiatives.py"
+      ],
+      "note": "Synthetic authorized-link and routine-work checks passed.",
+      "planStep": {
+        "id": "p3",
+        "title": "Preserve optional work and deny unauthorized business context"
+      },
+      "started_at": "2026-10-20T05:43:58.315Z",
+      "finished_at": "2026-10-20T05:43:58.315Z",
+      "run_id": "orch:15de8332-d30e-5bc4-908c-ea2d76dd2b01",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic authorized-link and routine-work checks passed."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run negative integration test denying inaccessible Project or work links without partial writes",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_catalog_initiatives.py"
+      ],
+      "note": "Denial and no-partial-write regression checks passed.",
+      "planStep": {
+        "id": "p3",
+        "title": "Preserve optional work and deny unauthorized business context"
+      },
+      "started_at": "2026-10-20T05:43:58.315Z",
+      "finished_at": "2026-10-20T05:43:58.315Z",
+      "run_id": "orch:15de8332-d30e-5bc4-908c-ea2d76dd2b01",
+      "attempt": 1,
+      "checkpoint_note": "Denial and no-partial-write regression checks passed."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run negative integration test hiding unauthorized Initiative and Contribution views and counts",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_catalog_initiatives.py"
+      ],
+      "note": "Unauthorized-view regression checks passed.",
+      "planStep": {
+        "id": "p3",
+        "title": "Preserve optional work and deny unauthorized business context"
+      },
+      "started_at": "2026-10-20T05:43:58.315Z",
+      "finished_at": "2026-10-20T05:43:58.315Z",
+      "run_id": "orch:15de8332-d30e-5bc4-908c-ea2d76dd2b01",
+      "attempt": 1,
+      "checkpoint_note": "Unauthorized-view regression checks passed."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run negative integration test confirming business links never grant additional access",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_catalog_initiatives.py"
+      ],
+      "note": "Access-revocation and cursor regression checks passed.",
+      "planStep": {
+        "id": "p3",
+        "title": "Preserve optional work and deny unauthorized business context"
+      },
+      "started_at": "2026-10-20T05:43:58.315Z",
+      "finished_at": "2026-10-20T05:43:58.315Z",
+      "run_id": "orch:15de8332-d30e-5bc4-908c-ea2d76dd2b01",
+      "attempt": 1,
+      "checkpoint_note": "Access-revocation and cursor regression checks passed."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Add the cross-product scenario selector to the existing offline surface harness",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/test_i19.py",
+        "tests/e2e/product_onboarding/conftest.py"
+      ],
+      "note": "Existing selector preserved.",
+      "planStep": {
+        "id": "p4",
+        "title": "Prove the three acceptance scenarios with independent readback"
+      },
+      "commits": [
+        "523e9b8"
+      ],
+      "started_at": "2026-10-20T05:46:04.625Z",
+      "finished_at": "2026-10-20T05:46:04.625Z",
+      "run_id": "orch:15de8332-d30e-5bc4-908c-ea2d76dd2b01",
+      "attempt": 1,
+      "checkpoint_note": "Existing selector preserved."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run initiative_cross_product with isolated fixtures and independent readback",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_i19.py"
+      ],
+      "note": "Reran successfully with local API/storage readback and a synthetic native source.",
+      "planStep": {
+        "id": "p4",
+        "title": "Prove the three acceptance scenarios with independent readback"
+      },
+      "started_at": "2026-10-20T05:46:04.625Z",
+      "finished_at": "2026-10-20T05:46:04.625Z",
+      "run_id": "orch:15de8332-d30e-5bc4-908c-ea2d76dd2b01",
+      "attempt": 1,
+      "checkpoint_note": "Reran successfully with local API/storage readback and a synthetic native source."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Add the Contribution versioning scenario selector to the existing offline surface harness",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/test_i19.py",
+        "tests/e2e/product_onboarding/conftest.py"
+      ],
+      "note": "Existing clock-pinned selector preserved.",
+      "planStep": {
+        "id": "p4",
+        "title": "Prove the three acceptance scenarios with independent readback"
+      },
+      "commits": [
+        "fb04f56"
+      ],
+      "started_at": "2026-10-20T05:46:04.625Z",
+      "finished_at": "2026-10-20T05:47:06.666Z",
+      "run_id": "orch:15de8332-d30e-5bc4-908c-ea2d76dd2b01",
+      "attempt": 1,
+      "checkpoint_note": "Existing clock-pinned selector preserved."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run contribution_versioning with explicit clock and independent historical readback",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_i19.py"
+      ],
+      "note": "Local historical readback, work-selection, and duplicate no-write assertions passed.",
+      "planStep": {
+        "id": "p4",
+        "title": "Prove the three acceptance scenarios with independent readback"
+      },
+      "started_at": "2026-10-20T05:47:06.666Z",
+      "finished_at": "2026-10-20T05:47:06.666Z",
+      "run_id": "orch:15de8332-d30e-5bc4-908c-ea2d76dd2b01",
+      "attempt": 1,
+      "checkpoint_note": "Local historical readback, work-selection, and duplicate no-write assertions passed."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Add the optional-work and access-denial scenario selector to the existing offline surface harness",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/test_i19.py",
+        "tests/e2e/product_onboarding/conftest.py"
+      ],
+      "note": "Existing optional-work and denial selector preserved.",
+      "planStep": {
+        "id": "p4",
+        "title": "Prove the three acceptance scenarios with independent readback"
+      },
+      "commits": [
+        "1a92aee",
+        "7486d51",
+        "1b193d0"
+      ],
+      "started_at": "2026-10-20T05:47:06.666Z",
+      "finished_at": "2026-10-20T06:04:03.688Z",
+      "run_id": "orch:15de8332-d30e-5bc4-908c-ea2d76dd2b01",
+      "attempt": 1,
+      "checkpoint_note": "Existing optional-work and denial selector preserved."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run contribution_optional_access with denied and no-Initiative fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_i19.py"
+      ],
+      "note": "Local routine-work, denial, hidden-view, and unchanged-storage assertions passed.",
+      "planStep": {
+        "id": "p4",
+        "title": "Prove the three acceptance scenarios with independent readback"
+      },
+      "commits": [
+        "1a92aee",
+        "1b193d0"
+      ],
+      "started_at": "2026-10-20T06:04:03.688Z",
+      "finished_at": "2026-10-20T06:04:03.688Z",
+      "run_id": "orch:15de8332-d30e-5bc4-908c-ea2d76dd2b01",
+      "attempt": 1,
+      "checkpoint_note": "Local routine-work, denial, hidden-view, and unchanged-storage assertions passed."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Verify each native work identity and actor access through its registered source",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/catalog/initiative_routes.py"
+      ],
+      "note": "Existing unfinished status retained. Authoritative Project/source mapping and actor-scoped provider reader require the #5411 coordinator; this merge repair does not complete them.",
+      "planStep": {
+        "id": "p3",
+        "title": "Preserve optional work and deny unauthorized business context"
+      },
+      "commits": [
+        "7ab1e14"
+      ],
+      "started_at": "2026-10-20T05:43:58.315Z",
+      "finished_at": null,
+      "run_id": "orch:15de8332-d30e-5bc4-908c-ea2d76dd2b01",
+      "attempt": 1,
+      "checkpoint_note": "Existing unfinished status retained. Authoritative Project/source mapping and actor-scoped provider reader require the #5411 coordinator; this merge repair does not complete them."
+    },
+    {
+      "id": "AC-03-t5",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run negative provider-fixture tests for missing and inaccessible native work records",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_catalog_initiatives.py"
+      ],
+      "note": "Existing unfinished status retained. Synthetic checks passed, but authoritative provider-fixture tests remain unavailable pending the provider contract.",
+      "planStep": {
+        "id": "p3",
+        "title": "Preserve optional work and deny unauthorized business context"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Existing unfinished status retained. Synthetic checks passed, but authoritative provider-fixture tests remain unavailable pending the provider contract."
+    }
+  ]
+}

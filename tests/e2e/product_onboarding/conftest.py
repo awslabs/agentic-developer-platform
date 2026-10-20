@@ -9,3 +9,6 @@ def pytest_configure(config):
     config.addinivalue_line("python_functions", "portfolio_many_to_many")
     config.addinivalue_line("python_functions", "portfolio_history")
     config.addinivalue_line("python_functions", "portfolio_denials")
+    config.addinivalue_line("python_functions", "initiative_cross_product")
+    config.addinivalue_line("python_functions", "contribution_versioning")
+    config.addinivalue_line("python_functions", "contribution_optional_access")

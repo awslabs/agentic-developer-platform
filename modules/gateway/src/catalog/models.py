@@ -132,3 +132,98 @@ class CatalogReceipt(Base):
     payload_digest: Mapped[str] = mapped_column(String(64), nullable=False)
     outcome: Mapped[dict] = mapped_column(CatalogJSON, nullable=False)
     recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class InitiativeVersion(Base):
+    __tablename__ = "catalog_initiative_versions"
+    __table_args__ = (CheckConstraint("revision > 0"),)
+
+    tenant_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    source_connection_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    id: Mapped[str] = mapped_column(String(255), primary_key=True, default=new_uuid)
+    revision: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    data: Mapped[dict] = mapped_column(CatalogJSON, nullable=False)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class InitiativeHead(Base):
+    __tablename__ = "catalog_initiative_heads"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "source_connection_id", "id", "revision"],
+            [
+                "catalog_initiative_versions.tenant_id",
+                "catalog_initiative_versions.source_connection_id",
+                "catalog_initiative_versions.id",
+                "catalog_initiative_versions.revision",
+            ],
+        ),
+    )
+
+    tenant_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    source_connection_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    revision: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class ContributionVersion(Base):
+    __tablename__ = "catalog_contribution_versions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "initiative_source", "initiative_id", "initiative_revision"],
+            [
+                "catalog_initiative_versions.tenant_id",
+                "catalog_initiative_versions.source_connection_id",
+                "catalog_initiative_versions.id",
+                "catalog_initiative_versions.revision",
+            ],
+        ),
+        CheckConstraint("revision > 0"),
+        CheckConstraint("valid_to IS NULL OR valid_to > valid_from"),
+        Index("ix_catalog_contribution_project", "tenant_id", "project_id", "id"),
+    )
+
+    tenant_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    source_connection_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    id: Mapped[str] = mapped_column(String(255), primary_key=True, default=new_uuid)
+    revision: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    project_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    initiative_source: Mapped[str] = mapped_column(String(255), nullable=False)
+    initiative_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    initiative_revision: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    product_source: Mapped[str] = mapped_column(String(255), nullable=False)
+    product_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    data: Mapped[dict] = mapped_column(CatalogJSON, nullable=False)
+    work_links: Mapped[list] = mapped_column(CatalogJSON, nullable=False)
+    valid_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    valid_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    supersedes_revision: Mapped[int | None] = mapped_column(BigInteger)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class ContributionHead(Base):
+    __tablename__ = "catalog_contribution_heads"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "source_connection_id", "id", "revision"],
+            [
+                "catalog_contribution_versions.tenant_id",
+                "catalog_contribution_versions.source_connection_id",
+                "catalog_contribution_versions.id",
+                "catalog_contribution_versions.revision",
+            ],
+        ),
+        UniqueConstraint(
+            "tenant_id", "initiative_source", "initiative_id", "product_source", "product_id", "project_id", name="uq_catalog_contribution_tuple"
+        ),
+    )
+
+    tenant_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    source_connection_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    revision: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    project_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    initiative_source: Mapped[str] = mapped_column(String(255), nullable=False)
+    initiative_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    product_source: Mapped[str] = mapped_column(String(255), nullable=False)
+    product_id: Mapped[str] = mapped_column(String(255), nullable=False)

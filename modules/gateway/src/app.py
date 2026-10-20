@@ -135,6 +135,7 @@ UNIT_MODULES = [
     "src.pool.routes",
     "src.products.routes",
     "src.catalog.routes",
+    "src.catalog.initiative_routes",
     "src.products.project_routes",
     "src.product_onboarding.routes",
     "src.budget.routes",
