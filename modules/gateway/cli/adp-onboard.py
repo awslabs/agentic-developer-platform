@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""Resume saved Product onboarding through the gateway Product API."""
+
+import json
+import re
+import sys
+from pathlib import Path
+from urllib.parse import quote
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import adp_common as common
+
+
+def parser():
+    root = common.Parser(prog="adp onboard")
+    commands = root.add_subparsers(dest="verb", required=True, parser_class=common.Parser)
+    for name in ("start", "resume", "step"):
+        command = commands.add_parser(name)
+        command.add_argument("--product", required=True)
+        command.add_argument("--project", required=True)
+        command.add_argument("--session")
+        command.add_argument("--revision", type=int)
+        command.add_argument("--idempotency-key")
+        command.add_argument("--json", action="store_true")
+        if name in ("start", "step"):
+            command.add_argument("--input")
+        if name == "step":
+            command.add_argument("--section", required=True, choices=("information", "basic", "advanced", "financials"))
+    return root
+
+
+def usage(message):
+    raise common.CliError(message, "usage_error", 1)
+
+
+def identifier(value):
+    if not isinstance(value, str) or len(value) > 255 or not re.fullmatch(r"\S(?:.*\S)?", value) or value in {".", ".."} or "/" in value:
+        usage("Product, Project and session must be exact IDs.")
+    return quote(value, safe="")
+
+
+def input_body(source):
+    try:
+        value = json.loads(sys.stdin.read() if source == "-" else Path(source).read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError):
+        usage("--input must be a readable UTF-8 JSON object.")
+    if not isinstance(value, dict):
+        usage("--input must contain a JSON object.")
+    return value
+
+
+def mutation_headers(args):
+    if args.revision is None or not 1 <= args.revision <= 9007199254740991:
+        usage("--revision must be the positive current profile revision.")
+    if args.idempotency_key is None or not re.fullmatch(r"[A-Za-z0-9_-]{16,128}", args.idempotency_key):
+        usage("--idempotency-key must contain 16–128 letters, digits, _ or -.")
+    return {"Idempotency-Key": args.idempotency_key, "If-Profile-Revision": str(args.revision)}
+
+
+def execute(args, client):
+    path = "/v1/products/" + identifier(args.product) + "/projects/" + identifier(args.project) + "/onboarding-sessions"
+    if args.verb == "resume" and args.session:
+        if args.revision is not None or args.idempotency_key is not None:
+            usage("Resume by --session needs neither --revision nor --idempotency-key.")
+        result = client.request("GET", path + "/" + identifier(args.session))
+    elif args.verb in ("start", "resume"):
+        if args.verb == "start" and args.session:
+            usage("Start does not accept --session; use resume --session for a read.")
+        headers = mutation_headers(args)
+        body = input_body(args.input) if args.verb == "start" and args.input else {}
+        common.ensure_can_mutate("product.update", request=client.request)
+        result = client.request("POST", path, body, extra_headers=headers)
+        result = client.request("GET", path + "/" + identifier(result["id"]))
+    else:
+        if not args.session or not args.input:
+            usage("Step requires --session and --input.")
+        headers = mutation_headers(args)
+        body = input_body(args.input)
+        common.ensure_can_mutate("product.update", request=client.request)
+        result = client.request("PUT", path + "/" + identifier(args.session) + "/steps/" + args.section, body, extra_headers=headers)
+    if not isinstance(result, dict) or not isinstance(result.get("id"), str) or not isinstance(result.get("revision"), int):
+        raise common.CliError("Malformed onboarding session response.", "invalid_response", 5)
+    return common.envelope("ok", "onboard " + args.verb, result)
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    try:
+        args = parser().parse_args(argv)
+        return common.emit(execute(args, common.Api()), args.json)
+    except (common.CliError, OSError, ValueError, TypeError, KeyError) as exc:
+        if isinstance(exc, common.CliError) and exc.code == "unknown_mutation_outcome":
+            exc = common.CliError(
+                "Onboarding write outcome is unknown. Read the session first, then retry with the same key, revision and input.",
+                "unknown_mutation_outcome",
+                4,
+            )
+        return common.report_error(exc, "onboard", "--json" in argv)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

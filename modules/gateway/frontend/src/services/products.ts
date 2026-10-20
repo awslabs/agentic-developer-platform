@@ -107,3 +107,23 @@ export const updateProduct = (
   headers: { 'Idempotency-Key': receipt, 'If-Profile-Revision': String(revision) },
   body: fields,
 });
+
+export interface OnboardingSession {
+  id: string;
+  product_id: string;
+  project_id: string;
+  revision: number;
+  state: string;
+  steps: Record<'information' | 'basic' | 'advanced' | 'financials', { status: string; reason?: string }>;
+  progress: { completed: number; applicable: number; percentage: number; maturity: string };
+}
+
+export const startOnboarding = (productId: string, projectId: string, revision: number, receipt = productReceipt()) =>
+  apiClient.request<OnboardingSession>(`/v1${productPath(productId, projectId)}/onboarding-sessions`, {
+    method: 'POST',
+    headers: { 'Idempotency-Key': receipt, 'If-Profile-Revision': String(revision) },
+    body: {},
+  });
+
+export const getOnboarding = (productId: string, projectId: string, sessionId: string) =>
+  apiClient.get<OnboardingSession>(`/v1${productPath(productId, projectId)}/onboarding-sessions/${encodeURIComponent(sessionId)}`);

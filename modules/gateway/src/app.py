@@ -136,6 +136,7 @@ UNIT_MODULES = [
     "src.products.routes",
     "src.catalog.routes",
     "src.products.project_routes",
+    "src.product_onboarding.routes",
     "src.budget.routes",
     "src.budget.enforcement_routes",
     # Issue #4397: own-scope budget read API (GET /me/budget). A SEPARATE module

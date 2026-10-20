@@ -3,7 +3,7 @@
 from datetime import date
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 Identifier = Annotated[str, Field(min_length=1, max_length=255, pattern=r"^\S(?:.*\S)?$")]
 NativeIdentifier = Annotated[str, Field(min_length=1, max_length=512, pattern=r"^\S(?:.*\S)?$")]
@@ -116,6 +116,12 @@ class Applicability(ConfigurationObject):
     check_id: Name
     state: Literal["applicable", "not_applicable", "later"]
     reason: Text = None
+
+    @model_validator(mode="after")
+    def require_exclusion_reason(self):
+        if self.state == "not_applicable" and not self.reason:
+            raise ValueError("Not applicable requires a reason")
+        return self
 
 
 class CapabilitySelection(ConfigurationObject):

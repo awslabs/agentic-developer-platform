@@ -23,6 +23,7 @@ from src.admin.config import Permission
 from src.admin.exceptions import AccessDeniedError
 from src.auth.dependencies import get_current_user
 from src.features.routes import _is_enabled_strict
+from src.product_onboarding.progress import profile_progress, required_checks
 from src.products.configuration import ProjectConfiguration
 from src.products.models import Product, ProductChange, ProductOperation, ProductProjectBinding, Project
 from src.shared.config import get_settings
@@ -176,15 +177,7 @@ def profile(product: Product, project: Project) -> dict:
         },
         "configuration": project.configuration,
         "provenance": project.provenance,
-        "progress": {
-            "rule_version": "profile-1",
-            "completed": 0,
-            "applicable": 1,
-            "percentage": 0,
-            "maturity": "saved",
-            "checks": [],
-            "next_steps": [],
-        },
+        "progress": profile_progress(product, project),
         "context_status": "unavailable",
         **({"archived_at": product.archived_at.isoformat()} if product.archived_at is not None else {}),
     }
@@ -1216,6 +1209,10 @@ async def update_project(
     fields = patch.model_dump(exclude_unset=True)
     if not fields or any(value is None for value in fields.values()):
         raise HTTPException(422, detail={"code": "validation_error"})
+    if patch.configuration and any(
+        choice.state == "not_applicable" and choice.check_id in required_checks(product) for choice in patch.configuration.applicability or []
+    ):
+        raise HTTPException(422, detail={"code": "required_check"})
     if len(json.dumps(fields.get("configuration", {})).encode()) > 256 * 1024:
         raise HTTPException(422, detail={"code": "validation_error"})
     body = {"product_id": product_id, "project_id": project_id, "expected_revision": expected_revision, "patch": fields}

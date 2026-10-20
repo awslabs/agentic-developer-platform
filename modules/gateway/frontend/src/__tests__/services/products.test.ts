@@ -1,11 +1,24 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiClient } from '@/services/api';
-import { createProduct, createScope, getProduct, linkScope, listProducts, listProductScopes, listProjectBindings, listProjects, unlinkScope, updateProduct, updateProject } from '@/services/products';
+import { createProduct, createScope, getOnboarding, getProduct, linkScope, listProducts, listProductScopes, listProjectBindings, listProjects, startOnboarding, unlinkScope, updateProduct, updateProject } from '@/services/products';
 
 vi.mock('@/services/api', () => ({ apiClient: { get: vi.fn(), request: vi.fn() } }));
 
 describe('Product API client', () => {
   beforeEach(() => vi.resetAllMocks());
+
+  it('starts and reads the same scoped onboarding session through the gateway API', async () => {
+    const session = { id: 'saved-session', revision: 1, progress: { completed: 2, applicable: 2, percentage: 100, maturity: 'saved' } };
+    vi.mocked(apiClient.request).mockResolvedValueOnce(session);
+    vi.mocked(apiClient.get).mockResolvedValueOnce(session);
+    const started = await startOnboarding('product-1', 'project-1', 1, 'browser_receipt_12345');
+    const read = await getOnboarding('product-1', 'project-1', started.id);
+    expect(read).toEqual(started);
+    expect(apiClient.request).toHaveBeenCalledWith('/v1/products/product-1/projects/project-1/onboarding-sessions', {
+      method: 'POST', headers: { 'Idempotency-Key': 'browser_receipt_12345', 'If-Profile-Revision': '1' }, body: {},
+    });
+    expect(apiClient.get).toHaveBeenCalledWith('/v1/products/product-1/projects/project-1/onboarding-sessions/saved-session');
+  });
 
   it('uses canonical Project binding paths, revisions and receipts for management', async () => {
     await createScope('one', 3, 'Beta', 'create_new_project_01');

@@ -1,0 +1,370 @@
+"""Scoped, resumable Product onboarding without client-owned completion claims."""
+
+import hashlib
+import json
+from datetime import UTC, timedelta
+from typing import Literal
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Response
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.auth.dependencies import get_current_user
+from src.product_onboarding.progress import CHECK_SECTIONS, profile_progress, required_checks, section_states
+from src.products.configuration import ProjectConfiguration
+from src.products.models import Product, ProductChange, ProductOnboardingSession, ProductOperation, Project
+from src.products.routes import KEY_PATTERN, ProductPatch, profile, require_profile_admission, scoped_product, scoped_snapshots
+from src.shared.database import get_db
+from src.shared.models.base import utcnow
+from src.shared.schemas.auth import TokenContext
+
+router = APIRouter(prefix="/v1/products/{product_id}/projects/{project_id}/onboarding-sessions", tags=["products"])
+
+
+class SessionStart(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mode: Literal["direct", "guided"] = "direct"
+    selected_binding_ids: list[str] = Field(default_factory=list, max_length=10)
+
+
+class StepUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["save", "confirm", "not_applicable", "later"]
+    product: ProductPatch | None = None
+    configuration: ProjectConfiguration | None = None
+    reason: str | None = Field(default=None, min_length=1, max_length=10000)
+    proposal_id: str | None = None
+    confirmed_paths: list[str] | None = None
+
+    @model_validator(mode="after")
+    def check_action(self):
+        if self.action == "confirm":
+            raise ValueError("No proposals can be confirmed before proposal production is available")
+        if self.proposal_id is not None or self.confirmed_paths is not None:
+            raise ValueError("Proposal fields require a confirmation")
+        if self.action != "save" and (self.product is not None or self.configuration is not None):
+            raise ValueError("Only save accepts profile values")
+        if self.action == "not_applicable" and not (self.reason and self.reason.strip()):
+            raise ValueError("Not applicable requires a reason")
+        return self
+
+
+def preconditions(key: str | None, revision: int | None = None, *, needs_revision: bool = True):
+    if key is None or (needs_revision and revision is None):
+        raise HTTPException(428, detail={"code": "precondition_required"})
+    if not KEY_PATTERN.fullmatch(key) or (revision is not None and not 1 <= revision <= 9007199254740991):
+        raise HTTPException(422, detail={"code": "validation_error"})
+
+
+def fingerprint(request: dict) -> str:
+    return hashlib.sha256(json.dumps(request, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def headers(response: Response, revision: int):
+    response.headers["Profile-Revision"] = str(revision)
+    response.headers["Cache-Control"] = "no-store"
+
+
+async def session_view(db: AsyncSession, session: ProductOnboardingSession, product: Product, project: Project) -> dict:
+    now = utcnow()
+    operations = (
+        await db.scalars(
+            select(ProductOperation)
+            .where(
+                ProductOperation.tenant_id == session.tenant_id,
+                ProductOperation.product_id == product.id,
+                ProductOperation.project_id == project.id,
+                ProductOperation.session_id == session.id,
+                ProductOperation.state.in_(("pending", "running", "waiting_external", "outcome_unknown", "failed", "expired")),
+            )
+            .order_by(ProductOperation.created_at.desc(), ProductOperation.id.desc())
+            .limit(100)
+        )
+    ).all()
+    progress = profile_progress(product, project, session.steps, now)
+    steps, operation_ids = section_states(session.steps, progress, operations, project, now)
+    if session.state == "cancelled":
+        state = "cancelled"
+    elif any(step["status"] == "waiting_external" for step in steps.values()):
+        state = "waiting_external"
+    elif session.state == "completed" and all(step["status"] in ("complete", "not_started", "not_applicable") for step in steps.values()):
+        state = "completed"
+    else:
+        state = "open"
+    return {
+        "id": session.id,
+        "tenant_id": session.tenant_id,
+        "product_id": session.product_id,
+        "project_id": session.project_id,
+        "revision": product.revision,
+        "state": state,
+        "steps": steps,
+        "progress": progress,
+        "operation_ids": operation_ids,
+        "resume_path": f"/products/{product.id}/projects/{project.id}/onboarding-sessions/{session.id}",
+        "proposals": [],
+    }
+
+
+async def scoped_session(db, actor, product_id, project_id, session_id):
+    member, product, project = await scoped_product(db, actor, product_id, project_id)
+    session = await db.get(ProductOnboardingSession, (actor.org_id, session_id))
+    if session is None or session.product_id != product_id or session.project_id != project_id:
+        raise HTTPException(404, detail={"code": "not_found"})
+    return member, product, project, session
+
+
+@router.post("", status_code=201, operation_id="startOnboarding", dependencies=[Depends(require_profile_admission)])
+async def start_onboarding(
+    product_id: str,
+    project_id: str,
+    request: SessionStart,
+    response: Response,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    expected_revision: int | None = Header(default=None, alias="If-Profile-Revision"),
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    member, product, project = await scoped_product(db, actor, product_id, project_id)
+    preconditions(idempotency_key, expected_revision)
+    if request.selected_binding_ids:
+        raise HTTPException(422, detail={"code": "validation_error", "field": "selected_binding_ids"})
+    body = {"product_id": product_id, "project_id": project_id, "request": request.model_dump()}
+    key_hash, digest = fingerprint({"key": idempotency_key}), fingerprint(body)
+    operation_query = select(ProductOperation).where(
+        ProductOperation.tenant_id == actor.org_id,
+        ProductOperation.actor_id == member.id,
+        ProductOperation.operation == "startOnboarding",
+        ProductOperation.key_hash == key_hash,
+    )
+    existing = await db.scalar(operation_query)
+    if existing is not None:
+        if existing.request_hash != digest:
+            raise HTTPException(409, detail={"code": "idempotency_conflict"})
+        if existing.expires_at.replace(tzinfo=UTC) <= utcnow():
+            raise HTTPException(410, detail={"code": "operation_expired"})
+        session = await db.get(ProductOnboardingSession, (actor.org_id, existing.session_id))
+        if session is None or session.product_id != product_id or session.project_id != project_id:
+            raise HTTPException(404, detail={"code": "not_found"})
+        response.status_code = 200
+        headers(response, product.revision)
+        return await session_view(db, session, product, project)
+    if product.revision != expected_revision:
+        raise HTTPException(412, detail={"code": "stale_revision"})
+    session = await db.scalar(
+        select(ProductOnboardingSession).where(
+            ProductOnboardingSession.tenant_id == actor.org_id,
+            ProductOnboardingSession.product_id == product_id,
+            ProductOnboardingSession.project_id == project_id,
+            ProductOnboardingSession.actor_user_id == member.id,
+            ProductOnboardingSession.state.in_(("open", "waiting_external")),
+        )
+    )
+    if session is None:
+        session = ProductOnboardingSession(
+            tenant_id=actor.org_id,
+            product_id=product_id,
+            project_id=project_id,
+            actor_user_id=member.id,
+            last_product_revision=product.revision,
+            expires_at=utcnow() + timedelta(days=90),
+        )
+        db.add(session)
+        await db.flush()
+        session.steps = {**session.steps, "information": {"status": "complete", "evidence_refs": []}}
+    else:
+        response.status_code = 200
+    db.add(
+        ProductOperation(
+            tenant_id=actor.org_id,
+            product_id=product_id,
+            project_id=project_id,
+            session_id=session.id,
+            actor_id=member.id,
+            operation="startOnboarding",
+            key_hash=key_hash,
+            request_hash=digest,
+            request=body,
+            receipt={"session_id": session.id, "revision": product.revision},
+            expires_at=utcnow() + timedelta(days=1),
+        )
+    )
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(409, detail={"code": "idempotency_conflict"}) from None
+    headers(response, product.revision)
+    return await session_view(db, session, product, project)
+
+
+@router.get("/{session_id}", operation_id="getOnboarding")
+async def get_onboarding(
+    product_id: str,
+    project_id: str,
+    session_id: str,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    _, product, project, session = await scoped_session(db, actor, product_id, project_id, session_id)
+    headers(response, product.revision)
+    return await session_view(db, session, product, project)
+
+
+@router.put("/{session_id}/steps/{step_id}", operation_id="updateStep", dependencies=[Depends(require_profile_admission)])
+async def update_step(
+    product_id: str,
+    project_id: str,
+    session_id: str,
+    step_id: Literal["information", "basic", "advanced", "financials"],
+    request: StepUpdate,
+    response: Response,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    expected_revision: int | None = Header(default=None, alias="If-Profile-Revision"),
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    member, product, project, session = await scoped_session(db, actor, product_id, project_id, session_id)
+    preconditions(idempotency_key, expected_revision)
+    if session.state not in ("open", "waiting_external"):
+        raise HTTPException(409, detail={"code": "session_closed"})
+    if request.action == "not_applicable" and (
+        step_id == "information" or any(section == step_id and check_id in required_checks(product) for check_id, section in CHECK_SECTIONS.items())
+    ):
+        raise HTTPException(422, detail={"code": "required_check"})
+    if request.action == "save":
+        if step_id == "information":
+            if request.product is None or request.configuration is not None:
+                raise HTTPException(422, detail={"code": "validation_error"})
+            changed = request.product.model_dump(exclude_unset=True)
+            allowed = {"name", "purpose", "intended_users", "domain", "goals"}
+            if not changed or any(field not in allowed or value is None for field, value in changed.items()):
+                raise HTTPException(422, detail={"code": "validation_error"})
+        elif request.configuration is None or request.product is not None or set(request.configuration.model_fields_set) != {step_id}:
+            raise HTTPException(422, detail={"code": "validation_error"})
+    body = {
+        "product_id": product_id,
+        "project_id": project_id,
+        "session_id": session_id,
+        "step_id": step_id,
+        "expected_revision": expected_revision,
+        "request": request.model_dump(mode="json", exclude_none=True),
+    }
+    key_hash, digest = fingerprint({"key": idempotency_key}), fingerprint(body)
+    operation_query = select(ProductOperation).where(
+        ProductOperation.tenant_id == actor.org_id,
+        ProductOperation.actor_id == member.id,
+        ProductOperation.operation == "updateStep",
+        ProductOperation.key_hash == key_hash,
+    )
+    existing = await db.scalar(operation_query)
+    if existing is not None:
+        if existing.request_hash != digest:
+            raise HTTPException(409, detail={"code": "idempotency_conflict"})
+        if existing.expires_at.replace(tzinfo=UTC) <= utcnow() or existing.receipt is None:
+            raise HTTPException(410, detail={"code": "operation_expired"})
+        headers(response, product.revision)
+        return await session_view(db, session, product, project)
+    if product.revision != expected_revision:
+        raise HTTPException(412, detail={"code": "stale_revision"})
+    next_steps = dict(session.steps)
+    previous_configuration = project.configuration
+    values_changed = False
+    if request.action == "save":
+        if step_id == "information":
+            changed = {field: value for field, value in changed.items() if getattr(product, field) != value}
+            values_changed = bool(changed)
+            for field, value in changed.items():
+                setattr(product, field, value)
+        else:
+            section = getattr(request.configuration, step_id).model_dump(mode="json", exclude_none=True)
+            values_changed = project.configuration.get(step_id) != section
+            project.configuration = {**project.configuration, step_id: section}
+            if step_id == "financials":
+                project.configuration["applicability"] = [
+                    choice for choice in project.configuration.get("applicability", []) if choice["check_id"] != "financials"
+                ]
+        next_steps[step_id] = {"status": "complete" if step_id == "information" else "in_progress", "evidence_refs": []}
+    else:
+        next_steps[step_id] = {"status": request.action, "evidence_refs": [], **({"reason": request.reason.strip()} if request.reason else {})}
+        if step_id == "financials" and request.action in ("later", "not_applicable"):
+            remaining = [choice for choice in project.configuration.get("applicability", []) if choice["check_id"] != "financials"]
+            project.configuration = {
+                **project.configuration,
+                "applicability": [
+                    *remaining,
+                    {"check_id": "financials", "state": request.action, "reason": request.reason.strip() if request.reason else "Deferred."},
+                ],
+            }
+    unchanged = next_steps == session.steps and not values_changed and previous_configuration == project.configuration
+    if unchanged:
+        result = await session_view(db, session, product, project)
+        revision = product.revision
+    else:
+        claimed = await db.execute(
+            update(Product)
+            .where(
+                Product.tenant_id == actor.org_id,
+                Product.id == product_id,
+                Product.revision == expected_revision,
+            )
+            .values(revision=expected_revision + 1)
+            .returning(Product.id)
+        )
+        if claimed.scalar_one_or_none() is None:
+            await db.rollback()
+            raise HTTPException(412, detail={"code": "stale_revision"})
+        product.revision = expected_revision + 1
+        session.steps = next_steps
+        session.last_product_revision = product.revision
+        session.updated_at = utcnow()
+        revision = product.revision
+        result = await session_view(db, session, product, project)
+    operation = ProductOperation(
+        tenant_id=actor.org_id,
+        product_id=product_id,
+        project_id=project_id,
+        session_id=session_id,
+        actor_id=member.id,
+        operation="updateStep",
+        key_hash=key_hash,
+        request_hash=digest,
+        request=body,
+        receipt={"revision": revision, "session": result},
+        expires_at=utcnow() + timedelta(days=1),
+    )
+    db.add(operation)
+    await db.flush()
+    if revision != expected_revision:
+        shared_product_change = step_id == "information" and values_changed
+        snapshot = profile(product, project)
+        changed_paths = [f"/steps/{step_id}"]
+        if shared_product_change:
+            snapshot = {**snapshot, **await scoped_snapshots(db, product)}
+            changed_paths.extend(f"/product/{field}" for field in changed)
+        if previous_configuration != project.configuration:
+            changed_paths.append("/project/configuration")
+        db.add(
+            ProductChange(
+                tenant_id=actor.org_id,
+                product_id=product_id,
+                project_id=None if shared_product_change else project_id,
+                revision=revision,
+                actor_id=member.id,
+                operation_id=operation.id,
+                changed_paths=changed_paths,
+                snapshot=snapshot,
+                source_revisions=[],
+                relationship_versions=[],
+            )
+        )
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(409, detail={"code": "idempotency_conflict"}) from None
+    headers(response, revision)
+    return result

@@ -802,3 +802,5 @@ Authorized tenant selection and concurrent terminal isolation: [Tenant CLI](../.
 
 `adp access`, `adp admin access-request`, and `adp admin session revoke-user` are
 documented in [access and sessions](../../../docs/adp-cli/access-and-sessions.md).
+
+`adp onboard start --product PRODUCT_ID --project PROJECT_ID --revision N --idempotency-key KEY --json` starts or resumes the actor's saved session. `adp onboard resume --product PRODUCT_ID --project PROJECT_ID --session SESSION_ID --json` reads a known session without mutation; omit `--session` and pass `--revision` and `--idempotency-key` to find the active session. `adp onboard step --product PRODUCT_ID --project PROJECT_ID --session SESSION_ID --section financials --revision N --idempotency-key KEY --input FILE --json` saves a typed step update (`{"action":"later"}`, for example). Keep the same key, revision and input after an uncertain write. All commands use the selected ADP deployment and existing sign-in.

@@ -22,7 +22,7 @@ from tests.migrations.conftest_postgres import to_async_url, upgrade
     ids=["bindProject", "createProject", "unbindProject", "updateProject"],
 )
 async def test_product_mutation_commits_receipt_and_journal(pg_url, valid_token_context, monkeypatch, operation_name, create_project):
-    upgrade(pg_url, "113_product_scope_guard")
+    upgrade(pg_url, "head")
     monkeypatch.setenv("BG_PRODUCT_PROFILE_ENABLED", "true")
     changed_at = datetime(2026, 2, 2, tzinfo=UTC)
     bound_at = datetime(2026, 2, 1, tzinfo=UTC)

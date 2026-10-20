@@ -29,8 +29,15 @@ def test_last_scope_migration_is_deferred_and_reversible(monkeypatch):
     config = Config(str(Path(__file__).resolve().parents[2] / "alembic.ini"))
     config.set_main_option("script_location", str(Path(__file__).resolve().parents[2] / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert len(scripts.get_heads()) == 1
-    assert migration.revision in {revision.revision for revision in scripts.walk_revisions()}
+    heads = scripts.get_heads()
+    assert len(heads) == 1
+    onboarding = scripts.get_revision("115_product_onboarding_sessions")
+    catalog = scripts.get_revision("114_catalog_portfolios")
+    assert onboarding.down_revision == catalog.revision
+    assert catalog.down_revision == migration.revision
+    assert {migration.revision, catalog.revision, onboarding.revision} <= {
+        revision.revision for revision in scripts.iterate_revisions(heads[0], migration.down_revision)
+    }
     assert migration.down_revision == "112_product_profile_foundation"
     commands = Mock()
     monkeypatch.setattr(migration, "op", commands)

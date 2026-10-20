@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { createScope, getProduct, linkScope, listProductScopes, listProjectBindings, listProjects, productPath, unlinkScope, updateProduct, updateProject, productReceipt, type GovernedProject, type ProductProfile } from '@/services/products';
 import { useAuth } from '@/hooks/useAuth';
+import ProductOnboarding from './ProductOnboarding';
 import { productDraftKey, readProductDraft, readProjectDraft, writeProjectDraft, readBindingWrite, writeBindingWrite, serverFieldErrors, validateProductFields, writeProductDraft, type FieldErrors, type PendingProductWrite, type PendingProjectWrite, type PendingBindingWrite } from './productDraft';
 
 type Draft = { name: string; purpose: string; users: string };
@@ -341,6 +342,7 @@ export default function ProductOverview() {
     {server && draft && loadedKey === key && <>
       <h1 className="text-2xl font-bold break-words">{server.product.name}</h1>
       <p>Saved revision {server.revision}</p>
+      {productId && projectId && user?.id && user?.orgId && <ProductOnboarding productId={productId} projectId={projectId} revision={server.revision} userId={user.id} orgId={user.orgId} />}
       {scopes.length > 1 && <label className="block">Delivery scope
         <select className="mt-1 block w-full rounded border p-2" value={projectId} disabled={projectSaving || saving || !!pending} onChange={(event) => {
           if (productId && scopes.includes(event.target.value)) navigate(productPath(productId, event.target.value));

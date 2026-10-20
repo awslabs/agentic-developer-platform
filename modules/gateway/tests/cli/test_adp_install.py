@@ -49,6 +49,7 @@ INSTALLED_FILES = [
     "adp-github.py",
     "adp-github-admin.py",
     "adp-flow.py",
+    "adp-onboard.py",
     "command-manifest.json",
     "adp-native-credentials.py",
     "adp_private_credentials.py",

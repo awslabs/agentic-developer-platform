@@ -49,6 +49,7 @@ describe('Product screens', () => {
       return latest;
     });
     renderRoutes('/products/product-1/projects/project-1');
+    expect(await screen.findByRole('button', { name: 'Start or resume onboarding' })).toBeInTheDocument();
     await user.click(await screen.findByText('More options'));
     expect(await screen.findByRole('link', { name: /Organization administration/i })).toHaveAttribute('href', '/admin/organizations');
     expect(screen.getByText(/Ask your organization administrator for team access/i)).toBeInTheDocument();

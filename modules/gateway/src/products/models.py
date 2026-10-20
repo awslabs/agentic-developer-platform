@@ -94,6 +94,7 @@ class ProductOperation(Base):
     __table_args__ = (
         ForeignKeyConstraint(["tenant_id", "product_id"], ["products.tenant_id", "products.id"]),
         ForeignKeyConstraint(["tenant_id", "project_id"], ["projects.tenant_id", "projects.id"]),
+        ForeignKeyConstraint(["tenant_id", "session_id"], ["product_onboarding_sessions.tenant_id", "product_onboarding_sessions.id"]),
         UniqueConstraint("tenant_id", "actor_id", "operation", "key_hash"),
     )
 
@@ -101,6 +102,7 @@ class ProductOperation(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
     product_id: Mapped[str | None] = mapped_column(String(36))
     project_id: Mapped[str | None] = mapped_column(String(255))
+    session_id: Mapped[str | None] = mapped_column(String(36))
     actor_id: Mapped[str] = mapped_column(String(255), nullable=False)
     operation: Mapped[str] = mapped_column(String(64), nullable=False)
     key_hash: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -109,6 +111,45 @@ class ProductOperation(Base):
     request: Mapped[dict] = mapped_column(ProfileJSON, nullable=False)
     receipt: Mapped[dict | None] = mapped_column(ProfileJSON)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+def initial_onboarding_steps() -> dict:
+    return {section: {"status": "not_started", "evidence_refs": []} for section in ("information", "basic", "advanced", "financials")}
+
+
+class ProductOnboardingSession(Base):
+    __tablename__ = "product_onboarding_sessions"
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "product_id"], ["products.tenant_id", "products.id"]),
+        ForeignKeyConstraint(["tenant_id", "project_id"], ["projects.tenant_id", "projects.id"]),
+        CheckConstraint("state IN ('open', 'waiting_external', 'completed', 'cancelled')"),
+        CheckConstraint("last_product_revision >= 1"),
+        Index("ix_onboarding_actor_state", "tenant_id", "project_id", "actor_user_id", "state", "id"),
+        Index(
+            "uq_onboarding_active_actor",
+            "tenant_id",
+            "product_id",
+            "project_id",
+            "actor_user_id",
+            unique=True,
+            postgresql_where=text("state IN ('open', 'waiting_external')"),
+            sqlite_where=text("state IN ('open', 'waiting_external')"),
+        ),
+    )
+
+    tenant_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    product_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    project_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    actor_user_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    state: Mapped[str] = mapped_column(String(20), nullable=False, default="open", server_default="open")
+    steps: Mapped[dict] = mapped_column(ProfileJSON, nullable=False, default=initial_onboarding_steps)
+    proposals: Mapped[list] = mapped_column(ProfileJSON, nullable=False, default=list)
+    rule_version: Mapped[str] = mapped_column(String(32), nullable=False, default="profile-1", server_default="profile-1")
+    last_product_revision: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 

@@ -31,5 +31,8 @@ def pytest_configure(config):
         "scope_switch",
         "scope_drafts_and_links",
         "scope_admin_states",
+        "session_minimal_resume",
+        "progress_applicability",
+        "session_state_freshness",
     ):
         config.addinivalue_line("python_functions", name)

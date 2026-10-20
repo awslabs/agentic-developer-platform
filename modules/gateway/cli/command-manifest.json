@@ -10900,6 +10900,120 @@
       "capability_source": "/auth/native-credentials/config"
     },
     {
+      "command": "adp onboard start",
+      "helper": "adp-onboard.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "onboard.start",
+      "flags": [
+        "--idempotency-key",
+        "--input",
+        "--json",
+        "--product",
+        "--project",
+        "--revision"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST",
+          "GET"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/onboarding-sessions",
+          "/v1/products/{product_id}/projects/{project_id}/onboarding-sessions/{session_id}"
+        ],
+        "schema": "Scoped Product onboarding Session and revision"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Saved session in CLI envelope"
+      },
+      "required_capabilities": [
+        "product.update"
+      ],
+      "tests": [
+        "tests/products/test_i07_cli.py"
+      ]
+    },
+    {
+      "command": "adp onboard resume",
+      "helper": "adp-onboard.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "onboard.resume",
+      "flags": [
+        "--idempotency-key",
+        "--json",
+        "--product",
+        "--project",
+        "--revision",
+        "--session"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET",
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/onboarding-sessions/{session_id}",
+          "/v1/products/{product_id}/projects/{project_id}/onboarding-sessions"
+        ],
+        "schema": "Scoped Product onboarding Session and revision"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Saved session in CLI envelope"
+      },
+      "required_capabilities": [
+        "product.update"
+      ],
+      "tests": [
+        "tests/products/test_i07_cli.py"
+      ]
+    },
+    {
+      "command": "adp onboard step",
+      "helper": "adp-onboard.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "onboard.step",
+      "flags": [
+        "--idempotency-key",
+        "--input",
+        "--json",
+        "--product",
+        "--project",
+        "--revision",
+        "--section",
+        "--session"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "PUT"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/onboarding-sessions/{session_id}/steps/{step_id}"
+        ],
+        "schema": "Scoped Product onboarding Session and revision"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Saved session in CLI envelope"
+      },
+      "required_capabilities": [
+        "product.update"
+      ],
+      "tests": [
+        "tests/products/test_i07_cli.py"
+      ]
+    },
+    {
       "command": "adp product list",
       "helper": "adp-product.py",
       "status": "shipped",

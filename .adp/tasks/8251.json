@@ -1,0 +1,680 @@
+{
+  "version": 2,
+  "issue": 8251,
+  "updated_at": "2026-10-20T05:31:41.681Z",
+  "node_address": "product-onboarding-8141/epic-8141/b04-build/i07",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Resume one saved onboarding session across clients",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "AC-01-c3",
+        "AC-01-t4"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "P2",
+      "title": "Count deferred checks and exclude only valid optional N/A",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P3",
+      "title": "Show waiting and blocked work without granting execution",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P4",
+      "title": "Prove the three onboarding scenarios independently",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "P5",
+      "title": "Preserve onboarding and current-base behavior after integration",
+      "status": "done",
+      "taskIds": [
+        "MERGE-c1",
+        "MERGE-t1",
+        "MERGE-c2",
+        "MERGE-t2",
+        "CI-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Persist one scoped onboarding session and four section choices with a migration",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/models.py",
+        "modules/gateway/alembic/versions/115_product_onboarding_sessions.py"
+      ],
+      "note": "Prior implementation retained. Unreleased migration renumbered to 115 after catalog 114; schema operations unchanged.",
+      "planStep": {
+        "id": "P1",
+        "title": "Resume one saved onboarding session across clients"
+      },
+      "commits": [
+        "e76bcd8"
+      ],
+      "started_at": "2026-10-20T04:11:34.807Z",
+      "finished_at": "2026-10-20T04:15:19.711Z",
+      "run_id": "orch:376f8c62-6de3-5d87-9e06-a55f01d4d046",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained. Unreleased migration renumbered to 115 after catalog 114; schema operations unchanged."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Start, read and update the same authorized session and revision",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/product_onboarding/routes.py"
+      ],
+      "note": "Prior completion retained; integrated Product suite passed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Resume one saved onboarding session across clients"
+      },
+      "commits": [
+        "30e3c0f"
+      ],
+      "started_at": "2026-10-20T04:15:19.711Z",
+      "finished_at": "2026-10-20T04:19:04.765Z",
+      "run_id": "orch:376f8c62-6de3-5d87-9e06-a55f01d4d046",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; integrated Product suite passed."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire UI and CLI resume to the shared session API",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/ProductOnboarding.tsx",
+        "modules/gateway/cli/adp-onboard.py"
+      ],
+      "note": "Prior completion retained. CLI checks rerun; unchanged frontend evidence retained from the preceding batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Resume one saved onboarding session across clients"
+      },
+      "commits": [
+        "5b25db9"
+      ],
+      "started_at": "2026-10-20T04:19:04.765Z",
+      "finished_at": "2026-10-20T04:23:39.422Z",
+      "run_id": "orch:376f8c62-6de3-5d87-9e06-a55f01d4d046",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. CLI checks rerun; unchanged frontend evidence retained from the preceding batch."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway storage test for persisted four-section state and unique active actor session",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i07_storage.py"
+      ],
+      "note": "Passed in the 131-test integrated Product suite.",
+      "planStep": {
+        "id": "P1",
+        "title": "Resume one saved onboarding session across clients"
+      },
+      "started_at": "2026-10-20T04:15:19.711Z",
+      "finished_at": "2026-10-20T04:15:19.711Z",
+      "run_id": "orch:376f8c62-6de3-5d87-9e06-a55f01d4d046",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the 131-test integrated Product suite."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway isolation and stale-revision rejection tests against test fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i07_api.py"
+      ],
+      "note": "Passed, including the preceding batch's shared-history regression.",
+      "planStep": {
+        "id": "P1",
+        "title": "Resume one saved onboarding session across clients"
+      },
+      "started_at": "2026-10-20T04:19:04.765Z",
+      "finished_at": "2026-10-20T04:19:04.765Z",
+      "run_id": "orch:376f8c62-6de3-5d87-9e06-a55f01d4d046",
+      "attempt": 1,
+      "checkpoint_note": "Passed, including the preceding batch's shared-history regression."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Compute profile-1 progress from saved section choices and check applicability",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/product_onboarding/progress.py"
+      ],
+      "note": "Prior completion retained; progress tests passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Count deferred checks and exclude only valid optional N/A"
+      },
+      "commits": [
+        "fdd6cda"
+      ],
+      "started_at": "2026-10-20T04:23:39.422Z",
+      "finished_at": "2026-10-20T04:28:40.197Z",
+      "run_id": "orch:376f8c62-6de3-5d87-9e06-a55f01d4d046",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; progress tests passed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway unit tests for Later, optional N/A reason and progress denominator",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i07_progress.py"
+      ],
+      "note": "Passed in the integrated Product suite.",
+      "planStep": {
+        "id": "P2",
+        "title": "Count deferred checks and exclude only valid optional N/A"
+      },
+      "commits": [
+        "47574eb"
+      ],
+      "started_at": "2026-10-20T04:28:40.197Z",
+      "finished_at": "2026-10-20T04:28:40.197Z",
+      "run_id": "orch:376f8c62-6de3-5d87-9e06-a55f01d4d046",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the integrated Product suite."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway negative-path test rejecting required-information N/A",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i07_progress.py"
+      ],
+      "note": "Passed in the integrated Product suite.",
+      "planStep": {
+        "id": "P2",
+        "title": "Count deferred checks and exclude only valid optional N/A"
+      },
+      "started_at": "2026-10-20T04:28:40.197Z",
+      "finished_at": "2026-10-20T04:28:40.197Z",
+      "run_id": "orch:376f8c62-6de3-5d87-9e06-a55f01d4d046",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the integrated Product suite."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Retain operation references and derive section states from operation and evidence freshness",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/product_onboarding/routes.py"
+      ],
+      "note": "Prior completion retained; state and freshness tests passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Show waiting and blocked work without granting execution"
+      },
+      "commits": [
+        "093f81c"
+      ],
+      "started_at": "2026-10-20T04:28:40.197Z",
+      "finished_at": "2026-10-20T04:34:38.617Z",
+      "run_id": "orch:376f8c62-6de3-5d87-9e06-a55f01d4d046",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; state and freshness tests passed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway restart/clock-controlled operation and maturity-state tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i07_state.py"
+      ],
+      "note": "Passed with local synthetic fixtures.",
+      "planStep": {
+        "id": "P3",
+        "title": "Show waiting and blocked work without granting execution"
+      },
+      "started_at": "2026-10-20T04:34:38.617Z",
+      "finished_at": "2026-10-20T04:34:38.617Z",
+      "run_id": "orch:376f8c62-6de3-5d87-9e06-a55f01d4d046",
+      "attempt": 1,
+      "checkpoint_note": "Passed with local synthetic fixtures."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway negative-path test preventing expired evidence from completing checks",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i07_state.py"
+      ],
+      "note": "Passed in the integrated Product suite.",
+      "planStep": {
+        "id": "P3",
+        "title": "Show waiting and blocked work without granting execution"
+      },
+      "started_at": "2026-10-20T04:34:38.617Z",
+      "finished_at": "2026-10-20T04:34:38.617Z",
+      "run_id": "orch:376f8c62-6de3-5d87-9e06-a55f01d4d046",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the integrated Product suite."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Connect minimal-resume scenario to real API and client readback fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i07.py",
+        "modules/gateway/frontend/src/__tests__/services/products.test.ts"
+      ],
+      "note": "Prior completion retained; gateway scenario passed again.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the three onboarding scenarios independently"
+      },
+      "commits": [
+        "9d795b2"
+      ],
+      "started_at": "2026-10-20T04:34:38.617Z",
+      "finished_at": "2026-10-20T04:38:54.959Z",
+      "run_id": "orch:376f8c62-6de3-5d87-9e06-a55f01d4d046",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; gateway scenario passed again."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run session_minimal_resume integration selector with owned test fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i07.py",
+        "modules/gateway/tests/products/conftest.py"
+      ],
+      "note": "Passed locally; not live acceptance.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the three onboarding scenarios independently"
+      },
+      "commits": [
+        "e2f82cf"
+      ],
+      "started_at": "2026-10-20T04:38:54.959Z",
+      "finished_at": "2026-10-20T04:38:54.959Z",
+      "run_id": "orch:376f8c62-6de3-5d87-9e06-a55f01d4d046",
+      "attempt": 1,
+      "checkpoint_note": "Passed locally; not live acceptance."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Connect applicability scenario to real updates and independent readback",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i07.py"
+      ],
+      "note": "Prior completion retained; scenario passed again.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the three onboarding scenarios independently"
+      },
+      "commits": [
+        "7784859"
+      ],
+      "started_at": "2026-10-20T04:38:54.959Z",
+      "finished_at": "2026-10-20T04:41:01.208Z",
+      "run_id": "orch:376f8c62-6de3-5d87-9e06-a55f01d4d046",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; scenario passed again."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run progress_applicability integration selector with owned test fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i07.py",
+        "modules/gateway/tests/products/conftest.py"
+      ],
+      "note": "Passed locally; not live acceptance.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the three onboarding scenarios independently"
+      },
+      "started_at": "2026-10-20T04:41:01.208Z",
+      "finished_at": "2026-10-20T04:41:01.208Z",
+      "run_id": "orch:376f8c62-6de3-5d87-9e06-a55f01d4d046",
+      "attempt": 1,
+      "checkpoint_note": "Passed locally; not live acceptance."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Connect freshness scenario to persisted operations and clock-controlled evidence",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i07.py"
+      ],
+      "note": "Prior completion retained; scenario passed again.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the three onboarding scenarios independently"
+      },
+      "commits": [
+        "75626ac"
+      ],
+      "started_at": "2026-10-20T04:41:01.208Z",
+      "finished_at": "2026-10-20T04:43:36.147Z",
+      "run_id": "orch:376f8c62-6de3-5d87-9e06-a55f01d4d046",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; scenario passed again."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run session_state_freshness integration selector after restart and clock advance",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i07.py",
+        "modules/gateway/tests/products/conftest.py"
+      ],
+      "note": "Passed locally; not live acceptance.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the three onboarding scenarios independently"
+      },
+      "started_at": "2026-10-20T04:43:36.147Z",
+      "finished_at": "2026-10-20T04:43:36.147Z",
+      "run_id": "orch:376f8c62-6de3-5d87-9e06-a55f01d4d046",
+      "attempt": 1,
+      "checkpoint_note": "Passed locally; not live acceptance."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway and client tests for identical UI/CLI session readback",
+      "status": "done",
+      "covers": [
+        "AC-01-c2",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i07_cli.py",
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductOnboarding.test.tsx"
+      ],
+      "note": "CLI readback passed again. Prior mocked frontend results retained; no live-browser claim.",
+      "planStep": {
+        "id": "P1",
+        "title": "Resume one saved onboarding session across clients"
+      },
+      "started_at": "2026-10-20T04:23:39.422Z",
+      "finished_at": "2026-10-20T04:23:39.422Z",
+      "run_id": "orch:376f8c62-6de3-5d87-9e06-a55f01d4d046",
+      "attempt": 1,
+      "checkpoint_note": "CLI readback passed again. Prior mocked frontend results retained; no live-browser claim."
+    },
+    {
+      "id": "AC-01-c3",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Keep the migration-head check compatible with the onboarding migration while retaining the 113 trigger",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/migrations/test_113_product_scope_guard.py"
+      ],
+      "note": "Resolved the conflict and verified the actual 113 → catalog 114 → onboarding 115 ancestry. Deferred-trigger assertions remain intact.",
+      "planStep": {
+        "id": "P1",
+        "title": "Resume one saved onboarding session across clients"
+      },
+      "commits": [
+        "f2b351a"
+      ],
+      "started_at": "2026-10-20T04:43:36.147Z",
+      "finished_at": "2026-10-20T04:49:09.695Z",
+      "run_id": "orch:376f8c62-6de3-5d87-9e06-a55f01d4d046",
+      "attempt": 1,
+      "checkpoint_note": "Resolved the conflict and verified the actual 113 → catalog 114 → onboarding 115 ancestry. Deferred-trigger assertions remain intact."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run migration-head, deferred-trigger, and supported upgrade/downgrade checks against the local migration fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c3",
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_113_product_scope_guard.py",
+        "modules/gateway/tests/migrations/test_114_catalog_portfolios.py"
+      ],
+      "note": "133 migration checks passed, including actual PostgreSQL upgrades and retained data after refused rollback. Catalog 114 intentionally prevents destructive downgrade past its retention boundary.",
+      "planStep": {
+        "id": "P1",
+        "title": "Resume one saved onboarding session across clients"
+      },
+      "started_at": "2026-10-20T04:49:09.695Z",
+      "finished_at": "2026-10-20T04:49:09.695Z",
+      "run_id": "orch:376f8c62-6de3-5d87-9e06-a55f01d4d046",
+      "attempt": 1,
+      "checkpoint_note": "133 migration checks passed, including actual PostgreSQL upgrades and retained data after refused rollback. Catalog 114 intentionally prevents destructive downgrade past its retention boundary."
+    },
+    {
+      "id": "MERGE-c1",
+      "kind": "code",
+      "criterion": "Current-base history compatibility",
+      "title": "Preserve scoped history for onboarding changes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/product_onboarding/routes.py"
+      ],
+      "note": "Preceding repair retained unchanged; shared-history regression passed against the new integrated base.",
+      "planStep": {
+        "id": "P5",
+        "title": "Preserve onboarding and current-base behavior after integration"
+      },
+      "started_at": "2026-10-20T05:06:39.907Z",
+      "finished_at": "2026-10-20T05:06:39.907Z",
+      "run_id": "173232d0-80a4-5e52-b2cc-38c774e66602",
+      "attempt": 1,
+      "checkpoint_note": "Preceding repair retained unchanged; shared-history regression passed against the new integrated base."
+    },
+    {
+      "id": "MERGE-t1",
+      "kind": "test",
+      "criterion": "Current-base history and migration compatibility",
+      "title": "Verify history isolation and PostgreSQL schema compatibility",
+      "status": "done",
+      "covers": [
+        "MERGE-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i07_api.py",
+        "modules/gateway/tests/migrations/test_product_mutations_postgres.py"
+      ],
+      "note": "History isolation and PostgreSQL mutation tests passed again with migration 115.",
+      "planStep": {
+        "id": "P5",
+        "title": "Preserve onboarding and current-base behavior after integration"
+      },
+      "started_at": "2026-10-20T05:06:39.907Z",
+      "finished_at": "2026-10-20T05:06:39.907Z",
+      "run_id": "173232d0-80a4-5e52-b2cc-38c774e66602",
+      "attempt": 1,
+      "checkpoint_note": "History isolation and PostgreSQL mutation tests passed again with migration 115."
+    },
+    {
+      "id": "MERGE-c2",
+      "kind": "code",
+      "criterion": "Released Portfolio migration compatibility",
+      "title": "Place onboarding after the released Portfolio migration",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/alembic/versions/115_product_onboarding_sessions.py",
+        "modules/gateway/tests/migrations/test_113_product_scope_guard.py"
+      ],
+      "note": "Reproduced two Alembic heads, then resolved the conflict and established the single 113 → catalog 114 → onboarding 115 chain without changing schema operations.",
+      "planStep": {
+        "id": "P5",
+        "title": "Preserve onboarding and current-base behavior after integration"
+      },
+      "started_at": "2026-10-20T05:31:41.681Z",
+      "finished_at": "2026-10-20T05:31:41.681Z",
+      "run_id": "173232d0-80a4-5e52-b2cc-38c774e66602",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced two Alembic heads, then resolved the conflict and established the single 113 → catalog 114 → onboarding 115 chain without changing schema operations."
+    },
+    {
+      "id": "MERGE-t2",
+      "kind": "test",
+      "criterion": "Integrated PostgreSQL upgrade and retention compatibility",
+      "title": "Verify integrated migration order and retained catalog data",
+      "status": "done",
+      "covers": [
+        "MERGE-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_114_catalog_portfolios.py"
+      ],
+      "note": "Extended PostgreSQL retention coverage to both catalog 114 and the integrated head. Catalog rows remain unchanged through upgrade and refused destructive rollback; the onboarding table also survives the refused rollback.",
+      "planStep": {
+        "id": "P5",
+        "title": "Preserve onboarding and current-base behavior after integration"
+      },
+      "started_at": "2026-10-20T05:31:41.681Z",
+      "finished_at": "2026-10-20T05:31:41.681Z",
+      "run_id": "173232d0-80a4-5e52-b2cc-38c774e66602",
+      "attempt": 1,
+      "checkpoint_note": "Extended PostgreSQL retention coverage to both catalog 114 and the integrated head. Catalog rows remain unchanged through upgrade and refused destructive rollback; the onboarding table also survives the refused rollback."
+    },
+    {
+      "id": "CI-t1",
+      "kind": "test",
+      "criterion": "Reported shard-8 CLI publication assertion",
+      "title": "Keep onboarding CLI download and installation checks aligned",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/test_cli_download.py",
+        "modules/gateway/tests/cli/test_adp_install.py"
+      ],
+      "note": "Reproduced the exact missing-name assertion. Added adp-onboard.py to explicit publication, served-byte/media-type, and installation expectations. Relevant checks pass; production allowlist and traversal denial remain unchanged.",
+      "planStep": {
+        "id": "P5",
+        "title": "Preserve onboarding and current-base behavior after integration"
+      },
+      "started_at": "2026-10-20T05:31:41.681Z",
+      "finished_at": "2026-10-20T05:31:41.681Z",
+      "run_id": "173232d0-80a4-5e52-b2cc-38c774e66602",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the exact missing-name assertion. Added adp-onboard.py to explicit publication, served-byte/media-type, and installation expectations. Relevant checks pass; production allowlist and traversal denial remain unchanged."
+    }
+  ]
+}

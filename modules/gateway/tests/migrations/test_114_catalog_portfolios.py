@@ -23,7 +23,8 @@ def test_catalog_migration_extends_single_head():
     assert scripts.get_revision("114_catalog_portfolios").down_revision == "113_product_scope_guard"
 
 
-def test_catalog_postgres_upgrade_and_rollback_retention(pg_url):
+@pytest.mark.parametrize("target_revision", ["114_catalog_portfolios", "head"])
+def test_catalog_postgres_upgrade_and_rollback_retention(pg_url, target_revision):
     upgrade(pg_url, "113_product_scope_guard")
     upgrade(pg_url, "114_catalog_portfolios")
     engine = create_engine(pg_url)
@@ -119,11 +120,17 @@ def test_catalog_postgres_upgrade_and_rollback_retention(pg_url):
             )
         with engine.connect() as connection:
             before = {model.__tablename__: connection.execute(select(model.__table__)).mappings().all() for model in models}
+        upgrade(pg_url, target_revision)
+        with engine.connect() as connection:
+            upgraded_revision = connection.scalar(text("SELECT version_num FROM alembic_version"))
+            assert {model.__tablename__: connection.execute(select(model.__table__)).mappings().all() for model in models} == before
+            assert inspect(connection).has_table("product_onboarding_sessions") == (target_revision == "head")
         refused = run_alembic(pg_url, "downgrade", "113_product_scope_guard")
         assert refused.returncode != 0
         assert "Catalog history and receipts must be retained on rollback" in refused.stderr
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "114_catalog_portfolios"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == upgraded_revision
+            assert inspect(connection).has_table("product_onboarding_sessions") == (target_revision == "head")
             after = {model.__tablename__: connection.execute(select(model.__table__)).mappings().all() for model in models}
             assert after == before
     finally:
