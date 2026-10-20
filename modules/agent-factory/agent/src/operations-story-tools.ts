@@ -6,9 +6,16 @@ const name = 'pipeline-actions';
 const workflow = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]*\.ya?ml$/);
 const run_id = z.number().int().positive();
 
-export const operationsStoryToolNames = ['actions_runs', 'actions_run', 'actions_logs', 'actions_dispatch', 'actions_rerun', 'repair_tasks', 'repair_progress', 'repair_files', 'repair_read', 'repair_write', 'repair_publish', 'repair_status', 'repair_merge'] as const;
+export const operationsStoryToolNames = ['actions_runs', 'actions_run', 'actions_wait', 'actions_logs', 'actions_dispatch', 'actions_rerun', 'repair_tasks', 'repair_progress', 'repair_files', 'repair_read', 'repair_write', 'repair_publish', 'repair_status', 'repair_merge'] as const;
 
 export async function invokeOperationsStoryTool(operation: typeof operationsStoryToolNames[number], args: object): Promise<string> {
+  if (operation === 'actions_wait') {
+    const parsed = z.object({ run_id, seconds: z.number().int().min(1).max(30).default(30) }).strict().parse(args);
+    await new Promise(resolve => setTimeout(resolve, parsed.seconds * 1000));
+    // Waiting conveys no authority. Re-enter the ordinary mediated read after
+    // the delay so revocation, source changes and current evidence are checked.
+    return invokeOperationsStoryTool('actions_run', { run_id: parsed.run_id });
+  }
   const payload = JSON.stringify(args);
   if (Buffer.byteLength(payload) > (operation.startsWith('repair_') ? 65536 : 8192)) throw new Error('Actions request exceeds limit');
   return new Promise((resolve, reject) => {
@@ -36,6 +43,7 @@ export function operationsStoryTools() {
     tool('repair_merge', 'Merge an exact repair head after checks pass, then continue deployment verification.', { pull_number: run_id, expected_head: z.string().regex(/^[a-f0-9]{40}$/) }, args => call('repair_merge', args)),
     tool('actions_runs', 'List bounded workflow runs in the assigned repository.', { page: z.number().int().min(1).max(5).optional() }, args => call('actions_runs', args)),
     tool('actions_run', 'Read one workflow run.', { run_id }, args => call('actions_run', args)),
+    tool('actions_wait', 'Wait before observing a pending deployment through the gateway. Use this while a run is queued or in progress instead of repeatedly polling immediate reads.', { run_id, seconds: z.number().int().min(1).max(30).optional() }, args => call('actions_wait', args)),
     tool('actions_logs', 'Read the masked, bounded log tail for a run.', { run_id }, args => call('actions_logs', args)),
     tool('actions_dispatch', 'Dispatch an allow-listed workflow. The gateway binds the engine correlation, source and definition revisions itself; no inputs are accepted and the workflow defaults apply.', { workflow }, args => call('actions_dispatch', args)),
     tool('actions_rerun', 'Rerun an eligible failed correlated workflow run.', { run_id }, args => call('actions_rerun', args)),

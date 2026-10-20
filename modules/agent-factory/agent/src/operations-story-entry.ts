@@ -25,25 +25,32 @@ export async function main(): Promise<void> {
   let report = '';
   let outcome = '';
   let lastAssistantText = '';
-  for await (const message of query({ prompt, options: {
-    model: process.env.ANTHROPIC_MODEL,
-    cwd: process.env.WORK_DIR,
-    tools: [],
-    allowedTools: tools.allowedTools,
-    mcpServers: tools.mcpServers,
-    spawnClaudeCodeProcess: spawnSdkWithoutAppKey,
-    permissionMode: 'bypassPermissions',
-    maxTurns: operationsMaxTurns(process.env.ADP_OPERATIONS_MAX_TURNS),
-    settingSources: [],
-  } })) {
-    if (message.type === 'assistant') {
-      const text = extractAssistantText(message);
-      if (text) lastAssistantText = text;
+  try {
+    for await (const message of query({ prompt, options: {
+      model: process.env.ANTHROPIC_MODEL,
+      cwd: process.env.WORK_DIR,
+      tools: [],
+      allowedTools: tools.allowedTools,
+      mcpServers: tools.mcpServers,
+      spawnClaudeCodeProcess: spawnSdkWithoutAppKey,
+      permissionMode: 'bypassPermissions',
+      maxTurns: operationsMaxTurns(process.env.ADP_OPERATIONS_MAX_TURNS),
+      settingSources: [],
+    } })) {
+      if (message.type === 'assistant') {
+        const text = extractAssistantText(message);
+        if (text) lastAssistantText = text;
+      }
+      if (message.type === 'result') {
+        outcome = message.subtype;
+        if (message.subtype === 'success') report = message.result;
+      }
     }
-    if (message.type === 'result') {
-      outcome = message.subtype;
-      if (message.subtype === 'success') report = message.result;
-    }
+  } catch (error) {
+    // The SDK can throw instead of yielding an error result (including its
+    // turn limit). Always leave a receipt for the engine's next attempt.
+    outcome = error instanceof Error && /maximum number of turns/i.test(error.message)
+      ? 'error_max_turns' : 'error_sdk';
   }
   if (outcome !== 'success') {
     // The engine's operations report receipt must never be empty: record the

@@ -35,7 +35,7 @@ it('disables all SDK built-ins and exposes brokered Actions and repair tools in 
     const { options } = mockQuery.mock.calls[0][0];
     expect(options.tools).toEqual([]);
     expect(options.allowedTools).toEqual([
-      'mcp__pipeline-actions__actions_runs', 'mcp__pipeline-actions__actions_run',
+      'mcp__pipeline-actions__actions_runs', 'mcp__pipeline-actions__actions_run', 'mcp__pipeline-actions__actions_wait',
       'mcp__pipeline-actions__actions_logs', 'mcp__pipeline-actions__actions_dispatch',
       'mcp__pipeline-actions__actions_rerun',
       ...['repair_tasks', 'repair_progress', 'repair_files', 'repair_read', 'repair_write', 'repair_publish', 'repair_status', 'repair_merge'].map(name => `mcp__pipeline-actions__${name}`),
@@ -43,7 +43,7 @@ it('disables all SDK built-ins and exposes brokered Actions and repair tools in 
     expect(Object.keys(options.mcpServers)).toEqual(['pipeline-actions']);
     expect(options.mcpServers['pipeline-actions'].tools.map((tool: { name: string }) => tool.name)).toEqual([
       'repair_tasks', 'repair_progress', 'repair_files', 'repair_read', 'repair_write', 'repair_publish', 'repair_status', 'repair_merge',
-      'actions_runs', 'actions_run', 'actions_logs', 'actions_dispatch', 'actions_rerun',
+      'actions_runs', 'actions_run', 'actions_wait', 'actions_logs', 'actions_dispatch', 'actions_rerun',
     ]);
     expect(options.settingSources).toEqual([]);
     expect(JSON.parse(readFileSync(reportPath, 'utf8'))).toEqual({ report: 'Runtime evidence remains unverified.' });
@@ -61,7 +61,7 @@ it('projects the dedicated no-AWS operations story instructions and repair tools
     expect(prompt).toContain('never raw AWS or GitHub credentials');
     expect(prompt).toContain('deploy.yml');
     expect(operationsStoryTools().allowedTools).toEqual([
-      'mcp__pipeline-actions__actions_runs', 'mcp__pipeline-actions__actions_run',
+      'mcp__pipeline-actions__actions_runs', 'mcp__pipeline-actions__actions_run', 'mcp__pipeline-actions__actions_wait',
       'mcp__pipeline-actions__actions_logs', 'mcp__pipeline-actions__actions_dispatch',
       'mcp__pipeline-actions__actions_rerun',
       ...['repair_tasks', 'repair_progress', 'repair_files', 'repair_read', 'repair_write', 'repair_publish', 'repair_status', 'repair_merge'].map(name => `mcp__pipeline-actions__${name}`),
@@ -124,6 +124,37 @@ it('sizes the turn budget for the persona loop and rejects nonsense overrides', 
   expect(operationsMaxTurns('120')).toBe(120);
   expect(() => operationsMaxTurns('0')).toThrow('Invalid ADP_OPERATIONS_MAX_TURNS');
   expect(() => operationsMaxTurns('abc')).toThrow('Invalid ADP_OPERATIONS_MAX_TURNS');
+});
+
+it.each([
+  ['Claude Code returned an error result: Reached maximum number of turns (150)', 'error_max_turns'],
+  ['SDK transport interrupted', 'error_sdk'],
+])('leaves a bounded failure receipt when the SDK throws: %s', async (message, expected) => {
+  const previousEnv = process.env;
+  const directory = mkdtempSync(join(tmpdir(), 'operations-story-'));
+  const reportPath = join(directory, 'report.json');
+  (query as jest.Mock).mockImplementation(async function* () {
+    yield { type: 'assistant', message: { content: [{ type: 'text', text: 'Deployment 42 is still queued.' }] } };
+    throw new Error(message);
+  });
+  process.env = {
+    ...previousEnv,
+    ADP_ENGINE_OPERATIONS_STORY: 'true', AGENT_TYPE: 'operations',
+    ADP_RULES_DIR: join(__dirname, '..', '..', 'rules'),
+    ADP_OPERATIONS_STORY_CONTEXT: JSON.stringify({ title: 'Wait for the rollout', workflows: ['deploy.yml'] }),
+    ISSUE_NUMBER: '12', ADP_OPERATIONS_REPORT_FILE: reportPath, WORK_DIR: directory,
+  };
+  try {
+    await expect(main()).rejects.toThrow('Operations story did not complete');
+    const { report } = JSON.parse(readFileSync(reportPath, 'utf8'));
+    expect(report).toContain(expected);
+    expect(report).toContain('Deployment 42 is still queued.');
+    expect(Buffer.byteLength(report)).toBeLessThanOrEqual(12000);
+  } finally {
+    process.env = previousEnv;
+    (query as jest.Mock).mockReset();
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 
