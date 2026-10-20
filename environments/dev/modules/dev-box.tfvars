@@ -36,15 +36,18 @@ gateway_execute_arn = "arn:aws:execute-api:us-east-1:879318057152:59o2rakc50/dev
 dashboard_enabled   = true
 # crew_model_id    = "us.anthropic.claude-sonnet-4-5-20250929-v1:0"   # set with the Crew image (profile pin)
 
-# Owner defaults (owner did not specify; stated in the PR): m6i.xlarge, 100 GB workspace.
-instance_size     = "m6i.xlarge"
+# Owner defaults: 100 GB workspace. Size moved m6i.xlarge -> m6a.xlarge on 2026-10-20:
+# EC2 refused every m6i.xlarge launch in us-east-1a with InsufficientInstanceCapacity
+# (CloudTrail 13:45 UTC, setup op 623235a1 provider_refused) while c6a/m6a capacity
+# was available in the same subnet. Same vCPU/memory class; AMD.
+instance_size     = "m6a.xlarge"
 workspace_disk_gb = 100
 template_revision = "r1"
 
 # Admission policy for the aws-e tenant (organizations.id), seeded through the
 # gateway (python -m src.cloud_desktop.seed) with these exact values.
 policy_org_id     = "aws-e"
-allowed_sizes     = ["m6i.xlarge"]
+allowed_sizes     = ["m6a.xlarge", "m6i.xlarge"]
 max_disk_gb       = 100
 max_live_boxes    = 3
 max_running_boxes = 2
@@ -53,8 +56,8 @@ max_running_hours = 400
 budget_usd        = "250"
 max_lease_minutes = 600
 idle_stop_minutes = 60
-# us-east-1 on-demand m6i.xlarge; gp3 0.08 USD/GB-month and snapshot 0.05 USD/GB-month per hour.
-instance_hour_rate_usd    = "0.192"
+# us-east-1 on-demand m6a.xlarge (pricing API 2026-10-20); gp3 0.08 USD/GB-month and snapshot 0.05 USD/GB-month per hour.
+instance_hour_rate_usd    = "0.1728"
 disk_gb_hour_rate_usd     = "0.00011"
 snapshot_gb_hour_rate_usd = "0.00007"
 
