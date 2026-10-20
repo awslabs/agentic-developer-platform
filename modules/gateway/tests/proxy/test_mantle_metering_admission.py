@@ -411,7 +411,8 @@ async def consume(stream):
     return b"".join([chunk async for chunk in stream])
 
 
-async def test_nonstream_receipt_finishing_after_timeout_still_settles_from_durable_work(metering_db, context, journal):
+@pytest.mark.parametrize("admission_delay_seconds", [0, 1.1])
+async def test_nonstream_receipt_finishing_after_timeout_still_settles_from_durable_work(metering_db, context, journal, admission_delay_seconds):
     from src.proxy.mantle_service import MantleUpstreamError, drain_usage_finalizers
 
     client, store = journal
@@ -426,14 +427,24 @@ async def test_nonstream_receipt_finishing_after_timeout_still_settles_from_dura
 
     store.write_final = delayed_write
     service, _, engine, _route = service_for(metering_db, store, context, lambda _: httpx.Response(200, json={"usage": USAGE}))
+    prepare = service._metering.prepare
+
+    async def delayed_prepare(**kwargs):
+        await asyncio.sleep(admission_delay_seconds)
+        return await prepare(**kwargs)
+
+    service._metering.prepare = delayed_prepare
     service._stream_finalization_timeout = 0.02
     service._metering.settle_receipt = AsyncMock(return_value=True)
     body = json.dumps({"model": MODEL, "input": "hello", "max_output_tokens": 20}).encode()
     context._policy_quote = quote(body)
+    request_task = None
     try:
         async with service._http_client:
+            request_task = asyncio.create_task(service.create_response(body, context, stream=False, model=MODEL, request_id="late-final"))
+            await asyncio.wait_for(started.wait(), 10)
             with pytest.raises(MantleUpstreamError) as failure:
-                await asyncio.wait_for(service.create_response(body, context, stream=False, model=MODEL, request_id="late-final"), 1)
+                await asyncio.wait_for(request_task, 1)
             assert failure.value.status_code == 502
             assert started.is_set()
             assert service._log_usage.await_count == 0
@@ -445,6 +456,11 @@ async def test_nonstream_receipt_finishing_after_timeout_still_settles_from_dura
             service._metering.settle_receipt.assert_awaited_once()
     finally:
         release.set()
+        if request_task is not None:
+            if not request_task.done():
+                request_task.cancel()
+            await asyncio.gather(request_task, return_exceptions=True)
+        await drain_usage_finalizers(timeout_seconds=3)
         await engine.dispose()
 
 

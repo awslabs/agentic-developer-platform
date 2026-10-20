@@ -8,7 +8,7 @@ import httpx
 from fastapi import Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from src.products.configuration import ProjectConfiguration
+from src.products.configuration import Financials, ProjectConfiguration
 from src.products.models import Product
 from src.products.routes import ProductPatch
 from src.shared.models.base import new_uuid, utcnow
@@ -157,7 +157,11 @@ def validate_model_proposals(result: dict, model_id: str, revision: int) -> list
 
 def pending_proposal_refs(item: dict, revision: int, now: datetime) -> list[dict] | None:
     """Reject malformed or stale persisted candidates before projecting them to a client."""
-    if not isinstance(item, dict) or set(item) != {"id", "base_revision", "configuration", "product", "provenance", "remaining_paths", "expires_at"}:
+    if not isinstance(item, dict):
+        return None
+    if "base_values" in item:
+        return financial_proposal_refs(item, now)
+    if set(item) != {"id", "base_revision", "configuration", "product", "provenance", "remaining_paths", "expires_at"}:
         return None
     if not isinstance(item["id"], str) or not 1 <= len(item["id"]) <= 255 or item["id"].strip() != item["id"]:
         return None
@@ -201,4 +205,58 @@ def pending_proposal_refs(item: dict, revision: int, now: datetime) -> list[dict
                 return None
         return refs
     except (TypeError, ValueError, AttributeError, ValidationError):
+        return None
+
+
+def financial_proposal_refs(item: dict, now: datetime) -> list[dict] | None:
+    """Validate a persisted, source-owned candidate without rebasing its unconsumed fields."""
+    required = {"id", "base_revision", "base_values", "configuration", "product", "provenance", "remaining_paths", "expires_at"}
+    if set(item) != required or not isinstance(item["id"], str) or not 1 <= len(item["id"]) <= 255:
+        return None
+    if type(item["base_revision"]) is not int or item["base_revision"] < 1 or item["product"] != {}:
+        return None
+    try:
+        configuration = item["configuration"]
+        if not isinstance(configuration, dict) or set(configuration) != {"financials"}:
+            return None
+        financials = Financials.model_validate(configuration["financials"])
+        if financials.model_dump(mode="json", exclude_none=True) != configuration["financials"]:
+            return None
+        paths = {f"/configuration/financials/{field}" for field in configuration["financials"]}
+        remaining = item["remaining_paths"]
+        if not paths or not isinstance(remaining, list) or not remaining or len(remaining) != len(set(remaining)) or not set(remaining) <= paths:
+            return None
+        if not isinstance(item["base_values"], dict) or set(item["base_values"]) != paths:
+            return None
+        proofs = item["provenance"]
+        if not isinstance(proofs, list) or len(proofs) != len(paths) or {tuple(proof["paths"]) for proof in proofs} != {(path,) for path in paths}:
+            return None
+        expiry = datetime.fromisoformat(item["expires_at"].replace("Z", "+00:00"))
+        if expiry.tzinfo is None or expiry <= now:
+            return None
+        refs = []
+        for proof in proofs:
+            if set(proof) != {"paths", "state", "method", "source_refs", "authority_mapping_ref", "observed_at"}:
+                return None
+            if proof["state"] != "missing" or proof["method"] != "connector" or len(proof["source_refs"]) != 1:
+                return None
+            observed = datetime.fromisoformat(proof["observed_at"].replace("Z", "+00:00"))
+            if observed.tzinfo is None or observed > now or observed >= expiry:
+                return None
+            reference = proof["source_refs"][0]
+            authority = proof["authority_mapping_ref"]
+            for ref in (reference, authority):
+                required_ref = {"tenant_id", "project_id", "source_connection_id", "record_type", "record_id", "record_revision"}
+                if not isinstance(ref, dict) or set(ref) != required_ref:
+                    return None
+                if any(not isinstance(value, str) or not value or len(value) > 512 for value in ref.values()):
+                    return None
+            if reference["record_type"] not in ("document", "business_case") or reference["record_revision"] in ("latest", "null"):
+                return None
+            if (authority["tenant_id"], authority["project_id"]) != (reference["tenant_id"], reference["project_id"]):
+                return None
+            if proof["paths"][0] in remaining:
+                refs.append(reference)
+        return refs
+    except (TypeError, ValueError, AttributeError, KeyError, ValidationError):
         return None

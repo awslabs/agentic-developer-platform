@@ -59,6 +59,9 @@ def pytest_configure(config):
         "deterministic_guidance",
         "bounded_model_proposals",
         "guidance_recovery",
+        "selective_confirmation",
+        "proposal_conflict_expiry",
+        "proposal_replay_override",
     ):
         config.addinivalue_line("python_functions", name)
 

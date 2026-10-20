@@ -1,0 +1,523 @@
+{
+  "version": 2,
+  "issue": 8263,
+  "updated_at": "2026-10-20T16:52:29.517Z",
+  "node_address": "product-onboarding-8141/epic-8141/b08-build/i15",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "select",
+      "title": "Offer scoped financial suggestions without replacing manual work",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "protect",
+      "title": "Reject unsafe confirmations without leaking or changing data",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "durable",
+      "title": "Keep confirmed choices durable through retries and new observations",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "ci-repair",
+      "title": "Clear the required CI failure while preserving confirmation behavior",
+      "status": "done",
+      "taskIds": [
+        "CI-ruff-repair",
+        "CI-ruff-verification",
+        "CI-receipt-timing-repair"
+      ],
+      "completed": 3,
+      "total": 3
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Store bounded, sourced financial candidates and remaining paths",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/product_onboarding/guidance.py"
+      ],
+      "note": "Prior completion and validation preserved; unchanged by this repair.",
+      "planStep": {
+        "id": "select",
+        "title": "Offer scoped financial suggestions without replacing manual work"
+      },
+      "commits": [
+        "b273b96"
+      ],
+      "started_at": "2026-10-20T15:17:29.171Z",
+      "finished_at": "2026-10-20T15:23:34.761Z",
+      "run_id": "orch:1e7b28b5-453e-5c9b-8a9d-039f1509d8b7",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and validation preserved; unchanged by this repair."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire selective confirmation into authorized step updates and resumable reads",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/product_onboarding/routes.py"
+      ],
+      "note": "Prior completion and validation preserved; unchanged by this repair.",
+      "planStep": {
+        "id": "select",
+        "title": "Offer scoped financial suggestions without replacing manual work"
+      },
+      "started_at": "2026-10-20T15:23:34.761Z",
+      "finished_at": "2026-10-20T15:23:34.761Z",
+      "run_id": "orch:1e7b28b5-453e-5c9b-8a9d-039f1509d8b7",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and validation preserved; unchanged by this repair."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway integration test for selective confirmation and independent readback",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i15.py"
+      ],
+      "note": "Prior passing selective_confirmation evidence retained.",
+      "planStep": {
+        "id": "select",
+        "title": "Offer scoped financial suggestions without replacing manual work"
+      },
+      "started_at": "2026-10-20T15:23:34.761Z",
+      "finished_at": "2026-10-20T15:23:34.761Z",
+      "run_id": "orch:1e7b28b5-453e-5c9b-8a9d-039f1509d8b7",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing selective_confirmation evidence retained."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Expose selective confirmation through the scenario's existing surface harness",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/product_onboarding/routes.py"
+      ],
+      "note": "Prior completion and validation preserved.",
+      "planStep": {
+        "id": "select",
+        "title": "Offer scoped financial suggestions without replacing manual work"
+      },
+      "started_at": "2026-10-20T15:23:34.761Z",
+      "finished_at": "2026-10-20T15:23:34.761Z",
+      "run_id": "orch:1e7b28b5-453e-5c9b-8a9d-039f1509d8b7",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and validation preserved."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run selective_confirmation integration scenario with controlled revisions",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i15.py"
+      ],
+      "note": "Prior passing scenario evidence retained.",
+      "planStep": {
+        "id": "select",
+        "title": "Offer scoped financial suggestions without replacing manual work"
+      },
+      "started_at": "2026-10-20T15:23:34.761Z",
+      "finished_at": "2026-10-20T15:23:34.761Z",
+      "run_id": "orch:1e7b28b5-453e-5c9b-8a9d-039f1509d8b7",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing scenario evidence retained."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reject expired, stale, revoked, or forged confirmations before mutation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/product_onboarding/routes.py"
+      ],
+      "note": "Prior completion and validation preserved; unchanged by this repair.",
+      "planStep": {
+        "id": "protect",
+        "title": "Reject unsafe confirmations without leaking or changing data"
+      },
+      "started_at": "2026-10-20T15:23:34.761Z",
+      "finished_at": "2026-10-20T15:27:21.365Z",
+      "run_id": "orch:1e7b28b5-453e-5c9b-8a9d-039f1509d8b7",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and validation preserved; unchanged by this repair."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway integration test for safe expiry and conflict responses",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i15.py"
+      ],
+      "note": "Prior passing proposal_conflict_expiry evidence retained.",
+      "planStep": {
+        "id": "protect",
+        "title": "Reject unsafe confirmations without leaking or changing data"
+      },
+      "commits": [
+        "722efb4"
+      ],
+      "started_at": "2026-10-20T15:27:21.365Z",
+      "finished_at": "2026-10-20T15:27:21.365Z",
+      "run_id": "orch:1e7b28b5-453e-5c9b-8a9d-039f1509d8b7",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing proposal_conflict_expiry evidence retained."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Test stale field revision rejects the entire selected update",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i15.py"
+      ],
+      "note": "Prior passing atomic-rejection evidence retained.",
+      "planStep": {
+        "id": "protect",
+        "title": "Reject unsafe confirmations without leaking or changing data"
+      },
+      "started_at": "2026-10-20T15:27:21.365Z",
+      "finished_at": "2026-10-20T15:27:21.365Z",
+      "run_id": "orch:1e7b28b5-453e-5c9b-8a9d-039f1509d8b7",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing atomic-rejection evidence retained."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Test revoked source redaction and denial",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i15.py"
+      ],
+      "note": "Prior passing redaction and denial evidence retained.",
+      "planStep": {
+        "id": "protect",
+        "title": "Reject unsafe confirmations without leaking or changing data"
+      },
+      "started_at": "2026-10-20T15:27:21.365Z",
+      "finished_at": "2026-10-20T15:27:21.365Z",
+      "run_id": "orch:1e7b28b5-453e-5c9b-8a9d-039f1509d8b7",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing redaction and denial evidence retained."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Test caller cannot forge accepted values or approval state",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i15.py"
+      ],
+      "note": "Prior passing forgery-rejection evidence retained.",
+      "planStep": {
+        "id": "protect",
+        "title": "Reject unsafe confirmations without leaking or changing data"
+      },
+      "started_at": "2026-10-20T15:27:21.365Z",
+      "finished_at": "2026-10-20T15:27:21.365Z",
+      "run_id": "orch:1e7b28b5-453e-5c9b-8a9d-039f1509d8b7",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing forgery-rejection evidence retained."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Expose source and revision rejection through the scenario surface",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/product_onboarding/routes.py"
+      ],
+      "note": "Prior completion and validation preserved.",
+      "planStep": {
+        "id": "protect",
+        "title": "Reject unsafe confirmations without leaking or changing data"
+      },
+      "started_at": "2026-10-20T15:27:21.365Z",
+      "finished_at": "2026-10-20T15:27:21.365Z",
+      "run_id": "orch:1e7b28b5-453e-5c9b-8a9d-039f1509d8b7",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and validation preserved."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run proposal_conflict_expiry integration scenario",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i15.py"
+      ],
+      "note": "Prior passing scenario evidence retained.",
+      "planStep": {
+        "id": "protect",
+        "title": "Reject unsafe confirmations without leaking or changing data"
+      },
+      "started_at": "2026-10-20T15:27:21.365Z",
+      "finished_at": "2026-10-20T15:27:21.365Z",
+      "run_id": "orch:1e7b28b5-453e-5c9b-8a9d-039f1509d8b7",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing scenario evidence retained."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Persist consumed paths, provenance, and manual override across refresh",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/product_onboarding/routes.py"
+      ],
+      "note": "Prior completion and validation preserved; unchanged by this repair.",
+      "planStep": {
+        "id": "durable",
+        "title": "Keep confirmed choices durable through retries and new observations"
+      },
+      "commits": [
+        "497f38d"
+      ],
+      "started_at": "2026-10-20T15:27:21.365Z",
+      "finished_at": "2026-10-20T15:44:56.569Z",
+      "run_id": "orch:1e7b28b5-453e-5c9b-8a9d-039f1509d8b7",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and validation preserved; unchanged by this repair."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway restart/replay integration test with independent readback",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i15.py"
+      ],
+      "note": "Prior passing restart and replay evidence retained.",
+      "planStep": {
+        "id": "durable",
+        "title": "Keep confirmed choices durable through retries and new observations"
+      },
+      "started_at": "2026-10-20T15:44:56.569Z",
+      "finished_at": "2026-10-20T15:44:56.569Z",
+      "run_id": "orch:1e7b28b5-453e-5c9b-8a9d-039f1509d8b7",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing restart and replay evidence retained."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Test refresh conflicts do not overwrite confirmed or manual values",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i15.py"
+      ],
+      "note": "Prior passing override and refresh-conflict evidence retained.",
+      "planStep": {
+        "id": "durable",
+        "title": "Keep confirmed choices durable through retries and new observations"
+      },
+      "started_at": "2026-10-20T15:44:56.569Z",
+      "finished_at": "2026-10-20T15:44:56.569Z",
+      "run_id": "orch:1e7b28b5-453e-5c9b-8a9d-039f1509d8b7",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing override and refresh-conflict evidence retained."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Wire durable replay and refresh into the existing scenario surface",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/product_onboarding/routes.py"
+      ],
+      "note": "Prior completion and validation preserved.",
+      "planStep": {
+        "id": "durable",
+        "title": "Keep confirmed choices durable through retries and new observations"
+      },
+      "started_at": "2026-10-20T15:44:56.569Z",
+      "finished_at": "2026-10-20T15:44:56.569Z",
+      "run_id": "orch:1e7b28b5-453e-5c9b-8a9d-039f1509d8b7",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and validation preserved."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run proposal_replay_override integration scenario",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i15.py"
+      ],
+      "note": "Prior passing scenario evidence retained.",
+      "planStep": {
+        "id": "durable",
+        "title": "Keep confirmed choices durable through retries and new observations"
+      },
+      "commits": [
+        "3cc153e"
+      ],
+      "started_at": "2026-10-20T15:44:56.569Z",
+      "finished_at": "2026-10-20T15:44:56.569Z",
+      "run_id": "orch:1e7b28b5-453e-5c9b-8a9d-039f1509d8b7",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing scenario evidence retained."
+    },
+    {
+      "id": "CI-ruff-repair",
+      "kind": "code",
+      "criterion": "required-checks",
+      "title": "Restore required Ruff formatting compliance without changing behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/product_onboarding/routes.py",
+        "modules/gateway/tests/products/test_i15.py"
+      ],
+      "note": "Supplied current-head CI confirms Lint passed; full local Ruff checks also pass.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Clear the required CI failure while preserving confirmation behavior"
+      },
+      "started_at": "2026-10-20T16:12:36.865Z",
+      "finished_at": "2026-10-20T16:12:36.865Z",
+      "run_id": "65c7eef4-7576-5025-b507-60ad5cb2bbd8",
+      "attempt": 1,
+      "checkpoint_note": "Supplied current-head CI confirms Lint passed; full local Ruff checks also pass."
+    },
+    {
+      "id": "CI-ruff-verification",
+      "kind": "test",
+      "criterion": "required-checks",
+      "title": "Verify the formatting repair and compatibility with incoming Product changes",
+      "status": "done",
+      "covers": [
+        "CI-ruff-repair"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i15.py"
+      ],
+      "note": "Prior six-test I15 and 399-test Product results retained; these do not establish overall CI success.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Clear the required CI failure while preserving confirmation behavior"
+      },
+      "started_at": "2026-10-20T16:12:36.865Z",
+      "finished_at": "2026-10-20T16:12:36.865Z",
+      "run_id": "65c7eef4-7576-5025-b507-60ad5cb2bbd8",
+      "attempt": 1,
+      "checkpoint_note": "Prior six-test I15 and 399-test Product results retained; these do not establish overall CI success."
+    },
+    {
+      "id": "CI-receipt-timing-repair",
+      "kind": "test",
+      "criterion": "required-checks",
+      "title": "Separate receipt deadline verification from database-admission timing",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/proxy/test_mantle_metering_admission.py"
+      ],
+      "note": "Reproduced pre-dispatch TimeoutError with controlled slow admission, then preserved billing assertions while separating bounded setup and receipt waits. All 19 metering-admission tests pass on Python 3.12. Fresh remote CI remains pending.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Clear the required CI failure while preserving confirmation behavior"
+      },
+      "started_at": "2026-10-20T16:52:29.517Z",
+      "finished_at": "2026-10-20T16:52:29.517Z",
+      "run_id": "65c7eef4-7576-5025-b507-60ad5cb2bbd8",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced pre-dispatch TimeoutError with controlled slow admission, then preserved billing assertions while separating bounded setup and receipt waits. All 19 metering-admission tests pass on Python 3.12. Fresh remote CI remains pending."
+    }
+  ]
+}

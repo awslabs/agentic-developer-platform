@@ -2,7 +2,7 @@
 
 import hashlib
 import json
-from datetime import UTC, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 import httpx
@@ -55,7 +55,7 @@ class DiscoveryRequest(BaseModel):
 class GuidanceRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     message: str = Field(min_length=1, max_length=2000)
-    mode: Literal["deterministic", "model"] = "deterministic"
+    mode: Literal["deterministic", "model", "financial"] = "deterministic"
 
 
 class StepUpdate(BaseModel):
@@ -64,15 +64,29 @@ class StepUpdate(BaseModel):
     product: ProductPatch | None = None
     configuration: ProjectConfiguration | None = None
     reason: str | None = Field(default=None, min_length=1, max_length=10000)
+    override_until: datetime | None = None
     proposal_id: str | None = None
     confirmed_paths: list[str] | None = None
 
     @model_validator(mode="after")
     def check_action(self):
         if self.action == "confirm":
-            raise ValueError("No proposals can be confirmed before proposal production is available")
+            if (
+                not self.proposal_id
+                or not self.confirmed_paths
+                or self.product is not None
+                or self.configuration is not None
+                or self.reason is not None
+                or self.override_until is not None
+            ):
+                raise ValueError("Confirmation requires a proposal and paths, not replacement values")
+            if len(self.confirmed_paths) > 20 or len(set(self.confirmed_paths)) != len(self.confirmed_paths):
+                raise ValueError("Confirmation paths must be distinct and bounded")
+            return self
         if self.proposal_id is not None or self.confirmed_paths is not None:
             raise ValueError("Proposal fields require a confirmation")
+        if self.override_until is not None and (self.action != "save" or not self.reason or not self.reason.strip()):
+            raise ValueError("A manual override expiry requires a save reason")
         if self.action != "save" and (self.product is not None or self.configuration is not None):
             raise ValueError("Only save accepts profile values")
         if self.action == "not_applicable" and not (self.reason and self.reason.strip()):
@@ -96,7 +110,7 @@ def headers(response: Response, revision: int):
     response.headers["Cache-Control"] = "no-store"
 
 
-async def authorized_pending_proposals(db, session, product, project, actor, now):
+async def authorized_pending_proposals(db, session, product, project, actor, now, *, lock_sources=False, project_conflicts=False):
     if session.state not in ("open", "waiting_external") or (session.expires_at and session.expires_at.replace(tzinfo=UTC) <= now):
         return []
     candidates = []
@@ -109,21 +123,21 @@ async def authorized_pending_proposals(db, session, product, project, actor, now
 
     from src.products.source_routes import binding_view, connection_access
 
-    bindings = (
-        await db.scalars(
-            select(ProductSourceBinding).where(
-                ProductSourceBinding.tenant_id == actor.org_id,
-                ProductSourceBinding.project_id == project.id,
-                ProductSourceBinding.unlinked_at.is_(None),
-            )
-        )
-    ).all()
+    bindings_query = select(ProductSourceBinding).where(
+        ProductSourceBinding.tenant_id == actor.org_id,
+        ProductSourceBinding.project_id == project.id,
+        ProductSourceBinding.unlinked_at.is_(None),
+    )
+    if lock_sources:
+        bindings_query = bindings_query.with_for_update().execution_options(populate_existing=True)
+    bindings = (await db.scalars(bindings_query)).all()
     accessible = {}
     for binding in bindings:
-        view = binding_view(binding, await connection_access(db, actor, binding) is not None, now)
+        access = await connection_access(db, actor, binding, lock=True) if lock_sources else await connection_access(db, actor, binding)
+        view = binding_view(binding, access is not None, now)
         if view["status"] == "healthy" and (binding.observed or {}).get("source_revision"):
             accessible[(binding.installation_id or binding.credential_id, binding.native_id, binding.kind)] = binding.observed["source_revision"]
-    return [
+    authorized = [
         item
         for item, refs in candidates
         if all(
@@ -133,6 +147,26 @@ async def authorized_pending_proposals(db, session, product, project, actor, now
             for ref in refs
         )
     ][-10:]
+    if not project_conflicts:
+        return authorized
+    accepted_paths = {path for proof in project.provenance or [] if proof.get("state") == "accepted" for path in proof.get("paths", [])}
+    projected = []
+    for item in authorized:
+        if "base_values" not in item:
+            projected.append(item)
+            continue
+        current = (project.configuration or {}).get("financials") or {}
+        proofs = [
+            {**proof, "state": "conflicting"}
+            if proof["paths"][0] in accepted_paths
+            and proof["paths"][0] in item["remaining_paths"]
+            and item["configuration"]["financials"][proof["paths"][0].removeprefix("/configuration/financials/")]
+            != current.get(proof["paths"][0].removeprefix("/configuration/financials/"))
+            else proof
+            for proof in item["provenance"]
+        ]
+        projected.append({**item, "provenance": proofs})
+    return projected
 
 
 async def session_view(db: AsyncSession, session: ProductOnboardingSession, product: Product, project: Project, actor: TokenContext) -> dict:
@@ -175,7 +209,7 @@ async def session_view(db: AsyncSession, session: ProductOnboardingSession, prod
         "progress": progress,
         "operation_ids": operation_ids,
         "resume_path": f"/products/{product.id}/projects/{project.id}/onboarding-sessions/{session.id}",
-        "proposals": await authorized_pending_proposals(db, session, product, project, actor, now),
+        "proposals": await authorized_pending_proposals(db, session, product, project, actor, now, project_conflicts=True),
     }
 
 
@@ -305,6 +339,8 @@ async def guide_onboarding(
     if product.revision != expected_revision:
         raise HTTPException(412, detail={"code": "stale_revision"})
     snapshot = await session_view(db, session, product, project, actor)
+    if request.mode == "financial":
+        raise HTTPException(503, detail={"code": "dependency_unavailable", "dependency": "financial_document_adapter"})
     hints = deterministic_hints(product, snapshot["progress"])
     result = None
     proposals = []
@@ -550,6 +586,27 @@ async def update_step(
                 raise HTTPException(422, detail={"code": "validation_error"})
         elif request.configuration is None or request.product is not None or set(request.configuration.model_fields_set) != {step_id}:
             raise HTTPException(422, detail={"code": "validation_error"})
+        if request.override_until is not None and (
+            step_id != "financials" or request.override_until.tzinfo is None or request.override_until <= utcnow()
+        ):
+            raise HTTPException(422, detail={"code": "validation_error", "field": "override_until"})
+        if step_id == "financials":
+            old_financials = project.configuration.get("financials") or {}
+            new_financials = request.configuration.financials.model_dump(mode="json", exclude_none=True)
+            imported_paths = {
+                path
+                for proof in project.provenance or []
+                if proof.get("state") == "accepted" and proof.get("method") == "connector" and proof.get("confirmed_by")
+                for path in proof.get("paths", [])
+            }
+            replacing_import = any(
+                f"/configuration/financials/{field}" in imported_paths and old_financials.get(field) != new_financials.get(field)
+                for field in old_financials.keys() | new_financials.keys()
+            )
+            if replacing_import and not (request.reason and request.reason.strip()):
+                raise HTTPException(422, detail={"code": "override_reason_required"})
+    if request.action == "confirm" and step_id != "financials":
+        raise HTTPException(422, detail={"code": "validation_error"})
     body = {
         "product_id": product_id,
         "project_id": project_id,
@@ -573,14 +630,47 @@ async def update_step(
             raise HTTPException(410, detail={"code": "operation_expired"})
         headers(response, product.revision)
         return await session_view(db, session, product, project, actor)
-    if product.revision != expected_revision:
+    if product.revision != expected_revision and request.action != "confirm":
         raise HTTPException(412, detail={"code": "stale_revision"})
+    selected = None
+    candidate = None
+    if request.action == "confirm":
+        candidate = next((item for item in session.proposals or [] if isinstance(item, dict) and item.get("id") == request.proposal_id), None)
+        if candidate is None:
+            raise HTTPException(404, detail={"code": "not_found"})
+        if "base_values" not in candidate or pending_proposal_refs(candidate, product.revision, utcnow()) is None:
+            raise HTTPException(410, detail={"code": "proposal_expired"})
+        if candidate not in await authorized_pending_proposals(db, session, product, project, actor, utcnow(), lock_sources=True):
+            raise HTTPException(403, detail={"code": "permission_denied"})
+        offered = set(candidate["remaining_paths"])
+        if any(path not in offered for path in request.confirmed_paths):
+            raise HTTPException(422, detail={"code": "validation_error", "field": "confirmed_paths"})
+        selected = {path.removeprefix("/configuration/financials/"): path for path in request.confirmed_paths}
+        current_financials = (project.configuration or {}).get("financials") or {}
+        conflicts = [
+            path
+            for path in request.confirmed_paths
+            if current_financials.get(path.removeprefix("/configuration/financials/")) != candidate["base_values"][path]
+        ]
+        if conflicts:
+            raise HTTPException(412, detail={"code": "stale_revision", "paths": conflicts})
+        merged = {**current_financials, **{field: candidate["configuration"]["financials"][field] for field in selected}}
+        await validate_financial_targets(db, ProjectConfiguration.model_validate({"financials": merged}).financials, product, project, actor)
     if request.action == "save" and step_id == "financials":
         await validate_financial_targets(db, request.configuration.financials, product, project, actor)
     next_steps = dict(session.steps)
     previous_configuration = project.configuration
     values_changed = False
-    if request.action == "save":
+    if request.action == "confirm":
+        project.configuration = {**project.configuration, "financials": merged}
+        project.configuration["applicability"] = [
+            choice for choice in project.configuration.get("applicability", []) if choice["check_id"] != "financials"
+        ]
+        next_steps[step_id] = {"status": "in_progress", "evidence_refs": []}
+        updated = dict(candidate)
+        updated["remaining_paths"] = [path for path in candidate["remaining_paths"] if path not in request.confirmed_paths]
+        session.proposals = [updated if item["id"] == candidate["id"] else item for item in session.proposals]
+    elif request.action == "save":
         if step_id == "information":
             changed = {field: value for field, value in changed.items() if getattr(product, field) != value}
             values_changed = bool(changed)
@@ -607,26 +697,47 @@ async def update_step(
                 ],
             }
     if previous_configuration != project.configuration:
-        record_financial_edits(project, product, previous_configuration, project.configuration, member.id, expected_revision + 1)
-    unchanged = next_steps == session.steps and not values_changed and previous_configuration == project.configuration
+        record_financial_edits(project, product, previous_configuration, project.configuration, member.id, product.revision + 1)
+        if request.action == "save" and request.override_until is not None:
+            changed_paths = {
+                f"/configuration/financials/{field}"
+                for field in (previous_configuration.get("financials") or {}).keys() | (project.configuration.get("financials") or {}).keys()
+                if (previous_configuration.get("financials") or {}).get(field) != (project.configuration.get("financials") or {}).get(field)
+            }
+            project.provenance = [
+                {**proof, "override_until": request.override_until.isoformat().replace("+00:00", "Z")}
+                if proof["method"] == "manual" and any(path in changed_paths for path in proof["paths"])
+                else proof
+                for proof in project.provenance
+            ]
+    if request.action == "confirm":
+        retained = [proof for proof in project.provenance if not any(path in request.confirmed_paths for path in proof["paths"])]
+        timestamp = utcnow().isoformat().replace("+00:00", "Z")
+        project.provenance = retained + [
+            {**proof, "state": "accepted", "confirmed_by": {"kind": "user", "id": member.id}, "confirmed_at": timestamp}
+            for proof in candidate["provenance"]
+            if proof["paths"][0] in request.confirmed_paths
+        ]
+    unchanged = request.action != "confirm" and next_steps == session.steps and not values_changed and previous_configuration == project.configuration
     if unchanged:
         result = await session_view(db, session, product, project, actor)
         revision = product.revision
     else:
+        current_revision = product.revision
         claimed = await db.execute(
             update(Product)
             .where(
                 Product.tenant_id == actor.org_id,
                 Product.id == product_id,
-                Product.revision == expected_revision,
+                Product.revision == current_revision,
             )
-            .values(revision=expected_revision + 1)
+            .values(revision=current_revision + 1)
             .returning(Product.id)
         )
         if claimed.scalar_one_or_none() is None:
             await db.rollback()
             raise HTTPException(412, detail={"code": "stale_revision"})
-        product.revision = expected_revision + 1
+        product.revision = current_revision + 1
         session.steps = next_steps
         session.last_product_revision = product.revision
         session.updated_at = utcnow()
@@ -656,6 +767,8 @@ async def update_step(
             changed_paths.extend(f"/product/{field}" for field in changed)
         if previous_configuration != project.configuration:
             changed_paths.append("/project/configuration")
+        if request.action == "confirm":
+            changed_paths.extend(request.confirmed_paths)
         db.add(
             ProductChange(
                 tenant_id=actor.org_id,
