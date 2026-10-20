@@ -1,0 +1,896 @@
+{
+  "version": 2,
+  "issue": 8273,
+  "updated_at": "2026-10-20T15:00:16.596Z",
+  "node_address": "product-onboarding-8141/epic-8149/b10-build/v12",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "membership",
+      "title": "Prove Products can belong to overlapping Portfolios without changing onboarding",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "AC-01-c2",
+        "AC-01-t3"
+      ],
+      "completed": 7,
+      "total": 8
+    },
+    {
+      "id": "history",
+      "title": "Prove cross-product history without leaking access or duplicating work",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "AC-02-t4",
+        "AC-02-c2",
+        "AC-02-t5"
+      ],
+      "completed": 9,
+      "total": 10
+    },
+    {
+      "id": "recovery",
+      "title": "Prove interrupted writes recover and cleanup removes only owned records",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "AC-03-t4",
+        "AC-03-c2",
+        "AC-03-t5"
+      ],
+      "completed": 9,
+      "total": 10
+    },
+    {
+      "id": "evidence",
+      "title": "Publish reproducible acceptance evidence for one human BOLT decision",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "SCN-04-c1",
+        "SCN-04-t1",
+        "AC-04-t3",
+        "SCN-04-t2"
+      ],
+      "completed": 5,
+      "total": 7
+    },
+    {
+      "id": "ci-repair",
+      "title": "Restore gateway test execution while preserving the prepared base merge",
+      "status": "done",
+      "taskIds": [
+        "CI-shard8-repair",
+        "CI-shard5-lifecycle",
+        "CI-shard8-synchronization",
+        "CI-shard8-accounting"
+      ],
+      "completed": 4,
+      "total": 4
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Build stable-ID overlapping membership assertions",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; unchanged by this repair.",
+      "planStep": {
+        "id": "membership",
+        "title": "Prove Products can belong to overlapping Portfolios without changing onboarding"
+      },
+      "started_at": "2026-10-20T15:00:16.596Z",
+      "finished_at": "2026-10-20T15:00:16.596Z",
+      "run_id": "a5cc191b-2017-56be-92a8-dee08e7f7ca3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged by this repair."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect catalog membership to Product browser journey",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; served-browser acceptance remains pending.",
+      "planStep": {
+        "id": "membership",
+        "title": "Prove Products can belong to overlapping Portfolios without changing onboarding"
+      },
+      "started_at": "2026-10-20T15:00:16.596Z",
+      "finished_at": "2026-10-20T15:00:16.596Z",
+      "run_id": "a5cc191b-2017-56be-92a8-dee08e7f7ca3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; served-browser acceptance remains pending."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run local catalog API and browser-contract fixture tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior 170-test local verification retained; not rerun in this batch.",
+      "planStep": {
+        "id": "membership",
+        "title": "Prove Products can belong to overlapping Portfolios without changing onboarding"
+      },
+      "started_at": "2026-10-20T15:00:16.596Z",
+      "finished_at": "2026-10-20T15:00:16.596Z",
+      "run_id": "a5cc191b-2017-56be-92a8-dee08e7f7ca3",
+      "attempt": 1,
+      "checkpoint_note": "Prior 170-test local verification retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run live membership API and served-browser acceptance",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Not run. Assigned verification owner needs deployed artifacts, authorized actors, owned fixtures and verified cleanup. Outside this repair.",
+      "planStep": {
+        "id": "membership",
+        "title": "Prove Products can belong to overlapping Portfolios without changing onboarding"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Not run. Assigned verification owner needs deployed artifacts, authorized actors, owned fixtures and verified cleanup. Outside this repair."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Pin membership scenario inputs and owned-fixture lifecycle",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; fixture lifecycle unchanged.",
+      "planStep": {
+        "id": "membership",
+        "title": "Prove Products can belong to overlapping Portfolios without changing onboarding"
+      },
+      "started_at": "2026-10-20T15:00:16.596Z",
+      "finished_at": "2026-10-20T15:00:16.596Z",
+      "run_id": "a5cc191b-2017-56be-92a8-dee08e7f7ca3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; fixture lifecycle unchanged."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Test membership scenario selection and local fixture controls",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Prior local verification retained; not rerun in this batch.",
+      "planStep": {
+        "id": "membership",
+        "title": "Prove Products can belong to overlapping Portfolios without changing onboarding"
+      },
+      "started_at": "2026-10-20T15:00:16.596Z",
+      "finished_at": "2026-10-20T15:00:16.596Z",
+      "run_id": "a5cc191b-2017-56be-92a8-dee08e7f7ca3",
+      "attempt": 1,
+      "checkpoint_note": "Prior local verification retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Implement deployable membership API selector with owned fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; no live mutation or cleanup established.",
+      "planStep": {
+        "id": "membership",
+        "title": "Prove Products can belong to overlapping Portfolios without changing onboarding"
+      },
+      "started_at": "2026-10-20T15:00:16.596Z",
+      "finished_at": "2026-10-20T15:00:16.596Z",
+      "run_id": "a5cc191b-2017-56be-92a8-dee08e7f7ca3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no live mutation or cleanup established."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Collect and locally check membership live-selector fixture controls",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Prior local selector verification retained; live execution remains pending.",
+      "planStep": {
+        "id": "membership",
+        "title": "Prove Products can belong to overlapping Portfolios without changing onboarding"
+      },
+      "started_at": "2026-10-20T15:00:16.596Z",
+      "finished_at": "2026-10-20T15:00:16.596Z",
+      "run_id": "a5cc191b-2017-56be-92a8-dee08e7f7ca3",
+      "attempt": 1,
+      "checkpoint_note": "Prior local selector verification retained; live execution remains pending."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Assert dated membership and Contribution history",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; implementation unchanged.",
+      "planStep": {
+        "id": "history",
+        "title": "Prove cross-product history without leaking access or duplicating work"
+      },
+      "started_at": "2026-10-20T15:00:16.596Z",
+      "finished_at": "2026-10-20T15:00:16.596Z",
+      "run_id": "a5cc191b-2017-56be-92a8-dee08e7f7ca3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; implementation unchanged."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Connect scope-specific catalog reads to native work and actors",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; real provider and live-session verification remain pending.",
+      "planStep": {
+        "id": "history",
+        "title": "Prove cross-product history without leaking access or duplicating work"
+      },
+      "started_at": "2026-10-20T15:00:16.596Z",
+      "finished_at": "2026-10-20T15:00:16.596Z",
+      "run_id": "a5cc191b-2017-56be-92a8-dee08e7f7ca3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; real provider and live-session verification remain pending."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run local dated-history and actor fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior local verification retained; native provider behavior remains synthetic.",
+      "planStep": {
+        "id": "history",
+        "title": "Prove cross-product history without leaking access or duplicating work"
+      },
+      "started_at": "2026-10-20T15:00:16.596Z",
+      "finished_at": "2026-10-20T15:00:16.596Z",
+      "run_id": "a5cc191b-2017-56be-92a8-dee08e7f7ca3",
+      "attempt": 1,
+      "checkpoint_note": "Prior local verification retained; native provider behavior remains synthetic."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Test revoked and foreign actors cannot read counts",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior actor-denial verification retained; not rerun in this batch.",
+      "planStep": {
+        "id": "history",
+        "title": "Prove cross-product history without leaking access or duplicating work"
+      },
+      "started_at": "2026-10-20T15:00:16.596Z",
+      "finished_at": "2026-10-20T15:00:16.596Z",
+      "run_id": "a5cc191b-2017-56be-92a8-dee08e7f7ca3",
+      "attempt": 1,
+      "checkpoint_note": "Prior actor-denial verification retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Test revisions do not duplicate backlog or grant access",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior local verification retained; no live native backlog verification.",
+      "planStep": {
+        "id": "history",
+        "title": "Prove cross-product history without leaking access or duplicating work"
+      },
+      "started_at": "2026-10-20T15:00:16.596Z",
+      "finished_at": "2026-10-20T15:00:16.596Z",
+      "run_id": "a5cc191b-2017-56be-92a8-dee08e7f7ca3",
+      "attempt": 1,
+      "checkpoint_note": "Prior local verification retained; no live native backlog verification."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Pin cross-product actors, dated links, and scenario selector",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; implementation unchanged.",
+      "planStep": {
+        "id": "history",
+        "title": "Prove cross-product history without leaking access or duplicating work"
+      },
+      "started_at": "2026-10-20T15:00:16.596Z",
+      "finished_at": "2026-10-20T15:00:16.596Z",
+      "run_id": "a5cc191b-2017-56be-92a8-dee08e7f7ca3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; implementation unchanged."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Test local history selector and actor isolation fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Prior local selector verification retained.",
+      "planStep": {
+        "id": "history",
+        "title": "Prove cross-product history without leaking access or duplicating work"
+      },
+      "started_at": "2026-10-20T15:00:16.596Z",
+      "finished_at": "2026-10-20T15:00:16.596Z",
+      "run_id": "a5cc191b-2017-56be-92a8-dee08e7f7ca3",
+      "attempt": 1,
+      "checkpoint_note": "Prior local selector verification retained."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run live history and access acceptance",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "Not run. Assigned verification owner needs deployed catalog, authenticated actors and a real native-work reader. Outside this repair.",
+      "planStep": {
+        "id": "history",
+        "title": "Prove cross-product history without leaking access or duplicating work"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Not run. Assigned verification owner needs deployed catalog, authenticated actors and a real native-work reader. Outside this repair."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Implement deployable history and actor-access API selector",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; real provider reader remains pending.",
+      "planStep": {
+        "id": "history",
+        "title": "Prove cross-product history without leaking access or duplicating work"
+      },
+      "started_at": "2026-10-20T15:00:16.596Z",
+      "finished_at": "2026-10-20T15:00:16.596Z",
+      "run_id": "a5cc191b-2017-56be-92a8-dee08e7f7ca3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; real provider reader remains pending."
+    },
+    {
+      "id": "AC-02-t5",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Collect and locally check history live-selector actor controls",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "Prior synthetic verification retained; live execution remains pending.",
+      "planStep": {
+        "id": "history",
+        "title": "Prove cross-product history without leaking access or duplicating work"
+      },
+      "started_at": "2026-10-20T15:00:16.596Z",
+      "finished_at": "2026-10-20T15:00:16.596Z",
+      "run_id": "a5cc191b-2017-56be-92a8-dee08e7f7ca3",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic verification retained; live execution remains pending."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Build repeat-write and interruption recovery assertions",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; implementation unchanged.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Prove interrupted writes recover and cleanup removes only owned records"
+      },
+      "started_at": "2026-10-20T15:00:16.596Z",
+      "finished_at": "2026-10-20T15:00:16.596Z",
+      "run_id": "a5cc191b-2017-56be-92a8-dee08e7f7ca3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; implementation unchanged."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Connect recovery receipts to release and schema provenance",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; local release readers remain synthetic.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Prove interrupted writes recover and cleanup removes only owned records"
+      },
+      "started_at": "2026-10-20T15:00:16.596Z",
+      "finished_at": "2026-10-20T15:00:16.596Z",
+      "run_id": "a5cc191b-2017-56be-92a8-dee08e7f7ca3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; local release readers remain synthetic."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run local repeat-write and receipt fixture tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior local recovery and receipt verification retained.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Prove interrupted writes recover and cleanup removes only owned records"
+      },
+      "started_at": "2026-10-20T15:00:16.596Z",
+      "finished_at": "2026-10-20T15:00:16.596Z",
+      "run_id": "a5cc191b-2017-56be-92a8-dee08e7f7ca3",
+      "attempt": 1,
+      "checkpoint_note": "Prior local recovery and receipt verification retained."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Test interrupted attempts resume without duplicate links",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior local interruption and retry verification retained.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Prove interrupted writes recover and cleanup removes only owned records"
+      },
+      "started_at": "2026-10-20T15:00:16.596Z",
+      "finished_at": "2026-10-20T15:00:16.596Z",
+      "run_id": "a5cc191b-2017-56be-92a8-dee08e7f7ca3",
+      "attempt": 1,
+      "checkpoint_note": "Prior local interruption and retry verification retained."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Test cleanup preserves unowned records and evidence",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior local cleanup verification retained; no live cleanup performed.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Prove interrupted writes recover and cleanup removes only owned records"
+      },
+      "started_at": "2026-10-20T15:00:16.596Z",
+      "finished_at": "2026-10-20T15:00:16.596Z",
+      "run_id": "a5cc191b-2017-56be-92a8-dee08e7f7ca3",
+      "attempt": 1,
+      "checkpoint_note": "Prior local cleanup verification retained; no live cleanup performed."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Pin recovery scenario and durable fixture ownership",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; implementation unchanged.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Prove interrupted writes recover and cleanup removes only owned records"
+      },
+      "started_at": "2026-10-20T15:00:16.596Z",
+      "finished_at": "2026-10-20T15:00:16.596Z",
+      "run_id": "a5cc191b-2017-56be-92a8-dee08e7f7ca3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; implementation unchanged."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Test local recovery selection and ownership controls",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Prior local ownership-control verification retained.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Prove interrupted writes recover and cleanup removes only owned records"
+      },
+      "started_at": "2026-10-20T15:00:16.596Z",
+      "finished_at": "2026-10-20T15:00:16.596Z",
+      "run_id": "a5cc191b-2017-56be-92a8-dee08e7f7ca3",
+      "attempt": 1,
+      "checkpoint_note": "Prior local ownership-control verification retained."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run live interruption, recovery, and cleanup acceptance",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Not run. Assigned verification owner needs a selected release, independent observer, authorized fixtures and verified cleanup. Outside this repair.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Prove interrupted writes recover and cleanup removes only owned records"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Not run. Assigned verification owner needs a selected release, independent observer, authorized fixtures and verified cleanup. Outside this repair."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Implement deployable write-recovery and cleanup API selector",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; no live recovery execution claimed.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Prove interrupted writes recover and cleanup removes only owned records"
+      },
+      "started_at": "2026-10-20T15:00:16.596Z",
+      "finished_at": "2026-10-20T15:00:16.596Z",
+      "run_id": "a5cc191b-2017-56be-92a8-dee08e7f7ca3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no live recovery execution claimed."
+    },
+    {
+      "id": "AC-03-t5",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Collect and locally check recovery live-selector controls",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Prior local selector verification retained; live execution remains pending.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Prove interrupted writes recover and cleanup removes only owned records"
+      },
+      "started_at": "2026-10-20T15:00:16.596Z",
+      "finished_at": "2026-10-20T15:00:16.596Z",
+      "run_id": "a5cc191b-2017-56be-92a8-dee08e7f7ca3",
+      "attempt": 1,
+      "checkpoint_note": "Prior local selector verification retained; live execution remains pending."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Assemble versioned expected-versus-actual evidence packet",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior synthetic assembler completion retained; no live packet produced.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Publish reproducible acceptance evidence for one human BOLT decision"
+      },
+      "started_at": "2026-10-20T15:00:16.596Z",
+      "finished_at": "2026-10-20T15:00:16.596Z",
+      "run_id": "a5cc191b-2017-56be-92a8-dee08e7f7ca3",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic assembler completion retained; no live packet produced."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run local packet completeness fixture tests",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Prior synthetic packet verification retained.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Publish reproducible acceptance evidence for one human BOLT decision"
+      },
+      "started_at": "2026-10-20T15:00:16.596Z",
+      "finished_at": "2026-10-20T15:00:16.596Z",
+      "run_id": "a5cc191b-2017-56be-92a8-dee08e7f7ca3",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic packet verification retained."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Reject missing, failed, skipped, or uncleaned attempts",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Prior negative-path packet verification retained.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Publish reproducible acceptance evidence for one human BOLT decision"
+      },
+      "started_at": "2026-10-20T15:00:16.596Z",
+      "finished_at": "2026-10-20T15:00:16.596Z",
+      "run_id": "a5cc191b-2017-56be-92a8-dee08e7f7ca3",
+      "attempt": 1,
+      "checkpoint_note": "Prior negative-path packet verification retained."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Link this story’s packet revision into combined BOLT review",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior decision-reference implementation retained; no human decision recorded.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Publish reproducible acceptance evidence for one human BOLT decision"
+      },
+      "started_at": "2026-10-20T15:00:16.596Z",
+      "finished_at": "2026-10-20T15:00:16.596Z",
+      "run_id": "a5cc191b-2017-56be-92a8-dee08e7f7ca3",
+      "attempt": 1,
+      "checkpoint_note": "Prior decision-reference implementation retained; no human decision recorded."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Check packet-to-BOLT decision linkage",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Prior local linkage verification retained.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Publish reproducible acceptance evidence for one human BOLT decision"
+      },
+      "started_at": "2026-10-20T15:00:16.596Z",
+      "finished_at": "2026-10-20T15:00:16.596Z",
+      "run_id": "a5cc191b-2017-56be-92a8-dee08e7f7ca3",
+      "attempt": 1,
+      "checkpoint_note": "Prior local linkage verification retained."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Publish actual run packet with cleanup and source revisions",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Assigned verification owner must complete live attempts and independently verified cleanup. Outside this repair.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Publish reproducible acceptance evidence for one human BOLT decision"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Assigned verification owner must complete live attempts and independently verified cleanup. Outside this repair."
+    },
+    {
+      "id": "SCN-04-t2",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Record human acceptance or rejection of exact BOLT revision",
+      "status": "blocked",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Human BOLT reviewer acts after actual evidence publication. No decision recorded.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Publish reproducible acceptance evidence for one human BOLT decision"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Human BOLT reviewer acts after actual evidence publication. No decision recorded."
+    },
+    {
+      "id": "CI-shard8-repair",
+      "kind": "test",
+      "criterion": "Required gateway CI",
+      "title": "Repair publication-fixture interpreter selection and verify shard 8",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "platform/scripts/tests/test_shared_image_publication.py"
+      ],
+      "note": "Prior interpreter repair retained. The broad shard run started before this batch's edit exited 0 with 8632 passed, eight skipped, five xpassed and four subtests passed. Resulting-head CI remains controller-owned.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore gateway test execution while preserving the prepared base merge"
+      },
+      "started_at": "2026-10-20T15:00:16.596Z",
+      "finished_at": "2026-10-20T15:00:16.596Z",
+      "run_id": "a5cc191b-2017-56be-92a8-dee08e7f7ca3",
+      "attempt": 1,
+      "checkpoint_note": "Prior interpreter repair retained. The broad shard run started before this batch's edit exited 0 with 8632 passed, eight skipped, five xpassed and four subtests passed. Resulting-head CI remains controller-owned."
+    },
+    {
+      "id": "CI-shard5-lifecycle",
+      "kind": "test",
+      "criterion": "Required gateway CI",
+      "title": "Close async test resources and verify shard 5",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/auth/test_aws_connect.py"
+      ],
+      "note": "Prior repair retained. Supplied CI reports shard 5 success at 64f0032; no new shard-5 repair or full local rerun.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore gateway test execution while preserving the prepared base merge"
+      },
+      "started_at": "2026-10-20T15:00:16.596Z",
+      "finished_at": "2026-10-20T15:00:16.596Z",
+      "run_id": "a5cc191b-2017-56be-92a8-dee08e7f7ca3",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained. Supplied CI reports shard 5 success at 64f0032; no new shard-5 repair or full local rerun."
+    },
+    {
+      "id": "CI-shard8-synchronization",
+      "kind": "test",
+      "criterion": "Required gateway CI",
+      "title": "Synchronize client cleanup and separate journal integrity checks from scheduling latency",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/pool/test_simple_pool_lifecycle.py"
+      ],
+      "note": "Prior checklist status retained. The reviewed pool synchronization remains unchanged. No journal edit landed in this batch; the newly assigned failure is the separate accounting fixture addressed below.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore gateway test execution while preserving the prepared base merge"
+      },
+      "started_at": "2026-10-20T15:00:16.596Z",
+      "finished_at": "2026-10-20T15:00:16.596Z",
+      "run_id": "a5cc191b-2017-56be-92a8-dee08e7f7ca3",
+      "attempt": 1,
+      "checkpoint_note": "Prior checklist status retained. The reviewed pool synchronization remains unchanged. No journal edit landed in this batch; the newly assigned failure is the separate accounting fixture addressed below."
+    },
+    {
+      "id": "CI-shard8-accounting",
+      "kind": "test",
+      "criterion": "Required gateway CI",
+      "title": "Prevent metered transport fixture setup from expiring the first dispatch",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/proxy/test_metered_transport_accounting.py"
+      ],
+      "note": "Mechanical test repair. A controlled 1.1-second delay before the second arm reproduced the reported arrival timeout and exposed the first task's expired-permit error. The test now dispatches the first request before the second arm, surfaces dispatch failures, and performs bounded task cleanup. All physical-send, durable unsent-receipt and database-state assertions remain. Six immediate/contended c",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore gateway test execution while preserving the prepared base merge"
+      },
+      "started_at": "2026-10-20T15:00:16.596Z",
+      "finished_at": "2026-10-20T15:00:16.596Z",
+      "run_id": "a5cc191b-2017-56be-92a8-dee08e7f7ca3",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical test repair. A controlled 1.1-second delay before the second arm reproduced the reported arrival timeout and exposed the first task's expired-permit error. The test now dispatches the first request before the second arm, surfaces dispatch failures, and performs bounded task cleanup. All physical-send, durable unsent-receipt and database-state assertions remain. Six immediate/contended c"
+    }
+  ]
+}

@@ -124,6 +124,8 @@ class BrowserFixtureProvider:
         )
 
     def cleanup(self, case, request):
+        if any(self.state.document.get(key, {}).get("cleanup_pending") for key in ("catalog", "catalog_history", "catalog_recovery")):
+            raise ValueError("catalog links must close before Product retirement")
         self.membership.restore(self.state)
         document, _ = FixtureStore(self.state, case).load(self.run_id)
         if document is not None:

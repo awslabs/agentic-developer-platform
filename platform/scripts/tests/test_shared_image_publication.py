@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -31,8 +32,7 @@ exit 0
         self.log = self.root / "calls"
         self.bin = self.root / "bin"
         self.bin.mkdir()
-        stub = '''#!/usr/bin/python3
-import json,os,sys
+        stub = f'#!{sys.executable}\n' + '''import json,os,sys
 from pathlib import Path
 name=Path(sys.argv[0]).name
 args=sys.argv[1:]
@@ -139,7 +139,7 @@ elif name=='terraform':
         prefix="111122223333.dkr.ecr.us-east-1.amazonaws.com/adp-chat-agent"
         # `sandbox-<sha>` is the restricted chat sandbox variant (#7899); still SHA-pinned.
         for selector in (":" + SHA, "@" + DIGEST, ":sandbox-" + SHA):
-            result=subprocess.run(["python3",str(script),prefix+selector],env=self.env,text=True,capture_output=True)
+            result=subprocess.run([sys.executable,str(script),prefix+selector],env=self.env,text=True,capture_output=True)
             self.assertEqual(result.returncode,0,result.stderr)
             self.assertEqual(result.stdout.strip(),prefix+"@"+DIGEST)
 
@@ -147,7 +147,7 @@ elif name=='terraform':
         script=self.module / "scripts/resolve-ecr-image.py"
         prefix="111122223333.dkr.ecr.us-east-1.amazonaws.com/adp-chat-agent"
         for selector,extra in ((":latest",{}),(":"+SHA,{"RESULT_DIGEST":"None"}),("@"+DIGEST,{"RESULT_DIGEST":"sha256:"+"c"*64})):
-            result=subprocess.run(["python3",str(script),prefix+selector],env={**self.env,**extra},text=True,capture_output=True)
+            result=subprocess.run([sys.executable,str(script),prefix+selector],env={**self.env,**extra},text=True,capture_output=True)
             self.assertNotEqual(result.returncode,0)
 
 if __name__ == "__main__":

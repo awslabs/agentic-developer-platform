@@ -27,3 +27,6 @@ def pytest_configure(config):
     config.addinivalue_line("python_functions", "optional_portfolio_ui")
     config.addinivalue_line("python_functions", "initiative_selection_ui")
     config.addinivalue_line("python_functions", "catalog_ui_failure_states")
+    config.addinivalue_line("python_functions", "live_catalog_membership")
+    config.addinivalue_line("python_functions", "live_catalog_history_access")
+    config.addinivalue_line("python_functions", "live_catalog_recovery")

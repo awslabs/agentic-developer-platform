@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import uuid
+from contextlib import aclosing
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 from urllib.parse import unquote
@@ -67,8 +68,9 @@ def make_engine():
 def load_credential(app: FastAPI, credential_id: str) -> UserCredential:
     async def load() -> UserCredential:
         dependency = app.dependency_overrides[get_db]
-        async for session in dependency():
-            return await session.get(UserCredential, credential_id)
+        async with aclosing(dependency()) as sessions:
+            async for session in sessions:
+                return await session.get(UserCredential, credential_id)
         raise AssertionError("database dependency did not yield a session")
 
     return asyncio.run(load())
@@ -230,7 +232,11 @@ def app_and_client(mock_sm):
     app.dependency_overrides[get_secrets_manager] = lambda: mock_sm
 
     client = TestClient(app)
-    return app, client
+    try:
+        yield app, client
+    finally:
+        client.close()
+        asyncio.run(engine.dispose())
 
 
 @pytest.fixture
@@ -245,6 +251,33 @@ def bob_client(app_and_client):
     app, client = app_and_client
     app.dependency_overrides[get_current_user_context] = lambda: BOB
     return client
+
+
+@pytest.mark.parametrize("resource", ["client", "database"])
+def test_app_fixture_closes_resources(request, monkeypatch, resource):
+    engine = make_engine()
+    monkeypatch.setattr(f"{__name__}.make_engine", lambda: engine)
+
+    def verify_cleanup():
+        try:
+            if resource == "client":
+                assert client.is_closed
+            else:
+                with pytest.raises(ValueError, match="no active connection"):
+                    asyncio.run(driver.execute("SELECT 1"))
+        finally:
+            client.close()
+            asyncio.run(engine.dispose())
+
+    request.addfinalizer(verify_cleanup)
+    _, client = request.getfixturevalue("app_and_client")
+
+    async def get_driver():
+        async with engine.connect() as connection:
+            pooled_connection = await connection.get_raw_connection()
+            return pooled_connection.driver_connection
+
+    driver = asyncio.run(get_driver())
 
 
 # ---------------------------------------------------------------------------

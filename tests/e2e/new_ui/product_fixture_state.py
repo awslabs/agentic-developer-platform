@@ -75,6 +75,8 @@ class BrowserRunState:
             not case.get("cleanup") for case in self.document["cases"].values()
         ):
             raise ValueError("browser fixture cleanup must finish before release")
+        if any(self.document.get(key, {}).get("cleanup_pending") for key in ("catalog", "catalog_history", "catalog_recovery")):
+            raise ValueError("catalog fixture cleanup must finish before browser state release")
         self.put(self.lock_key, {"run_id": None}, self.lock_version)
 
 

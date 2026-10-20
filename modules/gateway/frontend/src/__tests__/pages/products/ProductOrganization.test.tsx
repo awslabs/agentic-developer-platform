@@ -44,6 +44,35 @@ it('shows an ungrouped Product and independently reads back dated membership aft
   expect(listPortfolioMemberships).toHaveBeenCalledTimes(3);
 });
 
+it('uses stable catalog IDs to show overlapping memberships without requiring a Portfolio', async () => {
+  const user = userEvent.setup();
+  const shared = { id: 'portfolio-b', revision: '3', data: { name: 'Shared services' } };
+  const sharedRelationship: PortfolioMembership = { ...relationship, relationship_id: 'edge-b',
+    portfolio_ref: { ...relationship.portfolio_ref, record_id: shared.id, record_revision: shared.revision } };
+  let linked = false;
+  vi.mocked(listPortfolios).mockResolvedValue({ items: [portfolio, shared], can_edit: true });
+  vi.mocked(listPortfolioMemberships).mockImplementation(async (id, _cursor, effectiveAt) => ({
+    items: linked && (!effectiveAt || effectiveAt === relationship.valid_from)
+      ? [id === portfolio.id ? relationship : sharedRelationship] : [],
+  }));
+  vi.mocked(addPortfolioMembership).mockImplementation(async (portfolioRef, productRef) => {
+    expect(portfolioRef).toEqual(sharedRelationship.portfolio_ref);
+    expect(productRef).toEqual(sharedRelationship.product_ref);
+    linked = true;
+    return { id: sharedRelationship.relationship_id, revision: sharedRelationship.relationship_revision, change_id: 'change-b' };
+  });
+  render(<ProductOrganization productId={profile.product_id} projectId={profile.project_id} profile={profile} />);
+  expect(await screen.findByText('No visible Portfolio memberships for this Product.')).toBeInTheDocument();
+  expect(addPortfolioMembership).not.toHaveBeenCalled();
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Add to Portfolio' }), shared.id);
+  fireEvent.change(screen.getByLabelText('Membership starts on'), { target: { value: '2026-10-21' } });
+  await user.click(screen.getByRole('button', { name: 'Add membership' }));
+  expect(await screen.findByText('Shared services: 2026-10-21 to ongoing')).toBeInTheDocument();
+  expect(screen.getByText('Commerce: 2026-10-21 to ongoing')).toBeInTheDocument();
+  expect(addPortfolioMembership).toHaveBeenCalledTimes(1);
+  expect(listPortfolioMemberships).toHaveBeenCalledWith(shared.id, undefined, relationship.valid_from);
+});
+
 it('confirms a future membership at its effective date without treating it as current or retrying the write', async () => {
   const user = userEvent.setup();
   const startsAt = '2099-01-01T00:00:00Z';
