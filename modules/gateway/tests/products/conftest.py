@@ -50,6 +50,9 @@ def pytest_configure(config):
         "source_reuse",
         "source_bounds_coverage",
         "source_untrusted_metadata",
+        "environment_connection_identity",
+        "source_picker_coverage",
+        "source_picker_scope",
     ):
         config.addinivalue_line("python_functions", name)
 

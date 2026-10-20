@@ -11040,6 +11040,45 @@
       "tests": ["tests/products/test_i04.py"]
     },
     {
+      "command": "adp product sources",
+      "helper": "adp-product.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "product.show",
+      "flags": ["--connection-id", "--connection-kind", "--cursor", "--json", "--limit", "--product", "--project", "--resource-cursor"],
+      "arguments": [],
+      "request": {"kind": "http", "methods": ["GET"], "paths": ["/v1/products/{product_id}/projects/{project_id}/sources"], "schema": "Authorized source listing or selected connection's bounded resources"},
+      "response": {"stream": "single-json", "schema": "Coverage, available native references and next prerequisite in CLI envelope"},
+      "required_capabilities": ["product.show"],
+      "tests": ["tests/products/test_i10.py"]
+    },
+    {
+      "command": "adp product source-bindings",
+      "helper": "adp-product.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "product.show",
+      "flags": ["--cursor", "--json", "--limit", "--product", "--project"],
+      "arguments": [],
+      "request": {"kind": "http", "methods": ["GET"], "paths": ["/v1/products/{product_id}/projects/{project_id}/bindings"], "schema": "Project-scoped accessible and restricted source bindings"},
+      "response": {"stream": "single-json", "schema": "Current selection and status or redacted restricted binding in CLI envelope"},
+      "required_capabilities": ["product.show"],
+      "tests": ["tests/products/test_i10.py"]
+    },
+    {
+      "command": "adp product source-bind",
+      "helper": "adp-product.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "product.update",
+      "flags": ["--idempotency-key", "--input", "--json", "--product", "--project", "--revision"],
+      "arguments": [],
+      "request": {"kind": "http", "methods": ["POST"], "paths": ["/v1/products/{product_id}/projects/{project_id}/bindings"], "schema": "Selected native binding, Idempotency-Key and If-Profile-Revision"},
+      "response": {"stream": "single-json", "schema": "Project-scoped source binding in CLI envelope"},
+      "required_capabilities": ["product.update"],
+      "tests": ["tests/products/test_i10.py"]
+    },
+    {
       "command": "adp product show",
       "helper": "adp-product.py",
       "status": "shipped",

@@ -10,9 +10,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.admin.installations.resolver import InstallationOwnershipError, assert_installation_owned_by
+from src.auth.aws_connection_authority import verified_connection_evidence
 from src.auth.dependencies import get_current_user
+from src.auth.vault_routes import get_secrets_manager
 from src.auth.vault_service import _visible_credential_filter
 from src.product_onboarding.routes import fingerprint, headers, preconditions
+from src.product_onboarding.source_discovery import connection_actor
 from src.products.models import Product, ProductChange, ProductOperation, ProductSourceBinding, Project
 from src.products.routes import profile, require_profile_admission, scoped_product, scoped_snapshots
 from src.products.verification import observe_binding
@@ -21,6 +24,7 @@ from src.shared.database import get_db
 from src.shared.models.base import utcnow
 from src.shared.models.vault import ChannelTenantMap, UserCredential
 from src.shared.schemas.auth import TokenContext
+from src.shared.services.secrets_manager import SecretsManagerHelper
 
 router = APIRouter(prefix="/v1/products/{product_id}/projects/{project_id}", tags=["products"])
 bindings_router = APIRouter(prefix="/bindings")
@@ -58,7 +62,10 @@ class BindingInput(BaseModel):
         return self
 
 
-async def connection_access(db: AsyncSession, actor: TokenContext, binding: ProductSourceBinding):
+async def connection_access(db: AsyncSession, actor: TokenContext, binding: ProductSourceBinding, *, lock=False):
+    actor = await connection_actor(db, actor)
+    if actor is None:
+        return None
     if binding.installation_id is not None:
         mapping = await db.get(ChannelTenantMap, binding.installation_id)
         if (
@@ -78,15 +85,21 @@ async def connection_access(db: AsyncSession, actor: TokenContext, binding: Prod
     visible = _visible_credential_filter(actor)
     if not visible:
         return None
-    credential = await db.scalar(
-        select(UserCredential).where(
-            UserCredential.id == binding.credential_id,
-            UserCredential.org_id == actor.org_id,
-            or_(*visible),
-        )
+    query = select(UserCredential).where(
+        UserCredential.id == binding.credential_id,
+        UserCredential.org_id == actor.org_id,
+        or_(*visible),
     )
+    if lock:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    credential = await db.scalar(query)
     if credential is None or (credential.provider or credential.service) != binding.provider:
         return None
+    if binding.provider == "aws":
+        try:
+            verified_connection_evidence(credential)
+        except HTTPException:
+            return None
     if credential.expires_at is not None:
         expiry = credential.expires_at.replace(tzinfo=UTC) if credential.expires_at.tzinfo is None else credential.expires_at
         if expiry <= utcnow():
@@ -225,10 +238,17 @@ async def list_sources(
     connection_id: str | None = None,
     connection_kind: Literal["github_installation", "credential"] | None = None,
     resource_cursor: str | None = Query(None, max_length=2048),
+    secrets_manager: SecretsManagerHelper = Depends(get_secrets_manager),
     db: AsyncSession = Depends(get_db),
     actor: TokenContext = Depends(get_current_user),
 ):
-    from src.product_onboarding.source_discovery import associated_records, authorized_connections, github_resources, gitlab_resources
+    from src.product_onboarding.source_discovery import (
+        associated_records,
+        authorized_connections,
+        aws_environment,
+        github_resources,
+        gitlab_resources,
+    )
 
     _, product, project = await scoped_product(db, actor, product_id, project_id)
     if (connection_id is None) != (connection_kind is None) or (resource_cursor is not None and connection_id is None):
@@ -241,6 +261,8 @@ async def list_sources(
         source, connection = matches[0]
         linked = await associated_records(db, actor, project, connection_id)
         if resource_cursor is not None and resource_cursor.startswith("linked:"):
+            if source["provider"] == "aws":
+                raise HTTPException(400, detail={"code": "invalid_cursor"})
             offset = resource_cursor.removeprefix("linked:")
             if not offset.isascii() or not offset.isdecimal() or int(offset) >= len(linked):
                 raise HTTPException(400, detail={"code": "invalid_cursor"})
@@ -248,6 +270,9 @@ async def list_sources(
             source.update(resources=linked[start : start + limit], coverage="partial")
             if start + limit < len(linked):
                 source["resource_cursor"] = f"linked:{start + limit}"
+            db.expire(connection)
+            if not any(item["connection_ref"] == source["connection_ref"] for item, _ in await authorized_connections(db, actor)):
+                raise HTTPException(404, detail={"code": "not_found"})
             headers(response, product.revision)
             return {"items": [source], "next_cursor": None, "coverage": "partial"}
         if source["provider"] == "github" and connection_kind == "github_installation":
@@ -268,13 +293,35 @@ async def list_sources(
             source.update(resources=resources, coverage=coverage)
             if continuation:
                 source["resource_cursor"] = continuation
+        elif source["provider"] == "aws" and connection_kind == "credential":
+            if resource_cursor is not None:
+                raise HTTPException(400, detail={"code": "invalid_cursor"})
+            environment = await aws_environment(connection, secrets_manager)
+            if environment is not None:
+                source.update(resources=[environment], coverage="partial", health="healthy", verified_at=environment["observed_at"])
+            else:
+                source.update(coverage="unavailable", health="unverified")
         else:
             if resource_cursor is not None:
                 raise HTTPException(400, detail={"code": "invalid_cursor"})
             source["coverage"] = "unavailable"
         db.expire(connection)
-        if not any(current["connection_ref"] == source["connection_ref"] for current, _ in await authorized_connections(db, actor)):
+        current = next(
+            (credential for item, credential in await authorized_connections(db, actor) if item["connection_ref"] == source["connection_ref"]),
+            None,
+        )
+        if current is None:
             raise HTTPException(404, detail={"code": "not_found"})
+        if source["provider"] == "aws":
+            try:
+                version = verified_connection_evidence(current)[1]
+            except HTTPException:
+                version = None
+            if version != next((resource["source_revision"] for resource in source.get("resources", []) if resource["kind"] == "environment"), None):
+                source.update(coverage="unavailable", health="unverified")
+                source.pop("resources", None)
+                source.pop("verified_at", None)
+                linked = []
         if linked and "resource_cursor" not in source and source["coverage"] != "denied":
             resources = source.get("resources") or []
             available = max(0, limit - len(resources))
@@ -342,6 +389,7 @@ async def create_binding(
     expected_revision: int | None = Header(default=None, alias="If-Profile-Revision"),
     db: AsyncSession = Depends(get_db),
     actor: TokenContext = Depends(get_current_user),
+    secrets_manager: SecretsManagerHelper = Depends(get_secrets_manager),
 ):
     member, product, project = await scoped_product(db, actor, product_id, project_id)
     preconditions(idempotency_key, expected_revision)
@@ -384,8 +432,26 @@ async def create_binding(
         credential_id=connection_id if selection.connection_ref.kind == "credential" else None,
         revision=product.revision + 1,
     )
-    if await connection_access(db, actor, binding) is None:
+    connection = await connection_access(db, actor, binding)
+    if connection is None:
         raise HTTPException(404, detail={"code": "connection_unavailable"})
+    verified_environment = None
+    if selection.kind == "environment" and selection.provider == "aws":
+        from src.product_onboarding.source_discovery import aws_environment
+
+        if selection.connection_ref.kind != "credential":
+            raise HTTPException(404, detail={"code": "connection_unavailable"})
+        evidence = verified_connection_evidence(connection)
+        verified_environment = await aws_environment(connection, secrets_manager)
+        if verified_environment is None:
+            raise HTTPException(409, detail={"code": "connection_not_verified"})
+        current = await connection_access(db, actor, binding, lock=True)
+        if current is None:
+            raise HTTPException(404, detail={"code": "connection_unavailable"})
+        if verified_connection_evidence(current) != evidence or verified_environment["source_revision"] != evidence[1]:
+            raise HTTPException(409, detail={"code": "connection_not_verified"})
+        if (selection.namespace, selection.native_id) != (verified_environment["namespace"], verified_environment["native_id"]):
+            raise HTTPException(422, detail={"code": "invalid_environment_selection"})
     existing = await db.scalar(
         select(ProductSourceBinding).where(
             ProductSourceBinding.tenant_id == actor.org_id,
@@ -404,6 +470,27 @@ async def create_binding(
         response.status_code = 200
         return binding_view(existing, True)
     now = utcnow()
+    if verified_environment is not None:
+        binding.status = "healthy"
+        binding.observed = {
+            "observed_at": now.isoformat(),
+            "stale_after": (now + timedelta(minutes=15)).isoformat(),
+            "source_revision": verified_environment["source_revision"],
+            "namespace": selection.namespace,
+            "native_id": selection.native_id,
+            "verified_environment": verified_environment["verified_environment"],
+        }
+        basic = dict((project.configuration or {}).get("basic") or {})
+        reference = {
+            "tenant_id": actor.org_id,
+            "project_id": project_id,
+            "source_connection_id": connection_id,
+            "record_type": "environment",
+            "record_id": selection.native_id,
+            "record_revision": verified_environment["source_revision"],
+        }
+        basic["environments"] = [*basic.get("environments", []), reference]
+        project.configuration = {**(project.configuration or {}), "basic": basic}
     applied = await db.execute(
         update(Product)
         .where(

@@ -1,16 +1,20 @@
 """Read-only projections of authorized source connections and repository metadata."""
 
 import asyncio
+import json
 import re
 from datetime import UTC, datetime
 
 import httpx
+from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import HTTPException
 from sqlalchemy import or_, select
 
 from src.admin.connections.github_client import GitHubAppClient, github_account_id
 from src.admin.installations.resolver import InstallationOwnershipError, assert_installation_owned_by
+from src.auth.aws_connection_authority import connection_material, verified_connection_evidence
 from src.auth.vault_service import _visible_credential_filter
+from src.shared.identity.workspaces import workspace_user
 from src.shared.models.base import utcnow
 from src.shared.models.vault import ChannelTenantMap, UserCredential
 
@@ -38,7 +42,60 @@ def safe_name(value):
     return "".join(character if character.isprintable() else " " for character in value).strip()[:200]
 
 
+async def aws_environment(credential, secrets_manager):
+    """Read identity and configured region from one version-bound AWS connection."""
+    try:
+        attempt, version, binding, verified_at = verified_connection_evidence(credential)
+        current = await asyncio.to_thread(secrets_manager.current_version_id, credential.secret_arn)
+        if current != version:
+            return None
+        payload, served = await asyncio.to_thread(secrets_manager.get_secret_at_version, credential.secret_arn, version)
+        if served != version:
+            return None
+        secret = json.loads(payload)
+        role, _, account = connection_material(secret, credential.scopes or {}, credential)
+        region = secret.get("default_region")
+        if not isinstance(region, str) or not re.fullmatch(r"[a-z]{2}(?:-[a-z]+)+-[0-9]+", region):
+            return None
+        if await asyncio.to_thread(secrets_manager.current_version_id, credential.secret_arn) != version:
+            return None
+        if verified_connection_evidence(credential)[:3] != (attempt, version, binding):
+            return None
+        observed_at = verified_at.isoformat().replace("+00:00", "Z")
+        return {
+            "kind": "environment",
+            "namespace": account,
+            "native_id": region,
+            "name": f"{account} · {region}",
+            "source_revision": version,
+            "observed_at": observed_at,
+            "verified_environment": {
+                "provider": "aws",
+                "account_id": account,
+                "regions": [region],
+                "role_ref": role,
+                "permission_tier": "unknown",
+                "verified_at": observed_at,
+                "source_revision": version,
+            },
+        }
+    except (HTTPException, BotoCoreError, ClientError, OSError, ValueError, TypeError, KeyError):
+        return None
+
+
+async def connection_actor(db, actor):
+    if actor.account_type != "human":
+        return actor
+    member = await workspace_user(db, actor.user_id, actor.org_id, username=actor.cognito_username, refresh=True)
+    if member is None:
+        return None
+    return actor.model_copy(update={"user_id": member.id})
+
+
 async def authorized_connections(db, actor):
+    actor = await connection_actor(db, actor)
+    if actor is None:
+        return []
     mappings = (
         await db.scalars(select(ChannelTenantMap).where(ChannelTenantMap.org_id == actor.org_id, ChannelTenantMap.provider == "github"))
     ).all()
@@ -69,7 +126,8 @@ async def authorized_connections(db, actor):
             )
         )
     for credential in credentials:
-        if (credential.provider or credential.service) not in ("gitlab", "github"):
+        provider = credential.provider or credential.service
+        if provider not in ("gitlab", "github", "aws"):
             continue
         expiry = credential.expires_at
         if expiry is not None and expiry.replace(tzinfo=expiry.tzinfo or UTC) <= utcnow():
@@ -78,10 +136,10 @@ async def authorized_connections(db, actor):
             (
                 {
                     "connection_ref": {"kind": "credential", "id": credential.id},
-                    "provider": credential.provider or credential.service,
+                    "provider": provider,
                     "label": safe_name(credential.label) or "[unavailable]",
                     "health": "unverified",
-                    "capabilities": ["repository"],
+                    "capabilities": ["environment"] if provider == "aws" else ["repository"],
                 },
                 credential,
             )

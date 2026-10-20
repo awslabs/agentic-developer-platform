@@ -1,0 +1,677 @@
+{
+  "version": 2,
+  "issue": 8255,
+  "updated_at": "2026-10-20T13:19:27.872Z",
+  "node_address": "product-onboarding-8141/epic-8141/b05-build/i10",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Save verified environments only in the chosen Project",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "R1"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P2",
+      "title": "Show honest source availability while keeping Product save usable",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-c2",
+        "AC-02-t3"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "P3",
+      "title": "Keep source selection isolated across Projects and access changes",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "R2",
+        "R3"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "P4",
+      "title": "Prove each independent onboarding scenario",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "P5",
+      "title": "Restore required CI after integrating the current base",
+      "status": "in_progress",
+      "taskIds": [
+        "CI-01",
+        "CI-02"
+      ],
+      "completed": 1,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Discover AWS environments using the selected connection’s verified account and role",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/product_onboarding/source_discovery.py",
+        "modules/gateway/src/products/source_routes.py"
+      ],
+      "note": "Prior completion preserved; production code unchanged.",
+      "planStep": {
+        "id": "P1",
+        "title": "Save verified environments only in the chosen Project"
+      },
+      "commits": [
+        "20e670a"
+      ],
+      "started_at": "2026-10-20T10:39:13.189Z",
+      "finished_at": "2026-10-20T10:45:00.029Z",
+      "run_id": "orch:d16e3286-7109-5002-9f99-e5ef1a5da7b1",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; production code unchanged."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire selected native environment references and regions into Project persistence",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/source_routes.py"
+      ],
+      "note": "Prior completion preserved.",
+      "planStep": {
+        "id": "P1",
+        "title": "Save verified environments only in the chosen Project"
+      },
+      "started_at": "2026-10-20T10:45:00.029Z",
+      "finished_at": "2026-10-20T10:45:00.029Z",
+      "run_id": "orch:d16e3286-7109-5002-9f99-e5ef1a5da7b1",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway integration tests with a verified connection fixture",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i10.py"
+      ],
+      "note": "Passed again in the 26-test lifecycle and I10 run.",
+      "planStep": {
+        "id": "P1",
+        "title": "Save verified environments only in the chosen Project"
+      },
+      "started_at": "2026-10-20T10:45:00.029Z",
+      "finished_at": "2026-10-20T10:45:00.029Z",
+      "run_id": "orch:d16e3286-7109-5002-9f99-e5ef1a5da7b1",
+      "attempt": 1,
+      "checkpoint_note": "Passed again in the 26-test lifecycle and I10 run."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject mismatched or unverified connection identity without provider mutation",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i10.py"
+      ],
+      "note": "Passed again in the focused run.",
+      "planStep": {
+        "id": "P1",
+        "title": "Save verified environments only in the chosen Project"
+      },
+      "started_at": "2026-10-20T10:45:00.029Z",
+      "finished_at": "2026-10-20T10:45:00.029Z",
+      "run_id": "orch:d16e3286-7109-5002-9f99-e5ef1a5da7b1",
+      "attempt": 1,
+      "checkpoint_note": "Passed again in the focused run."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Report unavailable adapters and partial AWS coverage without fabricated bindings",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/source_routes.py",
+        "modules/gateway/cli/adp-product.py",
+        "modules/gateway/frontend/src/pages/products/ProductSources.tsx"
+      ],
+      "note": "Prior completion preserved.",
+      "planStep": {
+        "id": "P2",
+        "title": "Show honest source availability while keeping Product save usable"
+      },
+      "commits": [
+        "d3a5672"
+      ],
+      "started_at": "2026-10-20T10:45:00.029Z",
+      "finished_at": "2026-10-20T10:51:16.505Z",
+      "run_id": "orch:d16e3286-7109-5002-9f99-e5ef1a5da7b1",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Expose shared source-selection coverage and next prerequisites in UI and CLI",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-product.py",
+        "modules/gateway/cli/command-manifest.json",
+        "modules/gateway/frontend/src/pages/products/ProductSources.tsx",
+        "modules/gateway/frontend/src/services/products.ts"
+      ],
+      "note": "Prior completion preserved.",
+      "planStep": {
+        "id": "P2",
+        "title": "Show honest source availability while keeping Product save usable"
+      },
+      "started_at": "2026-10-20T10:51:16.505Z",
+      "finished_at": "2026-10-20T10:51:16.505Z",
+      "run_id": "orch:d16e3286-7109-5002-9f99-e5ef1a5da7b1",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run source-picker integration tests with partial-coverage fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i10.py",
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductSources.test.tsx"
+      ],
+      "note": "Gateway scenario passed again; prior frontend evidence preserved, not rerun in this batch.",
+      "planStep": {
+        "id": "P2",
+        "title": "Show honest source availability while keeping Product save usable"
+      },
+      "started_at": "2026-10-20T10:51:16.505Z",
+      "finished_at": "2026-10-20T10:51:16.505Z",
+      "run_id": "orch:d16e3286-7109-5002-9f99-e5ef1a5da7b1",
+      "attempt": 1,
+      "checkpoint_note": "Gateway scenario passed again; prior frontend evidence preserved, not rerun in this batch."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify unavailable adapters never yield healthy or invented references",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i10.py"
+      ],
+      "note": "Passed again in the focused run.",
+      "planStep": {
+        "id": "P2",
+        "title": "Show honest source availability while keeping Product save usable"
+      },
+      "started_at": "2026-10-20T10:51:16.505Z",
+      "finished_at": "2026-10-20T10:51:16.505Z",
+      "run_id": "orch:d16e3286-7109-5002-9f99-e5ef1a5da7b1",
+      "attempt": 1,
+      "checkpoint_note": "Passed again in the focused run."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Redact revoked connection metadata and lower source readiness",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/source_routes.py",
+        "modules/gateway/src/product_onboarding/source_discovery.py"
+      ],
+      "note": "Prior completion preserved.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep source selection isolated across Projects and access changes"
+      },
+      "commits": [
+        "4f9945f"
+      ],
+      "started_at": "2026-10-20T10:51:16.505Z",
+      "finished_at": "2026-10-20T10:56:20.582Z",
+      "run_id": "orch:d16e3286-7109-5002-9f99-e5ef1a5da7b1",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reload selected-Project sources consistently across API, UI, and CLI",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-product.py",
+        "modules/gateway/cli/command-manifest.json",
+        "modules/gateway/frontend/src/pages/products/ProductSources.tsx"
+      ],
+      "note": "Prior completion preserved.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep source selection isolated across Projects and access changes"
+      },
+      "started_at": "2026-10-20T10:56:20.582Z",
+      "finished_at": "2026-10-20T10:56:20.582Z",
+      "run_id": "orch:d16e3286-7109-5002-9f99-e5ef1a5da7b1",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run two-Project scope integration tests across source-selection surfaces",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i10.py",
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductSources.test.tsx"
+      ],
+      "note": "Gateway scope scenario passed again; prior frontend evidence preserved.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep source selection isolated across Projects and access changes"
+      },
+      "started_at": "2026-10-20T10:56:20.582Z",
+      "finished_at": "2026-10-20T10:56:20.582Z",
+      "run_id": "orch:d16e3286-7109-5002-9f99-e5ef1a5da7b1",
+      "attempt": 1,
+      "checkpoint_note": "Gateway scope scenario passed again; prior frontend evidence preserved."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify revocation removes protected metadata and readiness",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i10.py"
+      ],
+      "note": "Passed again in the focused run.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep source selection isolated across Projects and access changes"
+      },
+      "started_at": "2026-10-20T10:56:20.582Z",
+      "finished_at": "2026-10-20T10:56:20.582Z",
+      "run_id": "orch:d16e3286-7109-5002-9f99-e5ef1a5da7b1",
+      "attempt": 1,
+      "checkpoint_note": "Passed again in the focused run."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Provide deterministic authorized-environment scenario fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i10.py"
+      ],
+      "note": "Prior completion preserved.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove each independent onboarding scenario"
+      },
+      "commits": [
+        "d8e07ea"
+      ],
+      "started_at": "2026-10-20T10:56:20.582Z",
+      "finished_at": "2026-10-20T10:57:36.915Z",
+      "run_id": "orch:d16e3286-7109-5002-9f99-e5ef1a5da7b1",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run environment_connection_identity gateway integration scenario",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i10.py"
+      ],
+      "note": "Passed again with offline fixtures.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove each independent onboarding scenario"
+      },
+      "started_at": "2026-10-20T10:57:36.915Z",
+      "finished_at": "2026-10-20T10:57:36.915Z",
+      "run_id": "orch:d16e3286-7109-5002-9f99-e5ef1a5da7b1",
+      "attempt": 1,
+      "checkpoint_note": "Passed again with offline fixtures."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Provide deterministic partial and unavailable adapter scenario fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i10.py"
+      ],
+      "note": "Prior completion preserved.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove each independent onboarding scenario"
+      },
+      "commits": [
+        "f5b5abd"
+      ],
+      "started_at": "2026-10-20T10:57:36.915Z",
+      "finished_at": "2026-10-20T10:58:46.162Z",
+      "run_id": "orch:d16e3286-7109-5002-9f99-e5ef1a5da7b1",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run source_picker_coverage gateway integration scenario",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i10.py"
+      ],
+      "note": "Passed again with offline fixtures.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove each independent onboarding scenario"
+      },
+      "started_at": "2026-10-20T10:58:46.162Z",
+      "finished_at": "2026-10-20T10:58:46.162Z",
+      "run_id": "orch:d16e3286-7109-5002-9f99-e5ef1a5da7b1",
+      "attempt": 1,
+      "checkpoint_note": "Passed again with offline fixtures."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Provide deterministic Project-switch and revoked-connection scenario fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i10.py"
+      ],
+      "note": "Prior completion preserved.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove each independent onboarding scenario"
+      },
+      "commits": [
+        "05ecef4"
+      ],
+      "started_at": "2026-10-20T10:58:46.162Z",
+      "finished_at": "2026-10-20T11:06:49.440Z",
+      "run_id": "orch:d16e3286-7109-5002-9f99-e5ef1a5da7b1",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run source_picker_scope gateway integration scenario",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i10.py"
+      ],
+      "note": "Passed again with offline fixtures; no live acceptance claimed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove each independent onboarding scenario"
+      },
+      "started_at": "2026-10-20T11:06:49.440Z",
+      "finished_at": "2026-10-20T11:06:49.440Z",
+      "run_id": "orch:d16e3286-7109-5002-9f99-e5ef1a5da7b1",
+      "attempt": 1,
+      "checkpoint_note": "Passed again with offline fixtures; no live acceptance claimed."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Continue source choices across connection and resource pages",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/ProductSources.tsx"
+      ],
+      "note": "Prior completion preserved.",
+      "planStep": {
+        "id": "P2",
+        "title": "Show honest source availability while keeping Product save usable"
+      },
+      "commits": [
+        "0caaa65"
+      ],
+      "started_at": "2026-10-20T11:06:49.440Z",
+      "finished_at": "2026-10-20T11:06:49.440Z",
+      "run_id": "orch:d16e3286-7109-5002-9f99-e5ef1a5da7b1",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run browser unit tests with paged connection and resource fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductSources.test.tsx"
+      ],
+      "note": "Prior passing evidence preserved; not rerun for this test-only repair.",
+      "planStep": {
+        "id": "P2",
+        "title": "Show honest source availability while keeping Product save usable"
+      },
+      "started_at": "2026-10-20T11:06:49.440Z",
+      "finished_at": "2026-10-20T11:06:49.440Z",
+      "run_id": "orch:d16e3286-7109-5002-9f99-e5ef1a5da7b1",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence preserved; not rerun for this test-only repair."
+    },
+    {
+      "id": "R1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Resolve human login identities consistently for credential access",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/src/product_onboarding/source_discovery.py",
+        "modules/gateway/src/products/source_routes.py",
+        "modules/gateway/tests/products/test_i10.py"
+      ],
+      "note": "Prior repair preserved; login-subject regression passed again.",
+      "planStep": {
+        "id": "P1",
+        "title": "Save verified environments only in the chosen Project"
+      },
+      "started_at": "2026-10-20T11:37:45.616Z",
+      "finished_at": "2026-10-20T11:37:45.616Z",
+      "run_id": "3d84fae6-037f-53a9-8107-425aaf283ce3",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair preserved; login-subject regression passed again."
+    },
+    {
+      "id": "R2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reject changed connection authority before persisting an environment selection",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/src/products/source_routes.py",
+        "modules/gateway/tests/products/test_i10.py"
+      ],
+      "note": "Prior repair preserved; all five authority-change regressions passed again.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep source selection isolated across Projects and access changes"
+      },
+      "started_at": "2026-10-20T11:37:45.616Z",
+      "finished_at": "2026-10-20T11:37:45.616Z",
+      "run_id": "3d84fae6-037f-53a9-8107-425aaf283ce3",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair preserved; all five authority-change regressions passed again."
+    },
+    {
+      "id": "R3",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Keep newer source refreshes authoritative over stale submissions",
+      "status": "done",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/ProductSources.tsx",
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductSources.test.tsx"
+      ],
+      "note": "Prior repair and frontend evidence preserved; no frontend changes or rerun in this batch.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep source selection isolated across Projects and access changes"
+      },
+      "started_at": "2026-10-20T11:37:45.616Z",
+      "finished_at": "2026-10-20T11:37:45.616Z",
+      "run_id": "3d84fae6-037f-53a9-8107-425aaf283ce3",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair and frontend evidence preserved; no frontend changes or rerun in this batch."
+    },
+    {
+      "id": "CI-01",
+      "kind": "code",
+      "criterion": "Required CI: Lint",
+      "title": "Restore required formatting checks while preserving the prepared base integration",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/product_onboarding/source_discovery.py",
+        "modules/gateway/src/products/source_routes.py",
+        "modules/gateway/tests/products/test_i10.py"
+      ],
+      "note": "Prior repair preserved. Supplied current-head CI reports Lint success; the newly changed test passes Ruff 0.9.6 lint and format checks.",
+      "planStep": {
+        "id": "P5",
+        "title": "Restore required CI after integrating the current base"
+      },
+      "started_at": "2026-10-20T11:49:56.854Z",
+      "finished_at": "2026-10-20T11:49:56.854Z",
+      "run_id": "3d84fae6-037f-53a9-8107-425aaf283ce3",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair preserved. Supplied current-head CI reports Lint success; the newly changed test passes Ruff 0.9.6 lint and format checks."
+    },
+    {
+      "id": "CI-02",
+      "kind": "test",
+      "criterion": "Required CI: Test shard 8 and Test",
+      "title": "Identify and resolve the remaining required test-shard failure",
+      "status": "in_progress",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/pool/test_simple_pool_lifecycle.py"
+      ],
+      "note": "Repaired the reproduced cleanup assertion race with a bounded asynchronous completion signal. Controlled scheduling: original failed 10/10, repaired passed 10/10. Focused tests: 26 passed; full pool suite with four workers: 105 passed. Local repair is finished; controller publication and required CI confirmation remain pending.",
+      "planStep": {
+        "id": "P5",
+        "title": "Restore required CI after integrating the current base"
+      },
+      "started_at": "2026-10-20T13:19:27.872Z",
+      "finished_at": null,
+      "run_id": "4b067422-f9d6-5502-837b-eed946378da6",
+      "attempt": 1,
+      "checkpoint_note": "Repaired the reproduced cleanup assertion race with a bounded asynchronous completion signal. Controlled scheduling: original failed 10/10, repaired passed 10/10. Focused tests: 26 passed; full pool suite with four workers: 105 passed. Local repair is finished; controller publication and required CI confirmation remain pending."
+    }
+  ]
+}

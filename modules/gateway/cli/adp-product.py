@@ -16,7 +16,7 @@ import adp_common as common
 def parser():
     root = common.Parser(prog="adp product")
     commands = root.add_subparsers(dest="verb", required=True, parser_class=common.Parser)
-    for name in ("list", "create", "show", "history", "update", "lifecycle"):
+    for name in ("list", "create", "show", "history", "update", "lifecycle", "sources", "source-bind", "source-bindings"):
         command = commands.add_parser(name)
         command.add_argument("--json", action="store_true")
         if name == "list":
@@ -33,7 +33,7 @@ def parser():
             selection.add_argument("--existing-project")
             command.add_argument("--owner")
             command.add_argument("--team")
-        if name in ("show", "history", "update", "lifecycle"):
+        if name in ("show", "history", "update", "lifecycle", "sources", "source-bind", "source-bindings"):
             command.add_argument("--product", required=True)
             command.add_argument("--project", required=True)
         if name == "show":
@@ -41,15 +41,24 @@ def parser():
         if name == "history":
             command.add_argument("--cursor")
             command.add_argument("--limit", type=int, default=50)
+        if name in ("sources", "source-bindings"):
+            command.add_argument("--cursor")
+            command.add_argument("--limit", type=int, default=50)
+        if name == "sources":
+            command.add_argument("--connection-id")
+            command.add_argument("--connection-kind", choices=("github_installation", "credential"))
+            command.add_argument("--resource-cursor")
+        if name == "source-bind":
+            command.add_argument("--input", required=True)
         if name == "update":
             command.add_argument("--input", required=True)
         if name == "lifecycle":
             command.add_argument("--action", choices=("archive", "restore"), required=True)
             command.add_argument("--reason", required=True)
             command.add_argument("--yes", action="store_true")
-        if name in ("create", "update", "lifecycle"):
+        if name in ("create", "update", "lifecycle", "source-bind"):
             command.add_argument("--idempotency-key", required=True)
-        if name in ("update", "lifecycle"):
+        if name in ("update", "lifecycle", "source-bind"):
             command.add_argument("--revision", type=int, required=True)
     projects = commands.add_parser("project")
     actions = projects.add_subparsers(dest="project_verb", required=True, parser_class=common.Parser)
@@ -183,6 +192,49 @@ def execute(args, client):
                     usage("--revision must be a positive profile revision.")
                 path += "/revisions/" + str(args.revision)
             result = client.request("GET", path)
+        elif args.verb == "source-bindings":
+            if not 1 <= args.limit <= 100:
+                usage("--limit must be between 1 and 100.")
+            query = {"limit": args.limit}
+            if args.cursor is not None:
+                query["cursor"] = args.cursor
+            result = client.request("GET", path + "/bindings?" + urlencode(query))
+        elif args.verb == "sources":
+            if not 1 <= args.limit <= 100:
+                usage("--limit must be between 1 and 100.")
+            if (args.connection_id is None) != (args.connection_kind is None):
+                usage("--connection-id and --connection-kind must be supplied together.")
+            if args.resource_cursor is not None and args.connection_id is None:
+                usage("--resource-cursor requires a selected connection.")
+            query = {"limit": args.limit}
+            if args.cursor is not None:
+                query["cursor"] = args.cursor
+            if args.connection_id is not None:
+                query["connection_kind"] = args.connection_kind
+                query["connection_id"] = identifier(args.connection_id)
+            if args.resource_cursor is not None:
+                query["resource_cursor"] = args.resource_cursor
+            result = client.request("GET", path + "/sources?" + urlencode(query))
+            available = {kind for source in result.get("items", []) for kind in source.get("capabilities", [])}
+            result["next_prerequisites"] = [
+                f"{kind.capitalize()} adapter unavailable for these connections; connect a supported existing source when available."
+                for kind in ("pipeline", "support") if kind not in available
+            ]
+            if args.connection_id is not None:
+                for source in result.get("items", []):
+                    if source.get("coverage") == "partial":
+                        source["next_prerequisite"] = (
+                            "Choose only a discovered native ID; other regions and pipeline/support adapters are not covered."
+                        )
+                    elif source.get("coverage") == "unavailable":
+                        source["next_prerequisite"] = (
+                            "Verify the selected connection or wait for a supported adapter; Product save remains available."
+                        )
+        elif args.verb == "source-bind":
+            headers = mutation_headers(args)
+            body = input_body(args.input)
+            common.ensure_can_mutate("product.update", request=client.request)
+            result = client.request("POST", path + "/bindings", body, extra_headers=headers)
         elif args.verb == "history":
             if not 1 <= args.limit <= 100:
                 usage("--limit must be between 1 and 100.")

@@ -213,3 +213,37 @@ export const setFinancialsApplicabilityStep = (
   headers: { 'Idempotency-Key': receipt, 'If-Profile-Revision': String(revision) },
   body: { action, reason },
 });
+
+export interface SourceResource {
+  kind: 'repository' | 'tracker' | 'document' | 'environment' | 'pipeline' | 'support';
+  namespace: string; native_id: string; name: string; source_revision: string;
+  verified_environment?: { account_id: string; regions: string[]; role_ref: string };
+}
+export interface ProductSource {
+  connection_ref: { kind: 'github_installation' | 'credential'; id: string };
+  provider: string; label: string; health: string;
+  coverage: 'complete' | 'partial' | 'unavailable' | 'denied';
+  capabilities: string[]; resources?: SourceResource[]; resource_cursor?: string;
+}
+export interface SourceBinding {
+  id: string; project_id: string; status: string;
+  selection?: { kind: string; provider: string; namespace: string; native_id: string };
+}
+export const listProductSources = (productId: string, projectId: string, cursor?: string) =>
+  apiClient.get<{ items: ProductSource[]; next_cursor: string | null }>(
+    `/v1${productPath(productId, projectId)}/sources${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+
+export const inspectProductSource = (productId: string, projectId: string, connection: ProductSource['connection_ref'], resourceCursor?: string) =>
+  apiClient.get<{ items: ProductSource[] }>(`/v1${productPath(productId, projectId)}/sources?${new URLSearchParams({
+    connection_kind: connection.kind, connection_id: connection.id, ...(resourceCursor ? { resource_cursor: resourceCursor } : {}),
+  }).toString()}`);
+
+export const listSourceBindings = (productId: string, projectId: string) =>
+  apiClient.get<{ items: SourceBinding[] }>(`/v1${productPath(productId, projectId)}/bindings`);
+
+export const bindProductSource = (productId: string, projectId: string, revision: number, selection: {
+  kind: SourceResource['kind']; provider: string; namespace: string; native_id: string;
+  connection_ref: ProductSource['connection_ref']; environment?: { name: string; environment_class: string; production: boolean };
+}, receipt = productReceipt()) => apiClient.request<SourceBinding>(`/v1${productPath(productId, projectId)}/bindings`, {
+  method: 'POST', headers: { 'Idempotency-Key': receipt, 'If-Profile-Revision': String(revision) }, body: selection,
+});

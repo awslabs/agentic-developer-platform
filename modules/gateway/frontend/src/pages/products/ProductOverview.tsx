@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { createScope, getProduct, linkScope, listProductScopes, listProjectBindings, listProjects, productPath, unlinkScope, updateProduct, updateProject, productReceipt, type GovernedProject, type ProductProfile } from '@/services/products';
 import { useAuth } from '@/hooks/useAuth';
 import ProductOnboarding from './ProductOnboarding';
+import ProductSources from './ProductSources';
 import ProductOrganization from './ProductOrganization';
 import { productDraftKey, readProductDraft, readProjectDraft, writeProjectDraft, readBindingWrite, writeBindingWrite, serverFieldErrors, validateProductFields, writeProductDraft, type FieldErrors, type PendingProductWrite, type PendingProjectWrite, type PendingBindingWrite } from './productDraft';
 
@@ -36,6 +37,7 @@ export default function ProductOverview() {
   const [scopeRefresh, setScopeRefresh] = useState(0);
   const [manageOpen, setManageOpen] = useState(false);
   const [organizationOpen, setOrganizationOpen] = useState(false);
+  const [sourcesOpen, setSourcesOpen] = useState(false);
   const [candidates, setCandidates] = useState<GovernedProject[]>([]);
   const [bindingId, setBindingId] = useState<string | null>(null);
   const [candidateCursor, setCandidateCursor] = useState<string | null>(null);
@@ -347,6 +349,10 @@ export default function ProductOverview() {
       {productId && projectId && <details onToggle={(event) => setOrganizationOpen(event.currentTarget.open)}>
         <summary>Organization and Portfolios</summary>
         {organizationOpen && <ProductOrganization key={`${productId}:${projectId}`} productId={productId} projectId={projectId} profile={server} />}
+      </details>}
+      {productId && projectId && <details onToggle={(event) => setSourcesOpen(event.currentTarget.open)}>
+        <summary>Project sources</summary>
+        {sourcesOpen && <ProductSources key={`${productId}:${projectId}`} productId={productId} projectId={projectId} onSaved={() => void refresh()} />}
       </details>}
       {productId && projectId && user?.id && user?.orgId && <ProductOnboarding productId={productId} projectId={projectId} revision={server.revision} userId={user.id} orgId={user.orgId} />}
       {scopes.length > 1 && <label className="block">Delivery scope

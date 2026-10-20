@@ -1,0 +1,171 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import ProductSources from '@/pages/products/ProductSources';
+import { bindProductSource, getProduct, inspectProductSource, listProductSources, listSourceBindings, type ProductSource } from '@/services/products';
+
+vi.mock('@/services/products', () => ({
+  bindProductSource: vi.fn(), getProduct: vi.fn(), inspectProductSource: vi.fn(),
+  listProductSources: vi.fn(), listSourceBindings: vi.fn(), productReceipt: () => 'i10_browser_receipt_123',
+}));
+
+const aws: ProductSource = {
+  connection_ref: { kind: 'credential', id: 'connection-1' }, provider: 'aws',
+  label: 'Test AWS', health: 'unverified', coverage: 'unavailable', capabilities: ['environment'],
+};
+const discovered: ProductSource = {
+  ...aws, health: 'healthy', coverage: 'partial', resources: [{
+    kind: 'environment', namespace: '123456789012', native_id: 'eu-west-1', name: '123456789012 · eu-west-1',
+    source_revision: 'fixture-version', verified_environment: {
+      account_id: '123456789012', role_ref: 'arn:aws:iam::123456789012:role/ADP-Agent-Role', regions: ['eu-west-1'],
+    },
+  }],
+};
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.mocked(listProductSources).mockResolvedValue({ items: [aws], next_cursor: null });
+  vi.mocked(listSourceBindings).mockResolvedValue({ items: [] });
+  vi.mocked(inspectProductSource).mockResolvedValue({ items: [discovered] });
+  vi.mocked(getProduct).mockResolvedValue({ product_id: 'product-1', project_id: 'project-1', tenant_id: 'org-1', revision: 1,
+    product: { name: 'Example', purpose: 'Plan', intended_users: ['Maintainers'], owner_ref: { kind: 'user', id: 'actor-1' } }, configuration: {} });
+  vi.mocked(bindProductSource).mockResolvedValue({ id: 'binding-1', project_id: 'project-1', status: 'healthy' });
+});
+
+const renderPicker = () => render(<MemoryRouter><ProductSources productId="product-1" projectId="project-1" onSaved={vi.fn()} /></MemoryRouter>);
+
+describe('Product sources', () => {
+  it('shows partial coverage and missing adapters without inventing native IDs', async () => {
+    renderPicker();
+    expect(await screen.findByText(/Pipeline selection unavailable/)).toBeInTheDocument();
+    expect(screen.getByText(/Support selection unavailable/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Inspect Test AWS/ }));
+    expect(await screen.findByText(/partial coverage/)).toBeInTheDocument();
+    expect(screen.getByText(/Verified account 123456789012/)).toHaveTextContent('ADP-Agent-Role');
+    expect(screen.queryByText(/pipeline: /)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Environment name'), { target: { value: 'Staging' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Select environment' }));
+    await waitFor(() => expect(bindProductSource).toHaveBeenCalledWith('product-1', 'project-1', 1, expect.objectContaining({
+      kind: 'environment', native_id: 'eu-west-1', namespace: '123456789012',
+      environment: { name: 'Staging', environment_class: 'development', production: false },
+    }), 'i10_browser_receipt_123'));
+  });
+
+  it('loads subsequent connection and resource pages before offering their native IDs', async () => {
+    const nextConnection: ProductSource = {
+      connection_ref: { kind: 'github_installation', id: 'connection-2' }, provider: 'github',
+      label: 'Existing GitHub', health: 'unverified', coverage: 'unavailable', capabilities: ['repository'],
+    };
+    const firstPage: ProductSource = { ...nextConnection, coverage: 'partial', resource_cursor: '2', resources: [
+      { kind: 'repository', namespace: '27', native_id: '101', name: 'first', source_revision: 'rev-1' },
+    ] };
+    const secondPage: ProductSource = { ...nextConnection, coverage: 'complete', resources: [
+      { kind: 'repository', namespace: '27', native_id: '102', name: 'second', source_revision: 'rev-2' },
+    ] };
+    vi.mocked(listProductSources).mockResolvedValueOnce({ items: [aws], next_cursor: 'credential:connection-1' })
+      .mockResolvedValueOnce({ items: [nextConnection], next_cursor: null });
+    vi.mocked(inspectProductSource).mockImplementation(async (_productId, _projectId, _connection, cursor) => ({
+      items: [cursor === '2' ? secondPage : firstPage],
+    }));
+    renderPicker();
+    expect(await screen.findByRole('button', { name: 'More connections' })).toBeInTheDocument();
+    expect(screen.queryByText(/Pipeline selection unavailable/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'More connections' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Inspect Existing GitHub/ }));
+    expect(await screen.findByText('repository: first · 101')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'More resources' }));
+    expect(await screen.findByText('repository: second · 102')).toBeInTheDocument();
+    expect(screen.getByText('repository: first · 101')).toBeInTheDocument();
+    expect(inspectProductSource).toHaveBeenCalledWith('product-1', 'project-1', nextConnection.connection_ref, '2');
+  });
+
+  it('clears old source details on Project switch and revoked reload', async () => {
+    vi.mocked(listProductSources).mockImplementation(async (_, projectId) => ({
+      items: projectId === 'project-1' ? [aws] : [{ ...aws, label: 'Other Project AWS' }], next_cursor: null,
+    }));
+    vi.mocked(listSourceBindings).mockImplementation(async (_, projectId) => ({
+      items: projectId === 'project-1' ? [] : [{ id: 'binding-2', project_id: 'project-2', status: 'healthy',
+        selection: { kind: 'environment', provider: 'aws', namespace: '123456789012', native_id: 'eu-west-1' } }],
+    }));
+    const view = render(<MemoryRouter><ProductSources key="project-1" productId="product-1" projectId="project-1" onSaved={vi.fn()} /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: /Inspect Test AWS/ }));
+    await screen.findByText(/Verified account 123456789012/);
+    view.rerender(<MemoryRouter><ProductSources key="project-2" productId="product-1" projectId="project-2" onSaved={vi.fn()} /></MemoryRouter>);
+    expect(await screen.findByRole('button', { name: /Inspect Other Project AWS/ })).toBeInTheDocument();
+    expect(screen.queryByText(/Verified account 123456789012/)).not.toBeInTheDocument();
+    vi.mocked(listProductSources).mockResolvedValue({ items: [], next_cursor: null });
+    vi.mocked(listSourceBindings).mockResolvedValue({ items: [{ id: 'binding-2', project_id: 'project-2', status: 'restricted' }] });
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh sources' }));
+    expect(await screen.findByText('Restricted source · restricted')).toBeInTheDocument();
+    expect(screen.queryByText(/eu-west-1/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/ADP-Agent-Role/)).not.toBeInTheDocument();
+  });
+
+  it('leaves Product saving usable when a connection is unavailable', async () => {
+    vi.mocked(inspectProductSource).mockResolvedValue({ items: [aws] });
+    renderPicker();
+    fireEvent.click(await screen.findByRole('button', { name: /Inspect Test AWS/ }));
+    expect(await screen.findByText(/Connection metadata unavailable/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Select environment' })).not.toBeInTheDocument();
+    expect(bindProductSource).not.toHaveBeenCalled();
+  });
+
+  it.each(['healthy', 'failed'])('keeps a restricted refresh when an older submission readback is %s', async (outcome) => {
+    let resolveReadback!: (value: Awaited<ReturnType<typeof listSourceBindings>>) => void;
+    let rejectReadback!: (reason: Error) => void;
+    const readback = new Promise<Awaited<ReturnType<typeof listSourceBindings>>>((resolve, reject) => {
+      resolveReadback = resolve;
+      rejectReadback = reject;
+    });
+    vi.mocked(listSourceBindings).mockResolvedValueOnce({ items: [] }).mockReturnValueOnce(readback)
+      .mockResolvedValue({ items: [{ id: 'binding-1', project_id: 'project-1', status: 'restricted' }] });
+    const onSaved = vi.fn();
+    render(<MemoryRouter><ProductSources productId="product-1" projectId="project-1" onSaved={onSaved} /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: /Inspect Test AWS/ }));
+    await screen.findByText(/Verified account 123456789012/);
+    fireEvent.change(screen.getByLabelText('Environment name'), { target: { value: 'Staging' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Select environment' }));
+    await waitFor(() => expect(listSourceBindings).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh sources' }));
+    expect(await screen.findByText('Restricted source · restricted')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Check source selection' })).toBeEnabled();
+    await act(async () => {
+      if (outcome === 'healthy') {
+        resolveReadback({ items: [{ id: 'binding-1', project_id: 'project-1', status: 'healthy',
+          selection: { kind: 'environment', provider: 'aws', namespace: '123456789012', native_id: 'eu-west-1' } }] });
+      } else {
+        rejectReadback(new Error('Old readback failed'));
+      }
+    });
+    expect(screen.getByText('Restricted source · restricted')).toBeInTheDocument();
+    expect(screen.queryByText(/eu-west-1|Selected environment|Source write outcome is unknown/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Check source selection' })).toBeEnabled();
+    expect(onSaved).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Check source selection' }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(bindProductSource).mock.calls[1]).toEqual(vi.mocked(bindProductSource).mock.calls[0]);
+    expect(screen.getByText('Restricted source · restricted')).toBeInTheDocument();
+    expect(screen.queryByText(/eu-west-1/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Check source selection' })).not.toBeInTheDocument();
+  });
+
+  it('does not start a selection whose Project revision arrives after refresh', async () => {
+    const profile = await getProduct('product-1', 'project-1');
+    let resolveProfile!: (value: typeof profile) => void;
+    vi.mocked(getProduct).mockReturnValueOnce(new Promise((resolve) => { resolveProfile = resolve; }));
+    const onSaved = vi.fn();
+    render(<MemoryRouter><ProductSources productId="product-1" projectId="project-1" onSaved={onSaved} /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: /Inspect Test AWS/ }));
+    await screen.findByText(/Verified account 123456789012/);
+    fireEvent.change(screen.getByLabelText('Environment name'), { target: { value: 'Staging' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Select environment' }));
+    await waitFor(() => expect(getProduct).toHaveBeenCalledTimes(2));
+    vi.mocked(listProductSources).mockResolvedValue({ items: [], next_cursor: null });
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh sources' }));
+    await screen.findByText(/No connected sources yet/);
+    await act(async () => { resolveProfile(profile); });
+    expect(bindProductSource).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Check source selection' })).not.toBeInTheDocument();
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+});

@@ -163,6 +163,7 @@ async def test_reader_deadline_closes_stalled_body_without_blocking_other_reques
     released = threading.Event()
     finished = threading.Event()
     close_finished = threading.Event()
+    client_closed = asyncio.Event()
 
     close_started = threading.Event()
 
@@ -186,7 +187,7 @@ async def test_reader_deadline_closes_stalled_body_without_blocking_other_reques
     client = SimpleNamespace(
         _disposable=True,
         invoke_model_with_response_stream=AsyncMock(return_value={"body": body}),
-        aclose=AsyncMock(),
+        aclose=AsyncMock(side_effect=client_closed.set),
     )
     proxy = ProxyService.__new__(ProxyService)
     generator = proxy._invoke_bedrock_stream(client, "local-model", BedrockInvokeRequest(max_tokens=10, messages=[]), operation_timeout=0.06)
@@ -200,6 +201,7 @@ async def test_reader_deadline_closes_stalled_body_without_blocking_other_reques
         await asyncio.wait_for(reader_task, 1)
     assert await asyncio.to_thread(close_finished.wait, 0.5)
     assert await asyncio.to_thread(finished.wait, 0.5)
+    await asyncio.wait_for(client_closed.wait(), 0.5)
     assert reading.is_set()
     client.invoke_model_with_response_stream.assert_awaited_once()
     client.aclose.assert_awaited_once()
