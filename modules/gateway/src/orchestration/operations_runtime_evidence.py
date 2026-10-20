@@ -144,6 +144,20 @@ async def verify_operations_runtime(
         policy = admission.policy
         require(flow is not None and policy is not None and policy.permits(Action.DEPLOY), "operations_runtime_policy_missing")
         release = getattr(contract.node, "operational_release_binding", None)
+        product_cases = getattr(release, "product_cases", "none")
+        require(
+            product_cases == getattr(issued, "product_cases", "none")
+            and (
+                product_cases == "none"
+                or (
+                    product_cases == "api_product_lifecycle,api_denial_oracle,api_recovery_cleanup"
+                    and components == ["gateway-backend"]
+                    and workflow == "gateway-deploy.yml"
+                    and raw_run.get("event") == "workflow_dispatch"
+                )
+            ),
+            "operations_runtime_product_selection_changed",
+        )
         resolved = None
         if release is not None:
             from .run_reports import OrchestrationRunReport
@@ -232,7 +246,7 @@ async def verify_operations_runtime(
             definition=definition,
             target=first.physical,
             source_revision=pins["source_revision"],
-            inputs={},
+            inputs={"product_cases": product_cases} if product_cases != "none" else {},
             correlation=invocation if raw_run.get("event") == "workflow_dispatch" else None,
             run_id=raw_run["id"],
         )
@@ -244,6 +258,7 @@ async def verify_operations_runtime(
             and (run.artifact_id, getattr(run, "artifact_ref", None)) == (context_receipt.context_artifact_id, context_receipt.context_reference)
             and run.artifact_digest == context_receipt.context_digest
             and run.context.source_revision == pins["source_revision"]
+            and (product_cases == "none" or run.context.inputs.get("product_cases") == product_cases)
             and run.context.workflow_revision
             == (head if raw_run.get("event") == "workflow_dispatch" and head not in pinned_heads else pins["definition_revision"])
             and (run.context.account_id, run.context.region, run.context.resource_kind, run.context.resource_id)

@@ -88,6 +88,31 @@ def test_paid_request_authority_boundary_rejects_recreated_role(protected_role, 
     assert failure.value.status_code == 403
 
 
+def test_product_evaluator_requires_current_role_even_if_registry_owner_changes():
+    arn = "arn:aws:iam::123456789012:role/adp-cli-uplift-eval-instance"
+    role_id = "AROA11111111111111111"
+    item = {
+        "agent_id": {"S": "00000000-0000-0000-0000-000000008243"},
+        "role_arn": {"S": arn},
+        "iam_role_id": {"S": role_id},
+        "owner": {"S": "different-owner"},
+        "status": {"S": "active"},
+        "scope": {"S": "internal"},
+        "credential_scopes": {"SS": ["internal:product-fixture:retire"]},
+    }
+    service = AgentRegistryService(table_name="registry")
+    service._dynamodb = MagicMock()
+    service._dynamodb.get_item.return_value = {"Item": item}
+    service._dynamodb.query.return_value = {"Items": [item]}
+    service._iam = MagicMock()
+    service._iam.get_role.return_value = {"Role": {"Arn": arn, "RoleId": role_id}}
+    assert service.get_agent_by_role_arn(arn) is not None
+    service._iam.get_role.return_value["Role"]["RoleId"] = "AROA22222222222222222"
+    assert service.get_agent_by_role_arn(arn) is None
+    del item["iam_role_id"]
+    assert service.get_current_agent(item["agent_id"]["S"], arn) is None
+
+
 def test_ordinary_agent_lookup_does_not_acquire_iam_dependency():
     service = AgentRegistryService(table_name="registry")
     service._dynamodb = MagicMock()

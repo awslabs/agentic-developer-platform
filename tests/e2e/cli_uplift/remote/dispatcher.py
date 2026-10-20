@@ -68,6 +68,11 @@ PURPOSES = {
     "story_gitlab": ("story_reads", {"mode": "gitlab"}),
     # E01/E02/E03 — install the served release, then a real Cognito login.
     "install_auth": ("install_auth", {}),
+    "product_actor": ("install_auth", {}),
+    "product_cleanup": ("product_cleanup", {}),
+    "product_workspace": ("product_workspace", {}),
+    "product_probe": ("product_probe", {}),
+    "product_v01": ("product_v01", {}),
     # E04/E05 — `adp aws connect`, provisioned and handoff variants.
     "personal_aws_provision": ("personal_aws", {"mode": "provision"}),
     "personal_aws_handoff": ("personal_aws", {"mode": "handoff"}),
@@ -146,6 +151,42 @@ def self_check():
             continue
         if not hasattr(module, "execute"):
             problems[purpose] = f"remote/{name}.py has no execute(config, evidence)"
+    try:
+        product_driver = importlib.import_module("tests.e2e.product_onboarding.live")
+        if not callable(getattr(product_driver, "run", None)):
+            problems["product_v01_driver"] = (
+                "Shipped Product driver has no run entry point"
+            )
+    except Exception as exc:
+        problems["product_v01_driver"] = (
+            f"{type(exc).__name__} importing shipped Product driver"
+        )
+    try:
+        state_module = importlib.import_module("product_state")
+        if not callable(getattr(state_module, "ProductState", None)):
+            problems["product_v01_state"] = "Shipped Product ownership store is missing"
+    except Exception as exc:
+        problems["product_v01_state"] = (
+            f"{type(exc).__name__} importing shipped Product ownership store"
+        )
+    try:
+        product_http = importlib.import_module("product_http")
+        if not callable(getattr(product_http, "local_owner", None)):
+            problems["product_v01_actor"] = "Shipped Product actor adapter is missing"
+    except Exception as exc:
+        problems["product_v01_actor"] = (
+            f"{type(exc).__name__} importing shipped Product actor adapter"
+        )
+    try:
+        product_runner = importlib.import_module("product_v01")
+        if not callable(getattr(product_runner, "run_selected", None)):
+            problems["product_v01_runner"] = (
+                "Shipped Product runner has no selection entry point"
+            )
+    except Exception as exc:
+        problems["product_v01_runner"] = (
+            f"{type(exc).__name__} importing shipped Product runner"
+        )
     print(
         json.dumps(
             {

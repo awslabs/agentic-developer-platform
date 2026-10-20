@@ -6,6 +6,12 @@ def pytest_configure(config):
     config.addinivalue_line("python_functions", "reject_false_green")
     config.addinivalue_line("python_functions", "rollout_recovery")
     config.addinivalue_line("python_functions", "automatic_release_handoff")
+    config.addinivalue_line("python_functions", "api_product_lifecycle")
+    config.addinivalue_line("python_functions", "api_denial_oracle")
+    config.addinivalue_line("python_functions", "api_recovery_cleanup")
+    config.addinivalue_line(
+        "markers", "live_only: requires protected deployed Product fixtures"
+    )
     config.addinivalue_line("python_functions", "live_browser_create")
     config.addinivalue_line("python_functions", "live_browser_conflict_denial")
     config.addinivalue_line("python_functions", "live_browser_evidence")

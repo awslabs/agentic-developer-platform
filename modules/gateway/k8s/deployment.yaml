@@ -495,6 +495,38 @@ spec:
               value: "__FEATURE_CHAT_ENABLED__"
             - name: BG_PRODUCT_PROFILE_ENABLED
               value: "__BG_PRODUCT_PROFILE_ENABLED__"
+            - name: ADP_POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
+            - name: ADP_POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: ADP_RUNTIME_PROOF_ROLE_ARNS
+              valueFrom:
+                configMapKeyRef:
+                  name: bedrockgateway-runtime-proof
+                  key: reader-role-arns
+                  optional: true
+            - name: ADP_RUNTIME_PROOF_INVOKE_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: bedrockgateway-runtime-proof
+                  key: internal-invoke-url
+                  optional: true
+            - name: ADP_PRODUCT_EVALUATOR_ROLE_ARN
+              valueFrom:
+                configMapKeyRef:
+                  name: bedrockgateway-runtime-proof
+                  key: evaluator-role-arn
+                  optional: true
+            - name: ADP_PRODUCT_RECOVERY_ROLE_ARN
+              valueFrom:
+                configMapKeyRef:
+                  name: bedrockgateway-runtime-proof
+                  key: recovery-role-arn
+                  optional: true
             - name: BG_PRODUCT_ONBOARDING_ENABLED
               value: "__BG_PRODUCT_ONBOARDING_ENABLED__"
             - name: FEATURE_ASSISTANT_UI_ENABLED

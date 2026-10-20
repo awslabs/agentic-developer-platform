@@ -342,9 +342,6 @@ def test_schema_probe_refuses_old_or_multiple_database_heads(heads):
 
 @pytest.mark.parametrize("missing", [None, "cli_manifest_sha256", "product_profile_enabled", "product_onboarding_enabled"])
 def test_product_probe_requires_observed_flags_and_cli_bytes(missing):
-    from contextlib import nullcontext
-    from unittest.mock import patch
-
     kube = object.__new__(KubernetesRuntime)
     kube.namespace, kube.endpoint, kube.tls = "namespace", "https://cluster.test", object()
     kube.scoped, kube.description = object(), {"name": "cluster"}
@@ -358,15 +355,12 @@ def test_product_probe_requires_observed_flags_and_cli_bytes(missing):
     }
     if missing:
         proof.pop(missing)
-    channel = Mock(subprotocol="v4.channel.k8s.io")
-    channel.recv.side_effect = [b"\x01" + json.dumps(proof).encode(), b'\x03{"status":"Success"}']
-    kube.websocket = Mock(return_value=nullcontext(channel))
-    with patch("src.orchestration.deployment_runtime_reader.eks_token", return_value="scoped-token"):
-        if missing:
-            with pytest.raises(CycleBlockedError, match="product_probe_incomplete"):
-                kube.schema({"metadata": {"name": "pod-one", "uid": "pod-uid"}}, product=True)
-        else:
-            assert kube.schema({"metadata": {"name": "pod-one", "uid": "pod-uid"}}, product=True) == proof
+    kube.protected_schema = Mock(return_value=proof)
+    if missing:
+        with pytest.raises(CycleBlockedError, match="product_probe_incomplete"):
+            kube.schema({"metadata": {"name": "pod-one", "uid": "pod-uid"}}, product=True)
+    else:
+        assert kube.schema({"metadata": {"name": "pod-one", "uid": "pod-uid"}}, product=True) == proof
     assert "/app/cli/command-manifest.json" in SCHEMA_PROBE
 
 
@@ -374,6 +368,135 @@ def test_product_runtime_requires_complete_flags_and_served_cli_hash(pilot):
     result = inspect(pilot)
     with pytest.raises(ValueError, match="Product runtime evidence"):
         RuntimeComponent.model_validate({**result.model_dump(mode="json"), "product_profile_enabled": True})
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        None,
+        "two_pods",
+        "retry_pod",
+        "unreachable",
+        "nonce",
+        "stale",
+        "wrong_uid",
+        "redirect",
+        "unavailable",
+        "database",
+        "cli",
+        "pod_replaced",
+        "old_tick",
+    ],
+)
+def test_product_runtime_uses_protected_process_route_without_exec(cluster, pilot, monkeypatch, failure):
+    import asyncio
+    from datetime import timedelta
+
+    from botocore.credentials import Credentials
+    from fastapi import FastAPI
+
+    from src.auth import caller_provenance
+    from src.products import runtime_proof_routes
+
+    release = artifact(
+        product_profile_enabled=True,
+        product_onboarding_enabled=False,
+        product_profile_schema_version="1.0",
+        migration_head="060_example",
+        cli_manifest_sha256="c" * 64,
+    )
+    monkeypatch.setenv("ADP_RUNTIME_PROOF_INVOKE_URL", "https://example.execute-api.us-east-1.amazonaws.com/dev")
+    monkeypatch.setenv("ADP_RUNTIME_PROOF_ROLE_ARNS", f"arn:aws:iam::{ACCOUNT}:role/reader")
+    monkeypatch.setenv("ADP_POD_UID", "pod-uid")
+    monkeypatch.setenv("ADP_POD_NAMESPACE", "namespace")
+    monkeypatch.setattr(caller_provenance, "get_settings", lambda: SimpleNamespace(trust_apigw_headers=True, apigw_provenance_secret="fixture-edge"))
+
+    async def process_proof():
+        return {
+            "database_heads": ["old" if failure == "database" else "060_example"],
+            "image_heads": ["060_example"],
+            "cli_manifest_sha256": ("d" if failure == "cli" else "c") * 64,
+            "product_profile_enabled": "true",
+            "product_onboarding_enabled": "false",
+        }
+
+    monkeypatch.setattr(runtime_proof_routes, "process_proof", process_proof)
+    app = FastAPI()
+    app.include_router(runtime_proof_routes.router)
+
+    async def serve(request):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://fixture") as client:
+            return await client.post(
+                "/internal/v1/runtime-proof/schema",
+                content=request.content,
+                headers={
+                    "Content-Type": "application/json",
+                    "X-Caller-Identity": f"arn:aws:sts::{ACCOUNT}:assumed-role/reader/session",
+                    "X-Adp-Edge-Provenance": "fixture-edge",
+                },
+            )
+
+    calls = []
+    pods = [cluster.pod]
+    if failure == "two_pods":
+        second = deepcopy(cluster.pod)
+        second["metadata"].update({"name": "pod-two", "uid": "pod-uid-two"})
+        pods.append(second)
+        cluster.deployment["spec"]["replicas"] = 2
+        cluster.deployment["status"].update({"updatedReplicas": 2, "availableReplicas": 2})
+        cluster.kube.resources.side_effect = lambda path: cluster.replicas if "replicasets" in path else pods
+
+    def transport(request):
+        calls.append(request)
+        assert request.headers["authorization"].startswith("AWS4-HMAC-SHA256")
+        if failure == "unreachable" or (failure == "retry_pod" and len(calls) == 1):
+            return httpx.Response(409)
+        if failure == "two_pods":
+            monkeypatch.setenv("ADP_POD_UID", json.loads(request.content)["pod_uid"])
+        if failure in {"redirect", "unavailable"}:
+            return httpx.Response(302 if failure == "redirect" else 403, headers={"Location": "https://other.invalid"})
+        result = asyncio.run(serve(request))
+        payload = result.json()
+        if failure == "nonce":
+            payload["nonce"] = "f" * 64
+        elif failure == "wrong_uid":
+            payload["pod_uid"] = "foreign-uid"
+        elif failure == "stale":
+            payload["observed_at"] = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
+        return httpx.Response(result.status_code, json=payload)
+
+    http_client = httpx.Client
+    monkeypatch.setattr("src.orchestration.deployment_runtime_reader.httpx.Client", lambda **_: http_client(transport=httpx.MockTransport(transport)))
+    kube = cluster.kube
+    kube.schema = KubernetesRuntime.schema.__get__(kube)
+    kube.scoped = pilot.scoped
+    pilot.scoped.get_credentials = lambda: Credentials("fixture-key", "fixture-secret")
+    kube.close = Mock()
+    kube.websocket = Mock(side_effect=AssertionError("Product must not use pod exec"))
+    kube.get.side_effect = (
+        lambda path: (
+            {"metadata": {"uid": "replaced"}} if failure == "pod_replaced" else next(pod for pod in pods if path.endswith(pod["metadata"]["name"]))
+        )
+        if "/pods/" in path
+        else cluster.deployment
+    )
+    cluster.deployment["spec"]["template"]["spec"]["containers"][0]["env"] = [
+        {"name": "BG_PRODUCT_PROFILE_ENABLED", "value": "true"},
+        {"name": "BG_PRODUCT_ONBOARDING_ENABLED", "value": "false"},
+    ]
+    pilot.reader = PilotRuntimeReader(kubernetes=lambda *_: kube)
+    if failure == "old_tick":
+        pilot.function["Code"]["ResolvedImageUri"] = REGISTRY + "@sha256:" + "f" * 64
+    if failure not in (None, "two_pods", "retry_pod"):
+        with pytest.raises(CycleBlockedError):
+            inspect(pilot, release)
+    else:
+        receipt = inspect(pilot, release)
+        assert receipt.pod_uids == [pod["metadata"]["uid"] for pod in pods]
+        assert receipt.tick_digest == DIGEST and receipt.migration_head == "060_example"
+        assert receipt.cli_manifest_sha256 == "c" * 64
+    assert len(calls) == (100 if failure == "unreachable" else 2 if failure in {"two_pods", "retry_pod"} else 1)
+    kube.websocket.assert_not_called()
 
 
 def test_runtime_model_rejects_unproven_success():

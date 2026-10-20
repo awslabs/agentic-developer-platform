@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -131,6 +132,7 @@ def evidence():
         INPUT_CUSTOMER_AWS_LABEL="",
         INPUT_CUSTOMER_USER_ID="",
         INPUT_ENVIRONMENT="dev",
+        INPUT_PRODUCT_CASES="none",
         AWS_SECRET_ACCESS_KEY="must-never-be-published",
         UNTRUSTED_INPUT="must-not-be-published",
     )
@@ -150,6 +152,166 @@ def test_context_is_valid_bounded_and_contains_only_explicit_nonsecret_fields(ev
     assert accepted.resource_id == "adp-dev-eks-cluster/adp-gateway"
     assert "must-never" not in json.dumps(document) and "must-not" not in json.dumps(document)
     assert accepted.inputs["environment"] == "dev"
+
+
+def test_context_records_selected_inventory_without_fixture_secrets(evidence):
+    env, read = evidence
+    selection = "api_product_lifecycle,api_denial_oracle,api_recovery_cleanup"
+    document = context_module.context({**env, "INPUT_PRODUCT_CASES": selection}, read)
+    assert WorkflowContext.model_validate(document).inputs["product_cases"] == selection
+    assert "must-never" not in json.dumps(document)
+
+
+def test_product_selection_requires_real_token_smoke_without_changing_regular_deployments():
+    deployment = workflow("gateway-deploy.yml")
+    smoke = workflow("gateway-smoke.yml")
+    condition = "${{ inputs.product_cases != '' && inputs.product_cases != 'none' }}"
+    assert deployment["jobs"]["smoke-test"]["with"]["require_token"] == condition
+    assert smoke[True]["workflow_call"]["inputs"]["require_token"]["default"] is False
+    required_step = next(step for step in smoke["jobs"]["smoke"]["steps"] if step.get("name") == "Require smoke coverage for coordinated runs")
+    assert required_step["if"] == "${{ inputs.require_token && steps.token.outputs.token_available != 'true' }}"
+    assert "exit 1" in required_step["run"]
+
+
+def test_product_live_uses_protected_evaluator_without_reusing_gateway_checks_identity():
+    job = workflow("gateway-live-tests.yml")["jobs"]["live"]
+    selected = "inputs.product_cases != '' && inputs.product_cases != 'none'"
+    ordinary = "inputs.product_cases == '' || inputs.product_cases == 'none'"
+    assert job["if"] == "github.ref == 'refs/heads/main'"
+    assert job["environment"] == ("${{ (" + selected + ") && 'dev' || format('adp-checks-{0}', inputs.target_environment || 'dev') }}")
+    steps = job["steps"]
+    checks = next(step for step in steps if step.get("name") == "Assume gateway checks identity")
+    evaluator = next(step for step in steps if step.get("name") == "Assume scoped Product evaluator identity")
+    assert checks["if"] == ordinary
+    assert evaluator["if"] == selected
+    assert evaluator["with"]["role-to-assume"] == "${{ secrets.AWS_CLI_UPLIFT_EVAL_ROLE_ARN }}"
+    assert evaluator["with"]["unset-current-credentials"] is True
+    assert evaluator["with"]["role-chaining"] is False
+    for name in ("Resolve reviewed live target and owned fixture", "Run live tests"):
+        assert next(step for step in steps if step.get("name") == name)["if"] == ordinary
+    assert next(step for step in steps if step.get("name") == "Verify complete scenario evidence")["if"] == "always() && (" + ordinary + ")"
+    selected_run = next(step for step in steps if step.get("id") == "product")
+    assert selected_run["if"] == selected
+    assert all(
+        selected_run["env"][secret] == "${{ secrets." + secret + " }}"
+        for secret in ("CLI_UPLIFT_EVAL_BINDINGS_JSON", "CLI_UPLIFT_EVAL_GATEWAY_CATALOG")
+    )
+    assert "PRODUCT_API_FIXTURES_JSON" not in selected_run["env"]
+    guard = next(step for step in steps if step.get("name") == "Require protected Product evaluator configuration")
+    assert guard["env"]["LEGACY_PRODUCT_FIXTURES_PRESENT"] == "${{ secrets.PRODUCT_API_FIXTURES_JSON != '' }}"
+    assert guard["env"]["PRODUCT_TARGET_ENV"] == "${{ inputs.target_environment || 'dev' }}"
+    for name in ("CREDENTIAL_SECRET_NAME", "INSTANCE_PROFILE", "STATE_BUCKET"):
+        assert guard["env"]["EVAL_" + name] == "${{ vars.CLI_UPLIFT_EVAL_" + name + " }}"
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [
+        None,
+        "EVAL_ROLE_ARN",
+        "CLI_UPLIFT_EVAL_BINDINGS_JSON",
+        "CLI_UPLIFT_EVAL_GATEWAY_CATALOG",
+        "EVAL_CREDENTIAL_SECRET_NAME",
+        "EVAL_INSTANCE_PROFILE",
+        "EVAL_STATE_BUCKET",
+        "EVAL_INTERNAL_INVOKE_URL",
+        "EXPECTED_REVISION",
+    ],
+)
+def test_product_evaluator_preflight_refuses_unconfigured_secrets_or_source(missing):
+    steps = workflow("gateway-live-tests.yml")["jobs"]["live"]["steps"]
+    guard = next(step for step in steps if step.get("name") == "Require protected Product evaluator configuration")
+    assert guard["if"] == "inputs.product_cases != '' && inputs.product_cases != 'none'"
+    env = {
+        "EVAL_ROLE_ARN": "arn:aws:iam::000000000101:role/adp-cli-uplift-eval-orchestrator",
+        "CLI_UPLIFT_EVAL_BINDINGS_JSON": "private-binding",
+        "CLI_UPLIFT_EVAL_GATEWAY_CATALOG": "private-catalog",
+        "EVAL_CREDENTIAL_SECRET_NAME": "example/test-admin-credentials",
+        "EVAL_INSTANCE_PROFILE": "example-evaluator-instance",
+        "EVAL_STATE_BUCKET": "example-evaluator-state",
+        "EVAL_INTERNAL_INVOKE_URL": "https://example.execute-api.us-east-1.amazonaws.com/dev",
+        "LEGACY_PRODUCT_FIXTURES_PRESENT": "false",
+        "EXPECTED_REVISION": "a" * 40,
+        "PRODUCT_TARGET_ENV": "dev",
+    }
+    if missing:
+        env[missing] = ""
+    result = subprocess.run(["bash", "-c", guard["run"]], env=env, capture_output=True, text=True)
+    assert (result.returncode == 0) == (missing is None)
+    assert not any(value in result.stdout + result.stderr for value in ("private-binding", "private-catalog", "example/test-admin-credentials"))
+    if missing is None:
+        env["PRODUCT_TARGET_ENV"] = "other"
+        wrong_target = subprocess.run(["bash", "-c", guard["run"]], env=env, capture_output=True, text=True)
+        assert wrong_target.returncode != 0
+        assert "limited to the reviewed dev environment" in wrong_target.stdout
+        env["PRODUCT_TARGET_ENV"] = "dev"
+        env["LEGACY_PRODUCT_FIXTURES_PRESENT"] = "true"
+        legacy = subprocess.run(["bash", "-c", guard["run"]], env=env, capture_output=True, text=True)
+        assert legacy.returncode != 0
+        assert "Static Product actor tokens" in legacy.stdout
+        assert "example/test-admin-credentials" not in legacy.stdout + legacy.stderr
+
+
+@pytest.mark.parametrize(
+    "role,caller,allowed",
+    [
+        (
+            "arn:aws:iam::000000000101:role/adp-cli-uplift-eval-orchestrator",
+            "arn:aws:sts::000000000101:assumed-role/adp-cli-uplift-eval-orchestrator/run-1",
+            True,
+        ),
+        (
+            "arn:aws:iam::000000000101:role/adp-cli-uplift-eval-orchestrator",
+            "arn:aws:sts::000000000102:assumed-role/adp-cli-uplift-eval-orchestrator/run-1",
+            False,
+        ),
+        ("arn:aws:iam::000000000101:role/adp-cli-uplift-eval-orchestrator", "arn:aws:sts::000000000101:assumed-role/other-role/run-1", False),
+        ("arn:aws:iam::000000000101:role/other-evaluator", "arn:aws:sts::000000000101:assumed-role/other-evaluator/run-1", False),
+        ("invalid", "arn:aws:sts::000000000101:assumed-role/adp-cli-uplift-eval-orchestrator/run-1", False),
+    ],
+)
+def test_product_evaluator_rejects_mismatched_assumed_role(tmp_path, role, caller, allowed):
+    steps = workflow("gateway-live-tests.yml")["jobs"]["live"]["steps"]
+    guard = next(step for step in steps if step.get("name") == "Verify scoped Product evaluator identity")
+    assert guard["if"] == "inputs.product_cases != '' && inputs.product_cases != 'none'"
+    fake_aws = tmp_path / "aws"
+    fake_aws.write_text("#!/bin/sh\nprintf '%s\\n' '" + caller + "'\n")
+    fake_aws.chmod(0o755)
+    result = subprocess.run(
+        ["bash", "-c", guard["run"]], env={"EVAL_ROLE_ARN": role, "PATH": str(tmp_path) + ":" + os.environ["PATH"]}, capture_output=True
+    )
+    assert (result.returncode == 0) == allowed
+
+
+@pytest.mark.parametrize("variant", ["selected", "none", "staging", "manual", "missing_correlation", "missing_source", "skipped_deploy"])
+def test_product_workflow_gate_requires_reviewed_successful_deployment(variant):
+    document = workflow("gateway-deploy.yml")
+    jobs = document["jobs"]
+    guard = jobs["product-acceptance-guard"]
+    selected = "api_product_lifecycle,api_denial_oracle,api_recovery_cleanup"
+    assert guard["needs"] == ["deploy-backend", "deploy-frontend", "run-migrations", "finalize-pricing", "smoke-test"]
+    assert jobs["product-acceptance"]["needs"] == ["product-acceptance-guard", "product-cli-evidence"]
+    assert jobs["product-cli-evidence"]["needs"] == "product-acceptance-guard"
+    assert jobs["product-cli-evidence"]["uses"] == "./.github/workflows/eval-cli-uplift.yml"
+    assert jobs["product-cli-evidence"]["with"]["suites"] == "product-profile"
+    assert jobs["product-cli-evidence"]["with"]["expected_revision"] == "${{ inputs.adp_source_revision }}"
+    assert jobs["product-cli-evidence"]["if"] == jobs["product-acceptance"]["if"] == "inputs.product_cases != '' && inputs.product_cases != 'none'"
+    assert jobs["product-acceptance"]["uses"] == "./.github/workflows/gateway-live-tests.yml"
+    assert jobs["product-acceptance"]["with"]["product_cases"] == "${{ inputs.product_cases }}"
+    assert jobs["product-acceptance"]["with"]["expected_revision"] == "${{ inputs.adp_source_revision }}"
+    assert jobs["product-acceptance"]["secrets"] == "inherit"
+    env = {
+        "PRODUCT_CASES": selected if variant != "none" else "none",
+        "ADP_SOURCE": "a" * 40 if variant != "missing_source" else "",
+        "ADP_CORRELATION": "b" * 64 if variant != "missing_correlation" else "",
+        "ADP_MANUAL_SOURCE": "" if variant != "manual" else "a" * 40,
+        "DEPLOY_ENVIRONMENT": "dev" if variant != "staging" else "staging",
+        "REQUIRED_JOBS": json.dumps(
+            {name: {"result": "skipped" if variant == "skipped_deploy" and name == "deploy-backend" else "success"} for name in guard["needs"]}
+        ),
+    }
+    result = subprocess.run(["/bin/bash", "-c", guard["steps"][0]["run"]], env=env, capture_output=True)
+    assert (result.returncode == 0) == (variant == "selected"), result.stderr
 
 
 def test_frontend_context_reaches_the_signed_store_and_workflow_receipt(evidence):

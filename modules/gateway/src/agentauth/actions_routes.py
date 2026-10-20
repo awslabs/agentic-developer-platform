@@ -176,7 +176,7 @@ async def _definition(
 _TRANSPORT_INPUTS = frozenset({"adp_correlation", "adp_source_revision", "adp_definition_revision"})
 
 
-def _inputs_match_defaults(recorded: dict[str, str], defaults: dict[str, str]) -> bool:
+def _inputs_match_defaults(recorded: dict[str, str], defaults: dict[str, str], *, product_cases: str = "none") -> bool:
     """The run used exactly the reviewed defaults for every non-transport input.
 
     The engine dispatches only the transport inputs, so a correlated run must have
@@ -187,6 +187,10 @@ def _inputs_match_defaults(recorded: dict[str, str], defaults: dict[str, str]) -
     recorded value that differs from the default, is not the reviewed run.
     """
     expected = {name: value for name, value in defaults.items() if name not in _TRANSPORT_INPUTS}
+    if product_cases != "none":
+        if defaults.get("product_cases") != "none" or recorded.get("product_cases") != product_cases:
+            return False
+        expected["product_cases"] = product_cases
     actual = {name: value for name, value in recorded.items() if name not in _TRANSPORT_INPUTS}
     return {**expected, **actual} == expected
 
@@ -239,9 +243,14 @@ async def _perform(request: Request, runtime: AgentRuntime, *, workflow: str | N
             rerun_head = run["head_sha"] if own_dispatch and run["head_sha"] != definition else None
         else:
             rerun_head = None
-        await _definition(
+        defaults = await _definition(
             provider, binding, workflow=workflow, revision=definition, branch=branch, token=token, observing_push=automatic_run, head=rerun_head
         )
+        product_cases = getattr(issued, "product_cases", "none")
+        if product_cases != "none" and (
+            run_id is not None or workflow != "gateway-deploy.yml" or defaults.get("environment") != "dev" or defaults.get("product_cases") != "none"
+        ):
+            raise OperationRefusedError("reviewed Product workflow selection is unavailable")
         if inputs:
             raise OperationRefusedError("custom workflow inputs are not admitted")
         current, current_binding, current_execution = await _authority(request, runtime, mutate=True)
@@ -259,6 +268,7 @@ async def _perform(request: Request, runtime: AgentRuntime, *, workflow: str | N
                         "adp_correlation": correlation,
                         "adp_source_revision": source,
                         "adp_definition_revision": definition,
+                        **({"product_cases": product_cases} if product_cases != "none" else {}),
                     },
                 },
             )
@@ -519,7 +529,8 @@ async def _capture_correlated_run(request, runtime, *, execution, binding, raw, 
         or (raw.get("event") == "push" and (context.correlation == execution["invocation_id"]["S"] or context.inputs.get("adp_correlation")))
         or context.source_revision != pins["source_revision"]
         or context.workflow_revision != head
-        or not _inputs_match_defaults(context.inputs, defaults)
+        or (getattr(issued, "product_cases", "none") != "none" and raw.get("event") != "workflow_dispatch")
+        or not _inputs_match_defaults(context.inputs, defaults, product_cases=getattr(issued, "product_cases", "none"))
     ):
         raise OperationRefusedError("correlated context identity is unavailable")
     from src.orchestration.operations_workflow_evidence import record_correlated_workflow

@@ -212,6 +212,39 @@ async def test_operations_grant_is_scoped_and_audited(session, assignment, opera
     assert audit.details["workflows"] == ["gateway-deploy.yml"]
 
 
+async def test_accepted_product_inventory_propagates_to_protected_operations_grant(session, assignment, operations_contract, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from src.orchestration import accepted_node, operations_release_resolution
+    from src.orchestration.models import OrchestrationExecution
+
+    selected = "api_product_lifecycle,api_denial_oracle,api_recovery_cleanup"
+    scalar = session.scalar
+
+    async def current(statement, *args, **kwargs):
+        if statement.column_descriptions[0]["entity"] is OrchestrationExecution:
+            return SimpleNamespace(status="running", cycle=assignment.node.attempts)
+        return await scalar(statement, *args, **kwargs)
+
+    monkeypatch.setattr(session, "scalar", current)
+    monkeypatch.setattr(operations_release_resolution, "operational_execution_pins", AsyncMock(return_value={"source_revision": "a" * 40}))
+
+    async def accepted(_session, _node):
+        return SimpleNamespace(
+            plan_version=1,
+            node=SimpleNamespace(
+                executor=SimpleNamespace(role="operate", persona="operations"),
+                repository_identity=REPO,
+                required_inputs=[SimpleNamespace(source="deployment_workflow:gateway-deploy.yml")],
+                operational_release_binding=SimpleNamespace(product_cases=selected),
+            ),
+        )
+
+    monkeypatch.setattr(accepted_node, "accepted_node_contract", accepted)
+    issued = await authorize_operations_grant(session, execution=assignment.execution, grant=assignment.grant, decision=operations_contract)
+    assert issued.product_cases == selected
+
+
 @pytest.mark.parametrize("identity,issued", [(None, True), (REPO, True), ("someone/else", False)])
 async def test_operations_grant_reads_the_node_repository_identity_as_optional(
     session, assignment, operations_contract, monkeypatch, identity, issued

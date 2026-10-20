@@ -31,6 +31,7 @@ from src.crew.checkpoint_routes import helper_identity, restore_identity
 from src.internal.auth_deps import verify_internal_or_irsa
 from src.internal.persona_model_probe_routes import verify_model_probe_irsa
 from src.internal.route_authority_manifest import classify_internal_route
+from src.products.runtime_proof_routes import require_runtime_proof_role
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -59,6 +60,7 @@ REVIEWED_WRAPPERS: frozenset[object] = frozenset(
     {
         require_agent_transport,
         verify_model_probe_irsa,
+        require_runtime_proof_role,
     }
 )
 

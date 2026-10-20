@@ -21,6 +21,10 @@ name: ADP CI
       - tests/unit/test_regression_stack.py
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('adp-ci-pr-{0}', github.event.pull_request.number) || format('adp-ci-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   gateway-ci:
     uses: ./.github/workflows/gateway-ci.yml
@@ -200,7 +204,7 @@ jobs:
           ruff check .github/scripts/regression_*.py tests/regression tests/unit/test_regression_catalog.py tests/unit/test_regression_stack.py tests/unit/test_environment_smoke.py
           python -m pytest tests/unit/test_regression_catalog.py tests/unit/test_regression_stack.py tests/unit/test_cli_regression.py tests/unit/test_environment_smoke.py -q --disable-socket --timeout=60
   summary:
-    if: ${{ always() }}
+    if: ${{ !cancelled() }}
     needs:
       - gateway-ci
       - agent-context-ci

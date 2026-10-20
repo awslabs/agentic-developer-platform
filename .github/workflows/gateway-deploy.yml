@@ -70,6 +70,14 @@ on:
         required: false
         type: string
         default: ''
+      product_cases:
+        description: 'Reviewed B01 Product acceptance inventory; only accepted operations plan dispatch may select it.'
+        required: false
+        type: choice
+        options:
+          - none
+          - api_product_lifecycle,api_denial_oracle,api_recovery_cleanup
+        default: 'none'
       adp_approved_revision:
         description: 'Assistant rollout approval for non-dev targets only (dev needs none): full 40-hex commit whose protected assistant files this candidate must match (see docs/architecture/assistant-deploy-boundary.md).'
         required: false
@@ -313,6 +321,7 @@ jobs:
           INPUT_CUSTOMER_AWS_LABEL: ${{ inputs.customer_aws_label || '' }}
           INPUT_CUSTOMER_USER_ID: ${{ inputs.customer_user_id || '' }}
           INPUT_ENVIRONMENT: ${{ inputs.environment || 'dev' }}
+          INPUT_PRODUCT_CASES: ${{ inputs.product_cases || 'none' }}
         run: python3 "$RUNNER_TEMP/adp-deployment-evidence/scripts/deployment-workflow-context.py"
       - name: Publish deployment workflow context to S3
         env:
@@ -1404,6 +1413,7 @@ jobs:
           INPUT_CUSTOMER_AWS_LABEL: ${{ inputs.customer_aws_label || '' }}
           INPUT_CUSTOMER_USER_ID: ${{ inputs.customer_user_id || '' }}
           INPUT_ENVIRONMENT: ${{ inputs.environment || 'dev' }}
+          INPUT_PRODUCT_CASES: ${{ inputs.product_cases || 'none' }}
         run: python3 "$RUNNER_TEMP/adp-deployment-evidence/scripts/deployment-workflow-context.py"
       - name: Publish deployment workflow context to S3
         if: needs.deploy-backend.result == 'skipped'
@@ -1599,16 +1609,77 @@ jobs:
       (needs.deploy-backend.result == 'success' || needs.deploy-backend.result == 'skipped') &&
       (needs.deploy-frontend.result == 'success' || needs.deploy-frontend.result == 'skipped')
     uses: ./.github/workflows/gateway-smoke.yml
-    # Graceful skip: when the smoke token hasn't been captured yet, the workflow
-    # exits cleanly (token step exits 0 → subsequent steps skip → job succeeds).
-    # Once the token is live and validated, smoke failures WILL fail this run
-    # (which is intentional — regressions should block deploys).
+    # Ordinary releases may skip a missing smoke token; selected Product
+    # acceptance requires the real-token smoke, so an absent token fails this
+    # dependency and prevents Product cases from starting.
     with:
+      require_token: ${{ inputs.product_cases != '' && inputs.product_cases != 'none' }}
       environment: ${{ inputs.environment || 'dev' }}
       account_id: ${{ inputs.account_id || '' }}
       customer_account_id: ${{ inputs.customer_account_id || '' }}
       customer_aws_label: ${{ inputs.customer_aws_label || '' }}
       customer_user_id: ${{ inputs.customer_user_id || '' }}
+
+  product-acceptance-guard:
+    if: always() && inputs.product_cases != '' && inputs.product_cases != 'none'
+    needs: [deploy-backend, deploy-frontend, run-migrations, finalize-pricing, smoke-test]
+    runs-on: arc-runner-org
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Require matched protected Gateway release before Product cases
+        env:
+          PRODUCT_CASES: ${{ inputs.product_cases }}
+          ADP_SOURCE: ${{ inputs.adp_source_revision }}
+          ADP_CORRELATION: ${{ inputs.adp_correlation }}
+          ADP_MANUAL_SOURCE: ${{ inputs.manual_source_revision }}
+          DEPLOY_ENVIRONMENT: ${{ inputs.environment || 'dev' }}
+          REQUIRED_JOBS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          test "$PRODUCT_CASES" = 'api_product_lifecycle,api_denial_oracle,api_recovery_cleanup'
+          test "$DEPLOY_ENVIRONMENT" = dev
+          test -z "$ADP_MANUAL_SOURCE"
+          test -n "$ADP_CORRELATION"
+          [[ "$ADP_SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          python3 - <<'PY'
+          import json
+          import os
+
+          results = json.loads(os.environ['REQUIRED_JOBS'])
+          required = {'deploy-backend', 'deploy-frontend', 'run-migrations', 'finalize-pricing', 'smoke-test'}
+          if set(results) != required or any(results[name]['result'] != 'success' for name in required):
+              raise SystemExit('Product acceptance requires a successful matched Gateway deployment and smoke')
+          PY
+
+  product-cli-evidence:
+    needs: product-acceptance-guard
+    if: inputs.product_cases != '' && inputs.product_cases != 'none'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/eval-cli-uplift.yml
+    secrets: inherit
+    with:
+      target_environment: dev
+      environment: dev
+      expected_revision: ${{ inputs.adp_source_revision }}
+      suites: product-profile
+      product_run_id: ${{ format('product-{0}-{1}', github.run_id, github.run_attempt) }}
+
+  product-acceptance:
+    needs: [product-acceptance-guard, product-cli-evidence]
+    if: inputs.product_cases != '' && inputs.product_cases != 'none'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/gateway-live-tests.yml
+    secrets: inherit
+    with:
+      target_environment: dev
+      product_cases: ${{ inputs.product_cases }}
+      expected_revision: ${{ inputs.adp_source_revision }}
 
   refresh-dev-box-controller:
     permissions:

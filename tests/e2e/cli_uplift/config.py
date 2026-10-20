@@ -247,6 +247,15 @@ def validate(config):
                 "Dev Box live fixture requires exact target identity, template, profile and bounded budget",
             )
 
+    if result.get("internal_invoke_url") is not None:
+        require(
+            isinstance(result["internal_invoke_url"], str)
+            and re.fullmatch(
+                rf"https://[a-z0-9]+\.execute-api\.{re.escape(result['region'])}\.amazonaws\.com/[A-Za-z0-9_-]+",
+                result["internal_invoke_url"],
+            ),
+            "Protected Product retirement must use a regional execute-api invoke URL",
+        )
     if result.get("gateway_deployment") is not None:
         require(
             isinstance(result["gateway_deployment"], str)
@@ -289,6 +298,13 @@ def validate(config):
         REVISION.match(str(result["expected_revision"])),
         "expected_revision must be a full 40-character commit SHA",
     )
+    if result.get("product_run_id"):
+        require(
+            re.fullmatch(
+                r"product-[1-9][0-9]{0,19}-[1-9][0-9]{0,5}", result["product_run_id"]
+            ),
+            "product_run_id must identify one protected Product run",
+        )
 
     require(str(result["vpc_id"]).startswith("vpc-"), "vpc_id must be a VPC ID")
     require(
@@ -697,6 +713,7 @@ EXAMPLE_PATH = Path(__file__).resolve().parent / "config.example.json"
 # env var -> config key. A dotted key lands inside `github`.
 OVERLAY = {
     "CLI_UPLIFT_EVAL_INSTANCE_PROFILE": "instance_profile",
+    "CLI_UPLIFT_EVAL_INTERNAL_INVOKE_URL": "internal_invoke_url",
     "CLI_UPLIFT_EVAL_SECURITY_GROUP_ID": "instance_security_group_id",
     "CLI_UPLIFT_EVAL_EXPECTED_REVISION": "expected_revision",
     "CLI_UPLIFT_EVAL_GITHUB_ORG": "github.org",
@@ -704,6 +721,7 @@ OVERLAY = {
     "CLI_UPLIFT_EVAL_GITHUB_APP": "github.app_fixture",
     "CLI_UPLIFT_EVAL_SECOND_DESTINATION_ACCOUNT": "second_destination_account",
     "CLI_UPLIFT_EVAL_STATE_BUCKET": "state_bucket",
+    "CLI_UPLIFT_EVAL_PRODUCT_RUN_ID": "product_run_id",
     "CLI_UPLIFT_EVAL_STATE_KMS_KEY_ID": "state_kms_key_id",
     "CLI_UPLIFT_EVAL_DESTINATION_ROLE_ARN": "destination_role_arn",
     "CLI_UPLIFT_EVAL_PROVISIONER_ROLE_ARN": "provisioner_role_arn",

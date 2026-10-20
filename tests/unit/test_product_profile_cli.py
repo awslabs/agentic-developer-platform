@@ -158,7 +158,7 @@ def test_product_cli_packet_handoff_documents_callable_selector_and_private_arti
     assert "CLI_UPLIFT_EVAL_BINDINGS_JSON" in handoff
     assert "CLI_UPLIFT_EVAL_GATEWAY_CATALOG" in handoff
     prose = " ".join(handoff.replace("`", "").split())
-    assert "does not retain or link the private Product artifact" in prose
+    assert "coordinator invokes V03 for that exact run" in prose
     assert "one human accepts or rejects" in prose
     assert '--mode cleanup --config "$EVAL_RUN_CONFIG"' in handoff
     assert '--evaluation-id "$EVALUATION_ID" --restore' in handoff
@@ -810,6 +810,7 @@ def test_private_report_requires_recovery_proof_not_an_extra_cli_command():
     from tests.e2e.cli_uplift import report
 
     document, _matrix, supplied = product_report_fixture()
+    document["product_run_id"] = "product-123456-2"
     document["cases"].append({"id": "PR03-C03", "status": cases.PASSED})
     recovery = {
         "case_id": "PR03-C03",
@@ -821,6 +822,7 @@ def test_private_report_requires_recovery_proof_not_an_extra_cli_command():
         "cleanup_results": [{"kind": "product_fixture", "status": "deleted"}],
     }
     private = report.product_cli_report(document, [*supplied, recovery])
+    assert private["workflow_run_id"] == document["product_run_id"]
     assert not any("PR03-C03 lacks" in failure for failure in private["failures"])
     assert private["attempts"][-1]["cleanup_results"] == recovery["cleanup_results"]
 
@@ -842,11 +844,14 @@ def test_private_cli_report_keeps_real_command_output_separate(tmp_path):
         matrix,
         document["evaluation_id"],
         product_cli_attempts=attempts,
+        product_run_id="product-123456-2",
     )
     private = Path(paths["product_cli_private"])
     assert private.stat().st_mode & 0o777 == 0o600
     payload = json.loads(private.read_text())
     assert payload["surface"] == "installed-cli"
+    assert payload["workflow_run_id"] == "product-123456-2"
+    assert "product_run_id" not in document
     assert payload["requirements_revision"] == "a" * 40
     assert payload["workflow_revision"] == "b" * 40
     assert (

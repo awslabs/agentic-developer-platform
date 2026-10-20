@@ -71,6 +71,12 @@
       "sts get-caller-identity"
     ]
   },
+  "gateway-live-tests.yml/recover_product": {
+    "authority": "existing-oidc",
+    "operations": [
+      "sts get-caller-identity"
+    ]
+  },
   "gateway-ci.yml/build": {
     "authority": "runtime",
     "operations": [

@@ -6593,7 +6593,7 @@ def test_both_e02_identities_and_the_fixture_secret_are_deleted_by_the_sweep(tmp
 # --------------------------------------------------------------------------
 
 
-def onboard_gateway(tmp_path, *, listing=None, created=None, status=201):
+def onboard_gateway(tmp_path, *, listing=None, teams=None, created=None, status=201):
     """Drive the shipped `_onboard` over a recording double of `common.api`.
 
     The script, not a copy of it: `shipped_script` imports from the extracted
@@ -6613,12 +6613,26 @@ def onboard_gateway(tmp_path, *, listing=None, created=None, status=201):
             }
         )
         if method == "GET":
-            answer = (
-                listing
-                if listing is not None
-                else {"users": [{"id": "someone", "team_id": "org-eval-team"}]}
+            if path.endswith("/users"):
+                answer = (
+                    listing
+                    if listing is not None
+                    else {"users": [{"id": "someone", "team_id": "org-eval-team"}]}
+                )
+                return 200, answer
+            assert path.endswith("/teams?page=1&page_size=100")
+            items = (
+                teams
+                if teams is not None
+                else [{"id": "org-eval-team", "org_id": "org-eval"}]
             )
-            return 200, answer
+            return 200, {
+                "items": items,
+                "total": len(items),
+                "page": 1,
+                "page_size": 100,
+                "has_more": False,
+            }
         if status not in expect:
             raise common.RemoteError(
                 f"{path} returned HTTP {status}, expected {expect}"
@@ -6713,6 +6727,7 @@ def test_the_team_is_read_from_the_organization_not_constructed(tmp_path):
     script, _common, config, evidence, calls = onboard_gateway(
         tmp_path,
         listing={"users": [{"id": "u1"}, {"id": "u2", "team_id": "acd514aa-real"}]},
+        teams=[{"id": "acd514aa-real", "org_id": "org-eval"}],
     )
     script._onboard(config, evidence, "<token>")
     posted = next(call for call in calls if call["method"] == "POST")
@@ -6729,11 +6744,11 @@ def test_an_organization_with_no_resolvable_team_fails_loudly(tmp_path):
     to remove.
     """
     script, common, config, evidence, calls = onboard_gateway(
-        tmp_path, listing={"users": []}
+        tmp_path, listing={"users": []}, teams=[]
     )
     with pytest.raises(common.RemoteError) as raised:
         script._onboard(config, evidence, "<token>")
-    assert "no existing team could be resolved" in str(raised.value)
+    assert "No unambiguous, verified organization team" in str(raised.value)
     assert not [call for call in calls if call["method"] == "POST"]
 
 
@@ -6745,12 +6760,15 @@ def test_an_account_bound_to_a_different_login_is_a_failure(tmp_path):
     defect, now silent. So the returned subject is checked against the one that
     asked.
     """
-    script, common, config, evidence, _calls = onboard_gateway(
+    script, common, config, evidence, calls = onboard_gateway(
         tmp_path, created={"id": "adp-user-eval", "cognito_sub": "sub-somebody-else"}
     )
     with pytest.raises(common.RemoteError) as raised:
         script._onboard(config, evidence, "<token>")
     assert "not bound to the login that created it" in str(raised.value)
+
+    assert len([call for call in calls if call["method"] == "POST"]) == 1
+    assert not evidence.get("resources")
 
 
 def test_the_account_is_registered_before_setup_and_every_later_journey(tmp_path):
@@ -7399,6 +7417,182 @@ def store_fixture(clock=None):
     return aws, statestore.S3StateStore(
         aws, "eval-state-bucket", kms_key_id="key-1", clock=clock or (lambda: NOW)
     )
+
+
+def test_private_product_cli_report_is_encrypted_and_bound_to_one_run():
+    aws, store = store_fixture()
+    run_id = "product-12345-1"
+    report = {"workflow_run_id": run_id, "evaluation_id": EVAL_ID, "attempt_id": "one"}
+    reference = store.retain_product_cli(run_id, report)
+    assert reference == f"private:product-v03/{run_id}/{EVAL_ID}/report.json"
+    assert store.product_cli(run_id) == {**report, "artifact_ref": reference}
+    assert store.retain_product_cli(run_id, report) == reference
+    assert len(aws.puts) == 2
+    assert all(
+        put["ServerSideEncryption"] == "aws:kms"
+        and put["ACL"] == "bucket-owner-full-control"
+        and put["SSEKMSKeyId"] == "key-1"
+        for put in aws.puts
+    )
+
+
+@pytest.mark.parametrize("run_id", ["product-12345-2", "../other", "product-0-1"])
+def test_private_product_cli_refuses_wrong_run(run_id):
+    aws, store = store_fixture()
+    with pytest.raises(statestore.StateStoreError):
+        store.retain_product_cli(
+            run_id, {"workflow_run_id": "product-12345-1", "evaluation_id": EVAL_ID}
+        )
+    assert not aws.puts
+
+
+def test_private_product_cli_refuses_missing_tampered_or_replaced_proof():
+    aws, store = store_fixture()
+    run_id = "product-12345-1"
+    with pytest.raises(statestore.StateStoreError, match="No run-bound"):
+        store.product_cli(run_id)
+    report = {"workflow_run_id": run_id, "evaluation_id": EVAL_ID, "attempt_id": "one"}
+    store.retain_product_cli(run_id, report)
+    with pytest.raises(statestore.StateStoreError, match="another attempt"):
+        store.retain_product_cli(run_id, {**report, "attempt_id": "two"})
+    with pytest.raises(statestore.StateStoreError, match="reference differs"):
+        store.retain_product_cli(run_id, {**report, "artifact_ref": "private:other"})
+    key = statestore.product_cli_key(run_id, EVAL_ID)
+    aws.objects[key] = json.dumps({**report, "artifact_ref": "private:wrong"}).encode()
+    with pytest.raises(statestore.StateStoreError, match="missing or mismatched"):
+        store.product_cli(run_id)
+    assert len(aws.puts) == 2
+
+
+def test_private_product_cli_handoff_retains_and_loads_exact_dispatch(tmp_path):
+    from tests.e2e.cli_uplift import product_cli_handoff
+
+    aws, store = store_fixture()
+    run_id = "product-12345-1"
+    source_revision = "a" * 40
+    workflow_revision = "b" * 40
+    report = {
+        "workflow_run_id": run_id,
+        "evaluation_id": EVAL_ID,
+        "status": "passed",
+        "cleanup": "complete",
+        "cleanup_outstanding": [],
+        "source_revision": source_revision,
+        "workflow_revision": workflow_revision,
+    }
+    private_path = tmp_path / "v03-private.json"
+    private_path.write_text(json.dumps(report))
+    reference = product_cli_handoff.retain(
+        store, run_id, private_path, source_revision, workflow_revision
+    )
+    assert reference.startswith("private:product-v03/")
+    dispatch = tmp_path / "dispatch.json"
+    dispatch.write_text(
+        json.dumps(
+            {
+                "run_id": run_id,
+                "expected_revision": source_revision,
+                "workflow_revision": workflow_revision,
+            }
+        )
+    )
+    output = tmp_path / "gateway-private.json"
+    product_cli_handoff.load(store, dispatch, output)
+    assert json.loads(output.read_text()) == {**report, "artifact_ref": reference}
+    assert output.stat().st_mode & 0o777 == 0o600
+    assert all("product-v03" in key or "product-runs" in key for key in aws.objects)
+    dispatch.write_text(json.dumps({"run_id": run_id, "expected_revision": "c" * 40}))
+    with pytest.raises(statestore.StateStoreError, match="differs from dispatch"):
+        product_cli_handoff.load(store, dispatch, output)
+
+
+def test_private_product_cli_handoff_refuses_unretained_or_stale_proof(tmp_path):
+    from tests.e2e.cli_uplift import product_cli_handoff
+
+    _aws, store = store_fixture()
+    run_id = "product-12345-1"
+    dispatch = tmp_path / "dispatch.json"
+    dispatch.write_text(json.dumps({"run_id": run_id}))
+    output = tmp_path / "private.json"
+    with pytest.raises(statestore.StateStoreError, match="No run-bound"):
+        product_cli_handoff.load(store, dispatch, output)
+    assert not output.exists()
+    path = tmp_path / "report.json"
+    path.write_text(
+        json.dumps(
+            {
+                "workflow_run_id": run_id,
+                "evaluation_id": EVAL_ID,
+                "status": "passed",
+                "cleanup": "complete",
+                "cleanup_outstanding": [],
+                "source_revision": "a" * 40,
+                "workflow_revision": "b" * 40,
+            }
+        )
+    )
+    with pytest.raises(statestore.StateStoreError, match="incomplete or mismatched"):
+        product_cli_handoff.retain(store, run_id, path, "c" * 40, "b" * 40)
+    with pytest.raises(statestore.StateStoreError, match="incomplete or mismatched"):
+        product_cli_handoff.retain(store, "product-12345-2", path, "a" * 40, "b" * 40)
+
+
+def test_private_product_cli_workflow_never_publishes_private_report_as_public_artifact():
+    from pathlib import Path
+
+    v03 = Path(".github/workflows/eval-cli-uplift.yml").read_text()
+    gateway = Path(".github/workflows/gateway-live-tests.yml").read_text()
+    assert "product_cli_handoff retain" in v03
+    assert v03.index("product_cli_handoff retain") < v03.index(
+        "Retain sanitized evidence in S3"
+    )
+    assert "product_cli_handoff load" in gateway
+    assert gateway.index("product_cli_handoff load") < gateway.index(
+        "Assemble selected B01 Product inputs"
+    )
+    assert '--output "$RUNNER_TEMP/product-profile-cli.private.json"' in gateway
+    assert (
+        "${{ runner.temp }}/cli-uplift-evidence/product-profile-cli.private.json"
+        not in v03
+    )
+
+
+def test_private_product_run_id_cannot_change_on_resume():
+    selected = {"expected_revision": "a" * 40, "product_run_id": "product-12345-1"}
+    changed = {**selected, "product_run_id": "product-12345-2"}
+    assert runner.fingerprint(selected) != runner.fingerprint(changed)
+
+
+def test_private_product_run_binding_is_validated_in_config():
+    base = config.load("tests/e2e/cli_uplift/config.example.json")
+    selected = config.from_environment(
+        {"CLI_UPLIFT_EVAL_PRODUCT_RUN_ID": "product-12345-1"}, base=base
+    )
+    assert selected["product_run_id"] == "product-12345-1"
+    with pytest.raises(config.ConfigError, match="product_run_id"):
+        config.from_environment(
+            {"CLI_UPLIFT_EVAL_PRODUCT_RUN_ID": "../../another-run"}, base=base
+        )
+
+
+def test_deployment_dispatch_requires_bound_v03_before_product_packet():
+    from pathlib import Path
+
+    import yaml
+
+    document = yaml.safe_load(Path(".github/workflows/gateway-deploy.yml").read_text())
+    jobs = document["jobs"]
+    v03 = jobs["product-cli-evidence"]
+    product = jobs["product-acceptance"]
+    assert v03["needs"] == "product-acceptance-guard"
+    assert v03["uses"] == "./.github/workflows/eval-cli-uplift.yml"
+    assert v03["with"]["target_environment"] == "dev"
+    assert v03["with"]["suites"] == "product-profile"
+    assert v03["with"]["product_run_id"] == (
+        "${{ format('product-{0}-{1}', github.run_id, github.run_attempt) }}"
+    )
+    assert v03["with"]["expected_revision"] == "${{ inputs.adp_source_revision }}"
+    assert product["needs"] == ["product-acceptance-guard", "product-cli-evidence"]
 
 
 def test_durable_state_is_written_encrypted_and_owner_only():

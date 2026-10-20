@@ -189,6 +189,34 @@ class TestConsolidatedManagedPolicies:
         tight = {group: size for group, size in sizes.items() if size > MANAGED_POLICY_LIMIT - 1024}
         assert not tight, f"consolidated policies within 1,024 chars of the limit: {tight}"
 
+    def test_product_retirement_verifies_only_the_current_instance_role(self):
+        documents = consolidated_documents(*DEV, everything_on=False)
+        get_role = [statement for document in documents.values() for statement in document["Statement"] if "iam:GetRole" in statement["Action"]]
+        assert get_role == [
+            {
+                "Sid": "ProductEvaluatorRoleIdentity",
+                "Effect": "Allow",
+                "Action": ["iam:GetRole"],
+                "Resource": "arn:aws:iam::123456789012:role/adp-*-instance",
+                "Condition": {"StringEquals": {"iam:ResourceTag/adp:managed-by": "evaluator-setup"}},
+            },
+            {
+                "Sid": "ProductLegacyEvaluatorRoleIdentity",
+                "Effect": "Allow",
+                "Action": ["iam:GetRole"],
+                "Resource": "arn:aws:iam::123456789012:role/adp-cli-uplift-eval-instance",
+                "Condition": {
+                    "StringEquals": {
+                        "iam:ResourceTag/Project": "adp",
+                        "iam:ResourceTag/Environment": "dev",
+                        "iam:ResourceTag/Purpose": "cli-uplift-eval",
+                    }
+                },
+            },
+        ]
+        worst = consolidated_documents(*WORST, everything_on=True)
+        assert not any(statement["Sid"] == "ProductLegacyEvaluatorRoleIdentity" for document in worst.values() for statement in document["Statement"])
+
     def test_three_groups_are_declared_with_the_adp_names(self):
         tf = (GATEWAY_INFRA / "gateway-role-policies.tf").read_text()
         assert 'resource "aws_iam_policy" "gateway_role"' in tf
@@ -411,6 +439,8 @@ class TestStatementsSurviveTheMove:
                 if group == "identity"
                 else set()
             )
+            if group == "agents":
+                added = {"ProductEvaluatorRoleIdentity"}
             assert sorted(sids) == sorted(expected | added), f"{group}: {sorted(set(sids) ^ (expected | added))}"
             assert len(sids) == len(set(sids)), f"{group} repeats a Sid: {sids}"
 

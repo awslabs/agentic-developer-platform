@@ -144,6 +144,7 @@ class OperationalReleaseBinding(BaseModel):
     target: str = Field(min_length=1, max_length=128)
     component: str = Field(min_length=1, max_length=128)
     workflows: list[str] = Field(min_length=1, max_length=16)
+    product_cases: Literal["none", "api_product_lifecycle,api_denial_oracle,api_recovery_cleanup"] = "none"
     definition_predecessor: str | None = None
     default_branch: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 
@@ -158,7 +159,16 @@ class OperationalReleaseBinding(BaseModel):
             raise ValueError("definition predecessor must name a release predecessor")
         if any(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.ya?ml", workflow) is None for workflow in self.workflows):
             raise ValueError("release workflows must be workflow filenames")
+        if self.product_cases != "none" and (self.component != "gateway-backend" or self.workflows != ["gateway-deploy.yml"]):
+            raise ValueError("Product acceptance needs the maintained Gateway deployment binding")
         return self
+
+    @model_serializer(mode="wrap")
+    def _preserve_existing_bindings(self, handler):
+        document = handler(self)
+        if self.product_cases == "none":
+            document.pop("product_cases", None)
+        return document
 
 
 class NodeLineage(BaseModel):

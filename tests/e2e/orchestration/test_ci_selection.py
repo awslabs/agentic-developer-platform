@@ -63,6 +63,19 @@ def live_text() -> str:
     return LIVE_WORKFLOW.read_text(encoding="utf-8")
 
 
+def test_adp_ci_supersedes_only_prior_runs_of_the_same_pull_request():
+    workflow = (WORKFLOWS / "adp-ci.yml").read_text(encoding="utf-8")
+    root_concurrency = workflow.split("\nconcurrency:\n", 1)[1].split("\njobs:\n", 1)[0]
+    assert "github.event_name == 'pull_request'" in root_concurrency
+    assert "github.event.pull_request.number" in root_concurrency
+    assert "github.run_id" in root_concurrency
+    assert "cancel-in-progress: ${{ github.event_name == 'pull_request' }}" in root_concurrency
+    summary = workflow.split("\n  summary:\n", 1)[1].split("\n  security:\n", 1)[0]
+    assert "if: ${{ !cancelled() }}" in summary
+    assert "- gateway-ci" in summary and "- regression-contracts" in summary
+    assert "regression_report.py aggregate" in summary
+
+
 class TestWorkflowsExist:
     def test_offline_workflow_exists(self):
         assert OFFLINE_WORKFLOW.is_file()

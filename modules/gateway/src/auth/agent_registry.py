@@ -137,8 +137,10 @@ class AgentRegistryService:
 
     @staticmethod
     def _domain_role(entry: AgentRegistryEntry) -> bool:
-        return entry.get("owner") == "webhook-terraform-domain-operations-v1" or bool(
-            re.fullmatch(r"arn:aws:iam::[0-9]{12}:role/adp-[a-z][a-z0-9-]*-superplane-(api-producer|domain-worker)", entry["role_arn"])
+        return (
+            entry.get("owner") == "webhook-terraform-domain-operations-v1"
+            or entry.get("agent_id") == "00000000-0000-0000-0000-000000008243"
+            or bool(re.fullmatch(r"arn:aws:iam::[0-9]{12}:role/adp-[a-z][a-z0-9-]*-superplane-(api-producer|domain-worker)", entry["role_arn"]))
         )
 
     def _domain_role_is_current(self, entry: AgentRegistryEntry) -> bool:

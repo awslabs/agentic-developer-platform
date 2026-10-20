@@ -38,6 +38,7 @@ import os
 import shutil
 import tempfile
 from pathlib import Path
+from urllib.parse import quote
 
 import common
 from common import require
@@ -381,7 +382,28 @@ def _onboard(config, evidence, token):
     # (`<org>-team-default`) is not what every org actually has — dev's
     # `adp-platform` does not. Verified live: the constructed name answers 404
     # "Team does not exist in the requested organization".
-    base = "/api/admin/identity/organizations/" + org
+    base = "/api/admin/identity/organizations/" + quote(org, safe="")
+    if config.get("product_cases"):
+        from tests.e2e.product_onboarding.product_profile_api import (
+            PROTECTED_SELECTIONS,
+        )
+
+        require(
+            (evidence.get("login") or {}).get("username") == username
+            and (evidence.get("login") or {}).get("role") == "platform_admin"
+            and config.get("product_workspace_id") == org
+            and config.get("product_cases") in PROTECTED_SELECTIONS,
+            "Product actor is not assigned to its selected evaluation workspace",
+        )
+        _status, workspace = common.api(config, base, token, expect=(200,))
+        require(
+            isinstance(workspace, dict)
+            and workspace.get("id") == org
+            and workspace.get("name") == f"eval-regression-{config['evaluation_id']}"
+            and isinstance(workspace.get("settings"), dict)
+            and workspace["settings"].get("status") != "archived",
+            "Product actor workspace is missing, foreign or retired",
+        )
     _status, listing = common.api(config, base + "/users", token, expect=(200,))
     team = next(
         (
@@ -391,10 +413,36 @@ def _onboard(config, evidence, token):
         ),
         "",
     )
+    _status, team_listing = common.api(
+        config, base + "/teams?page=1&page_size=100", token, expect=(200,)
+    )
     require(
-        team,
-        f"Organization {org} has no user carrying a team, so no existing team could "
-        "be resolved to register this run's identity into",
+        isinstance(team_listing, dict)
+        and isinstance(team_listing.get("items"), list)
+        and team_listing.get("page") == 1
+        and team_listing.get("page_size") == 100
+        and type(team_listing.get("total")) is int
+        and team_listing["total"] == len(team_listing["items"])
+        and team_listing.get("has_more") is False,
+        "The organization's complete team inventory is unavailable",
+    )
+    teams = [
+        row.get("id")
+        for row in team_listing["items"]
+        if isinstance(row, dict)
+        and row.get("org_id") == org
+        and isinstance(row.get("id"), str)
+        and row["id"]
+    ]
+    require(
+        len(teams) == len(team_listing["items"]) and len(teams) == len(set(teams)),
+        "The organization's team inventory is incomplete or inconsistent",
+    )
+    if not team and len(teams) == 1:
+        team = teams[0]
+    require(
+        team in teams,
+        "No unambiguous, verified organization team could be resolved for this identity",
     )
 
     status, created = common.api(
@@ -431,6 +479,122 @@ def _onboard(config, evidence, token):
         "org_id": org,
         "team_id": team,
         "user_id": identifier,
+        "cognito_sub_bound": True,
+    }
+    if "api_denial_oracle" in config.get("product_cases", "").split(","):
+        _register_denial_actor(config, evidence, token, org, team)
+
+
+def _register_denial_actor(config, evidence, token, org, team):
+    run_id = config["evaluation_id"]
+    username = f"{run_id}-product-user@adp-eval.example"
+    require(
+        config.get("product_workspace_id") == org
+        and config.get("credential_secret")
+        == f"adp/cli-uplift-eval/{run_id}-product-fixtures"
+        and evidence["onboard"]["org_id"] == org
+        and evidence["onboard"]["team_id"] == team,
+        "Product denial actor is not bound to the run-owned workspace",
+    )
+    environment = common.clean_env(config)
+    require(
+        common.fixture_secret(config, environment, "non_admin_username") == username,
+        "Product denial actor does not match the private run fixture",
+    )
+    password = common.fixture_secret(config, environment, "non_admin_password")
+    status, login = common.api(
+        config,
+        "/auth/cli/password",
+        token,
+        method="POST",
+        body={"username": username, "password": password},
+        expect=(200,),
+    )
+    require(
+        status == 200
+        and isinstance(login, dict)
+        and isinstance(login.get("access_token"), str)
+        and login["access_token"]
+        and login["access_token"] != token
+        and isinstance(login.get("id_token"), str)
+        and login["id_token"],
+        "Product ordinary actor authentication failed",
+    )
+    try:
+        claims = json.loads(
+            base64.urlsafe_b64decode(login["id_token"].split(".")[1] + "===")
+        )
+        subject = claims["sub"]
+    except (IndexError, KeyError, TypeError, ValueError, UnicodeError, binascii.Error):
+        raise common.RemoteError(
+            "Product ordinary actor has no Cognito subject"
+        ) from None
+    require(
+        isinstance(subject, str) and subject and len(subject) <= 255,
+        "Product ordinary actor has no bounded Cognito subject",
+    )
+    base = "/api/admin/identity/organizations/" + quote(org, safe="") + "/users"
+    _status, prior = common.api(config, base, token, expect=(200,))
+    require(
+        isinstance(prior, dict)
+        and isinstance(prior.get("users"), list)
+        and not any(
+            isinstance(row, dict) and row.get("email") == username
+            for row in prior["users"]
+        ),
+        "Product ordinary actor already has a pending registration",
+    )
+    status, created = common.api(
+        config,
+        base,
+        token,
+        method="POST",
+        body={
+            "email": username,
+            "name": "ADP Product evaluation " + run_id,
+            "role": "member",
+            "team_id": team,
+            "send_invite": False,
+            "cognito_identity": {"username": username, "expected_sub": subject},
+        },
+        expect=(201,),
+    )
+    require(
+        status == 201
+        and isinstance(created, dict)
+        and isinstance(created.get("id"), str)
+        and created["id"]
+        and created.get("cognito_sub") == subject
+        and created.get("email") == username
+        and created.get("org_id") == org
+        and created.get("team_id") == team
+        and created.get("role") == "member",
+        "Product ordinary actor registration did not verify its Cognito identity",
+    )
+    _status, after = common.api(config, base, token, expect=(200,))
+    require(
+        isinstance(after, dict)
+        and isinstance(after.get("users"), list)
+        and len(
+            [
+                row
+                for row in after["users"]
+                if isinstance(row, dict)
+                and row.get("id") == created["id"]
+                and row.get("email") == username
+                and row.get("cognito_sub") == subject
+                and row.get("org_id") == org
+                and row.get("team_id") == team
+                and row.get("role") == "member"
+            ]
+        )
+        == 1,
+        "Product ordinary actor is absent from a fresh canonical read",
+    )
+    evidence["denial_actor"] = {
+        "org_id": org,
+        "user_id": created["id"],
+        "username": username,
         "cognito_sub_bound": True,
     }
 

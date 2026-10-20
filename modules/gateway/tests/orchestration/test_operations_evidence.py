@@ -781,8 +781,18 @@ async def test_bound_repair_preserves_source_definition_and_scope(session, monke
     assert (await session.scalars(select(OrchestrationAction).where(OrchestrationAction.kind == "operations_repair_merge"))).all() == [repair]
 
 
-@pytest.mark.parametrize(("repaired_push", "bound_release"), [(False, False), (True, False), (False, True)])
-async def test_no_pr_runtime_producer_reaches_evidence_conclusion(session, session_factory, monkeypatch, repaired_push, bound_release):  # noqa: F811
+@pytest.mark.parametrize(
+    ("repaired_push", "bound_release", "product_selected"),
+    [(False, False, False), (True, False, False), (False, True, False), (False, True, True)],
+)
+async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
+    session,  # noqa: F811
+    session_factory,  # noqa: F811
+    monkeypatch,
+    repaired_push,
+    bound_release,
+    product_selected,  # noqa: F811
+):
     import hashlib
     from dataclasses import is_dataclass
     from dataclasses import replace as dataclass_replace
@@ -795,6 +805,10 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(session, sessi
     from src.orchestration.review_cycle import CycleBlockedError
 
     monkeypatch.setenv("ADP_ENGINE_OPERATIONS_EXECUTOR", "true")
+    component = "gateway-backend" if product_selected else "gateway-frontend"
+    workflow_name = "gateway-deploy.yml" if product_selected else "deploy.yml"
+    target_name = "gateway" if product_selected else "frontend"
+    selected_cases = "api_product_lifecycle,api_denial_oracle,api_recovery_cleanup"
     node = await prepare(session)
     node.state, node.attempts = "running", 1
     node_id, flow_id = node.id, node.flow_id
@@ -840,15 +854,16 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(session, sessi
     }
     if bound_release:
         release = {
-            "target": "frontend",
+            "target": target_name,
             "connection_id": "fictional-connection",
             "resource_kind": "eks-namespace",
             "resource_id": "fictional-cluster/fictional-namespace",
             "manifest_artifact_revision": manifest_revisions["source_revision"],
             "manifest_definition_revision": manifest_revisions["definition_revision"],
-            "workflow": ".github/workflows/deploy.yml",
-            "component": "gateway-frontend",
+            "workflow": f".github/workflows/{workflow_name}",
+            "component": component,
             "repository": "aws-e/adp",
+            "product_cases": selected_cases if product_selected else "none",
             "accepted_plan_version": 1,
             "receipts": [{"address": "flow/epic/wave/build", "action_id": "merge-1", "merge_sha": accepted_revisions["source_revision"]}],
             "pins": accepted_revisions,
@@ -881,12 +896,12 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(session, sessi
         plan_version=1,
         node=SimpleNamespace(
             executor=SimpleNamespace(role="operate", persona="operations"),
-            evidence_expectations=["runtime_verified:gateway-frontend"],
+            evidence_expectations=[f"runtime_verified:{component}"],
             repository_identity="aws-e/adp",
             required_inputs=[
                 SimpleNamespace(source=prefix + value)
                 for prefix, value in (
-                    ("deployment_workflow:", "deploy.yml"),
+                    ("deployment_workflow:", workflow_name),
                     *(
                         []
                         if bound_release
@@ -900,10 +915,11 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(session, sessi
             ],
             operational_release_binding=SimpleNamespace(
                 repository="aws-e/adp",
-                component="gateway-frontend",
-                target="frontend",
+                component=component,
+                target=target_name,
                 default_branch="main",
-                workflows=["deploy.yml"],
+                workflows=[workflow_name],
+                product_cases=selected_cases if product_selected else "none",
                 predecessors=[SimpleNamespace(address="flow/epic/wave/build")],
             )
             if bound_release
@@ -913,7 +929,7 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(session, sessi
     monkeypatch.setattr("src.orchestration.operations_workflow_evidence.accepted_node_contract", AsyncMock(return_value=contract))
     monkeypatch.setattr("src.orchestration.operations_runtime_evidence.accepted_node_contract", AsyncMock(return_value=contract))
     monkeypatch.setattr("src.orchestration.operations_evidence.accepted_node_contract", AsyncMock(return_value=contract))
-    raw_run = {"id": 42, "run_attempt": 1, "path": ".github/workflows/deploy.yml", "event": "push" if repaired_push else "workflow_dispatch"}
+    raw_run = {"id": 42, "run_attempt": 1, "path": f".github/workflows/{workflow_name}", "event": "push" if repaired_push else "workflow_dispatch"}
     context = WorkflowContext(
         schema_version=1,
         repository_id=123,
@@ -926,11 +942,16 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(session, sessi
         region="us-east-1",
         resource_kind="eks-namespace",
         resource_id="fictional-cluster/fictional-namespace",
-        inputs={"environment": "dev"},
+        inputs={"environment": "dev", **({"product_cases": selected_cases} if product_selected else {})},
         correlation="automatic-push-42" if repaired_push else run_id,
     )
     binding = SimpleNamespace(repo="aws-e/adp", org_id=ORG, provider_repository_id=123, installation_id=42)
-    issued = SimpleNamespace(node_id=node.id, plan_version=1, workflow_allowlist={"deploy.yml"})
+    issued = SimpleNamespace(
+        node_id=node.id,
+        plan_version=1,
+        workflow_allowlist={workflow_name},
+        product_cases=selected_cases if product_selected else "none",
+    )
     execution = {"invocation_id": {"S": run_id}, "persona": {"S": "operations"}, **{key: {"S": value} for key, value in revisions.items()}}
     context_id = await record_correlated_workflow(
         session,
@@ -955,10 +976,10 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(session, sessi
         evidence=TargetEvidence(source="registered-aws-role:fictional-connection", verified_at=now.isoformat()),
     )
     entry = ManifestEntry(
-        entry_id="frontend",
+        entry_id=target_name,
         status=EntryStatus.ENABLED,
         connection_id="fictional-connection",
-        component_selectors=("gateway-frontend",),
+        component_selectors=(component,),
         workflow=WorkflowRef(path=raw_run["path"], definition_revision=manifest_revisions["definition_revision"]),
         artifact_revision=manifest_revisions["source_revision"],
         verification_adapter="gateway-health-verification",
@@ -990,19 +1011,23 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(session, sessi
         account_id=context.account_id,
         region=context.region,
         resource_id=context.resource_id,
-        component="gateway-frontend",
-        image_digest=None,
-        assets={"index.html": "f" * 64},
+        component=component,
+        image_digest="sha256:" + "d" * 64 if product_selected else None,
+        assets={} if product_selected else {"index.html": "f" * 64},
         produced_at=now,
     )
     runtime_component = RuntimeComponent(
-        component="gateway-frontend",
+        component=component,
         actual_revision=revisions["source_revision"],
         artifact_hash="f" * 64,
         healthy=True,
         evidence_ref=reference,
         observed_at=now,
-        asset_count=1,
+        asset_count=0 if product_selected else 1,
+        image_digest="sha256:" + "d" * 64 if product_selected else None,
+        tick_digest="sha256:" + "d" * 64 if product_selected else None,
+        migration_head="head" if product_selected else None,
+        pod_uids=["serving-pod"] if product_selected else [],
     )
     targets = SimpleNamespace(
         resolve=AsyncMock(
@@ -1028,6 +1053,53 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(session, sessi
         release=AsyncMock(return_value=(artifact, "f" * 64, reference)),
     )
     await session.commit()
+    if product_selected:
+        for change in ("issued", "accepted"):
+            if change == "issued":
+                issued.product_cases = "none"
+            else:
+                contract.node.operational_release_binding.product_cases = "none"
+            with pytest.raises(CycleBlockedError, match="operations_runtime_product_selection_changed"):
+                await verify_operations_runtime(
+                    session_factory,
+                    binding=binding,
+                    issued=issued,
+                    execution=execution,
+                    raw_run=raw_run,
+                    context_action_id=context_id,
+                    reauthorize=AsyncMock(),
+                    provider=provider,
+                    targets=targets,
+                    runtime=SimpleNamespace(inspect=lambda *_args, **_kwargs: runtime_component),
+                    manifest_loader=lambda: SimpleNamespace(entries=[entry]),
+                )
+            assert provider.observe.await_count == 0
+            issued.product_cases = selected_cases
+            contract.node.operational_release_binding.product_cases = selected_cases
+        authority.reset_mock()
+        run.context = context.model_copy(update={"inputs": {"environment": "dev", "product_cases": "none"}})
+        with pytest.raises(CycleBlockedError, match="operations_runtime_run_changed"):
+            await verify_operations_runtime(
+                session_factory,
+                binding=binding,
+                issued=issued,
+                execution=execution,
+                raw_run=raw_run,
+                context_action_id=context_id,
+                reauthorize=AsyncMock(),
+                provider=provider,
+                targets=targets,
+                runtime=SimpleNamespace(inspect=lambda *_args, **_kwargs: runtime_component),
+                manifest_loader=lambda: SimpleNamespace(entries=[entry]),
+            )
+        run.context = context
+        targets.resolve.reset_mock()
+        targets.resolve.side_effect = [
+            SimpleNamespace(physical=physical),
+            SimpleNamespace(physical=physical, observation=runtime_component),
+        ]
+        provider.observe.reset_mock()
+        authority.reset_mock()
     receipt_id = await verify_operations_runtime(
         session_factory,
         binding=binding,
@@ -1042,6 +1114,8 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(session, sessi
         manifest_loader=lambda: SimpleNamespace(entries=[entry]),
     )
     assert receipt_id is not None
+    if product_selected:
+        assert provider.observe.await_args.kwargs["inputs"] == {"product_cases": selected_cases}
     targets.resolve.side_effect = [
         SimpleNamespace(physical=physical),
         SimpleNamespace(physical=physical, observation=runtime_component),

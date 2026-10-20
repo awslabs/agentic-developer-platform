@@ -12,6 +12,14 @@ mock_provider "aws" {
     defaults = { arn = "arn:aws:s3:::adp-eval-staging-test-000000000101" }
   }
 }
+override_data {
+  target = data.aws_ssm_parameter.gateway_internal_invoke_url
+  values = { value = "https://abc123.execute-api.us-east-1.amazonaws.com/staging" }
+}
+override_data {
+  target = data.aws_ssm_parameter.agent_registry_table
+  values = { value = "adp-staging-agent-registry" }
+}
 variables {
   config = {
     account         = "000000000101", region = "us-east-1", repository = "example/adp", target = "staging",
@@ -49,6 +57,35 @@ run "scoped_identity_and_lifecycle" {
     error_message = "The instance may read only its designated fixture secret."
   }
   assert {
+    condition = jsondecode(aws_iam_role_policy.product_retire[0].policy).Statement == [{
+      Effect   = "Allow", Action = ["execute-api:Invoke"],
+      Resource = "arn:aws:execute-api:us-east-1:000000000101:abc123/staging/POST/internal/v1/product-evaluation/retire"
+    }] && length([for statement in jsondecode(aws_iam_role_policy.evaluator[0].policy).Statement : statement if contains(statement.Action, "execute-api:Invoke")]) == 0
+    error_message = "Only the instance can invoke the exact protected Product retirement method."
+  }
+  assert {
+    condition     = aws_iam_role.instance[0].tags["adp:managed-by"] == "evaluator-setup"
+    error_message = "The Gateway's tagged role-identity read must match the evaluator instance."
+  }
+  assert {
+    condition = (
+      jsondecode(aws_dynamodb_table_item.product_evaluator[0].item).agent_id.S == "00000000-0000-0000-0000-000000008243" &&
+      jsondecode(aws_dynamodb_table_item.product_evaluator[0].item).iam_role_id.S == aws_iam_role.instance[0].unique_id &&
+      jsondecode(aws_dynamodb_table_item.product_evaluator[0].item).credential_scopes.SS == ["internal:product-fixture:retire"]
+    )
+    error_message = "Retirement must be granted only to the current registered instance role."
+  }
+  assert {
+    condition = (
+      aws_eks_access_policy_association.gateway_view[0].policy_arn == "arn:aws:eks::aws:cluster-access-policy/AmazonEKSViewPolicy" &&
+      aws_eks_access_policy_association.gateway_view[0].principal_arn == aws_iam_role.evaluator[0].arn &&
+      aws_eks_access_policy_association.gateway_view[0].cluster_name == var.config.cluster &&
+      one(aws_eks_access_policy_association.gateway_view[0].access_scope).type == "namespace" &&
+      one(aws_eks_access_policy_association.gateway_view[0].access_scope).namespaces == toset([var.config.namespace])
+    )
+    error_message = "Gateway observation must use namespace-scoped read-only EKS authority."
+  }
+  assert {
     condition     = aws_eks_access_entry.evaluator[0].kubernetes_groups == toset(["adp:evaluator:${var.config.prefix}"])
     error_message = "Gateway access must use the dedicated observer group."
   }
@@ -74,7 +111,7 @@ run "remove_credentials_retain_evidence_and_shared_provider" {
   command = apply
   variables { credentials_enabled = false }
   assert {
-    condition     = length(aws_iam_role.evaluator) == 0 && length(aws_iam_role.instance) == 0 && length(aws_iam_instance_profile.instance) == 0 && length(aws_eks_access_entry.evaluator) == 0 && length(aws_iam_role_policy.evaluator) == 0 && length(aws_iam_role_policy.instance) == 0 && length(aws_iam_role_policy_attachment.ssm) == 0
+    condition     = length(aws_iam_role.evaluator) == 0 && length(aws_iam_role.instance) == 0 && length(aws_iam_instance_profile.instance) == 0 && length(aws_eks_access_entry.evaluator) == 0 && length(aws_eks_access_policy_association.gateway_view) == 0 && length(aws_iam_role_policy.evaluator) == 0 && length(aws_iam_role_policy.instance) == 0 && length(aws_iam_role_policy.product_retire) == 0 && length(aws_dynamodb_table_item.product_evaluator) == 0 && length(aws_iam_role_policy_attachment.ssm) == 0
     error_message = "Deletion must remove all evaluator credentials and EKS access."
   }
   assert {

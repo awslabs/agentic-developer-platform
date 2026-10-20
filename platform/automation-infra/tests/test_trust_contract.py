@@ -467,13 +467,38 @@ def test_every_security_ledger_job_assumes_scan_identity_before_aws():
 
 
 def test_post_deploy_and_scheduled_checks_have_independent_credentials():
-    for filename, name in [('gateway-smoke.yml', 'smoke'), ('gateway-live-tests.yml', 'live')]:
-        job = yaml.safe_load((ROOT / '.github/workflows' / filename).read_text())['jobs'][name]
+    checks_action = 'awslabs/agentic-developer-platform/.github/actions/trusted-checks@1c750b906b46b7806a2363a5e47dcfed92fac918'
+    smoke = yaml.safe_load((ROOT / '.github/workflows/gateway-smoke.yml').read_text())['jobs']['smoke']
+    live = yaml.safe_load((ROOT / '.github/workflows/gateway-live-tests.yml').read_text())['jobs']['live']
+    for job in (smoke, live):
         assert job['if'] == "github.ref == 'refs/heads/main'"
-        assert job['environment'].startswith('adp-checks-')
-        index = next(i for i, s in enumerate(job['steps']) if s.get('uses') == 'awslabs/agentic-developer-platform/.github/actions/trusted-checks@1c750b906b46b7806a2363a5e47dcfed92fac918')
         assert job['permissions']['id-token'] == 'write'
-        assert not any(re.search(r'\baws\s', s.get('run', '')) for s in job['steps'][:index])
+        index = next(i for i, step in enumerate(job['steps']) if step.get('uses') == checks_action)
+        assert not any(re.search(r'\baws\s', step.get('run', '')) for step in job['steps'][:index])
+    assert smoke['environment'].startswith('adp-checks-')
+    selected = "inputs.product_cases != '' && inputs.product_cases != 'none'"
+    ordinary = "inputs.product_cases == '' || inputs.product_cases == 'none'"
+    assert live['environment'] == (
+        "${{ (" + selected + ") && 'dev' || "
+        "format('adp-checks-{0}', inputs.target_environment || 'dev') }}"
+    )
+    product_guard = next(step for step in live['steps'] if step.get('name') == 'Require protected Product evaluator configuration')
+    assert product_guard['if'] == selected
+    assert product_guard['env']['PRODUCT_TARGET_ENV'] == "${{ inputs.target_environment || 'dev' }}"
+    assert '[ "$PRODUCT_TARGET_ENV" != dev ]' in product_guard['run']
+    assert live['steps'].index(product_guard) < next(
+        i for i, step in enumerate(live['steps']) if step.get('name') == 'Assume scoped Product evaluator identity'
+    )
+    checks_step = next(step for step in live['steps'] if step.get('uses') == checks_action)
+    evaluator = next(step for step in live['steps'] if step.get('name') == 'Assume scoped Product evaluator identity')
+    assert checks_step['if'] == ordinary
+    assert evaluator['if'] == selected
+    assert evaluator['with']['role-to-assume'] == '${{ secrets.AWS_CLI_UPLIFT_EVAL_ROLE_ARN }}'
+    assert evaluator['with']['unset-current-credentials'] is True
+    assert evaluator['with']['role-chaining'] is False
+    assert next(step for step in live['steps'] if step.get('id') == 'product')['if'] == selected
+    assert next(step for step in live['steps'] if step.get('id') == 'tests')['if'] == ordinary
+    assert not any(re.search(r'\baws\s', step.get('run', '')) for step in live['steps'][:live['steps'].index(evaluator)])
     callers = yaml.safe_load((ROOT / '.github/workflows/gateway-deploy.yml').read_text())['jobs']
     for name in ['smoke-test', 'run-migrations']:
         caller = callers[name]

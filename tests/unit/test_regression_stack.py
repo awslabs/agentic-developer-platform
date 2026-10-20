@@ -465,6 +465,39 @@ def test_live_mutation_boundary_requires_known_outcome(tmp_path, outcome, expect
                 assert output.read_text().strip() == f"cleanup_ok={expected}"
 
 
+@pytest.mark.parametrize(
+    "selected,product_outcome,cleanup_ok,expected",
+    [
+        ("false", "", "", "true"),
+        ("false", "skipped", "", "true"),
+        ("false", "failure", "true", "false"),
+        ("unknown", "", "", "false"),
+        ("true", "success", "true", "true"),
+        ("true", "success", "", "false"),
+        ("true", "success", "false", "false"),
+        ("true", "skipped", "true", "false"),
+        ("true", "failure", "true", "false"),
+        ("true", "cancelled", "true", "false"),
+        ("true", "", "true", "false"),
+        ("true", "unknown", "true", "false"),
+    ],
+)
+def test_product_live_boundary_requires_execution_and_verified_cleanup(
+    tmp_path, selected, product_outcome, cleanup_ok, expected,
+):
+    boundary = next(step for step in workflow("gateway-live-tests.yml")["jobs"]["live"]["steps"]
+                    if step.get("id") == "boundary")
+    output = tmp_path / "output"
+    subprocess.run(
+        ["bash", "-e", "-c", boundary["run"]],
+        check=True,
+        env={**os.environ, "TEST_OUTCOME": "success", "PRODUCT_SELECTED": selected,
+             "PRODUCT_OUTCOME": product_outcome, "PRODUCT_CLEANUP_OK": cleanup_ok,
+             "GITHUB_OUTPUT": str(output)},
+    )
+    assert output.read_text().strip() == f"cleanup_ok={expected}"
+
+
 @pytest.mark.parametrize("expected", ["a" * 40, "b" * 40, "invalid"])
 def test_snapshot_requires_triggering_gateway_revision(tmp_path, monkeypatch, expected):
     from tests.e2e.cli_regression import prepare

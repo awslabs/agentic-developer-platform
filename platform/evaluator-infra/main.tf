@@ -67,9 +67,27 @@ resource "aws_iam_role" "evaluator" {
     } }
   }] })
 }
+data "aws_ssm_parameter" "gateway_internal_invoke_url" {
+  count = var.credentials_enabled ? 1 : 0
+  name  = "/adp/${local.c.target}/gateway/apigw-invoke-url"
+}
+
+data "aws_ssm_parameter" "agent_registry_table" {
+  count = var.credentials_enabled ? 1 : 0
+  name  = "/adp/${local.c.target}/gateway/agent-registry-table"
+}
+
+locals {
+  gateway_internal_invoke_match = var.credentials_enabled ? regexall(
+    "^https://([a-z0-9]+)\\.execute-api\\.${local.c.region}\\.amazonaws\\.com/([A-Za-z0-9_-]+)$",
+    nonsensitive(data.aws_ssm_parameter.gateway_internal_invoke_url[0].value)
+  ) : []
+}
+
 resource "aws_iam_role" "instance" {
   count = var.credentials_enabled ? 1 : 0
   name  = "${local.c.prefix}-instance"
+  tags  = { "adp:managed-by" = "evaluator-setup" }
   assume_role_policy = jsonencode({ Version = "2012-10-17", Statement = [{
     Effect = "Allow", Action = "sts:AssumeRole", Principal = { Service = "ec2.amazonaws.com" }
   }] })
@@ -94,6 +112,35 @@ resource "aws_iam_role_policy" "instance" {
     { Effect = "Allow", Action = ["sts:AssumeRole"], Resource = local.c.destination_roles }
   ]) })
 }
+resource "aws_iam_role_policy" "product_retire" {
+  count = var.credentials_enabled ? 1 : 0
+  name  = "protected-product-fixture-retire"
+  role  = aws_iam_role.instance[0].id
+  policy = jsonencode({ Version = "2012-10-17", Statement = [{
+    Effect   = "Allow"
+    Action   = ["execute-api:Invoke"]
+    Resource = "arn:aws:execute-api:${local.c.region}:${local.c.account}:${one(local.gateway_internal_invoke_match)[0]}/${one(local.gateway_internal_invoke_match)[1]}/POST/internal/v1/product-evaluation/retire"
+  }] })
+}
+
+resource "aws_dynamodb_table_item" "product_evaluator" {
+  count      = var.credentials_enabled ? 1 : 0
+  table_name = nonsensitive(data.aws_ssm_parameter.agent_registry_table[0].value)
+  hash_key   = "agent_id"
+  item = jsonencode({
+    agent_id          = { S = "00000000-0000-0000-0000-000000008243" }
+    role_arn          = { S = aws_iam_role.instance[0].arn }
+    iam_role_id       = { S = aws_iam_role.instance[0].unique_id }
+    agent_name        = { S = "product-evaluator-instance" }
+    org_id            = { S = "__product_evaluation__" }
+    team_id           = { S = "__platform__" }
+    scope             = { S = "internal" }
+    owner             = { S = "product-evaluator-terraform-v1" }
+    status            = { S = "active" }
+    credential_scopes = { SS = ["internal:product-fixture:retire"] }
+  })
+}
+
 resource "aws_iam_role_policy" "evaluator" {
   count = var.credentials_enabled ? 1 : 0
   name  = "bounded-evaluation-and-gateway-observer"
@@ -184,6 +231,17 @@ resource "aws_eks_access_entry" "evaluator" {
   principal_arn     = aws_iam_role.evaluator[0].arn
   type              = "STANDARD"
   kubernetes_groups = [local.group]
+}
+resource "aws_eks_access_policy_association" "gateway_view" {
+  count         = var.credentials_enabled ? 1 : 0
+  cluster_name  = aws_eks_access_entry.evaluator[0].cluster_name
+  principal_arn = aws_eks_access_entry.evaluator[0].principal_arn
+  policy_arn    = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSViewPolicy"
+  access_scope {
+    type       = "namespace"
+    namespaces = [local.c.namespace]
+  }
+  depends_on = [aws_eks_access_entry.evaluator]
 }
 output "role_arn" { value = var.credentials_enabled ? aws_iam_role.evaluator[0].arn : null }
 output "instance_profile" { value = var.credentials_enabled ? aws_iam_instance_profile.instance[0].name : null }

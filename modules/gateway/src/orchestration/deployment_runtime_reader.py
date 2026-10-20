@@ -5,7 +5,9 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 import re
+import secrets
 import ssl
 import time
 from datetime import UTC, datetime
@@ -14,6 +16,8 @@ from pathlib import Path
 from urllib.parse import quote, urlencode
 
 import httpx
+from botocore.auth import SigV4Auth
+from botocore.awsrequest import AWSRequest
 from botocore.config import Config
 from botocore.signers import RequestSigner
 from websockets.sync.client import connect
@@ -121,8 +125,9 @@ def eks_token(scoped, cluster):
 
 
 class KubernetesRuntime:
-    def __init__(self, scoped, description, namespace, *, client=None, websocket=connect):
+    def __init__(self, scoped, description, namespace, *, client=None, websocket=connect, proof_invoke_url=None):
         self.scoped, self.description, self.namespace, self.websocket = scoped, description, namespace, websocket
+        self.proof_invoke_url = proof_invoke_url
         self.endpoint = description["endpoint"].rstrip("/")
         require(self.endpoint.startswith("https://"), "deployment_cluster_endpoint_invalid")
         self.tls = ssl.create_default_context(cadata=base64.b64decode(description["certificateAuthority"]["data"]).decode())
@@ -441,9 +446,74 @@ class KubernetesRuntime:
         proof = json.loads(output)
         return uid, proof.get("internal_allowed"), proof.get("external_denied")
 
+    def protected_schema(self, pod):
+        origin = getattr(self, "proof_invoke_url", None) or os.getenv("ADP_RUNTIME_PROOF_INVOKE_URL", "")
+        region = self.scoped.region_name
+        require(
+            re.fullmatch(rf"https://[a-z0-9]+\.execute-api\.{re.escape(region)}\.amazonaws\.com/[A-Za-z0-9_-]+", origin),
+            "deployment_runtime_proof_route_unconfigured",
+        )
+        nonce = secrets.token_hex(32)
+        uid = pod["metadata"]["uid"]
+        body = json.dumps({"pod_uid": uid, "namespace": self.namespace, "nonce": nonce}).encode()
+        url = origin + "/internal/v1/runtime-proof/schema"
+        deadline = time.monotonic() + 30
+        with httpx.Client(timeout=15, follow_redirects=False, trust_env=False) as client:
+            for _ in range(100):
+                require(time.monotonic() < deadline, "deployment_runtime_proof_pod_unreachable")
+                signed = AWSRequest(method="POST", url=url, data=body, headers={"Content-Type": "application/json"})
+                SigV4Auth(self.scoped.get_credentials().get_frozen_credentials(), "execute-api", region).add_auth(signed)
+                with client.stream("POST", url, content=body, headers=dict(signed.headers)) as response:
+                    if response.status_code == 409:
+                        continue
+                    require(response.status_code == 200, "deployment_runtime_proof_unavailable")
+                    raw = bytearray()
+                    for chunk in response.iter_bytes():
+                        require(len(raw) + len(chunk) <= 8192, "deployment_runtime_proof_response_limit")
+                        raw.extend(chunk)
+                try:
+                    proof = json.loads(raw)
+                    observed = datetime.fromisoformat(proof["observed_at"])
+                    require(
+                        proof.get("pod_uid") == uid
+                        and proof.get("namespace") == self.namespace
+                        and proof.get("nonce") == nonce
+                        and observed.tzinfo is not None
+                        and 0 <= (datetime.now(UTC) - observed).total_seconds() <= 30,
+                        "deployment_runtime_proof_identity_mismatch",
+                    )
+                except (ValueError, KeyError, TypeError):
+                    raise CycleBlockedError("deployment_runtime_proof_invalid") from None
+                return proof
+        raise CycleBlockedError("deployment_runtime_proof_pod_unreachable")
+
     def schema(self, pod, *, product=False):
         name, uid = pod["metadata"]["name"], pod["metadata"]["uid"]
         require(bool(re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,252}", name)), "deployment_pod_name_invalid")
+        if product:
+            try:
+                proof = self.protected_schema(pod)
+            except httpx.HTTPError:
+                raise CycleBlockedError("deployment_runtime_proof_unavailable") from None
+        else:
+            proof = self.exec_schema(name)
+        current = self.get(f"/api/v1/namespaces/{quote(self.namespace, safe='')}/pods/{quote(name, safe='')}")
+        require(current.get("metadata", {}).get("uid") == uid and not current["metadata"].get("deletionTimestamp"), "deployment_probe_pod_replaced")
+        heads = proof.get("database_heads")
+        require(isinstance(heads, list) and len(heads) == 1 and heads == proof.get("image_heads"), "deployment_migration_not_at_single_head")
+        require(isinstance(heads[0], str) and 1 <= len(heads[0]) <= 128, "deployment_migration_head_invalid")
+        if product:
+            require(
+                isinstance(proof.get("cli_manifest_sha256"), str)
+                and re.fullmatch(r"[0-9a-f]{64}", proof["cli_manifest_sha256"])
+                and proof.get("product_profile_enabled") in {"true", "false"}
+                and proof.get("product_onboarding_enabled") in {"true", "false"},
+                "deployment_product_probe_incomplete",
+            )
+            return proof
+        return heads[0]
+
+    def exec_schema(self, name):
         path = f"/api/v1/namespaces/{quote(self.namespace, safe='')}/pods/{quote(name, safe='')}/exec"
         query = urlencode(
             [
@@ -482,22 +552,7 @@ class KubernetesRuntime:
                     status = json.loads(message[1:])
                     break
         require(status is not None and status.get("status") == "Success", "deployment_schema_probe_failed")
-        current = self.get(f"/api/v1/namespaces/{quote(self.namespace, safe='')}/pods/{quote(name, safe='')}")
-        require(current.get("metadata", {}).get("uid") == uid and not current["metadata"].get("deletionTimestamp"), "deployment_probe_pod_replaced")
-        proof = json.loads(output)
-        heads = proof.get("database_heads")
-        require(isinstance(heads, list) and len(heads) == 1 and heads == proof.get("image_heads"), "deployment_migration_not_at_single_head")
-        require(isinstance(heads[0], str) and 1 <= len(heads[0]) <= 128, "deployment_migration_head_invalid")
-        if product:
-            require(
-                isinstance(proof.get("cli_manifest_sha256"), str)
-                and re.fullmatch(r"[0-9a-f]{64}", proof["cli_manifest_sha256"])
-                and proof.get("product_profile_enabled") in {"true", "false"}
-                and proof.get("product_onboarding_enabled") in {"true", "false"},
-                "deployment_product_probe_incomplete",
-            )
-            return proof
-        return heads[0]
+        return json.loads(output)
 
     def gateway(self, *, digest, source_revision, account, region, product=None):
         ns = quote(self.namespace, safe="")

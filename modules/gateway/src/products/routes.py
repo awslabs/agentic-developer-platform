@@ -244,6 +244,8 @@ async def create_product(
     async def replay(existing: ProductOperation):
         if existing.request_hash != digest:
             raise HTTPException(409, detail={"code": "idempotency_conflict"})
+        if (existing.receipt or {}).get("fixture_removed") is True:
+            raise HTTPException(410, detail={"code": "fixture_removed"})
         pair = await db.execute(
             select(Product, Project).where(
                 owner_scope(member, actor.org_id),
@@ -1099,6 +1101,18 @@ async def binding_owner(db: AsyncSession, actor: TokenContext, product_id: str, 
     product = await db.scalar(select(Product).where(Product.tenant_id == actor.org_id, Product.id == product_id, ~retired_fixture))
     project = await db.scalar(select(Project).where(Project.tenant_id == actor.org_id, Project.id == project_id))
     if product is None or project is None or product.owner_user_id != member.id or project.owner_user_id != member.id:
+        raise HTTPException(404, detail={"code": "not_found"})
+    retired_fixture = await db.scalar(
+        select(ProductOperation.id)
+        .where(
+            ProductOperation.tenant_id == actor.org_id,
+            ProductOperation.product_id == product_id,
+            ProductOperation.operation == "createProduct",
+            ProductOperation.receipt["fixture_removed"].as_boolean().is_(True),
+        )
+        .limit(1)
+    )
+    if retired_fixture is not None:
         raise HTTPException(404, detail={"code": "not_found"})
     return member, product, project
 

@@ -211,14 +211,18 @@ With `--out-dir "$EVAL_OUT_DIR"`, the sanitized result is
 `$EVAL_OUT_DIR/product-profile-cli.private.json` contains Product CLI command
 arguments, JSON outputs, exit codes, attempt IDs, API readback, pinned hashes
 and cleanup status; the durable recovery state/manifest is private under
-`$EVAL_STATE_DIR`. **The current workflow uploads only sanitized files; it does
-not retain or link the private Product artifact.** #8243 must add protected
-retention and link the real CLI attempt report separately from UI and API
-artifacts in the combined B01 packet, with source/workflow/requirements revisions,
-every AC/attempt and cleanup outcome. A failed, absent or skipped required
-result prevents acceptance. The verification owner publishes that packet after
-reviewed merges and deployed checks; one human accepts or rejects the packet
-revision for `AC-04`/`SCN-04`. This driver does not decide acceptance.
+`$EVAL_STATE_DIR`. The public workflow artifact still contains only sanitized
+files. When a protected V03 call supplies a matching Product run ID,
+the evaluator retains the private CLI report in its encrypted, scoped state bucket. The Gateway packet
+loader can read only the report bound to its selected run and revisions; missing,
+foreign, or unreadable proof leaves the packet incomplete. The protected Gateway delivery coordinator invokes V03 for that exact run
+before Gateway assembles combined B01 evidence; a standalone Gateway selection
+without a matching V03 run refuses. Installed configuration and live execution
+still require verification after reviewed merges. The
+private report references every CLI attempt and cleanup outcome separately from
+UI and API artifacts. A failed, absent or skipped required result prevents
+acceptance. The verification owner publishes that packet after reviewed merges
+and deployed checks; one human accepts or rejects the packet revision for `AC-04`/`SCN-04`. This driver does not decide acceptance.
 
 The `knowledge` checkpoint runs E01 installation, login and E32 knowledge command
 qualification only. It does not start indexing or inference. Engine dispatches

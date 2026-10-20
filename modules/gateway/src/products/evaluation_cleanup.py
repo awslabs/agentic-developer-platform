@@ -141,7 +141,19 @@ async def retire_run_product(db: AsyncSession, manifest: dict) -> dict:
     require(
         all(
             change.actor_id == actor_id
-            and change.project_id in (None, project.id)
+            and (
+                change.project_id == project.id
+                or (
+                    change.project_id is None
+                    and isinstance(change.snapshot, dict)
+                    and isinstance(scopes := change.snapshot.get("scope_snapshots"), dict)
+                    and set(scopes) == {project.id}
+                    and isinstance(scopes[project.id], dict)
+                    and scopes[project.id].get("tenant_id") == tenant_id
+                    and scopes[project.id].get("product_id") == product.id
+                    and scopes[project.id].get("project_id") == project.id
+                )
+            )
             and change.operation_id in {op.id for op in operations}
             and set(change.changed_paths) <= allowed_paths
             for change in changes

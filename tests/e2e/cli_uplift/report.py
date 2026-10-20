@@ -560,6 +560,7 @@ def product_cli_report(document, attempts, cleanup_outstanding=()):
         "surface": "installed-cli",
         "evaluation_id": document["evaluation_id"],
         "attempt_id": document["attempt_id"],
+        "workflow_run_id": document.get("product_run_id"),
         "requirements_revision": document.get("expected_revision"),
         "source_revision": release.get("source_revision"),
         "workflow_revision": release.get("workflow_revision"),
@@ -582,6 +583,7 @@ def write(
     *,
     product_cli_attempts=(),
     cleanup_outstanding=(),
+    product_run_id=None,
 ):
     """Write report.json and results.xml with private permissions.
 
@@ -633,7 +635,9 @@ def write(
     raw_path.chmod(0o600)
     paths = {"report": str(report_path), "junit": str(junit_path)}
     cli_document = product_cli_report(
-        document, product_cli_attempts, cleanup_outstanding
+        {**document, "product_run_id": product_run_id},
+        product_cli_attempts,
+        cleanup_outstanding,
     )
     if cli_document is not None:
         private_path = root / "product-profile-cli.private.json"

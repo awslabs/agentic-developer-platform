@@ -57,6 +57,7 @@ def broker(monkeypatch, request):
                 return SimpleNamespace(json=lambda: self.run)
             return SimpleNamespace(status_code=204)
 
+    Provider.issued = issued
     monkeypatch.setattr(actions_routes, "_authority", authority)
     monkeypatch.setattr(actions_routes, "installation_token", token)
     monkeypatch.setattr(actions_routes, "WorkflowProvider", Provider)
@@ -77,6 +78,56 @@ async def test_dispatch_carries_protected_correlation_and_rechecks_authority(bro
         "adp_definition_revision": "b" * 40,
     }
     assert all("test-token" == request[2]["token"] for request in provider.requests)
+
+
+async def test_accepted_product_inventory_dispatches_only_through_reviewed_gateway_workflow(broker):
+    provider, calls = broker
+    provider.issued.workflow_allowlist = {"gateway-deploy.yml"}
+    provider.issued.product_cases = "api_product_lifecycle,api_denial_oracle,api_recovery_cleanup"
+    provider.workflow = (
+        b"on:\n  workflow_dispatch:\n    inputs:\n      adp_correlation: {}\n"
+        b"      adp_source_revision: {}\n      adp_definition_revision: {}\n"
+        b"      environment:\n        default: dev\n      product_cases:\n        default: none\n"
+    )
+    result = await actions_routes._perform(None, None, workflow="gateway-deploy.yml", run_id=None, inputs={})
+    assert result["dispatched"] is True
+    assert len(calls) == 2
+    assert provider.requests[-1][2]["json"]["inputs"] == {
+        "adp_correlation": "run-1",
+        "adp_source_revision": "a" * 40,
+        "adp_definition_revision": "b" * 40,
+        "product_cases": provider.issued.product_cases,
+    }
+
+
+@pytest.mark.parametrize("environment,selection", [("staging", "none"), ("dev", "api_product_lifecycle"), ("dev", "api_denial_oracle")])
+async def test_accepted_product_inventory_refuses_wrong_workflow_defaults(broker, environment, selection):
+    provider, _calls = broker
+    provider.issued.workflow_allowlist = {"gateway-deploy.yml"}
+    provider.issued.product_cases = "api_product_lifecycle,api_denial_oracle,api_recovery_cleanup"
+    provider.workflow = (
+        b"on:\n  workflow_dispatch:\n    inputs:\n      adp_correlation: {}\n"
+        b"      adp_source_revision: {}\n      adp_definition_revision: {}\n"
+        + f"      environment:\n        default: {environment}\n      product_cases:\n        default: {selection}\n".encode()
+    )
+    with pytest.raises(HTTPException) as error:
+        await actions_routes._perform(None, None, workflow="gateway-deploy.yml", run_id=None, inputs={})
+    assert error.value.status_code == 404
+    assert not any(method == "POST" for method, _path, _options in provider.requests)
+
+
+def test_correlated_product_inventory_requires_exact_selected_input():
+    defaults = {"environment": "dev", "product_cases": "none"}
+    selected = "api_product_lifecycle,api_denial_oracle,api_recovery_cleanup"
+    assert actions_routes._inputs_match_defaults({"environment": "dev", "product_cases": selected}, defaults, product_cases=selected)
+    for recorded in (
+        {"environment": "dev"},
+        {"environment": "dev", "product_cases": "none"},
+        {"environment": "staging", "product_cases": selected},
+        {"environment": "dev", "product_cases": selected, "manual_source_revision": "a" * 40},
+    ):
+        assert not actions_routes._inputs_match_defaults(recorded, defaults, product_cases=selected)
+    assert not actions_routes._inputs_match_defaults({"product_cases": selected}, {"product_cases": selected}, product_cases=selected)
 
 
 async def test_dispatch_rejects_approval_input_even_when_its_value_is_blank(broker):

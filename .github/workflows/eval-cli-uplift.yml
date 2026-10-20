@@ -124,6 +124,11 @@ on:
         required: false
         type: string
         default: dev
+      product_run_id:
+        description: Bound Product workflow run ID for private installed CLI proof
+        required: false
+        type: string
+        default: ""
       expected_revision:
         required: true
         type: string
@@ -331,10 +336,12 @@ jobs:
       CLI_UPLIFT_EVAL_INSTANCE_PROFILE: ${{ vars.CLI_UPLIFT_EVAL_INSTANCE_PROFILE }}
       CLI_UPLIFT_EVAL_SECURITY_GROUP_ID: ${{ vars.CLI_UPLIFT_EVAL_SECURITY_GROUP_ID }}
       CLI_UPLIFT_EVAL_STATE_BUCKET: ${{ vars.CLI_UPLIFT_EVAL_STATE_BUCKET }}
+      CLI_UPLIFT_EVAL_PRODUCT_RUN_ID: ${{ inputs.product_run_id }}
       CLI_UPLIFT_EVAL_STATE_KMS_KEY_ID: ${{ vars.CLI_UPLIFT_EVAL_STATE_KMS_KEY_ID }}
       CLI_UPLIFT_EVAL_DESTINATION_ROLE_ARN: ${{ vars.CLI_UPLIFT_EVAL_DESTINATION_ROLE_ARN }}
       CLI_UPLIFT_EVAL_PROVISIONER_ROLE_ARN: ${{ vars.CLI_UPLIFT_EVAL_PROVISIONER_ROLE_ARN }}
       CLI_UPLIFT_EVAL_CREDENTIAL_SECRET_NAME: ${{ vars.CLI_UPLIFT_EVAL_CREDENTIAL_SECRET_NAME }}
+      CLI_UPLIFT_EVAL_INTERNAL_INVOKE_URL: ${{ vars.CLI_UPLIFT_EVAL_INTERNAL_INVOKE_URL }}
       CLI_UPLIFT_EVAL_CAP_DISABLED_FEATURE: ${{ vars.CLI_UPLIFT_EVAL_CAP_DISABLED_FEATURE }}
       CLI_UPLIFT_EVAL_CAP_ENABLED_FEATURE: ${{ vars.CLI_UPLIFT_EVAL_CAP_ENABLED_FEATURE }}
       CLI_UPLIFT_EVAL_CAP_DISABLED_OPERATION: ${{ vars.CLI_UPLIFT_EVAL_CAP_DISABLED_OPERATION }}
@@ -640,6 +647,18 @@ jobs:
           fi
           echo "No evaluation instances outstanding."
 
+      - name: Retain private installed Product CLI proof
+        if: inputs.product_run_id != ''
+        env:
+          PRODUCT_RUN_ID: ${{ inputs.product_run_id }}
+          PRODUCT_SOURCE_REVISION: ${{ inputs.expected_revision }}
+        run: >-
+          python -m tests.e2e.cli_uplift.product_cli_handoff retain
+          --run-id "$PRODUCT_RUN_ID"
+          --report "$EVAL_OUT_DIR/product-profile-cli.private.json"
+          --source-revision "$PRODUCT_SOURCE_REVISION"
+          --workflow-revision "$GITHUB_SHA"
+
       - name: Retain sanitized evidence in S3
         # Use the workflow's publisher even when testing an older application source.
         # Only these sanitized files are eligible; private state and credentials stay out.
@@ -712,10 +731,12 @@ jobs:
       CLI_UPLIFT_EVAL_INSTANCE_PROFILE: ${{ vars.CLI_UPLIFT_EVAL_INSTANCE_PROFILE }}
       CLI_UPLIFT_EVAL_SECURITY_GROUP_ID: ${{ vars.CLI_UPLIFT_EVAL_SECURITY_GROUP_ID }}
       CLI_UPLIFT_EVAL_STATE_BUCKET: ${{ vars.CLI_UPLIFT_EVAL_STATE_BUCKET }}
+      CLI_UPLIFT_EVAL_PRODUCT_RUN_ID: ${{ inputs.product_run_id }}
       CLI_UPLIFT_EVAL_STATE_KMS_KEY_ID: ${{ vars.CLI_UPLIFT_EVAL_STATE_KMS_KEY_ID }}
       CLI_UPLIFT_EVAL_DESTINATION_ROLE_ARN: ${{ vars.CLI_UPLIFT_EVAL_DESTINATION_ROLE_ARN }}
       CLI_UPLIFT_EVAL_PROVISIONER_ROLE_ARN: ${{ vars.CLI_UPLIFT_EVAL_PROVISIONER_ROLE_ARN }}
       CLI_UPLIFT_EVAL_CREDENTIAL_SECRET_NAME: ${{ vars.CLI_UPLIFT_EVAL_CREDENTIAL_SECRET_NAME }}
+      CLI_UPLIFT_EVAL_INTERNAL_INVOKE_URL: ${{ vars.CLI_UPLIFT_EVAL_INTERNAL_INVOKE_URL }}
       CLI_UPLIFT_EVAL_CAP_DISABLED_FEATURE: ${{ vars.CLI_UPLIFT_EVAL_CAP_DISABLED_FEATURE }}
       CLI_UPLIFT_EVAL_CAP_ENABLED_FEATURE: ${{ vars.CLI_UPLIFT_EVAL_CAP_ENABLED_FEATURE }}
       CLI_UPLIFT_EVAL_CAP_DISABLED_OPERATION: ${{ vars.CLI_UPLIFT_EVAL_CAP_DISABLED_OPERATION }}

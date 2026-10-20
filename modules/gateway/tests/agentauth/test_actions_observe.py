@@ -101,14 +101,18 @@ async def test_logs_return_only_masked_64kb_tail(read_broker):
 
 
 @pytest.mark.parametrize("approval_input", [False, True])
-async def test_correlated_success_context_is_recorded_only_after_revalidation(monkeypatch, approval_input):
+@pytest.mark.parametrize("product_selection", [False, True])
+async def test_correlated_success_context_is_recorded_only_after_revalidation(monkeypatch, approval_input, product_selection):
     from unittest.mock import AsyncMock
 
     from src.orchestration import operations_runtime_evidence, operations_workflow_evidence
     from src.orchestration.deployment_workflow_provider import WorkflowContext
 
     binding = SimpleNamespace(repo="owner/repo", org_id="org", installation_id=12, provider_repository_id=789)
-    issued = SimpleNamespace(node_id="node-1", workflow_allowlist={"deploy.yml"}, plan_version=1)
+    selected = "api_product_lifecycle,api_denial_oracle,api_recovery_cleanup"
+    issued = SimpleNamespace(
+        node_id="node-1", workflow_allowlist={"deploy.yml"}, plan_version=1, product_cases=selected if product_selection else "none"
+    )
     execution = {
         "invocation_id": {"S": "run-1"},
         "persona": {"S": "operations"},
@@ -140,7 +144,7 @@ async def test_correlated_success_context_is_recorded_only_after_revalidation(mo
         region="us-east-1",
         resource_kind="test-target",
         resource_id="fictional-target",
-        inputs={"environment": "dev"},
+        inputs={"environment": "dev", **({"product_cases": selected} if product_selection else {})},
         correlation="run-1",
     )
     reauthorize = AsyncMock(return_value=(issued, binding, execution))
@@ -150,6 +154,8 @@ async def test_correlated_success_context_is_recorded_only_after_revalidation(mo
     )
     if approval_input:
         workflow += b"      adp_approved_revision:\n        default: ''\n"
+    if product_selection:
+        workflow += b"      product_cases:\n        default: none\n"
     definition_response = SimpleNamespace(
         json=lambda: {
             "type": "file",
@@ -191,6 +197,16 @@ async def test_correlated_success_context_is_recorded_only_after_revalidation(mo
     await verified.await_args.kwargs["reauthorize"]()
     assert verified.await_args.kwargs["context_action_id"] == "action-id"
     assert reauthorize.await_count == 3
+    if product_selection:
+        provider.context.return_value = (context.model_copy(update={"inputs": {"environment": "dev"}}), 99, "f" * 64)
+        with pytest.raises(actions_routes.OperationRefusedError):
+            await actions_routes._capture_correlated_run(None, None, execution=execution, binding=binding, raw=run, provider=provider)
+        assert recorded.await_count == 1
+        run["event"] = "push"
+        with pytest.raises(actions_routes.OperationRefusedError):
+            await actions_routes._capture_correlated_run(None, None, execution=execution, binding=binding, raw=run, provider=provider)
+        assert recorded.await_count == 1
+        return
     run["head_sha"] = "c" * 40
     await actions_routes._capture_correlated_run(None, None, execution=execution, binding=binding, raw=run, provider=provider)
     assert recorded.await_count == 1

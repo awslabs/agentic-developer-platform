@@ -138,6 +138,10 @@ def fingerprint(cfg):
     }
     if cfg.get("gateway_deployment") is not None:
         material["gateway_deployment"] = cfg["gateway_deployment"]
+    if cfg.get("product_cases") is not None:
+        material["product_cases"] = cfg["product_cases"]
+    if cfg.get("product_run_id") is not None:
+        material["product_run_id"] = cfg["product_run_id"]
     return hashlib.sha256(json.dumps(material, sort_keys=True).encode()).hexdigest()
 
 
@@ -234,6 +238,11 @@ def initial_state(cfg, suites, evaluation_id, *, now, fault="none"):
     matrix = cases.new_matrix(suites)
     return {
         "evaluation_id": evaluation_id,
+        **(
+            {"product_run_id": cfg["product_run_id"]}
+            if cfg.get("product_run_id")
+            else {}
+        ),
         "attempt": 1,
         "attempt_id": f"{evaluation_id}-a1",
         "attempts": [
@@ -584,6 +593,7 @@ def publish(document, cfg, out_dir, *, now, run_url=None):
         payload,
         matrix,
         document["evaluation_id"],
+        product_run_id=cfg.get("product_run_id"),
         product_cli_attempts=document.get("product_cli_attempts") or (),
         cleanup_outstanding=document.get("cleanup_outstanding") or (),
     )

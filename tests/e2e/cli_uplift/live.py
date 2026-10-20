@@ -21,6 +21,8 @@ import shlex
 import time
 from urllib.parse import quote
 
+from tests.e2e.product_onboarding.product_profile_api import PROTECTED_SELECTIONS
+
 from . import assistant_fault_control, bundle, cleanup, config
 from . import ports as ports_module
 
@@ -241,6 +243,365 @@ def _run_worker(ssm, cfg, install):
 
     def run(instance_id, purpose, payload, *, manifest=None):
         bundle.require_purpose(purpose)
+        if purpose == "product_cleanup":
+            run_id = payload.get("evaluation_id")
+            workflow_id = payload.get("workflow_run_id")
+            intent = payload.get("product_recovery_intent")
+            outstanding = (
+                manifest.outstanding() if isinstance(manifest, cleanup.Manifest) else []
+            )
+            fixture = [
+                entry
+                for entry in outstanding
+                if entry.get("kind") == "product_fixture"
+                and entry.get("id") == workflow_id
+                and entry.get("prefix") == run_id
+                and entry.get("account") == str(cfg.get("platform_account"))
+                and entry.get("region") == cfg.get("region")
+            ]
+            if (
+                not isinstance(run_id, str)
+                or not re.fullmatch(r"adp-e2e-[0-9]{8}-[0-9]{6}-[a-f0-9]{6}", run_id)
+                or not isinstance(workflow_id, str)
+                or not re.fullmatch(
+                    r"product-[1-9][0-9]{0,19}-[1-9][0-9]{0,5}", workflow_id
+                )
+                or not isinstance(manifest, cleanup.Manifest)
+                or manifest.prefix != run_id
+                or manifest.on_change is None
+                or len(fixture) != 1
+                or fixture[0].get("detail", {}).get("instance_id") != instance_id
+                or not any(
+                    entry.get("kind") == "ec2_instance"
+                    and entry.get("id") == instance_id
+                    and entry.get("account") == str(cfg.get("platform_account"))
+                    and entry.get("region") == cfg.get("region")
+                    for entry in outstanding
+                )
+                or not isinstance(intent, dict)
+                or intent
+                != {
+                    key: fixture[0].get("detail", {}).get(key)
+                    for key in (
+                        "tenant_id",
+                        "actor_id",
+                        "source_revision",
+                        "idempotency_key",
+                    )
+                }
+                | {"run_id": workflow_id}
+                or intent.get("source_revision") != cfg.get("expected_revision")
+                or not isinstance(intent.get("idempotency_key"), str)
+                or not re.fullmatch(
+                    r"product-create-[a-f0-9]{64}", intent["idempotency_key"]
+                )
+                or payload.get("product_run_id") != workflow_id
+                or payload.get("instance_id") != instance_id
+                or payload.get("work_dir") != bundle.REMOTE_DIR
+                or payload.get("internal_invoke_url") != cfg.get("internal_invoke_url")
+                or not isinstance(cfg.get("internal_invoke_url"), str)
+                or not re.fullmatch(
+                    rf"https://[a-z0-9]+\.execute-api\.{re.escape(cfg['region'])}\.amazonaws\.com/[A-Za-z0-9_-]+",
+                    cfg["internal_invoke_url"],
+                )
+                or payload.get("region") != cfg.get("region")
+                or str(payload.get("platform_account"))
+                != str(cfg.get("platform_account"))
+            ):
+                raise ports_module.PortError(
+                    "Product cleanup dispatch needs its original durable intent and owned instance"
+                )
+        if purpose == "product_workspace":
+            run_id = payload.get("evaluation_id")
+            workspace_id = payload.get("product_workspace_id")
+            instance_owned = (
+                any(
+                    entry["kind"] == "ec2_instance"
+                    and entry["id"] == instance_id
+                    and entry.get("account") == str(cfg.get("platform_account"))
+                    and entry.get("region") == cfg.get("region")
+                    for entry in manifest.outstanding()
+                )
+                if isinstance(manifest, cleanup.Manifest)
+                else False
+            )
+            if (
+                not isinstance(manifest, cleanup.Manifest)
+                or manifest.on_change is None
+                or not instance_owned
+                or not isinstance(run_id, str)
+                or not re.fullmatch(r"adp-e2e-[0-9]{8}-[0-9]{6}-[a-f0-9]{6}", run_id)
+                or manifest.prefix != run_id
+                or not isinstance(workspace_id, str)
+                or not re.fullmatch(
+                    re.escape(run_id) + r"-product-[a-f0-9]{24}", workspace_id
+                )
+                or payload.get("product_cases") not in PROTECTED_SELECTIONS
+                or (
+                    payload.get("product_cases") != "api_product_lifecycle"
+                    and payload.get("product_cases") != cfg.get("product_cases")
+                )
+                or payload.get("instance_id") != instance_id
+                or payload.get("work_dir") != bundle.REMOTE_DIR
+                or payload.get("session_ref") != bundle.REMOTE_DIR + "/session.json"
+                or payload.get("gateway_url") != cfg.get("gateway_url")
+                or str(payload.get("platform_account"))
+                != str(cfg.get("platform_account"))
+                or payload.get("region") != cfg.get("region")
+            ):
+                raise ports_module.PortError(
+                    "Product workspace dispatch lacks a durable run-owned target and session"
+                )
+            manifest.record(
+                "adp_org",
+                workspace_id,
+                account=str(cfg["platform_account"]),
+                region=cfg["region"],
+            )
+        if purpose == "product_actor":
+            run_id = payload.get("evaluation_id")
+            workspace_id = payload.get("product_workspace_id")
+            if not isinstance(run_id, str) or not isinstance(workspace_id, str):
+                raise ports_module.PortError(
+                    "Product actor dispatch needs string run and workspace identities"
+                )
+            actor_name = f"{run_id}-product-admin@adp-eval.example"
+            secret_name = f"adp/cli-uplift-eval/{run_id}-product-fixtures"
+            pool = cfg.get("cognito_user_pool_id")
+            denial = "api_denial_oracle" in payload.get("product_cases", "").split(",")
+            ordinary_username = f"{run_id}-product-user@adp-eval.example"
+            required = {
+                ("ec2_instance", instance_id),
+                ("adp_org", workspace_id),
+                ("cognito_user", f"{pool}/{actor_name}"),
+                ("secret", secret_name),
+            }
+            if denial:
+                required.update(
+                    {
+                        ("cognito_user", f"{pool}/{ordinary_username}"),
+                        ("adp_user_email", workspace_id + "/" + ordinary_username),
+                    }
+                )
+            recorded = (
+                {
+                    (entry["kind"], entry["id"])
+                    for entry in manifest.outstanding()
+                    if entry.get("account") == str(cfg.get("platform_account"))
+                    and entry.get("region") == cfg.get("region")
+                }
+                if isinstance(manifest, cleanup.Manifest)
+                else set()
+            )
+            if (
+                not re.fullmatch(r"adp-e2e-[0-9]{8}-[0-9]{6}-[a-f0-9]{6}", run_id)
+                or not re.fullmatch(
+                    re.escape(run_id) + r"-product-[a-f0-9]{24}", workspace_id
+                )
+                or not isinstance(manifest, cleanup.Manifest)
+                or manifest.prefix != run_id
+                or manifest.on_change is None
+                or not required.issubset(recorded)
+                or payload.get("product_cases") not in PROTECTED_SELECTIONS
+                or (
+                    denial
+                    and (
+                        payload.get("product_cases") != cfg.get("product_cases")
+                        or payload.get("non_admin_username") != ordinary_username
+                    )
+                )
+                or payload.get("instance_id") != instance_id
+                or payload.get("gateway_url") != cfg.get("gateway_url")
+                or payload.get("region") != cfg.get("region")
+                or str(payload.get("platform_account"))
+                != str(cfg.get("platform_account"))
+                or payload.get("cognito_user_pool_id") != pool
+                or payload.get("credential_secret") != secret_name
+                or payload.get("created_username") != actor_name
+                or payload.get("session_ref") != bundle.REMOTE_DIR + "/session.json"
+                or payload.get("work_dir") != bundle.REMOTE_DIR + "/product-actor"
+                or not isinstance(payload.get("product_team_id"), str)
+                or not payload["product_team_id"]
+                or payload.get("login_required") is not True
+                or payload.get("admin_challenges_required") is not True
+                or payload.get("admin_setup_required") is not False
+                or not isinstance(payload.get("expected_hashes"), dict)
+                or not payload["expected_hashes"].get("install.sh")
+            ):
+                raise ports_module.PortError(
+                    "Product actor dispatch requires a durable owned workspace, isolated credentials and served release"
+                )
+        if purpose in {"product_probe", "product_v01"}:
+            run_id = payload.get("evaluation_id")
+            inventory = payload.get("product_inventory")
+            recorded = (
+                any(
+                    entry["kind"] == "ec2_instance"
+                    and entry["id"] == instance_id
+                    and entry.get("account") == str(cfg.get("platform_account"))
+                    and entry.get("region") == cfg.get("region")
+                    for entry in manifest.outstanding()
+                )
+                if isinstance(manifest, cleanup.Manifest)
+                else False
+            )
+            if (
+                not isinstance(run_id, str)
+                or not re.fullmatch(r"adp-e2e-[0-9]{8}-[0-9]{6}-[a-f0-9]{6}", run_id)
+                or not isinstance(manifest, cleanup.Manifest)
+                or manifest.prefix != run_id
+                or manifest.on_change is None
+                or not recorded
+                or payload.get("instance_id") != instance_id
+                or payload.get("gateway_url") != cfg.get("gateway_url")
+                or str(payload.get("platform_account"))
+                != str(cfg.get("platform_account"))
+                or payload.get("region") != cfg.get("region")
+                or payload.get("work_dir") != bundle.REMOTE_DIR
+                or payload.get("product_cases") not in PROTECTED_SELECTIONS
+                or payload.get("product_cases") != cfg.get("product_cases")
+                or payload.get("expected_revision") != cfg.get("expected_revision")
+                or not isinstance(inventory, dict)
+                or inventory.get("source_revision") != cfg.get("expected_revision")
+                or not isinstance(inventory.get("digest"), str)
+                or not re.fullmatch(r"sha256:[a-f0-9]{64}", inventory["digest"])
+                or not isinstance(inventory.get("pods"), list)
+                or not inventory["pods"]
+                or len(inventory["pods"]) > 100
+                or not all(
+                    isinstance(pod, dict)
+                    and isinstance(pod.get("uid"), str)
+                    and bool(pod["uid"])
+                    and isinstance(pod.get("address"), str)
+                    and bool(pod["address"])
+                    and pod.get("digest") == inventory["digest"]
+                    for pod in inventory["pods"]
+                )
+                or len({pod["uid"] for pod in inventory["pods"]})
+                != len(inventory["pods"])
+                or len({pod["address"] for pod in inventory["pods"]})
+                != len(inventory["pods"])
+            ):
+                raise ports_module.PortError(
+                    "Product process probe dispatch requires a run-owned instance and observed release"
+                )
+        if purpose == "product_v01":
+            run_id = payload["evaluation_id"]
+            workspace_id = payload.get("product_workspace_id")
+            workflow_id = cfg.get("product_run_id")
+            proof = payload.get("product_probe")
+            inventory = payload["product_inventory"]
+            recorded = {
+                (entry["kind"], entry["id"])
+                for entry in manifest.outstanding()
+                if entry.get("account") == str(cfg.get("platform_account"))
+                and entry.get("region") == cfg.get("region")
+            }
+            intent = [
+                entry
+                for entry in manifest.outstanding()
+                if entry.get("kind") == "product_fixture"
+                and entry.get("id") == workflow_id
+                and entry.get("prefix") == run_id
+                and entry.get("account") == str(cfg.get("platform_account"))
+                and entry.get("region") == cfg.get("region")
+            ]
+            pods = proof.get("pods") if isinstance(proof, dict) else None
+            if (
+                not isinstance(workspace_id, str)
+                or not re.fullmatch(
+                    re.escape(run_id) + r"-product-[a-f0-9]{24}", workspace_id
+                )
+                or not isinstance(workflow_id, str)
+                or not re.fullmatch(
+                    r"product-[1-9][0-9]{0,19}-[1-9][0-9]{0,5}", workflow_id
+                )
+                or payload.get("product_run_id") != workflow_id
+                or payload.get("workflow_run_id") != workflow_id
+                or payload.get("product_cases") != cfg.get("product_cases")
+                or (
+                    "api_denial_oracle" in payload.get("product_cases", "").split(",")
+                    and (
+                        not isinstance(payload.get("product_denial_actor"), dict)
+                        or payload["product_denial_actor"].get("org_id") != workspace_id
+                        or payload["product_denial_actor"].get("username")
+                        != f"{run_id}-product-user@adp-eval.example"
+                        or not isinstance(
+                            payload["product_denial_actor"].get("user_id"), str
+                        )
+                        or not payload["product_denial_actor"]["user_id"]
+                        or payload["product_denial_actor"]["user_id"]
+                        == payload.get("product_actor_id")
+                        or payload["product_denial_actor"].get("cognito_sub_bound")
+                        is not True
+                        or (
+                            "adp_user_email",
+                            workspace_id
+                            + "/"
+                            + payload["product_denial_actor"]["username"],
+                        )
+                        not in recorded
+                    )
+                )
+                or len(intent) != 1
+                or not isinstance(payload.get("product_intent_key"), str)
+                or not re.fullmatch(
+                    r"product-create-[a-f0-9]{64}", payload["product_intent_key"]
+                )
+                or intent[0].get("detail")
+                != {
+                    "tenant_id": workspace_id,
+                    "actor_id": payload.get("product_actor_id"),
+                    "source_revision": cfg.get("expected_revision"),
+                    "idempotency_key": payload["product_intent_key"],
+                    "instance_id": instance_id,
+                    "actor_secret_id": (
+                        f"adp/cli-uplift-eval/{run_id}-product-fixtures"
+                    ),
+                    "actor_cognito_id": (
+                        f"{cfg.get('cognito_user_pool_id')}/{run_id}-product-admin@adp-eval.example"
+                    ),
+                }
+                or ("adp_org", workspace_id) not in recorded
+                or (
+                    "cognito_user",
+                    f"{cfg.get('cognito_user_pool_id')}/{run_id}-product-admin@adp-eval.example",
+                )
+                not in recorded
+                or payload.get("product_actor_session_ref")
+                != bundle.REMOTE_DIR + "/product-actor/session.json"
+                or payload.get("session_ref") != bundle.REMOTE_DIR + "/session.json"
+                or payload["product_actor_session_ref"] == payload["session_ref"]
+                or payload.get("internal_invoke_url") != cfg.get("internal_invoke_url")
+                or not isinstance(cfg.get("internal_invoke_url"), str)
+                or not re.fullmatch(
+                    rf"https://[a-z0-9]+\.execute-api\.{re.escape(cfg['region'])}\.amazonaws\.com/[A-Za-z0-9_-]+",
+                    cfg["internal_invoke_url"],
+                )
+                or not isinstance(proof, dict)
+                or proof.get("success") is not True
+                or proof.get("source_revision") != cfg.get("expected_revision")
+                or not isinstance(pods, list)
+                or len(pods) != len(inventory["pods"])
+                or any(
+                    not isinstance(item, dict)
+                    or item.get("uid") != pod["uid"]
+                    or not isinstance(item.get("schema_sha256"), str)
+                    or not re.fullmatch(r"[a-f0-9]{64}", item["schema_sha256"])
+                    for item, pod in zip(pods, inventory["pods"])
+                )
+                or len({item["schema_sha256"] for item in pods}) != 1
+                or not isinstance(payload.get("other_tenant_id"), str)
+                or payload["other_tenant_id"] == workspace_id
+                or not any(
+                    kind == "adp_user"
+                    and identifier.startswith(payload["other_tenant_id"] + "/")
+                    for kind, identifier in recorded
+                )
+            ):
+                raise ports_module.PortError(
+                    "Product driver dispatch requires the run-owned actor, release proof and protected cleanup"
+                )
         if purpose in {
             "hosted_coding",
             "hosted_chat",
@@ -341,28 +702,195 @@ def _run_worker(ssm, cfg, install):
         commands = [
             "set -eu",
             "umask 077",
-            f"cat > {shlex.quote(remote)} <<'EOF_PAYLOAD'\n"
-            f"{json.dumps(payload)}\nEOF_PAYLOAD",
+            f"trap {shlex.quote('rm -f ' + shlex.quote(remote))} EXIT",
+            (
+                f"cat > {shlex.quote(remote)} <<'EOF_PAYLOAD'\n"
+                f"{json.dumps(payload)}\nEOF_PAYLOAD"
+            ),
             f"chown ec2-user:ec2-user {shlex.quote(remote)}",
             "runuser -l ec2-user -c "
             + shlex.quote(
                 f"python3 {bundle.DISPATCHER} {purpose} {shlex.quote(remote)}"
             ),
-            # Removed even on success: the payload names a fixture secret.
-            f"rm -f {shlex.quote(remote)}",
         ]
-        _, document = ssm.json_result(
+        invocation, document = ssm.json_result(
             instance_id,
             commands,
             purpose=purpose,
             timeout=min(int(cfg.get("timeout_seconds", 240)) * 3, 900),
         )
+        if purpose in {
+            "product_workspace",
+            "product_actor",
+            "product_probe",
+            "product_v01",
+            "product_cleanup",
+        } and (
+            not isinstance(invocation, dict) or invocation.get("Status") != "Success"
+        ):
+            raise ports_module.PortError(
+                "Protected Product dispatch did not complete successfully on the instance"
+            )
+        if purpose == "product_actor":
+            session = document.get("session") if isinstance(document, dict) else None
+            login = document.get("login") if isinstance(document, dict) else None
+            onboard = document.get("onboard") if isinstance(document, dict) else None
+            if (
+                not isinstance(document, dict)
+                or document.get("success") is not True
+                or not isinstance(session, dict)
+                or not isinstance(login, dict)
+                or not isinstance(onboard, dict)
+                or session.get("created_username") != actor_name
+                or session.get("session_ref")
+                != bundle.REMOTE_DIR + "/product-actor/session.json"
+                or session.get("org_id") != workspace_id
+                or not isinstance(session.get("user_id"), str)
+                or not session["user_id"]
+                or login.get("user_id") != session["user_id"]
+                or login.get("org_id") != workspace_id
+                or login.get("role") != "platform_admin"
+                or onboard.get("org_id") != workspace_id
+                or onboard.get("team_id") != payload["product_team_id"]
+                or onboard.get("cognito_sub_bound") is not True
+                or (
+                    denial
+                    and (
+                        not isinstance(document.get("denial_actor"), dict)
+                        or document["denial_actor"].get("org_id") != workspace_id
+                        or document["denial_actor"].get("username") != ordinary_username
+                        or not isinstance(document["denial_actor"].get("user_id"), str)
+                        or not document["denial_actor"]["user_id"]
+                        or document["denial_actor"]["user_id"] == session.get("user_id")
+                        or document["denial_actor"].get("cognito_sub_bound") is not True
+                    )
+                )
+            ):
+                raise ports_module.PortError(
+                    "Product actor login and registration were not verified on the owned instance"
+                )
+        if purpose == "product_probe":
+            observed = document.get("pods") if isinstance(document, dict) else None
+            expected_pods = payload["product_inventory"]["pods"]
+            if (
+                not isinstance(document, dict)
+                or document.get("success") is not True
+                or document.get("source_revision") != cfg["expected_revision"]
+                or (
+                    payload.get("product_cases") != "api_product_lifecycle"
+                    and document.get("product_cases") != payload["product_cases"]
+                )
+                or not isinstance(observed, list)
+                or len(observed) != len(expected_pods)
+                or any(
+                    not isinstance(item, dict)
+                    or not isinstance(pod, dict)
+                    or item.get("uid") != pod.get("uid")
+                    or not isinstance(item.get("schema_sha256"), str)
+                    or not re.fullmatch(r"[a-f0-9]{64}", item["schema_sha256"])
+                    for item, pod in zip(observed, expected_pods)
+                )
+                or len({item["schema_sha256"] for item in observed}) != 1
+            ):
+                raise ports_module.PortError(
+                    "Product process probe did not prove every selected serving pod"
+                )
+        if purpose == "product_cleanup":
+            detail = document.get("detail") if isinstance(document, dict) else None
+            if (
+                not isinstance(document, dict)
+                or document.get("success") is not True
+                or document.get("stage") != "complete"
+                or not isinstance(detail, dict)
+                or detail.get("fixture_removed") is not True
+                or detail.get("run_id") != payload["workflow_run_id"]
+                or not all(
+                    isinstance(detail.get(key), str) and detail[key]
+                    for key in ("product_id", "project_id")
+                )
+            ):
+                raise ports_module.PortError(
+                    "Protected Product cleanup did not verify retirement"
+                )
+        if purpose == "product_v01":
+            lifecycle = (
+                document.get("results", {}).get(
+                    "api_product_lifecycle", document.get("lifecycle")
+                )
+                if isinstance(document, dict)
+                and isinstance(document.get("results"), dict)
+                else None
+            )
+            denial = (
+                document["results"].get("api_denial_oracle")
+                if isinstance(lifecycle, dict)
+                else None
+            )
+            retired = document.get("cleanup") if isinstance(document, dict) else None
+            if "api_recovery_cleanup" in payload["product_cases"].split(","):
+                recovered = (
+                    document["results"].get("api_recovery_cleanup")
+                    if isinstance(document, dict)
+                    and isinstance(document.get("results"), dict)
+                    else None
+                )
+                if (
+                    not isinstance(recovered, dict)
+                    or recovered.get("cleanup_verified") is not True
+                    or recovered.get("shared_unchanged") is not True
+                    or not isinstance(lifecycle, dict)
+                    or recovered.get("product_id") != lifecycle.get("product_id")
+                    or not isinstance(recovered.get("attempts"), list)
+                    or not any(
+                        isinstance(attempt, dict)
+                        and attempt.get("state") == "response_unknown"
+                        for attempt in recovered["attempts"]
+                    )
+                ):
+                    raise ports_module.PortError(
+                        "Product recovery did not return verified interruption and cleanup"
+                    )
+            if (
+                not isinstance(document, dict)
+                or document.get("success") is not True
+                or document.get("stage") != "complete"
+                or not isinstance(document.get("results"), dict)
+                or set(document["results"]) != set(payload["product_cases"].split(","))
+                or not isinstance(lifecycle, dict)
+                or lifecycle.get("revision") != 2
+                or (
+                    "api_denial_oracle" in payload["product_cases"].split(",")
+                    and (
+                        not isinstance(denial, dict)
+                        or denial.get("product_id") != lifecycle.get("product_id")
+                        or denial.get("revision") != 2
+                        or denial.get("history_count") != 2
+                        or denial.get("revocation")
+                        != {
+                            "user_id": payload["product_denial_actor"]["user_id"],
+                            "membership_revoked": True,
+                        }
+                    )
+                )
+                or not isinstance(retired, dict)
+                or retired.get("fixture_removed") is not True
+                or retired.get("run_id") != payload["product_run_id"]
+                or any(
+                    not isinstance(lifecycle.get(field), str)
+                    or not lifecycle[field]
+                    or lifecycle[field] != retired.get(field)
+                    for field in ("product_id", "project_id")
+                )
+            ):
+                raise ports_module.PortError(
+                    "Product driver did not return verified lifecycle and retirement"
+                )
         return document
 
     return run
 
 
-def _admin_fixtures(aws, cfg):
+def _admin_fixtures(aws, cfg, *, product_workspace_id=None):
     """Provision E02's two run-owned identities and the secret carrying them.
 
     E02 asserts a REAL Cognito challenge flow: the CLI must complete
@@ -414,6 +942,9 @@ def _admin_fixtures(aws, cfg):
     So the identity registers its own account, on the instance, immediately after
     the login that proves it — through the product's own onboarding route rather
     than a database write.
+
+    A verified run-owned Product workspace uses a separate administrator in its
+    own tenant; E02's administrator and negative fixture are not reused.
     """
 
     def build(ctx):
@@ -421,6 +952,58 @@ def _admin_fixtures(aws, cfg):
         prefix = ctx["evaluation_id"]
         manifest = ctx["manifest"]
         account, region = str(cfg["platform_account"]), cfg["region"]
+        product = product_workspace_id is not None
+        denial = product and "api_denial_oracle" in cfg.get("product_cases", "").split(
+            ","
+        )
+        actor_suffix = "product-" if product else ""
+        challenge = f"{prefix}-{actor_suffix}admin@adp-eval.example"
+        secret_name = f"adp/cli-uplift-eval/{prefix}-{actor_suffix}fixtures"
+        if product:
+            workspace_evidence = ctx.get("product_workspace_evidence") or {}
+            if (
+                not isinstance(prefix, str)
+                or not re.fullmatch(r"adp-e2e-[0-9]{8}-[0-9]{6}-[a-f0-9]{6}", prefix)
+                or not isinstance(product_workspace_id, str)
+                or not re.fullmatch(
+                    re.escape(prefix) + r"-product-[a-f0-9]{24}", product_workspace_id
+                )
+                or not isinstance(manifest, cleanup.Manifest)
+                or manifest.prefix != prefix
+                or manifest.on_change is None
+                or not isinstance(workspace_evidence, dict)
+                or workspace_evidence.get("success") is not True
+                or workspace_evidence.get("stage") != "complete"
+                or workspace_evidence.get("workspace_id") != product_workspace_id
+                or not isinstance(workspace_evidence.get("team_id"), str)
+                or not workspace_evidence["team_id"]
+                or len(
+                    [
+                        entry
+                        for entry in manifest.outstanding()
+                        if entry["kind"] == "adp_org"
+                        and entry["id"] == product_workspace_id
+                        and entry.get("account") == account
+                        and entry.get("region") == region
+                    ]
+                )
+                != 1
+                or any(
+                    (entry["kind"] == "secret" and entry["id"] == secret_name)
+                    or (
+                        entry["kind"] == "cognito_user"
+                        and entry["id"]
+                        in {
+                            f"{pool}/{challenge}",
+                            f"{pool}/{prefix}-product-user@adp-eval.example",
+                        }
+                    )
+                    for entry in manifest.read().get("resources", [])
+                )
+            ):
+                raise ports_module.PortError(
+                    "Product actor has no durable, verified run-owned workspace"
+                )
         # `adp-e2e-*` so the ownership tag, the bundle grant and the recovery
         # sweep all recognise these as this run's.
         #
@@ -431,9 +1014,7 @@ def _admin_fixtures(aws, cfg):
         # is equally reserved by RFC 2606 and equally undeliverable, which is the
         # property that mattered: combined with MessageAction=SUPPRESS below, no
         # mail is generated and none could be delivered if it were.
-        challenge = f"{prefix}-admin@adp-eval.example"
-        non_admin = f"{prefix}-user@adp-eval.example"
-        secret_name = f"adp/cli-uplift-eval/{prefix}-fixtures"
+        non_admin = f"{prefix}-{actor_suffix}user@adp-eval.example"
 
         # Distinct passwords, generated here and never logged. Each satisfies the
         # pool policy (>=12 chars, upper, lower, digit, symbol) verified live.
@@ -441,7 +1022,7 @@ def _admin_fixtures(aws, cfg):
             return "Ev!" + secrets.token_urlsafe(18) + "9Aa"
 
         temporary, rotated = password(), password()
-        non_admin_password = password()
+        non_admin_password = password() if not product or denial else ""
 
         def create(username, *, role):
             attributes = [
@@ -450,7 +1031,9 @@ def _admin_fixtures(aws, cfg):
                 {"Name": "name", "Value": f"ADP eval {prefix}"},
                 {
                     "Name": "custom:org_id",
-                    "Value": cfg.get("fixture_org_id", "") or "adp-platform",
+                    "Value": product_workspace_id
+                    if product
+                    else cfg.get("fixture_org_id", "") or "adp-platform",
                 },
             ]
             if role:
@@ -462,7 +1045,10 @@ def _admin_fixtures(aws, cfg):
                 f"{pool}/{username}",
                 account=account,
                 region=region,
-                detail={"fixture": "e02", "role": role or "none"},
+                detail={
+                    "fixture": "product" if product else "e02",
+                    "role": role or "none",
+                },
             )
             aws.call(
                 "cognito-idp",
@@ -487,31 +1073,32 @@ def _admin_fixtures(aws, cfg):
             GroupName="admins",
         )
 
-        create(non_admin, role="")
-        # Permanent, so the non-admin authenticates outright: its rejection must
-        # come from authorization, not from an unanswered password challenge.
-        aws.call(
-            "cognito-idp",
-            "admin_set_user_password",
-            UserPoolId=pool,
-            Username=non_admin,
-            Password=non_admin_password,
-            Permanent=True,
-        )
+        if not product or denial:
+            create(non_admin, role="")
+            aws.call(
+                "cognito-idp",
+                "admin_set_user_password",
+                UserPoolId=pool,
+                Username=non_admin,
+                Password=non_admin_password,
+                Permanent=True,
+            )
 
         document = {
             "admin_username": challenge,
             "admin_password": temporary,
             "admin_new_password": rotated,
-            "non_admin_username": non_admin,
-            "non_admin_password": non_admin_password,
         }
+        if not product or denial:
+            document.update(
+                non_admin_username=non_admin, non_admin_password=non_admin_password
+            )
         manifest.record(
             "secret",
             secret_name,
             account=account,
             region=region,
-            detail={"fixture": "e02"},
+            detail={"fixture": "product" if product else "e02"},
         )
         arn = (
             aws.call(
@@ -551,11 +1138,13 @@ def _admin_fixtures(aws, cfg):
 
         # Only the NAME and the usernames leave this function. The passwords stay
         # in the secret, which is the whole point of the indirection.
-        return {
+        fixture = {
             "credential_secret": secret_name,
             "created_username": challenge,
-            "non_admin_username": non_admin,
         }
+        if not product or denial:
+            fixture["non_admin_username"] = non_admin
+        return fixture
 
     return build
 
@@ -1413,6 +2002,163 @@ def _deleters(aws, cfg, http=None, ssm=None):
 
         return delete
 
+    def delete_adp_user_email(http, session):
+        def delete(identifier, *, account=None, region=None):
+            org, separator, email = str(identifier).partition("/")
+            owner = session() or {}
+            prefix = owner.get("prefix") or ""
+            token = owner.get("access_token") or ""
+            if (
+                separator != "/"
+                or not re.fullmatch(r"adp-e2e-[0-9]{8}-[0-9]{6}-[a-f0-9]{6}", prefix)
+                or not re.fullmatch(re.escape(prefix) + r"-product-[a-f0-9]{24}", org)
+                or email != f"{prefix}-product-user@adp-eval.example"
+                or not token
+                or (
+                    account is not None and str(account) != str(cfg["platform_account"])
+                )
+                or (region is not None and region != cfg["region"])
+            ):
+                raise ports_module.PortError(
+                    "Product ordinary user ownership is unavailable"
+                )
+            url = (
+                cfg["gateway_url"].rstrip("/")
+                + "/api/admin/identity/organizations/"
+                + quote(org, safe="")
+                + "/users"
+            )
+            status, listing = http.get(url, token=token, expect=None)
+            if status == 404:
+                return
+            if (
+                status != 200
+                or not isinstance(listing, dict)
+                or not isinstance(listing.get("users"), list)
+            ):
+                raise ports_module.PortError(
+                    "Product ordinary user inventory is unavailable"
+                )
+            matched = [
+                row
+                for row in listing["users"]
+                if isinstance(row, dict) and row.get("email") == email
+            ]
+            if len(matched) > 1 or any(
+                not isinstance(row.get("id"), str)
+                or not row["id"]
+                or row.get("org_id") != org
+                for row in matched
+            ):
+                raise ports_module.PortError(
+                    "Product ordinary user identity is ambiguous"
+                )
+            if not matched:
+                return
+            user_id = matched[0]["id"]
+            delete_status, _ = http.request(
+                url + "/" + quote(user_id, safe=""),
+                method="DELETE",
+                token=token,
+                expect=None,
+            )
+            if delete_status not in (200, 202, 204, 404):
+                raise ports_module.PortError(
+                    "Product ordinary user deletion was refused"
+                )
+            status, after = http.get(url, token=token, expect=None)
+            if (
+                status != 200
+                or not isinstance(after, dict)
+                or not isinstance(after.get("users"), list)
+                or any(
+                    isinstance(row, dict)
+                    and (row.get("id") == user_id or row.get("email") == email)
+                    for row in after["users"]
+                )
+            ):
+                raise ports_module.PortError(
+                    "Product ordinary user deletion was not observed"
+                )
+
+        return delete
+
+    def delete_adp_org(http, session):
+        def delete(identifier, *, account=None, region=None):
+            owner = session() or {}
+            prefix = owner.get("prefix") or ""
+            token = owner.get("access_token") or ""
+            if (
+                not re.fullmatch(r"adp-e2e-[0-9]{8}-[0-9]{6}-[a-f0-9]{6}", prefix)
+                or not isinstance(identifier, str)
+                or not re.fullmatch(
+                    re.escape(prefix) + r"-product-[a-f0-9]{24}", identifier
+                )
+                or not token
+                or (
+                    account is not None and str(account) != str(cfg["platform_account"])
+                )
+                or (region is not None and region != cfg["region"])
+            ):
+                raise ports_module.PortError(
+                    "Product workspace ownership or cleanup identity is unavailable"
+                )
+            url = (
+                cfg["gateway_url"].rstrip("/")
+                + "/api/admin/identity/organizations/"
+                + quote(identifier, safe="")
+            )
+            status, workspace = http.get(url, token=token, expect=None)
+            if status == 404:
+                return
+            if (
+                status != 200
+                or not isinstance(workspace, dict)
+                or workspace.get("id") != identifier
+                or workspace.get("name") != f"eval-regression-{prefix}"
+                or not isinstance(workspace.get("settings"), dict)
+            ):
+                raise ports_module.PortError(
+                    "Product workspace cannot be verified as owned by this run"
+                )
+            if workspace["settings"].get("status") == "archived":
+                return
+            identity_status, identity = http.get(
+                cfg["gateway_url"].rstrip("/") + "/auth/cli/admin-session",
+                token=token,
+                expect=None,
+            )
+            if (
+                identity_status != 200
+                or not isinstance(identity, dict)
+                or identity.get("verified") is not True
+                or identity.get("role") != "platform_admin"
+                or identity.get("user_id") != owner.get("user_id")
+                or identity.get("org_id") != owner.get("org_id")
+            ):
+                raise ports_module.PortError(
+                    "Product workspace retirement requires the original verified administrator"
+                )
+            result, _ = http.request(url, method="DELETE", token=token, expect=None)
+            if result != 204:
+                raise ports_module.PortError(
+                    "Product workspace archive was denied or failed"
+                )
+            status, workspace = http.get(url, token=token, expect=None)
+            if (
+                status != 200
+                or not isinstance(workspace, dict)
+                or workspace.get("id") != identifier
+                or workspace.get("name") != f"eval-regression-{prefix}"
+                or not isinstance(workspace.get("settings"), dict)
+                or workspace["settings"].get("status") != "archived"
+            ):
+                raise ports_module.PortError(
+                    "Product workspace archive was not independently observed"
+                )
+
+        return delete
+
     def delete_connection(http, session):
         """R8: authenticated, ownership-checked deletion of an ADP connection.
 
@@ -1514,9 +2260,21 @@ def _deleters(aws, cfg, http=None, ssm=None):
                 # the deleters already refuse to act without one rather than
                 # reporting a clean sweep over a resource they could not touch.
                 cached.update(document)
-                cached["access_token"] = _vault_token(
-                    ssm, ctx["document"].get("instance_id"), document
+                cached["access_token"] = (
+                    _vault_token(ssm, ctx["document"].get("instance_id"), document)
+                    if ctx.get("product_recovery_session") is None
+                    else ""
                 )
+            recovered = ctx.get("product_recovery_session")
+            if recovered is not None:
+                if recovered.get("prefix") != ctx["evaluation_id"] or any(
+                    recovered.get(field) != document.get(field)
+                    for field in ("user_id", "org_id", "created_username")
+                ):
+                    raise ports_module.PortError(
+                        "Product recovery administrator differs from the original session"
+                    )
+                cached.update(recovered)
 
         def session():
             return cached
@@ -1550,6 +2308,8 @@ def _deleters(aws, cfg, http=None, ssm=None):
             # The ADP account the run registered for its own E02 login. Deleted
             # after the two above, which authenticate as it — see `cleanup.ORDER`.
             "adp_user": delete_adp_user(http, session),
+            "adp_user_email": delete_adp_user_email(http, session),
+            "adp_org": delete_adp_org(http, session),
             # A GitHub App is never deleted by automation: it is either a reused
             # fixture (preserved by design) or it needs an owner's action.
             "github_app": unsupported("github_app"),

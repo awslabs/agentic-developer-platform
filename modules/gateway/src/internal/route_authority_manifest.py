@@ -22,6 +22,7 @@ DIRECT_VERIFIERS = {
     ("src.internal.persona_model_probe_routes", "verify_model_probe_irsa"): "registered_probe_worker",
     ("src.crew.checkpoint_routes", "helper_identity"): "verified_checkpoint_helper",
     ("src.crew.checkpoint_routes", "restore_identity"): "verified_checkpoint_restore",
+    ("src.products.runtime_proof_routes", "require_runtime_proof_role"): "scoped_runtime_observer",
 }
 
 

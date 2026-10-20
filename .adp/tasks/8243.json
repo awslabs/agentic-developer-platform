@@ -1,0 +1,342 @@
+{
+  "version": 2,
+  "issue": 8243,
+  "updated_at": "2026-10-20T08:10:45.366Z",
+  "node_address": "product-onboarding-8141/epic-8141/b01-build/v01",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "recovery",
+      "title": "Recover interrupted writes and remove only run-owned fixtures",
+      "status": "blocked",
+      "taskIds": [
+        "review-production-recovery",
+        "AC-03-t3"
+      ],
+      "completed": 1,
+      "total": 2
+    },
+    {
+      "id": "lifecycle",
+      "title": "Verify that a Product can be created, retried, edited, and read back without provider assets",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c-wire",
+        "AC-01-t2"
+      ],
+      "completed": 1,
+      "total": 2
+    },
+    {
+      "id": "bounded-review-repair",
+      "title": "Repair the assigned regression and preserve both branches during base integration",
+      "status": "in_progress",
+      "taskIds": [
+        "review-runtime-route-authority",
+        "review-ci-regressions",
+        "review-base-1b193d06",
+        "review-base-4ba40ae3",
+        "review-semgrep-ci",
+        "review-base-18435f88"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "denial",
+      "title": "Reject stale or unauthorized access without disclosing or changing Product data",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-t4"
+      ],
+      "completed": 0,
+      "total": 1
+    },
+    {
+      "id": "evidence",
+      "title": "Publish complete, revision-pinned evidence for one human BOLT decision",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-t2",
+        "SCN-04-t1"
+      ],
+      "completed": 0,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "review-production-recovery",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Make cancellation recovery and the complete recovery selector executable",
+      "status": "done",
+      "covers": [
+        "AC-03-t3"
+      ],
+      "files": [],
+      "note": "Carried forward. Focused recovery-workflow tests pass on the newly prepared integration; deployed acceptance remains separate.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover interrupted writes and remove only run-owned fixtures"
+      },
+      "started_at": "2026-10-20T08:10:45.366Z",
+      "finished_at": "2026-10-20T08:10:45.366Z",
+      "run_id": "4636af85-4a8e-5c2f-a937-f0984f3bcc78",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward. Focused recovery-workflow tests pass on the newly prepared integration; deployed acceptance remains separate."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run api_recovery_cleanup against deployed release",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward: assigned verification owner must execute protected live recovery and cleanup after deployment. Not attempted here.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover interrupted writes and remove only run-owned fixtures"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Carried forward: assigned verification owner must execute protected live recovery and cleanup after deployment. Not attempted here."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect Product selector to the maintained Gateway live workflow",
+      "status": "done",
+      "covers": [
+        "AC-01-t2"
+      ],
+      "files": [],
+      "note": "Carried forward. Product workflow tests pass alongside the incoming frontend workflow contract; API and browser scenario registrations are preserved.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Verify that a Product can be created, retried, edited, and read back without provider assets"
+      },
+      "started_at": "2026-10-20T08:10:45.366Z",
+      "finished_at": "2026-10-20T08:10:45.366Z",
+      "run_id": "4636af85-4a8e-5c2f-a937-f0984f3bcc78",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward. Product workflow tests pass alongside the incoming frontend workflow contract; API and browser scenario registrations are preserved."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run api_product_lifecycle on matched deployed release",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Carried forward: post-deployment verification belongs to the assigned verification owner. Local tests do not establish deployed acceptance.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Verify that a Product can be created, retried, edited, and read back without provider assets"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Carried forward: post-deployment verification belongs to the assigned verification owner. Local tests do not establish deployed acceptance."
+    },
+    {
+      "id": "review-runtime-route-authority",
+      "kind": "code",
+      "criterion": "Runtime proof authorization",
+      "title": "Register the runtime proof reader’s exact-role verifier",
+      "status": "done",
+      "covers": [
+        "review-ci-regressions"
+      ],
+      "files": [],
+      "note": "Carried forward. Preserved runtime-proof route registration during conflict resolution; its focused tests pass.",
+      "planStep": {
+        "id": "bounded-review-repair",
+        "title": "Repair the assigned regression and preserve both branches during base integration"
+      },
+      "started_at": "2026-10-20T08:10:45.366Z",
+      "finished_at": "2026-10-20T08:10:45.366Z",
+      "run_id": "4636af85-4a8e-5c2f-a937-f0984f3bcc78",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward. Preserved runtime-proof route registration during conflict resolution; its focused tests pass."
+    },
+    {
+      "id": "review-ci-regressions",
+      "kind": "test",
+      "criterion": "Previously assigned CI regressions",
+      "title": "Repair the reported CI fixtures without weakening production guards",
+      "status": "done",
+      "covers": [
+        "review-runtime-route-authority",
+        "review-production-recovery"
+      ],
+      "files": [],
+      "note": "Prior repair status preserved. Affected local suites pass; current-head CI remains controller-owned.",
+      "planStep": {
+        "id": "bounded-review-repair",
+        "title": "Repair the assigned regression and preserve both branches during base integration"
+      },
+      "started_at": "2026-10-20T08:10:45.366Z",
+      "finished_at": "2026-10-20T08:10:45.366Z",
+      "run_id": "4636af85-4a8e-5c2f-a937-f0984f3bcc78",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair status preserved. Affected local suites pass; current-head CI remains controller-owned."
+    },
+    {
+      "id": "review-base-1b193d06",
+      "kind": "code",
+      "criterion": "Prior base integration",
+      "title": "Preserve both branches during the prepared base integration",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved. This batch does not replace its historical validation with a new claim.",
+      "planStep": {
+        "id": "bounded-review-repair",
+        "title": "Repair the assigned regression and preserve both branches during base integration"
+      },
+      "started_at": "2026-10-20T08:10:45.366Z",
+      "finished_at": "2026-10-20T08:10:45.366Z",
+      "run_id": "4636af85-4a8e-5c2f-a937-f0984f3bcc78",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved. This batch does not replace its historical validation with a new claim."
+    },
+    {
+      "id": "review-base-4ba40ae3",
+      "kind": "code",
+      "criterion": "Prior base integration",
+      "title": "Verify the newly prepared base integration preserves Product behavior",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved. The subsequent integration with base 18435f88 is recorded separately.",
+      "planStep": {
+        "id": "bounded-review-repair",
+        "title": "Repair the assigned regression and preserve both branches during base integration"
+      },
+      "started_at": "2026-10-20T08:10:45.366Z",
+      "finished_at": "2026-10-20T08:10:45.366Z",
+      "run_id": "4636af85-4a8e-5c2f-a937-f0984f3bcc78",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved. The subsequent integration with base 18435f88 is recorded separately."
+    },
+    {
+      "id": "review-semgrep-ci",
+      "kind": "test",
+      "criterion": "Required Semgrep check",
+      "title": "Diagnose and clear the required Semgrep failure",
+      "status": "in_progress",
+      "covers": [],
+      "files": [
+        ".github/scripts/diff_security_findings.py",
+        ".github/security/semgrep-baseline.sarif"
+      ],
+      "note": "Incoming base supplies source-hash-bound baseline reconciliation. Comparing the retained scan now reports 47 stable findings and zero unbaselined high/critical findings; 44 scanner-contract tests pass. Fresh current-head scan confirmation remains with the controller.",
+      "planStep": {
+        "id": "bounded-review-repair",
+        "title": "Repair the assigned regression and preserve both branches during base integration"
+      },
+      "started_at": "2026-10-20T08:10:45.366Z",
+      "finished_at": null,
+      "run_id": "4636af85-4a8e-5c2f-a937-f0984f3bcc78",
+      "attempt": 1,
+      "checkpoint_note": "Incoming base supplies source-hash-bound baseline reconciliation. Comparing the retained scan now reports 47 stable findings and zero unbaselined high/critical findings; 44 scanner-contract tests pass. Fresh current-head scan confirmation remains with the controller."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run api_denial_oracle against deployed release",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward: deployed denial checks belong to the assigned verification owner and were not run here.",
+      "planStep": {
+        "id": "denial",
+        "title": "Reject stale or unauthorized access without disclosing or changing Product data"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Carried forward: deployed denial checks belong to the assigned verification owner and were not run here."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Publish combined live packet with required artifacts and cleanup",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward: evidence owner acts after reviewed merges and protected live execution. No live packet was published.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Publish complete, revision-pinned evidence for one human BOLT decision"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Carried forward: evidence owner acts after reviewed merges and protected live execution. No live packet was published."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Check manual BOLT decision on live packet revision",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward: human B01 owner decides after complete live packet publication. No human acceptance is claimed.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Publish complete, revision-pinned evidence for one human BOLT decision"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Carried forward: human B01 owner decides after complete live packet publication. No human acceptance is claimed."
+    },
+    {
+      "id": "review-base-18435f88",
+      "kind": "code",
+      "criterion": "Resolve all assigned base conflicts while preserving both branches",
+      "title": "Resolve the new base conflicts without losing Product or incoming behavior",
+      "status": "done",
+      "covers": [
+        "review-runtime-route-authority",
+        "AC-01-c-wire",
+        "review-production-recovery"
+      ],
+      "files": [
+        "modules/gateway/scripts/deployment-workflow-context.py",
+        "modules/gateway/src/app.py",
+        "modules/gateway/src/products/evaluation_cleanup.py",
+        "modules/gateway/src/products/evaluation_cleanup_routes.py",
+        "modules/gateway/tests/orchestration/test_deployment_workflow_contract.py",
+        "modules/gateway/tests/products/test_evaluation_cleanup_routes.py",
+        "tests/e2e/product_onboarding/conftest.py"
+      ],
+      "note": "Resolved all six conflicted working-tree files and added four malformed-role refusal regressions. Preserved strict cleanup ownership, incoming role validation, both workflow contracts, and all scenario registrations. Validation: 166 Gateway/workflow/migration tests, 188 driver tests, and four new regression cases passed; lint, formatting, syntax, and diff checks pass. Index staging remains control",
+      "planStep": {
+        "id": "bounded-review-repair",
+        "title": "Repair the assigned regression and preserve both branches during base integration"
+      },
+      "started_at": "2026-10-20T08:10:45.366Z",
+      "finished_at": "2026-10-20T08:10:45.366Z",
+      "run_id": "4636af85-4a8e-5c2f-a937-f0984f3bcc78",
+      "attempt": 1,
+      "checkpoint_note": "Resolved all six conflicted working-tree files and added four malformed-role refusal regressions. Preserved strict cleanup ownership, incoming role validation, both workflow contracts, and all scenario registrations. Validation: 166 Gateway/workflow/migration tests, 188 driver tests, and four new regression cases passed; lint, formatting, syntax, and diff checks pass. Index staging remains control"
+    }
+  ]
+}

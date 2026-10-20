@@ -389,6 +389,24 @@ locals {
   # agents
   # ---------------------------------------------------------------------------
   gateway_role_agents_statements = concat(
+    [
+      {
+        Sid       = "ProductEvaluatorRoleIdentity"
+        Effect    = "Allow"
+        Action    = ["iam:GetRole"]
+        Resource  = "arn:aws:iam::${local.gateway_role_policy_account}:role/adp-*-instance"
+        Condition = { StringEquals = { "iam:ResourceTag/adp:managed-by" = "evaluator-setup" } }
+      },
+    ],
+    var.environment == "dev" ? [{
+      Sid      = "ProductLegacyEvaluatorRoleIdentity"
+      Effect   = "Allow"
+      Action   = ["iam:GetRole"]
+      Resource = "arn:aws:iam::${local.gateway_role_policy_account}:role/adp-cli-uplift-eval-instance"
+      Condition = { StringEquals = {
+        "iam:ResourceTag/Project" = "adp", "iam:ResourceTag/Environment" = "dev", "iam:ResourceTag/Purpose" = "cli-uplift-eval"
+      } }
+    }] : [],
     var.enable_mantle_passthrough ? [
       {
         # Bedrock InvokeModel for the bedrock-mantle / OpenAI passthrough
