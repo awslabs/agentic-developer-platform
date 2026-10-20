@@ -1,0 +1,529 @@
+{
+  "version": 2,
+  "issue": 7034,
+  "updated_at": "2026-10-20T15:10:31.901Z",
+  "node_address": "gateway-performance-7030/epic-7030/capacity/persistent-profile",
+  "flow_id": "79251b14-80aa-4586-8152-c1292f52aba4",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Show where new gateway capacity is delayed",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "P2",
+      "title": "Keep a safe capacity selection across upgrades",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-c2",
+        "AC-02-t1",
+        "AC-02-t2",
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "AC-02-t4"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "P4",
+      "title": "Qualify the policy and normal cooldown on a live target",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-t3",
+        "AC-03-t2",
+        "SCN-02-t2"
+      ],
+      "completed": 0,
+      "total": 3
+    },
+    {
+      "id": "P3",
+      "title": "Return safely to the baseline after demand stops",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "SCN-01-t2",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Capture timestamped scale-out lifecycle and resource observations",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "platform/scripts/gateway-capacity-report.py"
+      ],
+      "note": "Prior completion retained; unchanged in this repair. First-request service still requires correlated live evidence.",
+      "planStep": {
+        "id": "P1",
+        "title": "Show where new gateway capacity is delayed"
+      },
+      "commits": [
+        "142e87b"
+      ],
+      "started_at": "2026-10-20T13:46:54.811Z",
+      "finished_at": "2026-10-20T13:50:02.171Z",
+      "run_id": "orch:806c142b-459a-5af1-8546-8e7386dbbf87",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged in this repair. First-request service still requires correlated live evidence."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify lifecycle reporting with controlled Kubernetes and clock fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "platform/scripts/tests/test_gateway_capacity_report.py"
+      ],
+      "note": "Prior completion retained; related capacity regression suite passed locally.",
+      "planStep": {
+        "id": "P1",
+        "title": "Show where new gateway capacity is delayed"
+      },
+      "started_at": "2026-10-20T13:50:02.171Z",
+      "finished_at": "2026-10-20T13:50:02.171Z",
+      "run_id": "orch:806c142b-459a-5af1-8546-8e7386dbbf87",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; related capacity regression suite passed locally."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Record a timestamped ramp and resource report on the authorized live target",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: discovery executor needs an authorized private target and correlated ramp evidence. No live target was verified.",
+      "planStep": {
+        "id": "P1",
+        "title": "Show where new gateway capacity is delayed"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: discovery executor needs an authorized private target and correlated ramp evidence. No live target was verified."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Validate, persist and render a single selected capacity profile with fleet connection limits",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "platform/scripts/render-gateway-capacity.py"
+      ],
+      "note": "Added deployment-only resume verification before HPA creation; final full-bundle verification remains mandatory. Related regressions passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep a safe capacity selection across upgrades"
+      },
+      "commits": [
+        "16f851a"
+      ],
+      "started_at": "2026-10-20T13:50:02.171Z",
+      "finished_at": "2026-10-20T13:52:50.006Z",
+      "run_id": "orch:806c142b-459a-5af1-8546-8e7386dbbf87",
+      "attempt": 1,
+      "checkpoint_note": "Added deployment-only resume verification before HPA creation; final full-bundle verification remains mandatory. Related regressions passed."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Wire the same profile renderer and replica-safe apply into workflow and launcher",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/gateway-deploy.yml",
+        "platform/scripts/deploy-all.sh"
+      ],
+      "note": "Repaired launcher resume using a private saved bundle and reusable ownership setup. Cleanup preserves exit status and checkpoint failure reporting. Workflow wiring is unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep a safe capacity selection across upgrades"
+      },
+      "commits": [
+        "9b3eb43"
+      ],
+      "started_at": "2026-10-20T13:52:50.006Z",
+      "finished_at": "2026-10-20T13:58:22.678Z",
+      "run_id": "orch:806c142b-459a-5af1-8546-8e7386dbbf87",
+      "attempt": 1,
+      "checkpoint_note": "Repaired launcher resume using a private saved bundle and reusable ownership setup. Cleanup preserves exit status and checkpoint failure reporting. Workflow wiring is unchanged."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Fence deployment, selection and rollback with shared target-scoped ownership",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "platform/scripts/gateway-capacity-lock.py",
+        "platform/scripts/deploy-all.sh"
+      ],
+      "note": "Existing fencing retained. Resumed launcher execution now reacquires ownership and rejects missing or changed saved state before later phases.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep a safe capacity selection across upgrades"
+      },
+      "commits": [
+        "4f43246"
+      ],
+      "started_at": "2026-10-20T13:58:22.678Z",
+      "finished_at": "2026-10-20T14:06:01.984Z",
+      "run_id": "orch:806c142b-459a-5af1-8546-8e7386dbbf87",
+      "attempt": 1,
+      "checkpoint_note": "Existing fencing retained. Resumed launcher execution now reacquires ownership and rejects missing or changed saved state before later phases."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify profile persistence, connection budgets and apply parity with local renderer fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "platform/scripts/tests/test_gateway_capacity_render.py",
+        "platform/scripts/tests/test_gateway_capacity_wire.py",
+        "platform/scripts/tests/test_upgrade_workflow.py",
+        "platform/scripts/tests/test_upgrade_fresh_health.py",
+        "platform/scripts/tests/test_self_managed_parity.py",
+        "platform/scripts/tests/test_local_image_publication.py",
+        "modules/gateway/tests/features/test_superplane_deploy_scope.py"
+      ],
+      "note": "Updated offline helper doubles and image-only fixture boundary. Both failed CI commands now pass locally; related capacity and upgrade suites also passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep a safe capacity selection across upgrades"
+      },
+      "commits": [
+        "3b1cf35"
+      ],
+      "started_at": "2026-10-20T13:58:22.678Z",
+      "finished_at": "2026-10-20T13:58:22.678Z",
+      "run_id": "orch:806c142b-459a-5af1-8546-8e7386dbbf87",
+      "attempt": 1,
+      "checkpoint_note": "Updated offline helper doubles and image-only fixture boundary. Both failed CI commands now pass locally; related capacity and upgrade suites also passed."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify competing owners and stale rollback cannot replace a newer bundle",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [
+        "platform/scripts/tests/test_gateway_capacity_lock.py",
+        "modules/gateway/tests/features/test_superplane_deploy_scope.py"
+      ],
+      "note": "Added passing regressions for ownership ordering, lock failure, safe resume, private saved state, changed selection and mismatched deployed image.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep a safe capacity selection across upgrades"
+      },
+      "started_at": "2026-10-20T14:06:01.984Z",
+      "finished_at": "2026-10-20T14:06:01.984Z",
+      "run_id": "orch:806c142b-459a-5af1-8546-8e7386dbbf87",
+      "attempt": 1,
+      "checkpoint_note": "Added passing regressions for ownership ordering, lock failure, safe resume, private saved state, changed selection and mismatched deployed image."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Compare controlled ramp, burst and drain against predeclared SLO and connection ceiling live",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "Unchanged: live-validation owner needs deployed prerequisite fixes, an approved SLO, a private target and matched campaign evidence.",
+      "planStep": {
+        "id": "P4",
+        "title": "Qualify the policy and normal cooldown on a live target"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: live-validation owner needs deployed prerequisite fixes, an approved SLO, a private target and matched campaign evidence."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Preserve two-pod baseline and publish resource and cooldown configuration",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "platform/scripts/render-gateway-capacity.py",
+        "docs/performance/gateway-capacity-policy.md"
+      ],
+      "note": "Prior completion retained; baseline, resources and cooldown settings are unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Return safely to the baseline after demand stops"
+      },
+      "commits": [
+        "f1e454d"
+      ],
+      "started_at": "2026-10-20T14:12:04.233Z",
+      "finished_at": "2026-10-20T14:15:20.518Z",
+      "run_id": "orch:806c142b-459a-5af1-8546-8e7386dbbf87",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; baseline, resources and cooldown settings are unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify baseline, resources and non-forced cooldown procedure with local fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "platform/scripts/tests/test_gateway_capacity_render.py"
+      ],
+      "note": "Related local capacity regressions passed; no live cooldown claim is made.",
+      "planStep": {
+        "id": "P3",
+        "title": "Return safely to the baseline after demand stops"
+      },
+      "started_at": "2026-10-20T14:15:20.518Z",
+      "finished_at": "2026-10-20T14:15:20.518Z",
+      "run_id": "orch:806c142b-459a-5af1-8546-8e7386dbbf87",
+      "attempt": 1,
+      "checkpoint_note": "Related local capacity regressions passed; no live cooldown claim is made."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Record normal live HPA cooldown, health and configuration diff",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: live-validation owner needs an approved live campaign. Source policy does not guarantee return from twelve pods within 600 seconds.",
+      "planStep": {
+        "id": "P4",
+        "title": "Qualify the policy and normal cooldown on a live target"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: live-validation owner needs an approved live campaign. Source policy does not guarantee return from twelve pods within 600 seconds."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Preserve selected configuration and bounded behavior through reapply and invalid input",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/proxy/stream_capacity.py",
+        "modules/gateway/src/app.py",
+        "platform/scripts/render-gateway-capacity.py",
+        "docs/performance/gateway-capacity-policy.md"
+      ],
+      "note": "Prior admission implementation retained. Resume now refuses stale configuration; the operator recovery procedure is documented.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep a safe capacity selection across upgrades"
+      },
+      "commits": [
+        "2617b5b"
+      ],
+      "started_at": "2026-10-20T14:06:01.984Z",
+      "finished_at": "2026-10-20T14:12:04.233Z",
+      "run_id": "orch:806c142b-459a-5af1-8546-8e7386dbbf87",
+      "attempt": 1,
+      "checkpoint_note": "Prior admission implementation retained. Resume now refuses stale configuration; the operator recovery procedure is documented."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Verify reapply and invalid-selection rejection with independent fixture expectations",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/proxy/test_stream_capacity_local.py",
+        "platform/scripts/tests/test_gateway_capacity_render.py",
+        "platform/scripts/tests/test_gateway_capacity_wire.py"
+      ],
+      "note": "Prior admission evidence retained; related capacity regressions passed. Admission behavior was not changed in this repair.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep a safe capacity selection across upgrades"
+      },
+      "started_at": "2026-10-20T14:12:04.233Z",
+      "finished_at": "2026-10-20T14:12:04.233Z",
+      "run_id": "orch:806c142b-459a-5af1-8546-8e7386dbbf87",
+      "attempt": 1,
+      "checkpoint_note": "Prior admission evidence retained; related capacity regressions passed. Admission behavior was not changed in this repair."
+    },
+    {
+      "id": "SCN-01-t2",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Verify overlapping apply, metrics outage and active-stream recovery paths",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "platform/scripts/tests/test_gateway_capacity_lock.py",
+        "platform/scripts/tests/test_gateway_capacity_report.py",
+        "modules/gateway/tests/proxy/test_stream_capacity_local.py"
+      ],
+      "note": "Prior stream recovery evidence retained; capacity lock and report regressions passed. Stream code is unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Return safely to the baseline after demand stops"
+      },
+      "commits": [
+        "e745e85"
+      ],
+      "started_at": "2026-10-20T14:15:20.518Z",
+      "finished_at": "2026-10-20T14:16:57.835Z",
+      "run_id": "orch:806c142b-459a-5af1-8546-8e7386dbbf87",
+      "attempt": 1,
+      "checkpoint_note": "Prior stream recovery evidence retained; capacity lock and report regressions passed. Stream code is unchanged."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Provide a finite stop-admissions and natural-cooldown observation procedure",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "platform/scripts/gateway-capacity-cooldown.py",
+        "docs/performance/gateway-capacity-policy.md"
+      ],
+      "note": "Prior completion retained; evaluator results remain candidates rather than live acceptance.",
+      "planStep": {
+        "id": "P3",
+        "title": "Return safely to the baseline after demand stops"
+      },
+      "commits": [
+        "82fe06c"
+      ],
+      "started_at": "2026-10-20T14:16:57.835Z",
+      "finished_at": "2026-10-20T14:21:09.334Z",
+      "run_id": "orch:806c142b-459a-5af1-8546-8e7386dbbf87",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; evaluator results remain candidates rather than live acceptance."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Verify cooldown observation procedure against synthetic timeline and configuration fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "platform/scripts/tests/test_gateway_capacity_cooldown.py"
+      ],
+      "note": "Synthetic cooldown regressions passed within the affected capacity suite; live acceptance remains separate.",
+      "planStep": {
+        "id": "P3",
+        "title": "Return safely to the baseline after demand stops"
+      },
+      "started_at": "2026-10-20T14:21:09.334Z",
+      "finished_at": "2026-10-20T14:21:09.334Z",
+      "run_id": "orch:806c142b-459a-5af1-8546-8e7386dbbf87",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic cooldown regressions passed within the affected capacity suite; live acceptance remains separate."
+    },
+    {
+      "id": "SCN-02-t2",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Execute the stop-and-drain procedure with live health and cleanup receipts",
+      "status": "blocked",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: live-validation owner must supply stop, health and cleanup receipts. Synthetic tests do not establish live acceptance.",
+      "planStep": {
+        "id": "P4",
+        "title": "Qualify the policy and normal cooldown on a live target"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: live-validation owner must supply stop, health and cleanup receipts. Synthetic tests do not establish live acceptance."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify local profile rendering, persisted selection and budget rejection with synthetic inputs",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "platform/scripts/tests/test_gateway_capacity_render.py"
+      ],
+      "note": "Local rendering and budget regressions passed within the affected capacity suite.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep a safe capacity selection across upgrades"
+      },
+      "started_at": "2026-10-20T13:52:50.006Z",
+      "finished_at": "2026-10-20T13:52:50.006Z",
+      "run_id": "orch:806c142b-459a-5af1-8546-8e7386dbbf87",
+      "attempt": 1,
+      "checkpoint_note": "Local rendering and budget regressions passed within the affected capacity suite."
+    }
+  ]
+}

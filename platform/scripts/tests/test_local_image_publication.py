@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -12,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[3]
 REGISTRY = "111122223333.dkr.ecr.us-east-1.amazonaws.com"
 DIGEST = "sha256:" + "a" * 64
 
-TOOL = r"""#!/usr/bin/python3
+TOOL = "#!" + sys.executable + "\n" + r"""
 import json, os, sys
 from pathlib import Path
 name=Path(sys.argv[0]).name
@@ -123,7 +124,7 @@ class LocalPublicationTests(unittest.TestCase):
         ):
             self.env.pop(key, None)
         self.env.update(
-            PATH=f"{self.bin}:/usr/bin:/bin",
+            PATH=f"{self.bin}:{Path(sys.executable).parent}:/usr/bin:/bin",
             CALLS=str(self.calls),
             PUSHED=str(self.base / "pushed"),
             REGISTRY=REGISTRY,
@@ -233,7 +234,7 @@ class LocalPublicationTests(unittest.TestCase):
         start = source.index("prepare_gateway_image() {")
         helper = source[start : source.index("\n}\n", start) + 3]
         start = source.index("  prepare_gateway_image\n", source.index('step "Step 4/11:'))
-        block = helper + source[start : source.index("  # --- K8s deploy", start)]
+        block = helper + source[start : source.index("  prepare_gateway_capacity\n", start)]
         result = subprocess.run(
             [
                 "bash",

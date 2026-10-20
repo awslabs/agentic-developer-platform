@@ -35,11 +35,22 @@ def rendered(tmp_path_factory):
     """Execute the maintained hosted renderer with no AWS or Kubernetes access."""
     manifest = tmp_path_factory.mktemp("gateway-render") / "deployment.yaml"
     run = workflow_step("Migrate schema then roll out new image")
-    block = run[run.index("get_ssm() {") : run.index("# Nullable schema expansion")]
+    block = run[run.index("get_ssm() {") : run.index('python3 "$RUNNER_TEMP/adp-gateway-control/capacity-lock.py" verify', run.index("get_ssm() {"))]
+    control = tmp_path_factory.mktemp("gateway-capacity-control")
+    (control / "adp-gateway-control").mkdir()
+    (control / "adp-gateway-control/render-capacity.py").write_bytes(
+        (ROOT / "platform/scripts/render-gateway-capacity.py").read_bytes()
+    )
+    capacity = tmp_path_factory.mktemp("gateway-capacity-bundle")
+    aws = control / "aws"
+    aws.write_text('#!/bin/sh\necho "ParameterNotFound" >&2\nexit 255\n')
+    aws.chmod(0o755)
     result = subprocess.run(
         ["bash", "-c", "set -euo pipefail\naws() { return 1; }\n" + block],
         cwd=ROOT,
-        env=dict(os.environ, ENVIRONMENT="test", RENDERED_DEPLOYMENT=str(manifest)),
+        env=dict(os.environ, ENVIRONMENT="test", RENDERED_DEPLOYMENT=str(manifest),
+                 CAPACITY_BUNDLE=str(capacity), RUNNER_TEMP=str(control), GITHUB_OUTPUT=os.devnull,
+                 PATH=f"{control}:{os.environ['PATH']}"),
         text=True,
         capture_output=True,
         check=True,
@@ -171,6 +182,18 @@ def test_actual_hosted_render_keeps_current_capacity_and_server_apply_result(
         if c["name"] == "bedrockgateway"
     )
     assert container["image"] == IMAGE
+
+
+def test_unchanged_template_allows_configmap_restart_without_extra_image_set(api, capsys):
+    api.live["spec"]["template"] = copy.deepcopy(api.manifest["spec"]["template"])
+    api.live["spec"]["template"]["spec"]["containers"][0]["image"] = IMAGE
+    release()
+    assert "unchanged" in capsys.readouterr().out
+    release()
+    assert "unchanged" in capsys.readouterr().out
+    api.manifest["spec"]["template"]["metadata"]["annotations"]["new-release"] = "yes"
+    release()
+    assert "replaced" in capsys.readouterr().out
 
 
 def test_omitting_manifest_replicas_cannot_trigger_apply_default_to_one(api):

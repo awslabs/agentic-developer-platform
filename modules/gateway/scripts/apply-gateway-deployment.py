@@ -75,6 +75,7 @@ def apply_deployment(manifest, image, namespace):
         all(candidate["metadata"].get(key) == value for key, value in binding.items()) and candidate["spec"].get("replicas") == replicas,
         "Gateway changed while preparing apply; rerun from fresh state",
     )
+    template_changed = candidate["spec"].get("template") != current["spec"].get("template")
     # Retain server-computed defaults, pruning, managed fields and last-applied
     # configuration. The normal update endpoint preserves status independently.
     candidate.pop("status", None)
@@ -83,7 +84,8 @@ def apply_deployment(manifest, image, namespace):
     # Raw PUT preserves the exact dry-run result and its UID/resourceVersion fence.
     endpoint = f"/apis/apps/v1/namespaces/{namespace}/deployments/bedrockgateway?fieldManager=kubectl-client-side-apply"
     command(namespace, ["replace", "--raw", endpoint, "-f", "-"], candidate)
-    print(f"deployment.apps/bedrockgateway replaced (preserved desired replicas: {replicas})")
+    action = "replaced" if template_changed else "unchanged"
+    print(f"deployment.apps/bedrockgateway {action} (preserved desired replicas: {replicas})")
 
 
 if __name__ == "__main__":

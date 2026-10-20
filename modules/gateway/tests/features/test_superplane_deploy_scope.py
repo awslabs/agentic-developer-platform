@@ -343,6 +343,47 @@ def harness(tmp_path):
         root / "modules" / "gateway" / "scripts" / "migrate-before-rollout.py",
         "#!/usr/bin/env python3\nprint('STUB-MIGRATE-BEFORE-ROLLOUT')\n",
     )
+    _write_exec(
+        root / "platform/scripts/gateway-capacity-lock.py",
+        """#!/usr/bin/env python3
+import os
+import sys
+print("STUB-CAPACITY-" + sys.argv[1])
+raise SystemExit(int(os.environ.get("TEST_CAPACITY_LOCK_EXIT", "0")))
+""",
+    )
+    _write_exec(
+        root / "platform/scripts/render-gateway-capacity.py",
+        """#!/usr/bin/env python3
+import argparse
+import os
+from pathlib import Path
+parser = argparse.ArgumentParser()
+for name in ("manifest", "root", "environment", "output-dir", "verify-bundle", "verify-applied", "verify-deployment"):
+    parser.add_argument("--" + name)
+args = parser.parse_args()
+if args.output_dir:
+    assert Path(args.manifest).is_file()
+    for name in ("deployment", "hpa", "pdb"):
+        (Path(args.output_dir) / (name + ".json")).write_text("{}")
+    print("STUB-CAPACITY-RENDER")
+else:
+    bundle = Path(args.verify_bundle or args.verify_applied or args.verify_deployment)
+    assert all((bundle / (name + ".json")).is_file() for name in ("deployment", "hpa", "pdb"))
+    mode = "APPLIED" if args.verify_applied else "DEPLOYMENT" if args.verify_deployment else "BUNDLE"
+    print("STUB-CAPACITY-VERIFY-" + mode)
+    raise SystemExit(int(os.environ.get("TEST_CAPACITY_VERIFY_EXIT", "0")))
+""",
+    )
+    _write_exec(
+        root / "modules/gateway/scripts/apply-gateway-deployment.py",
+        """#!/usr/bin/env python3
+import sys
+from pathlib import Path
+assert Path(sys.argv[sys.argv.index("--manifest") + 1]).is_file()
+print("STUB-REPLICA-SAFE-APPLY")
+""",
+    )
 
     # The gateway and agent-factory deploy phases `sed` k8s manifests and pipe the result
     # into kubectl. `sed` is a real binary here — stubbing it would break the script's own
@@ -491,6 +532,29 @@ class TestInsightsResultsConfiguration:
         assert "Step 5/11" not in result.stdout
 
 
+class TestGatewayCapacityIntegration:
+    def test_gateway_scope_keeps_capacity_and_migration_order(self, harness):
+        result = harness("--gateway-only")
+        assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
+        markers = (
+            "STUB-CAPACITY-acquire",
+            "STUB-CAPACITY-RENDER",
+            "STUB-MIGRATE-BEFORE-ROLLOUT",
+            "STUB-REPLICA-SAFE-APPLY",
+            "STUB-CAPACITY-VERIFY-APPLIED",
+            "STUB-CAPACITY-release",
+        )
+        positions = [result.stdout.index(marker) for marker in markers]
+        assert positions == sorted(positions)
+
+    def test_capacity_owner_failure_stops_before_migration_and_apply(self, harness):
+        result = harness("--gateway-only", env={"TEST_CAPACITY_LOCK_EXIT": "1"})
+        assert result.returncode != 0
+        assert "Another gateway capacity deployment owns this target" in result.stdout
+        for marker in ("STUB-CAPACITY-RENDER", "STUB-MIGRATE-BEFORE-ROLLOUT", "STUB-REPLICA-SAFE-APPLY", "Step 5/11"):
+            assert marker not in result.stdout
+
+
 class TestSuperplaneModuleBoundary:
     @pytest.mark.parametrize("flag", ["--superplane-only", "--skip-superplane"])
     def test_old_platform_flags_refuse_before_any_phase(self, harness, flag):
@@ -600,15 +664,37 @@ class TestDeploymentResume:
     def test_webhook_failure_resumes_without_rebuilding_platform_or_gateway(self, harness):
         failed = harness(env={"TEST_FAIL_WEBHOOK": "17"})
         assert failed.returncode == 17, failed.stdout[-2000:] + failed.stderr
+        checkpoint = next((harness.root / ".adp-deploy-checkpoints").glob("*.json"))
+        assert json.loads(checkpoint.read_text())["phases"]["webhook"] == "failed"
+        assert Path(str(checkpoint) + ".capacity").stat().st_mode & 0o077 == 0
         resumed = harness("--resume")
         assert resumed.returncode == 0, resumed.stdout[-3000:] + resumed.stderr
         assert "Resuming: platform already complete" in resumed.stdout
         assert "Resuming: gateway already complete" in resumed.stdout
         assert "Step 2/11:" not in resumed.stdout
         assert "Step 4/11:" not in resumed.stdout
+        assert resumed.stdout.index("STUB-CAPACITY-acquire") < resumed.stdout.index("STUB-CAPACITY-VERIFY-DEPLOYMENT")
+        assert resumed.stdout.index("STUB-CAPACITY-VERIFY-DEPLOYMENT") < resumed.stdout.index("STUB-WEBHOOK-INGRESS")
         assert_ran(resumed.stdout, "webhook_ingress")
         assert_ran(resumed.stdout, "agent_factory")
         assert_ran(resumed.stdout, "frontend")
+
+    @pytest.mark.parametrize("problem", ["missing", "changed"])
+    def test_resume_refuses_missing_bundle_or_changed_selection_before_later_phases(self, harness, problem):
+        failed = harness(env={"TEST_FAIL_WEBHOOK": "17"})
+        assert failed.returncode == 17, failed.stdout[-2000:] + failed.stderr
+        env = {}
+        if problem == "missing":
+            saved_bundle = next((harness.root / ".adp-deploy-checkpoints").glob("*.json.capacity"))
+            shutil.rmtree(saved_bundle)
+        else:
+            env["TEST_CAPACITY_VERIFY_EXIT"] = "1"
+        resumed = harness("--resume", env=env)
+        assert resumed.returncode != 0
+        assert "Saved gateway capacity" in resumed.stdout
+        assert "replay from the gateway phase" in resumed.stdout
+        assert "STUB-WEBHOOK-INGRESS" not in resumed.stdout
+        assert "STUB-REPLICA-SAFE-APPLY" not in resumed.stdout
 
     def test_from_replays_requested_phase_and_later_phases(self, harness):
         first = harness()

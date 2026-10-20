@@ -253,6 +253,8 @@ jobs:
           git show "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/deployment-release-evidence.py" > "$RUNNER_TEMP/adp-gateway-control/release-evidence.py"
           git show "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/sync-gateway-writers.py" > "$RUNNER_TEMP/adp-gateway-control/writers.py"
           git show "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/apply-gateway-deployment.py" > "$RUNNER_TEMP/adp-gateway-control/apply-deployment.py"
+          git show "$ADP_WORKFLOW_REVISION:platform/scripts/render-gateway-capacity.py" > "$RUNNER_TEMP/adp-gateway-control/render-capacity.py"
+          git show "$ADP_WORKFLOW_REVISION:platform/scripts/gateway-capacity-lock.py" > "$RUNNER_TEMP/adp-gateway-control/capacity-lock.py"
           git show "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/product-profile-recovery.py" > "$RUNNER_TEMP/adp-gateway-control/product-recovery.py"
 
       - name: Resolve last successfully deployed revision
@@ -402,6 +404,14 @@ jobs:
               "s3://${BUCKET}/cfn-templates/${template}.yaml" \
               --content-type application/x-yaml
           done
+
+      - name: Acquire gateway capacity ownership
+        id: capacity_lock
+        run: |
+          python3 "$RUNNER_TEMP/adp-gateway-control/capacity-lock.py" acquire \
+            --account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$ENVIRONMENT" \
+            --cluster "$EKS_CLUSTER" --namespace "$NAMESPACE" \
+            --owner-file "$RUNNER_TEMP/adp-gateway-control/capacity-owner.json"
 
       # =====================================================================
       # Issue #1008: First-deploy support — ensure namespace, configmap,
@@ -928,7 +938,7 @@ jobs:
           # --- Apply remaining K8s manifests (service, ingress, pdb, etc.) ---
           for f in modules/gateway/k8s/*.yaml; do
             case "$(basename "$f")" in
-              configmap.yaml|serviceaccount.yaml|deployment.yaml|targetgroupbinding.yaml) continue ;;
+              configmap.yaml|serviceaccount.yaml|deployment.yaml|targetgroupbinding.yaml|hpa.yaml|pdb.yaml) continue ;;
             esac
             # Namespace and IngressClass are platform-owned cluster resources,
             # even when -n is supplied. Detect by rendered Kind so a rename
@@ -953,7 +963,8 @@ jobs:
         run: |
           set -euo pipefail
           RENDERED_DEPLOYMENT=$(mktemp)
-          trap 'rm -f "$RENDERED_DEPLOYMENT"' EXIT
+          CAPACITY_BUNDLE=$(mktemp -d)
+          trap 'rm -f "$RENDERED_DEPLOYMENT"; rm -rf "$CAPACITY_BUNDLE"' EXIT
           EFFECTIVE_ACCOUNT="$ACCOUNT_ID"
           REGISTRY="${EFFECTIVE_ACCOUNT}.dkr.ecr.${AWS_REGION}.amazonaws.com"
           RELEASE_IMAGE=$(python3 platform/scripts/resolve-ecr-image.py \
@@ -1072,6 +1083,14 @@ jobs:
               -e "s|__CREW_PROXY_ENABLED__|${CREW_PROXY_ENABLED}|g" \
               -e "s|__CREW_DASHBOARD_ORIGIN__|${CREW_DASHBOARD_ORIGIN}|g" \
               modules/gateway/k8s/deployment.yaml > "$RENDERED_DEPLOYMENT"
+          python3 "$RUNNER_TEMP/adp-gateway-control/render-capacity.py" \
+            --manifest "$RENDERED_DEPLOYMENT" --root modules/gateway/k8s \
+            --environment "$ENVIRONMENT" --output-dir "$CAPACITY_BUNDLE"
+          cp "$CAPACITY_BUNDLE/deployment.json" "$RENDERED_DEPLOYMENT"
+          python3 "$RUNNER_TEMP/adp-gateway-control/capacity-lock.py" verify \
+            --account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$ENVIRONMENT" \
+            --cluster "$EKS_CLUSTER" --namespace "$NAMESPACE" \
+            --owner-file "$RUNNER_TEMP/adp-gateway-control/capacity-owner.json"
 
           # Nullable schema expansion must finish before the new ORM can serve.
           # A bounded lock/index failure leaves the previous release serving.
@@ -1098,9 +1117,29 @@ jobs:
           fi
           # Observe capacity after migration and refuse concurrent scale changes.
           # The maintained helper retains apply pruning and the same pinned image.
+          python3 "$RUNNER_TEMP/adp-gateway-control/capacity-lock.py" verify \
+            --account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$ENVIRONMENT" \
+            --cluster "$EKS_CLUSTER" --namespace "$NAMESPACE" \
+            --owner-file "$RUNNER_TEMP/adp-gateway-control/capacity-owner.json"
+          python3 "$RUNNER_TEMP/adp-gateway-control/render-capacity.py" \
+            --environment "$ENVIRONMENT" --verify-bundle "$CAPACITY_BUNDLE"
           python3 "$RUNNER_TEMP/adp-gateway-control/apply-deployment.py" \
             --manifest "$RENDERED_DEPLOYMENT" --image "$RELEASE_IMAGE" \
             --namespace "${{ env.NAMESPACE }}"
+          python3 "$RUNNER_TEMP/adp-gateway-control/capacity-lock.py" verify \
+            --account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$ENVIRONMENT" \
+            --cluster "$EKS_CLUSTER" --namespace "$NAMESPACE" \
+            --owner-file "$RUNNER_TEMP/adp-gateway-control/capacity-owner.json"
+          python3 "$RUNNER_TEMP/adp-gateway-control/render-capacity.py" \
+            --environment "$ENVIRONMENT" --verify-bundle "$CAPACITY_BUNDLE"
+          kubectl apply -f "$CAPACITY_BUNDLE/pdb.json" -n "$NAMESPACE"
+          python3 "$RUNNER_TEMP/adp-gateway-control/capacity-lock.py" verify \
+            --account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$ENVIRONMENT" \
+            --cluster "$EKS_CLUSTER" --namespace "$NAMESPACE" \
+            --owner-file "$RUNNER_TEMP/adp-gateway-control/capacity-owner.json"
+          python3 "$RUNNER_TEMP/adp-gateway-control/render-capacity.py" \
+            --environment "$ENVIRONMENT" --verify-bundle "$CAPACITY_BUNDLE"
+          kubectl apply -f "$CAPACITY_BUNDLE/hpa.json" -n "$NAMESPACE"
 
           # HPA may add replicas during rollout, and each replacement needs its
           # readiness probe before the previous pod can drain. The Deployment
@@ -1108,6 +1147,20 @@ jobs:
           # not one pod at a time. Terminating pods are not counted in the
           # Deployment status, so the 960 s drain grace does not extend it.
           kubectl rollout status deployment/bedrockgateway -n ${{ env.NAMESPACE }} --timeout=1200s
+          python3 "$RUNNER_TEMP/adp-gateway-control/capacity-lock.py" verify \
+            --account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$ENVIRONMENT" \
+            --cluster "$EKS_CLUSTER" --namespace "$NAMESPACE" \
+            --owner-file "$RUNNER_TEMP/adp-gateway-control/capacity-owner.json"
+          python3 "$RUNNER_TEMP/adp-gateway-control/render-capacity.py" \
+            --environment "$ENVIRONMENT" --verify-applied "$CAPACITY_BUNDLE"
+      - name: Release gateway capacity ownership
+        if: ${{ always() && steps.capacity_lock.outcome == 'success' }}
+        run: |
+          python3 "$RUNNER_TEMP/adp-gateway-control/capacity-lock.py" release \
+            --account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$ENVIRONMENT" \
+            --cluster "$EKS_CLUSTER" --namespace "$NAMESPACE" \
+            --owner-file "$RUNNER_TEMP/adp-gateway-control/capacity-owner.json"
+
       - name: Converge registered auxiliary gateway writers
         env:
           WRITER_IMAGE: ${{ steps.vars.outputs.registry }}/adp-gateway@${{ steps.release.outputs.digest }}

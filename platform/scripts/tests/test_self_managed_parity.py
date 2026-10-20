@@ -212,8 +212,10 @@ warn() {{ echo "WARN: $*"; }}
         helper = DEPLOY_ALL.index("migrate_gateway_before_rollout() {")
         self.assertIn("migrate-before-rollout.py", DEPLOY_ALL[helper:helper + 400])
         call = DEPLOY_ALL.index('migrate_gateway_before_rollout "$RENDERED_DEPLOYMENT" "$GATEWAY_IMAGE"')
-        apply = DEPLOY_ALL.index('kubectl apply -f "$RENDERED_DEPLOYMENT" -n adp-gateway')
+        apply = DEPLOY_ALL.index('DEPLOYMENT_APPLY_RESULT=$(python3 scripts/apply-gateway-deployment.py')
         self.assertLess(call, apply)
+        self.assertIn('--manifest "$RENDERED_DEPLOYMENT" --image "$GATEWAY_IMAGE" --namespace adp-gateway',
+                      DEPLOY_ALL[apply:apply + 250])
 
     def test_runtime_verifier_access_entry_lives_in_the_platform_stack(self):
         platform = (ROOT / "platform/infra/runtime-verifier-access.tf").read_text()

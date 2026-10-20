@@ -545,6 +545,12 @@ def create_app() -> FastAPI:
     app.add_middleware(BudgetEnforcementMiddleware)
     logger.info("Budget middleware enabled with live enforcement controls")
 
+    from src.proxy.stream_capacity import StreamCapacityMiddleware, admission_settings
+
+    stream_limits = admission_settings(os.environ)
+    if stream_limits is not None:
+        app.add_middleware(StreamCapacityMiddleware, gateway=app, max_active=stream_limits[0], queue_limit=stream_limits[1], wait_ms=stream_limits[2])
+
     # Execute after token-context authentication and before budget resolution.
     # Protected workers cannot fall back to a caller-selected run capability.
     app.add_middleware(AgentModelIdentityMiddleware)

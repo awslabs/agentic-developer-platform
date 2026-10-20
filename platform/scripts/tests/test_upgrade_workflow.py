@@ -53,7 +53,7 @@ kubectl() { return 1; }
                         self.assertEqual(values['enable_github_apps'], 'false')
                         self.assertEqual(result.stdout, '')
 
-    def test_gateway_initial_manifests_defer_autoscaling_only_on_fresh_install(self):
+    def test_gateway_initial_manifests_defer_capacity_to_selected_bundle(self):
         source = (ROOT / 'platform/scripts/deploy-all.sh').read_text()
         start = source.index('  for f in k8s/*.yaml; do')
         block = source[start:source.index('\n  done', start)] + '\n  done\n'
@@ -70,7 +70,7 @@ kubectl() {
             with self.subTest(update=update), tempfile.TemporaryDirectory() as tmp:
                 k8s = Path(tmp) / 'k8s'
                 k8s.mkdir()
-                for name in ('hpa', 'namespace', 'service', 'configmap', 'deployment',
+                for name in ('hpa', 'pdb', 'namespace', 'service', 'configmap', 'deployment',
                              'serviceaccount', 'targetgroupbinding'):
                     (k8s / f'{name}.yaml').touch()
                 result = subprocess.run(['bash', '-c', prefix + block], cwd=tmp,
@@ -78,8 +78,6 @@ kubectl() {
                                         capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 expected = ['apply -f k8s/service.yaml -n adp-gateway']
-                if update:
-                    expected.insert(0, 'apply -f k8s/hpa.yaml -n adp-gateway')
                 self.assertEqual(result.stdout.splitlines(), expected)
 
     def test_fresh_gateway_verification_enables_autoscaling_and_requires_readiness(self):
@@ -90,32 +88,41 @@ kubectl() {
         prefix = '''set -euo pipefail
 step() { :; }
 fail() { echo "$*" >&2; exit 1; }
-kubectl() { echo "kubectl $*" >> "$CALLS"; return "$APPLY_EXIT"; }
-wait_for_gateway_rollout() { echo ready >> "$CALLS"; return "$READY_EXIT"; }
+record() { echo "$*" >> "$CALLS"; [ "$FAIL_AT" != "$1" ]; }
+capacity_lock() { record "capacity-$1"; }
+python3() {
+  if [ "$1" = "$SCRIPT_DIR/render-gateway-capacity.py" ]; then record "$4"; return; fi
+  command python3 "$@"
+}
+kubectl() { record kubectl "$@"; }
+wait_for_gateway_rollout() { record ready; }
 aws() { echo example.test; }
-curl() { echo health >> "$CALLS"; echo '{"status":"healthy"}'; }
+curl() { record health || return; echo '{"status":"healthy"}'; }
 '''
-        for update, gateway, apply_exit, ready_exit in (
-                (False, True, 0, 0), (True, True, 0, 0), (False, False, 0, 0),
-                (False, True, 1, 0), (False, True, 0, 1)):
-            with self.subTest(update=update, gateway=gateway, apply_exit=apply_exit,
-                              ready_exit=ready_exit), tempfile.TemporaryDirectory() as tmp:
+        cases = [(False, True, ''), (True, True, ''), (False, False, '')]
+        cases += [(False, True, failure) for failure in
+                  ('capacity-verify', '--verify-bundle', 'kubectl', 'ready', 'health', '--verify-applied', 'capacity-release')]
+        cases += [(True, True, failure) for failure in ('capacity-verify', '--verify-applied')]
+        for update, gateway, failure in cases:
+            with self.subTest(update=update, gateway=gateway, failure=failure), tempfile.TemporaryDirectory() as tmp:
                 calls = Path(tmp) / 'calls'
                 calls.touch()
                 env = dict(os.environ, ROOT_DIR=str(ROOT), ENVIRONMENT='dev', CALLS=str(calls),
                            UPDATE_MODE=str(update).lower(), DEPLOY_GATEWAY=str(gateway).lower(),
-                           APPLY_EXIT=str(apply_exit), READY_EXIT=str(ready_exit))
+                           SCRIPT_DIR=str(ROOT / 'platform/scripts'), CAPACITY_BUNDLE=f'{tmp}/bundle',
+                           CAPACITY_LOCK_DIR=f'{tmp}/lock', FAIL_AT=failure)
                 result = subprocess.run(['bash', '-c', prefix + block], env=env,
                                         capture_output=True, text=True)
-                self.assertEqual(result.returncode == 0, not (apply_exit or ready_exit), result.stderr)
+                self.assertEqual(result.returncode == 0, not failure, result.stderr)
                 expected = []
                 if gateway:
                     if not update:
-                        expected.append(f'kubectl apply -f {ROOT}/modules/gateway/k8s/hpa.yaml -n adp-gateway')
-                        if not apply_exit:
-                            expected.append('ready')
-                    if not (apply_exit or ready_exit):
-                        expected.append('health')
+                        expected.extend(['capacity-verify', '--verify-bundle',
+                                         f'kubectl apply -f {tmp}/bundle/hpa.json -n adp-gateway', 'ready'])
+                    expected.extend(['health', 'capacity-verify', '--verify-applied', 'capacity-release'])
+                if failure:
+                    stopped = next(index for index, event in enumerate(expected) if event.split()[0] == failure)
+                    expected = expected[:stopped + 1]
                 self.assertEqual(calls.read_text().splitlines(), expected)
 
     def test_initial_gateway_plan_preserves_engine_and_refuses_failed_discovery(self):
@@ -161,7 +168,8 @@ gateway_role_policy_cutover() { :; }
 
     def test_gateway_retry_does_not_restart_unchanged_pods(self):
         source = (ROOT / "platform/scripts/deploy-all.sh").read_text()
-        start = source.index('  if [ "$UPDATE_MODE" = true ]; then', source.index('DEPLOYMENT_APPLY_RESULT='))
+        start = source.rindex('  if [ "$UPDATE_MODE" = true ]; then', 0,
+                              source.index('    # Applying a changed pod template'))
         block = source[start:source.index('    # Post-rollout health check', start)] + '  fi\n'
         stub = '''set -euo pipefail
 fail() { echo "$1" >&2; exit 1; }
@@ -270,6 +278,7 @@ deploy_phase_begin() { return 0; }
 deploy_phase_complete() { :; }
 step() { :; }
 fail() { echo "$*" >&2; exit 1; }
+capacity_lock() { echo "capacity $1" >> "$CALLS"; }
 python3() {
   if [ "$1" = -c ]; then command python3 "$@"; return; fi
   echo "python $*" >> "$CALLS"
@@ -295,6 +304,7 @@ curl() { echo '{"status":"healthy"}'; }
         with tempfile.TemporaryDirectory() as tmp:
             calls = Path(tmp) / "calls"
             env = dict(os.environ, ROOT_DIR=str(ROOT), SCRIPT_DIR=str(ROOT / "platform/scripts"),
+                       CAPACITY_BUNDLE=f"{tmp}/bundle", CAPACITY_LOCK_DIR=f"{tmp}/lock",
                        UPDATE_MODE="true", DEPLOY_GATEWAY="true", DEPLOY_FACTORY="true", SKIP_FRONTEND="false", UPGRADE_RUN_DIR=tmp,
                        GATEWAY_UPDATE_VAR_FILE="/tmp/gateway.tfvars.json", IMAGE_TAG="a" * 40,
                        GATEWAY_IMAGE="customer-gateway@sha256:" + "b" * 64, ACCOUNT_ID="925091290508",
@@ -314,7 +324,10 @@ curl() { echo '{"status":"healthy"}'; }
         self.assertIn("deploy-frontend.sh", calls[5])
         self.assertIn("upgrade-state.py verify", calls[6])
         self.assertIn("--require-module agent-factory", calls[6])
-        self.assertIn("enable-bedrock-models.sh --verify", calls[7])
+        self.assertEqual(calls[7], "capacity verify")
+        self.assertIn("render-gateway-capacity.py --environment test --verify-applied", calls[8])
+        self.assertEqual(calls[9], "capacity release")
+        self.assertIn("enable-bedrock-models.sh --verify", calls[10])
 
     def test_final_engine_mismatch_prevents_frontend_and_success(self):
         result, calls = self.finalize(engine_fail=True)

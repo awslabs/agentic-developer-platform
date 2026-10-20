@@ -15,7 +15,8 @@ class DeploymentRenderTests(unittest.TestCase):
         source = (ROOT / "platform/scripts/deploy-all.sh").read_text()
         start = source.index("  # Render deployment settings as well as the ConfigMap.")
         end = source.index('\n  if [ "$UPDATE_MODE" = true ]; then', start)
-        block = source[start:end]
+        block = source[start:end].split("  CAPACITY_BUNDLE=$(mktemp -d", 1)[0]
+        block += '\n  migrate_gateway_before_rollout "$RENDERED_DEPLOYMENT" "$GATEWAY_IMAGE"\n  kubectl apply -f "$RENDERED_DEPLOYMENT" -n adp-gateway\n'
         for enabled in ("false", "true"):
             with self.subTest(enabled=enabled):
                 env = dict(os.environ, ENVIRONMENT="test", REGISTRY="example.test",
@@ -70,19 +71,19 @@ class CrewKeepaliveDeploymentRenderTests(unittest.TestCase):
         source = (ROOT / "platform/scripts/deploy-all.sh").read_text()
         start = source.index("  # Render deployment settings as well as the ConfigMap.")
         end = source.index('\n  if [ "$UPDATE_MODE" = true ]; then', start)
-        return source[start:end]
+        return source[start:end].split("  CAPACITY_BUNDLE=$(mktemp -d", 1)[0] +             '\n  kubectl apply -f "$RENDERED_DEPLOYMENT" -n adp-gateway\n'
 
     def _workflow_block(self):
         run = _workflow_step("Migrate schema then roll out new image")
         start = run.index("get_ssm() {")
         end = run.index("# Nullable schema expansion", start)
-        return run[start:end]
+        return run[start:end].split('python3 "$RUNNER_TEMP/adp-gateway-control/render-capacity.py"', 1)[0]
 
     def _render(self, renderer, keepalive):
         env = dict(os.environ, ENVIRONMENT="test", REGISTRY="example.test", IMAGE_TAG="release-sha",
                    KEEPALIVE=keepalive, GATEWAY_IMAGE="example.test/adp-gateway:release-sha",
                    PERSONA_MODEL_MAPPING_ENABLED="false", RELEASE_IMAGE="example.test/adp-gateway@sha256:0",
-                   NAMESPACE="adp-gateway")
+                   NAMESPACE="adp-gateway", GITHUB_OUTPUT=os.devnull)
         # The stub answers the keepalive parameter from KEEPALIVE and every other
         # parameter with its default, exactly like an environment without overrides.
         stub = f'''[ "$1" != "{KEEPALIVE_PARAMETER}" ] && {{ echo "${{2:-}}"; return; }}; echo "$KEEPALIVE"; }}

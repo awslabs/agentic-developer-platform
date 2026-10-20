@@ -1014,6 +1014,30 @@ prepare_gateway_image() {
   GATEWAY_IMAGE_PREPARED=true
 }
 
+prepare_gateway_capacity() {
+  CAPACITY_LOCK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/adp-gateway-owner.XXXXXX")
+  CAPACITY_OWNER_FILE="$CAPACITY_LOCK_DIR/owner.json"
+  capacity_lock() {
+    python3 "$SCRIPT_DIR/gateway-capacity-lock.py" "$1" \
+      --account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$ENVIRONMENT" \
+      --cluster "$EKS_CLUSTER" --namespace adp-gateway --owner-file "$CAPACITY_OWNER_FILE"
+  }
+  capacity_lock acquire || fail "Another gateway capacity deployment owns this target"
+  capacity_cleanup() {
+    local result=$?
+    if [ -f "$CAPACITY_OWNER_FILE" ]; then
+      capacity_lock release || warn "Gateway capacity owner needs recovery"
+    fi
+    [ -z "${CAPACITY_BUNDLE:-}" ] || rm -rf "$CAPACITY_BUNDLE"
+    rm -rf "$CAPACITY_LOCK_DIR"
+    if declare -F deploy_checkpoint_exit >/dev/null; then
+      deploy_checkpoint_exit "$result" || true
+    fi
+    return "$result"
+  }
+  trap capacity_cleanup EXIT
+}
+
 # =============================================================================
 # Step 2: Platform infra
 # =============================================================================
@@ -1179,6 +1203,7 @@ if [ "$DEPLOY_GATEWAY" = false ]; then
   ok "Skipped"
 else
   prepare_gateway_image
+  prepare_gateway_capacity
 
   # --- K8s deploy: runs directly (no CodeBuild needed) ---
   cd "$ROOT_DIR/modules/gateway/infra"
@@ -1677,12 +1702,8 @@ print(json.dumps(v, separators=(",", ":")))')
       k8s/serviceaccount.yaml | kubectl apply -f -
   for f in k8s/*.yaml; do
     case "$(basename "$f")" in
-      configmap.yaml|serviceaccount.yaml|deployment.yaml|targetgroupbinding.yaml) continue ;;
-      hpa.yaml)
-        # Fresh setup restarts the gateway as worker/factory configuration lands.
-        # Enable autoscaling after those rollouts, not during their cold starts.
-        [ "$UPDATE_MODE" = true ] || continue
-        ;;
+      configmap.yaml|serviceaccount.yaml|deployment.yaml|targetgroupbinding.yaml|pdb.yaml) continue ;;
+      hpa.yaml|pdb.yaml) continue ;;
     esac
     if kubectl create --dry-run=client --validate=false -f "$f" \
          -o jsonpath='{.kind}{"\n"}{range .items[*]}{.kind}{"\n"}{end}' \
@@ -1753,12 +1774,37 @@ print(json.dumps(v, separators=(",", ":")))')
       -e "s|__CREW_DASHBOARD_ORIGIN__|${CREW_DASHBOARD_ORIGIN}|g" \
       -e "s|REPLACE_WITH_GATEWAY_IMAGE|${GATEWAY_IMAGE}|g" \
       k8s/deployment.yaml > "$RENDERED_DEPLOYMENT"
+  CAPACITY_BUNDLE=$(mktemp -d "${TMPDIR:-/tmp}/adp-gateway-capacity.XXXXXX")
+  python3 "${SCRIPT_DIR:-../../platform/scripts}/render-gateway-capacity.py" \
+    --manifest "$RENDERED_DEPLOYMENT" --root k8s --environment "$ENVIRONMENT" \
+    --output-dir "$CAPACITY_BUNDLE" || fail "Invalid gateway capacity selection; rollout unchanged"
+  if [ -n "${DEPLOY_CHECKPOINT_FILE:-}" ]; then
+    install -d -m 700 "$DEPLOY_CHECKPOINT_FILE.capacity"
+    cp "$CAPACITY_BUNDLE/"*.json "$DEPLOY_CHECKPOINT_FILE.capacity/"
+  fi
+  cp "$CAPACITY_BUNDLE/deployment.json" "$RENDERED_DEPLOYMENT"
+  capacity_lock verify || fail "Gateway capacity ownership changed before migration"
   # Schema migration runs against the release image before the pod template
   # changes (parity with gateway-deploy.yml); the Job is pinned to the same digest.
   migrate_gateway_before_rollout "$RENDERED_DEPLOYMENT" "$GATEWAY_IMAGE"
-  DEPLOYMENT_APPLY_RESULT=$(kubectl apply -f "$RENDERED_DEPLOYMENT" -n adp-gateway)
+  capacity_lock verify || fail "Gateway capacity ownership changed during migration"
+  python3 "$SCRIPT_DIR/render-gateway-capacity.py" --environment "$ENVIRONMENT" \
+    --verify-bundle "$CAPACITY_BUNDLE" || fail "Capacity selection changed during migration"
+  DEPLOYMENT_APPLY_RESULT=$(python3 scripts/apply-gateway-deployment.py \
+    --manifest "$RENDERED_DEPLOYMENT" --image "$GATEWAY_IMAGE" --namespace adp-gateway) \
+    || fail "Gateway replica-safe apply failed"
   rm -f "$RENDERED_DEPLOYMENT"
   echo "$DEPLOYMENT_APPLY_RESULT"
+  capacity_lock verify || fail "Gateway capacity ownership changed during apply"
+  python3 "$SCRIPT_DIR/render-gateway-capacity.py" --environment "$ENVIRONMENT" \
+    --verify-bundle "$CAPACITY_BUNDLE" || fail "Capacity selection changed during apply"
+  kubectl apply -f "$CAPACITY_BUNDLE/pdb.json" -n adp-gateway
+  if [ "$UPDATE_MODE" = true ]; then
+    capacity_lock verify || fail "Gateway capacity ownership changed before HPA apply"
+    python3 "$SCRIPT_DIR/render-gateway-capacity.py" --environment "$ENVIRONMENT" \
+      --verify-bundle "$CAPACITY_BUNDLE" || fail "Capacity selection changed before HPA apply"
+    kubectl apply -f "$CAPACITY_BUNDLE/hpa.json" -n adp-gateway
+  fi
 
   if [ "$UPDATE_MODE" = true ]; then
     # Applying a changed pod template already starts a rollout. Restart only
@@ -1767,8 +1813,7 @@ print(json.dumps(v, separators=(",", ":")))')
     CURRENT_IMAGE=$(kubectl get deployment/bedrockgateway -n adp-gateway \
       -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo "")
     if [ "$CURRENT_IMAGE" != "${GATEWAY_IMAGE}" ]; then
-      kubectl set image deployment/bedrockgateway \
-        bedrockgateway="${GATEWAY_IMAGE}" -n adp-gateway
+      fail "Gateway image changed during protected apply"
     elif { [[ "$SECRET_APPLY_RESULT" == *configured* ]] || [[ "$CONFIGMAP_APPLY_RESULT" == *configured* ]]; } \
          && [[ "$DEPLOYMENT_APPLY_RESULT" == *unchanged* ]]; then
       echo "Secret or ConfigMap changed. Restarting gateway to load it..."
@@ -1788,7 +1833,6 @@ print(json.dumps(v, separators=(",", ":")))')
 
   else
     # Fresh deployments require the same release-image readiness as updates.
-    kubectl set image deployment/bedrockgateway bedrockgateway="${GATEWAY_IMAGE}" -n adp-gateway
     wait_for_gateway_rollout || fail "Gateway rollout not complete"
   fi
 
@@ -1830,6 +1874,17 @@ fi
 ok "Gateway deployed"
 
 deploy_phase_complete
+fi
+
+if [ "$DEPLOY_GATEWAY" = true ] && ! declare -F capacity_lock >/dev/null; then
+  prepare_gateway_capacity
+  CAPACITY_BUNDLE=$(mktemp -d "${TMPDIR:-/tmp}/adp-gateway-capacity.XXXXXX")
+  for capacity_resource in deployment hpa pdb; do
+    cp "$DEPLOY_CHECKPOINT_FILE.capacity/$capacity_resource.json" "$CAPACITY_BUNDLE/" \
+      || fail "Saved gateway capacity bundle is missing; replay from the gateway phase"
+  done
+  python3 "$SCRIPT_DIR/render-gateway-capacity.py" --environment "$ENVIRONMENT" \
+    --verify-deployment "$CAPACITY_BUNDLE" || fail "Saved gateway capacity no longer matches selection or Deployment; replay from the gateway phase"
 fi
 
 refresh_credentials
@@ -2598,12 +2653,25 @@ fi
 if [ "$DEPLOY_GATEWAY" = true ]; then
   if [ "$UPDATE_MODE" = false ]; then
     step "Enable gateway autoscaling after initial configuration"
-    kubectl apply -f "$ROOT_DIR/modules/gateway/k8s/hpa.yaml" -n adp-gateway
+    capacity_lock verify || fail "Gateway capacity ownership changed before HPA apply"
+    python3 "$SCRIPT_DIR/render-gateway-capacity.py" --environment "$ENVIRONMENT" \
+      --verify-bundle "$CAPACITY_BUNDLE" || fail "Capacity selection changed before HPA apply"
+    kubectl apply -f "$CAPACITY_BUNDLE/hpa.json" -n adp-gateway
     wait_for_gateway_rollout || fail "Gateway is not ready after enabling autoscaling"
   fi
   CF_DOMAIN=$(aws ssm get-parameter --name "/adp/$ENVIRONMENT/gateway/cloudfront-domain" --query Parameter.Value --output text)
   curl --fail --silent --show-error --retry 5 --retry-all-errors "https://$CF_DOMAIN/api/health" \
     | python3 -c 'import json,sys; assert json.load(sys.stdin).get("status")=="healthy", "CDN API is unhealthy"'
+  capacity_lock verify || fail "Gateway capacity ownership changed after rollout"
+  python3 "$SCRIPT_DIR/render-gateway-capacity.py" --environment "$ENVIRONMENT" \
+    --verify-applied "$CAPACITY_BUNDLE" || fail "Gateway capacity readback differs from selected bundle"
+  capacity_lock release || fail "Gateway capacity ownership release failed"
+  rm -rf "$CAPACITY_BUNDLE" "$CAPACITY_LOCK_DIR"
+  if declare -F deploy_checkpoint_exit >/dev/null; then
+    trap 'deploy_checkpoint_exit $?' EXIT
+  else
+    trap - EXIT
+  fi
 fi
 
 if [ "$CI_MODE" = false ] && [ "${ADP_BEDROCK_VERIFY_DEFERRED:-false}" != true ]; then
