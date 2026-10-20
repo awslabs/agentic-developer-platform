@@ -9,6 +9,39 @@ this module initially establishes their deployment boundary. No Insights resourc
 are provisioned by an agent or by pull-request CI. Platform administrators apply
 the one-time runner permissions before the first deployment.
 
+## Offline business-context projection
+
+`projection.py` provides a read-only query over native work/cost facts and the
+admitted Context relationship/contribution readback. Call
+`query_authorized_projection` only with explicitly requested Project IDs and a
+Project-access callback that checks the current caller; source admission alone
+never grants read access. Each native fact needs its original six-field qualified
+`subject_ref`, its event `effective_at` and `recorded_at`, and a `kind` of `work`
+or `cost` (with decimal `amount` and `currency` for costs). Supply approved dated
+relationships, admitted Contribution snapshots with pinned work links, and any
+approved cost allocations with their allocation policy version and basis.
+Native work not explicitly linked by an admitted Contribution still requires
+an approved Product mapping from its source adapter; this query does not infer
+Product membership from an Initiative or copy raw facts into another Project.
+
+The result keeps original identities and dated relationship/mapping versions.
+Combined Portfolio filters deduplicate each native fact before aggregating;
+separate overlapping Portfolio totals are **not** additive. `coverage` is
+`incomplete` if an input Project/link cannot be shown. `cost_by_currency`,
+`allocated_by_currency` and `unallocated_by_currency` never mix currencies; if
+an allocation target is hidden, the affected currency's remainder is omitted
+rather than reported as zero. Context memberships are historical by default;
+`regroup_at` explicitly requests a separately labelled current regrouping.
+These in-process fixtures do not establish deployment or live source coverage.
+
+Run the standalone offline projection and admitted-registry scenarios with
+`python3 -m unittest discover -s modules/insights/tests -p 'test_*.py'`.
+With local `pytest` installed, `modules/insights/pytest.ini` also enables the
+issue's exact `test_i22_registry.py::insights_deduplication`,
+`test_i22_registry.py::insights_effective_time` and
+`test_i22_registry.py::insights_projection_access` selectors. Their fixtures
+are in-memory only; no service is provisioned.
+
 The [lineage v2 contracts](schemas/README.md#requirements-and-test-analytics-v2)
 add story/criterion revisions, coverage mappings, distinct test definitions,
 pack runs, planned instances, results and acceptance assessments. The proposed

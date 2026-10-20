@@ -1,0 +1,489 @@
+{
+  "version": 2,
+  "issue": 8275,
+  "updated_at": "2026-10-20T07:28:51.674Z",
+  "node_address": "product-onboarding-8141/epic-7295/b11-build/i22",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "dedup",
+      "title": "Count shared work and cost once while retaining all relevant associations",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "dating",
+      "title": "Preserve historical business context and clearly label current regrouping",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "F1-c1",
+        "F1-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "access",
+      "title": "Show only permitted facts and make partial attribution explicit",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "scenarios",
+      "title": "Make all three acceptance scenarios reproducible without new infrastructure",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Deduplicate native work and cost by original identity across overlapping Portfolio associations",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/projection.py"
+      ],
+      "note": "Deduplication behavior unchanged; regression tests passed after the F1 repair.",
+      "planStep": {
+        "id": "dedup",
+        "title": "Count shared work and cost once while retaining all relevant associations"
+      },
+      "commits": [
+        "32cf7ba"
+      ],
+      "started_at": "2026-10-20T06:53:16.118Z",
+      "finished_at": "2026-10-20T06:57:13.172Z",
+      "run_id": "orch:d93e1adb-4fd3-586f-b2f3-fcfd4801e97b",
+      "attempt": 1,
+      "checkpoint_note": "Deduplication behavior unchanged; regression tests passed after the F1 repair."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run offline integration fixture for a 10.00 USD fact shared by two Portfolios",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_projection.py"
+      ],
+      "note": "Passed in the 64-test Insights suite.",
+      "planStep": {
+        "id": "dedup",
+        "title": "Count shared work and cost once while retaining all relevant associations"
+      },
+      "started_at": "2026-10-20T06:57:13.172Z",
+      "finished_at": "2026-10-20T06:57:13.172Z",
+      "run_id": "orch:d93e1adb-4fd3-586f-b2f3-fcfd4801e97b",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the 64-test Insights suite."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject duplicate additive attribution in overlapping Portfolio totals",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_projection.py"
+      ],
+      "note": "Duplicate-row and conflicting-identity tests passed.",
+      "planStep": {
+        "id": "dedup",
+        "title": "Count shared work and cost once while retaining all relevant associations"
+      },
+      "started_at": "2026-10-20T06:57:13.172Z",
+      "finished_at": "2026-10-20T06:57:13.172Z",
+      "run_id": "orch:d93e1adb-4fd3-586f-b2f3-fcfd4801e97b",
+      "attempt": 1,
+      "checkpoint_note": "Duplicate-row and conflicting-identity tests passed."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Resolve historical membership and policy independently of explicit current regrouping",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/projection.py"
+      ],
+      "note": "F1 repair filters inactive Contribution work intervals after selecting the latest known revision; dated-context tests passed.",
+      "planStep": {
+        "id": "dating",
+        "title": "Preserve historical business context and clearly label current regrouping"
+      },
+      "commits": [
+        "86f03bc"
+      ],
+      "started_at": "2026-10-20T06:57:13.172Z",
+      "finished_at": "2026-10-20T07:00:00.939Z",
+      "run_id": "orch:d93e1adb-4fd3-586f-b2f3-fcfd4801e97b",
+      "attempt": 1,
+      "checkpoint_note": "F1 repair filters inactive Contribution work intervals after selecting the latest known revision; dated-context tests passed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run dated offline fixture for historical and requested current regrouping",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_projection.py"
+      ],
+      "note": "Historical context and explicit regrouping tests passed.",
+      "planStep": {
+        "id": "dating",
+        "title": "Preserve historical business context and clearly label current regrouping"
+      },
+      "started_at": "2026-10-20T07:00:00.939Z",
+      "finished_at": "2026-10-20T07:00:00.939Z",
+      "run_id": "orch:d93e1adb-4fd3-586f-b2f3-fcfd4801e97b",
+      "attempt": 1,
+      "checkpoint_note": "Historical context and explicit regrouping tests passed."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Catch stale or silently rewritten historical attribution after policy changes",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_projection.py"
+      ],
+      "note": "Future-policy, corrected-Contribution, and conflicting-revision tests passed.",
+      "planStep": {
+        "id": "dating",
+        "title": "Preserve historical business context and clearly label current regrouping"
+      },
+      "started_at": "2026-10-20T07:00:00.939Z",
+      "finished_at": "2026-10-20T07:00:00.939Z",
+      "run_id": "orch:d93e1adb-4fd3-586f-b2f3-fcfd4801e97b",
+      "attempt": 1,
+      "checkpoint_note": "Future-policy, corrected-Contribution, and conflicting-revision tests passed."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Apply Project authorization before joining and expose incomplete coverage and per-currency remainder",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/projection.py"
+      ],
+      "note": "Authorization and allocation checks unchanged; affected regressions passed.",
+      "planStep": {
+        "id": "access",
+        "title": "Show only permitted facts and make partial attribution explicit"
+      },
+      "commits": [
+        "6476899"
+      ],
+      "started_at": "2026-10-20T07:00:00.939Z",
+      "finished_at": "2026-10-20T07:04:00.404Z",
+      "run_id": "orch:d93e1adb-4fd3-586f-b2f3-fcfd4801e97b",
+      "attempt": 1,
+      "checkpoint_note": "Authorization and allocation checks unchanged; affected regressions passed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run access-scoped offline fixture with partly allocated cost",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_projection.py"
+      ],
+      "note": "Partial-access and remainder tests passed.",
+      "planStep": {
+        "id": "access",
+        "title": "Show only permitted facts and make partial attribution explicit"
+      },
+      "started_at": "2026-10-20T07:04:00.404Z",
+      "finished_at": "2026-10-20T07:04:00.404Z",
+      "run_id": "orch:d93e1adb-4fd3-586f-b2f3-fcfd4801e97b",
+      "attempt": 1,
+      "checkpoint_note": "Partial-access and remainder tests passed."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Prevent disclosure of inaccessible Project facts and counts",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_projection.py"
+      ],
+      "note": "Hidden-fact, hidden-link, and hidden-allocation tests passed.",
+      "planStep": {
+        "id": "access",
+        "title": "Show only permitted facts and make partial attribution explicit"
+      },
+      "started_at": "2026-10-20T07:04:00.404Z",
+      "finished_at": "2026-10-20T07:04:00.404Z",
+      "run_id": "orch:d93e1adb-4fd3-586f-b2f3-fcfd4801e97b",
+      "attempt": 1,
+      "checkpoint_note": "Hidden-fact, hidden-link, and hidden-allocation tests passed."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Prevent implicit addition of distinct currencies or overallocation",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_projection.py"
+      ],
+      "note": "Currency separation and allocation-validation tests passed.",
+      "planStep": {
+        "id": "access",
+        "title": "Show only permitted facts and make partial attribution explicit"
+      },
+      "started_at": "2026-10-20T07:04:00.404Z",
+      "finished_at": "2026-10-20T07:04:00.404Z",
+      "run_id": "orch:d93e1adb-4fd3-586f-b2f3-fcfd4801e97b",
+      "attempt": 1,
+      "checkpoint_note": "Currency separation and allocation-validation tests passed."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire the deduplication scenario selector to the actual projection",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/tests/test_i22_registry.py",
+        "modules/insights/pytest.ini"
+      ],
+      "note": "Selector unchanged; exact pytest invocation passed.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make all three acceptance scenarios reproducible without new infrastructure"
+      },
+      "commits": [
+        "67fd033"
+      ],
+      "started_at": "2026-10-20T07:04:00.404Z",
+      "finished_at": "2026-10-20T07:05:42.035Z",
+      "run_id": "orch:d93e1adb-4fd3-586f-b2f3-fcfd4801e97b",
+      "attempt": 1,
+      "checkpoint_note": "Selector unchanged; exact pytest invocation passed."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run insights_deduplication fixture with independent assertions",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_i22_registry.py"
+      ],
+      "note": "insights_deduplication passed after the repair.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make all three acceptance scenarios reproducible without new infrastructure"
+      },
+      "started_at": "2026-10-20T07:05:42.035Z",
+      "finished_at": "2026-10-20T07:05:42.035Z",
+      "run_id": "orch:d93e1adb-4fd3-586f-b2f3-fcfd4801e97b",
+      "attempt": 1,
+      "checkpoint_note": "insights_deduplication passed after the repair."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Wire the effective-time scenario selector to the actual projection",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/tests/test_i22_registry.py",
+        "modules/insights/pytest.ini"
+      ],
+      "note": "Selector unchanged; exact pytest invocation passed.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make all three acceptance scenarios reproducible without new infrastructure"
+      },
+      "commits": [
+        "e25ee8f"
+      ],
+      "started_at": "2026-10-20T07:05:42.035Z",
+      "finished_at": "2026-10-20T07:06:47.355Z",
+      "run_id": "orch:d93e1adb-4fd3-586f-b2f3-fcfd4801e97b",
+      "attempt": 1,
+      "checkpoint_note": "Selector unchanged; exact pytest invocation passed."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run insights_effective_time fixture with independent assertions",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_i22_registry.py"
+      ],
+      "note": "insights_effective_time passed after the repair.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make all three acceptance scenarios reproducible without new infrastructure"
+      },
+      "started_at": "2026-10-20T07:06:47.355Z",
+      "finished_at": "2026-10-20T07:06:47.355Z",
+      "run_id": "orch:d93e1adb-4fd3-586f-b2f3-fcfd4801e97b",
+      "attempt": 1,
+      "checkpoint_note": "insights_effective_time passed after the repair."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Wire the projection-access scenario selector to the actual projection",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/tests/test_i22_registry.py",
+        "modules/insights/projection.py",
+        "modules/insights/pytest.ini",
+        "modules/insights/README.md"
+      ],
+      "note": "Existing Contribution/access integration retained; exact selector passed.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make all three acceptance scenarios reproducible without new infrastructure"
+      },
+      "commits": [
+        "47f8a47",
+        "516af1d"
+      ],
+      "started_at": "2026-10-20T07:06:47.355Z",
+      "finished_at": "2026-10-20T07:12:51.918Z",
+      "run_id": "orch:d93e1adb-4fd3-586f-b2f3-fcfd4801e97b",
+      "attempt": 1,
+      "checkpoint_note": "Existing Contribution/access integration retained; exact selector passed."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run insights_projection_access fixture with independent assertions",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_i22_registry.py"
+      ],
+      "note": "insights_projection_access passed after the repair.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make all three acceptance scenarios reproducible without new infrastructure"
+      },
+      "started_at": "2026-10-20T07:12:51.918Z",
+      "finished_at": "2026-10-20T07:12:51.918Z",
+      "run_id": "orch:d93e1adb-4fd3-586f-b2f3-fcfd4801e97b",
+      "attempt": 1,
+      "checkpoint_note": "insights_projection_access passed after the repair."
+    },
+    {
+      "id": "F1-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Preserve non-overlapping Contribution work intervals without relationship collisions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/projection.py"
+      ],
+      "note": "Mechanical repair: skip inactive work intervals before synthesizing relationships; identity, authorization, and revision-conflict checks remain unchanged.",
+      "planStep": {
+        "id": "dating",
+        "title": "Preserve historical business context and clearly label current regrouping"
+      },
+      "started_at": "2026-10-20T07:28:51.674Z",
+      "finished_at": "2026-10-20T07:28:51.674Z",
+      "run_id": "fb28e1e3-aca4-5e3b-9dc5-4d7ff9728255",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair: skip inactive work intervals before synthesizing relationships; identity, authorization, and revision-conflict checks remain unchanged."
+    },
+    {
+      "id": "F1-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify admitted Contribution intervals, boundaries, and gaps in historical and current views",
+      "status": "done",
+      "covers": [
+        "F1-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_i22_registry.py"
+      ],
+      "note": "Regression reproduced the original exception, then passed all 12 subcases after the repair; admitted snapshots remain unchanged.",
+      "planStep": {
+        "id": "dating",
+        "title": "Preserve historical business context and clearly label current regrouping"
+      },
+      "started_at": "2026-10-20T07:28:51.674Z",
+      "finished_at": "2026-10-20T07:28:51.674Z",
+      "run_id": "fb28e1e3-aca4-5e3b-9dc5-4d7ff9728255",
+      "attempt": 1,
+      "checkpoint_note": "Regression reproduced the original exception, then passed all 12 subcases after the repair; admitted snapshots remain unchanged."
+    }
+  ]
+}
