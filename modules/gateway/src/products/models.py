@@ -144,6 +144,7 @@ class ProductOperation(Base):
         ForeignKeyConstraint(["tenant_id", "binding_id"], ["product_source_bindings.tenant_id", "product_source_bindings.id"]),
         CheckConstraint("(lease_owner IS NULL) = (lease_until IS NULL)"),
         CheckConstraint("attempt_count >= 0 AND attempt_count <= 10"),
+        CheckConstraint("callback_sequence >= 0", name="ck_product_operations_callback_sequence"),
         UniqueConstraint("tenant_id", "actor_id", "operation", "key_hash"),
         Index("ix_product_operation_recovery", "state", "retry_at", "lease_until"),
     )
@@ -160,6 +161,8 @@ class ProductOperation(Base):
     lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     attempt_count: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    provider_operation_id: Mapped[str | None] = mapped_column(String(512))
+    callback_sequence: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     actor_id: Mapped[str] = mapped_column(String(255), nullable=False)
     operation: Mapped[str] = mapped_column(String(64), nullable=False)
     key_hash: Mapped[str] = mapped_column(String(64), nullable=False)

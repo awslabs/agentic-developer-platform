@@ -12,7 +12,7 @@ def test_current_head_retains_authoritative_reconciliation_response(pg_url):
     upgrade(pg_url)
     with psycopg2.connect(pg_url) as connection, connection.cursor() as cursor:
         cursor.execute("SELECT version_num FROM alembic_version")
-        assert cursor.fetchall() == [("121_merge_metering_sources",)]
+        assert cursor.fetchall() == [("122_product_handoff_callbacks",)]
         cursor.execute(
             "SELECT data_type, is_nullable FROM information_schema.columns "
             "WHERE table_name='metering_reconciliation_events' AND column_name='result_snapshot'"

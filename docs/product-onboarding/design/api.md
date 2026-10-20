@@ -13,9 +13,9 @@ Public prefix `/api/v1`; FastAPI mount `/v1` (the existing ingress strips `/api`
 Reuse current bearer session / authenticated agent transport. Tenant comes from
 that session's selected workspace; a body tenant is rejected as an unknown field.
 Multi-tenant clients explicitly select the workspace using existing selection APIs.
-Service callbacks use the existing service-token mechanism, with a proposed
-`product-callback` audience and a stored operation-bound scope; creating this
-narrow admission is a required implementation/security task, not assumed available.
+Connection/admin callbacks use gateway-issued service tokens with the
+`product-callback` audience and a stored operation-bound scope. Cognito's static
+model-invocation scopes do not authorize these callbacks.
 
 The path shorthand **P** below is `/products/{product_id}/projects/{project_id}`,
 **S** is `P/onboarding-sessions/{session_id}`. IDs in paths are untrusted selectors.
@@ -207,6 +207,26 @@ credentials or choose another tenant. The admin receives only the pending reques
 reference and required administrative action; the requesting member never receives
 the administrator's tokens. A resume GET may show the handoff still pending while
 new credentials are being verified.
+
+The connection/admin producer is `gateway-handoff-reconciliation`, invoked by
+`reconcileOperation` after an authorized readback of the native effect. It does
+not repeat the admin or connection write. For an active handoff it issues a
+short-lived token and invokes the same admission handler as the callback route;
+no HTTP self-call or browser token exchange is needed. GET remains read-only.
+This is an observation-driven producer, not a new OAuth, AWS or GitHub push
+subscription. Existing provider completion flows and permissions are unchanged.
+
+The issuer `adp-gateway/product-callback` derives a domain-separated signing key
+from the existing private `BG_TOKEN_SECRET_KEY`. HS256 tokens live at most 60
+seconds and never beyond the operation deadline. The signed producer, tenant,
+Product, Project, session, initiating actor, original revision, generation and
+scope must match the locked operation. Only this callback route accepts them;
+there is no public issuance endpoint and tokens are never returned to the browser.
+A missing signing key fails closed and leaves the committed native effect
+recoverable. Pre-existing handoffs without a producer field are assigned this
+same gateway reconciliation producer on read; no external producer gains access.
+Cancellation, expiration and current-permission checks still fence callbacks;
+reconciliation retains its separate readback of an already committed outcome.
 
 `Callback` sequence rules are in [database](database.md). A producer receipt must
 echo the operation's original Profile revision, even if a newer user edit exists.

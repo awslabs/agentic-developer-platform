@@ -1,0 +1,757 @@
+{
+  "version": 2,
+  "issue": 8259,
+  "updated_at": "2026-10-20T11:18:39.704Z",
+  "node_address": "product-onboarding-8141/epic-8141/b07-build/i12",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "handoff",
+      "title": "Keep an editor's progress while an authorized admin completes a change",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "AC-01-t0"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "callback",
+      "title": "Reject forged or stale callbacks without repeating an effect",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "R2-fix",
+        "R2-test"
+      ],
+      "completed": 9,
+      "total": 9
+    },
+    {
+      "id": "recovery",
+      "title": "Find the original outcome after interruption and stop revoked work",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "R3-fix",
+        "R3-test"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "ci",
+      "title": "Restore passing required gateway checks",
+      "status": "done",
+      "taskIds": [
+        "CI-lint-fix",
+        "CI-lint-test",
+        "CI-base-fix",
+        "CI-base-test",
+        "CI-migration-fix",
+        "CI-migration-test"
+      ],
+      "completed": 6,
+      "total": 6
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Persist scoped handoffs before external work",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/product_onboarding/handoffs.py",
+        "modules/gateway/src/products/models.py"
+      ],
+      "note": "Prior completion retained; implementation unchanged by this test-only repair.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Keep an editor's progress while an authorized admin completes a change"
+      },
+      "commits": [
+        "999649b"
+      ],
+      "started_at": "2026-10-20T08:54:08.624Z",
+      "finished_at": "2026-10-20T08:58:33.120Z",
+      "run_id": "orch:f5291ba8-bdc4-50a9-a141-f20fd9b0f654",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; implementation unchanged by this test-only repair."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect handoffs to existing admin and connection flows",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/product_onboarding/handoffs.py",
+        "modules/gateway/src/product_onboarding/recovery.py"
+      ],
+      "note": "Prior completion retained. Connection verification remains fixture-based, not live-provider verification.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Keep an editor's progress while an authorized admin completes a change"
+      },
+      "commits": [
+        "b51a455"
+      ],
+      "started_at": "2026-10-20T08:58:33.120Z",
+      "finished_at": "2026-10-20T09:03:04.004Z",
+      "run_id": "orch:f5291ba8-bdc4-50a9-a141-f20fd9b0f654",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Connection verification remains fixture-based, not live-provider verification."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway integration tests for editor/admin handoff authority",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i12.py",
+        "modules/gateway/tests/products/test_callback_issuer.py"
+      ],
+      "note": "Prior passing evidence retained; this repair affects migration tests only.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Keep an editor's progress while an authorized admin completes a change"
+      },
+      "started_at": "2026-10-20T09:03:04.004Z",
+      "finished_at": "2026-10-20T09:03:04.004Z",
+      "run_id": "orch:f5291ba8-bdc4-50a9-a141-f20fd9b0f654",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; this repair affects migration tests only."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire a real-route editor and admin handoff fixture",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i12.py"
+      ],
+      "note": "Existing fixture retained.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Keep an editor's progress while an authorized admin completes a change"
+      },
+      "commits": [
+        "d6c79f1"
+      ],
+      "started_at": "2026-10-20T09:03:04.004Z",
+      "finished_at": "2026-10-20T09:07:33.326Z",
+      "run_id": "orch:f5291ba8-bdc4-50a9-a141-f20fd9b0f654",
+      "attempt": 1,
+      "checkpoint_note": "Existing fixture retained."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run handoff_authority automatic-integration scenario",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i12.py"
+      ],
+      "note": "Prior passing evidence retained.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Keep an editor's progress while an authorized admin completes a change"
+      },
+      "started_at": "2026-10-20T09:07:33.326Z",
+      "finished_at": "2026-10-20T09:07:33.326Z",
+      "run_id": "orch:f5291ba8-bdc4-50a9-a141-f20fd9b0f654",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Admit only scoped callbacks with fresh generation and sequence",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/product_onboarding/callbacks.py"
+      ],
+      "note": "Prior implementation retained unchanged.",
+      "planStep": {
+        "id": "callback",
+        "title": "Reject forged or stale callbacks without repeating an effect"
+      },
+      "commits": [
+        "a4541b7"
+      ],
+      "started_at": "2026-10-20T09:07:33.326Z",
+      "finished_at": "2026-10-20T09:10:13.225Z",
+      "run_id": "orch:f5291ba8-bdc4-50a9-a141-f20fd9b0f654",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained unchanged."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Wire the producer-authenticated callback to the stored operation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/product_onboarding/callback_auth.py",
+        "modules/gateway/src/product_onboarding/callbacks.py",
+        "modules/gateway/src/product_onboarding/recovery.py",
+        "docs/product-onboarding/design/api.md"
+      ],
+      "note": "Prior issuer and producer repair retained unchanged.",
+      "planStep": {
+        "id": "callback",
+        "title": "Reject forged or stale callbacks without repeating an effect"
+      },
+      "commits": [
+        "803b536"
+      ],
+      "started_at": "2026-10-20T10:26:03.034Z",
+      "finished_at": "2026-10-20T10:26:03.034Z",
+      "run_id": "3fb23e6f-147a-532c-8f64-2db05717d77c",
+      "attempt": 2,
+      "checkpoint_note": "Prior issuer and producer repair retained unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway callback integration test for valid and duplicate receipts",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i12.py",
+        "modules/gateway/tests/products/test_callback_issuer.py"
+      ],
+      "note": "Prior passing evidence retained.",
+      "planStep": {
+        "id": "callback",
+        "title": "Reject forged or stale callbacks without repeating an effect"
+      },
+      "started_at": "2026-10-20T09:13:13.027Z",
+      "finished_at": "2026-10-20T09:13:13.027Z",
+      "run_id": "orch:f5291ba8-bdc4-50a9-a141-f20fd9b0f654",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway callback rejection tests for stale generation and sequence",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i12.py",
+        "modules/gateway/tests/products/test_callback_issuer.py"
+      ],
+      "note": "Prior passing evidence retained.",
+      "planStep": {
+        "id": "callback",
+        "title": "Reject forged or stale callbacks without repeating an effect"
+      },
+      "started_at": "2026-10-20T09:10:13.225Z",
+      "finished_at": "2026-10-20T09:10:13.225Z",
+      "run_id": "orch:f5291ba8-bdc4-50a9-a141-f20fd9b0f654",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway callback rejection tests for wrong scope and forged audience",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i12.py",
+        "modules/gateway/tests/products/test_callback_issuer.py"
+      ],
+      "note": "Prior passing evidence retained.",
+      "planStep": {
+        "id": "callback",
+        "title": "Reject forged or stale callbacks without repeating an effect"
+      },
+      "started_at": "2026-10-20T09:13:13.027Z",
+      "finished_at": "2026-10-20T09:13:13.027Z",
+      "run_id": "orch:f5291ba8-bdc4-50a9-a141-f20fd9b0f654",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Wire real callback-route fixtures for replays and rejection",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i12.py",
+        "modules/gateway/tests/products/test_callback_issuer.py"
+      ],
+      "note": "Existing fixtures retained.",
+      "planStep": {
+        "id": "callback",
+        "title": "Reject forged or stale callbacks without repeating an effect"
+      },
+      "commits": [
+        "6468811"
+      ],
+      "started_at": "2026-10-20T09:13:13.027Z",
+      "finished_at": "2026-10-20T09:14:49.795Z",
+      "run_id": "orch:f5291ba8-bdc4-50a9-a141-f20fd9b0f654",
+      "attempt": 1,
+      "checkpoint_note": "Existing fixtures retained."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run callback_admission automatic-integration scenario",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i12.py"
+      ],
+      "note": "Prior passing evidence retained.",
+      "planStep": {
+        "id": "callback",
+        "title": "Reject forged or stale callbacks without repeating an effect"
+      },
+      "started_at": "2026-10-20T09:14:49.795Z",
+      "finished_at": "2026-10-20T09:14:49.795Z",
+      "run_id": "orch:f5291ba8-bdc4-50a9-a141-f20fd9b0f654",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reconcile and cancel durable operations under current permissions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/product_onboarding/recovery.py"
+      ],
+      "note": "Prior recovery implementation retained unchanged.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Find the original outcome after interruption and stop revoked work"
+      },
+      "commits": [
+        "f0e38f6"
+      ],
+      "started_at": "2026-10-20T09:14:49.795Z",
+      "finished_at": "2026-10-20T09:19:28.820Z",
+      "run_id": "orch:f5291ba8-bdc4-50a9-a141-f20fd9b0f654",
+      "attempt": 1,
+      "checkpoint_note": "Prior recovery implementation retained unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway recovery test for lost acknowledgement and restart",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i12.py"
+      ],
+      "note": "Prior passing evidence retained; restart coverage uses recreated applications, not a separate OS process.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Find the original outcome after interruption and stop revoked work"
+      },
+      "commits": [
+        "328f942"
+      ],
+      "started_at": "2026-10-20T09:19:28.820Z",
+      "finished_at": "2026-10-20T09:21:15.113Z",
+      "run_id": "orch:f5291ba8-bdc4-50a9-a141-f20fd9b0f654",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; restart coverage uses recreated applications, not a separate OS process."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway rejection test for revoked access and stale callbacks",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i12.py",
+        "modules/gateway/tests/products/test_callback_issuer.py"
+      ],
+      "note": "Prior passing evidence retained.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Find the original outcome after interruption and stop revoked work"
+      },
+      "started_at": "2026-10-20T09:19:28.820Z",
+      "finished_at": "2026-10-20T09:19:28.820Z",
+      "run_id": "orch:f5291ba8-bdc4-50a9-a141-f20fd9b0f654",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Wire persisted operation fixture for restart and revocation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i12.py"
+      ],
+      "note": "Existing fixture retained.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Find the original outcome after interruption and stop revoked work"
+      },
+      "commits": [
+        "fea7578"
+      ],
+      "started_at": "2026-10-20T09:21:15.113Z",
+      "finished_at": "2026-10-20T09:28:23.907Z",
+      "run_id": "orch:f5291ba8-bdc4-50a9-a141-f20fd9b0f654",
+      "attempt": 1,
+      "checkpoint_note": "Existing fixture retained."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run handoff_recovery automatic-integration scenario",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i12.py"
+      ],
+      "note": "Prior passing evidence retained.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Find the original outcome after interruption and stop revoked work"
+      },
+      "started_at": "2026-10-20T09:28:23.907Z",
+      "finished_at": "2026-10-20T09:28:23.907Z",
+      "run_id": "orch:f5291ba8-bdc4-50a9-a141-f20fd9b0f654",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained."
+    },
+    {
+      "id": "AC-01-t0",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway integration test for durable handoff storage and replay",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i12.py"
+      ],
+      "note": "Prior passing evidence retained.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Keep an editor's progress while an authorized admin completes a change"
+      },
+      "started_at": "2026-10-20T08:58:33.120Z",
+      "finished_at": "2026-10-20T08:58:33.120Z",
+      "run_id": "orch:f5291ba8-bdc4-50a9-a141-f20fd9b0f654",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained."
+    },
+    {
+      "id": "R2-fix",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reject callbacks at or after the persisted operation deadline",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/product_onboarding/callbacks.py"
+      ],
+      "note": "Prior deadline repair retained unchanged.",
+      "planStep": {
+        "id": "callback",
+        "title": "Reject forged or stale callbacks without repeating an effect"
+      },
+      "started_at": "2026-10-20T10:03:08.084Z",
+      "finished_at": "2026-10-20T10:03:08.084Z",
+      "run_id": "d3132d0c-3f4f-582c-be6b-a1b213d0a577",
+      "attempt": 1,
+      "checkpoint_note": "Prior deadline repair retained unchanged."
+    },
+    {
+      "id": "R2-test",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify deadline boundaries preserve callback data",
+      "status": "done",
+      "covers": [
+        "R2-fix"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_handoff_regressions.py"
+      ],
+      "note": "Prior six-case passing evidence retained.",
+      "planStep": {
+        "id": "callback",
+        "title": "Reject forged or stale callbacks without repeating an effect"
+      },
+      "started_at": "2026-10-20T10:03:08.084Z",
+      "finished_at": "2026-10-20T10:03:08.084Z",
+      "run_id": "d3132d0c-3f4f-582c-be6b-a1b213d0a577",
+      "attempt": 1,
+      "checkpoint_note": "Prior six-case passing evidence retained."
+    },
+    {
+      "id": "R3-fix",
+      "kind": "code",
+      "criterion": "AC-02 / AC-03",
+      "title": "Read back the exact recorded or callback-specified native effect",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/product_onboarding/handoffs.py",
+        "modules/gateway/src/product_onboarding/callbacks.py"
+      ],
+      "note": "Prior exact-effect repair retained unchanged.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Find the original outcome after interruption and stop revoked work"
+      },
+      "started_at": "2026-10-20T10:03:08.084Z",
+      "finished_at": "2026-10-20T10:03:08.084Z",
+      "run_id": "d3132d0c-3f4f-582c-be6b-a1b213d0a577",
+      "attempt": 1,
+      "checkpoint_note": "Prior exact-effect repair retained unchanged."
+    },
+    {
+      "id": "R3-test",
+      "kind": "test",
+      "criterion": "AC-02 / AC-03",
+      "title": "Verify exact-effect completion and rejection without fallback",
+      "status": "done",
+      "covers": [
+        "R3-fix"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_handoff_regressions.py",
+        "modules/gateway/tests/products/test_callback_issuer.py"
+      ],
+      "note": "Prior fixture-based passing evidence retained.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Find the original outcome after interruption and stop revoked work"
+      },
+      "started_at": "2026-10-20T10:03:08.084Z",
+      "finished_at": "2026-10-20T10:03:08.084Z",
+      "run_id": "d3132d0c-3f4f-582c-be6b-a1b213d0a577",
+      "attempt": 1,
+      "checkpoint_note": "Prior fixture-based passing evidence retained."
+    },
+    {
+      "id": "CI-lint-fix",
+      "kind": "code",
+      "criterion": "Required CI: Lint",
+      "title": "Correct formatting rejected by the required gateway check",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/product_onboarding/callback_auth.py",
+        "modules/gateway/src/product_onboarding/callbacks.py",
+        "modules/gateway/src/product_onboarding/handoffs.py",
+        "modules/gateway/src/product_onboarding/recovery.py",
+        "modules/gateway/tests/products/test_callback_issuer.py",
+        "modules/gateway/tests/products/test_handoff_regressions.py",
+        "modules/gateway/tests/products/test_i12.py"
+      ],
+      "note": "Prior formatting repair retained.",
+      "planStep": {
+        "id": "ci",
+        "title": "Restore passing required gateway checks"
+      },
+      "started_at": "2026-10-20T10:34:27.544Z",
+      "finished_at": "2026-10-20T10:34:27.544Z",
+      "run_id": "3fb23e6f-147a-532c-8f64-2db05717d77c",
+      "attempt": 1,
+      "checkpoint_note": "Prior formatting repair retained."
+    },
+    {
+      "id": "CI-lint-test",
+      "kind": "test",
+      "criterion": "Required CI: Lint",
+      "title": "Verify CI formatting commands and affected handoff behavior",
+      "status": "done",
+      "covers": [
+        "CI-lint-fix"
+      ],
+      "files": [],
+      "note": "Both CI Ruff commands pass across 2,315 files after the migration-test repair.",
+      "planStep": {
+        "id": "ci",
+        "title": "Restore passing required gateway checks"
+      },
+      "started_at": "2026-10-20T10:34:27.544Z",
+      "finished_at": "2026-10-20T10:34:27.544Z",
+      "run_id": "3fb23e6f-147a-532c-8f64-2db05717d77c",
+      "attempt": 1,
+      "checkpoint_note": "Both CI Ruff commands pass across 2,315 files after the migration-test repair."
+    },
+    {
+      "id": "CI-base-fix",
+      "kind": "code",
+      "criterion": "Merge compatibility",
+      "title": "Preserve handoff and source-discovery behavior in the base update",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/source_routes.py",
+        "modules/gateway/tests/products/conftest.py"
+      ],
+      "note": "Prior conflict resolution retained at the supplied head.",
+      "planStep": {
+        "id": "ci",
+        "title": "Restore passing required gateway checks"
+      },
+      "started_at": "2026-10-20T10:41:57.700Z",
+      "finished_at": "2026-10-20T10:41:57.700Z",
+      "run_id": "3fb23e6f-147a-532c-8f64-2db05717d77c",
+      "attempt": 1,
+      "checkpoint_note": "Prior conflict resolution retained at the supplied head."
+    },
+    {
+      "id": "CI-base-test",
+      "kind": "test",
+      "criterion": "Merge compatibility",
+      "title": "Verify combined operation lookup and discovery behavior",
+      "status": "done",
+      "covers": [
+        "CI-base-fix"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i08_api.py",
+        "modules/gateway/tests/products/test_i08_operations.py",
+        "modules/gateway/tests/products/test_i08_unlink.py",
+        "modules/gateway/tests/products/test_i09.py",
+        "modules/gateway/tests/products/test_i12.py",
+        "modules/gateway/tests/products/test_callback_issuer.py",
+        "modules/gateway/tests/products/test_handoff_regressions.py",
+        "modules/gateway/tests/admin/connections/test_bot_identity_github_client.py"
+      ],
+      "note": "Prior 85-plus-7 passing evidence retained; no related source changes in this repair.",
+      "planStep": {
+        "id": "ci",
+        "title": "Restore passing required gateway checks"
+      },
+      "started_at": "2026-10-20T10:41:57.700Z",
+      "finished_at": "2026-10-20T10:41:57.700Z",
+      "run_id": "3fb23e6f-147a-532c-8f64-2db05717d77c",
+      "attempt": 1,
+      "checkpoint_note": "Prior 85-plus-7 passing evidence retained; no related source changes in this repair."
+    },
+    {
+      "id": "CI-migration-fix",
+      "kind": "test",
+      "criterion": "Required CI: Test shard 7",
+      "title": "Align migration assertions with the callback schema revision",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/migrations/test_113_metering_authority.py",
+        "modules/gateway/tests/migrations/test_116_catalog_initiatives.py",
+        "modules/gateway/tests/migrations/test_116_metering_admin_result.py",
+        "modules/gateway/tests/migrations/test_120_merge_metering_initiatives.py",
+        "modules/gateway/tests/migrations/test_121_merge_metering_sources.py",
+        "modules/gateway/tests/migrations/test_i08_migration_chain.py"
+      ],
+      "note": "Mechanical test repair: expect current head 122, scope merge-only SQL assertions to 121, and verify callback columns, defaults and constraint without removing existing preservation assertions.",
+      "planStep": {
+        "id": "ci",
+        "title": "Restore passing required gateway checks"
+      },
+      "started_at": "2026-10-20T11:18:39.704Z",
+      "finished_at": "2026-10-20T11:18:39.704Z",
+      "run_id": "3fb23e6f-147a-532c-8f64-2db05717d77c",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical test repair: expect current head 122, scope merge-only SQL assertions to 121, and verify callback columns, defaults and constraint without removing existing preservation assertions."
+    },
+    {
+      "id": "CI-migration-test",
+      "kind": "test",
+      "criterion": "Required CI: Test shard 7",
+      "title": "Verify the repaired migration tests on real PostgreSQL",
+      "status": "done",
+      "covers": [
+        "CI-migration-fix"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_113_metering_authority.py",
+        "modules/gateway/tests/migrations/test_116_catalog_initiatives.py",
+        "modules/gateway/tests/migrations/test_116_metering_admin_result.py",
+        "modules/gateway/tests/migrations/test_120_merge_metering_initiatives.py",
+        "modules/gateway/tests/migrations/test_121_merge_metering_sources.py",
+        "modules/gateway/tests/migrations/test_i08_migration_chain.py"
+      ],
+      "note": "All 20 affected tests pass with Python 3.12 and real PostgreSQL. All 22 rollout tests pass with corrected subprocess PATH. Full required CI remains controller-owned.",
+      "planStep": {
+        "id": "ci",
+        "title": "Restore passing required gateway checks"
+      },
+      "started_at": "2026-10-20T11:18:39.704Z",
+      "finished_at": "2026-10-20T11:18:39.704Z",
+      "run_id": "3fb23e6f-147a-532c-8f64-2db05717d77c",
+      "attempt": 1,
+      "checkpoint_note": "All 20 affected tests pass with Python 3.12 and real PostgreSQL. All 22 rollout tests pass with corrected subprocess PATH. Full required CI remains controller-owned."
+    }
+  ]
+}

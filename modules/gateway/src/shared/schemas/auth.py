@@ -64,6 +64,8 @@ class TokenContext(BaseModel):
     # are never internal-plane principals. Only scopes in INTERNAL_PLANE_SCOPES
     # may act on the internal plane.
     scope: str = ""
+    token_scopes: str = ""
+    token_use: str = ""
     # Registry-owned requirement, never accepted from a worker request/header.
     requires_run_identity: bool = False
     requires_host_identity: bool = False

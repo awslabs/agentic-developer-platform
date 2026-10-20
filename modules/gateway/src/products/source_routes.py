@@ -655,9 +655,14 @@ async def get_operation(
         or operation.actor_id != member.id
         or operation.product_id != product_id
         or operation.project_id != project_id
-        or operation.operation not in ("verifyBinding", "unlinkBinding", "discoverSources")
+        or operation.operation not in ("verifyBinding", "unlinkBinding", "startHandoff", "discoverSources")
     ):
         raise HTTPException(404, detail={"code": "not_found"})
+    if operation.operation == "startHandoff":
+        from src.product_onboarding.handoffs import handoff_readback
+
+        headers(response, product.revision)
+        return await handoff_readback(db, actor, operation, product.revision)
     if operation.operation == "discoverSources":
         from src.product_onboarding.discovery import view as discovery_view
 

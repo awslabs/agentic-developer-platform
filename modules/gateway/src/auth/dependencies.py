@@ -153,6 +153,8 @@ def _cognito_claims_to_context(claims: CognitoTokenClaims) -> TokenContext:
         cognito_username=claims.username or "",
         is_admin=is_admin,
         expires_at=datetime.fromtimestamp(claims.exp, UTC),
+        token_scopes=claims.scope or "",
+        token_use=claims.token_use,
     )
 
 

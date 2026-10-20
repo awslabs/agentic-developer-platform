@@ -13,7 +13,7 @@ from tests.migrations.conftest_postgres import run_alembic
     ],
 )
 def test_offline_upgrade_from_either_head_preserves_existing_schema(starting_revision, incoming_table, retained_table):
-    result = run_alembic("postgresql://example:example@localhost/example", "upgrade", f"{starting_revision}:head", "--sql")
+    result = run_alembic("postgresql://example:example@localhost/example", "upgrade", f"{starting_revision}:121_merge_metering_sources", "--sql")
     assert result.returncode == 0, result.stderr
     assert result.stdout.count(f"CREATE TABLE {incoming_table} (") == 1
     assert f"CREATE TABLE {retained_table} (" not in result.stdout
