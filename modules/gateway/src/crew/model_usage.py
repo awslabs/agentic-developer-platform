@@ -1,6 +1,7 @@
 """Reserve and record EC2 Crew model usage under a verified owner run."""
 
 import asyncio
+import logging
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -11,6 +12,8 @@ from sqlalchemy import select
 
 from src.crew.model_token import verify_model_token
 from src.shared.models.onboarding import TenantMembership
+
+logger = logging.getLogger(__name__)
 
 
 def _denied():
@@ -77,7 +80,15 @@ class CrewModelUsage:
                     {"Put": {"TableName": self.table.name, "Item": receipt, "ConditionExpression": "attribute_not_exists(event_id)"}},
                 ],
             )
-        except ClientError:
+        except ClientError as error:
+            # The refusal stays opaque to the host, but the operator needs the code: on
+            # dev 2026-10-20 this was AccessDeniedException for ConditionCheckItem and
+            # every Crew model call read as a credential problem (#8223 cause 32).
+            logger.warning(
+                "Crew model usage reservation refused run=%s code=%s",
+                claims["run"],
+                error.response.get("Error", {}).get("Code"),
+            )
             raise HTTPException(401, detail={"error": "crew_model_credential_denied"}) from None
         try:
             result = await call()

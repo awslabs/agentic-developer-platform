@@ -490,9 +490,16 @@ locals {
         # Persistent chat run bindings share the worker run table, but only the
         # gateway writes their lease-scoped rows; the supervisor has no direct
         # table permission.
+        # CrewModelUsage.invoke (src/crew/model_usage.py) reserves a Dev Box model
+        # call with ONE TransactWriteItems: ConditionCheck on the run row and on the
+        # crew-lease marker plus a conditional Put of the receipt. DynamoDB authorizes
+        # every ConditionCheck item as dynamodb:ConditionCheckItem; without it the
+        # whole transaction is AccessDenied (#7983) and the gateway answered every
+        # Dev Box model call with 401 crew_model_credential_denied (#8223 cause 32,
+        # dev 2026-10-20: the first real model call from a box).
         Sid      = "CrewRunBindingTable"
         Effect   = "Allow"
-        Action   = ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:Query"]
+        Action   = ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:Query", "dynamodb:ConditionCheckItem"]
         Resource = ["arn:aws:dynamodb:${local.gateway_role_policy_region}:${local.gateway_role_policy_account}:table/${local.worker_events_table}"]
       },
       {
