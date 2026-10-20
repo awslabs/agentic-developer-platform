@@ -111,7 +111,108 @@ __all__ = [
     "load_execution",
     "prepare_action",
     "record_observation",
+    "supersede_replaced_admission",
 ]
+
+
+async def supersede_replaced_admission(
+    session: AsyncSession,
+    *,
+    identity: ExecutionIdentity,
+    expected_revision: int,
+    successor_id: str,
+    successor_revision: int,
+    successor_cycle: int,
+    issue_number: int,
+) -> bool:
+    """Retire an actionless admission after its positively exited worker was replaced.
+
+    Called only by replaced_admission recovery after reading the old run's protected
+    terminal record and locking its passed graph node. This does not adopt expired authority: every SQL binding is
+    rechecked under locks, and the only write retires that exact historical row.
+    The completed successor, claim, attempts, plan and all effects remain unchanged.
+    """
+    flow_id = await _resolve_flow_id(session, identity)
+    if flow_id is None:
+        return False
+    flow = await session.scalar(
+        select(OrchestrationFlow)
+        .where(OrchestrationFlow.org_id == identity.org_id, OrchestrationFlow.id == flow_id, OrchestrationFlow.archived_at.is_(None))
+        .with_for_update(skip_locked=True)
+    )
+    if flow is None:
+        return False
+    if successor_cycle <= identity.cycle:
+        return False
+    claim = await session.scalar(
+        select(OrchestrationWorkClaim)
+        .where(OrchestrationWorkClaim.org_id == identity.org_id, OrchestrationWorkClaim.id == identity.claim_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if (
+        claim is None
+        or claim.owner_kind != "engine_flow"
+        or claim.owner_ref != flow_id
+        or claim.state != "released"
+        or claim.release_reason != "completed"
+        or claim.active_run_id is not None
+        or claim.generation <= identity.claim_generation
+        or issue_number != claim.issue_number
+    ):
+        return False
+    successor = await session.scalar(
+        select(OrchestrationExecution)
+        .where(
+            OrchestrationExecution.org_id == identity.org_id,
+            OrchestrationExecution.flow_id == flow_id,
+            OrchestrationExecution.node_id == identity.node_id,
+            OrchestrationExecution.id == successor_id,
+            OrchestrationExecution.cycle == successor_cycle,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if (
+        successor is None
+        or successor.revision != successor_revision
+        or successor.status != "concluded"
+        or successor.phase != "concluded"
+        or successor.pending_action_key is not None
+        or successor.claim_id != claim.id
+        or successor.claim_generation != claim.generation
+    ):
+        return False
+    row = await _locked_execution(session, identity)
+    if (
+        row is None
+        or _binding_conflict(row, identity)
+        or row.claim_generation != identity.claim_generation
+        or row.revision != expected_revision
+        or row.phase != "admitted"
+        or row.status not in {"runnable", "awaiting_external"}
+        or row.attempts != 0
+        or row.pending_action_key is not None
+        or row.handoff_receipt_ref is not None
+        or row.notification_receipt_ref is not None
+    ):
+        return False
+    # An absent pending pointer does not establish that no effect was started.
+    # Refuse every action, even a terminal one; this narrow recovery handles only
+    # the initial admission that never entered the continuation runner.
+    action = await session.scalar(
+        select(OrchestrationAction.id).where(OrchestrationAction.org_id == identity.org_id, OrchestrationAction.execution_id == row.id).limit(1)
+    )
+    if action is not None:
+        return False
+    row.status, row.phase = ExecutionStatus.SUPERSEDED.value, ExecutionPhase.CONCLUDED.value
+    row.next_check_at = None
+    row.revision += 1
+    row.progressed_at = _now()
+    row.progress_note = f"Exited admission replaced by completed execution {successor.id}; historical authority and attempts retained."
+    await session.flush()
+    return True
+
 
 # How an observer's report maps onto a stored action status. `INDETERMINATE` maps
 # to `UNKNOWN` rather than to a guess: an observer that looked and could not tell

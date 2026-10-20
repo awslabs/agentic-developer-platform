@@ -593,6 +593,7 @@ async def maintain_work_claims() -> None:
     """Lifecycle cleanup in existing gateway processes; no new scheduler."""
     cursor = None
     retained_cursor = ""
+    replaced_cursor = ""
     while True:
         # Recovery is independent of SQL claims and runs first so a database
         # outage cannot discard accepted-abort reporting work.
@@ -648,4 +649,19 @@ async def maintain_work_claims() -> None:
                     logger.warning("superseded_lanes_settled count=%s", lanes)
         except Exception:
             logger.exception("superseded lane settlement failed; open lanes remain")
+        try:
+            if enabled():
+                require_authority()
+                from src.agentauth.routes import get_agent_runtime
+                from src.shared.database import get_session_factory
+
+                from .replaced_admission import recover_replaced_admissions
+
+                settled, replaced_cursor = await recover_replaced_admissions(
+                    get_session_factory(), store=get_agent_runtime().store, after_id=replaced_cursor
+                )
+                if settled:
+                    logger.warning("replaced_admissions_settled count=%s", settled)
+        except Exception:
+            logger.exception("replaced admission recovery failed; historical executions retained")
         await asyncio.sleep(60)
