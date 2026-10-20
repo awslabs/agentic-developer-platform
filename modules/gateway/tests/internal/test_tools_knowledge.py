@@ -158,6 +158,65 @@ async def test_real_edge_proof_and_signature_forward_only_current_owned_identity
 
 
 @pytest.mark.parametrize(
+    "fault,stage,failed_check",
+    [
+        ("missing", "assertion_presence", None),
+        ("malformed", "envelope", None),
+        ("rpc_id", "request_binding", "rpc_id_matches"),
+        ("rpc_type", "request_binding", "rpc_id_type_matches"),
+        ("arguments", "request_binding", "arguments_match"),
+        ("signature", "signature", None),
+        ("expired", "freshness", None),
+        ("run", "run_binding", None),
+    ],
+)
+async def test_assertion_denial_diagnostics_expose_only_fixed_checks(bridge, caplog, fault, stage, failed_check):
+    body = packet(arguments={"query": "private-query-sentinel"})
+    arguments = body["params"]["arguments"]
+    original_token = arguments["adp_assertion"]
+    if fault == "missing":
+        del arguments["adp_assertion"]
+    elif fault == "malformed":
+        arguments["adp_assertion"] = "private-invalid-token!"
+    elif fault == "rpc_id":
+        body["id"] = "private-other-request"
+    elif fault == "rpc_type":
+        body["id"] = 1
+    elif fault == "arguments":
+        arguments["query"] = "private-changed-query"
+    elif fault == "signature":
+        envelope = json.loads(base64.urlsafe_b64decode(original_token + "=" * (-len(original_token) % 4)))
+        envelope["claims"]["receipt_id"] = "private-forged-receipt"
+        arguments["adp_assertion"] = base64.urlsafe_b64encode(mediator.canonical(envelope)).decode().rstrip("=")
+    elif fault == "expired":
+        arguments["adp_assertion"] = assertion("search", {"query": "private-query-sentinel"}, issued_at=960, expires_at=990)
+    else:
+        arguments["adp_assertion"] = assertion("search", {"query": "private-query-sentinel"}, run_id="private-run")
+
+    response = await bridge.client.post(mediator.PATH, json=body, headers=HEADERS)
+    assert response.status_code == 403 and response.json() == {"detail": "knowledge assertion refused"}
+    assert not bridge.forwards and not bridge.identities and not bridge.deployed.writes
+    records = [r for r in caplog.records if getattr(r, "event", None) == "private_tool_assertion_refused"]
+    assert len(records) == 1 and records[0].stage == stage
+    checks = getattr(records[0], "binding_checks", {})
+    assert set(checks) <= {
+        "rpc_id_type_matches",
+        "rpc_id_matches",
+        "arguments_match",
+        "tool_matches",
+        "caller_role_matches",
+        "principal_bound",
+        "verification_configured",
+    }
+    assert all(type(value) is bool for value in checks.values())
+    if failed_check:
+        assert checks[failed_check] is False
+    serialized = json.dumps(records[0].__dict__, default=str)
+    assert "private-" not in serialized and original_token not in serialized
+    assert all(value not in serialized for value in PRINCIPAL.values())
+
+
+@pytest.mark.parametrize(
     "metadata", [None, {}, {"progressToken": "progress-one", "principal": {"user_id": "foreign"}, "arguments": {"query": "foreign"}}]
 )
 async def test_mcp_metadata_preserves_signed_arguments_and_owned_identity(bridge, metadata):

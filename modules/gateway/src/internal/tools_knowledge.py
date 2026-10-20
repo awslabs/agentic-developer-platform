@@ -11,6 +11,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import logging
 import os
 import re
 import secrets
@@ -44,6 +45,7 @@ from src.shared.models.vault import UserIdentity
 
 PATH = "/internal/v1/tools/knowledge/mcp"
 router = APIRouter(tags=["tools-knowledge"])
+logger = logging.getLogger(__name__)
 
 
 def require_transport(request: Request, *, namespace="knowledge") -> None:
@@ -119,7 +121,9 @@ def decode_response(response: Response, request_id) -> dict:
 
 async def verify_facade(token: str, operation: str, arguments: dict, request_id: str, *, namespace="knowledge") -> dict:
     if not isinstance(token, str) or not 0 < len(token) <= 16384:
+        logger.warning("Private tool assertion refused", extra={"event": "private_tool_assertion_refused", "stage": "assertion_presence"})
         raise HTTPException(403, "knowledge assertion refused")
+    stage, binding_checks = "envelope", {}
     try:
 
         def decode(value):
@@ -132,6 +136,18 @@ async def verify_facade(token: str, operation: str, arguments: dict, request_id:
         principal = claims["principal"]
         facade = os.environ.get("ADP_TOOLS_FACADE_ROLE_ARN", "")
         key = os.environ.get("ADP_TOOLS_ASSERTION_KEY_ARN", "")
+        stage = "request_binding"
+        # Fixed field names and booleans only: no assertions, IDs, arguments,
+        # identity data, or exception text belong in diagnostic logs.
+        binding_checks = {
+            "rpc_id_type_matches": type(claims.get("rpc_id")) is type(request_id),
+            "rpc_id_matches": claims.get("rpc_id") == request_id,
+            "arguments_match": claims.get("arguments_sha256") == hashlib.sha256(canonical(arguments)).hexdigest(),
+            "tool_matches": claims.get("tool") == namespace + "___" + operation,
+            "caller_role_matches": claims.get("caller_role_arn") == facade,
+            "principal_bound": isinstance(principal, dict) and claims.get("root_human_id") == principal.get("user_id"),
+            "verification_configured": bool(facade and key),
+        }
         if (
             not facade
             or not key
@@ -152,6 +168,7 @@ async def verify_facade(token: str, operation: str, arguments: dict, request_id:
             or not 0 < len(claims["receipt_id"]) <= 256
         ):
             raise ValueError("unbound knowledge authority")
+        stage = "run_binding"
         native = claims.get("native_test")
         if native is None:
             if any(claims.get(field) is not None for field in ("run_id", "workload_id", "run_expires_at")):
@@ -163,7 +180,9 @@ async def verify_facade(token: str, operation: str, arguments: dict, request_id:
             or type(claims.get("run_expires_at")) is not int
         ):
             raise ValueError("unbound native knowledge authority")
+        stage = "freshness"
         check_fresh(claims)
+        stage = "signature"
         valid = await asyncio.to_thread(
             boto3.client("kms", config=Config(connect_timeout=2, read_timeout=3, retries={"total_max_attempts": 1})).verify,
             KeyId=key,
@@ -174,9 +193,14 @@ async def verify_facade(token: str, operation: str, arguments: dict, request_id:
         )
         if valid.get("SignatureValid") is not True:
             raise ValueError("invalid signature")
+        stage = "freshness_after_signature"
         check_fresh(claims)
         return claims
     except (ValueError, KeyError, TypeError, UnicodeError, OverflowError):
+        logger.warning(
+            "Private tool assertion refused",
+            extra={"event": "private_tool_assertion_refused", "stage": stage, "binding_checks": binding_checks},
+        )
         raise HTTPException(403, "knowledge assertion refused") from None
 
 
