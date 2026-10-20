@@ -108,7 +108,15 @@ resource "helm_release" "arc_runner_set" {
       # starting on gateway-deploy run 39371211069. A single warm runner
       # (cpu=4 / 4Gi requested while idle) removes that wait from the
       # first job of every workflow; later jobs still scale up as before.
-      maxRunners = 40
+      # maxRunners 40 -> 60 (2026-10-20): the pool is shared by CI shards and
+      # every deploy workflow. At 40 Running runners (all CI shards) the tail
+      # jobs of gateway-deploy run 39393596812 sat "queued" with no runner for
+      # 20+ min after the backend had already rolled out. Karpenter's
+      # general-purpose pool has no cpu limit, so the ceiling, not capacity,
+      # was the constraint. A dedicated deployment pool is the structural fix
+      # (platform/automation-infra/runner-values.yaml); until it is live the
+      # headroom keeps deploys from starving behind test shards.
+      maxRunners = 60
       minRunners = 1
       # Pod template. Always supply the full container spec (image, command,
       # resources) — the chart has no image-only override and overriding
