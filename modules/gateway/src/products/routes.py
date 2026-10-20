@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, R
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import and_, exists, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -827,8 +827,19 @@ async def list_products(
 
 
 class BindProject(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    project_id: str = Field(min_length=1, max_length=255)
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    mode: Literal["create", "select"] | None = None
+    project_id: str | None = Field(default=None, min_length=1, max_length=255)
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def check_selection(self):
+        if self.mode == "create":
+            if self.project_id is not None or not self.name:
+                raise ValueError("Creating a Project requires its name and no existing ID")
+        elif self.project_id is None or self.name is not None:
+            raise ValueError("Selecting a Project requires its ID and no new name")
+        return self
 
 
 async def binding_owner(db: AsyncSession, actor: TokenContext, product_id: str, project_id: str):
@@ -849,13 +860,23 @@ async def binding_mutation(
     expected_revision: int | None,
     db: AsyncSession,
     actor: TokenContext,
+    new_project_name: str | None = None,
 ):
-    member, product, project = await binding_owner(db, actor, product_id, project_id)
+    if new_project_name is None:
+        member, product, project = await binding_owner(db, actor, product_id, project_id)
+    else:
+        member = await current_owner(db, actor)
+        product = await db.scalar(select(Product).where(Product.tenant_id == actor.org_id, Product.id == product_id))
+        if product is None or product.owner_user_id != member.id:
+            raise HTTPException(404, detail={"code": "not_found"})
+        project = None
     if idempotency_key is None or expected_revision is None:
         raise HTTPException(428, detail={"code": "precondition_required"})
     if not KEY_PATTERN.fullmatch(idempotency_key) or not 1 <= expected_revision <= 9007199254740991:
         raise HTTPException(422, detail={"code": "validation_error"})
     body = {"product_id": product_id, "project_id": project_id, "expected_revision": expected_revision}
+    if new_project_name is not None:
+        body["name"] = new_project_name
     digest = hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     key_hash = hashlib.sha256(idempotency_key.encode()).hexdigest()
     operation_query = select(ProductOperation).where(
@@ -881,13 +902,18 @@ async def binding_mutation(
         raise HTTPException(409, detail={"code": "product_archived"})
     if product.revision != expected_revision:
         raise HTTPException(412, detail={"code": "stale_revision"})
-    current = await db.scalar(
-        select(ProductProjectBinding).where(
-            ProductProjectBinding.tenant_id == actor.org_id,
-            ProductProjectBinding.project_id == project_id,
-            ProductProjectBinding.valid_to.is_(None),
+    if new_project_name is None:
+        current = await db.scalar(
+            select(ProductProjectBinding).where(
+                ProductProjectBinding.tenant_id == actor.org_id,
+                ProductProjectBinding.project_id == project_id,
+                ProductProjectBinding.valid_to.is_(None),
+            )
         )
-    )
+    else:
+        current = None
+        project = Project(id=new_uuid(), tenant_id=actor.org_id, name=new_project_name, owner_user_id=member.id)
+        project_id = project.id
     if operation_name == "bindProject":
         if current is not None and current.product_id != product_id:
             raise HTTPException(409, detail={"code": "binding_conflict"})
@@ -929,6 +955,9 @@ async def binding_mutation(
             raise HTTPException(412, detail={"code": "stale_revision"})
         await db.refresh(product)
     versions = []
+    if new_project_name is not None:
+        db.add(project)
+        await db.flush()
     if changed and operation_name == "bindProject":
         current = ProductProjectBinding(
             tenant_id=actor.org_id,
@@ -1016,7 +1045,11 @@ async def bind_project(
     db: AsyncSession = Depends(get_db),
     actor: TokenContext = Depends(get_current_user),
 ):
-    return await binding_mutation("bindProject", product_id, request.project_id, response, idempotency_key, expected_revision, db, actor)
+    if request.mode == "create":
+        response.status_code = 201
+    return await binding_mutation(
+        "bindProject", product_id, request.project_id, response, idempotency_key, expected_revision, db, actor, request.name
+    )
 
 
 @router.delete("/{product_id}/projects/{project_id}", operation_id="unbindProject", dependencies=[Depends(require_profile_admission)])

@@ -1,0 +1,614 @@
+{
+  "version": 2,
+  "issue": 8249,
+  "updated_at": "2026-10-20T03:41:36.385Z",
+  "node_address": "product-onboarding-8141/epic-8141/b03-build/i06",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "scope-selection",
+      "title": "Switch between delivery scopes without changing shared Product information",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "scope-management",
+      "title": "Manage Project bindings while preserving drafts and saved assets",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c2",
+        "AC-02-c3",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "safe-administration",
+      "title": "Keep restricted Projects private and direct users to existing administration",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "scenario-evidence",
+      "title": "Verify scope switching, binding persistence and restricted administration across surfaces",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-03-t2"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "base-integration",
+      "title": "Integrate the current base without losing delivery-scope or tool-access behavior",
+      "status": "done",
+      "taskIds": [
+        "MERGE-base-verification"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Show a selector only when multiple authorized scopes exist",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/ProductOverview.tsx",
+        "modules/gateway/frontend/src/services/products.ts"
+      ],
+      "note": "Existing completion status preserved; implementation survives the prepared merge unchanged.",
+      "planStep": {
+        "id": "scope-selection",
+        "title": "Switch between delivery scopes without changing shared Product information"
+      },
+      "commits": [
+        "3c5e608"
+      ],
+      "started_at": "2026-10-20T02:54:27.223Z",
+      "finished_at": "2026-10-20T02:56:45.068Z",
+      "run_id": "orch:d0f5cb60-c934-566e-bf02-f36ba974c751",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion status preserved; implementation survives the prepared merge unchanged."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Load the selected Project profile through its scoped API route",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/ProductOverview.tsx"
+      ],
+      "note": "Existing completion status preserved; scoped-route frontend tests passed.",
+      "planStep": {
+        "id": "scope-selection",
+        "title": "Switch between delivery scopes without changing shared Product information"
+      },
+      "started_at": "2026-10-20T02:56:45.068Z",
+      "finished_at": "2026-10-20T02:56:45.068Z",
+      "run_id": "orch:d0f5cb60-c934-566e-bf02-f36ba974c751",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion status preserved; scoped-route frontend tests passed."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run frontend unit tests for one-scope and multi-scope switching fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/Products.test.tsx",
+        "modules/gateway/frontend/src/__tests__/services/products.test.ts"
+      ],
+      "note": "Revalidated within 33 passing focused frontend tests.",
+      "planStep": {
+        "id": "scope-selection",
+        "title": "Switch between delivery scopes without changing shared Product information"
+      },
+      "started_at": "2026-10-20T02:56:45.068Z",
+      "finished_at": "2026-10-20T02:56:45.068Z",
+      "run_id": "orch:d0f5cb60-c934-566e-bf02-f36ba974c751",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated within 33 passing focused frontend tests."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Keep unsaved form state separate for each selected Project",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/ProductOverview.tsx",
+        "modules/gateway/frontend/src/pages/products/productDraft.ts",
+        "modules/gateway/frontend/src/services/products.ts"
+      ],
+      "note": "Implementation preserved; dirty-draft frontend regressions passed.",
+      "planStep": {
+        "id": "scope-management",
+        "title": "Manage Project bindings while preserving drafts and saved assets"
+      },
+      "commits": [
+        "78a220d"
+      ],
+      "started_at": "2026-10-20T02:56:45.068Z",
+      "finished_at": "2026-10-20T02:59:49.119Z",
+      "run_id": "orch:d0f5cb60-c934-566e-bf02-f36ba974c751",
+      "attempt": 1,
+      "checkpoint_note": "Implementation preserved; dirty-draft frontend regressions passed."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Add optional create, link and unlink controls using existing binding routes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/ProductOverview.tsx",
+        "modules/gateway/frontend/src/services/products.ts",
+        "modules/gateway/src/products/routes.py"
+      ],
+      "note": "Implementation preserved; focused frontend and Product gateway tests passed.",
+      "planStep": {
+        "id": "scope-management",
+        "title": "Manage Project bindings while preserving drafts and saved assets"
+      },
+      "commits": [
+        "21bfd17"
+      ],
+      "started_at": "2026-10-20T02:59:49.119Z",
+      "finished_at": "2026-10-20T03:05:51.226Z",
+      "run_id": "orch:d0f5cb60-c934-566e-bf02-f36ba974c751",
+      "attempt": 1,
+      "checkpoint_note": "Implementation preserved; focused frontend and Product gateway tests passed."
+    },
+    {
+      "id": "AC-02-c3",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Expose matching Project discovery and binding commands in the installed CLI",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-product.py",
+        "modules/gateway/cli/command-manifest.json",
+        "modules/gateway/src/cli_capabilities/contract.py"
+      ],
+      "note": "Implementation preserved; Product CLI, manifest and capability tests passed.",
+      "planStep": {
+        "id": "scope-management",
+        "title": "Manage Project bindings while preserving drafts and saved assets"
+      },
+      "commits": [
+        "22013dc"
+      ],
+      "started_at": "2026-10-20T03:05:51.226Z",
+      "finished_at": "2026-10-20T03:11:33.379Z",
+      "run_id": "orch:d0f5cb60-c934-566e-bf02-f36ba974c751",
+      "attempt": 1,
+      "checkpoint_note": "Implementation preserved; Product CLI, manifest and capability tests passed."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Route UI and CLI mutations to the same binding identities and refresh scope lists",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/services/products.ts",
+        "modules/gateway/frontend/src/pages/products/ProductOverview.tsx",
+        "modules/gateway/cli/adp-product.py"
+      ],
+      "note": "Implementation preserved; binding identity and readback regressions passed.",
+      "planStep": {
+        "id": "scope-management",
+        "title": "Manage Project bindings while preserving drafts and saved assets"
+      },
+      "commits": [
+        "bb41768"
+      ],
+      "started_at": "2026-10-20T03:11:33.379Z",
+      "finished_at": "2026-10-20T03:11:33.379Z",
+      "run_id": "orch:d0f5cb60-c934-566e-bf02-f36ba974c751",
+      "attempt": 1,
+      "checkpoint_note": "Implementation preserved; binding identity and readback regressions passed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run frontend unit and CLI unit tests for create, link, unlink and ID readback fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c2",
+        "AC-02-c3",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/Products.test.tsx",
+        "modules/gateway/frontend/src/__tests__/services/products.test.ts",
+        "modules/gateway/tests/products/test_i04.py",
+        "modules/gateway/tests/cli/test_command_manifest.py"
+      ],
+      "note": "Revalidated within the passing frontend and gateway/CLI suites.",
+      "planStep": {
+        "id": "scope-management",
+        "title": "Manage Project bindings while preserving drafts and saved assets"
+      },
+      "started_at": "2026-10-20T03:11:33.379Z",
+      "finished_at": "2026-10-20T03:11:33.379Z",
+      "run_id": "orch:d0f5cb60-c934-566e-bf02-f36ba974c751",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated within the passing frontend and gateway/CLI suites."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run frontend regression test retaining dirty edits across switches",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/Products.test.tsx"
+      ],
+      "note": "Dirty-draft and conflict regressions passed on the prepared merge.",
+      "planStep": {
+        "id": "scope-management",
+        "title": "Manage Project bindings while preserving drafts and saved assets"
+      },
+      "started_at": "2026-10-20T02:59:49.119Z",
+      "finished_at": "2026-10-20T02:59:49.119Z",
+      "run_id": "orch:d0f5cb60-c934-566e-bf02-f36ba974c751",
+      "attempt": 1,
+      "checkpoint_note": "Dirty-draft and conflict regressions passed on the prepared merge."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway regression test proving unlink retains saved Project configuration",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i05.py"
+      ],
+      "note": "Passed within the Product gateway suite on the prepared merge.",
+      "planStep": {
+        "id": "scope-management",
+        "title": "Manage Project bindings while preserving drafts and saved assets"
+      },
+      "started_at": "2026-10-20T03:05:51.226Z",
+      "finished_at": "2026-10-20T03:05:51.226Z",
+      "run_id": "orch:d0f5cb60-c934-566e-bf02-f36ba974c751",
+      "attempt": 1,
+      "checkpoint_note": "Passed within the Product gateway suite on the prepared merge."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Provide explicit administration handoff while leaving routine editing available",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/ProductOverview.tsx"
+      ],
+      "note": "Implementation preserved; restricted-administration frontend tests passed.",
+      "planStep": {
+        "id": "safe-administration",
+        "title": "Keep restricted Projects private and direct users to existing administration"
+      },
+      "commits": [
+        "cab9332"
+      ],
+      "started_at": "2026-10-20T03:11:33.379Z",
+      "finished_at": "2026-10-20T03:13:57.477Z",
+      "run_id": "orch:d0f5cb60-c934-566e-bf02-f36ba974c751",
+      "attempt": 1,
+      "checkpoint_note": "Implementation preserved; restricted-administration frontend tests passed."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Use authorized Project discovery rather than unfiltered administration data",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/services/products.ts",
+        "modules/gateway/frontend/src/pages/products/ProductOverview.tsx"
+      ],
+      "note": "Implementation preserved; authorized discovery and denial-path tests passed.",
+      "planStep": {
+        "id": "safe-administration",
+        "title": "Keep restricted Projects private and direct users to existing administration"
+      },
+      "started_at": "2026-10-20T03:13:57.477Z",
+      "finished_at": "2026-10-20T03:13:57.477Z",
+      "run_id": "orch:d0f5cb60-c934-566e-bf02-f36ba974c751",
+      "attempt": 1,
+      "checkpoint_note": "Implementation preserved; authorized discovery and denial-path tests passed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run frontend and gateway unit tests with non-admin restricted-Project fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/Products.test.tsx",
+        "modules/gateway/tests/products/test_i06.py"
+      ],
+      "note": "Frontend and gateway restricted-administration fixtures passed.",
+      "planStep": {
+        "id": "safe-administration",
+        "title": "Keep restricted Projects private and direct users to existing administration"
+      },
+      "started_at": "2026-10-20T03:13:57.477Z",
+      "finished_at": "2026-10-20T03:13:57.477Z",
+      "run_id": "orch:d0f5cb60-c934-566e-bf02-f36ba974c751",
+      "attempt": 1,
+      "checkpoint_note": "Frontend and gateway restricted-administration fixtures passed."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run negative-path test excluding unauthorized candidates and hidden counts",
+      "status": "done",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i06.py"
+      ],
+      "note": "Restricted discovery, hidden-count and denied-write assertions passed.",
+      "planStep": {
+        "id": "safe-administration",
+        "title": "Keep restricted Projects private and direct users to existing administration"
+      },
+      "started_at": "2026-10-20T03:13:57.477Z",
+      "finished_at": "2026-10-20T03:13:57.477Z",
+      "run_id": "orch:d0f5cb60-c934-566e-bf02-f36ba974c751",
+      "attempt": 1,
+      "checkpoint_note": "Restricted discovery, hidden-count and denied-write assertions passed."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Connect scope-switch behavior to the existing surface test harness",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/conftest.py",
+        "modules/gateway/tests/products/test_i06.py"
+      ],
+      "note": "Harness preserved; scope_switch was collected and passed.",
+      "planStep": {
+        "id": "scenario-evidence",
+        "title": "Verify scope switching, binding persistence and restricted administration across surfaces"
+      },
+      "commits": [
+        "b1e317a"
+      ],
+      "started_at": "2026-10-20T03:13:57.477Z",
+      "finished_at": "2026-10-20T03:15:19.398Z",
+      "run_id": "orch:d0f5cb60-c934-566e-bf02-f36ba974c751",
+      "attempt": 1,
+      "checkpoint_note": "Harness preserved; scope_switch was collected and passed."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run scope_switch integration-style test with isolated fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i06.py"
+      ],
+      "note": "Passed on the prepared merge using local fixtures.",
+      "planStep": {
+        "id": "scenario-evidence",
+        "title": "Verify scope switching, binding persistence and restricted administration across surfaces"
+      },
+      "started_at": "2026-10-20T03:15:19.398Z",
+      "finished_at": "2026-10-20T03:15:19.398Z",
+      "run_id": "orch:d0f5cb60-c934-566e-bf02-f36ba974c751",
+      "attempt": 1,
+      "checkpoint_note": "Passed on the prepared merge using local fixtures."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Connect draft and binding flows to surface-level assertions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i06.py",
+        "modules/gateway/frontend/src/__tests__/pages/products/Products.test.tsx"
+      ],
+      "note": "Harness preserved; gateway and frontend draft/binding scenarios passed.",
+      "planStep": {
+        "id": "scenario-evidence",
+        "title": "Verify scope switching, binding persistence and restricted administration across surfaces"
+      },
+      "commits": [
+        "3eb823a"
+      ],
+      "started_at": "2026-10-20T03:15:19.398Z",
+      "finished_at": "2026-10-20T03:17:12.837Z",
+      "run_id": "orch:d0f5cb60-c934-566e-bf02-f36ba974c751",
+      "attempt": 1,
+      "checkpoint_note": "Harness preserved; gateway and frontend draft/binding scenarios passed."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run scope_drafts_and_links test with independent binding readback",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i06.py",
+        "modules/gateway/frontend/src/__tests__/pages/products/Products.test.tsx"
+      ],
+      "note": "Gateway binding readback and separate frontend dirty-draft tests passed.",
+      "planStep": {
+        "id": "scenario-evidence",
+        "title": "Verify scope switching, binding persistence and restricted administration across surfaces"
+      },
+      "started_at": "2026-10-20T03:17:12.837Z",
+      "finished_at": "2026-10-20T03:17:12.837Z",
+      "run_id": "orch:d0f5cb60-c934-566e-bf02-f36ba974c751",
+      "attempt": 1,
+      "checkpoint_note": "Gateway binding readback and separate frontend dirty-draft tests passed."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Connect restricted-admin behavior to surface-level assertions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_i06.py"
+      ],
+      "note": "Harness preserved; scope_admin_states was collected and passed.",
+      "planStep": {
+        "id": "scenario-evidence",
+        "title": "Verify scope switching, binding persistence and restricted administration across surfaces"
+      },
+      "commits": [
+        "7200993"
+      ],
+      "started_at": "2026-10-20T03:17:12.837Z",
+      "finished_at": "2026-10-20T03:28:14.143Z",
+      "run_id": "orch:d0f5cb60-c934-566e-bf02-f36ba974c751",
+      "attempt": 1,
+      "checkpoint_note": "Harness preserved; scope_admin_states was collected and passed."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run scope_admin_states test with non-admin restricted fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i06.py"
+      ],
+      "note": "Passed on the prepared merge using local fixtures.",
+      "planStep": {
+        "id": "scenario-evidence",
+        "title": "Verify scope switching, binding persistence and restricted administration across surfaces"
+      },
+      "started_at": "2026-10-20T03:28:14.143Z",
+      "finished_at": "2026-10-20T03:28:14.143Z",
+      "run_id": "orch:d0f5cb60-c934-566e-bf02-f36ba974c751",
+      "attempt": 1,
+      "checkpoint_note": "Passed on the prepared merge using local fixtures."
+    },
+    {
+      "id": "SCN-03-t2",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Verify pinned Ruff lint and format checks for scoped Python changes",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/src/cli_capabilities/contract.py",
+        "modules/gateway/tests/products/test_i04.py",
+        "modules/gateway/tests/products/test_i05.py",
+        "modules/gateway/tests/products/test_i06.py"
+      ],
+      "note": "Ruff 0.9.6 lint and formatting checks passed for these files. Remote CI remains controller-owned and unverified here.",
+      "planStep": {
+        "id": "scenario-evidence",
+        "title": "Verify scope switching, binding persistence and restricted administration across surfaces"
+      },
+      "commits": [
+        "abe31f3"
+      ],
+      "started_at": "2026-10-20T03:28:14.143Z",
+      "finished_at": "2026-10-20T03:28:14.143Z",
+      "run_id": "orch:d0f5cb60-c934-566e-bf02-f36ba974c751",
+      "attempt": 1,
+      "checkpoint_note": "Ruff 0.9.6 lint and formatting checks passed for these files. Remote CI remains controller-owned and unverified here."
+    },
+    {
+      "id": "MERGE-base-verification",
+      "kind": "test",
+      "criterion": "Preserve story and current base behavior",
+      "title": "Verify the prepared base integration preserves both sides without conflicts",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Verified exact file preservation, disjoint changed paths, zero unmerged entries and no unstaged changes. Passed 253 backend tests, 33 frontend tests, frontend build, scoped lint and public-documentation checks. No source edits or Git writes performed.",
+      "planStep": {
+        "id": "base-integration",
+        "title": "Integrate the current base without losing delivery-scope or tool-access behavior"
+      },
+      "started_at": "2026-10-20T03:41:36.385Z",
+      "finished_at": "2026-10-20T03:41:36.385Z",
+      "run_id": "d7a66df7-b263-5b6a-8bf2-e7b051e8eba6",
+      "attempt": 1,
+      "checkpoint_note": "Verified exact file preservation, disjoint changed paths, zero unmerged entries and no unstaged changes. Passed 253 backend tests, 33 frontend tests, frontend build, scoped lint and public-documentation checks. No source edits or Git writes performed."
+    }
+  ]
+}

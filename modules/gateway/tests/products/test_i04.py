@@ -16,7 +16,7 @@ from sqlalchemy import func, select
 
 from src.auth.dependencies import get_current_user
 from src.cli_download.routes import router as download_router
-from src.products.models import ProductChange, ProductOperation
+from src.products.models import ProductChange, ProductOperation, ProductProjectBinding, Project
 from src.shared.models.organization import Organization, User
 
 SCRIPT = Path(__file__).parents[2] / "cli/adp-product.py"
@@ -232,6 +232,20 @@ async def invoke_json(capsys, *arguments):
         ("update", "--product", "some-id", "--project", "some-id", "--input", "missing.json"),
         ("lifecycle", "--product", "some-id", "--project", "some-id", "--action", "archive", "--reason", "reason"),
         ("list", "--limit", "101"),
+        ("project", "list", "--limit", "101"),
+        ("project", "bind", "--product", "some-id", "--revision", "1", "--idempotency-key", "missing_project_input_001"),
+        (
+            "project",
+            "unbind",
+            "--product",
+            "some-id",
+            "--project",
+            "scope-id",
+            "--revision",
+            "1",
+            "--idempotency-key",
+            "missing_unbind_confirm_001",
+        ),
     ],
 )
 def test_missing_input_never_prompts_or_calls_api(arguments, capsys, monkeypatch):
@@ -732,3 +746,109 @@ async def cli_retry_compatibility(test_client, db_session, member, tmp_path, mon
     )
     assert legacy.returncode == 0 and legacy.stdout.strip() == "adp 1.0.0"
     assert "synthetic-test-token" not in legacy.stdout + legacy.stderr + caplog.text
+
+
+@pytest.mark.parametrize("value", ["governed:project.example", "p" * 200])
+def test_project_ids_use_the_gateway_identifier_contract(value):
+    assert cli.identifier(value) == parse.quote(value, safe="")
+
+
+@pytest.mark.parametrize("value", ["/foreign", "../foreign", ".", "..", " " + "p", "p" * 256])
+def test_project_ids_reject_ambiguous_path_segments(value):
+    with pytest.raises(cli.common.CliError):
+        cli.identifier(value)
+
+
+@pytest.mark.asyncio
+async def test_project_commands_use_scoped_gateway_ids(test_client, db_session, member, tmp_path):
+    client = GatewayClient(test_client, asyncio.get_running_loop())
+
+    async def invoke(*arguments):
+        return (await asyncio.to_thread(cli.execute, cli.parser().parse_args(arguments), client))["detail"]
+
+    created = await test_client.post(
+        "/v1/products",
+        json={
+            "name": "Planner",
+            "purpose": "Plan releases",
+            "intended_users": ["Maintainers"],
+            "starting_point": "idea",
+            "project": {"mode": "create"},
+        },
+        headers={"Idempotency-Key": "create_cli_scope_owner_001"},
+    )
+    assert created.status_code == 201, created.text
+    product_id, first_id = created.json()["product_id"], created.json()["project_id"]
+    scope = ("project",)
+    assert first_id in {item["id"] for item in (await invoke(*scope, "list", "--limit", "1"))["items"]}
+    body = tmp_path / "new-project.json"
+    body.write_text('{"mode":"create","name":"Beta"}', encoding="utf-8")
+    new = await invoke(
+        *scope,
+        "bind",
+        "--product",
+        product_id,
+        "--input",
+        str(body),
+        "--revision",
+        "1",
+        "--idempotency-key",
+        "cli_create_second_scope_001",
+    )
+    second_id = new["project_id"]
+    assert second_id != first_id and new["project"]["name"] == "Beta" and new["product"]["name"] == "Planner"
+    assert (await test_client.get(f"/v1/products/{product_id}/projects/{second_id}")).json()["project_id"] == second_id
+    history = await invoke(*scope, "bindings", "--product", product_id, "--project", second_id)
+    binding_id = history["items"][-1]["relationship_versions"][0]["binding_id"]
+    binding = await db_session.scalar(select(ProductProjectBinding).where(ProductProjectBinding.project_id == second_id))
+    assert binding_id == binding.id
+    existing_id = "existing-owned-project"
+    db_session.add(Project(id=existing_id, tenant_id=member.org_id, name="Existing", owner_user_id=member.user_id))
+    await db_session.commit()
+    body.write_text('{"mode":"select","project_id":"existing-owned-project"}', encoding="utf-8")
+    linked = await invoke(
+        *scope,
+        "bind",
+        "--product",
+        product_id,
+        "--input",
+        str(body),
+        "--revision",
+        "2",
+        "--idempotency-key",
+        "cli_link_existing_scope_001",
+    )
+    assert linked["project_id"] == existing_id and linked["revision"] == 3
+    body.write_text('{"configuration":{"governance":{"criticality":"low"}}}', encoding="utf-8")
+    updated = await invoke(
+        *scope,
+        "update",
+        "--product",
+        product_id,
+        "--project",
+        existing_id,
+        "--input",
+        str(body),
+        "--revision",
+        "3",
+        "--idempotency-key",
+        "cli_edit_existing_scope_001",
+    )
+    assert updated["configuration"]["governance"]["criticality"] == "low"
+    remaining = await invoke(
+        *scope,
+        "unbind",
+        "--product",
+        product_id,
+        "--project",
+        existing_id,
+        "--yes",
+        "--revision",
+        "4",
+        "--idempotency-key",
+        "cli_unlink_existing_scope_001",
+    )
+    assert remaining["project_id"] in {first_id, second_id}
+    saved = await db_session.get(Project, (member.org_id, existing_id))
+    assert saved.configuration == {"governance": {"criticality": "low"}}
+    assert (await test_client.get(f"/v1/products/{product_id}/projects/{existing_id}")).status_code == 404

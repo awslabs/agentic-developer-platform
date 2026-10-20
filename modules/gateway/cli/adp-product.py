@@ -48,6 +48,25 @@ def parser():
             command.add_argument("--idempotency-key", required=True)
         if name in ("update", "lifecycle"):
             command.add_argument("--revision", type=int, required=True)
+    projects = commands.add_parser("project")
+    actions = projects.add_subparsers(dest="project_verb", required=True, parser_class=common.Parser)
+    for name in ("list", "bindings", "bind", "update", "unbind"):
+        command = actions.add_parser(name)
+        command.add_argument("--json", action="store_true")
+        if name == "list":
+            command.add_argument("--cursor")
+            command.add_argument("--limit", type=int, default=100)
+        else:
+            command.add_argument("--product", required=True)
+            if name in ("bindings", "update", "unbind"):
+                command.add_argument("--project", required=True)
+            if name in ("bind", "update"):
+                command.add_argument("--input", required=True)
+            if name == "unbind":
+                command.add_argument("--yes", action="store_true")
+            if name != "bindings":
+                command.add_argument("--revision", type=int, required=True)
+                command.add_argument("--idempotency-key", required=True)
     return root
 
 
@@ -67,7 +86,7 @@ def input_body(source):
 
 
 def identifier(value):
-    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,160}", value):
+    if not isinstance(value, str) or len(value) > 255 or "/" in value or value in {".", ".."} or not re.fullmatch(r"\S(?:.*\S)?", value):
         usage("--product and --project must be exact IDs.")
     return quote(value, safe="")
 
@@ -104,6 +123,36 @@ def create_body(args):
     }
 
 
+def execute_project(args, client):
+    path = "/v1/projects"
+    if args.project_verb == "list":
+        if not 1 <= args.limit <= 100:
+            usage("--limit must be between 1 and 100.")
+        query = {"limit": args.limit}
+        if args.cursor is not None:
+            query["cursor"] = args.cursor
+        return client.request("GET", path + "?" + urlencode(query))
+
+    path = "/v1/products/" + identifier(args.product) + "/projects"
+    if args.project_verb == "bindings":
+        return client.request("GET", path + "/" + identifier(args.project) + "/bindings")
+    headers = mutation_headers(args)
+    operation = "product.project." + args.project_verb
+    if args.project_verb == "bind":
+        body = input_body(args.input)
+        common.ensure_can_mutate(operation, request=client.request)
+        return client.request("POST", path, body, extra_headers=headers)
+    path += "/" + identifier(args.project)
+    if args.project_verb == "update":
+        body = input_body(args.input)
+        common.ensure_can_mutate(operation, request=client.request)
+        return client.request("PATCH", path + "/configuration", body, extra_headers=headers)
+    if not args.yes:
+        usage("Supply --yes to confirm unlinking this Project without deleting its configuration or assets.")
+    common.ensure_can_mutate(operation, request=client.request)
+    return client.request("DELETE", path, extra_headers=headers)
+
+
 def execute(args, client):
     path = "/v1/products"
     command = "product " + args.verb
@@ -114,6 +163,9 @@ def execute(args, client):
         if args.cursor is not None:
             query["cursor"] = args.cursor
         result = client.request("GET", path + "?" + urlencode(query))
+    elif args.verb == "project":
+        command += " " + args.project_verb
+        result = execute_project(args, client)
     elif args.verb == "create":
         headers = mutation_headers(args)
         body = create_body(args)

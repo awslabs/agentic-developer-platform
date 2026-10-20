@@ -10963,6 +10963,71 @@
       "response": {"stream": "single-json", "schema": "Archived or restored Product profile in CLI envelope"},
       "required_capabilities": ["product.lifecycle"],
       "tests": ["tests/products/test_i04.py"]
+    },
+    {
+      "command": "adp product project bindings",
+      "helper": "adp-product.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "product.project.bindings",
+      "flags": ["--json", "--product", "--project"],
+      "arguments": [],
+      "request": {"kind": "http", "methods": ["GET"], "paths": ["/v1/products/{product_id}/projects/{project_id}/bindings"], "schema": "Authorized dated Project binding history"},
+      "response": {"stream": "single-json", "schema": "Binding version IDs in CLI envelope"},
+      "required_capabilities": ["product.project.bindings"],
+      "tests": ["tests/products/test_i04.py"]
+    },
+    {
+      "command": "adp product project list",
+      "helper": "adp-product.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "product.project.list",
+      "flags": ["--cursor","--json","--limit"],
+      "arguments": [],
+      "request": {"kind": "http", "methods": ["GET"], "paths": ["/v1/projects"], "schema": "Authorized governed Projects and pagination cursor"},
+      "response": {"stream": "single-json", "schema": "Authorized governed Projects and pagination cursor in CLI envelope"},
+      "required_capabilities": ["product.project.list"],
+      "tests": ["tests/products/test_i04.py"]
+    },
+    {
+      "command": "adp product project bind",
+      "helper": "adp-product.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "product.project.bind",
+      "flags": ["--idempotency-key","--input","--json","--product","--revision"],
+      "arguments": [],
+      "request": {"kind": "http", "methods": ["POST"], "paths": ["/v1/products/{product_id}/projects"], "schema": "Bound Product and Project IDs with profile revision"},
+      "response": {"stream": "single-json", "schema": "Bound Product and Project IDs with profile revision in CLI envelope"},
+      "required_capabilities": ["product.project.bind"],
+      "tests": ["tests/products/test_i04.py"]
+    },
+    {
+      "command": "adp product project update",
+      "helper": "adp-product.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "product.project.update",
+      "flags": ["--idempotency-key","--input","--json","--product","--project","--revision"],
+      "arguments": [],
+      "request": {"kind": "http", "methods": ["PATCH"], "paths": ["/v1/products/{product_id}/projects/{project_id}/configuration"], "schema": "Updated Project configuration and profile revision"},
+      "response": {"stream": "single-json", "schema": "Updated Project configuration and profile revision in CLI envelope"},
+      "required_capabilities": ["product.project.update"],
+      "tests": ["tests/products/test_i04.py"]
+    },
+    {
+      "command": "adp product project unbind",
+      "helper": "adp-product.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "product.project.unbind",
+      "flags": ["--idempotency-key","--json","--product","--project","--revision","--yes"],
+      "arguments": [],
+      "request": {"kind": "http", "methods": ["DELETE"], "paths": ["/v1/products/{product_id}/projects/{project_id}"], "schema": "Remaining scoped Product profile; unlinked Project is retained"},
+      "response": {"stream": "single-json", "schema": "Remaining scoped Product profile; unlinked Project is retained in CLI envelope"},
+      "required_capabilities": ["product.project.unbind"],
+      "tests": ["tests/products/test_i04.py"]
     }
   ]
 }

@@ -4,6 +4,7 @@ export interface ProductProfile {
   product_id: string;
   project_id: string;
   revision: number;
+  project?: { id: string; name: string };
   product: {
     name: string;
     purpose: string;
@@ -30,6 +31,49 @@ export const productPath = (productId: string, projectId: string) =>
 export const listProducts = (cursor?: string) =>
   apiClient.get<ProductPage>(`/v1/products${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
 
+export async function listProductScopes(productId: string): Promise<string[]> {
+  let cursor: string | undefined;
+  do {
+    const page = await listProducts(cursor);
+    const product = page.items.find((item) => item.id === productId);
+    if (product) return product.project_ids;
+    cursor = page.next_cursor ?? undefined;
+  } while (cursor);
+  return [];
+}
+
+export interface GovernedProject { id: string; name: string; product_id: string | null }
+export interface ProjectPage { items: GovernedProject[]; next_cursor: string | null }
+
+export interface ProjectBindingVersion { binding_id: string; project_id: string; valid_to?: string }
+export interface ProjectBindingHistory { items: { relationship_versions: ProjectBindingVersion[] }[] }
+
+export const listProjectBindings = (productId: string, projectId: string) =>
+  apiClient.get<ProjectBindingHistory>(`/v1${productPath(productId, projectId)}/bindings`);
+
+export const listProjects = (cursor?: string) =>
+  apiClient.get<ProjectPage>(`/v1/projects${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+
+export const createScope = (productId: string, revision: number, name: string, receipt = productReceipt()) =>
+  apiClient.request<ProductProfile>(`/v1/products/${encodeURIComponent(productId)}/projects`, {
+    method: 'POST',
+    headers: { 'Idempotency-Key': receipt, 'If-Profile-Revision': String(revision) },
+    body: { mode: 'create', name },
+  });
+
+export const linkScope = (productId: string, revision: number, projectId: string, receipt = productReceipt()) =>
+  apiClient.request<ProductProfile>(`/v1/products/${encodeURIComponent(productId)}/projects`, {
+    method: 'POST',
+    headers: { 'Idempotency-Key': receipt, 'If-Profile-Revision': String(revision) },
+    body: { mode: 'select', project_id: projectId },
+  });
+
+export const unlinkScope = (productId: string, revision: number, projectId: string, receipt = productReceipt()) =>
+  apiClient.request<ProductProfile>(`/v1${productPath(productId, projectId)}`, {
+    method: 'DELETE',
+    headers: { 'Idempotency-Key': receipt, 'If-Profile-Revision': String(revision) },
+  });
+
 export const getProduct = (productId: string, projectId: string) =>
   apiClient.get<ProductProfile>(`/v1${productPath(productId, projectId)}`);
 
@@ -40,6 +84,13 @@ export const createProduct = (name: string, purpose: string, intendedUsers: stri
     method: 'POST',
     headers: { 'Idempotency-Key': receipt },
     body: { name, purpose, intended_users: intendedUsers, starting_point: 'idea', project: { mode: 'create' } },
+  });
+
+export const updateProject = (productId: string, projectId: string, revision: number, name: string, receipt = productReceipt()) =>
+  apiClient.request<ProductProfile>(`/v1${productPath(productId, projectId)}/configuration`, {
+    method: 'PATCH',
+    headers: { 'Idempotency-Key': receipt, 'If-Profile-Revision': String(revision) },
+    body: { name },
   });
 
 export const updateProduct = (

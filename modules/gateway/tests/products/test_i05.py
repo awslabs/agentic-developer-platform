@@ -452,3 +452,39 @@ async def test_typed_project_configuration_roundtrip_and_replacement(test_client
         await db_session.refresh(project)
         assert project.configuration == replacement
     assert [await db_session.scalar(select(func.count()).select_from(model)) for model in (ProductOperation, ProductChange)] == [4, 4]
+
+
+@pytest.mark.asyncio
+async def test_new_scope_create_and_unlink_keep_configuration(test_client, db_session, owner):
+    created = await test_client.post("/v1/products", json=REQUEST, headers={"Idempotency-Key": "create_scope_host_001"})
+    assert created.status_code == 201, created.text
+    product_id = created.json()["product_id"]
+    first_id = created.json()["project_id"]
+    path = f"/v1/products/{product_id}/projects"
+    request = {"mode": "create", "name": "Second scope"}
+    new = await test_client.post(path, json=request, headers=headers(1, "add_new_scope_001"))
+    assert new.status_code == 201, new.text
+    second_id = new.json()["project_id"]
+    assert second_id != first_id
+    assert new.json()["product"]["name"] == created.json()["product"]["name"]
+    assert {item["id"] for item in (await test_client.get("/v1/projects")).json()["items"]} == {first_id, second_id}
+    replay = await test_client.post(path, json=request, headers=headers(1, "add_new_scope_001"))
+    assert replay.status_code == 201 and replay.json()["project_id"] == second_id
+    assert (await test_client.post(path, json={"mode": "create", "name": "Other"}, headers=headers(1, "add_new_scope_001"))).status_code == 409
+    assert (await test_client.post(path, json={"mode": "create", "name": "Third"}, headers=headers(1, "add_stale_scope_001"))).status_code == 412
+    assert (await test_client.post(path, json={"mode": "create"}, headers=headers(2, "add_missing_name_001"))).status_code == 422
+    updated = await test_client.patch(
+        f"{path}/{second_id}/configuration",
+        json={"configuration": {"governance": {"criticality": "low"}}},
+        headers=headers(2, "configure_second_scope_001"),
+    )
+    assert updated.status_code == 200, updated.text
+    unlinked = await test_client.delete(f"{path}/{second_id}", headers=headers(3, "unlink_second_scope_001"))
+    assert unlinked.status_code == 200 and unlinked.json()["project_id"] == first_id
+    assert (await test_client.delete(f"{path}/{first_id}", headers=headers(4, "unlink_last_scope_001"))).status_code == 409
+    assert (await test_client.get(f"{path}/{second_id}")).status_code == 404
+    assert (await test_client.get(f"{path}/{first_id}")).json()["product"]["name"] == created.json()["product"]["name"]
+    saved = await db_session.get(Project, (owner.org_id, second_id))
+    assert saved is not None and saved.configuration == {"governance": {"criticality": "low"}}
+    binding = await db_session.scalar(select(ProductProjectBinding).where(ProductProjectBinding.project_id == second_id))
+    assert binding.valid_to is not None

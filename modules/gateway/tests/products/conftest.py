@@ -25,5 +25,8 @@ def pytest_configure(config):
         "bind_close_history",
         "binding_constraints",
         "shared_team_permissions",
+        "scope_switch",
+        "scope_drafts_and_links",
+        "scope_admin_states",
     ):
         config.addinivalue_line("python_functions", name)

@@ -28,7 +28,7 @@ or Codex.
 | `adp-superplane-onboarding.py` | Workspace and provider onboarding — `adp superplane onboarding`: capability and readiness reporting, plan review, credential-reference binding, durable operation receipts |
 | `adp-task.py`, `adp_task_client.py` | Submit, monitor and abort work as a registered Task principal — `adp task` ([guide](../../../docs/adp-cli/tasks.md)) |
 | `adp-flow.py` | Follow and control AI-DLC delivery flows — `adp flow` ([guide](flow.md)) |
-| `adp-product.py` | Create, list, show, update, archive and restore Products — `adp product`; writes require `--idempotency-key` and update/lifecycle also require `--revision` |
+| `adp-product.py` | Create, list, show, update, archive and restore Products; discover, create, link, update and unlink governed Projects with `adp product project list|bindings|bind|update|unbind`. Binding uses `--input` with `{"mode":"create","name":"Scope name"}` or `{"mode":"select","project_id":"PROJECT_ID"}`; writes require `--idempotency-key` and `--revision`, and unbind also requires `--yes`. |
 | `adp-doctor.py` | What this deployment offers you, and why a call failed — `adp capabilities`, `adp doctor` ([guide](doctor.md)). Read-only |
 | `command-manifest.json` | The checked list of commands, their mutation class and required capability. Held against the real dispatcher, install/update lists, download allowlist and server contract by `tests/cli/test_command_manifest.py` |
 | `bg-auth.sh` | Legacy SigV4 credential exchange (deprecated) |
