@@ -48,7 +48,7 @@ def rendered(tmp_path_factory):
     result = subprocess.run(
         ["bash", "-c", "set -euo pipefail\naws() { return 1; }\n" + block],
         cwd=ROOT,
-        env=dict(os.environ, ENVIRONMENT="test", RENDERED_DEPLOYMENT=str(manifest),
+        env=dict(os.environ, ENVIRONMENT="test", RELEASE_IMAGE=IMAGE, RENDERED_DEPLOYMENT=str(manifest),
                  CAPACITY_BUNDLE=str(capacity), RUNNER_TEMP=str(control), GITHUB_OUTPUT=os.devnull,
                  PATH=f"{control}:{os.environ['PATH']}"),
         text=True,
@@ -58,6 +58,7 @@ def rendered(tmp_path_factory):
     assert result.returncode == 0
     document = yaml.safe_load(manifest.read_text())
     assert document["spec"]["replicas"] == 2
+    assert document["spec"]["template"]["spec"]["containers"][0]["image"] == IMAGE
     return document
 
 

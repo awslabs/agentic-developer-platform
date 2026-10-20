@@ -1075,6 +1075,7 @@ jobs:
           # Render then apply, so changes to probes, env, resource limits, volume
           # mounts, etc. actually propagate.
           sed -e "$UVICORN_WS_PING_INTERVAL_SED" \
+              -e "s|REPLACE_WITH_GATEWAY_IMAGE|${RELEASE_IMAGE}|g" \
               -e "s|__FEATURE_ORCHESTRATION_ENGINE_ENABLED__|${FEATURE_ORCHESTRATION_ENGINE_ENABLED}|g" \
               -e "s|__FEATURE_KNOWLEDGE_ENABLED__|${FEATURE_KNOWLEDGE_ENABLED}|g" \
               -e "s|__FEATURE_INDEXING_ENABLED__|${FEATURE_INDEXING_ENABLED}|g" \

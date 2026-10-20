@@ -38,6 +38,7 @@ esac
                        PERSONA_MODEL_MAPPING_ENABLED="false", CAPACITY_BUNDLE=str(bundle),
                        RENDERED_DEPLOYMENT=str(manifest), RUNNER_TEMP=str(root),
                        GATEWAY_IMAGE="example.test/gateway@sha256:" + "a" * 64,
+                       RELEASE_IMAGE="example.test/gateway@sha256:" + "a" * 64,
                        TEST_ACTIVE=str(admission[0]) if admission and admission[0] is not None else "",
                        TEST_QUEUE=str(admission[1]) if admission and admission[1] is not None else "",
                        TEST_WAIT=str(admission[2]) if admission and admission[2] is not None else "")
@@ -86,6 +87,9 @@ python3() {
                     bundle = Path((root / "bundle-path").read_text())
                 rendered = json.loads((root / ("captured.json" if route == "launcher" else "deployment.json")).read_text())
                 self.assertEqual(json.loads((bundle / "deployment.json").read_text()), rendered)
+                container = next(item for item in rendered["spec"]["template"]["spec"]["containers"]
+                                 if item["name"] == "bedrockgateway")
+                self.assertEqual(container["image"], "example.test/gateway@sha256:" + "a" * 64)
                 return rendered, json.loads((bundle / "hpa.json").read_text()), json.loads((bundle / "pdb.json").read_text())
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse((bundle / "deployment.json").exists())
