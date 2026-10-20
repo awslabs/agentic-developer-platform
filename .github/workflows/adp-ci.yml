@@ -245,8 +245,6 @@ jobs:
           cyber-tools-ci cyber-url-analysis-ci shared-agentcore-tools-ci platform-upgrade-tests adp-release-tests script-tests gateway-hardening-ci
           automation-trust-ci agent-explanations-browser agent-gateway-build-tests regression-contracts security
   security:
-    needs:
-      - automation-trust-ci
     if: ${{ !cancelled() }}
     uses: ./.github/workflows/_regression-security.yml
     permissions:
