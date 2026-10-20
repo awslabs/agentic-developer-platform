@@ -667,7 +667,7 @@ def authorized_profile_ref(reference: dict, tenant_id: str, project_id: str) -> 
     )
 
 
-async def validate_financial_targets(db: AsyncSession, financials: Financials | None, product: Product, project: Project):
+async def validate_financial_targets(db: AsyncSession, financials: Financials | None, product: Product, project: Project, actor: TokenContext):
     if financials is None:
         return
     for initiative in financials.initiatives or []:
@@ -679,6 +679,13 @@ async def validate_financial_targets(db: AsyncSession, financials: Financials | 
             or initiative.source_connection_id == "adp.profile"
         ):
             raise HTTPException(422, detail={"code": "validation_error", "field": "financials.initiatives"})
+        if initiative.source_connection_id == "adp.catalog":
+            from src.catalog.initiative_routes import initiative as visible_initiative
+
+            record = await visible_initiative(db, actor, initiative.record_id)
+            if initiative.record_revision != str(record.revision):
+                raise HTTPException(412, detail={"code": "stale_revision"})
+            continue
         authorized = False
         for proof in project.provenance or []:
             if (
@@ -1386,7 +1393,7 @@ async def update_project(
     if product.revision != expected_revision:
         raise HTTPException(412, detail={"code": "stale_revision"})
     if patch.configuration is not None:
-        await validate_financial_targets(db, patch.configuration.financials, product, project)
+        await validate_financial_targets(db, patch.configuration.financials, product, project, actor)
     changed = {field: value for field, value in fields.items() if getattr(project, field) != value}
     if "configuration" in changed:
         record_financial_edits(project, product, project.configuration, changed["configuration"], member.id, expected_revision + 1)

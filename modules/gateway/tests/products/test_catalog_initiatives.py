@@ -1,7 +1,7 @@
 """Catalog Initiative/Contribution API against the in-process gateway."""
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from src.auth.dependencies import get_current_user
 from src.catalog.models import CatalogChange, CatalogReceipt, ContributionHead, ContributionVersion, InitiativeHead, InitiativeVersion
@@ -100,6 +100,75 @@ def contribution_data(actor, initiative_id, product_record, work_id="epic-1"):
             for kind in ("epic", "story", "release")
         ],
     }
+
+
+@pytest.mark.asyncio
+async def test_catalog_initiative_selection_pins_revision_without_creating_contribution(test_client, db_session, initiative_actor):
+    actor = initiative_actor
+    created = await product(test_client, "Initiative Selection")
+    selected = await initiative(test_client, actor)
+    base = f"/v1/products/{created['product_id']}/projects/{created['project_id']}"
+    started = await test_client.post(
+        f"{base}/onboarding-sessions",
+        json={},
+        headers={
+            "Idempotency-Key": "initiative-selection-session",
+            "If-Profile-Revision": "1",
+        },
+    )
+    assert started.status_code == 201, started.text
+    session_path = f"{base}/onboarding-sessions/{started.json()['id']}"
+    reference = ref(actor, created["project_id"], "adp.catalog", "initiative", selected["id"], selected["revision"])
+    payload = {"action": "save", "configuration": {"financials": {"initiatives": [reference]}}}
+    saved = await test_client.put(
+        f"{session_path}/steps/financials",
+        json=payload,
+        headers={
+            "Idempotency-Key": "initiative-selection-save",
+            "If-Profile-Revision": "1",
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    readback = await test_client.get(base)
+    assert readback.status_code == 200
+    assert readback.json()["configuration"]["financials"]["initiatives"] == [reference]
+    assert (await db_session.scalars(select(ContributionHead))).all() == []
+    assert len((await db_session.scalars(select(InitiativeHead))).all()) == 1
+
+    changed = await test_client.patch(
+        f"/v1/catalog/initiatives/{selected['id']}",
+        json={"name": "Improved checkout", "status": "planned"},
+        headers={
+            "Idempotency-Key": "initiative-selection-change",
+            "If-Match": selected["revision"],
+        },
+    )
+    assert changed.status_code == 200, changed.text
+    stale = await test_client.put(
+        f"{session_path}/steps/financials",
+        json=payload,
+        headers={
+            "Idempotency-Key": "initiative-selection-stale",
+            "If-Profile-Revision": str(readback.json()["revision"]),
+        },
+    )
+    assert stale.status_code == 412 and stale.json()["detail"]["code"] == "stale_revision"
+    await db_session.execute(update(TenantMembership).where(TenantMembership.user_id == actor.user_id).values(role="member"))
+    await db_session.commit()
+    inaccessible = await test_client.get(f"/v1/catalog/initiatives/{selected['id']}")
+    assert inaccessible.status_code == 404
+    denied = await test_client.put(
+        f"{session_path}/steps/financials",
+        json=payload,
+        headers={
+            "Idempotency-Key": "initiative-selection-revoked",
+            "If-Profile-Revision": str(readback.json()["revision"]),
+        },
+    )
+    assert denied.status_code == 404
+    assert (await db_session.scalars(select(InitiativeHead))).all() != []
+    assert (await db_session.scalars(select(ContributionHead))).all() == []
+    assert (await db_session.scalars(select(ContributionHead))).all() == []
 
 
 @pytest.mark.asyncio

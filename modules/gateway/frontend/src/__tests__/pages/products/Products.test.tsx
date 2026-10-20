@@ -5,13 +5,13 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import ProductsList from '@/pages/products/ProductsList';
 import ProductCreate from '@/pages/products/ProductCreate';
 import ProductOverview from '@/pages/products/ProductOverview';
-import { createProduct, createScope, getProduct, linkScope, listProducts, listProductScopes, listProjectBindings, listProjects, unlinkScope, updateProduct, updateProject } from '@/services/products';
+import { createProduct, createScope, getProduct, linkScope, listPortfolios, listPortfolioMemberships, listProducts, listProductScopes, listProjectBindings, listProjects, unlinkScope, updateProduct, updateProject } from '@/services/products';
 
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'actor-a', orgId: 'tenant-a' } }) }));
 
 vi.mock('@/services/products', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/services/products')>(),
-  createProduct: vi.fn(), createScope: vi.fn(), getProduct: vi.fn(), linkScope: vi.fn(), listProducts: vi.fn(), listProductScopes: vi.fn(), listProjectBindings: vi.fn(), listProjects: vi.fn(), unlinkScope: vi.fn(), updateProduct: vi.fn(), updateProject: vi.fn(),
+  createProduct: vi.fn(), createScope: vi.fn(), getProduct: vi.fn(), linkScope: vi.fn(), listPortfolios: vi.fn(), listPortfolioMemberships: vi.fn(), listProducts: vi.fn(), listProductScopes: vi.fn(), listProjectBindings: vi.fn(), listProjects: vi.fn(), unlinkScope: vi.fn(), updateProduct: vi.fn(), updateProject: vi.fn(),
 }));
 
 const profile = {
@@ -266,5 +266,32 @@ describe('Product screens', () => {
     expect(createProduct).toHaveBeenCalledWith('Planner', 'Coordinate releases', ['Maintainers'], expect.stringMatching(/^[a-f0-9]{32}$/));
     expect(await screen.findByText('Saved revision 1')).toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: /budget|repository/i })).not.toBeInTheDocument();
+  });
+  it('saves three-field Product details and later edits despite optional catalog outage', async () => {
+    const user = userEvent.setup();
+    let latest = { ...profile };
+    vi.mocked(getProduct).mockImplementation(async () => latest);
+    vi.mocked(listPortfolios).mockRejectedValue({ status: 503, code: 'dependency_unavailable' });
+    vi.mocked(updateProduct).mockImplementation(async (_productId, _projectId, revision, fields) => {
+      latest = { ...latest, revision: revision + 1, product: { ...latest.product, ...fields } };
+      return latest;
+    });
+    renderRoutes('/products/new');
+    await user.type(screen.getByRole('textbox', { name: 'Name' }), 'Planner');
+    await user.type(screen.getByRole('textbox', { name: 'Purpose' }), 'Coordinate releases');
+    await user.type(screen.getByRole('textbox', { name: 'Intended users' }), 'Maintainers');
+    await user.click(screen.getByRole('button', { name: 'Save product' }));
+    expect(await screen.findByText('Saved revision 1')).toBeInTheDocument();
+    expect(listPortfolios).not.toHaveBeenCalled();
+    await user.click(screen.getByText('Organization and Portfolios'));
+    expect(await screen.findByText(/Portfolio coverage unavailable/)).toBeInTheDocument();
+    const purpose = screen.getByRole('textbox', { name: 'Purpose' });
+    await user.clear(purpose);
+    await user.type(purpose, 'Edited during catalog outage');
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(updateProduct).toHaveBeenCalledWith('product-1', 'project-1', 1,
+      expect.objectContaining({ purpose: 'Edited during catalog outage' }), expect.any(String)));
+    expect(await screen.findByText('Saved revision 2', { selector: 'p[role="status"]' })).toBeInTheDocument();
+    expect(listPortfolioMemberships).not.toHaveBeenCalled();
   });
 });

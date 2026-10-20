@@ -283,7 +283,7 @@ async def update_step(
     if product.revision != expected_revision:
         raise HTTPException(412, detail={"code": "stale_revision"})
     if request.action == "save" and step_id == "financials":
-        await validate_financial_targets(db, request.configuration.financials, product, project)
+        await validate_financial_targets(db, request.configuration.financials, product, project, actor)
     next_steps = dict(session.steps)
     previous_configuration = project.configuration
     values_changed = False

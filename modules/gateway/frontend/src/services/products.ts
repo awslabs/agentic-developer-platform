@@ -5,6 +5,56 @@ export interface RecordReference {
   record_type: string; record_id: string; record_revision: string;
 }
 
+export interface PortfolioRecord {
+  id: string; revision: string; data: { name: string };
+}
+
+export interface PortfolioMembership {
+  relationship_id: string; relationship_revision: string;
+  portfolio_ref: RecordReference; product_ref: RecordReference;
+  valid_from: string; valid_to?: string;
+}
+
+export interface CatalogPage<T> { items: T[]; next_cursor?: string; can_edit?: boolean }
+export interface CatalogMutationReceipt { id: string; revision: string; change_id: string }
+
+export interface InitiativeRecord { tenant_id: string; id: string; revision: string; data: { name: string; status: string } }
+export interface ProductContribution {
+  id: string; revision: string; project_id: string;
+  data: { initiative_ref: RecordReference; product_ref: RecordReference; objective: string; work_links: unknown[] };
+}
+
+export const listInitiatives = (cursor?: string) =>
+  apiClient.get<CatalogPage<InitiativeRecord>>(`/v1/catalog/initiatives${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+
+export const listProductContributions = (projectId: string, cursor?: string) =>
+  apiClient.get<CatalogPage<ProductContribution>>(`/v1/catalog/projects/${encodeURIComponent(projectId)}/contributions${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+
+export const listPortfolios = (cursor?: string) =>
+  apiClient.get<CatalogPage<PortfolioRecord>>(`/v1/catalog/portfolios${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+
+export const listPortfolioMemberships = (portfolioId: string, cursor?: string, effectiveAt?: string) => {
+  const params = new URLSearchParams();
+  if (cursor) params.set('cursor', cursor);
+  if (effectiveAt) params.set('effective_at', effectiveAt);
+  const query = params.toString();
+  return apiClient.get<CatalogPage<PortfolioMembership>>(`/v1/catalog/portfolios/${encodeURIComponent(portfolioId)}/memberships${query ? `?${query}` : ''}`);
+};
+
+export const addPortfolioMembership = (
+  portfolioRef: RecordReference, productRef: RecordReference, validFrom: string, receipt = productReceipt(),
+) => apiClient.request<CatalogMutationReceipt>(`/v1/catalog/portfolios/${encodeURIComponent(portfolioRef.record_id)}/memberships`, {
+  method: 'POST', headers: { 'Idempotency-Key': receipt },
+  body: { portfolio_ref: portfolioRef, product_ref: productRef, source_refs: [portfolioRef, productRef], valid_from: validFrom },
+});
+
+export const closePortfolioMembership = (
+  portfolioId: string, membership: PortfolioMembership, validTo: string, receipt = productReceipt(),
+) => apiClient.request<CatalogMutationReceipt>(`/v1/catalog/portfolios/${encodeURIComponent(portfolioId)}/memberships/${encodeURIComponent(membership.relationship_id)}`, {
+  method: 'PATCH', headers: { 'Idempotency-Key': receipt, 'If-Match': membership.relationship_revision },
+  body: { valid_to: validTo },
+});
+
 export interface FinancialAllocation {
   id: string; name: string; target_ref: RecordReference;
   amount: { amount: string; currency: string }; category: 'ai' | 'cloud' | 'other';

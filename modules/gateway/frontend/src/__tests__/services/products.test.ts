@@ -1,11 +1,48 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiClient } from '@/services/api';
-import { createProduct, createScope, getOnboarding, getProduct, linkScope, listProducts, listProductScopes, listProjectBindings, listProjects, startOnboarding, unlinkScope, updateProduct, updateProject } from '@/services/products';
+import { addPortfolioMembership, closePortfolioMembership, createProduct, createScope, getOnboarding, getProduct, linkScope, listInitiatives, listProductContributions, listPortfolioMemberships, listPortfolios, listProducts, listProductScopes, listProjectBindings, listProjects, startOnboarding, unlinkScope, updateProduct, updateProject } from '@/services/products';
 
 vi.mock('@/services/api', () => ({ apiClient: { get: vi.fn(), request: vi.fn() } }));
 
 describe('Product API client', () => {
   beforeEach(() => vi.resetAllMocks());
+
+  it('uses catalog authorization, pinned references and revision preconditions for Portfolio membership', async () => {
+    const portfolio = { tenant_id: 'tenant-a', project_id: 'project-a', source_connection_id: 'adp.catalog',
+      record_type: 'portfolio', record_id: 'portfolio-a', record_revision: '2' };
+    const product = { ...portfolio, source_connection_id: 'adp.profile', record_type: 'product', record_id: 'product-a', record_revision: '4' };
+    const membership = { relationship_id: 'edge-a', relationship_revision: '1', portfolio_ref: portfolio,
+      product_ref: product, valid_from: '2026-10-21T00:00:00Z' };
+    await listPortfolios('cursor+=');
+    await listPortfolioMemberships('portfolio-a', 'next+=');
+    await addPortfolioMembership(portfolio, product, '2026-10-21T00:00:00Z', 'add_receipt');
+    await closePortfolioMembership('portfolio-a', membership, '2026-10-25T00:00:00Z', 'close_receipt');
+    expect(apiClient.get).toHaveBeenNthCalledWith(1, '/v1/catalog/portfolios?cursor=cursor%2B%3D');
+    expect(apiClient.get).toHaveBeenNthCalledWith(2, '/v1/catalog/portfolios/portfolio-a/memberships?cursor=next%2B%3D');
+    expect(apiClient.request).toHaveBeenNthCalledWith(1, '/v1/catalog/portfolios/portfolio-a/memberships', {
+      method: 'POST', headers: { 'Idempotency-Key': 'add_receipt' },
+      body: { portfolio_ref: portfolio, product_ref: product, source_refs: [portfolio, product], valid_from: '2026-10-21T00:00:00Z' },
+    });
+    expect(apiClient.request).toHaveBeenNthCalledWith(2, '/v1/catalog/portfolios/portfolio-a/memberships/edge-a', {
+      method: 'PATCH', headers: { 'Idempotency-Key': 'close_receipt', 'If-Match': '1' }, body: { valid_to: '2026-10-25T00:00:00Z' },
+    });
+  });
+
+  it('keeps the effective date on every membership readback page', async () => {
+    await listPortfolioMemberships('portfolio/a', undefined, '2099-01-01T00:00:00Z');
+    await listPortfolioMemberships('portfolio/a', 'next+=', '2099-01-01T00:00:00Z');
+    expect(apiClient.get).toHaveBeenNthCalledWith(1, '/v1/catalog/portfolios/portfolio%2Fa/memberships?effective_at=2099-01-01T00%3A00%3A00Z');
+    expect(apiClient.get).toHaveBeenNthCalledWith(2, '/v1/catalog/portfolios/portfolio%2Fa/memberships?cursor=next%2B%3D&effective_at=2099-01-01T00%3A00%3A00Z');
+    expect(apiClient.request).not.toHaveBeenCalled();
+  });
+
+  it('reads authorized Initiative and scoped Contribution pages without issuing creation requests', async () => {
+    await listInitiatives('cursor+=');
+    await listProductContributions('project-1', 'next+=');
+    expect(apiClient.get).toHaveBeenNthCalledWith(1, '/v1/catalog/initiatives?cursor=cursor%2B%3D');
+    expect(apiClient.get).toHaveBeenNthCalledWith(2, '/v1/catalog/projects/project-1/contributions?cursor=next%2B%3D');
+    expect(apiClient.request).not.toHaveBeenCalled();
+  });
 
   it('starts and reads the same scoped onboarding session through the gateway API', async () => {
     const session = { id: 'saved-session', revision: 1, progress: { completed: 2, applicable: 2, percentage: 100, maturity: 'saved' } };

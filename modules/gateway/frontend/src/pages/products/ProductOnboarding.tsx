@@ -1,9 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { getOnboarding, getProduct, listProductChanges, productReceipt, saveFinancialsStep, setFinancialsApplicabilityStep, startOnboarding, type FinancialAllocation, type RecordReference, type OnboardingSession, type ProductProfile } from '@/services/products';
+import { getOnboarding, getProduct, listInitiatives, listProductContributions, listProductChanges, productReceipt, saveFinancialsStep, setFinancialsApplicabilityStep, startOnboarding, type FinancialAllocation, type InitiativeRecord, type ProductContribution, type RecordReference, type OnboardingSession, type ProductProfile } from '@/services/products';
 
 type Props = { productId: string; projectId: string; revision: number; userId: string; orgId: string };
 
 const blankAllocation = () => ({ name: '', amount: '', currency: 'USD', category: 'ai' as FinancialAllocation['category'], period_start: '', period_end: '' });
+
+const referenceValue = (reference: RecordReference) => JSON.stringify({
+  tenant_id: reference.tenant_id, project_id: reference.project_id, source_connection_id: reference.source_connection_id,
+  record_type: reference.record_type, record_id: reference.record_id, record_revision: reference.record_revision,
+});
 
 export default function ProductOnboarding({ productId, projectId, revision, userId, orgId }: Props) {
   const storageKey = `product-onboarding:${orgId}:${userId}:${productId}:${projectId}`;
@@ -17,6 +22,10 @@ export default function ProductOnboarding({ productId, projectId, revision, user
   const [profile, setProfile] = useState<ProductProfile | null>(null);
   const [targetRevision, setTargetRevision] = useState('');
   const [initiative, setInitiative] = useState('');
+  const [catalogInitiatives, setCatalogInitiatives] = useState<InitiativeRecord[]>([]);
+  const [contributions, setContributions] = useState<ProductContribution[]>([]);
+  const [catalogCoverage, setCatalogCoverage] = useState<'loading' | 'ready' | 'unavailable' | 'restricted' | 'conflict'>('loading');
+  const [catalogRefresh, setCatalogRefresh] = useState(0);
   const [releaseDate, setReleaseDate] = useState('');
   const [applicabilityReason, setApplicabilityReason] = useState('');
   const [allocation, setAllocation] = useState(blankAllocation);
@@ -28,6 +37,9 @@ export default function ProductOnboarding({ productId, projectId, revision, user
     setProfile(null);
     setTargetRevision('');
     setInitiative('');
+    setCatalogInitiatives([]);
+    setContributions([]);
+    setCatalogCoverage('loading');
     setReleaseDate('');
     setApplicabilityReason('');
     setAllocation(blankAllocation());
@@ -51,7 +63,7 @@ export default function ProductOnboarding({ productId, projectId, revision, user
       if (!active) return;
       setProfile(current);
       setTargetRevision(changes.items[0]?.event_id ?? '');
-      setInitiative(current.configuration?.financials?.initiatives?.[0] ? JSON.stringify(current.configuration.financials.initiatives[0]) : '');
+      setInitiative(current.configuration?.financials?.initiatives?.[0] ? referenceValue(current.configuration.financials.initiatives[0]) : '');
       setReleaseDate(current.configuration?.financials?.release_target_date ?? '');
       const savedAllocation = current.configuration?.financials?.allocations?.[0];
       if (savedAllocation) setAllocation({ name: savedAllocation.name, amount: savedAllocation.amount.amount,
@@ -62,9 +74,45 @@ export default function ProductOnboarding({ productId, projectId, revision, user
     return () => { active = false; };
   }, [session?.id, loadedKey, storageKey, productId, projectId]);
 
+  useEffect(() => {
+    if (!session || loadedKey !== storageKey || !profile) return;
+    let active = true;
+    setCatalogCoverage('loading');
+    async function loadCatalog() {
+      const records: InitiativeRecord[] = [];
+      const visible: ProductContribution[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await listInitiatives(cursor);
+        records.push(...page.items);
+        cursor = page.next_cursor;
+      } while (cursor);
+      cursor = undefined;
+      do {
+        const page = await listProductContributions(projectId, cursor);
+        visible.push(...page.items.filter((item) => item.project_id === projectId
+          && item.data.product_ref.record_id === productId && item.data.product_ref.project_id === projectId));
+        cursor = page.next_cursor;
+      } while (cursor);
+      if (!active) return;
+      setCatalogInitiatives(records);
+      setContributions(visible);
+      setCatalogCoverage('ready');
+    }
+    void loadCatalog().catch((failure) => {
+      if (!active) return;
+      setCatalogInitiatives([]);
+      setContributions([]);
+      const status = (failure as { status?: number }).status;
+      setCatalogCoverage(status === 403 || status === 404 ? 'restricted'
+        : status === 400 || status === 409 || status === 412 ? 'conflict' : 'unavailable');
+    });
+    return () => { active = false; };
+  }, [session, profile, loadedKey, storageKey, projectId, productId, catalogRefresh]);
+
   async function saveFinancials(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!session || !profile || !targetRevision || loading) return;
+    if (!session || !profile || !targetRevision || loading || (initiative && !initiativeOptions.some((option) => option.value === initiative))) return;
     setLoading(true);
     setError('');
     const previous = profile.configuration?.financials ?? {};
@@ -86,9 +134,17 @@ export default function ProductOnboarding({ productId, projectId, revision, user
       if (scopeRef.current !== storageKey) return;
       setProfile(confirmed);
       setSession(updated);
-    } catch {
+    } catch (failure) {
       if (scopeRef.current !== storageKey) return;
-      setError('Financials could not be confirmed. Read the latest Profile before retrying.');
+      const status = (failure as { status?: number }).status;
+      if (status === 403 || status === 404 || status === 409 || status === 412) {
+        setCatalogInitiatives([]);
+        setContributions([]);
+        setCatalogCoverage(status === 403 || status === 404 ? 'restricted' : 'conflict');
+        setError(status === 403 || status === 404
+          ? 'The selected Initiative is no longer accessible. Financials were not saved.'
+          : 'Financials or the selected Initiative changed elsewhere. Your edits were not saved.');
+      } else setError('Financials could not be confirmed. Read the latest Profile before retrying.');
     } finally {
       if (scopeRef.current === storageKey) setLoading(false);
     }
@@ -136,12 +192,16 @@ export default function ProductOnboarding({ productId, projectId, revision, user
   }
 
   const saved = loadedKey === storageKey ? session : null;
-  const initiatives = (profile?.provenance ?? []).filter((proof) => proof.state === 'accepted'
-    && proof.paths.includes('/configuration/financials/initiatives') && proof.observed_at && Date.parse(proof.observed_at) <= Date.now()
-    && proof.stale_after && Date.parse(proof.stale_after) > Date.now())
-    .flatMap((proof) => (proof.method === 'connector' ? proof.source_refs
-      : proof.method === 'manual' ? profile?.configuration?.financials?.initiatives ?? [] : [])
-      .filter((ref) => ref.record_type === 'initiative' && ref.project_id === projectId));
+  const initiativeOptions = catalogCoverage === 'ready' && profile ? catalogInitiatives
+    .filter((record) => record.tenant_id === profile.tenant_id)
+    .map((record) => ({ name: record.data.name, value: referenceValue({ tenant_id: profile.tenant_id,
+      project_id: projectId, source_connection_id: 'adp.catalog', record_type: 'initiative', record_id: record.id,
+      record_revision: record.revision } satisfies RecordReference) })) : [];
+  const selectedId = initiativeOptions.find((option) => option.value === initiative)
+    ? (JSON.parse(initiative) as RecordReference).record_id : '';
+  const selectedContributions = catalogCoverage === 'ready' && selectedId
+    ? contributions.filter((record) => record.data.initiative_ref.record_id === selectedId && record.data.product_ref.record_id === productId)
+    : [];
   const maturity = saved && ({ saved: 'Saved', getting_started: 'Getting Started', advanced: 'Advanced', pro: 'Pro' }[saved.progress.maturity] ?? saved.progress.maturity);
   return <section aria-label="Product onboarding" className="space-y-3 rounded-lg border p-4">
     <h2 className="text-xl font-semibold">Onboarding</h2>
@@ -169,13 +229,21 @@ export default function ProductOnboarding({ productId, projectId, revision, user
       <label>Category <select value={allocation.category} onChange={(event) => setAllocation({ ...allocation, category: event.target.value as FinancialAllocation['category'] })}><option value="ai">AI</option><option value="cloud">Cloud</option><option value="other">Other</option></select></label>
       <label>Period start <input type="date" required value={allocation.period_start} onChange={(event) => setAllocation({ ...allocation, period_start: event.target.value })} /></label>
       <label>Period end <input type="date" required value={allocation.period_end} onChange={(event) => setAllocation({ ...allocation, period_end: event.target.value })} /></label>
-      <label>Existing Initiative <select value={initiative} onChange={(event) => setInitiative(event.target.value)}>
+      <label>Existing Initiative <select value={initiativeOptions.some((option) => option.value === initiative) ? initiative : ''} disabled={catalogCoverage !== 'ready'} onChange={(event) => setInitiative(event.target.value)}>
         <option value="">None</option>
-        {initiatives.map((reference) => <option key={JSON.stringify(reference)} value={JSON.stringify(reference)}>{reference.record_id}</option>)}
+        {initiativeOptions.map((option) => <option key={option.value} value={option.value}>{option.name}</option>)}
       </select></label>
+      {catalogCoverage === 'loading' && <p>Checking authorized Initiatives and Contributions…</p>}
+      {catalogCoverage === 'unavailable' && <p role="alert">Initiative and Contribution coverage unavailable. Product editing remains available.</p>}
+      {catalogCoverage === 'restricted' && <p role="alert">Initiative access changed. Optional details are hidden. Product editing remains available.</p>}
+      {catalogCoverage === 'conflict' && <p role="alert">Initiative or Product revision changed. Review the latest before saving again.</p>}
+      {(catalogCoverage === 'unavailable' || catalogCoverage === 'restricted' || catalogCoverage === 'conflict') && <button type="button" onClick={() => setCatalogRefresh((current) => current + 1)}>Refresh Initiative choices</button>}
+      {catalogCoverage === 'ready' && selectedId && (selectedContributions.length
+        ? selectedContributions.map((record) => <p key={record.id}>Contribution: {record.data.objective} · Revision {record.revision}</p>)
+        : <p>No Contribution recorded for this Product and Project. Selecting an Initiative does not create one.</p>)}
       <label>Release target date <input type="date" value={releaseDate} onChange={(event) => setReleaseDate(event.target.value)} /></label>
-      <button type="submit" disabled={loading}>Save proposed allocation</button>
-      {profile.configuration?.financials?.initiatives?.map((ref) => <p key={JSON.stringify(ref)}>Initiative: {ref.record_id}</p>)}
+      <button type="submit" disabled={loading || (!!initiative && !initiativeOptions.some((option) => option.value === initiative))}>Save proposed allocation</button>
+      {profile.configuration?.financials?.initiatives?.filter((ref) => initiativeOptions.some((option) => option.value === referenceValue(ref))).map((ref) => <p key={referenceValue(ref)}>Initiative: {ref.record_id}</p>)}
       {profile.configuration?.financials?.release_target_date && <p>Release target: {profile.configuration.financials.release_target_date}</p>}
       {profile.configuration?.financials?.allocations?.map((entry) => <p key={entry.id}>{entry.name}: {entry.amount.amount} {entry.amount.currency} · {entry.period_start}–{entry.period_end} · {entry.category} · {entry.approval_status}</p>)}
     </form>}

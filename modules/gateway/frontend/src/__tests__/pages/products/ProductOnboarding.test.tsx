@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import ProductOnboarding from '@/pages/products/ProductOnboarding';
-import { getOnboarding, getProduct, listProductChanges, saveFinancialsStep, setFinancialsApplicabilityStep, startOnboarding, type OnboardingSession } from '@/services/products';
+import { getOnboarding, getProduct, listInitiatives, listProductContributions, listProductChanges, saveFinancialsStep, setFinancialsApplicabilityStep, startOnboarding, type OnboardingSession } from '@/services/products';
 
 vi.mock('@/services/products', () => ({
-  getOnboarding: vi.fn(), getProduct: vi.fn(), listProductChanges: vi.fn(), saveFinancialsStep: vi.fn(), setFinancialsApplicabilityStep: vi.fn(), startOnboarding: vi.fn(), productReceipt: () => 'browser_receipt_12345',
+  getOnboarding: vi.fn(), getProduct: vi.fn(), listInitiatives: vi.fn(), listProductContributions: vi.fn(), listProductChanges: vi.fn(), saveFinancialsStep: vi.fn(), setFinancialsApplicabilityStep: vi.fn(), startOnboarding: vi.fn(), productReceipt: () => 'browser_receipt_12345',
 }));
 
 const saved: OnboardingSession = {
@@ -28,6 +28,7 @@ beforeEach(() => {
   vi.mocked(listProductChanges).mockResolvedValue({ items: [{ event_id: 'change-1', revision: 1 }] });
   vi.mocked(saveFinancialsStep).mockResolvedValue({ ...saved, revision: 2 });
   vi.mocked(setFinancialsApplicabilityStep).mockResolvedValue({ ...saved, revision: 2 });
+  vi.mocked(listInitiatives).mockResolvedValue({ items: [] }); vi.mocked(listProductContributions).mockResolvedValue({ items: [] });
 });
 
 describe('Product onboarding', () => {
@@ -75,14 +76,15 @@ it('edits a proposed allocation and displays confirmed Financials without conver
     target_ref: { tenant_id: 'org-1', project_id: 'project-1', record_id: 'product-1', record_revision: 'change-1' } });
 });
 
-it('offers only fresh connector-backed Initiative references and an optional release target date', async () => {
-  const reference = { tenant_id: 'org-1', project_id: 'project-1', source_connection_id: 'external.catalog',
-    record_type: 'initiative', record_id: 'existing-initiative', record_revision: 'version-1' };
+it('selects a catalog-authorized cross-product Initiative without inventing another Contribution', async () => {
+  const reference = { tenant_id: 'org-1', project_id: 'project-1', source_connection_id: 'adp.catalog',
+    record_type: 'initiative', record_id: 'existing-initiative', record_revision: '1' };
+  vi.mocked(listInitiatives).mockResolvedValue({ items: [{ tenant_id: 'org-1', id: 'existing-initiative', revision: '1', data: { name: 'Improve checkout', status: 'planned' } }] });
+  vi.mocked(listProductContributions).mockResolvedValue({ items: [{ id: 'contribution-1', revision: '2', project_id: 'project-1',
+    data: { initiative_ref: reference, product_ref: { ...reference, source_connection_id: 'adp.profile', record_type: 'product', record_id: 'product-1' }, objective: 'Reduce checkout friction', work_links: [] } }] });
   vi.mocked(getProduct).mockResolvedValue({ tenant_id: 'org-1', product_id: 'product-1', project_id: 'project-1', revision: 1,
     product: { name: 'Sample', purpose: 'Plan', intended_users: ['Person'], owner_ref: { kind: 'user', id: 'actor-1' } },
-    project: { id: 'project-1', name: 'Sample', owner_user_id: 'actor-1' }, configuration: {},
-    provenance: [{ state: 'accepted', method: 'connector', paths: ['/configuration/financials/initiatives'],
-      source_refs: [reference], observed_at: '2026-10-19T00:00:00Z', stale_after: '2099-01-01T00:00:00Z' }] });
+    project: { id: 'project-1', name: 'Sample', owner_user_id: 'actor-1' }, configuration: {} });
   render(<ProductOnboarding {...props} />);
   fireEvent.click(screen.getByRole('button', { name: 'Start or resume onboarding' }));
   await screen.findByRole('form', { name: 'Financials' });
@@ -90,11 +92,70 @@ it('offers only fresh connector-backed Initiative references and an optional rel
   fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '75.00' } });
   fireEvent.change(screen.getByLabelText('Period start'), { target: { value: '2026-10-01' } });
   fireEvent.change(screen.getByLabelText('Period end'), { target: { value: '2026-12-31' } });
-  fireEvent.change(screen.getByLabelText('Existing Initiative'), { target: { value: JSON.stringify(reference) } });
+  await screen.findByRole('option', { name: 'Improve checkout' });
+  fireEvent.change(screen.getByRole('combobox', { name: 'Existing Initiative' }), { target: { value: JSON.stringify(reference) } });
+  expect(await screen.findByText('Contribution: Reduce checkout friction · Revision 2')).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('Release target date'), { target: { value: '2026-12-01' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save proposed allocation' }));
   await waitFor(() => expect(saveFinancialsStep).toHaveBeenCalled());
   expect(vi.mocked(saveFinancialsStep).mock.calls[0][4]).toMatchObject({ initiatives: [reference], release_target_date: '2026-12-01' });
+  expect(listProductContributions).toHaveBeenCalledWith('project-1', undefined);
+});
+
+it.each(['1', '2'])('reloads reordered Initiative references while requiring catalog revision %s', async (catalogRevision) => {
+  const reference = { record_revision: '1', record_id: 'existing-initiative', record_type: 'initiative',
+    source_connection_id: 'adp.catalog', project_id: 'project-1', tenant_id: 'org-1' };
+  vi.mocked(listInitiatives).mockResolvedValue({ items: [{ tenant_id: 'org-1', id: 'existing-initiative', revision: catalogRevision,
+    data: { name: 'Improve checkout', status: 'planned' } }] });
+  vi.mocked(listProductContributions).mockResolvedValue({ items: [{ id: 'contribution-1', revision: '2', project_id: 'project-1',
+    data: { initiative_ref: reference, product_ref: { ...reference, source_connection_id: 'adp.profile', record_type: 'product', record_id: 'product-1' },
+      objective: 'Reduce checkout friction', work_links: [] } }] });
+  vi.mocked(getProduct).mockResolvedValue({ tenant_id: 'org-1', product_id: 'product-1', project_id: 'project-1', revision: 1,
+    product: { name: 'Sample', purpose: 'Plan', intended_users: ['Person'], owner_ref: { kind: 'user', id: 'actor-1' } },
+    configuration: { financials: { initiatives: [reference] } } });
+  sessionStorage.setItem('product-onboarding:org-1:actor-1:product-1:project-1', saved.id);
+  render(<ProductOnboarding {...props} />);
+  await screen.findByRole('option', { name: 'Improve checkout' });
+  const selection = screen.getByRole('combobox', { name: 'Existing Initiative' });
+  const submit = screen.getByRole('button', { name: 'Save proposed allocation' });
+  if (catalogRevision === '1') {
+    expect(selection).toHaveDisplayValue('Improve checkout');
+    expect(screen.getByText('Contribution: Reduce checkout friction · Revision 2')).toBeInTheDocument();
+    expect(screen.getByText('Initiative: existing-initiative')).toBeInTheDocument();
+    expect(submit).toBeEnabled();
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Future plan' } });
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '75.00' } });
+    fireEvent.change(screen.getByLabelText('Period start'), { target: { value: '2026-10-01' } });
+    fireEvent.change(screen.getByLabelText('Period end'), { target: { value: '2026-12-31' } });
+    fireEvent.click(submit);
+    await waitFor(() => expect(saveFinancialsStep).toHaveBeenCalled());
+    expect(vi.mocked(saveFinancialsStep).mock.calls[0][4].initiatives).toEqual([reference]);
+  } else {
+    expect(selection).toHaveDisplayValue('None');
+    expect(screen.queryByText(/Contribution: Reduce checkout friction/)).not.toBeInTheDocument();
+    expect(screen.queryByText('Initiative: existing-initiative')).not.toBeInTheDocument();
+    expect(submit).toBeDisabled();
+    expect(saveFinancialsStep).not.toHaveBeenCalled();
+  }
+});
+
+it('excludes unauthorized Initiatives and Contributions belonging to another Product', async () => {
+  const reference = { tenant_id: 'org-1', project_id: 'project-1', source_connection_id: 'adp.catalog',
+    record_type: 'initiative', record_id: 'visible', record_revision: '3' };
+  vi.mocked(listInitiatives).mockResolvedValue({ items: [
+    { tenant_id: 'other-tenant', id: 'secret', revision: '1', data: { name: 'Private initiative', status: 'planned' } },
+    { tenant_id: 'org-1', id: 'visible', revision: '3', data: { name: 'Visible initiative', status: 'planned' } },
+  ] });
+  vi.mocked(listProductContributions).mockResolvedValue({ items: [{ id: 'other-contribution', revision: '1', project_id: 'project-1',
+    data: { initiative_ref: reference, product_ref: { ...reference, record_type: 'product', record_id: 'other-product' },
+      objective: 'Private contribution', work_links: [] } }] });
+  render(<ProductOnboarding {...props} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Start or resume onboarding' }));
+  await screen.findByRole('option', { name: 'Visible initiative' });
+  expect(screen.queryByRole('option', { name: 'Private initiative' })).not.toBeInTheDocument();
+  fireEvent.change(screen.getByRole('combobox', { name: 'Existing Initiative' }), { target: { value: JSON.stringify(reference) } });
+  expect(await screen.findByText('No Contribution recorded for this Product and Project. Selecting an Initiative does not create one.')).toBeInTheDocument();
+  expect(screen.queryByText('Private contribution')).not.toBeInTheDocument();
 });
 
 it('does not carry an unsaved allocation into another Project', async () => {
@@ -147,4 +208,37 @@ it('chooses Later and Not Applicable without clearing a saved manual amount', as
   await waitFor(() => expect(setFinancialsApplicabilityStep).toHaveBeenCalledWith(
     'product-1', 'project-1', 'saved-session', 2, 'not_applicable', 'Planning not needed'));
   expect(screen.getByLabelText('Amount')).toHaveValue('75.00');
+});
+
+it('hides partially loaded Initiative and Contribution names when catalog access is revoked', async () => {
+  vi.mocked(listInitiatives).mockResolvedValue({ items: [{ tenant_id: 'org-1', id: 'private-initiative', revision: '1',
+    data: { name: 'Previously visible initiative', status: 'planned' } }] });
+  vi.mocked(listProductContributions).mockRejectedValue({ status: 403, code: 'permission_denied' });
+  render(<ProductOnboarding {...props} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Start or resume onboarding' }));
+  expect(await screen.findByText(/Initiative access changed/)).toBeInTheDocument();
+  expect(screen.queryByRole('option', { name: 'Previously visible initiative' })).not.toBeInTheDocument();
+  expect(screen.queryByText(/Contribution: /)).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Save proposed allocation' })).not.toBeDisabled();
+});
+
+it('shows an explicit conflict and clears optional choices after a stale Initiative save', async () => {
+  const reference = { tenant_id: 'org-1', project_id: 'project-1', source_connection_id: 'adp.catalog',
+    record_type: 'initiative', record_id: 'initiative-1', record_revision: '1' };
+  vi.mocked(listInitiatives).mockResolvedValue({ items: [{ tenant_id: 'org-1', id: 'initiative-1', revision: '1',
+    data: { name: 'Previously approved', status: 'planned' } }] });
+  vi.mocked(saveFinancialsStep).mockRejectedValue({ status: 412, detail: { code: 'stale_revision' } });
+  render(<ProductOnboarding {...props} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Start or resume onboarding' }));
+  await screen.findByRole('option', { name: 'Previously approved' });
+  fireEvent.change(screen.getByLabelText('Existing Initiative'), { target: { value: JSON.stringify(reference) } });
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Proposed plan' } });
+  fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '75.00' } });
+  fireEvent.change(screen.getByLabelText('Period start'), { target: { value: '2026-10-01' } });
+  fireEvent.change(screen.getByLabelText('Period end'), { target: { value: '2026-12-31' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save proposed allocation' }));
+  expect(await screen.findByText(/Your edits were not saved/)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Save proposed allocation' })).toBeDisabled();
+  expect(screen.queryByRole('option', { name: 'Previously approved' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Refresh Initiative choices' })).toBeInTheDocument();
 });

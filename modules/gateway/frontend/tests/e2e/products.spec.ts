@@ -1,6 +1,8 @@
 import { test, expect, type Page } from '@playwright/test';
 
 type Profile = {
+  tenant_id: string;
+  configuration: Record<string, unknown>;
   product_id: string;
   project_id: string;
   revision: number;
@@ -38,7 +40,7 @@ async function installFixture(page: Page) {
       let profile = receipts.get(receipt);
       if (!profile) {
         profile = {
-          product_id: 'product-1', project_id: 'project-1', revision: 1,
+          tenant_id: 'tenant-a', product_id: 'product-1', project_id: 'project-1', revision: 1, configuration: {},
           product: { name: body.name, purpose: body.purpose, intended_users: body.intended_users, owner_ref: { kind: 'user', id: 'actor-a' } },
         };
         profiles.set(profile.product_id, profile);
@@ -121,3 +123,243 @@ for (const width of [390, 1440]) {
     await assertNoOverflow();
   });
 }
+
+test('optional_portfolio_ui: optional dated collections survive reload without changing Product', async ({ page }) => {
+  const api = await installFixture(page);
+  type Membership = { relationship_id: string; relationship_revision: string; portfolio_ref: Record<string, string>;
+    product_ref: Record<string, string>; valid_from: string; valid_to?: string };
+  const records = [
+    { id: 'portfolio-commerce', revision: '1', data: { name: 'Commerce' } },
+    { id: 'portfolio-shared', revision: '1', data: { name: 'Shared services' } },
+  ];
+  const memberships = new Map(records.map((record) => [record.id, [] as Membership[]]));
+  const respond = (route: import('@playwright/test').Route, value: unknown, status = 200) =>
+    route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(value) });
+  await page.route('**/api/v1/catalog/portfolios**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const method = route.request().method();
+    if (path === '/api/v1/catalog/portfolios' && method === 'GET') return respond(route, { items: records, can_edit: true });
+    const match = path.match(/^\/api\/v1\/catalog\/portfolios\/([^/]+)\/memberships(?:\/([^/]+))?$/);
+    if (!match || !memberships.has(match[1])) return respond(route, { code: 'not_found' }, 404);
+    const current = memberships.get(match[1])!;
+    if (method === 'GET') return respond(route, { items: current.filter((item) => !item.valid_to || item.valid_to > '2026-10-20T00:00:00Z') });
+    if (method === 'POST' && !match[2]) {
+      const body = route.request().postDataJSON();
+      if (!route.request().headers()['idempotency-key'] || body.product_ref.record_id !== 'product-1'
+        || body.product_ref.record_revision !== '1' || body.portfolio_ref.record_revision !== '1') {
+        return respond(route, { code: 'stale_revision' }, 412);
+      }
+      const relationship_id = `membership-${current.length + 1}-${match[1]}`;
+      current.push({ relationship_id, relationship_revision: '1', portfolio_ref: body.portfolio_ref,
+        product_ref: body.product_ref, valid_from: body.valid_from });
+      return respond(route, { id: relationship_id, revision: '1', change_id: 'fixture-change' }, 201);
+    }
+    if (method === 'PATCH' && match[2]) {
+      const item = current.find((entry) => entry.relationship_id === match[2]);
+      if (!item || route.request().headers()['if-match'] !== item.relationship_revision) return respond(route, { code: 'stale_revision' }, 412);
+      item.relationship_revision = '2';
+      item.valid_to = route.request().postDataJSON().valid_to;
+      return respond(route, { id: item.relationship_id, revision: '2', change_id: 'fixture-change' });
+    }
+    return respond(route, { code: 'invalid_request' }, 400);
+  });
+
+  await page.goto('/products/new');
+  await page.getByRole('textbox', { name: 'Name' }).fill('Example Planner');
+  await page.getByRole('textbox', { name: 'Purpose' }).fill('Coordinate small releases');
+  await page.getByRole('textbox', { name: 'Intended users' }).fill('Maintainers');
+  await page.getByRole('button', { name: 'Save product' }).click();
+  await expect(page.getByRole('heading', { name: 'Example Planner' })).toBeVisible();
+  expect(api.profiles.get('product-1')?.revision).toBe(1);
+  expect([...memberships.values()].flat()).toHaveLength(0);
+  await page.getByText('Organization and Portfolios').click();
+  const organization = page.getByRole('region', { name: 'Portfolio organization' });
+  await expect(organization.getByText('No visible Portfolio memberships for this Product.')).toBeVisible();
+  for (const record of records) {
+    await organization.getByRole('combobox', { name: 'Add to Portfolio' }).selectOption(record.id);
+    await organization.getByLabel('Membership starts on').fill('2020-01-01');
+    await organization.getByRole('button', { name: 'Add membership' }).click();
+    await expect(organization.getByText(`${record.data.name}: 2020-01-01 to ongoing`)).toBeVisible();
+    expect(memberships.get(record.id)?.[0]).toMatchObject({ valid_from: '2020-01-01T00:00:00Z',
+      portfolio_ref: { record_id: record.id, record_revision: '1' },
+      product_ref: { record_id: 'product-1', project_id: 'project-1', record_revision: '1' } });
+  }
+  await page.reload();
+  await page.getByText('Organization and Portfolios').click();
+  await expect(organization.getByText('Commerce: 2020-01-01 to ongoing')).toBeVisible();
+  await expect(organization.getByText('Shared services: 2020-01-01 to ongoing')).toBeVisible();
+  await organization.getByLabel('End membership on').first().fill('2021-01-01');
+  await organization.getByRole('button', { name: 'End Commerce membership' }).click();
+  await expect(organization.getByText('Commerce: 2020-01-01 to ongoing')).toHaveCount(0);
+  await expect(organization.getByText('Shared services: 2020-01-01 to ongoing')).toBeVisible();
+  expect(memberships.get('portfolio-commerce')?.[0]).toMatchObject({ relationship_revision: '2', valid_to: '2021-01-01T00:00:00Z' });
+  expect(api.profiles.get('product-1')?.product.name).toBe('Example Planner');
+  expect(api.profiles.get('product-1')?.revision).toBe(1);
+});
+
+test('initiative_selection_ui: choose existing Initiative and view only this Product Contribution', async ({ page }) => {
+  const api = await installFixture(page);
+  const reference = { tenant_id: 'tenant-a', project_id: 'project-1', source_connection_id: 'adp.catalog',
+    record_type: 'initiative', record_id: 'initiative-1', record_revision: '1' };
+  const own = { id: 'contribution-1', revision: '1', project_id: 'project-1',
+    data: { initiative_ref: reference, product_ref: { ...reference, source_connection_id: 'adp.profile',
+      record_type: 'product', record_id: 'product-1' }, objective: 'Reduce checkout friction', work_links: [] } };
+  const foreign = { ...own, id: 'contribution-2', data: { ...own.data,
+    product_ref: { ...own.data.product_ref, record_id: 'product-2' }, objective: 'Another Product commitment' } };
+  const contributions = [own, foreign];
+  const session = { id: 'session-1', revision: 1, state: 'open', steps: {
+    information: { status: 'complete' }, basic: { status: 'not_started' }, advanced: { status: 'not_started' },
+    financials: { status: 'not_started' },
+  }, progress: { completed: 2, applicable: 2, percentage: 100, maturity: 'saved' } };
+  let savedReference: typeof reference | undefined;
+  let catalogWrites = 0;
+  const respond = (route: import('@playwright/test').Route, value: unknown, status = 200) =>
+    route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(value) });
+  await page.route('**/api/v1/catalog/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (route.request().method() !== 'GET') {
+      catalogWrites += 1;
+      return respond(route, { code: 'invalid_request' }, 400);
+    }
+    if (path === '/api/v1/catalog/initiatives') return respond(route, { items: [{ tenant_id: 'tenant-a',
+      id: 'initiative-1', revision: '1', data: { name: 'Improve signup', status: 'planned' } }] });
+    if (path === '/api/v1/catalog/projects/project-1/contributions') return respond(route, { items: contributions });
+    return respond(route, { code: 'not_found' }, 404);
+  });
+  await page.route('**/api/v1/products/product-1/projects/project-1/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const method = route.request().method();
+    if (path.endsWith('/changes') && method === 'GET') return respond(route, { items: [{ event_id: 'change-1', revision: 1 }] });
+    if (path.endsWith('/onboarding-sessions') && method === 'POST') return respond(route, session, 201);
+    if (path.endsWith('/onboarding-sessions/session-1') && method === 'GET') return respond(route, session);
+    if (path.endsWith('/onboarding-sessions/session-1/steps/financials') && method === 'PUT') {
+      const financials = route.request().postDataJSON().configuration.financials;
+      savedReference = financials.initiatives[0];
+      if (JSON.stringify(savedReference) !== JSON.stringify(reference)) return respond(route, { code: 'invalid_request' }, 422);
+      const current = api.profiles.get('product-1')!;
+      api.profiles.set('product-1', { ...current, revision: 2, configuration: { financials } });
+      session.revision = 2;
+      return respond(route, session);
+    }
+    return route.fallback();
+  });
+
+  await page.goto('/products/new');
+  await page.getByRole('textbox', { name: 'Name' }).fill('Example Planner');
+  await page.getByRole('textbox', { name: 'Purpose' }).fill('Coordinate small releases');
+  await page.getByRole('textbox', { name: 'Intended users' }).fill('Maintainers');
+  await page.getByRole('button', { name: 'Save product' }).click();
+  await page.getByRole('button', { name: 'Start or resume onboarding' }).click();
+  const form = page.getByRole('form', { name: 'Financials' });
+  await expect(form.getByRole('option', { name: 'Improve signup' })).toBeAttached();
+  await form.getByRole('combobox', { name: 'Existing Initiative' }).selectOption({ label: 'Improve signup' });
+  await expect(form.getByText('Contribution: Reduce checkout friction · Revision 1')).toBeVisible();
+  await expect(form.getByText('Another Product commitment')).toHaveCount(0);
+  await form.getByRole('textbox', { name: 'Name' }).fill('Cross-product proposal');
+  await form.getByRole('textbox', { name: 'Amount' }).fill('75.00');
+  await form.getByLabel('Period start').fill('2026-10-01');
+  await form.getByLabel('Period end').fill('2026-12-31');
+  await form.getByRole('button', { name: 'Save proposed allocation' }).click();
+  await expect(form.getByText('Initiative: initiative-1')).toBeVisible();
+  expect(savedReference).toEqual(reference);
+  expect(contributions).toEqual([own, foreign]);
+  expect(catalogWrites).toBe(0);
+  expect(api.profiles.get('product-1')).toMatchObject({ product_id: 'product-1', project_id: 'project-1',
+    product: { name: 'Example Planner' }, configuration: { financials: { initiatives: [reference] } } });
+  expect(api.readCount()).toBeGreaterThan(1);
+});
+
+test('catalog_ui_failure_states: optional coverage fails safely while Product edits continue', async ({ page }) => {
+  const api = await installFixture(page);
+  const visible = { id: 'portfolio-visible', revision: '1', data: { name: 'Visible collection' } };
+  const membership = { relationship_id: 'membership-visible', relationship_revision: '1',
+    portfolio_ref: { record_id: visible.id }, product_ref: { record_id: 'product-1', project_id: 'project-1' },
+    valid_from: '2020-01-01T00:00:00Z' };
+  let unavailable = true;
+  let stale = false;
+  let revokedWrite = false;
+  let revokedPage = false;
+  let writes = 0;
+  let productEdits = 0;
+  const respond = (route: import('@playwright/test').Route, value: unknown, status = 200) =>
+    route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(value) });
+  await page.route('**/api/v1/catalog/portfolios**', async (route) => {
+    const url = new URL(route.request().url());
+    const path = url.pathname;
+    const method = route.request().method();
+    if (path === '/api/v1/catalog/portfolios' && method === 'GET') {
+      if (unavailable) return respond(route, { code: 'dependency_unavailable' }, 503);
+      if (url.searchParams.has('cursor')) return revokedPage
+        ? respond(route, { code: 'permission_denied' }, 403) : respond(route, { items: [] });
+      return respond(route, { items: [visible], next_cursor: revokedPage ? 'second-page' : undefined, can_edit: true });
+    }
+    if (path === `/api/v1/catalog/portfolios/${visible.id}/memberships` && method === 'GET') {
+      return respond(route, { items: [membership] });
+    }
+    if (path === `/api/v1/catalog/portfolios/${visible.id}/memberships/${membership.relationship_id}` && method === 'PATCH') {
+      writes++;
+      if (revokedWrite) return respond(route, { code: 'permission_denied' }, 403);
+      if (route.request().headers()['if-match'] !== membership.relationship_revision) return respond(route, { code: 'stale_revision' }, 412);
+      if (!stale) {
+        stale = true;
+        membership.relationship_revision = '2';
+        return respond(route, { code: 'stale_revision' }, 412);
+      }
+      return respond(route, { code: 'invalid_request' }, 400);
+    }
+    return respond(route, { code: 'not_found' }, 404);
+  });
+  await page.route('**/api/v1/products/product-1/projects/project-1', async (route) => {
+    if (route.request().method() !== 'PATCH') return route.fallback();
+    const current = api.profiles.get('product-1')!;
+    if (!route.request().headers()['idempotency-key'] || route.request().headers()['if-profile-revision'] !== String(current.revision)) {
+      return respond(route, { code: 'stale_revision' }, 412);
+    }
+    const updated = { ...current, revision: current.revision + 1, product: { ...current.product, ...route.request().postDataJSON() } };
+    api.profiles.set('product-1', updated);
+    productEdits++;
+    return respond(route, updated);
+  });
+
+  await page.goto('/products/new');
+  await page.getByRole('textbox', { name: 'Name' }).fill('Catalog Fallback');
+  await page.getByRole('textbox', { name: 'Purpose' }).fill('Initial purpose');
+  await page.getByRole('textbox', { name: 'Intended users' }).fill('Maintainers');
+  await page.getByRole('button', { name: 'Save product' }).click();
+  await expect(page.getByRole('heading', { name: 'Catalog Fallback' })).toBeVisible();
+  await page.getByText('Organization and Portfolios').click();
+  const organization = page.getByRole('region', { name: 'Portfolio organization' });
+  await expect(organization.getByRole('alert')).toContainText('Portfolio coverage unavailable');
+  await expect(organization.getByText('No visible Portfolio memberships for this Product.')).toHaveCount(0);
+  await page.getByRole('textbox', { name: 'Purpose' }).fill('Edited while catalog was down');
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.locator('p[role="status"]', { hasText: 'Saved revision 2' })).toBeVisible();
+  expect(productEdits).toBe(1);
+  expect(api.profiles.get('product-1')?.product.purpose).toBe('Edited while catalog was down');
+
+  unavailable = false;
+  await organization.getByRole('button', { name: 'Retry' }).click();
+  await expect(organization.getByText('Visible collection: 2020-01-01 to ongoing')).toBeVisible();
+  await organization.getByLabel('End membership on').fill('2030-01-01');
+  await organization.getByRole('button', { name: 'End Visible collection membership' }).click();
+  await expect(organization.getByRole('alert')).toContainText('Portfolio details changed elsewhere');
+  await expect(organization.getByText('Visible collection: 2020-01-01 to ongoing')).toHaveCount(0);
+  expect(membership.relationship_revision).toBe('2');
+  expect(writes).toBe(1);
+  await organization.getByRole('button', { name: 'Refresh current Portfolios' }).click();
+  await expect(organization.getByText('Visible collection: 2020-01-01 to ongoing')).toBeVisible();
+
+  revokedWrite = true;
+  await organization.getByLabel('End membership on').fill('2031-01-01');
+  await organization.getByRole('button', { name: 'End Visible collection membership' }).click();
+  await expect(organization.getByRole('alert')).toContainText('Portfolio access changed');
+  await expect(organization.getByText(/Visible collection|Restricted collection|No visible Portfolio memberships/)).toHaveCount(0);
+  expect(writes).toBe(2);
+
+  revokedPage = true;
+  await organization.getByRole('button', { name: 'Check access again' }).click();
+  await expect(organization.getByRole('alert')).toContainText('Portfolio access changed');
+  await expect(organization.getByText(/Visible collection|Restricted collection|No visible Portfolio memberships/)).toHaveCount(0);
+  expect(api.profiles.get('product-1')?.revision).toBe(2);
+  expect(api.readCount()).toBeGreaterThan(1);
+});

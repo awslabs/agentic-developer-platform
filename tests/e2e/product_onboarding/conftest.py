@@ -15,3 +15,6 @@ def pytest_configure(config):
     config.addinivalue_line("python_functions", "initiative_cross_product")
     config.addinivalue_line("python_functions", "contribution_versioning")
     config.addinivalue_line("python_functions", "contribution_optional_access")
+    config.addinivalue_line("python_functions", "optional_portfolio_ui")
+    config.addinivalue_line("python_functions", "initiative_selection_ui")
+    config.addinivalue_line("python_functions", "catalog_ui_failure_states")

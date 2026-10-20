@@ -431,7 +431,7 @@ async def list_portfolios(
             snapshot[row.id] = row
     visible = [row for row in snapshot.values() if editable or await visible_memberships(db, actor, member, row.id)]
     page = visible[:limit]
-    result = {"items": [portfolio_view(row) for row in page]}
+    result = {"items": [portfolio_view(row) for row in page], "can_edit": editable}
     if len(visible) > limit:
         result["next_cursor"] = page_cursor(actor, "portfolios", limit, digest, watermark, page[-1].id)
     return result

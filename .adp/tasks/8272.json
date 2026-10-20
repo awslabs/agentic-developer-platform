@@ -1,0 +1,537 @@
+{
+  "version": 2,
+  "issue": 8272,
+  "updated_at": "2026-10-20T08:32:24.638Z",
+  "node_address": "product-onboarding-8141/epic-8149/b10-build/i20",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "portfolio",
+      "title": "Keep Product creation simple while allowing optional Portfolio organization",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "initiative",
+      "title": "Reuse existing cross-product Initiatives without inventing new work",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "resilience",
+      "title": "Keep Product editing usable when optional catalog data cannot be trusted",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "scenarios",
+      "title": "Prove the optional Product flows through independent scenario checks",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "ci",
+      "title": "Restore required checks without changing Product behavior",
+      "status": "done",
+      "taskIds": [
+        "CI-lint"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Show and manage optional dated Portfolio memberships after Product creation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/ProductOrganization.tsx"
+      ],
+      "note": "Prior R2 repair preserved: future memberships are confirmed at their start date and distinguished from current memberships.",
+      "planStep": {
+        "id": "portfolio",
+        "title": "Keep Product creation simple while allowing optional Portfolio organization"
+      },
+      "commits": [
+        "6c0674d"
+      ],
+      "started_at": "2026-10-20T07:27:00.834Z",
+      "finished_at": "2026-10-20T07:31:47.191Z",
+      "run_id": "orch:2e325453-1db7-5393-a7eb-1e73ffca867d",
+      "attempt": 1,
+      "checkpoint_note": "Prior R2 repair preserved: future memberships are confirmed at their start date and distinguished from current memberships."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect Portfolio controls to authorized catalog lookups and association writes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/services/products.ts"
+      ],
+      "note": "Prior completion preserved; effective-date reads, pagination, and authorization are unchanged.",
+      "planStep": {
+        "id": "portfolio",
+        "title": "Keep Product creation simple while allowing optional Portfolio organization"
+      },
+      "started_at": "2026-10-20T07:31:47.191Z",
+      "finished_at": "2026-10-20T07:31:47.191Z",
+      "run_id": "orch:2e325453-1db7-5393-a7eb-1e73ffca867d",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; effective-date reads, pagination, and authorization are unchanged."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run frontend unit tests for ungrouped and multiple dated Portfolio memberships",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductOrganization.test.tsx"
+      ],
+      "note": "Prior passing frontend verification retained; not rerun for this formatting-only repair.",
+      "planStep": {
+        "id": "portfolio",
+        "title": "Keep Product creation simple while allowing optional Portfolio organization"
+      },
+      "started_at": "2026-10-20T07:31:47.191Z",
+      "finished_at": "2026-10-20T07:31:47.191Z",
+      "run_id": "orch:2e325453-1db7-5393-a7eb-1e73ffca867d",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing frontend verification retained; not rerun for this formatting-only repair."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run frontend unit test denying Portfolio edits without existing rights",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior passing read-only frontend verification retained.",
+      "planStep": {
+        "id": "portfolio",
+        "title": "Keep Product creation simple while allowing optional Portfolio organization"
+      },
+      "started_at": "2026-10-20T07:31:47.191Z",
+      "finished_at": "2026-10-20T07:31:47.191Z",
+      "run_id": "orch:2e325453-1db7-5393-a7eb-1e73ffca867d",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing read-only frontend verification retained."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Select an existing authorized Initiative for planning and show its Contribution",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/ProductOnboarding.tsx"
+      ],
+      "note": "Prior R1 repair preserved: reference matching remains independent of JSON property order.",
+      "planStep": {
+        "id": "initiative",
+        "title": "Reuse existing cross-product Initiatives without inventing new work"
+      },
+      "commits": [
+        "6d5feb8"
+      ],
+      "started_at": "2026-10-20T07:31:47.191Z",
+      "finished_at": "2026-10-20T07:38:11.407Z",
+      "run_id": "orch:2e325453-1db7-5393-a7eb-1e73ffca867d",
+      "attempt": 1,
+      "checkpoint_note": "Prior R1 repair preserved: reference matching remains independent of JSON property order."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Connect Initiative selection to catalog identity and revision",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/ProductOnboarding.tsx"
+      ],
+      "note": "Exact reference matching is unchanged; the Initiative API module passes all 11 tests on the prepared merge.",
+      "planStep": {
+        "id": "initiative",
+        "title": "Reuse existing cross-product Initiatives without inventing new work"
+      },
+      "started_at": "2026-10-20T07:38:11.407Z",
+      "finished_at": "2026-10-20T07:38:11.407Z",
+      "run_id": "orch:2e325453-1db7-5393-a7eb-1e73ffca867d",
+      "attempt": 1,
+      "checkpoint_note": "Exact reference matching is unchanged; the Initiative API module passes all 11 tests on the prepared merge."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run frontend unit tests selecting an existing cross-product Initiative and viewing Contribution",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductOnboarding.test.tsx"
+      ],
+      "note": "Prior passing reordered-reference and revision-mismatch frontend regressions retained.",
+      "planStep": {
+        "id": "initiative",
+        "title": "Reuse existing cross-product Initiatives without inventing new work"
+      },
+      "started_at": "2026-10-20T07:38:11.407Z",
+      "finished_at": "2026-10-20T07:38:11.407Z",
+      "run_id": "orch:2e325453-1db7-5393-a7eb-1e73ffca867d",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing reordered-reference and revision-mismatch frontend regressions retained."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run frontend unit test excluding unauthorized Initiative records",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior frontend verification retained; related Initiative API access-denial tests pass in this batch.",
+      "planStep": {
+        "id": "initiative",
+        "title": "Reuse existing cross-product Initiatives without inventing new work"
+      },
+      "started_at": "2026-10-20T07:38:11.407Z",
+      "finished_at": "2026-10-20T07:38:11.407Z",
+      "run_id": "orch:2e325453-1db7-5393-a7eb-1e73ffca867d",
+      "attempt": 1,
+      "checkpoint_note": "Prior frontend verification retained; related Initiative API access-denial tests pass in this batch."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Separate optional catalog coverage and errors from ordinary Product edits",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/ProductOrganization.tsx"
+      ],
+      "note": "Prior repair preserved; no runtime behavior changed in this batch.",
+      "planStep": {
+        "id": "resilience",
+        "title": "Keep Product editing usable when optional catalog data cannot be trusted"
+      },
+      "commits": [
+        "80a6386"
+      ],
+      "started_at": "2026-10-20T07:38:11.407Z",
+      "finished_at": "2026-10-20T07:41:39.666Z",
+      "run_id": "orch:2e325453-1db7-5393-a7eb-1e73ffca867d",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair preserved; no runtime behavior changed in this batch."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run frontend unit tests for optional catalog coverage and continued Product editing",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior 64-test frontend result retained; not rerun for this formatting-only repair.",
+      "planStep": {
+        "id": "resilience",
+        "title": "Keep Product editing usable when optional catalog data cannot be trusted"
+      },
+      "started_at": "2026-10-20T07:41:39.666Z",
+      "finished_at": "2026-10-20T07:41:39.666Z",
+      "run_id": "orch:2e325453-1db7-5393-a7eb-1e73ffca867d",
+      "attempt": 1,
+      "checkpoint_note": "Prior 64-test frontend result retained; not rerun for this formatting-only repair."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run frontend unit test for unavailable catalog without blocking Product save",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior frontend result retained; I20 API failure-state scenario passes. Browser verification remains pending with CI.",
+      "planStep": {
+        "id": "resilience",
+        "title": "Keep Product editing usable when optional catalog data cannot be trusted"
+      },
+      "started_at": "2026-10-20T07:41:39.666Z",
+      "finished_at": "2026-10-20T07:41:39.666Z",
+      "run_id": "orch:2e325453-1db7-5393-a7eb-1e73ffca867d",
+      "attempt": 1,
+      "checkpoint_note": "Prior frontend result retained; I20 API failure-state scenario passes. Browser verification remains pending with CI."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run frontend unit test for stale membership revision and explicit conflict",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductOrganization.test.tsx"
+      ],
+      "note": "Prior passing frontend conflict regressions retained; I20 API scenario reverified.",
+      "planStep": {
+        "id": "resilience",
+        "title": "Keep Product editing usable when optional catalog data cannot be trusted"
+      },
+      "started_at": "2026-10-20T07:41:39.666Z",
+      "finished_at": "2026-10-20T07:41:39.666Z",
+      "run_id": "orch:2e325453-1db7-5393-a7eb-1e73ffca867d",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing frontend conflict regressions retained; I20 API scenario reverified."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run frontend unit test for revoked collection access without names or counts",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductOrganization.test.tsx"
+      ],
+      "note": "Prior passing frontend revocation regressions retained; related API checks pass.",
+      "planStep": {
+        "id": "resilience",
+        "title": "Keep Product editing usable when optional catalog data cannot be trusted"
+      },
+      "started_at": "2026-10-20T07:41:39.666Z",
+      "finished_at": "2026-10-20T07:41:39.666Z",
+      "run_id": "orch:2e325453-1db7-5393-a7eb-1e73ffca867d",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing frontend revocation regressions retained; related API checks pass."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire run-owned Portfolio fixtures and independent Product readback into the existing scenario harness",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/test_i20.py"
+      ],
+      "note": "Existing harness and future-membership regression preserved.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the optional Product flows through independent scenario checks"
+      },
+      "commits": [
+        "b83304b"
+      ],
+      "started_at": "2026-10-20T07:41:39.666Z",
+      "finished_at": "2026-10-20T07:48:35.566Z",
+      "run_id": "orch:2e325453-1db7-5393-a7eb-1e73ffca867d",
+      "attempt": 1,
+      "checkpoint_note": "Existing harness and future-membership regression preserved."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run automatic-integration optional_portfolio_ui with controlled fixtures and cleanup",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_i20.py"
+      ],
+      "note": "API scenario and future-membership regression pass on the prepared merge; browser not rerun.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the optional Product flows through independent scenario checks"
+      },
+      "started_at": "2026-10-20T07:48:35.566Z",
+      "finished_at": "2026-10-20T07:48:35.566Z",
+      "run_id": "orch:2e325453-1db7-5393-a7eb-1e73ffca867d",
+      "attempt": 1,
+      "checkpoint_note": "API scenario and future-membership regression pass on the prepared merge; browser not rerun."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Wire existing cross-product Initiative and Contribution readback into the scenario harness",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/test_i20.py"
+      ],
+      "note": "Prior implementation preserved.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the optional Product flows through independent scenario checks"
+      },
+      "commits": [
+        "5a7e957"
+      ],
+      "started_at": "2026-10-20T07:48:35.566Z",
+      "finished_at": "2026-10-20T07:51:06.939Z",
+      "run_id": "orch:2e325453-1db7-5393-a7eb-1e73ffca867d",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run automatic-integration initiative_selection_ui with controlled fixtures and cleanup",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_i20.py"
+      ],
+      "note": "API selector reverified on the prepared merge; browser not rerun.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the optional Product flows through independent scenario checks"
+      },
+      "started_at": "2026-10-20T07:51:06.939Z",
+      "finished_at": "2026-10-20T07:51:06.939Z",
+      "run_id": "orch:2e325453-1db7-5393-a7eb-1e73ffca867d",
+      "attempt": 1,
+      "checkpoint_note": "API selector reverified on the prepared merge; browser not rerun."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Wire catalog failure and access-revocation states into the scenario harness",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/test_i20.py",
+        "tests/e2e/product_onboarding/conftest.py",
+        "modules/gateway/frontend/tests/e2e/products.spec.ts"
+      ],
+      "note": "Prior implementation preserved.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the optional Product flows through independent scenario checks"
+      },
+      "commits": [
+        "4037433"
+      ],
+      "started_at": "2026-10-20T07:51:06.939Z",
+      "finished_at": "2026-10-20T07:59:14.269Z",
+      "run_id": "orch:2e325453-1db7-5393-a7eb-1e73ffca867d",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run automatic-integration catalog_ui_failure_states with independent observations",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_i20.py",
+        "modules/gateway/frontend/tests/e2e/products.spec.ts"
+      ],
+      "note": "API selector passes in the four-test I20 run. Browser and live acceptance are not claimed.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the optional Product flows through independent scenario checks"
+      },
+      "started_at": "2026-10-20T07:59:14.269Z",
+      "finished_at": "2026-10-20T07:59:14.269Z",
+      "run_id": "orch:2e325453-1db7-5393-a7eb-1e73ffca867d",
+      "attempt": 1,
+      "checkpoint_note": "API selector passes in the four-test I20 run. Browser and live acceptance are not claimed."
+    },
+    {
+      "id": "CI-lint",
+      "kind": "test",
+      "criterion": "required-checks",
+      "title": "Restore required gateway lint without changing Product behavior",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_catalog_initiatives.py"
+      ],
+      "note": "Mechanical formatting repair. Exact CI Ruff checks pass across 2,277 files; syntax trees are identical; 11 Initiative tests and four I20 tests pass locally. Remote CI remains controller-owned.",
+      "planStep": {
+        "id": "ci",
+        "title": "Restore required checks without changing Product behavior"
+      },
+      "started_at": "2026-10-20T08:32:24.638Z",
+      "finished_at": "2026-10-20T08:32:24.638Z",
+      "run_id": "f25784b9-e80c-5a7b-a9bd-4b83d8887217",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical formatting repair. Exact CI Ruff checks pass across 2,277 files; syntax trees are identical; 11 Initiative tests and four I20 tests pass locally. Remote CI remains controller-owned."
+    }
+  ]
+}

@@ -336,6 +336,7 @@ async def test_scope_cursor_and_revocation(test_client, db_session, catalog_edit
 
     page = await test_client.get(CATALOG, params={"limit": 1})
     assert page.status_code == 200, page.text
+    assert page.json()["can_edit"] is True
     assert len(page.json()["items"]) == 1
     assert "next_cursor" in page.json() and "total" not in page.json()
     next_page = await test_client.get(CATALOG, params={"limit": 1, "cursor": page.json()["next_cursor"]})
@@ -455,6 +456,7 @@ async def test_foreign_record_hidden_from_viewer_without_count(test_client, db_s
     page = await test_client.get(CATALOG, params={"limit": 1})
     assert page.status_code == 200, page.text
     assert [item["id"] for item in page.json()["items"]] == [portfolio["id"]]
+    assert page.json()["can_edit"] is False
     assert "total" not in page.json() and "next_cursor" not in page.json()
     hidden = await test_client.get(f"{CATALOG}/foreign-portfolio")
     unknown = await test_client.get(f"{CATALOG}/unknown-portfolio")
