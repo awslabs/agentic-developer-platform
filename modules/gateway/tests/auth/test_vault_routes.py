@@ -1467,3 +1467,55 @@ def test_effective_tool_access_is_self_scoped_without_admin_permission(db, sm, m
     foreign = _make_app(_make_context(user_id="user-alice", org_id="org-other"), db, sm)
     foreign.app.dependency_overrides[get_agent_runtime] = lambda: object()
     assert foreign.get("/auth/tools/access").status_code == 403
+
+
+@pytest.mark.parametrize("consented", [True, False])
+def test_tool_access_refreshes_expired_metadata_without_granting_consent(db, sm, monkeypatch, consented):
+    import httpx
+
+    from src.internal import tools_discovery
+
+    async def seed():
+        db.add(ToolEntitlement(org_id="org-acme", team_id="", tool_name="knowledge.search", enabled=True))
+        await db.commit()
+
+    asyncio.get_event_loop().run_until_complete(seed())
+    discovered = []
+
+    def catalogue():
+        return {
+            "tools": [{"name": "knowledge.search"}] if discovered else [],
+            "connectors": [{"name": "knowledge", "dynamic": True, "discovery_status": "ready" if discovered else "unavailable"}],
+        }
+
+    def handler(req):
+        assert req.method == "GET" and str(req.url) == tools_discovery.FACADE_DISCOVERY_URL
+        assert req.headers["authorization"] == "Bearer synthetic-user-token"
+        discovered.append(True)
+        return httpx.Response(200, json={"tools": []})
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(tools_discovery.httpx, "AsyncClient", lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs))
+    monkeypatch.setattr(tool_routes, "tool_catalogue", catalogue)
+    policy = {
+        "status": "active",
+        "allowed_tools": ["knowledge.search"],
+        "consented_tools": ["knowledge.search"] if consented else [],
+        "tool_max_cost_usd": {"knowledge.search": "0.20"},
+        "catalog": [{"name": "knowledge___search"}],
+        "revision": 7,
+    }
+    monkeypatch.setattr(vault_routes, "_tools_policy", lambda runtime: SimpleNamespace(get=lambda **kwargs: policy))
+    client = _make_app(ALICE, db, sm)
+    client.app.dependency_overrides[get_agent_runtime] = lambda: object()
+    response = client.get("/auth/tools/access", headers={"Authorization": "Bearer synthetic-user-token"})
+    assert response.status_code == 200
+    report = response.json()
+    assert report["user_id"] == "user-alice" and report["policy_revision"] == 7
+    assert report["tools"][0]["ready"] is consented
+    assert report["tools"][0]["reason"] == (None if consented else "not_consented")
+    assert len(discovered) == 1
+    foreign = _make_app(_make_context(user_id="user-alice", org_id="org-other"), db, sm)
+    foreign.app.dependency_overrides[get_agent_runtime] = lambda: object()
+    assert foreign.get("/auth/tools/access", headers={"Authorization": "Bearer synthetic-user-token"}).status_code == 403
+    assert len(discovered) == 1

@@ -33,6 +33,7 @@ from starlette.concurrency import run_in_threadpool
 from src.agentauth.routes import get_agent_runtime
 from src.internal.tool_entitlements import entitled_tools
 from src.internal.tools_access import tool_access_report
+from src.internal.tools_discovery import refreshed_tool_catalogue
 from src.internal.tools_platform import PLATFORM_TOOL_NAMES
 from src.internal.tools_policy import ToolsPolicyStore
 from src.shared.config import get_settings
@@ -213,6 +214,7 @@ async def update_agent_consent(
 
 @router.get("/tools/access")
 async def get_tools_access(
+    request: Request,
     token_context=Depends(get_current_user_context),
     db: AsyncSession = Depends(get_db),
     runtime=Depends(get_agent_runtime),
@@ -230,7 +232,7 @@ async def get_tools_access(
     )
     from src.admin.tool_routes import tool_catalogue
 
-    catalogue = await run_in_threadpool(tool_catalogue)
+    catalogue = await refreshed_tool_catalogue(request, tool_catalogue)
     return await tool_access_report(db, tenant_id=token_context.org_id, owner=owner, policy=policy, catalogue=catalogue)
 
 

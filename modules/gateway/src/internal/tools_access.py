@@ -45,6 +45,11 @@ async def tool_access_report(db, *, tenant_id, owner, policy, catalogue):
         raise HTTPException(503, "tool catalog unavailable")
     discoverable = {tool["name"] for tool in policy_catalog}
     deployed = {tool["name"]: tool for tool in catalogue["tools"]}
+    unavailable = {
+        connector["name"].replace("-", "_")
+        for connector in catalogue.get("connectors", [])
+        if connector.get("dynamic") and connector.get("discovery_status") != "ready"
+    }
     names = sorted(set(deployed) | {grant.tool_name for grant in grants} | set(policy.get("allowed_tools", []) if policy else []))
     if len(names) > 320:
         raise HTTPException(503, "tool catalogue unavailable")
@@ -63,7 +68,7 @@ async def tool_access_report(db, *, tenant_id, owner, policy, catalogue):
         tenant_grant = tenant.get(name)
         team_grant = team.get(name)
         if name not in deployed:
-            reason = "undeployed"
+            reason = "discovery_unavailable" if name.split(".", 1)[0] in unavailable else "undeployed"
         elif tenant_grant is None or not tenant_grant.enabled:
             reason = "tenant_disabled"
         elif team_grant is not None and not team_grant.enabled:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
@@ -20,6 +20,7 @@ from src.agentauth.task_tool_policy import TOOL_PATTERN, valid_tools
 from src.auth.dependencies import get_current_user
 from src.internal.tools_access import tool_access_report
 from src.internal.tools_catalogue import tool_catalogue
+from src.internal.tools_discovery import refreshed_tool_catalogue
 from src.internal.tools_policy import ToolsPolicyStore
 from src.shared.database import get_db
 from src.shared.models.organization import Team, User
@@ -48,12 +49,13 @@ async def authorize(db: AsyncSession, user: TokenContext, tenant_id: str) -> Non
 
 @router.get("/catalog")
 async def get_catalog(
+    request: Request,
     tenant_id: str = Query(min_length=1, max_length=255),
     current_user: TokenContext = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     await authorize(db, current_user, tenant_id)
-    return await run_in_threadpool(tool_catalogue)
+    return await refreshed_tool_catalogue(request, tool_catalogue)
 
 
 @router.get("/entitlements")
@@ -99,13 +101,14 @@ async def require_team(db: AsyncSession, tenant_id: str, team_id: str) -> None:
 @router.put("/entitlements")
 async def put_entitlement(
     body: EntitlementWrite,
+    request: Request,
     current_user: TokenContext = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     await authorize(db, current_user, body.tenant_id)
     if body.team_id is not None:
         await require_team(db, body.tenant_id, body.team_id)
-    if body.enabled and body.tool_name not in {tool["name"] for tool in (await run_in_threadpool(tool_catalogue))["tools"]}:
+    if body.enabled and body.tool_name not in {tool["name"] for tool in (await refreshed_tool_catalogue(request, tool_catalogue))["tools"]}:
         raise HTTPException(422, "Tool not found in deployed gateway catalogue")
     try:
         if body.enabled and body.team_id is not None:
@@ -209,13 +212,14 @@ async def get_user_tool_policy(
 async def put_user_tool_policy(
     user_id: str,
     body: UserToolPolicyWrite,
+    request: Request,
     current_user: TokenContext = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     runtime=Depends(get_agent_runtime),
 ):
     await authorize(db, current_user, body.tenant_id)
     await require_policy_owner(db, body.tenant_id, user_id)
-    catalog = await run_in_threadpool(tool_catalogue)
+    catalog = await refreshed_tool_catalogue(request, tool_catalogue)
     if not set(body.allowed_tools).issubset({tool["name"] for tool in catalog["tools"]}):
         raise HTTPException(422, "Tool not found in deployed gateway catalogue")
     selected = [
@@ -259,6 +263,7 @@ async def put_user_tool_policy(
 @router.get("/users/{user_id}/access")
 async def get_user_tool_access(
     user_id: str,
+    request: Request,
     tenant_id: str = Query(min_length=1, max_length=255),
     current_user: TokenContext = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -271,5 +276,5 @@ async def get_user_tool_access(
         tenant_id=tenant_id,
         owner_id=user_id,
     )
-    catalogue = await run_in_threadpool(tool_catalogue)
+    catalogue = await refreshed_tool_catalogue(request, tool_catalogue)
     return await tool_access_report(db, tenant_id=tenant_id, owner=owner, policy=policy, catalogue=catalogue)

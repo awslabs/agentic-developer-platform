@@ -122,6 +122,25 @@ async def test_diagnostic_priority_distinguishes_deployment_tenant_team_consent_
     db.scalar.assert_not_awaited()
 
 
+async def test_expired_dynamic_discovery_is_not_reported_as_undeployed(resolved_team):
+    db = SimpleNamespace(scalars=AsyncMock(return_value=SimpleNamespace(all=lambda: [grant("knowledge.search"), grant("removed.call")])))
+    report = await tools_access.tool_access_report(
+        db,
+        tenant_id="tenant-one",
+        owner=SimpleNamespace(id="owner-one", team_id="team-x"),
+        policy=None,
+        catalogue={
+            "tools": [],
+            "connectors": [{"name": "knowledge", "dynamic": True, "discovery_status": "unavailable"}],
+        },
+    )
+    assert {tool["name"]: tool["reason"] for tool in report["tools"]} == {
+        "knowledge.search": "discovery_unavailable",
+        "removed.call": "undeployed",
+    }
+    assert all(tool["ready"] is False for tool in report["tools"])
+
+
 @pytest.mark.asyncio
 async def test_diagnostic_reports_disconnected_and_missing_oauth_scope(monkeypatch, resolved_team):
     monkeypatch.setattr(tools_access, "get_settings", lambda: SimpleNamespace(oauth_workload_name="adp-oauth-user"))
