@@ -9,7 +9,7 @@ import re
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.products.models import Product, ProductChange, ProductOperation, ProductProjectBinding, Project
+from src.products.models import Product, ProductChange, ProductOnboardingSession, ProductOperation, ProductProjectBinding, Project
 from src.shared.models.base import new_uuid, utcnow
 from src.shared.models.organization import Organization
 
@@ -21,6 +21,26 @@ class FixtureOwnershipError(ValueError):
 def require(condition, reason):
     if not condition:
         raise FixtureOwnershipError(reason)
+
+
+def resume_configuration(configuration):
+    if not isinstance(configuration, dict) or set(configuration) - {"financials", "applicability"}:
+        return False
+    choices = configuration.get("applicability", [])
+    return (
+        configuration.get("financials", {}) == {}
+        and isinstance(choices, list)
+        and len(choices) <= 1
+        and all(
+            isinstance(choice, dict)
+            and set(choice) == {"check_id", "state", "reason"}
+            and choice["check_id"] == "financials"
+            and choice["state"] in ("later", "not_applicable")
+            and isinstance(choice["reason"], str)
+            and choice["reason"].strip()
+            for choice in choices
+        )
+    )
 
 
 async def retire_run_product(db: AsyncSession, manifest: dict) -> dict:
@@ -54,9 +74,14 @@ async def retire_run_product(db: AsyncSession, manifest: dict) -> dict:
     )
     require(create is not None and create.product_id and create.project_id, "Original scoped Product create receipt is missing")
     body = create.request
+    resume_fixture = (
+        re.fullmatch(r"product-[1-9][0-9]{0,19}-[1-9][0-9]{0,5}", run_id) is not None
+        and isinstance(body, dict)
+        and body.get("name") in tuple(f"eval-product-{run_id}-{case}" for case in ("resume_ui", "resume_cli", "progress", "recovery"))
+    )
     require(
         isinstance(body, dict)
-        and body.get("name") in (f"eval-product-{run_id}", f"Owned Product {run_id}")
+        and (body.get("name") in (f"eval-product-{run_id}", f"Owned Product {run_id}") or resume_fixture)
         and body.get("starting_point") == "idea"
         and body.get("project") == {"mode": "create"}
         and create.request_hash == hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
@@ -114,13 +139,58 @@ async def retire_run_product(db: AsyncSession, manifest: dict) -> dict:
             )
         )
     ).all()
+    resume_operations = {op.id: op for op in operations if resume_fixture and op.operation in ("startOnboarding", "updateStep")}
     require(
         all(
-            op.actor_id == actor_id and op.project_id == project.id and op.operation in ("createProduct", "updateProduct", "changeLifecycle")
+            op.actor_id == actor_id
+            and op.project_id == project.id
+            and (op.operation in ("createProduct", "updateProduct", "changeLifecycle") or op.id in resume_operations)
             for op in operations
         ),
         "Product fixture has an unknown or external operation",
     )
+    for operation in resume_operations.values():
+        request = operation.request
+        require(
+            operation.state == "succeeded"
+            and operation.binding_id is None
+            and operation.provider_operation_id is None
+            and isinstance(operation.receipt, dict)
+            and isinstance(request, dict)
+            and request.get("product_id") == product.id
+            and request.get("project_id") == project.id
+            and operation.request_hash == hashlib.sha256(json.dumps(request, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
+            "Product fixture has an unsafe onboarding operation",
+        )
+        session = await db.get(ProductOnboardingSession, (tenant_id, operation.session_id)) if operation.session_id else None
+        require(
+            session is not None
+            and session.product_id == product.id
+            and session.project_id == project.id
+            and session.actor_user_id == actor_id
+            and session.state == "open"
+            and not session.proposals,
+            "Product fixture has an external onboarding session",
+        )
+        intent = request.get("request")
+        if operation.operation == "startOnboarding":
+            safe_intent = intent == {"mode": "direct", "selected_binding_ids": []}
+        else:
+            safe_intent = (
+                request.get("session_id") == session.id
+                and request.get("step_id") == "financials"
+                and isinstance(intent, dict)
+                and (
+                    intent == {"action": "save", "configuration": {"financials": {}}}
+                    or (
+                        set(intent) <= {"action", "reason"}
+                        and intent.get("action") in ("later", "not_applicable")
+                        and isinstance(intent.get("reason"), str)
+                        and bool(intent["reason"].strip())
+                    )
+                )
+            )
+        require(safe_intent, "Product fixture has configured onboarding history")
     changes = (
         await db.scalars(
             select(ProductChange).where(
@@ -155,7 +225,8 @@ async def retire_run_product(db: AsyncSession, manifest: dict) -> dict:
                 )
             )
             and change.operation_id in {op.id for op in operations}
-            and set(change.changed_paths) <= allowed_paths
+            and set(change.changed_paths)
+            <= (allowed_paths | {"/steps/financials", "/project/configuration"} if change.operation_id in resume_operations else allowed_paths)
             for change in changes
         ),
         "Product fixture has external or configured history",
@@ -165,7 +236,7 @@ async def retire_run_product(db: AsyncSession, manifest: dict) -> dict:
         product.team_id is None
         and product.domain is None
         and not product.goals
-        and not project.configuration
+        and (not project.configuration or (resume_fixture and resume_configuration(project.configuration)))
         and not project.provenance
         and project.execution_policy_ref is None
         and project.budget_policy_ref is None,

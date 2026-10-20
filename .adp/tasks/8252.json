@@ -1,0 +1,680 @@
+{
+  "version": 2,
+  "issue": 8252,
+  "updated_at": "2026-10-20T17:36:51.800Z",
+  "node_address": "product-onboarding-8141/epic-8141/b04-build/v05",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Verify one saved session survives switching clients",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "P2",
+      "title": "Verify truthful progress without granting execution",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "P3",
+      "title": "Recover interrupted work without duplicate changes",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "REVIEW-cleanup-c1",
+        "REVIEW-cleanup-t1"
+      ],
+      "completed": 7,
+      "total": 8
+    },
+    {
+      "id": "P4",
+      "title": "Publish complete evidence for one human decision",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "SCN-04-c1",
+        "SCN-04-t1",
+        "SCN-04-t2"
+      ],
+      "completed": 4,
+      "total": 6
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Exercise browser-to-CLI and CLI-to-browser session resume with independent API readback",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_resume_wiring.py"
+      ],
+      "note": "Existing implementation retained; focused local checks and Gateway regressions passed. No live result claimed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Verify one saved session survives switching clients"
+      },
+      "commits": [
+        "04119d2"
+      ],
+      "started_at": "2026-10-20T09:55:20.397Z",
+      "finished_at": "2026-10-20T09:58:46.611Z",
+      "run_id": "orch:8b44b1bd-4a1c-51fb-8fad-60e642fb462d",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation retained; focused local checks and Gateway regressions passed. No live result claimed."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect both clients to owned session fixtures and durable API observations",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/new_ui/test_product_resume.py"
+      ],
+      "note": "Existing implementation retained; protected retirement compatibility repaired. Live execution remains pending.",
+      "planStep": {
+        "id": "P1",
+        "title": "Verify one saved session survives switching clients"
+      },
+      "commits": [
+        "5bb2f80"
+      ],
+      "started_at": "2026-10-20T09:58:46.611Z",
+      "finished_at": "2026-10-20T10:03:26.230Z",
+      "run_id": "orch:8b44b1bd-4a1c-51fb-8fad-60e642fb462d",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation retained; protected retirement compatibility repaired. Live execution remains pending."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run local fixture and browser/CLI resume contract tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_resume_wiring.py"
+      ],
+      "note": "Final focused V05 suite passed 66 tests; four live-browser cases skipped.",
+      "planStep": {
+        "id": "P1",
+        "title": "Verify one saved session survives switching clients"
+      },
+      "started_at": "2026-10-20T09:58:46.611Z",
+      "finished_at": "2026-10-20T09:58:46.611Z",
+      "run_id": "orch:8b44b1bd-4a1c-51fb-8fad-60e642fb462d",
+      "attempt": 1,
+      "checkpoint_note": "Final focused V05 suite passed 66 tests; four live-browser cases skipped."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run live bidirectional browser/installed-CLI resume with API readback",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "tests/e2e/new_ui/test_product_resume.py"
+      ],
+      "note": "Preserved pending: later verification owner needs compatible deployed artifacts, an authorized target, and owned fixtures. Outside this review decision.",
+      "planStep": {
+        "id": "P1",
+        "title": "Verify one saved session survives switching clients"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Preserved pending: later verification owner needs compatible deployed artifacts, an authorized target, and owned fixtures. Outside this review decision."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Bind exact bidirectional-resume scenario selectors and revision pins",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/test_v05.py"
+      ],
+      "note": "Existing selector and revision bindings retained and checked locally.",
+      "planStep": {
+        "id": "P1",
+        "title": "Verify one saved session survives switching clients"
+      },
+      "commits": [
+        "a7a3205"
+      ],
+      "started_at": "2026-10-20T10:03:26.230Z",
+      "finished_at": "2026-10-20T10:04:53.788Z",
+      "run_id": "orch:8b44b1bd-4a1c-51fb-8fad-60e642fb462d",
+      "attempt": 1,
+      "checkpoint_note": "Existing selector and revision bindings retained and checked locally."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Collect and reject mismatched SCN-01 selectors locally",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v05.py"
+      ],
+      "note": "Selector checks passed in the final focused suite; collection continues to record not_run.",
+      "planStep": {
+        "id": "P1",
+        "title": "Verify one saved session survives switching clients"
+      },
+      "started_at": "2026-10-20T10:04:53.788Z",
+      "finished_at": "2026-10-20T10:04:53.788Z",
+      "run_id": "orch:8b44b1bd-4a1c-51fb-8fad-60e642fb462d",
+      "attempt": 1,
+      "checkpoint_note": "Selector checks passed in the final focused suite; collection continues to record not_run."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Assert independent progress arithmetic and untouched-section states across clients",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/new_ui/test_product_resume.py"
+      ],
+      "note": "Existing arithmetic and state assertions retained; local progress checks passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Verify truthful progress without granting execution"
+      },
+      "commits": [
+        "dd8be2e"
+      ],
+      "started_at": "2026-10-20T10:04:53.788Z",
+      "finished_at": "2026-10-20T10:06:54.659Z",
+      "run_id": "orch:8b44b1bd-4a1c-51fb-8fad-60e642fb462d",
+      "attempt": 1,
+      "checkpoint_note": "Existing arithmetic and state assertions retained; local progress checks passed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run local two-check and optional-check progress fixture tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_resume_wiring.py"
+      ],
+      "note": "Synthetic progress stages passed in the focused V05 and Gateway suites.",
+      "planStep": {
+        "id": "P2",
+        "title": "Verify truthful progress without granting execution"
+      },
+      "started_at": "2026-10-20T10:06:54.659Z",
+      "finished_at": "2026-10-20T10:06:54.659Z",
+      "run_id": "orch:8b44b1bd-4a1c-51fb-8fad-60e642fb462d",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic progress stages passed in the focused V05 and Gateway suites."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject incorrect Later/N/A percentages and unintended grants",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_resume_wiring.py"
+      ],
+      "note": "Negative progress checks passed in the final focused suite.",
+      "planStep": {
+        "id": "P2",
+        "title": "Verify truthful progress without granting execution"
+      },
+      "started_at": "2026-10-20T10:06:54.659Z",
+      "finished_at": "2026-10-20T10:06:54.659Z",
+      "run_id": "orch:8b44b1bd-4a1c-51fb-8fad-60e642fb462d",
+      "attempt": 1,
+      "checkpoint_note": "Negative progress checks passed in the final focused suite."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run live progress math with independent browser/CLI/API observations",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "tests/e2e/new_ui/test_product_resume.py"
+      ],
+      "note": "Preserved pending for the later deployed verification node; not executed or claimed by this review.",
+      "planStep": {
+        "id": "P2",
+        "title": "Verify truthful progress without granting execution"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Preserved pending for the later deployed verification node; not executed or claimed by this review."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Bind exact progress scenario selectors and revision pins",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/test_v05.py"
+      ],
+      "note": "Existing selector and revision bindings retained and checked locally.",
+      "planStep": {
+        "id": "P2",
+        "title": "Verify truthful progress without granting execution"
+      },
+      "commits": [
+        "cef96a1"
+      ],
+      "started_at": "2026-10-20T10:06:54.659Z",
+      "finished_at": "2026-10-20T10:08:14.861Z",
+      "run_id": "orch:8b44b1bd-4a1c-51fb-8fad-60e642fb462d",
+      "attempt": 1,
+      "checkpoint_note": "Existing selector and revision bindings retained and checked locally."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Collect and reject mismatched SCN-02 selectors locally",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v05.py"
+      ],
+      "note": "Exact selector and revision checks passed in the final focused suite.",
+      "planStep": {
+        "id": "P2",
+        "title": "Verify truthful progress without granting execution"
+      },
+      "started_at": "2026-10-20T10:08:14.861Z",
+      "finished_at": "2026-10-20T10:08:14.861Z",
+      "run_id": "orch:8b44b1bd-4a1c-51fb-8fad-60e642fb462d",
+      "attempt": 1,
+      "checkpoint_note": "Exact selector and revision checks passed in the final focused suite."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Exercise interrupted save reconciliation and run-owned cleanup",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/new_ui/test_product_resume.py"
+      ],
+      "note": "Recovery implementation retained; its protected cleanup contract is repaired and verified through local Gateway API tests.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover interrupted work without duplicate changes"
+      },
+      "commits": [
+        "d4a6eeb"
+      ],
+      "started_at": "2026-10-20T10:08:14.861Z",
+      "finished_at": "2026-10-20T10:11:37.747Z",
+      "run_id": "orch:8b44b1bd-4a1c-51fb-8fad-60e642fb462d",
+      "attempt": 1,
+      "checkpoint_note": "Recovery implementation retained; its protected cleanup contract is repaired and verified through local Gateway API tests."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run local interruption, replay and cleanup contract tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_resume_wiring.py"
+      ],
+      "note": "Final focused recovery checks passed; cleanup and authorization suites passed 81 tests.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover interrupted work without duplicate changes"
+      },
+      "started_at": "2026-10-20T10:11:37.747Z",
+      "finished_at": "2026-10-20T10:11:37.747Z",
+      "run_id": "orch:8b44b1bd-4a1c-51fb-8fad-60e642fb462d",
+      "attempt": 1,
+      "checkpoint_note": "Final focused recovery checks passed; cleanup and authorization suites passed 81 tests."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject lost pending references, duplicate mutations and failed cleanup",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_resume_wiring.py"
+      ],
+      "note": "Existing negative recovery checks passed; added cleanup refusal regressions also passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover interrupted work without duplicate changes"
+      },
+      "started_at": "2026-10-20T10:11:37.747Z",
+      "finished_at": "2026-10-20T10:11:37.747Z",
+      "run_id": "orch:8b44b1bd-4a1c-51fb-8fad-60e642fb462d",
+      "attempt": 1,
+      "checkpoint_note": "Existing negative recovery checks passed; added cleanup refusal regressions also passed."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run live interruption/restart/reconcile and verify owned cleanup",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "tests/e2e/new_ui/test_product_resume.py"
+      ],
+      "note": "Preserved pending for the later deployed verification node. Local cleanup tests do not establish live cleanup.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover interrupted work without duplicate changes"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Preserved pending for the later deployed verification node. Local cleanup tests do not establish live cleanup."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Bind exact recovery scenario selectors and revision pins",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/test_v05.py"
+      ],
+      "note": "Existing selector and revision bindings retained and checked locally.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover interrupted work without duplicate changes"
+      },
+      "commits": [
+        "ff8c5cf"
+      ],
+      "started_at": "2026-10-20T10:11:37.747Z",
+      "finished_at": "2026-10-20T10:13:09.747Z",
+      "run_id": "orch:8b44b1bd-4a1c-51fb-8fad-60e642fb462d",
+      "attempt": 1,
+      "checkpoint_note": "Existing selector and revision bindings retained and checked locally."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Collect and reject mismatched SCN-03 selectors locally",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v05.py"
+      ],
+      "note": "Exact selector and revision checks passed in the final focused suite.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover interrupted work without duplicate changes"
+      },
+      "started_at": "2026-10-20T10:13:09.747Z",
+      "finished_at": "2026-10-20T10:13:09.747Z",
+      "run_id": "orch:8b44b1bd-4a1c-51fb-8fad-60e642fb462d",
+      "attempt": 1,
+      "checkpoint_note": "Exact selector and revision checks passed in the final focused suite."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Assemble sanitized, versioned BOLT packet with separate surface attempts and cleanup",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/product_v05_evidence.py",
+        "tests/e2e/product_onboarding/product_v05_record.py"
+      ],
+      "note": "Existing packet builder and private recorder retained; synthetic tests passed. No live packet published.",
+      "planStep": {
+        "id": "P4",
+        "title": "Publish complete evidence for one human decision"
+      },
+      "commits": [
+        "acad628"
+      ],
+      "started_at": "2026-10-20T10:13:09.747Z",
+      "finished_at": "2026-10-20T10:20:16.202Z",
+      "run_id": "orch:8b44b1bd-4a1c-51fb-8fad-60e642fb462d",
+      "attempt": 1,
+      "checkpoint_note": "Existing packet builder and private recorder retained; synthetic tests passed. No live packet published."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Validate complete synthetic packet and reject missing or failed evidence",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_v05_evidence.py"
+      ],
+      "note": "Synthetic packet tests passed in the final focused suite; not live evidence.",
+      "planStep": {
+        "id": "P4",
+        "title": "Publish complete evidence for one human decision"
+      },
+      "started_at": "2026-10-20T10:20:16.202Z",
+      "finished_at": "2026-10-20T10:20:16.202Z",
+      "run_id": "orch:8b44b1bd-4a1c-51fb-8fad-60e642fb462d",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic packet tests passed in the final focused suite; not live evidence."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Publish live packet with exact revisions, attempts, artifacts and cleanup",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/product_v05_evidence.py"
+      ],
+      "note": "Preserved pending: later verification owner must collect and publish actual deployed attempts and cleanup receipts.",
+      "planStep": {
+        "id": "P4",
+        "title": "Publish complete evidence for one human decision"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Preserved pending: later verification owner must collect and publish actual deployed attempts and cleanup receipts."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Bind packet revision to one BOLT human decision without requiring a rerun",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/product_v05_evidence.py"
+      ],
+      "note": "Existing binding validation retained; it does not create a human decision.",
+      "planStep": {
+        "id": "P4",
+        "title": "Publish complete evidence for one human decision"
+      },
+      "commits": [
+        "4048e41"
+      ],
+      "started_at": "2026-10-20T10:20:16.202Z",
+      "finished_at": "2026-10-20T10:22:44.517Z",
+      "run_id": "orch:8b44b1bd-4a1c-51fb-8fad-60e642fb462d",
+      "attempt": 1,
+      "checkpoint_note": "Existing binding validation retained; it does not create a human decision."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Reject stale packet revisions and duplicate or missing decision bindings",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_v05_evidence.py"
+      ],
+      "note": "Negative decision-binding checks passed in the final focused suite.",
+      "planStep": {
+        "id": "P4",
+        "title": "Publish complete evidence for one human decision"
+      },
+      "started_at": "2026-10-20T10:22:44.517Z",
+      "finished_at": "2026-10-20T10:22:44.517Z",
+      "run_id": "orch:8b44b1bd-4a1c-51fb-8fad-60e642fb462d",
+      "attempt": 1,
+      "checkpoint_note": "Negative decision-binding checks passed in the final focused suite."
+    },
+    {
+      "id": "SCN-04-t2",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Record human accept/reject against the published packet revision",
+      "status": "blocked",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Preserved pending: the human reviewer decides on the actual published packet after live verification.",
+      "planStep": {
+        "id": "P4",
+        "title": "Publish complete evidence for one human decision"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Preserved pending: the human reviewer decides on the actual published packet after live verification."
+    },
+    {
+      "id": "REVIEW-cleanup-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Allow bounded V05 fixtures to retire while preserving protected cleanup restrictions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/evaluation_cleanup.py"
+      ],
+      "note": "Local repair permits only reviewed fixture names and safe onboarding operations/configuration. Existing ownership and IAM checks remain enforced; controller publication pending.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover interrupted work without duplicate changes"
+      },
+      "started_at": "2026-10-20T17:36:51.800Z",
+      "finished_at": "2026-10-20T17:36:51.800Z",
+      "run_id": "2915627c-e0a5-55e2-9cc0-9b8f3ec3161b",
+      "attempt": 1,
+      "checkpoint_note": "Local repair permits only reviewed fixture names and safe onboarding operations/configuration. Existing ownership and IAM checks remain enforced; controller publication pending."
+    },
+    {
+      "id": "REVIEW-cleanup-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify V05 retirement and unsafe-work refusals through the Gateway API",
+      "status": "done",
+      "covers": [
+        "REVIEW-cleanup-c1",
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_evaluation_retirement.py"
+      ],
+      "note": "Added 29 regression cases. Sixteen positive cases failed before repair; all added cases and existing cleanup/authorization tests now pass, 81 total.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover interrupted work without duplicate changes"
+      },
+      "started_at": "2026-10-20T17:36:51.800Z",
+      "finished_at": "2026-10-20T17:36:51.800Z",
+      "run_id": "2915627c-e0a5-55e2-9cc0-9b8f3ec3161b",
+      "attempt": 1,
+      "checkpoint_note": "Added 29 regression cases. Sixteen positive cases failed before repair; all added cases and existing cleanup/authorization tests now pass, 81 total."
+    }
+  ]
+}

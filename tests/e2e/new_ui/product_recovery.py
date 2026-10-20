@@ -8,7 +8,7 @@ from urllib.parse import quote
 
 
 class ProductRun:
-    def __init__(self, store, protected_retire, *, run_id, tenant_id, actor_id, source_revision, owner_token, request_body):
+    def __init__(self, store, protected_retire, *, run_id, tenant_id, actor_id, source_revision, owner_token, request_body, name_suffix=""):
         if not all(callable(getattr(store, method, None)) for method in ("load", "save")) or not callable(protected_retire):
             raise ValueError("Product run requires the maintained durable store and protected retirement")
         if not re.fullmatch(r"product-[1-9][0-9]{0,19}-[1-9][0-9]{0,5}", run_id):
@@ -19,7 +19,9 @@ class ProductRun:
             raise ValueError("Product run requires the reviewed three-field create request")
         if not isinstance(request_body.get("name"), str) or not request_body["name"] or not isinstance(request_body.get("purpose"), str) or not request_body["purpose"] or not isinstance(request_body.get("intended_users"), list) or not request_body["intended_users"]:
             raise ValueError("Product run requires all three fields before mutation")
-        if set(request_body) != {"name", "purpose", "intended_users", "starting_point", "project"} or request_body["name"] != f"eval-product-{run_id}":
+        if (name_suffix not in ("", "-resume_ui", "-resume_cli", "-progress", "-recovery")
+                or set(request_body) != {"name", "purpose", "intended_users", "starting_point", "project"}
+                or request_body["name"] != f"eval-product-{run_id}{name_suffix}"):
             raise ValueError("Product create name differs from the protected V01 run")
         self.store = store
         self.protected_retire = protected_retire

@@ -121,6 +121,7 @@ class BrowserFixtureProvider:
             FixtureStore(self.state, case), lambda manifest: self.protected_retire(case, manifest),
             run_id=self.run_id, tenant_id=self.binding["tenant_id"], actor_id=self.binding["actor_id"],
             source_revision=self.binding["source_revision"], owner_token=self.owner["access_token"], request_body=document["request"],
+            name_suffix="-" + case if case in ("resume_ui", "resume_cli", "progress", "recovery") else "",
         )
 
     def cleanup(self, case, request):
@@ -141,7 +142,7 @@ class BrowserFixtureProvider:
 
     @contextmanager
     def fixture(self, case, record):
-        if case not in ("create", "conflict", "evidence") or case in self.state.document["cases"]:
+        if case not in ("create", "conflict", "evidence", "resume_ui", "resume_cli", "progress", "recovery") or case in self.state.document["cases"]:
             raise ValueError("recover the original case instead of creating another browser intent")
         value = deepcopy(self.state.document)
         value["cases"][case] = {"before": self.snapshot(), "document": None, "manifest": None}
@@ -155,7 +156,8 @@ class BrowserFixtureProvider:
         }
         try:
             if case != "create":
-                body = {"name": "eval-product-" + self.run_id, "purpose": "Verify saved Product workspace information",
+                name = "eval-product-" + self.run_id + ("-" + case if case in ("resume_ui", "resume_cli", "progress", "recovery") else "")
+                body = {"name": name, "purpose": "Verify saved Product workspace information",
                         "intended_users": ["Maintainers"], "starting_point": "idea", "project": {"mode": "create"}}
                 run = self.run(case, {"request": body})
                 key = uuid4().hex
@@ -163,7 +165,12 @@ class BrowserFixtureProvider:
                 fixture.update(run.reconcile(self.request, self.base_url), intent_key=key)
             yield fixture
         finally:
-            record.cleanup.append(self.cleanup(case, record.request(self.request)))
+            receipt = self.cleanup(case, record.request(self.request))
+            if case == "recovery":
+                from .product_session_recovery import assert_cleanup_receipt
+
+                assert_cleanup_receipt(receipt, fixture)
+            record.cleanup.append(receipt)
 
     def recover(self):
         self.membership.restore(self.state)
@@ -172,7 +179,7 @@ class BrowserFixtureProvider:
         return {"run_id": self.run_id, "cases": receipts}
 
 
-def deployment_context(selection, frontend, config, session, request, base_url, directory):
+def deployment_context(selection, frontend, config, session, request, base_url, directory, *, onboarding_enabled=False):
     from modules.gateway.deployment_evidence.store import EvidenceStore
     from src.orchestration.deployment_runtime_contract import ReleaseArtifact
     from src.orchestration.deployment_runtime_reader import PilotRuntimeReader
@@ -196,13 +203,15 @@ def deployment_context(selection, frontend, config, session, request, base_url, 
                 "region": selection["region"], "run_id": selected["run_id"], "run_attempt": selected["attempt"],
                 "workflow_revision": selected["workflow_revision"], "repository_id": selection["repository_id"],
                 "workflow_path": ".github/workflows/gateway-deploy.yml", "product_profile_enabled": True,
-                "product_onboarding_enabled": False, "product_profile_schema_version": "1.0"}
+                "product_onboarding_enabled": onboarding_enabled, "product_profile_schema_version": "1.0"}
     if any(getattr(artifact, key) != value for key, value in expected.items()):
         raise ValueError("Product backend release differs from the selected fixture source")
     cluster, namespace = artifact.resource_id.split("/")
     description = session.client("eks").describe_cluster(name=cluster)["cluster"]
     observed = PilotRuntimeReader().inspect(session, description, namespace, artifact=artifact, artifact_hash=digest,
                                            evidence_ref=reference, environment=selection["environment"])
+    if observed.product_onboarding_enabled is not onboarding_enabled:
+        raise ValueError("Observed onboarding admission differs from the selected release")
     check_served_assets(request, base_url, frontend, source)
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     observation_ref = private_json(directory / "product-runtime-observation.json", observed.model_dump(mode="json"))
@@ -215,12 +224,13 @@ def deployment_context(selection, frontend, config, session, request, base_url, 
     }
     return {"plan_revision": config["plan_revision"], "identities": identities,
             "deployment": {"receipt_ref": reference, "observation_ref": observation_ref,
-                           "observed": {**identities, "product_profile_enabled": observed.product_profile_enabled}},
+            "observed": {**identities, "product_profile_enabled": observed.product_profile_enabled,
+                         "product_onboarding_enabled": observed.product_onboarding_enabled}},
             "cli": {"status": "artifact_only", "artifact_kind": "command-manifest", "source_revision": source,
                     "cli_checksum": observed.cli_manifest_sha256, "artifact_ref": reference}}
 
 
-def build_provider(environment, base_url, request, control, *, recovery_run_id=None):
+def build_provider(environment, base_url, request, control, *, recovery_run_id=None, onboarding_enabled=False):
     import boto3
 
     selection = selection_from_environment(environment)
@@ -253,7 +263,7 @@ def build_provider(environment, base_url, request, control, *, recovery_run_id=N
     )
     retire = ProtectedRetirement(request, retirement_session, account=account, region=selection["region"], role_arn=role,
                                 checks_role=selection["checks_role"], origin=config["internal_invoke_url"])
-    context = {} if recovery_run_id else deployment_context(selection, frontend, config, session, request, base_url, Path("test-results").resolve())
+    context = {} if recovery_run_id else deployment_context(selection, frontend, config, session, request, base_url, Path("test-results").resolve(), onboarding_enabled=onboarding_enabled)
     return BrowserFixtureProvider(
         request, base_url, control, state=state, retire=retire, frontend=frontend, evidence_context=context,
         credentials=config["credentials"], recover=bool(recovery_run_id),

@@ -10,6 +10,7 @@ import pytest
 from src.auth.dependencies import get_current_user
 from src.products.models import ProductOnboardingSession
 from src.shared.models.organization import Organization, User
+from tests.products.product_resume import assert_resume
 from tests.products.test_i01 import HEADERS, REQUEST
 from tests.products.test_i04 import GatewayClient
 
@@ -58,8 +59,9 @@ async def test_cli_resumes_ui_session_through_gateway(test_client, db_session, m
 
     scope = ("--product", product_id, "--project", project_id)
     resumed = (await invoke("resume", *scope, "--revision", "1", "--idempotency-key", "cli_resume_request_123", "--json"))["detail"]
-    assert resumed["id"] == browser.json()["id"] and resumed["revision"] == 1
-    assert resumed == (await test_client.get(f"{root}/{browser.json()['id']}")).json()
+    assert_resume(
+        browser.json(), resumed, (await test_client.get(f"{root}/{browser.json()['id']}")).json(), product_id=product_id, project_id=project_id
+    )
     directly = (await invoke("resume", *scope, "--session", resumed["id"], "--json"))["detail"]
     assert directly == resumed
     update = tmp_path / "step.json"
@@ -82,10 +84,35 @@ async def test_cli_resumes_ui_session_through_gateway(test_client, db_session, m
         )
     )["detail"]
     assert saved["revision"] == 2 and saved["steps"]["financials"]["reason"] == "Awaiting review"
-    assert (await test_client.get(f"{root}/{resumed['id']}")).json() == saved
+    browser_reload = await test_client.get(f"{root}/{resumed['id']}")
+    assert browser_reload.status_code == 200
+    assert_resume(
+        saved, browser_reload.json(), (await test_client.get(f"{root}/{resumed['id']}")).json(), product_id=product_id, project_id=project_id
+    )
     db_session.expire_all()
     assert (await db_session.get(ProductOnboardingSession, (member.org_id, resumed["id"]))).steps["financials"]["status"] == "later"
     assert (await invoke("resume", *scope, "--session", resumed["id"], "--json"))["detail"] == saved
+
+
+def test_resume_rejects_changed_scope_revision_or_choices():
+    session = {
+        "id": "owned-session",
+        "tenant_id": "tenant",
+        "product_id": "product",
+        "project_id": "project",
+        "revision": 2,
+        "resume_path": "/products/product/projects/project/onboarding-sessions/owned-session",
+        "steps": {"financials": {"status": "later"}},
+    }
+    assert_resume(session, session.copy(), session.copy(), product_id="product", project_id="project")
+    for difference in (
+        {"id": "duplicate-session"},
+        {"revision": 1},
+        {"project_id": "foreign-project"},
+        {"steps": {"financials": {"status": "not_started"}}},
+    ):
+        with pytest.raises(AssertionError):
+            assert_resume(session, {**session, **difference}, session, product_id="product", project_id="project")
 
 
 def test_cli_rejects_missing_write_preconditions_and_unsafe_ids():

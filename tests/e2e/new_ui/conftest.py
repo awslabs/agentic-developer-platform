@@ -43,6 +43,9 @@ def pytest_sessionfinish(session, exitstatus):
     evidence = getattr(session.config, "product_evidence", None)
     if evidence is not None:
         evidence.write()
+    resume_evidence = getattr(session.config, "product_resume_evidence", None)
+    if resume_evidence is not None:
+        resume_evidence.write()
 
 
 @pytest.fixture
@@ -175,6 +178,56 @@ def product_scope_fixture(product_provider):
     return fixture
 
 
+@pytest.fixture(scope="package")
+def product_resume_provider(browser_instance, cognito_tokens, base_url):
+    from .product_fixture_provider import build_provider
+
+    context = browser_instance.new_context(service_workers="block")
+    try:
+        provider = build_provider(os.environ, base_url, context.request, cognito_tokens, onboarding_enabled=True)
+        try:
+            yield provider
+        finally:
+            provider.recover()
+    finally:
+        context.close()
+
+
+@pytest.fixture
+def product_resume_fixture(request, product_resume_provider, page):
+    from .product_release import private_capture_directory
+    from tests.e2e.product_onboarding.product_v05_record import ResumeEvidence
+
+    evidence = getattr(request.config, "product_resume_evidence", None)
+    if evidence is None:
+        if not os.environ.get("PRODUCT_EXPECTED_REVISION") or not os.environ.get("E2E_NEW_UI_ENABLED") == "1":
+            pytest.fail("Resume needs pinned browser workflow evidence")
+        evidence = ResumeEvidence(Path("test-results"), os.environ)
+        request.config.product_resume_evidence = evidence
+    cases = {"test_resume_ui_to_cli": "resume_ui", "test_resume_cli_to_ui": "resume_cli",
+             "test_progress_math": "progress", "test_resume_recovery": "recovery"}
+    record = evidence.case(request.node.nodeid)
+    if record is None:
+        pytest.fail("Resume case is missing from the V05 evidence inventory")
+    directory = private_capture_directory(os.environ["E2E_SCREENSHOT_DIR"])
+    with product_resume_provider.fixture(cases[request.node.name], record) as fixture:
+        evidence.bind(fixture)
+        fixture["evidence_record"] = record
+        page.context.tracing.start(screenshots=True, snapshots=True)
+        try:
+            yield fixture
+        finally:
+            screenshot = directory / f"{fixture['run_id']}-{cases[request.node.name]}.png"
+            trace = directory / f"{fixture['run_id']}-{cases[request.node.name]}.zip"
+            try:
+                page.screenshot(path=str(screenshot))
+                screenshot.chmod(0o600)
+            finally:
+                page.context.tracing.stop(path=str(trace))
+                trace.chmod(0o600)
+            record.viewports.append({"screenshot": str(screenshot), "trace": str(trace)})
+
+
 @pytest.hookimpl(tryfirst=True, hookwrapper=True)
 def pytest_runtest_makereport(item, call):
     outcome = yield
@@ -183,6 +236,10 @@ def pytest_runtest_makereport(item, call):
     record = evidence.case(item.nodeid) if evidence is not None else None
     if record is not None:
         record.phases[report.when] = report.outcome
+    resume_evidence = getattr(item.config, "product_resume_evidence", None)
+    resume_record = resume_evidence.case(item.nodeid) if resume_evidence is not None else None
+    if resume_record is not None:
+        resume_record.phases[report.when] = report.outcome
     if Path(item.path).resolve().is_relative_to(PACKAGE) and report.when == "call" and report.failed:
         page = item.funcargs.get("page")
         if page:
