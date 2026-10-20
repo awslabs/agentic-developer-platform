@@ -29,6 +29,21 @@ class BrowserRunState:
         except ClientError as error:
             if error.response["Error"]["Code"] == "NoSuchKey":
                 return None, None
+            if error.response["Error"]["Code"] == "AccessDenied":
+                # Prefix-scoped ListBucket can deny GetObject's implicit
+                # existence check. Establish absence with the permitted exact
+                # prefix read; denial alone must never discard recovery state.
+                try:
+                    listing = self.s3.list_objects_v2(Bucket=self.bucket, Prefix=key, MaxKeys=1)
+                except ClientError:
+                    listing = None
+                if isinstance(listing, dict) and listing.get("IsTruncated") is False:
+                    entries = listing.get("Contents", [])
+                    if (isinstance(entries, list) and len(entries) <= 1
+                            and all(isinstance(entry, dict) and isinstance(entry.get("Key"), str)
+                                    and entry["Key"].startswith(key) for entry in entries)
+                            and not any(entry["Key"] == key for entry in entries)):
+                        return None, None
             raise RuntimeError("protected browser state could not be read") from None
         raw = response["Body"].read(2 * 1024 * 1024 + 1)
         if len(raw) > 2 * 1024 * 1024:

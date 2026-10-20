@@ -345,7 +345,51 @@ def test_durable_binding_lease_and_conditional_write_guards():
 
 
 def test_access_denied_is_not_mistaken_for_missing_state():
-    s3 = SimpleNamespace(get_object=lambda **kwargs: (_ for _ in ()).throw(client_error("AccessDenied")))
+    def denied(**kwargs):
+        raise client_error("AccessDenied")
+
+    s3 = SimpleNamespace(get_object=denied, list_objects_v2=denied)
+    with pytest.raises(RuntimeError, match="could not be read"):
+        state(s3)
+
+
+def test_prefix_scoped_browser_state_proves_absence_before_claiming():
+    class PrefixScopedS3(S3):
+        def get_object(self, *, Bucket, Key):
+            if Key not in self.objects:
+                raise client_error("AccessDenied")
+            return super().get_object(Bucket=Bucket, Key=Key)
+
+        def list_objects_v2(self, *, Bucket, Prefix, MaxKeys):
+            assert Bucket == "private-test-state" and MaxKeys == 1
+            assert Prefix.startswith("cli-uplift-eval/state/product-browser/")
+            assert Prefix.endswith(("/product-42-1.json", "/owner.json"))
+            assert not any(key.startswith(Prefix) for key in self.objects)
+            return {"IsTruncated": False, "KeyCount": 0}
+
+    s3 = PrefixScopedS3()
+    selected = state(s3)
+    assert not s3.writes
+    selected.claim()
+    assert state(s3).document == selected.document
+    assert len(s3.writes) == 2
+    assert all(write["IfNoneMatch"] == "*" for write in s3.writes)
+
+
+@pytest.mark.parametrize("listing", [
+    "existing", {}, {"IsTruncated": True}, {"IsTruncated": False, "Contents": "invalid"},
+    {"IsTruncated": False, "Contents": [{}]},
+])
+def test_state_read_refusal_cannot_be_bypassed_by_an_unproven_listing(listing):
+    def list_objects_v2(**kwargs):
+        if listing == "existing":
+            return {"IsTruncated": False, "Contents": [{"Key": kwargs["Prefix"]}]}
+        return listing
+
+    s3 = SimpleNamespace(
+        get_object=lambda **kwargs: (_ for _ in ()).throw(client_error("AccessDenied")),
+        list_objects_v2=list_objects_v2,
+    )
     with pytest.raises(RuntimeError, match="could not be read"):
         state(s3)
 

@@ -244,6 +244,8 @@ async def proposal_conflict_expiry(financial_fixture, test_client, db_session, r
 @pytest.mark.asyncio
 async def proposal_replay_override(financial_fixture, test_client, db_session, db_session_factory, record_property):
     root, path, candidate, allocation, reference, member = financial_fixture
+    # Keep the fixture identity alive across request-owned database sessions.
+    session = await db_session.get(ProductOnboardingSession, (member.org_id, path.split("/")[-1]))
     selected = "/configuration/financials/release_target_date"
     request = {"action": "confirm", "proposal_id": candidate["id"], "confirmed_paths": [selected]}
     headers = mutation_headers(2, "i15_lost_response_replay_123")
@@ -291,7 +293,9 @@ async def proposal_replay_override(financial_fixture, test_client, db_session, d
         {**proof, "source_refs": [{**reference, "record_revision": "source-revision-2"}], "state": "missing", "method": "connector"}
         for proof in refreshed["provenance"]
     ]
-    session = await db_session.get(ProductOnboardingSession, (member.org_id, path.split("/")[-1]))
+    # API requests committed through separate sessions; refresh before appending
+    # a fixture observation so cached proposals cannot undo the confirmation.
+    await db_session.refresh(session)
     session.proposals = [*session.proposals, refreshed]
     await db_session.commit()
     visible = (await test_client.get(path)).json()["proposals"]

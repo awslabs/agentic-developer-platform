@@ -552,9 +552,13 @@ async def test_nonstream_owned_client_close_cannot_delay_receipt_or_response(met
     body = json.dumps({"model": MODEL, "input": "hello", "max_output_tokens": 20}).encode()
     context._policy_quote = quote(body)
     try:
-        response = await asyncio.wait_for(service.create_response(body, context, stream=False, model=MODEL, request_id="slow-client-close"), 1)
+        # PostgreSQL admission precedes the behavior under test. Allow scheduling
+        # headroom on shared runners; the unreleased event, not elapsed database
+        # time, proves that closing the owned client cannot hold the response.
+        response = await asyncio.wait_for(service.create_response(body, context, stream=False, model=MODEL, request_id="slow-client-close"), 10)
         assert response.status_code == 200
-        await asyncio.wait_for(close_started.wait(), 1)
+        await asyncio.wait_for(close_started.wait(), 10)
+        assert not release.is_set()
         pending = rows(metering_db)[0]
         assert object_at(client, pending[4], pending[5])["usage"] == USAGE
         assert await drain_usage_finalizers(timeout_seconds=0.02) >= 1
