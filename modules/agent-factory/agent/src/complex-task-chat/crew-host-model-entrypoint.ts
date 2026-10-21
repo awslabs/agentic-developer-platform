@@ -6,6 +6,7 @@ import { statSync } from 'node:fs';
 import { defaultProvider } from '@aws-sdk/credential-provider-node';
 import { z } from 'zod';
 import { startCrewModelAdapter } from './crew-model-adapter';
+import { HOST_MODEL_REQUEST_LIMITS } from './gateway/chat-model-contract';
 import { crewHostModelClient } from './crew-host-model-client';
 import { renderCrewToolsServer } from './crew-kirocrew';
 import { crewHostToolsServer, type CrewToolsServer } from './crew-tools';
@@ -94,8 +95,10 @@ export async function startCrewHostModel(options: {
   };
   const credentials = options.credentials ?? defaultProvider({ maxRetries: 0, timeout: 1000 });
   const modelToken = () => Promise.resolve(currentCrewModelToken(currentRun(), currentCrewHostAuthority().generation));
+  // Claude Code's requests (system prompt + tool schemas + a long conversation) need the host envelope,
+  // not the chat sandbox's 64 KiB one (#8223 cause 36).
   const adapter = await startCrewModelAdapter(crewHostModelClient({ ...initial, currentRun, credentials,
-    modelToken: options.modelToken ?? modelToken, send: options.send }), initial.modelId);
+    modelToken: options.modelToken ?? modelToken, send: options.send }), initial.modelId, undefined, true, HOST_MODEL_REQUEST_LIMITS);
   try {
     currentRun();
     // #8380: Kiro Crew and Claude Code reach ADP tools through this adapter; register the shim

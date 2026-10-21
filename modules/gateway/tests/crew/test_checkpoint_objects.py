@@ -116,6 +116,21 @@ def test_even_matching_malicious_archive_path_is_refused():
         adapter.verify(checkpoint, objects)
 
 
+@pytest.mark.parametrize("member", ["adp-crew-session-map/1234.json", ".kiro/sessions/cli/turn.jsonl", "workspace/memory/preferences.md"])
+def test_owner_continuity_members_the_host_helper_archives_verify(member):
+    # The host helper (crew_checkpoint.py) keeps exactly these trees; the ADP session map was archived by the
+    # helper but refused here, so a home with one mapped session never verified (#8223 cause 37 follow-up).
+    adapter, _, checkpoint, objects, _ = prepared(member)
+    adapter.verify(checkpoint, objects)
+
+
+@pytest.mark.parametrize("member", [".kiro/agents/kirocrew.json", ".kiro/settings/entry.json", "connections/github.json", "trust/sel_hmac.key"])
+def test_box_rendered_and_unlisted_members_are_still_refused(member):
+    adapter, _, checkpoint, objects, _ = prepared(member)
+    with pytest.raises(InvalidCheckpointObjectsError, match="unsafe"):
+        adapter.verify(checkpoint, objects)
+
+
 def test_disabled_bucket_versioning_fails_before_grants():
     s3 = S3Fixture()
     s3.versioning = "Suspended"

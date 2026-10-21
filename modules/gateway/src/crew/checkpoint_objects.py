@@ -16,8 +16,26 @@ COMPATIBLE_CREW_VERSION = "0.8.0"
 MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
 MAX_MANIFEST_BYTES = 1024 * 1024
 ALLOWED_FILES = frozenset({"memory.db", "memory_index.db", "lessons.jsonl", "notifications.jsonl", "telemetry_salt"})
+# Mirrored by the host helper modules/agent-factory/agent/scripts/crew_checkpoint.py (FILES/TREES): a path
+# the helper archives that these rules refuse makes the checkpoint "unsafe archive inventory" and it is never
+# verified, so the two sets are kept identical (the helper's tests check parity). adp-crew-session-map/ is the
+# ADP-written session map the Crew bridge keeps in the home (crew-kirocrew-bridge.ts); it is owner continuity.
 ALLOWED_TREES = frozenset(
-    {".kiro", "workspace", "memory_stores", "sessions", "trust", "members", "artifacts", "uploads", "crew-teams", "plan_memory", "skills", "crew-log"}
+    {
+        ".kiro",
+        "workspace",
+        "memory_stores",
+        "sessions",
+        "trust",
+        "members",
+        "artifacts",
+        "uploads",
+        "crew-teams",
+        "plan_memory",
+        "skills",
+        "crew-log",
+        "adp-crew-session-map",
+    }
 )
 EXCLUDED_NAMES = frozenset({"sel_hmac.key", ".env", ".aws", ".ssh", "credentials", "credentials.json", "tokens", "agents"})
 EXCLUDED_SUFFIXES = ("-wal", "-shm", ".pid", ".lock", ".sock", ".tmp")

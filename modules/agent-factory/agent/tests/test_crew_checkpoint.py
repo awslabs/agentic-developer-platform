@@ -1,21 +1,58 @@
 """Mounted-home checkpoint contract using a pinned Crew 0.8.0-shaped fixture."""
 
-from contextlib import closing, contextmanager
+import ast
 import hashlib
 import io
-from pathlib import Path
+import json
 import sqlite3
 import sys
 import tarfile
+import tempfile
 import threading
 import time
-import tempfile
 import unittest
+from contextlib import closing, contextmanager
+from pathlib import Path, PurePosixPath
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import crew_checkpoint
 from crew_checkpoint import InvalidCheckpoint, capture, restore, restore_empty_mount, restore_exact
 
+GATEWAY_RULES = Path(__file__).resolve().parents[4] / "modules" / "gateway" / "src" / "crew" / "checkpoint_objects.py"
+
+
+def gateway_inventory_rules():
+    """The gateway's archive inventory constants, read from source so this test needs no gateway deps."""
+    tree = ast.parse(GATEWAY_RULES.read_text())
+    wanted = {"ALLOWED_FILES", "ALLOWED_TREES", "EXCLUDED_NAMES", "EXCLUDED_SUFFIXES"}
+    values = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and getattr(node.targets[0], "id", None) in wanted:
+            values[node.targets[0].id] = _literal(node.value)
+    assert wanted <= set(values), values.keys()
+    return values
+
+
+def _literal(node):
+    if isinstance(node, ast.Call):  # frozenset({...})
+        return frozenset(ast.literal_eval(node.args[0]))
+    return ast.literal_eval(node)
+
+
+def gateway_valid_path(name):
+    """Re-states checkpoint_objects.valid_path from the gateway's constants (same rule shape)."""
+    rules = gateway_inventory_rules()
+    parts = PurePosixPath(name).parts
+    allowed = rules["ALLOWED_FILES"] | rules["ALLOWED_TREES"]
+    return not (
+        not parts or str(PurePosixPath(name)) != name or name.startswith("/") or "\\" in name
+        or any(part in (".", "..") for part in parts)
+        or parts[0] not in allowed
+        or parts[0] in rules["ALLOWED_FILES"] and len(parts) != 1
+        or parts[0] == ".kiro" and parts[:3] != (".kiro", "sessions", "cli")
+        or any(part in rules["EXCLUDED_NAMES"] or part.endswith(tuple(rules["EXCLUDED_SUFFIXES"])) for part in parts)
+    )
 
 class CrewCheckpointTest(unittest.TestCase):
     def setUp(self):
@@ -86,14 +123,89 @@ class CrewCheckpointTest(unittest.TestCase):
             with closing(sqlite3.connect(new_home / name)) as db:
                 self.assertEqual(db.execute("SELECT * FROM memory").fetchone(), (2, "explicit"))
 
-    def test_reject_unknown_and_symlink_without_archive_publication(self):
+    def test_unknown_entries_are_skipped_and_named_while_symlinks_inside_owned_trees_still_refuse(self):
+        # #8223 cause 37: a real Kiro Crew home carries ~60 top-level entries this inventory does not
+        # know; an unknown entry is reported, never fatal. A symlink inside an OWNED tree is still a
+        # refusal: the archive must not follow anything out of the home.
         (self.home / "unknown.dat").write_text("not classified")
-        with self.assertRaisesRegex(InvalidCheckpoint, "unclassified"):
-            self.captured()
-        (self.home / "unknown.dat").unlink()
+        (self.home / "unknown-tree").mkdir()
+        (self.home / "unknown-tree" / "outside").symlink_to(self.root)
+        _, _, manifest_bytes, _ = self.captured()
+        manifest = json.loads(manifest_bytes)
+        self.assertIn("unknown.dat", manifest["excluded"])
+        self.assertIn("unknown-tree", manifest["excluded"])
+        self.assertEqual(manifest["excluded_reasons"]["unknown.dat"], "unclassified")
+        self.assertNotIn("unknown-tree/outside", manifest["excluded"])
         (self.home / "workspace" / "outside").symlink_to(self.root)
         with self.assertRaisesRegex(InvalidCheckpoint, "unsafe Crew home"):
             self.captured()
+
+    def test_real_kiro_crew_home_layout_captures_owner_data_and_skips_machine_state(self):
+        # The exact top-level listing of a provisioned Dev Box home (dev 2026-10-21, gen 25) plus
+        # the .kiro children; every entry is either preserved, excluded by name, or skipped.
+        listing = """.adp-host .cache .claude .claude.json .crons.lock .kiro .kiro_cli_setup_complete .local_secret
+        .migrations .settings_seeds.lock admission_policy.json agent_model_state.json agent_model_state.json.lock
+        appearance-library apps artifacts auth-store-staging autonudge.json aws-control-staging aws_service_consent.json
+        backups cache cloud.json cloud_launch_state.json computer_use.json config.json config.json.bak config.json.lock
+        config.local.json connections connections_ui_migrated.json credential_redaction.json crew-log crew-panels
+        crew-teams crewmate_prune.lock crewmate_prune_v3_migrated.json cron-history decisions decisions_consent.json
+        diag file-delivery-consent-pending file_delivery_consent.json gateway.lock gateway.log gateway.log.prev
+        inbound-spool kiro_pids.lock kiro_pids.txt kiro_session_pids.lock kiro_session_pids.txt live-target-staging
+        live_target.json logs mcp""".split()  # noqa: SIM905 — the verbatim listing reads better than a 60-item list literal
+        directories = {".adp-host", ".cache", ".claude", ".kiro", ".migrations", "appearance-library", "apps", "artifacts",
+                       "auth-store-staging", "aws-control-staging", "backups", "cache", "connections", "crew-log",
+                       "crew-panels", "crew-teams", "cron-history", "decisions", "diag", "file-delivery-consent-pending",
+                       "inbound-spool", "live-target-staging", "logs", "mcp"}
+        for name in listing:
+            target = self.home / name
+            if target.exists() or target.is_symlink():
+                continue
+            if name in directories:
+                target.mkdir()
+                (target / "entry.json").write_text("{}")
+            else:
+                target.write_text("x")
+        (self.home / ".local_secret").write_bytes(b"owner-local-secret")
+        (self.home / "connections" / "github.json").write_text('{"connection":"owner"}')
+        (self.home / "decisions" / "d1.json").write_text('{"decision":"owner"}')
+        for child in ("agents", "settings", "crew-auth-staging", "unknown-child"):
+            (self.home / ".kiro" / child).mkdir(exist_ok=True)
+            (self.home / ".kiro" / child / "entry.json").write_text("{}")
+        socket_path = self.home / "dashboard-5476.sock"
+        import socket
+        with closing(socket.socket(socket.AF_UNIX)) as sock:
+            sock.bind(str(socket_path))
+            _, _, manifest_bytes, _ = self.captured()
+        manifest = json.loads(manifest_bytes)
+        files = set(manifest["files"])
+        for kept in ("artifacts/report.txt", "crew-log/entry.json", "crew-teams/entry.json", "memory.db", "lessons.jsonl",
+                     ".kiro/sessions/cli/turn.jsonl"):
+            self.assertIn(kept, files, kept)
+        for never in (".local_secret", "token_signing.key", "trust/sel_hmac.key", ".claude.json", "config.json",
+                      "live_target.json", "cloud_launch_state.json", "admission_policy.json", "gateway.log",
+                      "kiro_pids.txt", "dashboard-5476.sock", ".kiro/agents/entry.json", ".kiro/settings/entry.json",
+                      ".kiro/crew-auth-staging/entry.json", ".kiro/unknown-child/entry.json",
+                      "connections/github.json", "decisions/d1.json", "decisions_consent.json", "config.local.json"):
+            self.assertNotIn(never, files, never)
+        reasons = manifest["excluded_reasons"]
+        self.assertEqual(reasons[".local_secret"], "managed")
+        self.assertEqual(reasons[".kiro/agents"], "managed")            # rendered by the box each generation
+        self.assertEqual(reasons["trust/sel_hmac.key"], "secret")
+        self.assertEqual(reasons["gateway.log"], "runtime")
+        self.assertEqual(reasons["dashboard-5476.sock"], "runtime")
+        self.assertEqual(reasons[".kiro/crew-auth-staging"], "runtime")   # *-staging is excluded by name
+        self.assertEqual(reasons[".kiro/unknown-child"], "unclassified")
+        self.assertEqual(reasons[".kiro/settings"], "unclassified")
+        # Owner-ish entries the gateway does not accept yet are reported, not archived and not fatal.
+        for reported in ("connections", "decisions", "decisions_consent.json", "config.local.json", "mcp", "apps"):
+            self.assertEqual(reasons[reported], "unclassified", reported)
+        # Every kept path passes the gateway's own inventory rules (parity, see module docstring).
+        for kept in files:
+            self.assertTrue(gateway_valid_path(kept), kept)
+        self.assertEqual(sorted(reasons), manifest["excluded"])
+        # Deterministic: a second capture of the same home yields the same archive digest.
+        manifest_again = capture(self.home, self.archive, self.manifest, quiesced=True, quiescence=threading.Lock())
+        self.assertEqual(manifest_again["archive_sha256"], manifest["archive_sha256"])
 
     def test_excludes_dashboard_signing_key_link_without_reading_its_target(self):
         key = self.root / "auth-scratch" / "token_signing.key"
@@ -313,3 +425,15 @@ class CrewCheckpointTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GatewayParity(unittest.TestCase):
+    def test_host_inventory_mirrors_the_gateway_rules(self):
+        # If the gateway refuses a path this helper keeps, the checkpoint is never verified
+        # ("unsafe archive inventory"); the host must therefore keep at most what the gateway allows.
+        rules = gateway_inventory_rules()
+        self.assertEqual(crew_checkpoint.FILES, rules["ALLOWED_FILES"])
+        self.assertEqual(crew_checkpoint.TREES, rules["ALLOWED_TREES"])
+        self.assertTrue(rules["EXCLUDED_NAMES"] <= crew_checkpoint.EXCLUDED_NAMES)
+        self.assertTrue(set(rules["EXCLUDED_SUFFIXES"]) <= set(crew_checkpoint.EXCLUDED_SUFFIXES))
+        self.assertEqual(crew_checkpoint.KIRO_TREES, frozenset({("sessions", "cli")}))

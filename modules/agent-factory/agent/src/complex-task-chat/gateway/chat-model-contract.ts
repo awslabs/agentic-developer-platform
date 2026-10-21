@@ -14,20 +14,50 @@ const modelToolResult = z.object({
   content: z.string().max(32_000), is_error: z.boolean().optional(),
 }).strict();
 export const modelOutputBlock = z.union([modelText, modelToolUse, modelThinking]);
-export const modelRequestSchema = z.object({
-  messages: z.array(z.object({
-    role: z.enum(['user', 'assistant']),
-    content: z.union([z.string().min(1).max(32_000),
-      z.array(z.union([modelText.extend({ text: z.string().min(1).max(32_000) }), modelToolUse, modelThinking, modelToolResult])).min(1).max(64)]),
-  }).strict().refine(message => typeof message.content === 'string' || message.content.every(block =>
-    block.type === 'text' || (block.type === 'tool_result' ? message.role === 'user' : message.role === 'assistant'))))
-    .min(1).max(32),
-  system: z.string().max(16_000).optional(),
-  max_tokens: z.number().int().min(1).max(10_000),
-  tools: z.array(z.object({
-    name: toolName, description: z.string().max(16_000),
-    input_schema: z.record(z.string(), z.json()).refine(value => value.type === 'object'),
-  }).strict()).max(32).optional(),
-}).strict().refine(request => new Set(request.tools?.map(tool => tool.name)).size === (request.tools?.length ?? 0));
+/**
+ * Size envelope of one model request. The default is sized for the chat sandbox's own prompts
+ * and matches the gateway's chat-data validation. A Dev Box host drives Claude Code, whose
+ * first request alone (system prompt + tool schemas) is far beyond 64 KiB and whose
+ * conversations run to hundreds of messages, so the host adapter uses {@link HOST_MODEL_REQUEST_LIMITS}
+ * (#8223 cause 36). The gateway's model route forwards the body to Bedrock, whose context window
+ * (200k tokens) is the real ceiling; API Gateway accepts 10 MB.
+ */
+export type ModelRequestLimits = {
+  bodyBytes: number; messages: number; blocks: number; contentChars: number; systemChars: number;
+  tools: number; toolDescriptionChars: number; maxTokens: number;
+};
+export const DEFAULT_MODEL_REQUEST_LIMITS: ModelRequestLimits = {
+  bodyBytes: 65_536, messages: 32, blocks: 64, contentChars: 32_000, systemChars: 16_000,
+  tools: 32, toolDescriptionChars: 16_000, maxTokens: 10_000,
+};
+export const HOST_MODEL_REQUEST_LIMITS: ModelRequestLimits = {
+  bodyBytes: 8 * 1024 * 1024, messages: 1_000, blocks: 256, contentChars: 1_000_000, systemChars: 1_000_000,
+  tools: 128, toolDescriptionChars: 65_536, maxTokens: 32_000,
+};
+
+export function buildModelRequestSchema(limits: ModelRequestLimits) {
+  const toolResult = z.object({
+    type: z.literal('tool_result'), tool_use_id: toolIdentifier,
+    content: z.string().max(limits.contentChars), is_error: z.boolean().optional(),
+  }).strict();
+  return z.object({
+    messages: z.array(z.object({
+      role: z.enum(['user', 'assistant']),
+      content: z.union([z.string().min(1).max(limits.contentChars),
+        z.array(z.union([modelText.extend({ text: z.string().min(1).max(limits.contentChars) }), modelToolUse, modelThinking, toolResult]))
+          .min(1).max(limits.blocks)]),
+    }).strict().refine(message => typeof message.content === 'string' || message.content.every(block =>
+      block.type === 'text' || (block.type === 'tool_result' ? message.role === 'user' : message.role === 'assistant'))))
+      .min(1).max(limits.messages),
+    system: z.string().max(limits.systemChars).optional(),
+    max_tokens: z.number().int().min(1).max(limits.maxTokens),
+    tools: z.array(z.object({
+      name: toolName, description: z.string().max(limits.toolDescriptionChars),
+      input_schema: z.record(z.string(), z.json()).refine(value => value.type === 'object'),
+    }).strict()).max(limits.tools).optional(),
+  }).strict().refine(request => new Set(request.tools?.map(tool => tool.name)).size === (request.tools?.length ?? 0));
+}
+
+export const modelRequestSchema = buildModelRequestSchema(DEFAULT_MODEL_REQUEST_LIMITS);
 
 export type ChatModelRequest = z.infer<typeof modelRequestSchema>;

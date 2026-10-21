@@ -1,4 +1,4 @@
-import { CrewHostModelRouteError, invokeCrewHostModel, invokeCrewHostTools } from './crew-host-model-route';
+import { CrewHostModelRouteError, TOOLS_REQUEST_MAX_BYTES, invokeCrewHostModel, invokeCrewHostTools } from './crew-host-model-route';
 
 const runId = '11111111-2222-3333-4444-555555555555';
 const gatewayUrl = 'https://exampleapi.execute-api.us-east-1.amazonaws.com/dev';
@@ -130,6 +130,18 @@ describe('signed Crew host tools relay (#8380)', () => {
     expect(headers.authorization).toContain('Credential=TESTACCESSKEY/');
     expect(headers.authorization).toContain('x-adp-crew-model-token');
     expect(headers['x-amz-security-token']).toBe('synthetic-session');
+  });
+
+  it('relays a tool call close to 1 MiB and refuses one above it before signing (#8223 cause 36)', async () => {
+    expect(TOOLS_REQUEST_MAX_BYTES).toBe(1_048_576);
+    const large = { tool: 'code_interpreter___file', arguments: { content: 'x'.repeat(TOOLS_REQUEST_MAX_BYTES - 4_096) } };
+    const reply = await invokeCrewHostTools(options(), 'POST', '/tools/call', large);
+    expect(reply.status).toBe(200);
+    expect(send.mock.calls[1][0]).toBe(`${gatewayUrl}/agent/crew/tools`);
+    send.mockClear();
+    const tooLarge = { tool: 'code_interpreter___file', arguments: { content: 'x'.repeat(TOOLS_REQUEST_MAX_BYTES) } };
+    await expect(invokeCrewHostTools(options(), 'POST', '/tools/call', tooLarge)).rejects.toThrow('Crew tools request too large');
+    expect(send.mock.calls.map(call => String(call[0]))).not.toContain(`${gatewayUrl}/agent/crew/tools`);
   });
 
   it('never signs a request outside the tools routes or for a fenced run', async () => {

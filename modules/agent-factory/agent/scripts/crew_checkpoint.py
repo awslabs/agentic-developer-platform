@@ -14,12 +14,54 @@ import tempfile
 
 
 CREW_VERSION = "0.8.0"
+# Owner-continuity inventory of a Kiro Crew 0.8.0 home (#7202, memory-backup-contract-6930.md).
+#
+# PARITY INVARIANT: the gateway verifies every archive it is asked to record against its own
+# inventory rules (modules/gateway/src/crew/checkpoint_objects.py ``valid_path``: ALLOWED_FILES,
+# ALLOWED_TREES, EXCLUDED_NAMES, EXCLUDED_SUFFIXES, ``.kiro`` limited to ``.kiro/sessions/cli``). A path
+# this helper keeps that the gateway refuses makes the whole checkpoint "unsafe archive inventory",
+# so FILES/TREES here are exactly the gateway's sets and the exclusions are a superset of its.
+# Widening what the owner keeps (connections/, decisions/, consent files, .kiro/settings/ ...) is a
+# gateway change first, then a matching change here — tests/test_crew_checkpoint.py checks parity.
+#
+# Decision table for the entries a real home carries (dev 2026-10-21, gen 25 listing). PRESERVE =
+# owner data that follows the owner to a new box. EXCLUDE = machine-bound, derived, secret, or
+# re-rendered by the box at configure time. UNKNOWN = anything else: skipped and reported in the
+# manifest under ``excluded_reasons``, never fatal (#8223 cause 37).
+#
+#   memory.db, memory_index.db, lessons.jsonl, notifications.jsonl, telemetry_salt   PRESERVE (FILES)
+#   workspace/ memory_stores/ sessions/ trust/ members/ artifacts/ uploads/           PRESERVE (TREES)
+#   crew-teams/ plan_memory/ skills/ crew-log/ adp-crew-session-map/ .kiro/sessions/cli/ PRESERVE (TREES)
+#   .kiro/agents/ (rendered by crew-kirocrew.ts each generation) .kiro/settings/      EXCLUDE (managed)
+#   config.json crons.json snapshots/ backup/ backups/                                 EXCLUDE (managed / derived)
+#   .adp-host/ .adp/ .kiro_cli_setup_complete .migrations/ .settings_seeds.lock       EXCLUDE (box-bound markers)
+#   .claude/ .claude.json .local_secret token_signing.key trust/sel_hmac.key           EXCLUDE (re-rendered / secret)
+#   admission_policy.json agent_model_state.json cloud.json cloud_launch_state.json    EXCLUDE (host / machine state)
+#   live_target.json *-staging/ auth-store-staging/ aws-control-staging/               EXCLUDE (machine / staging)
+#   logs/ gateway.log* diag/ cache/ .cache/ inbound-spool/                             EXCLUDE (logs, caches, spool)
+#   kiro_pids* kiro_session_pids* dashboard-*.sock *.lock *.pid *.bak *.prev *.tmp     EXCLUDE (runtime)
+#   crewmate_prune_v3_migrated.json file-delivery-consent-pending/                     EXCLUDE (migration marker, transient)
+#   connections/ decisions/ cron-history/ crew-panels/ mcp/ appearance-library/ apps/  UNKNOWN (reported; gateway change first)
+#   decisions_consent.json file_delivery_consent.json aws_service_consent.json         UNKNOWN (reported; gateway change first)
+#   connections_ui_migrated.json autonudge.json computer_use.json                      UNKNOWN (reported; gateway change first)
+#   credential_redaction.json config.local.json                                       UNKNOWN (reported; gateway change first)
 FILES = frozenset({"memory.db", "memory_index.db", "lessons.jsonl", "notifications.jsonl", "telemetry_salt"})
-TREES = frozenset({".kiro", "workspace", "memory_stores", "sessions", "trust", "members", "artifacts", "uploads", "crew-teams", "plan_memory", "skills", "crew-log", "adp-crew-session-map"})
+TREES = frozenset({".kiro", "workspace", "memory_stores", "sessions", "trust", "members", "artifacts", "uploads",
+                   "crew-teams", "plan_memory", "skills", "crew-log", "adp-crew-session-map"})
+# The only .kiro sub-tree the gateway accepts; .kiro/agents is box-rendered, everything else is skipped.
+KIRO_TREES = frozenset({("sessions", "cli")})
+KIRO_MANAGED = frozenset({"agents"})
 # .adp-host is the Dev Box host's root-only provisioning marker (restore_crew_host.py): box-bound, never portable.
-EXCLUDED_ROOTS = frozenset({"config.json", "crons.json", "snapshots", "backup", ".adp-host", ".adp"})  # .adp: adp mcp operation ledger (#8380)
+EXCLUDED_ROOTS = frozenset({"config.json", "crons.json", "snapshots", "backup", "backups", ".adp-host", ".adp",  # .adp: adp mcp ledger (#8380)
+                            ".kiro_cli_setup_complete", ".migrations", ".settings_seeds.lock", ".claude", ".claude.json",
+                            ".local_secret", "token_signing.key", "admission_policy.json", "agent_model_state.json",
+                            "cloud.json", "cloud_launch_state.json", "live_target.json", "logs", "diag", "cache",
+                            ".cache", "inbound-spool", "file-delivery-consent-pending", "crewmate_prune_v3_migrated.json"})
 EXCLUDED_NAMES = frozenset({"sel_hmac.key", ".env", ".aws", ".ssh", "credentials", "credentials.json", "tokens", "agents"})
-EXCLUDED_SUFFIXES = ("-wal", "-shm", ".pid", ".lock", ".sock", ".tmp")
+EXCLUDED_SUFFIXES = ("-wal", "-shm", ".pid", ".lock", ".sock", ".tmp", ".bak", ".prev", "-staging")
+EXCLUDED_PREFIXES = ("gateway.log", "kiro_pids", "kiro_session_pids", "dashboard-")
+# Reasons recorded in the manifest's ``excluded_reasons`` so an operator can read why a path is absent.
+REASON_MANAGED, REASON_SECRET, REASON_RUNTIME, REASON_UNCLASSIFIED = "managed", "secret", "runtime", "unclassified"
 
 
 class InvalidCheckpoint(ValueError):
@@ -36,11 +78,37 @@ def safe_name(name):
         raise InvalidCheckpoint("unsafe archive path")
     if parts[0] not in FILES | TREES or parts[0] in FILES and len(parts) != 1:
         raise InvalidCheckpoint("unclassified archive path")
-    if parts[0] == ".kiro" and parts[:3] != (".kiro", "sessions", "cli") and parts not in ((".kiro",), (".kiro", "sessions")):
+    if parts[0] == ".kiro" and not _kiro_owned(parts):
         raise InvalidCheckpoint("unclassified Kiro CLI path")
-    if any(part in EXCLUDED_NAMES or part.endswith(EXCLUDED_SUFFIXES) for part in parts):
+    if any(part in EXCLUDED_NAMES or part.endswith(EXCLUDED_SUFFIXES) or part.startswith(EXCLUDED_PREFIXES) for part in parts):
         raise InvalidCheckpoint("excluded archive path")
     return parts
+
+
+def _kiro_owned(parts):
+    """True for ``.kiro`` itself, the owner-owned ``.kiro`` sub-trees and their ancestors."""
+    tail = tuple(parts[1:])
+    return not tail or any(tail[: len(tree)] == tree[: len(tail)] for tree in KIRO_TREES)
+
+
+def classify(relative):
+    """``(keep, reason)`` for one relative path of the home; ``keep`` means it enters the archive."""
+    parts = PurePosixPath(relative).parts
+    name = parts[-1]
+    root = parts[0]
+    if root == ".kiro" and len(parts) > 1 and parts[1] in KIRO_MANAGED:
+        return False, REASON_MANAGED
+    if relative == "token_signing.key" or name in EXCLUDED_NAMES:
+        return False, REASON_SECRET
+    if root in EXCLUDED_ROOTS:
+        return False, REASON_MANAGED
+    if name.endswith(EXCLUDED_SUFFIXES) or name.startswith(EXCLUDED_PREFIXES):
+        return False, REASON_RUNTIME
+    if root not in FILES | TREES or (root in FILES and len(parts) != 1):
+        return False, REASON_UNCLASSIFIED
+    if root == ".kiro" and not _kiro_owned(parts):
+        return False, REASON_UNCLASSIFIED
+    return True, None
 
 
 def read_file(path):
@@ -68,24 +136,30 @@ def _capture(home, archive_path, manifest_path, *, quiesced):
     home = Path(home)
     if home.is_symlink() or not home.is_dir():
         raise InvalidCheckpoint("Crew home unavailable")
-    contents, excluded = {}, []
+    contents, excluded, reasons = {}, [], {}
     for root, directories, names in os.walk(home, followlinks=False):
         for name in sorted(directories + names):
             path = Path(root) / name
             relative = path.relative_to(home).as_posix()
+            keep, reason = classify(relative)
             if relative == "token_signing.key":
+                # Never lstat-follow or read the dashboard signing key link; skip it unseen.
                 excluded.append(relative)
+                reasons[relative] = reason
                 if name in directories:
                     directories.remove(name)
                 continue
             info = path.lstat()
-            if stat.S_ISLNK(info.st_mode) or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
-                raise InvalidCheckpoint("unsafe Crew home entry")
-            if relative.split("/", 1)[0] in EXCLUDED_ROOTS or name in EXCLUDED_NAMES or name.endswith(EXCLUDED_SUFFIXES):
+            if not keep:
+                # Sockets, fifos and symlinks inside an excluded or unknown entry are skipped with it:
+                # a runtime socket (dashboard-5476.sock) must not fail the owner's backup (#8223 cause 37).
                 excluded.append(relative)
+                reasons[relative] = reason
                 if name in directories:
                     directories.remove(name)
                 continue
+            if stat.S_ISLNK(info.st_mode) or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+                raise InvalidCheckpoint("unsafe Crew home entry")
             safe_name(relative)
             if stat.S_ISREG(info.st_mode):
                 if info.st_nlink != 1:
@@ -95,7 +169,8 @@ def _capture(home, archive_path, manifest_path, *, quiesced):
         raise InvalidCheckpoint("no approved Crew state")
     manifest = {"format": 1, "crew_version": CREW_VERSION, "quiesced": quiesced,
                 "files": {name: {"sha256": digest(data), "size": len(data)} for name, data in sorted(contents.items())},
-                "excluded": sorted(excluded)}
+                "excluded": sorted(excluded),
+                "excluded_reasons": {name: reasons[name] for name in sorted(reasons)}}
     archive_path, manifest_path = Path(archive_path), Path(manifest_path)
     with tarfile.open(archive_path, "w") as archive:
         for name, data in sorted(contents.items()):

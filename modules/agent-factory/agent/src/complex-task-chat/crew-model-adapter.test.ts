@@ -1,5 +1,7 @@
 import { ChatDataClient, ChatDataError } from './gateway/chat-data-client';
 import { startCrewModelAdapter } from './crew-model-adapter';
+import { HOST_MODEL_REQUEST_LIMITS } from './gateway/chat-model-contract';
+import { connect } from 'node:net';
 
 const model = 'gateway-selected-model';
 const request = {
@@ -48,6 +50,46 @@ describe('loopback Messages adapter', () => {
     expect((await post({ ...request, metadata: { operator_id: 'forged' } })).status).toBe(400);
     expect((await post({ ...request, messages: [{ role: 'user', content: 'x'.repeat(70_000) }] })).status).toBe(400);
     expect(invokeModel).not.toHaveBeenCalled();
+  });
+
+  it('accepts structured-output output_config and unknown top-level keys without forwarding them (#8223 cause 42)', async () => {
+    // Observed from Claude Code 2.1.296 helper requests: anthropic-beta structured-outputs-2025-12-15 with
+    // output_config.format next to effort; the strict schema answered 400 output_config:unrecognized_keys.
+    const response = await post({ ...request, stream: false, thinking: { type: 'disabled' },
+      output_config: { effort: 'high', format: { type: 'json_schema', schema: {} } },
+      some_future_key: { nested: true }, another_flag: 1 });
+    expect(response.status).toBe(200);
+    expect(invokeModel).toHaveBeenCalledTimes(1);
+    expect(invokeModel.mock.calls[0][1]).toEqual({
+      max_tokens: 512, system: 'Assist the user', messages: request.messages, tools: request.tools,
+    });
+  });
+
+  it('serves three concurrent connections instead of resetting the third (#8223 cause 41)', async () => {
+    // One slow /v1/messages in flight, one idle keep-alive socket, and a GET /tools from the MCP shim.
+    let release!: () => void;
+    invokeModel.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve({ modelId: model,
+      stopReason: 'end_turn', content: [{ type: 'text', text: 'late' }], usage: { input_tokens: 1, output_tokens: 1 } }); }));
+    const requestTools = jest.fn().mockResolvedValue({ status: 200, body: { tools: [{ name: 'websearch___search' }] } });
+    const client = { invokeModel, requestTools } as unknown as ChatDataClient;
+    const busy = await startCrewModelAdapter(client, model);
+    const { port } = new URL(busy.baseUrl);
+    const idle = connect({ host: '127.0.0.1', port: Number(port) });
+    try {
+      await new Promise<void>((resolve, reject) => { idle.once('connect', resolve); idle.once('error', reject); });
+      const slow = fetch(`${busy.baseUrl}/v1/messages`, { method: 'POST', headers: {
+        'content-type': 'application/json', 'x-api-key': busy.secret }, body: JSON.stringify({ ...request, stream: false }) });
+      await new Promise(resolve => setTimeout(resolve, 50));
+      const tools = await fetch(`${busy.baseUrl}/tools`, { headers: { 'x-api-key': busy.secret } });
+      expect(tools.status).toBe(200);
+      expect(await tools.json()).toEqual({ tools: [{ name: 'websearch___search' }] });
+      expect(requestTools).toHaveBeenCalledWith('GET', '/tools', undefined);
+      release();
+      expect((await slow).status).toBe(200);
+    } finally {
+      idle.destroy();
+      await busy.close();
+    }
   });
 
   it('returns a non-streaming response with confirmed usage', async () => {
@@ -184,5 +226,58 @@ describe('Crew run binding through the local Messages proxy', () => {
       await adapter?.close();
       jest.restoreAllMocks();
     }
+  });
+});
+
+describe('Dev Box host envelope (#8223 cause 36)', () => {
+  // Claude Code's first request (system prompt + tool schemas) is well over 64 KiB and a session runs to
+  // hundreds of messages; the chat sandbox's envelope refused it with "Messages request exceeds 65536 bytes".
+  const invokeModel = jest.fn();
+  let adapter: Awaited<ReturnType<typeof startCrewModelAdapter>>;
+  beforeEach(async () => {
+    invokeModel.mockReset().mockResolvedValue({ modelId: model, stopReason: 'end_turn',
+      content: [{ type: 'text', text: 'done' }], usage: { input_tokens: 1, output_tokens: 1 } });
+    adapter = await startCrewModelAdapter({ invokeModel } as unknown as ChatDataClient, model, undefined, true,
+      HOST_MODEL_REQUEST_LIMITS);
+  });
+  afterEach(async () => adapter.close());
+
+  async function post(body: unknown) {
+    return fetch(`${adapter.baseUrl}/v1/messages`, { method: 'POST', headers: {
+      'content-type': 'application/json', 'x-api-key': adapter.secret,
+    }, body: JSON.stringify(body) });
+  }
+
+  it('accepts a 1 MiB request with a long conversation and clamps max_tokens to the host ceiling', async () => {
+    const messages = Array.from({ length: 400 }, (_, i) => i % 2 === 0
+      ? { role: 'user', content: `turn ${i} ` + 'x'.repeat(5_000) }
+      : { role: 'assistant', content: [{ type: 'text', text: `reply ${i}` }] });
+    const payload = { ...request, stream: false, max_tokens: 64_000, system: 's'.repeat(100_000), messages };
+    expect(Buffer.byteLength(JSON.stringify(payload))).toBeGreaterThan(1_048_576);
+    const response = await post(payload);
+    expect(response.status).toBe(200);
+    expect(invokeModel).toHaveBeenCalledTimes(1);
+    expect(invokeModel.mock.calls[0][1]).toMatchObject({ max_tokens: HOST_MODEL_REQUEST_LIMITS.maxTokens });
+    expect(invokeModel.mock.calls[0][1].messages).toHaveLength(400);
+  });
+
+  it('still refuses a request above the 8 MiB host cap with the SDK error shape, before invocation', async () => {
+    const response = await post({ ...request, messages: [{ role: 'user', content: 'x'.repeat(HOST_MODEL_REQUEST_LIMITS.bodyBytes) }] });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ type: 'error', error: { type: 'invalid_request_error',
+      message: `Messages request exceeds ${HOST_MODEL_REQUEST_LIMITS.bodyBytes} bytes` } });
+    expect(invokeModel).not.toHaveBeenCalled();
+  });
+
+  it('keeps the chat sandbox on its 64 KiB envelope', async () => {
+    const sandbox = await startCrewModelAdapter({ invokeModel } as unknown as ChatDataClient, model);
+    try {
+      const response = await fetch(`${sandbox.baseUrl}/v1/messages`, { method: 'POST', headers: {
+        'content-type': 'application/json', 'x-api-key': sandbox.secret,
+      }, body: JSON.stringify({ ...request, messages: [{ role: 'user', content: 'x'.repeat(70_000) }] }) });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({ error: { message: 'Messages request exceeds 65536 bytes' } });
+    } finally { await sandbox.close(); }
+    expect(invokeModel).not.toHaveBeenCalled();
   });
 });

@@ -31,6 +31,8 @@ function approvedHostRoute(options: CrewHostRouteOptions): URL {
   return url;
 }
 
+export const TOOLS_REQUEST_MAX_BYTES = 1_048_576;
+
 const toolsReplySchema = z.object({ status: z.number().int().min(200).max(599), body: z.unknown() }).strict();
 
 /**
@@ -68,7 +70,9 @@ export async function invokeCrewHostTools(options: CrewHostRouteOptions, method:
     throw new Error('Current Crew host identity unavailable');
   }
   const payload = JSON.stringify({ method, path, ...(body === undefined ? {} : { body }) });
-  if (Buffer.byteLength(payload) > 65_536) throw new Error('Crew tools request too large');
+  // 1 MiB: a tool call's arguments (a file body, a long query) must fit; the gateway relay and façade
+  // accept this size and API Gateway allows 10 MB (#8223 cause 36).
+  if (Buffer.byteLength(payload) > TOOLS_REQUEST_MAX_BYTES) throw new Error('Crew tools request too large');
   const toolsPath = `${stage}/agent/crew/tools`;
   const signed = await signer.sign({ method: 'POST', protocol: 'https:', hostname: url.hostname, path: toolsPath, body: payload,
     headers: { host: url.hostname, 'content-type': 'application/json', 'x-agent-runid': options.runId, 'x-adp-crew-model-token': token } });
