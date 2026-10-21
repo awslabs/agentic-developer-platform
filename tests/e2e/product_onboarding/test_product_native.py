@@ -379,7 +379,8 @@ def test_the_shipped_installer_and_requirements_file_agree():
 # above (which drives them with doubles raising PreflightError) passed while the
 # live preflight behaved differently: one refused gateway read surfaced as a bare
 # `stage_failure: "PortError"` with no indication of which read was refused. The
-# two cases below drive the same seams with the production refusal type.
+# three cases below drive the same seams with the production refusal type, and
+# pin the offline type's behaviour so the two cannot be collapsed into one.
 
 
 def test_a_refused_release_download_names_the_artifact_it_could_not_read():
@@ -399,6 +400,27 @@ def test_a_refused_release_download_names_the_artifact_it_could_not_read():
     assert release.NATIVE_REQUIREMENTS in str(error.value)
     assert "PortError" in str(error.value)
     assert "HTTP 404" in str(error.value)
+
+
+def test_a_preflight_refusal_is_not_rewrapped_as_a_transport_refusal():
+    """This module's own sentences must reach the report unaltered.
+
+    `check_served_cli_hashes` re-raises `PreflightError` before the catch-all, so
+    the redirect refusal keeps its own wording instead of being reported as a
+    transport failure. Reordering those two handlers would hide it.
+    """
+    _, read = native_release()
+    expected = release.manifest(REVISION, read=read)
+    cfg = {"gateway_url": "https://gw.example.com/api"}
+
+    def refused(url):
+        raise preflight.PreflightError(f"{url} redirected; refusing to follow")
+
+    with pytest.raises(preflight.PreflightError) as error:
+        preflight.check_served_cli_hashes(cfg, expected, {}, fetch=refused)
+    assert str(error.value).endswith("redirected; refusing to follow")
+    assert "own transport" not in str(error.value)
+    assert "PreflightError" not in str(error.value)
 
 
 def test_an_unreachable_deployment_binding_blocks_instead_of_aborting():
