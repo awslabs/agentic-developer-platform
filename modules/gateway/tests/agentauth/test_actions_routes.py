@@ -1,6 +1,8 @@
 """Actions mutations never trust a caller-selected repository or workflow authority."""
 
 import base64
+import os
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -42,16 +44,32 @@ def broker(monkeypatch, request):
         )
         run = {}
         definition_overrides = {}
+        head = "b" * 40
+        history = ["b" * 40]
+        workflow_at_head = None
 
         async def request(self, _binding, method, path, **kwargs):
             self.requests.append((method, path, kwargs))
+            if "/git/ref/heads/" in path:
+                return SimpleNamespace(json=lambda: {"ref": "refs/heads/main", "object": {"type": "commit", "sha": self.head}})
+            if path == "/graphql":
+                return SimpleNamespace(
+                    json=lambda: {
+                        "data": {
+                            "repository": {
+                                "object": {"history": {"nodes": [{"oid": oid} for oid in self.history], "pageInfo": {"hasNextPage": False}}}
+                            }
+                        }
+                    }
+                )
             if "/contents/" in path:
+                content = self.workflow_at_head if self.workflow_at_head is not None and kwargs["params"]["ref"] == self.head else self.workflow
                 return SimpleNamespace(
                     json=lambda: {
                         "type": "file",
                         "encoding": "base64",
-                        "size": len(self.workflow),
-                        "content": request.param(self.workflow).decode(),
+                        "size": len(content),
+                        "content": request.param(content).decode(),
                         **self.definition_overrides,
                     }
                 )
@@ -60,6 +78,7 @@ def broker(monkeypatch, request):
             return SimpleNamespace(status_code=204)
 
     Provider.issued = issued
+    Provider.execution = execution
     monkeypatch.setattr(actions_routes, "_authority", authority)
     monkeypatch.setattr(actions_routes, "installation_token", token)
     monkeypatch.setattr(actions_routes, "WorkflowProvider", Provider)
@@ -170,6 +189,61 @@ async def test_dispatch_rejects_approval_input_even_when_its_value_is_blank(brok
 
 def maintained_gateway_workflow(workflow="gateway-deploy.yml"):
     return (Path(__file__).resolve().parents[4] / ".github/workflows" / workflow).read_bytes()
+
+
+@pytest.mark.parametrize("workflow", ["gateway-deploy.yml", "gateway-frontend-deploy.yml"])
+async def test_later_identical_definition_dispatch_passes_real_guard_and_branch_race_fails(broker, workflow):
+    provider, calls = broker
+    provider.workflow = maintained_gateway_workflow(workflow)
+    provider.issued.workflow_allowlist = {workflow}
+    provider.head = "c" * 40
+    provider.history = [provider.head, "b" * 40]
+    provider.execution["invocation_id"]["S"] = "orch:11111111-2222-3333-4444-555555555555"
+    await actions_routes._perform(None, None, workflow=workflow, run_id=None, inputs={})
+
+    payload = provider.requests[-1][2]["json"]
+    assert payload["ref"] == "main"
+    assert payload["inputs"]["adp_source_revision"] == provider.execution["source_revision"]["S"] == "a" * 40
+    assert payload["inputs"]["adp_definition_revision"] == provider.head
+    assert provider.execution["definition_revision"]["S"] == "b" * 40
+    assert len(calls) == 2
+    assert [options["params"]["ref"] for _, path, options in provider.requests if "/contents/" in path] == ["b" * 40, provider.head]
+
+    document = yaml.safe_load(provider.workflow)
+    guards = [
+        step["run"] for job in document["jobs"].values() for step in job.get("steps", []) if step.get("name") == "Guard engine delivery revisions"
+    ]
+    assert guards
+    env = {
+        **os.environ,
+        "ADP_MANUAL_SOURCE": "",
+        "ADP_CORRELATION": payload["inputs"]["adp_correlation"],
+        "ADP_SOURCE": payload["inputs"]["adp_source_revision"],
+        "ADP_DEFINITION": payload["inputs"]["adp_definition_revision"],
+        "INPUT_PRODUCT_CASES": "none",
+        "INPUT_ENVIRONMENT": "dev",
+    }
+    for guard in guards:
+        for actual, expected in [(provider.head, 0), ("d" * 40, 1)]:
+            result = subprocess.run(["bash", "-c", guard], env={**env, "ACTUAL_DEFINITION": actual}, capture_output=True)
+            assert result.returncode == expected, result.stderr
+
+
+@pytest.mark.parametrize("reason", ["unrelated", "changed", "invalid_head"])
+async def test_dispatch_refuses_unverified_branch_before_mutation(broker, reason):
+    provider, _calls = broker
+    provider.head = "c" * 40
+    provider.history = [provider.head, "b" * 40]
+    if reason == "unrelated":
+        provider.history = [provider.head]
+    elif reason == "changed":
+        provider.workflow_at_head = provider.workflow + b"# changed workflow\n"
+    else:
+        provider.head = "invalid"
+    with pytest.raises(HTTPException) as error:
+        await actions_routes._perform(None, None, workflow="deploy.yml", run_id=None, inputs={})
+    assert error.value.status_code == 404
+    assert not any(method == "POST" and path != "/graphql" for method, path, _options in provider.requests)
 
 
 @pytest.mark.parametrize("workflow", ["gateway-deploy.yml", "gateway-frontend-deploy.yml"])
@@ -289,22 +363,17 @@ async def test_gateway_dev_dispatch_still_refuses_custom_inputs(broker, inputs, 
 
 
 @pytest.mark.parametrize("workflow", ["gateway-deploy.yml", "gateway-frontend-deploy.yml"])
-async def test_gateway_dev_dispatch_still_requires_identical_pinned_definition(broker, monkeypatch, workflow):
+async def test_gateway_dev_dispatch_still_requires_identical_pinned_definition(broker, workflow):
     provider, _calls = broker
     provider.workflow = maintained_gateway_workflow(workflow)
     provider.issued.workflow_allowlist = {workflow}
-    original = provider.request
-
-    async def changed_definition(self, binding, method, path, **kwargs):
-        if kwargs.get("params", {}).get("ref") == "main":
-            self.workflow += b"\n# A newer workflow needs a new reviewed definition pin.\n"
-        return await original(self, binding, method, path, **kwargs)
-
-    monkeypatch.setattr(provider, "request", changed_definition)
+    provider.head = "c" * 40
+    provider.history = [provider.head, "b" * 40]
+    provider.workflow_at_head = provider.workflow + b"\n# A newer workflow needs a new reviewed definition pin.\n"
     with pytest.raises(HTTPException) as error:
         await actions_routes._perform(None, None, workflow=workflow, run_id=None, inputs={})
     assert error.value.status_code == 404
-    assert not any(method == "POST" for method, _path, _options in provider.requests)
+    assert not any(method == "POST" and path != "/graphql" for method, path, _options in provider.requests)
 
 
 @pytest.mark.parametrize("workflow", ["gateway-deploy.yml", "gateway-frontend-deploy.yml"])
@@ -506,9 +575,11 @@ async def test_logs_can_be_narrowed_to_the_end_of_the_tail(broker, monkeypatch):
     full = "setup " * 400 + "##[error]Failed to CreateArtifact: quota"
     monkeypatch.setattr(actions_routes, "fetch_log_tail", AsyncMock(return_value=(full, False)))
     narrowed = await actions_routes._observe(None, None, run_id=12, logs=True, tail_bytes=512)
+    assert actions_routes.fetch_log_tail.await_args.kwargs["failure_focus"] is False
     assert narrowed["truncated"] is True and len(narrowed["log_tail"].encode()) == 512
     assert narrowed["log_tail"].endswith("##[error]Failed to CreateArtifact: quota")
     whole = await actions_routes._observe(None, None, run_id=12, logs=True)
+    assert actions_routes.fetch_log_tail.await_args.kwargs["failure_focus"] is True
     assert whole["log_tail"] == full and whole["truncated"] is False
 
 
