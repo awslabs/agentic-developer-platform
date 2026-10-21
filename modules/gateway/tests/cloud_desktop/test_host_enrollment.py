@@ -320,6 +320,63 @@ async def test_controller_promotes_only_verified_current_host_readback(pending_h
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("mismatch", ["owner_key", "user"])
+async def test_replaced_generation_restores_the_inherited_checkpoint_despite_a_new_owner_key(pending_host, mismatch):
+    """#8223 cause 47: a Replace creates a new executor with a fresh random owner_key and inherits the
+    predecessor's verified checkpoint (inventory.bind_host). Readiness compared the checkpoint's
+    owner_key with the executor's and silently refused, so a box whose owner had any checkpoint
+    never became ready after a Replace (dev 2026-10-21, gen 28). The lineage is the executor's own
+    latest_verified_checkpoint_id plus tenant and user; another user's checkpoint is still refused."""
+    from controller.launch import LaunchTemplate
+
+    factory, run_store, _run_id = pending_host
+    async with factory.begin() as db:
+        executor = await db.scalar(select(CrewExecutor).where(CrewExecutor.user_id == "alice"))
+        executor.owner_key = "f" * 52  # the replaced generation's fresh key; the checkpoint keeps "a" * 52
+        if mismatch == "user":
+            checkpoint = await db.get(CrewCheckpoint, "verified-one")
+            checkpoint.user_id = "mallory"
+
+    class Owned(Instance):
+        def describe_instances(self, **kwargs):
+            data = super().describe_instances(**kwargs)
+            data["Reservations"][0]["Instances"][0]["PrivateIpAddress"] = "10.4.0.3"
+            return data
+
+    class Proof:
+        def send_command(self, **kwargs):
+            scope = json.loads(shlex.split(kwargs["Parameters"]["commands"][0])[-1])
+            assert scope["checkpoint_id"] == "verified-one" and scope["restore_manifest_version"] == 7
+            return {"Command": {"CommandId": "ready-readback"}}
+
+        def get_command_invocation(self, **kwargs):
+            return {"Status": "Success", "StandardOutputContent": "crew-profile-ok\ncrew-ready-ok\n"}
+
+    template = LaunchTemplate(
+        "lt-example",
+        "4",
+        "us-east-1",
+        image_id="ami-approved",
+        revision="r1",
+        profile_revision="crew-r1",
+        source_revision="a" * 40,
+        gateway_execute_arn="arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev",
+        crew_model_id="us.anthropic.example-v1:0",
+    )
+    expected = mismatch == "owner_key"
+    assert (
+        await reconcile_host_readiness(
+            factory, Owned(image_id="ami-approved"), Proof(), run_store, (await _host_instance_id(factory)), launch_template=template
+        )
+        is expected
+    )
+    async with factory() as db:
+        box = await db.get(DevBox, "host-box")
+        assert (box.auth_readiness == "ready") is expected
+        assert ((await db.scalar(select(DevBoxInstance))).readiness_class == "crew_ready") is expected
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("verified", [False, True])
 async def test_authenticated_host_restore_readback_precedes_owner_lease(pending_host, monkeypatch, verified):
     from controller.launch import LaunchTemplate

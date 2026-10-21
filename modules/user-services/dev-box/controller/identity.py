@@ -759,7 +759,11 @@ async def reconcile_host_readiness(session_factory, ec2, ssm, store, instance_id
                 or (not fresh and (
                     checkpoint is None or checkpoint.status != "verified" or checkpoint.restore_pins
                     or checkpoint.tenant_id != box.org_id or checkpoint.user_id != box.user_id
-                    or checkpoint.owner_key != executor.owner_key
+                    # Not `checkpoint.owner_key != executor.owner_key`: a replaced box gets a NEW
+                    # executor row with a fresh owner_key that inherits the predecessor's verified
+                    # checkpoint (inventory.bind_host), so that comparison refused readiness forever
+                    # once an owner had any checkpoint (dev 2026-10-21 gen 28, #8223 cause 47). The
+                    # lineage is the executor's own latest_verified_checkpoint_id plus tenant/user.
                     or not checkpoint.manifest_sha256 or not checkpoint.manifest_version_id))
                 or await current_host(db, box_id=box.id, generation=box.machine_generation,
                                       provider_instance_id=instance.provider_instance_id, user_id=box.user_id,
