@@ -1300,7 +1300,12 @@ async def run_execution_runner(
     if not config.enabled:
         return report
 
+    operations_handler = None
     if handlers is None:
+        from .operations_continuation import OperationsContinuationHandler, recover_pending_operations
+
+        await recover_pending_operations(factory, limit=min(config.max_actions, 5))
+        operations_handler = OperationsContinuationHandler(factory)
         from .deployment_controller import handlers as runtime_handlers
         from .deployment_workflows import handlers as deployment_handlers
         from .evaluation_controller import handlers as evaluation_handlers
@@ -1334,6 +1339,8 @@ async def run_execution_runner(
             report.capped = True
             break
         handler = handlers.get(candidate.phase)
+        if operations_handler is not None and (candidate.handoff_receipt_ref or "").startswith("operations-continuation:"):
+            handler = operations_handler
         if handler is None:
             # Real phase handlers land in named downstream stories. Absence does
             # not fabricate progress or erase the existing due time.

@@ -438,14 +438,22 @@ def node_progress(
         actor = execution.block_owner or {"delivering": "developer", "awaiting_review": "reviewer", "repairing": "developer"}.get(
             execution.phase, "engine"
         )
+        operations_continuation = (getattr(execution, "handoff_receipt_ref", None) or "").startswith("operations-continuation:")
         return DeliveryProgress(
-            stage=execution.phase,
-            actor=actor,
+            stage="operations_continuation" if operations_continuation else execution.phase,
+            actor="engine" if operations_continuation and not execution.block_owner else actor,
             blocker=execution.block_code,
             blockers=[execution.block_code] if execution.block_code else [],
             detail=execution.block_detail or execution.progress_note or "The engine is tracking this delivery stage.",
-            next_action=execution.block_required_input or ("Reconcile the recorded delivery stage." if not terminal else None),
-            scheduled_action="Reconcile this execution" if due else None,
+            next_action=execution.block_required_input
+            or (
+                "Automatically continue repair, deployment and verification."
+                if operations_continuation and not terminal
+                else "Reconcile the recorded delivery stage."
+                if not terminal
+                else None
+            ),
+            scheduled_action=("Recheck operations continuation" if operations_continuation else "Reconcile this execution") if due else None,
             next_check_at=due,
             automation="blocked" if execution.block_code else "engine" if not terminal else "not_applicable",
             observed_at=execution.progressed_at.isoformat() if execution.progressed_at else None,
