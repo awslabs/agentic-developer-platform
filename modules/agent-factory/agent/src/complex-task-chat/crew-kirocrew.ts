@@ -12,6 +12,8 @@ export const CREW_URL = 'http://127.0.0.1:5476';
 export const CREW_MODEL_PATH = '/opt/kirocrew/models/qwen3-embedding-0.6b-q8_0.gguf';
 export const CREW_MODEL_SHA256 = '06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439';
 const CREW_BIN = '/opt/kirocrew/venv/bin/kirocrew';
+/** Kiro Crew `hooks.auto_approve_tools` globs for the ADP tools server (identity and title forms). */
+export const ADP_TOOLS_AUTO_APPROVE = ['@adp-tools/*', 'mcp__adp-tools__*'];
 const ACP_BIN = '/opt/kirocrew/clients/node_modules/.bin/claude-agent-acp';
 const CLAUDE_BIN = '/opt/kirocrew/clients/node_modules/.bin/claude';
 const DEFAULT_AGENT = '/opt/kirocrew/default-agent.json';
@@ -100,6 +102,14 @@ export async function renderCrewConfig(home: string, modelId: string, modelPath 
       sandbox: 'auto', sandbox_allow_unsandboxed_exec: true, default_agent: 'kirocrew', session_control: true },
     memory: { ...section(previous.memory), embed_model_path: modelPath, embedding_dim: 1024 },
     dashboard: { ...section(previous.dashboard), url: dashboardOrigin ?? CREW_URL },
+    // ADP tools are consented and governed by the gateway's tools policy (#8391), so Kiro Crew's own
+    // approval card for them is a second prompt nobody answers on an unattended dashboard: on dev
+    // 2026-10-21 a turn calling code_interpreter waited 600 s for approval and was declined (#8223
+    // cause 46). Kiro Crew keys an identity-verified MCP grant on `@server/tool`; the title form covers
+    // a call whose identity is not verified. Nothing else is auto-approved.
+    hooks: { ...section(previous.hooks), auto_approve_tools: [...new Set([
+      ...(Array.isArray(section(previous.hooks).auto_approve_tools) ? section(previous.hooks).auto_approve_tools as string[] : []),
+      ...ADP_TOOLS_AUTO_APPROVE])] },
   });
   const agentFile = join(agents, 'kirocrew.json');
   const agent = await readConfig(agentFile, await readConfig(defaultAgent, {}));

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { CREW_MODEL_SHA256, KIRO_CLI_SETUP_MARKER, consolidateKiroCrew, renderCrewConfig, renderCrewToolsServer, startKiroCrew } from './crew-kirocrew';
+import { ADP_TOOLS_AUTO_APPROVE, CREW_MODEL_SHA256, KIRO_CLI_SETUP_MARKER, consolidateKiroCrew, renderCrewConfig, renderCrewToolsServer, startKiroCrew } from './crew-kirocrew';
 import { crewHostToolsServer, crewToolsServer } from './crew-tools';
 import { crewHostModelClient } from './crew-host-model-client';
 import { startCrewModelAdapter } from './crew-model-adapter';
@@ -419,4 +419,18 @@ test('the bundled shim on a Dev Box lists and calls ADP tools through the host a
     expect(relayed.map(request => request.path)).toEqual(['/tools', '/tools/call']);
     expect(relayed[1].body).toMatchObject({ tool: 'websearch___search', arguments: { query: 'example' } });
   } finally { await local.close(); }
+});
+
+
+test('auto-approves only the ADP tools server in Kiro Crew and keeps the owner\'s own globs (#8223 cause 46)', async () => {
+  mkdirSync(home);
+  writeFileSync(join(home, 'config.json'), JSON.stringify({ hooks: { auto_approve_tools: ['@kirocrew-computer/*'], other: 1 } }));
+  await renderCrewConfig(home, 'approved-model', model, modelSha256, defaults);
+  const config = JSON.parse(readFileSync(join(home, 'config.json'), 'utf8'));
+  expect(config.hooks).toEqual({ other: 1, auto_approve_tools: ['@kirocrew-computer/*', ...ADP_TOOLS_AUTO_APPROVE] });
+  expect(ADP_TOOLS_AUTO_APPROVE).toEqual(['@adp-tools/*', 'mcp__adp-tools__*']);
+  // Rendering again is idempotent.
+  await renderCrewConfig(home, 'approved-model', model, modelSha256, defaults);
+  expect(JSON.parse(readFileSync(join(home, 'config.json'), 'utf8')).hooks.auto_approve_tools)
+    .toEqual(['@kirocrew-computer/*', ...ADP_TOOLS_AUTO_APPROVE]);
 });
