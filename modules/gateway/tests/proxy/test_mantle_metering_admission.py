@@ -456,7 +456,9 @@ async def consume(stream):
 
 
 @pytest.mark.parametrize("admission_delay_seconds", [0, 1.1])
-async def test_nonstream_receipt_finishing_after_timeout_still_settles_from_durable_work(metering_db, context, journal, admission_delay_seconds):
+async def test_nonstream_receipt_finishing_after_timeout_still_settles_from_durable_work(
+    metering_db, context, journal, metering_clock, admission_delay_seconds
+):
     from src.proxy.mantle_service import MantleUpstreamError, drain_usage_finalizers
 
     client, store = journal
