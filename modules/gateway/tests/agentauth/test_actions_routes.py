@@ -200,6 +200,44 @@ async def test_maintained_gateway_dev_dispatch_does_not_require_non_dev_approval
     }
 
 
+async def test_native_product_dispatch_selects_recovery_and_matching_run_adoption(broker):
+    provider, _calls = broker
+    provider.workflow = maintained_gateway_workflow()
+    provider.issued.workflow_allowlist = {"gateway-deploy.yml"}
+    provider.issued.product_cases = "api_product_lifecycle,api_denial_oracle,api_recovery_cleanup"
+    await actions_routes._perform(None, None, workflow="gateway-deploy.yml", run_id=None, inputs={})
+    workflow = yaml.safe_load(provider.workflow)
+    specs = workflow[True]["workflow_dispatch"]["inputs"]
+    defaults = {name: str(spec.get("default", "")) for name, spec in specs.items()}
+    recorded = {**defaults, **provider.requests[-1][2]["json"]["inputs"]}
+    assert actions_routes._inputs_match_defaults(recorded, defaults, product_cases=provider.issued.product_cases)
+    expression = workflow["jobs"]["product-recovery"]["if"]
+    for selection, environment, ref, acceptance, eligible in (
+        (recorded["product_cases"], recorded["environment"], "refs/heads/main", "success", True),
+        ("none", "dev", "refs/heads/main", "success", False),
+        ("api_product_lifecycle", "dev", "refs/heads/main", "success", False),
+        (recorded["product_cases"], "prod", "refs/heads/main", "success", False),
+        (recorded["product_cases"], "dev", "refs/heads/other", "success", False),
+        (recorded["product_cases"], "dev", "refs/heads/main", "failure", False),
+    ):
+        condition = expression
+        for reference, value in {
+            "always()": True,
+            "github.ref": ref,
+            "inputs.environment": environment,
+            "inputs.product_cases": selection,
+            "needs.product-acceptance.result": acceptance,
+            "needs.product-acceptance-guard.result": "success",
+            "needs.product-cli-evidence.result": "success",
+        }.items():
+            condition = condition.replace(reference, repr(value))
+        assert bool(eval(condition.replace("&&", "and").replace("||", "or"), {"__builtins__": {}})) is eligible
+    for change in ({"product_recovery_hold": "true"}, {"environment": "prod"}, {"product_cases": "none"}):
+        assert not actions_routes._inputs_match_defaults({**recorded, **change}, defaults, product_cases=provider.issued.product_cases)
+    with pytest.raises(HTTPException):
+        await actions_routes._perform(None, None, workflow="gateway-deploy.yml", run_id=None, inputs={"product_recovery_hold": "true"})
+
+
 @pytest.mark.parametrize(
     "field,value",
     [

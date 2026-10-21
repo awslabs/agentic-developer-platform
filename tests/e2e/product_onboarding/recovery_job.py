@@ -13,14 +13,21 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--expected-revision", required=True)
     parser.add_argument("--cases", required=True)
+    parser.add_argument("--hold-for-rollback", action="store_true")
     args = parser.parse_args(argv)
     live.select(args.cases)
     if args.cases not in PROTECTED_SELECTIONS:
         raise ValueError(
             "Protected recovery requires a reviewed ordered Product selection"
         )
+    if args.hold_for_rollback and args.cases != "api_product_lifecycle":
+        raise ValueError("Product recovery hold is limited to the isolated lifecycle")
     run_id = live.workflow_run_id()
-    cfg = {**live.resolved_config(args.expected_revision), "product_cases": args.cases}
+    cfg = {
+        **live.resolved_config(args.expected_revision),
+        "product_cases": args.cases,
+        **({"hold_for_rollback": True} if args.hold_for_rollback else {}),
+    }
     aws = ports.default_ports(cfg)["aws"]
     result = product_execution.recover(cfg, run_id, aws)
     if result["cleanup_verified"] is not True:

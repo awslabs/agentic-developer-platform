@@ -41,7 +41,9 @@ def fixture(directory):
 # Deploy/apply workflows (and the reusable workflows only they call) run on the
 # dedicated pool; .github/runner-pools.json is the single pin shared with the
 # automation trust contract and the CI evidence test.
-DEPLOY_POOL_WORKFLOWS = frozenset(json.loads((ROOT / '.github/runner-pools.json').read_text())['arc-runner-deploy'])
+RUNNER_POOLS = json.loads((ROOT / '.github/runner-pools.json').read_text())
+DEPLOY_POOL_WORKFLOWS = frozenset(RUNNER_POOLS['arc-runner-deploy'])
+DEPLOY_POOL_JOBS = RUNNER_POOLS['arc-runner-deploy-jobs']
 
 
 class ReleaseContracts(unittest.TestCase):
@@ -413,7 +415,7 @@ class ReleaseContracts(unittest.TestCase):
                         self.assertEqual(job['permissions'], {'contents': 'read'})
                         self.assertNotIn('environment', job)
                         self.assertNotIn('secrets.', yaml.safe_dump(job))
-                    elif path.name in DEPLOY_POOL_WORKFLOWS:
+                    elif path.name in DEPLOY_POOL_WORKFLOWS or name in DEPLOY_POOL_JOBS.get(path.name, []):
                         # Deploy/apply workflows (and the reusable workflows only they
                         # call) run on the dedicated pool so a rollout tail never
                         # queues behind CI shards (modules/deploy-runner-pool).

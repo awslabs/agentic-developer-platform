@@ -88,6 +88,14 @@ def observe(cfg, inventory, aws):
             "product_profile_enabled": receipt.product_profile_enabled,
             "product_onboarding_enabled": receipt.product_onboarding_enabled,
             "observation_ref": "runtime:sha256:" + observation_hash,
+            "release_ref": reference,
+            "release_hash": digest,
+            "target": {
+                "account_id": expected["account"],
+                "region": expected["region"],
+                "resource_id": required["resource_id"],
+                "repository_id": expected["repository_id"],
+            },
             "runtime_receipt": observed,
             "release_artifact": release.model_dump(mode="json"),
         }

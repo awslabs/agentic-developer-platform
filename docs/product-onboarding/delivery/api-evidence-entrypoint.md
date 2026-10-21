@@ -109,6 +109,54 @@ still requires all three cases, the installed V03 report and D01 release evidenc
 Offline checks exercise the actual Product routes and protected retirement with
 local database and identity fixtures; they do not establish live acceptance.
 
+## D01 release grading and compatible recovery
+
+The native operations dispatcher selects the exact combined `product_cases`
+inventory above on the maintained Gateway deployment. That accepted selection
+also selects compatible recovery on reviewed main in the protected dev scope;
+there is no separate recovery-enable input or per-release setup gate. Ordinary
+deployments with `product_cases=none` do not run it. The dispatcher supplies only
+the admitted selection and `adp_correlation`, `adp_source_revision`, and
+`adp_definition_revision`; arbitrary workflow inputs remain rejected. Matching-run
+adoption checks those same reviewed inputs. This is not authority for a different
+target or an arbitrary rollback artifact.
+
+The preliminary grader succeeds only when C01/C02 pass against the independently
+observed signed release and installed CLI. Its report still says `incomplete`,
+with C03/C04 `NOT_RUN`. After independent owned cleanup, a private binding makes
+that exact source, workflow revision, run attempt, image and target eligible for
+the separate held fixture. The callable recovery workflow requalifies the signed
+baseline, immutable source tags, reviewed ancestry floors and actual schema before
+any switch. It quiesces Product admissions, switches the compatible image, verifies
+the original Product/history/idempotency receipt, then restores the candidate and
+verifies idempotency replay. Unsupported onboarding stays disabled; no down
+migration or database mutation shortcut is used.
+
+The maintained restoration job makes at most three attempts with five-second
+delays, within its 30-minute job bound. Independent readback jobs are bounded to
+20 minutes; the final cleanup job to 35 minutes. A failed intermediate switch or
+readback still enters the restoration path after a retained restore intent, and
+owned cleanup runs regardless. Restoration or cleanup failure fails the workflow;
+compensating restoration alone cannot turn an interrupted rollback into a pass.
+Do not start concurrent out-of-band recovery against the held owner.
+
+Final grading consumes the original private C01/C02 report, ordered quiesced,
+baseline and restored-candidate observations, the exact owned retirement receipt,
+and the completed cleanup manifest. Only that complete same-attempt chain makes
+C03/C04 pass. Missing, stale, wrong-target or failed evidence exits nonzero. The
+required final step runs even after cleanup failure and retains an incomplete
+result rather than suppressing the failure.
+
+The private state prefix is `cli-uplift-eval/state/product-runs/<run-id>/`, where
+`<run-id>` is `product-<workflow-run-id>-<attempt>`. It retains
+`preliminary-grades.json`, `accepted-release.json`, `recovery.json` (including
+successful owned cleanup), and `final-grades.json`. The final report is also
+published through the existing private evidence uploader as artifact
+`product-d01-final`, file `test-results/product-d01-final.json`. Owner sessions
+and raw recovery state are not uploaded. Local synthetic composition tests prove
+the grading and refusal paths, not live rollback acceptance; actual qualification
+remains with the post-merge deployment owner.
+
 ## One human B01 decision
 
 After the assigned verification owner has published the **actual** combined

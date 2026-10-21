@@ -527,6 +527,12 @@ def _run_worker(ssm, cfg, install):
                 or payload.get("product_run_id") != workflow_id
                 or payload.get("workflow_run_id") != workflow_id
                 or payload.get("product_cases") != cfg.get("product_cases")
+                or payload.get("hold_for_rollback", False)
+                is not cfg.get("hold_for_rollback", False)
+                or (
+                    cfg.get("hold_for_rollback") is True
+                    and cfg.get("product_cases") != "api_product_lifecycle"
+                )
                 or (
                     "api_denial_oracle" in payload.get("product_cases", "").split(",")
                     and (
@@ -881,13 +887,41 @@ def _run_worker(ssm, cfg, install):
                     )
                 )
                 or not isinstance(retired, dict)
-                or retired.get("fixture_removed") is not True
-                or retired.get("run_id") != payload["product_run_id"]
-                or any(
-                    not isinstance(lifecycle.get(field), str)
-                    or not lifecycle[field]
-                    or lifecycle[field] != retired.get(field)
-                    for field in ("product_id", "project_id")
+                or (
+                    payload.get("hold_for_rollback") is True
+                    and (
+                        retired != {"fixture_removed": False}
+                        or not isinstance(document.get("held"), dict)
+                        or document["held"].get("run_id") != payload["product_run_id"]
+                        or document["held"].get("source_revision")
+                        != cfg["expected_revision"]
+                        or any(
+                            document["held"].get(field) != lifecycle.get(field)
+                            for field in ("product_id", "project_id")
+                        )
+                        or any(
+                            not isinstance(document["held"].get(field), str)
+                            or not document["held"][field]
+                            for field in (
+                                "history_ref",
+                                "idempotency_receipt",
+                                "idempotency_key",
+                            )
+                        )
+                    )
+                )
+                or (
+                    payload.get("hold_for_rollback") is not True
+                    and (
+                        retired.get("fixture_removed") is not True
+                        or retired.get("run_id") != payload["product_run_id"]
+                        or any(
+                            not isinstance(lifecycle.get(field), str)
+                            or not lifecycle[field]
+                            or lifecycle[field] != retired.get(field)
+                            for field in ("product_id", "project_id")
+                        )
+                    )
                 )
             ):
                 raise ports_module.PortError(

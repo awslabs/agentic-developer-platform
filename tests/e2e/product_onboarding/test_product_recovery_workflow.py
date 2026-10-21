@@ -3,6 +3,8 @@
 import hashlib
 import io
 import json
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -449,6 +451,10 @@ def test_terminated_instance_recovers_only_the_original_product(
         assert any(item["kind"] == "product_fixture" for item in manifest.outstanding())
     else:
         mapping["cleanup"](ctx)
+        assert ctx["document"]["product_cleanup_receipt"] == {
+            "run_id": RUN_ID, "fixture_removed": True,
+            "product_id": "owned-product", "project_id": "owned-project",
+        }
         assert not any(
             item["kind"] == "product_fixture" for item in manifest.outstanding()
         )
@@ -650,3 +656,140 @@ def test_recovery_workflow_runs_independently_and_never_falls_back_to_live_outpu
     output = workflow[True]["workflow_call"]["outputs"]["cleanup_ok"]["value"]
     assert "jobs.recover_product.outputs.cleanup_ok == 'true'" in output
     assert "inputs.product_cases == '' || inputs.product_cases == 'none'" in output
+
+
+def test_protected_recovery_is_opt_in_after_verified_dev_release_checks():
+    deploy = yaml.safe_load((ROOT / ".github/workflows/gateway-deploy.yml").read_text())
+    assert "product_recovery_hold" not in deploy[True]["workflow_dispatch"]["inputs"]
+    call = deploy["jobs"]["product-recovery"]
+    assert call["needs"] == ["product-acceptance-guard", "product-cli-evidence", "product-acceptance"]
+    assert "product_recovery_hold" not in call["if"]
+    assert "always()" in call["if"]
+    assert "needs.product-acceptance-guard.result == 'success'" in call["if"]
+    assert "needs.product-cli-evidence.result == 'success'" in call["if"]
+    assert "needs.product-acceptance.result == 'success'" in call["if"]
+    assert "refs/heads/main" in call["if"]
+    assert "inputs.product_cases == 'api_product_lifecycle,api_denial_oracle,api_recovery_cleanup'" in call["if"]
+    assert "(inputs.environment || 'dev') == 'dev'" in call["if"]
+    assert call["uses"] == "./.github/workflows/gateway-product-recovery.yml"
+    assert call["with"]["expected_revision"] == "${{ inputs.adp_source_revision }}"
+
+
+def test_automatic_identity_is_durable_only_after_signed_checks_and_owned_cleanup():
+    workflow = yaml.safe_load((ROOT / ".github/workflows/gateway-live-tests.yml").read_text())
+    live_steps = workflow["jobs"]["live"]["steps"]
+    published = next(index for index, step in enumerate(live_steps) if step.get("id") == "published_evidence")
+    staged = next(index for index, step in enumerate(live_steps) if "product_automatic_identity stage" in step.get("run", ""))
+    assert published < staged
+    assert "steps.published_evidence.outcome == 'success'" in live_steps[staged]["if"]
+    assert "steps.product_packet.outcome == 'success'" in live_steps[staged]["if"]
+    assert "--grades test-results/product-d01-cases.json" in live_steps[staged]["run"]
+    recovery_steps = workflow["jobs"]["recover_product"]["steps"]
+    retired = next(index for index, step in enumerate(recovery_steps) if step.get("id") == "recover")
+    finalized = next(index for index, step in enumerate(recovery_steps) if "product_automatic_identity complete" in step.get("run", ""))
+    assert retired < finalized
+    held_steps = yaml.safe_load((ROOT / ".github/workflows/gateway-product-recovery.yml").read_text())["jobs"]["hold"]["steps"]
+    verified = next(index for index, step in enumerate(held_steps) if "product_automatic_identity verify" in step.get("run", ""))
+    created = next(index for index, step in enumerate(held_steps) if "--hold-for-rollback" in step.get("run", ""))
+    assert verified < created
+
+
+def test_protected_recovery_orders_private_cross_job_readbacks_and_compensation():
+    workflow = yaml.safe_load((ROOT / ".github/workflows/gateway-product-recovery.yml").read_text())
+    jobs = workflow["jobs"]
+    assert set(jobs) == {
+        "hold", "handoff", "quiesce", "read_quiesced", "baseline",
+        "read_baseline", "prepare_restore", "restore", "read_candidate", "cleanup",
+    }
+    assert "--hold-for-rollback" in str(jobs["hold"]["steps"])
+    assert "product_recovery_handoff" in str(jobs["handoff"]["steps"])
+    assert jobs["handoff"]["needs"] == "hold"
+    for phase, upstream in (("quiesce", "handoff"), ("baseline", ["handoff", "read_quiesced"]), ("restore", ["handoff", "prepare_restore"])):
+        job = jobs[phase]
+        assert job["environment"] == "adp-gateway-deploy-dev"
+        assert job["permissions"]["id-token"] == "write"
+        assert job["needs"] == upstream
+        assert "./.github/actions/trusted-deployment" in str(job["steps"])
+        assert "toJSON(needs.handoff.outputs)" in str(job["steps"])
+        assert f"--phase {'candidate' if phase == 'restore' else phase}" in str(job["steps"])
+        assert "product-recovery-control.py" in str(job["steps"])
+    for phase, upstream, choice in (("read_quiesced", "quiesce", "quiesced"), ("read_baseline", "baseline", "baseline"), ("read_candidate", "restore", "candidate")):
+        job = jobs[phase]
+        assert job["environment"] == "dev"
+        assert job["needs"] == upstream
+        assert f"--choice {choice}" in str(job["steps"])
+        assert "product_recovery_observation" in str(job["steps"])
+    assert "always()" in jobs["prepare_restore"]["if"]
+    assert "needs.quiesce.result != 'skipped'" in jobs["prepare_restore"]["if"]
+    assert "--choice restore-intent" in str(jobs["prepare_restore"]["steps"])
+    assert "needs.prepare_restore.result == 'success'" in jobs["restore"]["if"]
+    assert "always()" in jobs["cleanup"]["if"]
+    assert "--hold-for-rollback" in str(jobs["cleanup"]["steps"])
+    assert "needs.read_candidate.result" in str(jobs["cleanup"]["steps"])
+    assert "steps.retire.outputs.cleanup_ok" in str(jobs["cleanup"]["steps"])
+    assert not any("upload" in str(job["steps"]) for name, job in jobs.items() if name != "cleanup")
+    steps = jobs["cleanup"]["steps"]
+    final = next(index for index, step in enumerate(steps) if "product_d01_finalization" in step.get("run", ""))
+    assert final > next(index for index, step in enumerate(steps) if step.get("id") == "retire")
+    assert steps[final]["if"] == "always()"
+    assert steps[final + 1]["uses"] == "./.github/actions/upload-ci-evidence-s3"
+    assert steps[final + 1]["with"]["path"] == "test-results/product-d01-final.json"
+
+
+@pytest.mark.parametrize(
+    ("readback", "cleanup", "accepted"),
+    [("success", "true", True), ("failure", "true", False), ("skipped", "true", False), ("success", "false", False), ("success", "", False)],
+)
+def test_qualification_refuses_restoration_or_owned_cleanup_failure(readback, cleanup, accepted):
+    workflow = yaml.safe_load((ROOT / ".github/workflows/gateway-product-recovery.yml").read_text())
+    check = next(
+        step for step in workflow["jobs"]["cleanup"]["steps"]
+        if step.get("name") == "Refuse qualification without independent restoration and cleanup"
+    )
+    assert check["if"] == "always()"
+    result = subprocess.run(
+        ["bash", "-e", "-c", check["run"]],
+        env={**os.environ, "READBACK": readback, "CLEANUP": cleanup},
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+    assert (result.returncode == 0) is accepted
+
+
+@pytest.mark.parametrize(("failures", "accepted"), [(0, True), (2, True), (3, False)])
+def test_protected_restore_retries_only_within_original_attempt(tmp_path, failures, accepted):
+    workflow = yaml.safe_load((ROOT / ".github/workflows/gateway-product-recovery.yml").read_text())
+    restore = workflow["jobs"]["restore"]["steps"][-1]["run"]
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    (commands / "aws").write_text("#!/bin/sh\nexit 0\n")
+    (commands / "sleep").write_text("#!/bin/sh\nexit 0\n")
+    (commands / "python3").write_text(
+        "#!/bin/bash\n"
+        'count=$(cat "$COUNT_FILE" 2>/dev/null || echo 0)\n'
+        'count=$((count + 1))\n'
+        'printf "%s" "$count" > "$COUNT_FILE"\n'
+        'test "$count" -gt "$FAILURES"\n'
+    )
+    for command in commands.iterdir():
+        command.chmod(0o700)
+    count_file = tmp_path / "attempts"
+    result = subprocess.run(
+        ["bash", "-c", restore],
+        env={
+            **os.environ,
+            "PATH": f"{commands}:{os.environ['PATH']}",
+            "RUNNER_TEMP": str(tmp_path),
+            "BINDING": '{"run_id":"product-42-1"}',
+            "COUNT_FILE": str(count_file),
+            "FAILURES": str(failures),
+        },
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+    assert (result.returncode == 0) is accepted
+    assert count_file.read_text() == str(min(failures + 1, 3))

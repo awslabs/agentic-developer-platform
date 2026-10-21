@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import json
 import re
 
 import common
@@ -26,6 +28,12 @@ def run_selected(config, observe):
     )
     denial = "api_denial_oracle" in config["product_cases"].split(",")
     recovery = "api_recovery_cleanup" in config["product_cases"].split(",")
+    hold = config.get("hold_for_rollback") is True
+    common.require(
+        not hold or config["product_cases"] == "api_product_lifecycle",
+        "Product rollback hold requires one isolated lifecycle",
+    )
+    held = {}
     evaluation_id = config.get("evaluation_id")
     run_id = config.get("product_run_id")
     common.require(
@@ -254,6 +262,65 @@ def run_selected(config, observe):
         state = ProductState(config["work_dir"], run_id)
 
     execution_cases = "api_product_lifecycle" + (",api_denial_oracle" if denial else "")
+
+    def retain_owned(owned):
+        document, manifest = state.load(f"lifecycle-{run_id}")
+        lifecycle = owned.get("api_product_lifecycle") or {}
+        common.require(
+            isinstance(document, dict)
+            and isinstance(manifest, dict)
+            and owned.get("owned_manifest") == manifest
+            and document.get("receipt")
+            == {
+                "product_id": lifecycle.get("product_id"),
+                "project_id": lifecycle.get("project_id"),
+                "revision": 1,
+            }
+            and manifest.get("idempotency_key") == intent_key
+            and lifecycle.get("revision") == 2,
+            "Product rollback hold has no original owned create receipt",
+        )
+        path = (
+            f"/v1/products/{manifest['product_id']}/projects/{manifest['project_id']}"
+        )
+        with client_factory(session["access_token"]) as owner:
+            response = owner.get(path + "/changes")
+            history = (
+                response.json().get("items") if response.status_code == 200 else None
+            )
+        common.require(
+            isinstance(history, list)
+            and len(history) == 2
+            and [item.get("revision") for item in history] == [1, 2]
+            and all(
+                item.get("product_id") == manifest["product_id"]
+                and item.get("event_id")
+                for item in history
+            )
+            and len({item["event_id"] for item in history}) == 2,
+            "Product rollback hold has no complete original history",
+        )
+        held.update(
+            {
+                "run_id": run_id,
+                "product_id": manifest["product_id"],
+                "project_id": manifest["project_id"],
+                "tenant_id": tenant_id,
+                "actor_id": session["user_id"],
+                "source_revision": config["expected_revision"],
+                "history_ref": "sha256:"
+                + hashlib.sha256(
+                    json.dumps(history, sort_keys=True).encode()
+                ).hexdigest(),
+                "idempotency_key": intent_key,
+                "idempotency_receipt": "sha256:"
+                + hashlib.sha256(
+                    json.dumps(document["receipt"], sort_keys=True).encode()
+                ).hexdigest(),
+            }
+        )
+        return True
+
     results = live.run(
         execution_cases,
         config["expected_revision"],
@@ -262,9 +329,11 @@ def run_selected(config, observe):
         client_factory,
         cleanup,
         state_store=state,
+        retain_owned=retain_owned if hold else None,
     )
     common.require(
-        cleanup_evidence.get("success") is True, "Product cleanup was not verified"
+        hold or cleanup_evidence.get("success") is True,
+        "Product cleanup was not verified",
     )
     lifecycle = results["api_product_lifecycle"]
     if recovery:
@@ -276,7 +345,8 @@ def run_selected(config, observe):
     return {
         "results": {case: results[case] for case in config["product_cases"].split(",")},
         "lifecycle": lifecycle,
-        "cleanup": cleanup_evidence["detail"],
+        "cleanup": {"fixture_removed": False} if hold else cleanup_evidence["detail"],
+        **({"held": held} if hold else {}),
     }
 
 

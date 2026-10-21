@@ -9,7 +9,10 @@ from urllib.parse import quote
 from tests.e2e.cli_uplift import deployment_provenance as provenance
 
 
-def observe(aws, cfg, expected_revision):
+def observe(aws, cfg, expected_revision, *, profile_enabled=True):
+    provenance.require(
+        type(profile_enabled) is bool, "Product admissions expectation is invalid"
+    )
     selected = provenance.binding(cfg)
     record = {}
     revision = provenance.resolve(aws, cfg, record)
@@ -131,7 +134,7 @@ def observe(aws, cfg, expected_revision):
                 for item in env
                 if item.get("name") == "BG_PRODUCT_PROFILE_ENABLED"
             ]
-            == ["true"]
+            == [str(profile_enabled).lower()]
             and [
                 item.get("value")
                 for item in env

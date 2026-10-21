@@ -18,9 +18,12 @@ from cryptography.x509.oid import NameOID
 
 from src.proxy.metered_transport import MeteredHTTPTransport, MeteredProvenUnsentError, MeteredUnsentCancelled
 from tests.budget.test_metering_scope_admission import BODY, MODEL, admission_for, context, prepare
+from tests.proxy.test_mantle_metering_admission import metering_clock as metering_clock_fixture
 from tests.proxy.test_metered_transport import loopback
 
 pytest_plugins = ("tests.budget.test_metering_scope_admission",)
+
+metering_clock = metering_clock_fixture
 
 
 @asynccontextmanager
@@ -49,9 +52,11 @@ async def tls_loopback():
             yield url, received, arrived, release, ssl.create_default_context(cafile=str(certificate_path))
 
 
-@pytest.mark.parametrize("fault", ["cancelled", "expired", "pricing_changed"])
+@pytest.mark.parametrize("fault", ["cancelled", "expired", "wall_expired", "pricing_changed"])
 @pytest.mark.parametrize("second_arm_delay", [0, 1.1], ids=["immediate", "contended"])
-async def test_physical_send_and_durable_unsent_cancel_share_real_attempts(metering_db, journal, monkeypatch, fault, second_arm_delay):
+async def test_physical_send_and_durable_unsent_cancel_share_real_attempts(
+    metering_db, journal, metering_clock, monkeypatch, fault, second_arm_delay
+):
     async with tls_loopback() as (url, received, arrived, release, ssl_context):
         release.clear()
         admission, engine = admission_for(metering_db, journal)
@@ -82,6 +87,7 @@ async def test_physical_send_and_durable_unsent_cancel_share_real_attempts(meter
                     if first in completed:
                         await first
                     assert arrival in completed, "first metered request did not reach the loopback server"
+                    assert not first_permit.proven_unsent()
                     second_permit = await admission.arm(second_attempt, submitted=BODY, model=MODEL, destination=url)
                     second = asyncio.create_task(
                         transport.dispatch_once(client, client.build_request("POST", url, content=BODY), second_permit, model=MODEL, stream=False)
@@ -92,7 +98,10 @@ async def test_physical_send_and_durable_unsent_cancel_share_real_attempts(meter
                         second.cancel()
                         expected = MeteredUnsentCancelled
                     elif fault == "expired":
-                        await asyncio.sleep(1.05)
+                        metering_clock["monotonic"] = second_permit.monotonic_deadline
+                        expected = MeteredProvenUnsentError
+                    elif fault == "wall_expired":
+                        metering_clock["wall"] = second_permit.expires_at
                         expected = MeteredProvenUnsentError
                     else:
                         revision[0] = "changed-generation"
@@ -102,6 +111,7 @@ async def test_physical_send_and_durable_unsent_cancel_share_real_attempts(meter
                     with pytest.raises(expected) as outcome:
                         await asyncio.wait_for(second, 2)
                     assert outcome.value.permit is second_permit
+                    assert second_permit.proven_unsent()
                     assert received == [BODY]
                     await admission.cancel_armed_unsent(second_attempt, outcome.value)
                 finally:

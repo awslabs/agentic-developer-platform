@@ -5,6 +5,7 @@ import json
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from time import monotonic
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -74,6 +75,23 @@ def journal():
         client.create_bucket(Bucket="metering-test")
         client.put_bucket_versioning(Bucket="metering-test", VersioningConfiguration={"Status": "Enabled"})
         yield client, ImmutableMeteringJournal("metering-test", region="us-east-1", client=client)
+
+
+@pytest.fixture
+def metering_clock(metering_db, monkeypatch):
+    """Control permit expiry without changing event-loop or settlement deadlines."""
+    from src.budget import metering_admission
+
+    clock = {"wall": datetime.now(UTC), "monotonic": monotonic()}
+
+    class MeteringDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock["wall"].astimezone(tz)
+
+    monkeypatch.setattr(metering_admission, "datetime", MeteringDateTime)
+    monkeypatch.setattr(metering_admission, "monotonic", lambda: clock["monotonic"])
+    return clock
 
 
 def quote(body):
@@ -248,9 +266,9 @@ def test_admission_and_final_receipt_precede_success_for_both_responses_modes(me
         asyncio.run(engine.dispose())
 
 
-@pytest.mark.parametrize("failure", ["gate", "admission", "arm", "final"])
+@pytest.mark.parametrize("failure", ["gate", "admission", "arm", "final", "wall_expiry", "monotonic_expiry"])
 @pytest.mark.parametrize("stream", [False, True])
-def test_admission_and_receipt_fail_closed_on_real_route(metering_db, context, journal, failure, stream):
+def test_admission_and_receipt_fail_closed_on_real_route(metering_db, context, journal, metering_clock, monkeypatch, failure, stream):
     import psycopg2
 
     client, store = journal
@@ -273,16 +291,28 @@ def test_admission_and_receipt_fail_closed_on_real_route(metering_db, context, j
     service, admission, engine, route = service_for(metering_db, store, context, provider)
     if failure == "arm":
         admission.arm = AsyncMock(side_effect=MeteringAdmissionError("stale revision"))
+    if failure in {"wall_expiry", "monotonic_expiry"}:
+        dispatch_once = service._metered_transport.dispatch_once
+
+        async def expire_before_handoff(*args, **kwargs):
+            if failure == "wall_expiry":
+                metering_clock["wall"] += timedelta(seconds=2)
+            else:
+                metering_clock["monotonic"] += 2
+            return await dispatch_once(*args, **kwargs)
+
+        monkeypatch.setattr(service._metered_transport, "dispatch_once", expire_before_handoff)
     try:
         original = json.dumps({"model": MODEL, "input": "hello", "max_output_tokens": 20, "stream": stream}).encode()
         context._policy_quote = quote(original)
         response = route.post("/openai/v1/responses", content=original, headers={"Content-Type": "application/json"})
-        if failure in {"gate", "admission", "arm"}:
-            assert response.status_code == 503
+        if failure != "final":
+            assert response.status_code == 503, response.text
             assert not calls
         else:
-            assert response.status_code == (200 if stream else 502)
+            assert response.status_code == (200 if stream else 502), response.text
             assert len(calls) == 1
+            store.write_final.assert_awaited_once()
             if stream:
                 assert b"event: error" in response.content
                 assert b"usage_settlement_unconfirmed" in response.content
@@ -293,6 +323,10 @@ def test_admission_and_receipt_fail_closed_on_real_route(metering_db, context, j
             assert rows(metering_db) == []
         else:
             assert rows(metering_db)[-1][5] is None
+            if failure in {"wall_expiry", "monotonic_expiry"}:
+                assert response.json()["error"] == "metering_dispatch_unavailable"
+                assert rows(metering_db)[-1][1] == "dispatch_armed"
+                assert service._log_usage.await_count == 0
             if failure == "final":
                 assert rows(metering_db)[-1][1] == "unknown"
                 denied = route.post("/openai/v1/responses", content=original, headers={"Content-Type": "application/json"})
@@ -360,7 +394,10 @@ def test_delegated_attribution_does_not_authorize_another_tenant(metering_db, co
 
 
 @pytest.mark.parametrize("settlement_succeeds", [True, False])
-async def test_receipted_settlement_runs_after_http_and_shutdown_drain_is_bounded(metering_db, context, journal, settlement_succeeds):
+@pytest.mark.parametrize("admission_delay_seconds", [0, 1.1])
+async def test_receipted_settlement_runs_after_http_and_shutdown_drain_is_bounded(
+    metering_db, context, journal, metering_clock, settlement_succeeds, admission_delay_seconds
+):
     from src.proxy.mantle_service import drain_usage_finalizers
 
     client, store = journal
@@ -375,6 +412,13 @@ async def test_receipted_settlement_runs_after_http_and_shutdown_drain_is_bounde
         started = asyncio.Event()
         release = asyncio.Event()
         service, _, engine, _route = service_for(metering_db, store, context, provider)
+        prepare = service._metering.prepare
+
+        async def delayed_prepare(**kwargs):
+            await asyncio.sleep(admission_delay_seconds)
+            return await prepare(**kwargs)
+
+        service._metering.prepare = delayed_prepare
 
         async def delayed_sql(*_args, **_kwargs):
             started.set()
@@ -387,13 +431,13 @@ async def test_receipted_settlement_runs_after_http_and_shutdown_drain_is_bounde
         request_id = f"settlement-{settlement_succeeds}-{streaming}"
         try:
             async with service._http_client:
-                response = await asyncio.wait_for(service.create_response(body, context, stream=streaming, model=MODEL, request_id=request_id), 1)
+                response = await asyncio.wait_for(service.create_response(body, context, stream=streaming, model=MODEL, request_id=request_id), 10)
                 if streaming:
-                    response_body = await asyncio.wait_for(consume(response), 1)
+                    response_body = await asyncio.wait_for(consume(response), 10)
                     assert b"response.completed" in response_body
                 else:
                     assert response.status_code == 200
-                await asyncio.wait_for(started.wait(), 1)
+                await asyncio.wait_for(started.wait(), 10)
                 pending = [row for row in rows(metering_db) if row[0] == request_id][0]
                 assert pending[1] == "dispatch_armed"
                 assert object_at(client, pending[4], pending[5])["usage"] == USAGE

@@ -1,5 +1,5 @@
 {
-  "_comment": "Which workflows run on the dedicated deployment pool (modules/agent-factory/infra/modules/deploy-runner-pool). Everything else runs on arc-runner-org. Read by platform/scripts/tests/test_release.py, platform/automation-infra/tests/test_trust_contract.py and .github/scripts/tests/test_ci_evidence_s3.py; a workflow listed here must never be a pull-request check.",
+  "_comment": "Which workflows and exact jobs run on the dedicated deployment pool (modules/agent-factory/infra/modules/deploy-runner-pool). Unlisted jobs run on arc-runner-org. Read by platform/scripts/tests/test_release.py, platform/automation-infra/tests/test_trust_contract.py and .github/scripts/tests/test_ci_evidence_s3.py; deployment-pool entries must never be pull-request checks.",
   "arc-runner-deploy": [
     "_deploy-eks.yml",
     "agent-context-deploy.yml",
@@ -16,5 +16,12 @@
     "platform-deploy-mgmt-infra-apply.yml",
     "run-gateway-migrations.yml",
     "tools-facade-deploy.yml"
-  ]
+  ],
+  "arc-runner-deploy-jobs": {
+    "gateway-product-recovery.yml": [
+      "quiesce",
+      "baseline",
+      "restore"
+    ]
+  }
 }

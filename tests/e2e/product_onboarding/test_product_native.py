@@ -188,6 +188,10 @@ def test_native_producer_checks_selected_release_and_actual_runtime(
         assert result["database_heads"] == result["image_heads"] == ["head"]
         assert result["tick_verified"] and result["tick_digest"] == digest
         assert result["runtime_receipt"]["cli_manifest_sha256"] == "c" * 64
+        assert result["release_ref"] == "s3://private/release?versionId=1"
+        assert result["release_hash"] == hashlib.sha256(payload).hexdigest()
+        assert result["target"]["account_id"] == account
+        assert result["target"]["resource_id"] == "cluster/adp-gateway"
         assert constructor.call_args.kwargs == {
             "proof_invoke_url": cfg["internal_invoke_url"]
         }

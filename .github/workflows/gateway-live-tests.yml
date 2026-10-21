@@ -70,6 +70,18 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Verify reviewed Product source has complete main history
+        if: inputs.product_cases != '' && inputs.product_cases != 'none'
+        env:
+          PRODUCT_EXPECTED_REVISION: ${{ inputs.expected_revision }}
+        run: |
+          set -euo pipefail
+          [[ "$PRODUCT_EXPECTED_REVISION" =~ ^[a-f0-9]{40}$ ]]
+          git rev-parse --verify refs/remotes/origin/main^{commit} >/dev/null
+          git merge-base --is-ancestor "$PRODUCT_EXPECTED_REVISION" refs/remotes/origin/main
+          git merge-base --is-ancestor a044c73d98b6d89670b39d933581acaf2d163206 "$PRODUCT_EXPECTED_REVISION"
+          git merge-base --is-ancestor 7c59980125ae38e5e5558df8c636547fb64f3242 "$PRODUCT_EXPECTED_REVISION"
       - name: Assume gateway checks identity
         if: inputs.product_cases == '' || inputs.product_cases == 'none'
         uses: awslabs/agentic-developer-platform/.github/actions/trusted-checks@1c750b906b46b7806a2363a5e47dcfed92fac918
@@ -192,6 +204,13 @@ jobs:
           python -m tests.e2e.cli_uplift.product_cli_handoff load
           --dispatch test-results/product-v01-dispatch.json
           --output "$RUNNER_TEMP/product-profile-cli.private.json"
+      - name: Bind signed Gateway release to observed Product API and CLI
+        if: always() && inputs.product_cases != '' && inputs.product_cases != 'none'
+        run: >-
+          python -m tests.e2e.product_onboarding.product_d01_release
+          --dispatch-report test-results/product-v01-dispatch.json
+          --api-evidence test-results/product-v01-evidence.json
+          --output test-results/product-d01-release.json
       - name: Assemble selected B01 Product inputs
         if: always() && inputs.product_cases != '' && inputs.product_cases != 'none'
         run: >-
@@ -215,13 +234,42 @@ jobs:
           --output test-results/product-b01.json
           --cases "$PRODUCT_CASES" --expected-revision "$PRODUCT_EXPECTED_REVISION"
           --workflow-revision "$GITHUB_SHA"
+      - name: Qualify preliminary D01 API and CLI cases before recovery
+        if: always() && inputs.product_cases != '' && inputs.product_cases != 'none'
+        run: >-
+          python -m tests.e2e.product_onboarding.product_d01_cases
+          --preliminary
+          --inputs test-results/product-b01-inputs.json
+          --dispatch test-results/product-v01-dispatch.json
+          --packet test-results/product-b01.json
+          --release test-results/product-d01-release.json
+          --output test-results/product-d01-cases.json
       - uses: ./.github/actions/upload-ci-evidence-s3
+        id: published_evidence
         if: always()
         with:
           name: gateway-live-results
           path: test-results/
           if-no-files-found: error
           retention-days: 14
+      - name: Retain the signed automatic release eligible for recovery
+        if: >-
+          always() && inputs.product_cases == 'api_product_lifecycle,api_denial_oracle,api_recovery_cleanup' &&
+          steps.product.outcome == 'success' && steps.product_packet.outcome == 'success' &&
+          steps.published_evidence.outcome == 'success'
+        env:
+          CLI_UPLIFT_EVAL_STATE_BUCKET: ${{ vars.CLI_UPLIFT_EVAL_STATE_BUCKET }}
+          CLI_UPLIFT_EVAL_STATE_KMS_KEY_ID: ${{ vars.CLI_UPLIFT_EVAL_STATE_KMS_KEY_ID }}
+        run: >-
+          python -m tests.e2e.product_onboarding.product_automatic_identity stage
+          --expected-revision "${{ inputs.expected_revision }}"
+          --inputs test-results/product-b01-inputs.json
+          --dispatch test-results/product-v01-dispatch.json
+          --packet test-results/product-b01.json
+          --release test-results/product-d01-release.json
+          --api test-results/product-v01-evidence.json
+          --cli "$RUNNER_TEMP/product-profile-cli.private.json"
+          --grades test-results/product-d01-cases.json
       - name: Publish mutation boundary
         id: boundary
         if: always()
@@ -267,6 +315,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Verify protected Product recovery configuration
         env:
           EVAL_ROLE_ARN: ${{ secrets.AWS_CLI_UPLIFT_EVAL_ROLE_ARN }}
@@ -312,3 +361,10 @@ jobs:
         run: >-
           modules/gateway/.venv/bin/python -m tests.e2e.product_onboarding.recovery_job
           --expected-revision "$PRODUCT_EXPECTED_REVISION" --cases "$PRODUCT_CASES"
+      - name: Qualify automatic release only after independent owned cleanup
+        if: inputs.product_cases == 'api_product_lifecycle,api_denial_oracle,api_recovery_cleanup'
+        env:
+          CLI_UPLIFT_EVAL_STATE_KMS_KEY_ID: ${{ vars.CLI_UPLIFT_EVAL_STATE_KMS_KEY_ID }}
+        run: >-
+          modules/gateway/.venv/bin/python -m tests.e2e.product_onboarding.product_automatic_identity complete
+          --expected-revision "$PRODUCT_EXPECTED_REVISION"

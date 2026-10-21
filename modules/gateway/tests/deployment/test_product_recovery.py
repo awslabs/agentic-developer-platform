@@ -55,7 +55,7 @@ def gateway():
             assert candidate["metadata"]["resourceVersion"] == state["current"]["metadata"]["resourceVersion"]
             candidate["metadata"]["generation"] += 1
             candidate["metadata"]["resourceVersion"] = "2"
-            candidate["status"] = {"readyReplicas": 2, "observedGeneration": 2}
+            candidate["status"] = {"readyReplicas": 2, "observedGeneration": candidate["metadata"]["generation"]}
             state["current"] = candidate
             return ""
         if "rollout" in args:
@@ -142,3 +142,102 @@ def test_existing_gateway_workflow_uses_recovery_before_candidate_without_schema
     assert "else\n  python3 modules/gateway/scripts/migrate-before-rollout.py" in script
     assert "ADP_PRODUCT_COMPATIBLE_ROLLBACK_SOURCE" in release["env"]["ADP_APPROVED_ROLLBACK_SOURCE"]
     assert "product-recovery.json" in script
+
+
+CANDIDATE_IMAGE = "example.invalid/adp-gateway@sha256:" + "d" * 64
+
+
+def test_protected_candidate_quiesce_is_bounded_and_retryable(gateway):
+    original = copy.deepcopy(gateway["data"])
+    receipt = recovery.switch_compatible("dev", IMAGE, IMAGE, restore=False, quiesce=True, run=gateway["run"])
+    assert receipt["admissions_disabled"] is True
+    assert receipt["from_image_digest"] == receipt["to_image_digest"]
+    assert gateway["current"]["spec"]["template"]["spec"]["containers"][0]["env"][0]["value"] == "false"
+    assert gateway["data"] == original
+    gateway["calls"].clear()
+    recovery.switch_compatible("dev", IMAGE, IMAGE, restore=False, quiesce=True, run=gateway["run"])
+    assert not any("replace" in call for call in gateway["calls"])
+
+
+@pytest.mark.parametrize("tamper", ["wrong_image", "onboarding", "duplicate", "unready", "invalid_restore"])
+def test_protected_quiesce_refuses_changed_candidate(gateway, tamper):
+    deployment = gateway["current"]
+    container = deployment["spec"]["template"]["spec"]["containers"][0]
+    if tamper == "wrong_image":
+        container["image"] = CANDIDATE_IMAGE
+    elif tamper == "onboarding":
+        container["env"][1]["value"] = "true"
+    elif tamper == "duplicate":
+        container["env"].append(copy.deepcopy(container["env"][0]))
+    elif tamper == "unready":
+        deployment["status"]["readyReplicas"] = 0
+    with pytest.raises(ValueError):
+        recovery.switch_compatible("dev", IMAGE, IMAGE, restore=tamper == "invalid_restore", quiesce=True, run=gateway["run"])
+    assert not any("replace" in call for call in gateway["calls"])
+
+
+def test_protected_switch_and_idempotent_candidate_restoration(gateway):
+    current = gateway["current"]["spec"]["template"]["spec"]["containers"][0]
+    current["env"][0]["value"] = "false"
+    receipt = recovery.switch_compatible("dev", IMAGE, CANDIDATE_IMAGE, restore=False, run=gateway["run"])
+    assert receipt["admissions_enabled"] is False
+    assert gateway["current"]["spec"]["template"]["spec"]["containers"][0]["image"] == CANDIDATE_IMAGE
+    recovery.switch_compatible("dev", CANDIDATE_IMAGE, IMAGE, restore=True, run=gateway["run"])
+    gateway["calls"].clear()
+    recovery.switch_compatible("dev", CANDIDATE_IMAGE, IMAGE, restore=True, run=gateway["run"])
+    assert not any("replace" in call for call in gateway["calls"])
+    assert gateway["current"]["spec"]["template"]["spec"]["containers"][0]["env"][0]["value"] == "true"
+
+
+@pytest.mark.parametrize("tamper", ["wrong_image", "admissions", "onboarding", "duplicate", "unready"])
+def test_protected_switch_refuses_stale_or_unready_baseline(gateway, tamper):
+    deployment = gateway["current"]
+    container = deployment["spec"]["template"]["spec"]["containers"][0]
+    container["env"][0]["value"] = "false"
+    if tamper == "wrong_image":
+        container["image"] = "example.invalid/adp-gateway@sha256:" + "e" * 64
+    elif tamper == "admissions":
+        container["env"][0]["value"] = "true"
+    elif tamper == "onboarding":
+        container["env"][1]["value"] = "true"
+    elif tamper == "duplicate":
+        container["env"].append(copy.deepcopy(container["env"][0]))
+    else:
+        deployment["status"]["readyReplicas"] = 1
+    with pytest.raises(ValueError):
+        recovery.switch_compatible("dev", IMAGE, CANDIDATE_IMAGE, restore=False, run=gateway["run"])
+    assert not any("replace" in call for call in gateway["calls"])
+
+
+def test_protected_switch_restores_from_interrupted_unready_baseline(gateway):
+    deployment = gateway["current"]
+    deployment["status"]["readyReplicas"] = 0
+    deployment["spec"]["template"]["spec"]["containers"][0]["env"][0]["value"] = "false"
+    receipt = recovery.switch_compatible("dev", IMAGE, CANDIDATE_IMAGE, restore=True, run=gateway["run"])
+    assert receipt["admissions_enabled"] is True
+    assert any("replace" in call for call in gateway["calls"])
+
+
+def test_interrupted_baseline_switch_is_resumed_then_candidate_restored(gateway):
+    gateway["current"]["spec"]["template"]["spec"]["containers"][0]["env"][0]["value"] = "false"
+    original_run = gateway["run"]
+    attempts = 0
+
+    def interrupted(args, payload=None):
+        nonlocal attempts
+        if "rollout" in args and attempts == 0:
+            attempts += 1
+            gateway["current"]["status"]["readyReplicas"] = 0
+            raise TimeoutError("interrupted baseline readiness")
+        if "rollout" in args:
+            gateway["current"]["status"]["readyReplicas"] = 2
+        return original_run(args, payload)
+
+    with pytest.raises(TimeoutError):
+        recovery.switch_compatible("dev", IMAGE, CANDIDATE_IMAGE, restore=False, run=interrupted)
+    assert gateway["current"]["spec"]["template"]["spec"]["containers"][0]["image"] == CANDIDATE_IMAGE
+    assert gateway["current"]["spec"]["template"]["spec"]["containers"][0]["env"][0]["value"] == "false"
+    recovery.switch_compatible("dev", IMAGE, CANDIDATE_IMAGE, restore=False, run=interrupted)
+    assert sum("replace" in call for call in gateway["calls"]) == 1
+    recovery.switch_compatible("dev", CANDIDATE_IMAGE, IMAGE, restore=True, run=interrupted)
+    assert gateway["current"]["spec"]["template"]["spec"]["containers"][0]["env"][0]["value"] == "true"

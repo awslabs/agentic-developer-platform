@@ -344,3 +344,110 @@ def test_incomplete_revocation_refuses_before_denial(owned, monkeypatch):
         live.run(
             "api_denial_oracle", SOURCE, owned, lambda: SOURCE, object(), lambda _: None
         )
+
+def test_release_hold_requires_isolated_lifecycle_before_mutation(
+    owned, state_store, monkeypatch
+):
+    monkeypatch.setattr(
+        live, "api_product_lifecycle", lambda *a, **kw: pytest.fail("mutation started")
+    )
+    with pytest.raises(ValueError, match="isolated Product lifecycle"):
+        live.run(
+            "api_product_lifecycle,api_denial_oracle",
+            SOURCE,
+            owned,
+            lambda: pytest.fail("observation started"),
+            object(),
+            lambda _: None,
+            state_store=state_store,
+            retain_owned=lambda _: True,
+        )
+
+
+def test_release_hold_retains_verified_manifest_without_cleanup(owned, monkeypatch):
+    manifest = {
+        "run_id": owned["run_id"],
+        "tenant_id": owned["tenant_id"],
+        "actor_id": owned["actor_id"],
+        "source_revision": SOURCE,
+        "idempotency_key": "product-create-originalkey",
+        "product_id": "owned-product",
+        "project_id": "owned-project",
+    }
+    document = {
+        **manifest,
+        "receipt": {"product_id": "owned-product", "project_id": "owned-project"},
+    }
+    store = SimpleNamespace(
+        load=lambda _: (document, manifest), save=lambda *_args, **_kwargs: True
+    )
+    monkeypatch.setattr(
+        live, "api_product_lifecycle", lambda *a, **kw: {"product_id": "owned-product"}
+    )
+    held, cleaned = [], []
+    assert live.run(
+        "api_product_lifecycle",
+        SOURCE,
+        owned,
+        lambda: SOURCE,
+        object(),
+        cleaned.append,
+        state_store=store,
+        retain_owned=lambda receipt: held.append(receipt) or True,
+    ) == {"api_product_lifecycle": {"product_id": "owned-product"}}
+    assert held == [
+        {
+            "api_product_lifecycle": {"product_id": "owned-product"},
+            "owned_manifest": manifest,
+        }
+    ]
+    assert cleaned == []
+
+
+@pytest.mark.parametrize("fail", ["case", "hold"])
+def test_failed_release_hold_retires_original_owned_fixture(owned, monkeypatch, fail):
+    manifest = {
+        "run_id": owned["run_id"],
+        "tenant_id": owned["tenant_id"],
+        "actor_id": owned["actor_id"],
+        "source_revision": SOURCE,
+        "idempotency_key": "product-create-originalkey",
+    }
+    store = SimpleNamespace(
+        load=lambda _: ({**manifest, "receipt": None}, manifest),
+        save=lambda *_args, **_kwargs: True,
+    )
+    if fail == "case":
+        monkeypatch.setattr(
+            live,
+            "api_product_lifecycle",
+            lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("case failed")),
+        )
+    else:
+        monkeypatch.setattr(
+            live,
+            "api_product_lifecycle",
+            lambda *a, **kw: {"product_id": "owned-product"},
+        )
+    cleaned = []
+    with pytest.raises(RuntimeError, match="case failed|hold failed"):
+        live.run(
+            "api_product_lifecycle",
+            SOURCE,
+            owned,
+            lambda: SOURCE,
+            object(),
+            cleaned.append,
+            state_store=store,
+            retain_owned=lambda _: (_ for _ in ()).throw(RuntimeError("hold failed")),
+        )
+    assert cleaned == [
+        {
+            "owned_manifest": manifest,
+            **(
+                {"api_product_lifecycle": {"product_id": "owned-product"}}
+                if fail == "hold"
+                else {}
+            ),
+        }
+    ]

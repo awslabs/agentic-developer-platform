@@ -224,7 +224,9 @@ def test_missing_irsa_never_falls_back_to_deployment_credentials(monkeypatch):
 
 # Deploy workflows upload evidence from the dedicated deployment pool; the pin is
 # shared with the release and trust-contract tests.
-DEPLOY_POOL_WORKFLOWS = frozenset(json.loads((ROOT / '.github/runner-pools.json').read_text())['arc-runner-deploy'])
+RUNNER_POOLS = json.loads((ROOT / '.github/runner-pools.json').read_text())
+DEPLOY_POOL_WORKFLOWS = frozenset(RUNNER_POOLS['arc-runner-deploy'])
+DEPLOY_POOL_JOBS = RUNNER_POOLS['arc-runner-deploy-jobs']
 
 
 def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
@@ -253,13 +255,14 @@ def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
     }
     actual = {}
     for path in (ROOT / '.github/workflows').glob('*.yml'):
-        for job in yaml.safe_load(path.read_text()).get('jobs', {}).values():
+        for job_name, job in yaml.safe_load(path.read_text()).get('jobs', {}).items():
             for step in job.get('steps', []):
                 uses = step.get('uses', '')
                 if uses.startswith('actions/upload-artifact@'):
                     actual.setdefault(path.name, set()).add(step['with']['name'])
                 if uses.endswith('/upload-ci-evidence-s3'):
-                    expected_pool = 'arc-runner-deploy' if path.name in DEPLOY_POOL_WORKFLOWS else 'arc-runner-org'
+                    deploy_pool = path.name in DEPLOY_POOL_WORKFLOWS or job_name in DEPLOY_POOL_JOBS.get(path.name, [])
+                    expected_pool = 'arc-runner-deploy' if deploy_pool else 'arc-runner-org'
                     assert job['runs-on'] == expected_pool
                     assert str(step['with'].get('retention-days', 90)) in {'7', '14', '90'}
     assert actual == handoffs

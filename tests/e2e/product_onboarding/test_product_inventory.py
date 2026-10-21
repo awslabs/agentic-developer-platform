@@ -131,6 +131,24 @@ def test_inventory_reads_every_serving_pod_without_exec_or_mutation(observed):
     assert all("/pods/" not in url and "/exec" not in url for url in calls)
 
 
+def test_recovery_observes_quiesced_source_and_every_serving_pod(observed):
+    aws, _, _, _, pod, _, calls = observed
+    pod["spec"]["containers"][0]["env"][0]["value"] = "false"
+    assert product_inventory.observe(aws, {}, SOURCE, profile_enabled=False)[
+        "pods"
+    ] == [{"uid": "pod-uid", "address": "10.1.1.10", "digest": DIGEST}]
+    assert len(calls) == 4
+    with pytest.raises(provenance.PortError, match="capability"):
+        product_inventory.observe(aws, {}, SOURCE)
+
+
+@pytest.mark.parametrize("invalid", ["false", 0, None])
+def test_recovery_requires_boolean_admissions_expectation(observed, invalid):
+    aws, *_ = observed
+    with pytest.raises(provenance.PortError, match="admissions expectation"):
+        product_inventory.observe(aws, {}, SOURCE, profile_enabled=invalid)
+
+
 @pytest.mark.parametrize(
     "failure",
     [

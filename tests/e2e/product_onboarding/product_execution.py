@@ -43,6 +43,10 @@ def build_stages(
         raise ValueError(
             "Product run needs the observed release and reviewed protected retirement route"
         )
+    if cfg.get("hold_for_rollback") is True and store is None:
+        raise ValueError(
+            "Product rollback hold requires a private durable recovery store"
+        )
     cfg = {**cfg, "product_run_id": workflow_run_id}
     wired = evaluator.wire(cfg, supplied)
     mapping = stages.build_stages(cfg, wired)
@@ -207,6 +211,7 @@ def build_stages(
             "product_v01",
             {
                 **selected,
+                "hold_for_rollback": cfg.get("hold_for_rollback", False),
                 "product_probe": proof,
                 "product_run_id": workflow_run_id,
                 "workflow_run_id": workflow_run_id,
@@ -259,6 +264,37 @@ def build_stages(
             raise ports.PortError(
                 "Product worker did not execute every selected API case"
             )
+        if cfg.get("hold_for_rollback") is True:
+            held = result.get("held")
+            lifecycle = result["results"].get("api_product_lifecycle") or {}
+            if (
+                selected_cases != ["api_product_lifecycle"]
+                or not isinstance(held, dict)
+                or result.get("cleanup") != {"fixture_removed": False}
+                or held.get("run_id") != workflow_run_id
+                or held.get("tenant_id") != workspace_id
+                or held.get("actor_id") != actor_session["user_id"]
+                or held.get("source_revision") != cfg["expected_revision"]
+                or held.get("idempotency_key") != intent_key
+                or any(
+                    held.get(field) != lifecycle.get(field)
+                    for field in ("product_id", "project_id")
+                )
+                or any(
+                    not re.fullmatch(r"sha256:[a-f0-9]{64}", str(held.get(field)))
+                    for field in ("history_ref", "idempotency_receipt")
+                )
+            ):
+                raise ports.PortError(
+                    "Product release hold has no durable original history or receipt"
+                )
+            ctx["document"]["product_evidence"] = {
+                "source_revision": cfg["expected_revision"],
+                "run_id": workflow_run_id,
+                "held": held,
+            }
+            store.save(ctx["evaluation_id"], ctx["document"], manifest.read())
+            return
         if result.get("cleanup", {}).get("fixture_removed") is not True:
             raise ports.PortError("Product retirement did not verify the owned fixture")
         if "api_recovery_cleanup" in selected_cases:
@@ -292,6 +328,19 @@ def build_stages(
 
     def cleanup_after_product(ctx):
         manifest = ctx["manifest"]
+        if (
+            cfg.get("hold_for_rollback") is True
+            and not recovering
+            and ctx["document"].get("product_evidence", {}).get("held")
+        ):
+            try:
+                state = manifest.read()
+                store.save(ctx["evaluation_id"], ctx["document"], state)
+                if store.load(ctx["evaluation_id"])[1] == state:
+                    return False
+            except Exception:
+                pass
+
         if store is not None and (
             any(
                 entry["kind"] in {"adp_org", "product_fixture"}
@@ -383,6 +432,7 @@ def build_stages(
                         "Product recovery retirement was not verified"
                     )
                 manifest.mark("product_fixture", workflow_run_id, "deleted")
+                ctx["document"]["product_cleanup_receipt"] = receipt
             except Exception:
                 ordinary_cleanup(ctx)
                 raise ports.PortError(
@@ -676,7 +726,12 @@ def recover(cfg, workflow_run_id, aws, *, store=None, supplied=None):
         store = statestore.default_store(cfg, aws)
     if store is None:
         raise ports.PortError("Product recovery requires encrypted durable state")
-    binding = store.product_run(workflow_run_id)
+    if cfg.get("hold_for_rollback") is True:
+        from .product_qualification_state import held_evaluation
+
+        binding = held_evaluation(store, workflow_run_id)
+    else:
+        binding = store.product_run(workflow_run_id)
     if not isinstance(binding, dict) or not isinstance(
         binding.get("evaluation_id"), str
     ):
@@ -791,13 +846,26 @@ def evaluate(cfg, inventory, workflow_run_id, aws, *, supplied=None, store=None)
         raise ports.PortError(
             "Product serving inventory changed after native observation"
         )
+    if cfg.get("hold_for_rollback") is True:
+        from .product_rollback_artifacts import qualify_baseline
+
+        candidate, baseline, baseline_ref = qualify_baseline(cfg, native, aws)
     if store is None:
         store = statestore.default_store(cfg, aws)
     recovery_available(store)
     evaluation_id = runner.new_evaluation_id(time.time(), os.urandom(16).hex())
-    store.bind_product_run(
-        workflow_run_id, recovery_binding(cfg, workflow_run_id, evaluation_id)
-    )
+    if cfg.get("hold_for_rollback") is True:
+        from .product_qualification_state import held_evaluation
+
+        held_evaluation(
+            store,
+            workflow_run_id,
+            recovery_binding(cfg, workflow_run_id, evaluation_id),
+        )
+    else:
+        store.bind_product_run(
+            workflow_run_id, recovery_binding(cfg, workflow_run_id, evaluation_id)
+        )
     cfg = {**cfg, "product_run_id": workflow_run_id}
     with tempfile.TemporaryDirectory(prefix="product-evaluation-") as root:
         work = Path(root)
@@ -828,7 +896,51 @@ def evaluate(cfg, inventory, workflow_run_id, aws, *, supplied=None, store=None)
         )
         document = runner.State(state_dir).read() or {}
         product = document.get("product_evidence") or {}
-        if (
+        if cfg.get("hold_for_rollback") is True:
+            retained, manifest = store.load(evaluation_id)
+            held = product.get("held")
+            outstanding = (
+                manifest.get("resources") if isinstance(manifest, dict) else None
+            )
+            if (
+                exit_code != 1
+                or document.get("cleanup_ok") is not False
+                or any(
+                    document.get("stages", {}).get(stage) != "complete"
+                    for stage in runner.STAGES
+                    if stage != "cleanup"
+                )
+                or document.get("stages", {}).get("cleanup") != "failed"
+                or document.get("product_run_id") != workflow_run_id
+                or product.get("source_revision") != cfg["expected_revision"]
+                or product.get("run_id") != workflow_run_id
+                or not isinstance(held, dict)
+                or held.get("run_id") != workflow_run_id
+                or manifest.get("prefix") != evaluation_id
+                or not isinstance(outstanding, list)
+                or not any(
+                    entry.get("kind") == "product_fixture"
+                    and entry.get("id") == workflow_run_id
+                    and entry.get("prefix") == evaluation_id
+                    and entry.get("status") == "pending"
+                    and entry.get("account") == str(cfg["platform_account"])
+                    and entry.get("region") == cfg["region"]
+                    and isinstance(entry.get("detail"), dict)
+                    and entry["detail"].get("tenant_id") == held.get("tenant_id")
+                    and entry["detail"].get("actor_id") == held.get("actor_id")
+                    and entry["detail"].get("idempotency_key")
+                    == held.get("idempotency_key")
+                    and entry["detail"].get("source_revision")
+                    == cfg["expected_revision"]
+                    for entry in outstanding
+                )
+                or not isinstance(retained, dict)
+                or retained.get("product_evidence") != product
+            ):
+                raise ports.PortError(
+                    "Product recovery hold is not durably owned and pending"
+                )
+        elif (
             exit_code != 0
             or document.get("cleanup_ok") is not True
             or product.get("source_revision") != cfg["expected_revision"]
@@ -837,6 +949,23 @@ def evaluate(cfg, inventory, workflow_run_id, aws, *, supplied=None, store=None)
         ):
             raise ports.PortError(
                 "Retained evaluator did not verify Product lifecycle and cleanup"
+            )
+        if cfg.get("hold_for_rollback") is True:
+            from .product_qualification_state import RetainedQualification, held_release
+            from .product_rollback_artifacts import qualification
+
+            held_release(store, workflow_run_id, native)
+            state = RetainedQualification(store, candidate, baseline)
+            state.retain(
+                {
+                    "status": "incomplete",
+                    "candidate": qualification.release_identity(candidate),
+                    "baseline": qualification.release_identity(baseline),
+                    "candidate_ref": native["release_ref"],
+                    "baseline_ref": baseline_ref,
+                    "attempts": [],
+                    "owned": None,
+                }
             )
         return {
             "evaluation_id": document["evaluation_id"],

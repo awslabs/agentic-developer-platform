@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 
 from tests.e2e.product_onboarding import product_inputs
+from tests.e2e.product_onboarding.product_d01_release import materialize
+from tests.e2e.product_onboarding.product_d01_cases import evaluate as grade_release
 from tests.e2e.product_onboarding.product_evidence import SCENARIOS
 from tests.e2e.product_onboarding.product_publish import publish
 from tests.e2e.product_onboarding.test_product_evidence import complete_evidence
@@ -170,52 +172,167 @@ def test_controlled_reports_flow_into_exact_dispatch_packet(tmp_path, reports):
     assert json.loads((tmp_path / "product-b01.json").read_text()) == packet
 
 
+def signed_release_reports(reports):
+    _, documents = reports
+    dispatch, api, release = (documents[key] for key in ("dispatch", "api", "release"))
+    source = dispatch["expected_revision"]
+    workflow = dispatch["workflow_revision"]
+    digest = api["inventory"]["digest"]
+    schema = api["native"]["database_heads"][0]
+    checksum = release["identities"]["cli_checksum"]
+    api["native"].update({
+        "release_ref": "s3://private/release?versionId=one",
+        "release_hash": "f" * 64,
+        "release_artifact": {
+            "component": "gateway-backend",
+            "workflow_path": ".github/workflows/gateway-deploy.yml",
+            "account_id": "000000000000",
+            "region": "us-east-1",
+            "resource_id": "example-cluster/adp-gateway",
+            "repository_id": 17,
+            "run_id": 42,
+            "run_attempt": 1,
+            "source_revision": source,
+            "workflow_revision": workflow,
+            "image_digest": digest,
+            "migration_head": schema,
+            "cli_manifest_sha256": checksum,
+            "product_profile_enabled": True,
+            "product_onboarding_enabled": False,
+        },
+        "runtime_receipt": {
+            "component": "gateway-backend",
+            "actual_revision": source,
+            "artifact_hash": "f" * 64,
+            "image_digest": digest,
+            "migration_head": schema,
+            "cli_manifest_sha256": checksum,
+            "product_profile_enabled": True,
+            "product_onboarding_enabled": False,
+            "tick_digest": digest,
+            "pod_uids": [pod["uid"] for pod in api["inventory"]["pods"]],
+        },
+        "target": {
+            "account_id": "000000000000",
+            "region": "us-east-1",
+            "resource_id": "example-cluster/adp-gateway",
+            "repository_id": 17,
+        },
+    })
+    dispatch["run_id"] = "product-42-1"
+    dispatch["observation_ref"] = "runtime:sha256:" + "a" * 64
+    api["run_id"] = "product-42-1"
+    api["observation_ref"] = dispatch["observation_ref"]
+    api["native"]["observation_ref"] = dispatch["observation_ref"]
+    api["product"]["run_id"] = "product-42-1"
+    documents["cli"]["workflow_run_id"] = "product-42-1"
+    documents["cli"]["artifact_ref"] = (
+        "private:product-v03/product-42-1/adp-e2e-20261020-113000-abcdef/report.json"
+    )
+
+
+def test_selected_signed_release_feeds_api_and_installed_cli_packet(tmp_path, reports):
+    signed_release_reports(reports)
+    paths, documents = reports
+    for key in ("dispatch", "api"):
+        paths[key].write_text(json.dumps(documents[key]))
+    documents["release"] = materialize(
+        paths["dispatch"], paths["api"], paths["release"]
+    )
+    inputs, packet = produce_and_publish(tmp_path, reports)
+    assert packet["status"] == "pass"
+    assert inputs["deployment"]["receipt_ref"] == "s3://private/release?versionId=one"
+    assert inputs["identities"]["schema_head"] == "schema-01"
+    assert inputs["surfaces"]["cli"]["cli_checksum"] == documents["release"]["identities"]["cli_checksum"]
+    verdict = grade_release(inputs, documents["dispatch"], packet, documents["release"])
+    assert verdict["cases"]["PR01-C01"]["status"] == "PASSED"
+    assert verdict["cases"]["PR01-C02"]["status"] == "PASSED"
+    assert all(verdict["cases"][case]["status"] == "NOT_RUN" for case in ("PR01-C03", "PR01-C04"))
+    assert verdict["status"] == "incomplete"
+
+
+@pytest.mark.parametrize("change", (
+    "missing_case", "stale_source", "stale_schema", "mismatched_image",
+    "wrong_target", "missing_cli", "health_only", "missing_packet",
+))
+def test_d01_release_verdict_rejects_false_green(tmp_path, reports, change):
+    signed_release_reports(reports)
+    paths, documents = reports
+    for key in ("dispatch", "api"):
+        paths[key].write_text(json.dumps(documents[key]))
+    documents["release"] = materialize(paths["dispatch"], paths["api"], paths["release"])
+    inputs, packet = produce_and_publish(tmp_path, reports)
+    assert packet["status"] == "pass"
+    if change == "missing_case":
+        packet["cases"].pop("api_product_lifecycle")
+    elif change == "stale_source":
+        packet["identities"]["source_revision"] = "0" * 40
+    elif change == "stale_schema":
+        packet["deployment"]["observed"]["schema_head"] = "older-head"
+    elif change == "mismatched_image":
+        packet["deployment"]["observed"]["api_image_digest"] = "sha256:" + "0" * 64
+    elif change == "wrong_target":
+        documents["release"]["deployment"]["receipt_ref"] = "s3://other/release?versionId=two"
+    elif change == "missing_cli":
+        packet["surfaces"].pop("cli")
+    elif change == "health_only":
+        packet["deployment"]["observed"]["serving_pods"] = []
+    elif change == "missing_packet":
+        packet = {}
+    verdict = grade_release(inputs, documents["dispatch"], packet, documents["release"])
+    assert verdict["status"] == "incomplete"
+    assert verdict["cases"]["PR01-C01"]["status"] == "FAILED"
+    assert verdict["cases"]["PR01-C02"]["status"] == "NOT_RUN"
+
+
+@pytest.mark.parametrize("change", ("missing", "schema", "digest", "source", "run", "flags", "pod", "receipt", "target"))
+def test_release_handoff_rejects_incomplete_or_mismatched_observation(tmp_path, reports, change):
+    signed_release_reports(reports)
+    paths, documents = reports
+    native = documents["api"]["native"]
+    if change == "missing":
+        native.pop("runtime_receipt")
+    elif change == "schema":
+        native["runtime_receipt"]["migration_head"] = "old-schema"
+    elif change == "digest":
+        native["release_artifact"]["image_digest"] = "sha256:" + "1" * 64
+    elif change == "source":
+        native["runtime_receipt"]["actual_revision"] = "1" * 40
+    elif change == "run":
+        native["release_artifact"]["run_attempt"] = 2
+    elif change == "flags":
+        native["runtime_receipt"]["product_onboarding_enabled"] = True
+    elif change == "pod":
+        native["runtime_receipt"]["pod_uids"] = ["wrong-pod"]
+    elif change == "receipt":
+        native.pop("release_ref")
+    elif change == "target":
+        native["release_artifact"]["resource_id"] = "another-cluster/adp-gateway"
+    for key in ("dispatch", "api"):
+        paths[key].write_text(json.dumps(documents[key]))
+    with pytest.raises(ValueError, match="matched signed and independent"):
+        materialize(paths["dispatch"], paths["api"], paths["release"])
+    assert not paths["release"].exists()
+
+
 def test_v03_writer_with_controlled_private_retention_feeds_packet(tmp_path, reports):
     from tests.e2e.cli_uplift import report
     from tests.e2e.cli_uplift import product_cli_handoff, statestore
-    from tests.e2e.cli_uplift import cases
     from tests.unit.test_cli_uplift import FakeS3
-    from tests.e2e.cli_uplift.cases import PASSED
-    from tests.unit.test_product_profile_cli import product_report_fixture
+    from tests.unit.test_product_profile_cli import complete_product_report_fixture
 
-    document, _, attempts = product_report_fixture()
+    document, matrix, attempts = complete_product_report_fixture()
     run_id = "product-12345-1"
     reports[1]["dispatch"]["run_id"] = run_id
     reports[1]["api"]["run_id"] = run_id
     reports[1]["api"]["product"]["run_id"] = run_id
     document["product_run_id"] = run_id
-    document["cases"].extend(
-        [
-            {
-                "id": case_id, "status": PASSED, "owner": cases.BY_ID[case_id].owner,
-                "suite": cases.BY_ID[case_id].suite,
-                "summary": cases.BY_ID[case_id].summary,
-                "tags": report.cli_tags(case_id), "detail": {},
-            }
-            for case_id in ("PR03-C02", "PR03-C03")
-        ]
-    )
-    attempts[0]["cli_events"] *= 6
-    denial = {
-        **attempts[0],
-        "case_id": "PR03-C02",
-        "denials": [{"exit_code": 4}] * 3,
-        "retry": {"replay_exit_code": 0},
-    }
-    recovery = {
-        "case_id": "PR03-C03",
-        "status": "passed",
-        "absence_verified": True,
-        "owned_product": {"product_id": "owned-product", "project_id": "owned-project"},
-        "cleanup_results": [{"kind": "product_fixture", "status": "deleted"}],
-    }
-    private = report.product_cli_report(document, [*attempts, denial, recovery])
-    assert private["status"] == "passed"
+    private = report.product_cli_report(document, attempts)
+    assert private["status"] == "passed", private["failures"]
     document.pop("product_run_id")
-    _, matrix, _ = product_report_fixture()
     paths = report.write(
         tmp_path / "v03", document, matrix, document["evaluation_id"],
-        product_cli_attempts=[*attempts, denial, recovery], product_run_id=run_id,
+        product_cli_attempts=attempts, product_run_id=run_id,
     )
     store = statestore.S3StateStore(FakeS3(), "private-evaluator-state")
     private_path = paths["product_cli_private"]
@@ -410,6 +527,10 @@ def test_packet_shaped_cli_claim_does_not_replace_private_v03_receipt(
 
 def test_workflow_produces_inputs_from_same_api_report_and_uploads_packet():
     workflow = Path(".github/workflows/gateway-live-tests.yml").read_text()
+    assert "python -m tests.e2e.product_onboarding.product_d01_release" in workflow
+    assert workflow.index("python -m tests.e2e.product_onboarding.product_d01_release") < workflow.index("python -m tests.e2e.product_onboarding.product_inputs")
+    assert workflow.index("python -m tests.e2e.product_onboarding.product_publish") < workflow.index("python -m tests.e2e.product_onboarding.product_d01_cases")
+    assert workflow.index("python -m tests.e2e.product_onboarding.product_d01_cases") < workflow.index("uses: ./.github/actions/upload-ci-evidence-s3")
     assert "--api-evidence test-results/product-v01-evidence.json" in workflow
     assert '--cli-report "$RUNNER_TEMP/product-profile-cli.private.json"' in workflow
     assert "python -m tests.e2e.product_onboarding.product_inputs" in workflow

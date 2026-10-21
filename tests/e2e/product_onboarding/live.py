@@ -92,8 +92,15 @@ def run(
     cleanup,
     *,
     state_store=None,
+    retain_owned=None,
 ):
     cases = select(selection)
+    if retain_owned is not None and (
+        cases != ("api_product_lifecycle",) or not callable(retain_owned)
+    ):
+        raise ValueError(
+            "Recovery hold requires the isolated Product lifecycle and a durable owner"
+        )
     if not re.fullmatch(r"[a-f0-9]{40}", expected_revision):
         raise ValueError("Product selection needs a full source revision")
     if not callable(cleanup):
@@ -124,6 +131,7 @@ def run(
     if before != expected_revision:
         raise ValueError("Served Product release differs from selected source")
     results = {}
+    complete = False
     try:
         for case in cases:
             if case == "api_product_lifecycle":
@@ -184,6 +192,7 @@ def run(
                 raise ValueError(f"Product case {case} is not implemented")
         if snapshot() != before:
             raise ValueError("Served Product release changed during acceptance")
+        complete = True
         return results
     finally:
         if any(case != "api_recovery_cleanup" for case in cases):
@@ -212,7 +221,17 @@ def run(
                             "Product cleanup ownership manifest differs from the run"
                         )
                     owned["owned_manifest"] = manifest
-            cleanup(owned)
+            retained = False
+            try:
+                if complete and retain_owned is not None:
+                    if retain_owned(owned) is not True:
+                        raise ValueError(
+                            "Product recovery hold was not durably retained"
+                        )
+                    retained = True
+            finally:
+                if not retained:
+                    cleanup(owned)
 
 
 def publish_cleanup_boundary(report, output_path, *, completed=False):
@@ -301,7 +320,12 @@ def main(argv=None):
     parser.add_argument("--expected-revision", required=True)
     parser.add_argument("--dispatch-report")
     parser.add_argument("--api-evidence")
+    parser.add_argument("--hold-for-rollback", action="store_true")
     args = parser.parse_args(argv)
+    if args.hold_for_rollback and (
+        args.cases != "api_product_lifecycle" or args.api_evidence
+    ):
+        raise ValueError("Product recovery hold is a separate non-acceptance lifecycle")
     report = {
         "selected_cases": [],
         "expected_revision": args.expected_revision,
@@ -325,7 +349,11 @@ def main(argv=None):
 
         from .product_inventory import observe
 
-        cfg = {**resolved_config(args.expected_revision), "product_cases": args.cases}
+        cfg = {
+            **resolved_config(args.expected_revision),
+            "product_cases": args.cases,
+            **({"hold_for_rollback": True} if args.hold_for_rollback else {}),
+        }
         transport = ports.default_ports(cfg)
         identity = transport["aws"].call("sts", "get_caller_identity")
         account = str(cfg["platform_account"])
@@ -348,6 +376,10 @@ def main(argv=None):
             cfg, inventory, report["run_id"], transport["aws"]
         )
         report["observation_ref"] = evaluation["native"]["observation_ref"]
+        if args.hold_for_rollback:
+            report["evaluation_id"] = evaluation["evaluation_id"]
+            report["status"] = "held"
+            return
         if args.api_evidence:
             output = Path(args.api_evidence)
             output.parent.mkdir(parents=True, exist_ok=True)

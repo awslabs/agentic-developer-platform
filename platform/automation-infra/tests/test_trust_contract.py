@@ -40,7 +40,9 @@ def test_valid_environment_is_accepted():
 
 # Deploy/apply workflows run on the dedicated ARC pool so a rollout never queues
 # behind CI shards; the pin lives in one place and is shared with the release tests.
-DEPLOY_POOL_WORKFLOWS = frozenset(json.loads((ROOT / ".github/runner-pools.json").read_text())["arc-runner-deploy"])
+RUNNER_POOLS = json.loads((ROOT / ".github/runner-pools.json").read_text())
+DEPLOY_POOL_WORKFLOWS = frozenset(RUNNER_POOLS["arc-runner-deploy"])
+DEPLOY_POOL_JOBS = RUNNER_POOLS["arc-runner-deploy-jobs"]
 
 
 def test_all_action_jobs_run_on_arc():
@@ -63,10 +65,38 @@ def test_all_action_jobs_run_on_arc():
             if "uses" in job:  # Reusable workflows select their own ARC jobs.
                 assert "runs-on" not in job
                 continue
-            if path.name in DEPLOY_POOL_WORKFLOWS:
+            if path.name in DEPLOY_POOL_WORKFLOWS or name in DEPLOY_POOL_JOBS.get(path.name, []):
                 assert job["runs-on"] == "arc-runner-deploy", f"{path.name}/{name}: deploy workflows select the dedicated pool"
                 continue
             assert job["runs-on"] == "arc-runner-org", f"{path.name}/{name}: every job must select arc-runner-org"
+
+
+def test_product_recovery_pins_only_protected_switch_jobs_to_deployment_pool():
+    name = "gateway-product-recovery.yml"
+    workflow = yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
+    switch_jobs = {"quiesce", "baseline", "restore"}
+    assert name not in DEPLOY_POOL_WORKFLOWS
+    assert set(DEPLOY_POOL_JOBS[name]) == switch_jobs
+    assert len(DEPLOY_POOL_JOBS[name]) == len(switch_jobs)
+    assert set(workflow.get("on", workflow.get(True))) == {"workflow_call"}
+    assert workflow["jobs"]["hold"]["if"] == "github.ref == 'refs/heads/main'"
+    assert workflow["concurrency"]["cancel-in-progress"] is False
+    assert switch_jobs <= workflow["jobs"].keys()
+    for job_name, job in workflow["jobs"].items():
+        assert job["permissions"] == {"contents": "read", "id-token": "write"}
+        trusted = [step for step in job["steps"] if step.get("uses") == "./.github/actions/trusted-deployment"]
+        if job_name in switch_jobs:
+            assert job["runs-on"] == "arc-runner-deploy"
+            assert job["environment"] == "adp-gateway-deploy-dev"
+            assert len(trusted) == 1
+            assert trusted[0]["with"]["role_arn"] == "${{ vars.ADP_DEPLOY_ROLE_ARN }}"
+        else:
+            assert job["runs-on"] == "arc-runner-org"
+            assert job["environment"] == "dev"
+            assert trusted == []
+            evaluator = [step for step in job["steps"] if step.get("uses", "").startswith("aws-actions/configure-aws-credentials@")]
+            assert len(evaluator) == 1
+            assert evaluator[0]["with"]["role-to-assume"] == "${{ secrets.AWS_CLI_UPLIFT_EVAL_ROLE_ARN }}"
 
 
 @pytest.mark.parametrize("mutation", ["bypass", "no-review", "self-review", "all-protected-branches"])
@@ -134,7 +164,8 @@ def test_privileged_jobs_have_protected_context_and_early_oidc(kind):
             found += 1
             assert len(matching) == 1, name
             assert "github.ref == 'refs/heads/main'" in job["if"], name
-            assert job["runs-on"] == ("arc-runner-deploy" if name in DEPLOY_POOL_WORKFLOWS else "arc-runner-org"), name
+            deploy_pool = name in DEPLOY_POOL_WORKFLOWS or job_name in DEPLOY_POOL_JOBS.get(name, [])
+            assert job["runs-on"] == ("arc-runner-deploy" if deploy_pool else "arc-runner-org"), name
             if kind == "deployment" and name == "gateway-deploy.yml" and job_name == "deploy-frontend":
                 assert job["environment"].startswith("adp-frontend-deploy-"), name
                 assert steps[matching[0]]["with"]["role_arn"] == "${{ vars.ADP_FRONTEND_DEPLOY_ROLE_ARN }}"

@@ -816,3 +816,139 @@ def test_on_instance_denial_uses_real_revocation_hook_before_oracle(
         "membership_revoked": True,
     }
     assert result["cleanup"]["fixture_removed"] is True
+
+
+def test_instance_release_hold_retains_owned_history_and_original_idempotency(
+    selected, monkeypatch
+):
+    config, fixture = selected
+    config["hold_for_rollback"] = True
+    retired = []
+    monkeypatch.setattr(
+        product_v01.product_cleanup, "execute", lambda *_: retired.append(True)
+    )
+    original_get = fixture.get
+
+    def get(path):
+        if path.endswith("/changes"):
+            return SimpleNamespace(
+                status_code=200,
+                json=lambda: {
+                    "items": [
+                        {
+                            "revision": 1,
+                            "product_id": fixture.product_id,
+                            "event_id": "first",
+                        },
+                        {
+                            "revision": 2,
+                            "product_id": fixture.product_id,
+                            "event_id": "second",
+                        },
+                    ]
+                },
+            )
+        return original_get(path)
+
+    fixture.get = get
+    result = product_v01.run_selected(config, lambda: config["expected_revision"])
+    assert retired == []
+    assert result["cleanup"] == {"fixture_removed": False}
+    assert result["held"]["run_id"] == config["product_run_id"]
+    assert result["held"]["idempotency_key"] == fixture.create_key
+    assert result["held"]["history_ref"].startswith("sha256:")
+    assert result["held"]["idempotency_receipt"].startswith("sha256:")
+    assert result["held"]["product_id"] == fixture.product_id
+
+
+def test_instance_release_hold_retires_if_history_is_unavailable(selected, monkeypatch):
+    config, fixture = selected
+    config["hold_for_rollback"] = True
+    retired = []
+    original_get = fixture.get
+
+    def get(path):
+        if retired:
+            return SimpleNamespace(status_code=404)
+        if path.endswith("/changes"):
+            return SimpleNamespace(status_code=503)
+        return original_get(path)
+
+    fixture.get = get
+
+    def retire(payload, evidence):
+        retired.append(True)
+        evidence.update(
+            success=True,
+            detail={
+                "run_id": config["product_run_id"],
+                "product_id": fixture.product_id,
+                "project_id": "owned-project",
+                "fixture_removed": True,
+            },
+        )
+
+    monkeypatch.setattr(product_v01.product_cleanup, "execute", retire)
+    with pytest.raises(common.RemoteError, match="original history"):
+        product_v01.run_selected(config, lambda: config["expected_revision"])
+    assert retired == [True]
+
+
+def test_protected_dispatch_retains_only_its_own_held_product(
+    protected_dispatch, monkeypatch
+):
+    from tests.e2e.cli_uplift import live, ports
+
+    config, cfg, manifest, fixture = protected_dispatch
+    config["hold_for_rollback"] = True
+    cfg["hold_for_rollback"] = True
+    original_get = fixture.get
+
+    def get(path):
+        if path.endswith("/changes"):
+            return SimpleNamespace(
+                status_code=200,
+                json=lambda: {
+                    "items": [
+                        {
+                            "revision": 1,
+                            "product_id": fixture.product_id,
+                            "event_id": "first",
+                        },
+                        {
+                            "revision": 2,
+                            "product_id": fixture.product_id,
+                            "event_id": "second",
+                        },
+                    ]
+                },
+            )
+        return original_get(path)
+
+    fixture.get = get
+    monkeypatch.setattr(
+        product_v01.product_probe,
+        "execute",
+        lambda _config, receipt: receipt.update(config["product_probe"]),
+    )
+    monkeypatch.setattr(
+        product_v01.product_cleanup,
+        "execute",
+        lambda *_: pytest.fail("retired held Product"),
+    )
+
+    class Ssm:
+        def json_result(self, instance, _commands, *, purpose, timeout):
+            receipt = {}
+            product_v01.execute(config, receipt)
+            return {"Status": "Success"}, receipt
+
+    dispatched = []
+    runner = live._run_worker(Ssm(), cfg, lambda *_: dispatched.append("install"))
+    held = runner("i-owned", "product_v01", config, manifest=manifest)
+    assert held["cleanup"] == {"fixture_removed": False}
+    assert held["held"]["product_id"] == held["lifecycle"]["product_id"]
+    assert dispatched == ["install"]
+    config["hold_for_rollback"] = False
+    with pytest.raises(ports.PortError, match="Product driver dispatch"):
+        runner("i-owned", "product_v01", config, manifest=manifest)
