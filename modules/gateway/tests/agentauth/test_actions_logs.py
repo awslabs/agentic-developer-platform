@@ -37,6 +37,38 @@ def test_invalid_utf8_cannot_expand_tail_beyond_limit():
     assert len(tail.encode()) <= MAX_LOG_TAIL_BYTES
 
 
+def test_default_failure_excerpt_preserves_early_guard_failure_before_successful_jobs():
+    buffer = io.BytesIO()
+    secret = b"ghp_" + b"x" * 40
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as bundle:
+        # GitHub archives can list later failures first, with duplicate step logs.
+        for i in range(8):
+            bundle.writestr(f"downstream-{i}.txt", b"unrelated context\n" * 300 + b"2026-10-21T11:22:30.1234567Z ##[error]Dependent jobs failed.\n")
+        bundle.writestr(
+            "detect/guard.txt",
+            b"ACTUAL_DEFINITION=cccc\nADP_DEFINITION=bbbb\n"
+            + secret
+            + b"\ntest actual = expected\n2026-10-21T11:21:00.1234567Z ##[error]Process completed with exit code 1.\n",
+        )
+        bundle.writestr("smoke/success.txt", b"passing smoke checks\n" * 10000)
+    payload = buffer.getvalue()
+    tail, _ = redact_log_tail(payload)
+    assert "ACTUAL_DEFINITION" not in tail  # The old tail hid the failing job.
+    excerpt, truncated = redact_log_tail(payload, failure_focus=True)
+    assert "ACTUAL_DEFINITION=cccc" in excerpt and "ADP_DEFINITION=bbbb" in excerpt
+    assert "detect/guard.txt" in excerpt and "exit code 1" in excerpt
+    assert secret.decode() not in excerpt and "[REDACTED]" in excerpt
+    assert truncated and len(excerpt.encode()) <= actions_logs.DEFAULT_LOG_EXCERPT_BYTES
+
+
+@pytest.mark.parametrize("content", [b"\xff" * 70000, b"setup\n" * 20000 + b"last line\n", (b"x" * 3000 + b"##[error]failure\n") * 10])
+def test_default_excerpt_is_bounded_even_with_invalid_utf8_or_many_failures(content):
+    excerpt, truncated = redact_log_tail(archive(content), failure_focus=True)
+    assert truncated and len(excerpt.encode()) <= actions_logs.DEFAULT_LOG_EXCERPT_BYTES
+    if b"last line" in content:
+        assert excerpt.endswith("last line\n")
+
+
 def test_oversized_uncompressed_archive_and_invalid_zip_refused():
     with pytest.raises(OperationRefusedError):
         redact_log_tail(archive(b"a" * (16 * 1024 * 1024 + 1)))

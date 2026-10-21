@@ -84,7 +84,7 @@ class RerunRequest(BaseModel):
 
 
 class LogsRequest(RerunRequest):
-    """The bounded log tail of one run; `tail_bytes` asks for just its end (#7828)."""
+    """Failure-focused excerpt by default; `tail_bytes` requests a literal tail."""
 
     tail_bytes: int | None = Field(default=None, ge=512, le=MAX_LOG_TAIL_BYTES)
 
@@ -234,6 +234,7 @@ async def _perform(request: Request, runtime: AgentRuntime, *, workflow: str | N
         )
         provider = WorkflowProvider()
         automatic_run = False
+        dispatch_head = definition
         if run_id is not None:
             response = await provider.request(binding, "GET", f"/repos/{binding.repo}/actions/runs/{run_id}", token=token)
             run = response.json()
@@ -260,7 +261,20 @@ async def _perform(request: Request, runtime: AgentRuntime, *, workflow: str | N
             automatic_run = run.get("event") == "push"
             rerun_head = run["head_sha"] if own_dispatch and run["head_sha"] != definition else None
         else:
-            rerun_head = None
+            response = await provider.request(binding, "GET", f"/repos/{binding.repo}/git/ref/heads/{quote(branch, safe='')}", token=token)
+            ref = response.json()
+            obj = ref.get("object") if isinstance(ref, dict) else None
+            if not isinstance(obj, dict) or obj.get("type") != "commit" or ref.get("ref") != f"refs/heads/{branch}":
+                raise OperationRefusedError("dispatch branch is unavailable")
+            dispatch_head = obj.get("sha")
+            if not isinstance(dispatch_head, str) or not re.fullmatch(r"[0-9a-f]{40}", dispatch_head):
+                raise OperationRefusedError("dispatch branch is unavailable")
+            if not await _head_contains_pin(provider, binding, pin=definition, head=dispatch_head, token=token):
+                raise OperationRefusedError("dispatch branch does not contain the approved definition")
+            # Verify immutable bytes, then tell the workflow which exact revision
+            # was verified. The approved execution pin remains unchanged. A branch
+            # move after this read is refused by the workflow's exact-SHA guard.
+            rerun_head = dispatch_head
         defaults = await _definition(
             provider,
             binding,
@@ -298,7 +312,7 @@ async def _perform(request: Request, runtime: AgentRuntime, *, workflow: str | N
                     "inputs": {
                         "adp_correlation": correlation,
                         "adp_source_revision": source,
-                        "adp_definition_revision": definition,
+                        "adp_definition_revision": dispatch_head,
                         **({"product_cases": product_cases} if product_cases != "none" else {}),
                     },
                 },
@@ -668,7 +682,9 @@ async def _observe(
             if current != issued or current_binding != binding:
                 raise OperationRefusedError("Actions read authority changed")
 
-        tail, truncated = await fetch_log_tail(provider, binding, run_id=run_id, token=token, reauthorize=reauthorize)
+        tail, truncated = await fetch_log_tail(
+            provider, binding, run_id=run_id, token=token, reauthorize=reauthorize, failure_focus=tail_bytes is None
+        )
         if tail_bytes is not None and len(tail.encode("utf-8")) > tail_bytes:
             # The worker's tool surface shows far less than the 64 KiB bound; let it
             # ask for the end of the log, where the failing step is (#7828).
