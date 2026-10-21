@@ -111,6 +111,7 @@ concurrency:
   # the same time; queue instead of cancelling so neither result is lost.
   group: cli-live-eval-${{ inputs.target_environment || 'dev' }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   e2e-new-ui:

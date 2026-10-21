@@ -93,6 +93,7 @@ on:
 concurrency:
   group: ${{ github.event_name == 'pull_request' && format('cli-eval-pr-{0}-{1}', github.workflow, github.event.number) || format('cli-live-eval-{0}', inputs.target_environment || inputs.environment || 'dev') }}
   cancel-in-progress: false
+  queue: max
 
 permissions:
   contents: read

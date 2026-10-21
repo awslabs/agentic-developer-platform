@@ -47,6 +47,7 @@ env:
 concurrency:
   group: cli-live-eval-${{ inputs.target_environment || 'dev' }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   e2e-chat:

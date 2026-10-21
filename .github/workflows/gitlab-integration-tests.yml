@@ -2,6 +2,7 @@ name: GitLab Integration Tests
 concurrency:
   group: ${{ github.event_name == 'pull_request' && format('gitlab-contract-pr-{0}', github.event.number) || 'cli-live-eval-dev' }}
   cancel-in-progress: false
+  queue: max
 jobs:
   gitlab-webhook-contract:
     name: GitLab Webhook Contract

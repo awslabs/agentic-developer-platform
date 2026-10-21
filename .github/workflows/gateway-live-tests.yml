@@ -48,6 +48,7 @@ permissions:
 concurrency:
   group: cli-live-eval-${{ inputs.target_environment || 'dev' }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   live:

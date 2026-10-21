@@ -85,6 +85,7 @@ jobs:
     concurrency:
       group: cli-live-eval-${{ inputs.target_environment }}
       cancel-in-progress: false
+      queue: max
     permissions:
       contents: read
       id-token: write
