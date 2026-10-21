@@ -2,6 +2,8 @@
 
 import importlib.util
 import json
+import stat
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -168,3 +170,37 @@ def test_bearer_is_not_forwarded_through_redirects():
         )
         is None
     )
+
+
+@pytest.mark.parametrize("returncode", [0, 252])
+def test_aws_input_can_be_read_repeatedly_and_private_file_is_removed(
+    monkeypatch, returncode
+):
+    payload = {"AuthParameters": {"PASSWORD": "private-password"}}
+    paths = []
+
+    def run(arguments, **kwargs):
+        locator = arguments[arguments.index("--cli-input-json") + 1]
+        assert locator.startswith("file://")
+        path = Path(locator.removeprefix("file://"))
+        assert path.is_file(), (
+            "AWS CLI needs repeatable file input, not a consumed stdin pipe"
+        )
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        assert json.loads(path.read_text()) == json.loads(path.read_text()) == payload
+        assert "private-password" not in " ".join(arguments)
+        assert "input" not in kwargs
+        paths.append(path)
+        return subprocess.CompletedProcess(
+            arguments, returncode, '{"ok": true}', "private error"
+        )
+
+    monkeypatch.setattr(smoke.subprocess, "run", run)
+    if returncode:
+        with pytest.raises(ValueError, match="^Product smoke AWS operation failed$"):
+            smoke.aws("cognito-idp admin-initiate-auth", payload, "us-east-1")
+    else:
+        assert smoke.aws("cognito-idp admin-initiate-auth", payload, "us-east-1") == {
+            "ok": True
+        }
+    assert len(paths) == 1 and not paths[0].exists()

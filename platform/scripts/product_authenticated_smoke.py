@@ -8,6 +8,7 @@ import json
 import os
 import re
 import subprocess
+from tempfile import NamedTemporaryFile
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -18,22 +19,29 @@ def require(value, reason):
 
 
 def aws(operation, payload, region):
-    result = subprocess.run(
-        [
-            "aws",
-            *operation.split(),
-            "--region",
-            region,
-            "--output",
-            "json",
-            "--cli-input-json",
-            "file:///dev/stdin",
-        ],
-        input=json.dumps(payload),
-        text=True,
-        capture_output=True,
-        timeout=30,
-    )
+    # The AWS CLI may read JSON input more than once. A stdin pipe is consumed
+    # by the first read; a private temporary file is repeatable and keeps fixture
+    # passwords out of process arguments. The context removes it on every exit.
+    with NamedTemporaryFile(
+        mode="w", encoding="utf-8", prefix="adp-smoke-input-"
+    ) as request:
+        json.dump(payload, request)
+        request.flush()
+        result = subprocess.run(
+            [
+                "aws",
+                *operation.split(),
+                "--region",
+                region,
+                "--output",
+                "json",
+                "--cli-input-json",
+                "file://" + request.name,
+            ],
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
     require(result.returncode == 0, "Product smoke AWS operation failed")
     return json.loads(result.stdout)
 
