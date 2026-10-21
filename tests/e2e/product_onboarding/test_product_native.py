@@ -360,7 +360,7 @@ def test_the_shipped_installer_and_requirements_file_agree():
     requirements = (cli / release.NATIVE_REQUIREMENTS).read_bytes()
 
     assert release.NATIVE_REQUIREMENTS in installer
-    assert release.artifact_problem(release.NATIVE_REQUIREMENTS, requirements) is None
+    assert release.artifact_mismatch(release.NATIVE_REQUIREMENTS, requirements) is None
     found = release.INSTALLER_NATIVE_PIN.search(installer)
     assert found, "install.sh no longer pins the native requirements digest"
     assert found.group(1) == hashlib.sha256(requirements).hexdigest()

@@ -55,6 +55,11 @@ ALWAYS = ("install.sh",)
 NATIVE_REQUIREMENTS = "native-host-requirements.txt"
 REQUIREMENTS_SUFFIX = "requirements.txt"
 
+# The three kinds of artifact the installer installs.
+JSON_KIND = "json"
+REQUIREMENTS_KIND = "requirements"
+SCRIPT_KIND = "script"
+
 # `name==version`, then one or more `--hash=sha256:<64 hex>`. Nothing else is
 # accepted: a bare `cryptography` or an unhashed pin would let pip resolve
 # whatever the index serves at install time, which is the supply-chain hole the
@@ -62,6 +67,19 @@ REQUIREMENTS_SUFFIX = "requirements.txt"
 # backslash continuations are joined.
 REQUIREMENT_PIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*==[A-Za-z0-9][A-Za-z0-9.+!-]*")
 REQUIREMENT_HASH = re.compile(r"--hash=sha256:[0-9a-f]{64}")
+
+# Shared tail of both callers' messages, so the explanation of WHY an unpinned
+# pip input is refused lives in one place even though the two sentences differ.
+REQUIREMENTS_PROBLEM = (
+    "a version- and hash-pinned pip requirements file; the native credential "
+    "host would build an unverified runtime"
+)
+
+MANIFEST_PROBLEM = {
+    JSON_KIND: "is not a JSON document",
+    REQUIREMENTS_KIND: f"is not {REQUIREMENTS_PROBLEM}",
+    SCRIPT_KIND: "is not a script",
+}
 
 # install.sh validates the downloaded requirements file against a digest written
 # into the script itself (`validate_staged`), because a pip input cannot be
@@ -113,7 +131,7 @@ def requirement_pins(payload):
     """`{"name==version": [hashes]}` for a pinned pip file, or None if it is not one.
 
     None rather than an exception because both callers want to name where the
-    payload came from (a revision, or a URL) in their own message, and because
+    payload came from (a revision, or a URL) in their own sentence, and because
     the served-bytes caller uses the same answer to reject the SPA fallback: an
     HTML body simply has no pinned requirement in it.
 
@@ -143,35 +161,43 @@ def requirement_pins(payload):
     return pins or None
 
 
-def artifact_problem(name, payload):
-    """Why `payload` is not the release artifact `name`, or None if it is.
+def artifact_kind(name):
+    """Which contract a released file is held to, from its name alone."""
+    if name.endswith(".json"):
+        return JSON_KIND
+    if name.endswith(REQUIREMENTS_SUFFIX):
+        return REQUIREMENTS_KIND
+    return SCRIPT_KIND
 
-    One function for both sides of the comparison: `manifest` judges the bytes
+
+def artifact_mismatch(name, payload):
+    """The kind `name` must be when `payload` is not it; None when it matches.
+
+    One rule for both sides of the comparison: `manifest` judges the bytes
     committed at the revision, `preflight.check_served_cli_hashes` judges the
     bytes the gateway serves, and a rule that differed between them would let a
     mixed release through on one side or abort a correct one on the other.
 
+    It returns the KIND rather than a sentence because the two callers report
+    the same judgement from opposite directions — "the revision ships" versus
+    "the gateway served" — and their existing wording is what operators and the
+    offline suite read. Share the rule; keep the sentences.
+
     Every branch has to reject a 200 whose body is the SPA's index.html, which
     is what a misrouted `/cli/<name>` returns.
     """
-    if name.endswith(".json"):
+    kind = artifact_kind(name)
+    if kind == JSON_KIND:
         try:
             document = json.loads(payload)
         except (ValueError, TypeError):
             document = None
-        if not isinstance(document, dict):
-            return "is not a JSON release artifact"
-        return None
-    if name.endswith(REQUIREMENTS_SUFFIX):
-        if requirement_pins(payload) is None:
-            return (
-                "is not a version- and hash-pinned pip requirements file; the "
-                "native credential host would build an unverified runtime"
-            )
-        return None
-    if not (isinstance(payload, bytes) and payload.startswith(b"#!")):
-        return "is not a script"
-    return None
+        matches = isinstance(document, dict)
+    elif kind == REQUIREMENTS_KIND:
+        matches = requirement_pins(payload) is not None
+    else:
+        matches = isinstance(payload, bytes) and payload.startswith(b"#!")
+    return None if matches else kind
 
 
 def helper_names(revision, *, repo_root=None, read=git_blob):
@@ -228,10 +254,11 @@ def manifest(revision, *, repo_root=None, read=git_blob):
     hashes = {}
     for name in helper_names(revision, repo_root=repo_root, read=read):
         payload = read(revision, f"{CLI_DIR}/{name}", repo_root=repo_root)
-        problem = artifact_problem(name, payload)
+        mismatch = artifact_mismatch(name, payload)
         require(
-            not problem,
-            f"{name} at the revision under test {problem}; the release is malformed",
+            not mismatch,
+            f"{name} at the revision under test {MANIFEST_PROBLEM[mismatch]}; "
+            "the release is malformed",
         )
         hashes[name] = hashlib.sha256(payload).hexdigest()
     if NATIVE_REQUIREMENTS in hashes:
@@ -286,8 +313,10 @@ def compare(served, expected):
 __all__ = [
     "CLI_DIR",
     "NATIVE_REQUIREMENTS",
+    "REQUIREMENTS_PROBLEM",
     "ReleaseError",
-    "artifact_problem",
+    "artifact_kind",
+    "artifact_mismatch",
     "cli_version",
     "compare",
     "git_blob",

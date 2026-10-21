@@ -226,21 +226,26 @@ def check_served_cli_hashes(cfg, expected_hashes, record, *, fetch=None):
         expected_hashes,
         "No expected release hashes were supplied; served bytes cannot be judged",
     )
+    # A misrouted request returns the SPA's index.html with HTTP 200, which would
+    # otherwise hash cleanly as "some file we served". #8242: which contract a
+    # released file is held to — script, JSON manifest or hash-pinned pip input —
+    # is decided by `release.artifact_mismatch`, the same rule `release.manifest`
+    # applies to the committed bytes, so the two sides cannot drift apart. Only
+    # the wording is this side's, because here the gateway is the one answering.
+    problems = {
+        release.JSON_KIND: "did not return a JSON release artifact",
+        release.REQUIREMENTS_KIND: f"did not return {release.REQUIREMENTS_PROBLEM}",
+        release.SCRIPT_KIND: (
+            "did not return a script; the release route is misconfigured"
+        ),
+    }
     read = fetch or (lambda url: http_bytes(url))
     served = {}
     for name in sorted(expected_hashes):
         url = f"{cfg['gateway_url'].rstrip('/')}/cli/{name}"
         payload = read(url)
-        # A misrouted request returns the SPA's index.html with HTTP 200, which
-        # would otherwise hash cleanly as "some file we served". Each artifact is
-        # judged by its own contract — script, JSON manifest or pinned pip input
-        # (#8242) — using the same rule `release.manifest` applied to the
-        # committed bytes, so the two sides cannot drift apart.
-        problem = release.artifact_problem(name, payload)
-        require(
-            not problem,
-            f"{url} {problem}; the release route is misconfigured",
-        )
+        mismatch = release.artifact_mismatch(name, payload)
+        require(not mismatch, f"{url} {problems[mismatch]}")
         served[name] = hashlib.sha256(payload).hexdigest()
 
     ok, report = release.compare(served, expected_hashes)
