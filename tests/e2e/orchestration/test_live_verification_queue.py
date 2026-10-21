@@ -47,6 +47,7 @@ def test_every_live_verification_producer_preserves_pending_checks():
         "eval-cli-onboarding.yml",
         "eval-cli-uplift.yml",
         "gateway-live-tests.yml",
+        "gateway-product-recovery.yml",
         "gateway-smoke.yml",
         "gitlab-integration-tests.yml",
     } <= found
