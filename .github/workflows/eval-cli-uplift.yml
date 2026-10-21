@@ -546,14 +546,16 @@ jobs:
           fi
 
       - name: Authenticate engine qualification context
-        if: inputs.adp_correlation != ''
+        # Reusable callers retain their own correlation and workflow identity.
+        # The knowledge qualification receipt belongs only to direct CLI runs.
+        if: inputs.adp_correlation != '' && github.workflow_ref == format('{0}/.github/workflows/eval-cli-uplift.yml@refs/heads/main', github.repository)
         env:
           ADP_WORKFLOW_INPUTS: ${{ toJSON(inputs) }}
           GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}
         run: python -m tests.e2e.cli_uplift.workflow_context
 
       - name: Publish engine qualification context
-        if: inputs.adp_correlation != ''
+        if: inputs.adp_correlation != '' && github.workflow_ref == format('{0}/.github/workflows/eval-cli-uplift.yml@refs/heads/main', github.repository)
         uses: actions/upload-artifact@v4
         with:
           name: adp-deployment-context-eval-cli-uplift.yml-${{ github.run_attempt }}
@@ -682,7 +684,7 @@ jobs:
           python3 "$RUNNER_TEMP/upload_ci_evidence_s3.py"
 
       - name: Publish engine qualification result
-        if: always() && inputs.adp_correlation != ''
+        if: always() && inputs.adp_correlation != '' && github.workflow_ref == format('{0}/.github/workflows/eval-cli-uplift.yml@refs/heads/main', github.repository)
         uses: actions/upload-artifact@v4
         with:
           name: e32-qualification-result
