@@ -9,7 +9,14 @@ from unittest.mock import Mock
 import pytest
 
 from src.orchestration.deployment_runtime_contract import ReleaseArtifact
-from tests.e2e.cli_uplift import live, ports, preflight, product_release, release
+from tests.e2e.cli_uplift import (
+    config,
+    live,
+    ports,
+    preflight,
+    product_release,
+    release,
+)
 from tests.e2e.cli_uplift.ports import PortError
 from tests.e2e.product_onboarding import (
     product_execution,
@@ -364,3 +371,63 @@ def test_the_shipped_installer_and_requirements_file_agree():
     found = release.INSTALLER_NATIVE_PIN.search(installer)
     assert found, "install.sh no longer pins the native requirements digest"
     assert found.group(1) == hashlib.sha256(requirements).hexdigest()
+
+
+# Both of preflight's injected `fetch` seams are driven in production by the
+# run's own HTTP transport, which raises `ports.PortError` — not
+# `PreflightError`. Neither call site accounted for that, so every offline test
+# above (which drives them with doubles raising PreflightError) passed while the
+# live preflight behaved differently: one refused gateway read surfaced as a bare
+# `stage_failure: "PortError"` with no indication of which read was refused. The
+# two cases below drive the same seams with the production refusal type.
+
+
+def test_a_refused_release_download_names_the_artifact_it_could_not_read():
+    """A release the gateway will not serve must still abort — but by name."""
+    files, read = native_release()
+    expected = release.manifest(REVISION, read=read)
+    cfg = {"gateway_url": "https://gw.example.com/api"}
+
+    def refused(url):
+        name = url.rsplit("/", 1)[-1]
+        if name == release.NATIVE_REQUIREMENTS:
+            raise PortError(f"{url} returned HTTP 404")
+        return files[name]
+
+    with pytest.raises(preflight.PreflightError) as error:
+        preflight.check_served_cli_hashes(cfg, expected, {}, fetch=refused)
+    assert release.NATIVE_REQUIREMENTS in str(error.value)
+    assert "PortError" in str(error.value)
+    assert "HTTP 404" in str(error.value)
+
+
+def test_an_unreachable_deployment_binding_blocks_instead_of_aborting():
+    """A missing FIXTURE blocks its own cases; only a wrong TARGET aborts."""
+    names = [f"dep{index}" for index in range(config.REQUIRED_DEPLOYMENTS)]
+    cfg = {
+        "deployments": [
+            {"name": name, "gateway_url": f"https://{name}.example.com"}
+            for name in names
+        ]
+    }
+    discovery = {
+        "user_pool_id": "us-east-1_pool",
+        "client_id": "client",
+        "cli_client_id": "cli-client",
+        "identity_pool_id": "",
+        "region": "us-east-1",
+    }
+    record = {}
+
+    def refused(url):
+        if url.startswith(f"https://{names[0]}."):
+            return discovery
+        raise PortError(f"{url} returned HTTP 503")
+
+    assert preflight.check_deployment_bindings(cfg, record, fetch=refused) is False
+    observed = record["deployments"]
+    # Every binding was attempted: the first refusal did not end the preflight.
+    assert [entry["name"] for entry in observed["reachable"]] == [names[0]]
+    assert sorted(observed["problems"]) == sorted(names[1:])
+    assert "HTTP 503" in observed["problems"][names[1]]
+    assert "PortError" in observed["problems"][names[1]]
