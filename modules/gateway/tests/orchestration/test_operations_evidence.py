@@ -781,6 +781,7 @@ async def test_bound_repair_preserves_source_definition_and_scope(session, monke
     assert (await session.scalars(select(OrchestrationAction).where(OrchestrationAction.kind == "operations_repair_merge"))).all() == [repair]
 
 
+@pytest.mark.parametrize("context_transport", ["github", "s3"])
 @pytest.mark.parametrize(
     ("repaired_push", "bound_release", "product_selected"),
     [(False, False, False), (True, False, False), (False, True, False), (False, True, True)],
@@ -792,6 +793,7 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
     repaired_push,
     bound_release,
     product_selected,  # noqa: F811
+    context_transport,
 ):
     import hashlib
     from dataclasses import is_dataclass
@@ -953,6 +955,12 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
         product_cases=selected_cases if product_selected else "none",
     )
     execution = {"invocation_id": {"S": run_id}, "persona": {"S": "operations"}, **{key: {"S": value} for key, value in revisions.items()}}
+    context_artifact_id = 99 if context_transport == "github" else None
+    context_reference = (
+        f"s3://fictional-evidence/deployment-evidence/v1/123/42/1/context/{workflow_name}.json?versionId=original"
+        if context_transport == "s3"
+        else None
+    )
     context_id = await record_correlated_workflow(
         session,
         execution=execution,
@@ -960,7 +968,8 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
         issued=issued,
         raw_run=raw_run,
         context=context,
-        artifact_id=99,
+        artifact_id=context_artifact_id,
+        reference=context_reference,
         digest="f" * 64,
     )
     assert context_id is not None
@@ -1041,7 +1050,8 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
         status="completed",
         conclusion="success",
         run_attempt=1,
-        artifact_id=99,
+        artifact_id=context_artifact_id,
+        artifact_ref=context_reference,
         artifact_digest="f" * 64,
         context=context,
     )
@@ -1184,6 +1194,13 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
             (runtime_action, "deployment_receipt", {"workflow_operation_keys": ["operations-workflow:42:2"]}),
             (workflow_action, "correlated_workflow_receipt", {"run_attempt": 2}),
             (workflow_action, "correlated_workflow_receipt", {"definition_revision": "f" * 40}),
+            (
+                workflow_action,
+                "correlated_workflow_receipt",
+                {"context_reference": context_reference.replace("versionId=original", "versionId=other")}
+                if context_transport == "s3"
+                else {"context_artifact_id": 100},
+            ),
         ]
         if bound_release:
             changes.append(
@@ -1210,6 +1227,13 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
             ).all()
             action.detail = original
             await session.commit()
+        original_reference = workflow_action.receipt_ref
+        workflow_action.receipt_ref = "github/actions/runs/42/artifacts/other"
+        await session.commit()
+        assert (await observe_results(session)).reasons[node_id] == "evidence_missing"
+        assert (await session.get(OrchestrationNode, node_id)).state == "awaiting_merge"
+        workflow_action.receipt_ref = original_reference
+        await session.commit()
         runtime_workflow = await session.scalar(
             select(OrchestrationAction).where(
                 OrchestrationAction.execution_id == execution_id,

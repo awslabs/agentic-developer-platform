@@ -10,7 +10,7 @@ from .accepted_node import accepted_node_contract, operational_revision_inputs
 from .deployment_runtime_contract import DeploymentReceipt
 from .developer_personas import operations_executor_enabled
 from .models import OrchestrationAction, OrchestrationExecution
-from .operations_workflow_evidence import CorrelatedWorkflowReceipt
+from .operations_workflow_evidence import CorrelatedWorkflowReceipt, context_receipt_ref
 from .run_reports import OrchestrationRunReport
 
 
@@ -200,7 +200,7 @@ async def observed_operations_evidence(session, node, dispatch, *, expected=None
             or receipt.definition_revision != pins["definition_revision"]
             or receipt.workflow not in workflows
             or receipt.valid_until <= datetime.now(UTC)
-            or action.receipt_ref != f"github/actions/runs/{receipt.run_id}/artifacts/{receipt.context_artifact_id}"
+            or action.receipt_ref != context_receipt_ref(receipt.run_id, receipt.context_artifact_id, receipt.context_reference)
         ):
             continue
         correlated_keys[action.operation_key] = action
