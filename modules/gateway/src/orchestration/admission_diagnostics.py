@@ -8,6 +8,21 @@ ACTOR = "system:orchestration-dispatch"
 # Descriptions deliberately exclude exception text, credential references and
 # provider payloads. A refusal records only its typed reason and current scope.
 _DESCRIPTIONS = {
+    "operations_release_unverified": (
+        "platform-operator",
+        "The operational release evidence could not be verified; no deployment worker has started.",
+        "Inspect the release admission record and restore its scoped evidence. The engine will recheck without consuming an attempt.",
+    ),
+    "operations_release_recovery_required": (
+        "platform-operator",
+        "The prior operational release requires recovery before another deployment attempt can start.",
+        "Reconcile the previous execution and retain its verified release binding before retrying.",
+    ),
+    "operations_release_changed": (
+        "platform-operator",
+        "The operational release differs from the release already recorded for this execution.",
+        "Reconcile the release ledger and accepted scope before retrying; retain the previous evidence.",
+    ),
     "evaluation_specification_missing": (
         "flow-owner",
         "The machine evaluation has no accepted specification; no worker can be dispatched.",

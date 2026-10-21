@@ -615,3 +615,36 @@ async def test_graph_names_the_unresolved_required_inputs_that_park_a_ready_node
     await session.flush()
     cards = {card["node_ref"]: card for card in client.get(read.route(flow.id)).json()["nodes"]}
     assert cards["x02"]["configuration_problem"] is None
+
+
+@pytest.mark.parametrize("code", ["operations_release_unverified", "operations_release_recovery_required", "operations_release_changed"])
+@pytest.mark.parametrize("stale", [False, True])
+def test_current_release_refusal_overrides_queued_retry(code, stale):
+    from src.orchestration.admission_diagnostics import CONTRACT
+
+    refusal = {
+        "contract": CONTRACT,
+        "attempt": 0 if stale else 1,
+        "accepted_plan_version": 3,
+        "policy_hash": "a" * 64,
+        "block_code": code,
+        "detail": "SECRET PROVIDER PAYLOAD",
+        "observed_at": "2026-10-21T12:27:55Z",
+    }
+    progress = node_progress(
+        node=node(state="ready"),
+        binding=None,
+        dispatch={},
+        result={},
+        policy_enabled=True,
+        plan_version=3,
+        policy_hash="a" * 64,
+        admission_refusal=refusal,
+        developer_retry={"attempt": 1, "result": "scheduled", "reason": "operations_runtime_unverified"},
+    )
+    assert "SECRET" not in progress.model_dump_json()
+    if stale:
+        assert progress.stage == "retry" and progress.blocker is None
+    else:
+        assert progress.stage == "admission" and progress.blocker == code
+        assert progress.automation == "blocked" and progress.scheduled_action is None

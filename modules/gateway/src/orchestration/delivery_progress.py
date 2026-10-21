@@ -352,6 +352,9 @@ def node_progress(
         return DeliveryProgress(
             stage="complete", actor="none", detail="Delivery evidence was accepted.", automation="not_applicable", observed_at=observed_at
         )
+    admission = _admission_progress(node, plan_version, policy_hash, admission_refusal)
+    if admission is not None:
+        return admission
     if node.state in {"failed", "ready"} and isinstance(developer_retry, dict) and developer_retry.get("attempt") == node.attempts:
         outcome = developer_retry.get("result")
         if outcome in {"retry_backoff", "scheduled"}:
@@ -410,9 +413,6 @@ def node_progress(
             next_action=None if node.state == "superseded" else "Inspect the recorded hold and use the appropriate approval or resume control.",
             automation="paused",
         )
-    admission = _admission_progress(node, plan_version, policy_hash, admission_refusal)
-    if admission is not None:
-        return admission
     if execution is not None:
         current_execution = (
             policy_enabled

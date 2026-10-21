@@ -6,7 +6,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from .accepted_node import accepted_node_contract, operational_revision_inputs
 from .compile import address_of
@@ -107,6 +107,61 @@ async def recorded_operations_release(session, *, node, execution, contract, met
     return pins
 
 
+async def _retry_release(session, node, contract, plan, *, installation_id, repository_id):
+    """Require a settled, engine-authorized retry and its original release ledger."""
+    from .developer_recovery import retry_context
+    from .dispatch_pass import attempt_run_id
+
+    try:
+        recovery = await retry_context(session, node, node.attempts)
+    except (TypeError, ValueError):
+        recovery = None
+    run_id = attempt_run_id(node.id, node.attempts)
+    if (
+        not isinstance(recovery, dict)
+        or recovery.get("reason") not in {"operations_runtime_unverified", "operations_failed"}
+        or recovery.get("previous_attempt") != node.attempts
+        or recovery.get("previous_run_id") != run_id
+        or await ancestor_plan(session, plan, recovery.get("plan_version"), node_id=node.id) is None
+    ):
+        raise CycleBlockedError("operations_release_retry_not_authorized")
+    execution = await session.get(OrchestrationExecution, recovery.get("execution_id"))
+    if (
+        execution is None
+        or (execution.org_id, execution.flow_id, execution.node_id, execution.cycle) != (node.org_id, node.flow_id, node.id, node.attempts)
+        or execution.status != "concluded"
+        or execution.phase != "concluded"
+        or execution.pending_action_key is not None
+    ):
+        raise CycleBlockedError("operations_release_retry_not_settled")
+    previous_plan = await ancestor_plan(session, plan, execution.accepted_plan_version, node_id=node.id)
+    unresolved = await session.scalar(
+        select(OrchestrationAction.id)
+        .where(
+            OrchestrationAction.org_id == node.org_id,
+            OrchestrationAction.execution_id == execution.id,
+            or_(OrchestrationAction.kind == "review_cycle_dispatch", OrchestrationAction.status.in_(["prepared", "dispatched", "unknown"])),
+        )
+        .limit(1)
+    )
+    report = await session.get(OrchestrationRunReport, run_id)
+    if (
+        previous_plan is None
+        or unresolved is not None
+        or report is None
+        or report.persona != contract.node.executor.persona
+        or report.installation_id != installation_id
+        or report.provider_repository_id != repository_id
+        or not isinstance(report.dispatch_metadata, dict)
+        or await operational_execution_pins(session, node=node, execution=execution, contract=contract, run_id=run_id) is None
+    ):
+        raise CycleBlockedError("operations_release_retry_evidence_unverified")
+    recorded = report.dispatch_metadata["orchestration"]["release_binding"]
+    if recorded.get("accepted_plan_hash") != previous_plan.plan_hash:
+        raise CycleBlockedError("operations_release_retry_plan_changed")
+    return recorded
+
+
 async def resolve_operations_release(session, node, *, installation_id, repository_id, provider=None, manifest_loader=None):
     contract = await accepted_node_contract(session, node)
     release = contract.node.operational_release_binding if contract is not None else None
@@ -137,6 +192,9 @@ async def resolve_operations_release(session, node, *, installation_id, reposito
     )
     if plan is None or flow is None or flow.org_id != node.org_id:
         raise CycleBlockedError("operations_release_plan_missing")
+    previous = (
+        await _retry_release(session, node, contract, plan, installation_id=installation_id, repository_id=repository_id) if node.attempts else None
+    )
     try:
         manifest = (manifest_loader or load_packaged_manifest)()
         entry = manifest.entry(release.target)
@@ -189,11 +247,12 @@ async def resolve_operations_release(session, node, *, installation_id, reposito
         raise CycleBlockedError("operations_release_branch_changed")
     if checked.dispatch_revision != source:
         await provider.contains(binding, source, checked.dispatch_revision)
-    return {
+    pins = {
         "source_revision": source,
         "definition_revision": definition,
         "default_branch": release.default_branch,
-    }, {
+    }
+    evidence = {
         "target": entry.entry_id,
         "connection_id": entry.connection_id,
         "resource_kind": entry.resource_kind,
@@ -218,6 +277,15 @@ async def resolve_operations_release(session, node, *, installation_id, reposito
             for address, (action, receipt) in sorted(receipts.items())
         ],
     }
+    if previous is not None:
+        # A preserved-node amendment can advance plan identity, never the release,
+        # target, workflow or scoped predecessor receipts for a started node.
+        plan_fields = {"accepted_plan_version", "accepted_plan_hash"}
+        original = {key: value for key, value in previous.items() if key not in plan_fields}
+        resolved = {key: value for key, value in {**evidence, "pins": pins}.items() if key not in plan_fields}
+        if original != resolved:
+            raise CycleBlockedError("operations_release_retry_binding_changed")
+    return pins, evidence
 
 
 def _matching_decision(reason, receipt):
