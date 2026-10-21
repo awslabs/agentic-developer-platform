@@ -297,6 +297,10 @@ async def test_restart_reconciles_same_release(session, engine, monkeypatch, gov
         (True, None),
         (False, "wrong_action_kind"),
         (False, "missing_ancestry"),
+        (False, "bounded_release_reads"),
+        (False, "release_timeout"),
+        (False, "skewed_merge_time"),
+        (False, "missing_baseline"),
         (False, "non_predecessor"),
         (False, "wrong_target"),
         (False, "wrong_connection"),
@@ -324,15 +328,23 @@ async def test_future_release_dispatch(session, monkeypatch, governed_work_owner
     plan = await session.scalar(select(OrchestrationAcceptedPlan).where(OrchestrationAcceptedPlan.flow_id == flow.id))
     approval = await session.scalar(select(OrchestrationDecision).where(OrchestrationDecision.flow_id == flow.id))
     plan.accepted_by_decision_id = approval.id
-    first, first_action = await _merged(session, flow, node_ref="build-1", sha=FIRST)
-    second, second_action = await _merged(session, flow, node_ref="build-2", sha=SOURCE)
-    addresses = [f"{flow.slug}/{item.epic_ref}/{item.wave_ref}/{item.node_ref}" for item in (first, second)]
+    older = []
+    if invalid == "bounded_release_reads":
+        older = [await _merged(session, flow, node_ref=f"older-{i}", sha=f"{i:040x}") for i in range(1, 12)]
+    if invalid == "skewed_merge_time":
+        second, second_action = await _merged(session, flow, node_ref="build-2", sha=SOURCE)
+        first, first_action = await _merged(session, flow, node_ref="build-1", sha=FIRST)
+    else:
+        first, first_action = await _merged(session, flow, node_ref="build-1", sha=FIRST)
+        second, second_action = await _merged(session, flow, node_ref="build-2", sha=SOURCE)
+    predecessors = [item for item, _ in older] + [first, second]
+    addresses = [f"{flow.slug}/{item.epic_ref}/{item.wave_ref}/{item.node_ref}" for item in predecessors]
     plan.plan_document = {
         **plan.plan_document,
         "nodes": [
             *[
                 {"address": address, "kind": "story", "title": predecessor.title}
-                for address, predecessor in zip(addresses, (first, second), strict=True)
+                for address, predecessor in zip(addresses, predecessors, strict=True)
             ],
             {
                 "address": f"{flow.slug}/{node.epic_ref}/{node.wave_ref}/{node.node_ref}",
@@ -376,7 +388,7 @@ async def test_future_release_dispatch(session, monkeypatch, governed_work_owner
     monkeypatch.setattr("src.orchestration.operations_release_resolution.load_packaged_manifest", lambda: manifest)
 
     async def contains(_binding, source, actual):
-        if source == SOURCE and actual == FIRST:
+        if source == SOURCE and actual != SOURCE:
             raise CycleBlockedError("not_an_ancestor")
 
     provider = SimpleNamespace(
@@ -403,6 +415,20 @@ async def test_future_release_dispatch(session, monkeypatch, governed_work_owner
         assert node.state == NodeState.READY.value
     if invalid == "wrong_action_kind":
         second_action.kind = "operations_repair_merge"
+    elif invalid == "missing_baseline":
+
+        async def missing_baseline(_binding, source, actual):
+            if source == BASELINE or (source == SOURCE and actual != SOURCE):
+                raise CycleBlockedError("not_an_ancestor")
+
+        provider.contains.side_effect = missing_baseline
+    elif invalid == "release_timeout":
+
+        async def never_returns(*_args, **_kwargs):
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr("src.orchestration.dispatch_pass.OPERATIONS_RELEASE_TIMEOUT_SECONDS", 0.02, raising=False)
+        provider.contains.side_effect = never_returns
     elif invalid == "missing_ancestry":
 
         async def missing_ancestry(_binding, source, actual):
@@ -501,7 +527,7 @@ async def test_future_release_dispatch(session, monkeypatch, governed_work_owner
     assert contract.environment_connection_ids == frozenset({"conn-1"}), contract.environment_connection_ids
     assert contract.repository_ids == frozenset({REPO}), contract.repository_ids
     report = await run_dispatch_pass(session, _config())
-    if invalid not in {None, "byte_equivalent_workflow", "changed_workflow_with_authority"}:
+    if invalid not in {None, "byte_equivalent_workflow", "changed_workflow_with_authority", "bounded_release_reads", "skewed_merge_time"}:
         assert report.dispatched == 0 and report.admission_refused == 1 and report.pending == []
         client = SimpleNamespace(send_message=Mock())
         publish_pending(report, _config(), client=client)
@@ -520,6 +546,8 @@ async def test_future_release_dispatch(session, monkeypatch, governed_work_owner
         if invalid in {"foreign_tenant", "foreign_flow", "non_predecessor", "stale_receipt", "replayed_receipt", "wrong_connection"}:
             assert provider.contains.await_count == 0
             assert provider.definition.await_count == 0
+        if invalid == "release_timeout":
+            assert json.loads(refusals[0].rejection_reason)["detail"] == "operations_release_verification_timed_out"
         if invalid == "missing_ancestry":
             assert any(call.args[1:] == (FIRST, SOURCE) for call in provider.contains.await_args_list)
             assert any(call.args[1:] == (SOURCE, FIRST) for call in provider.contains.await_args_list)
@@ -542,7 +570,7 @@ async def test_future_release_dispatch(session, monkeypatch, governed_work_owner
         assert provider.definition.await_count == 1
         assert provider.definition.await_args.args[1].definition_revision == (SOURCE if invalid == "changed_workflow_with_authority" else DEFINITION)
     resolution = envelope["orchestration"]["release_binding"]
-    assert {item["action_id"] for item in resolution["receipts"]} == {first_action.id, second_action.id}
+    assert {item["action_id"] for item in resolution["receipts"]} == {first_action.id, second_action.id, *(action.id for _, action in older)}
     assert (resolution["target"], resolution["connection_id"], resolution["resource_id"]) == ("env-1", "conn-1", "cluster-dev/adp")
     await session.commit()
     session.expire_all()
@@ -550,3 +578,68 @@ async def test_future_release_dispatch(session, monkeypatch, governed_work_owner
     assert row is not None and row.detail == resolution
     assert any(call.args[1:] == (FIRST, SOURCE) for call in provider.contains.await_args_list)
     assert any(call.args[1:] == (BASELINE, SOURCE) for call in provider.contains.await_args_list)
+
+    if invalid == "bounded_release_reads":
+        assert provider.contains.await_count == len(predecessors)
+        assert all(call.args[2] == SOURCE for call in provider.contains.await_args_list)
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+async def test_ancestry_reads_are_bounded_and_drained(cancel):
+    from src.orchestration.operations_release_resolution import _contains_all
+
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    active = set()
+    observed = []
+    peak = 0
+
+    async def contains(_binding, source, _candidate):
+        nonlocal peak
+        task = asyncio.current_task()
+        active.add(task)
+        observed.append(source)
+        peak = max(peak, len(active))
+        if len(active) == 4:
+            entered.set()
+        try:
+            await release.wait()
+        finally:
+            active.remove(task)
+
+    proof = asyncio.create_task(_contains_all(SimpleNamespace(contains=contains), None, set(range(13)), 99))
+    await asyncio.wait_for(entered.wait(), timeout=2)
+    assert peak == 4 and len(observed) == 4
+    if cancel:
+        proof.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await proof
+    else:
+        release.set()
+        await proof
+        assert set(observed) == set(range(13))
+    assert not active and peak == 4
+
+
+async def test_refused_ancestry_drains_sibling_reads():
+    from src.orchestration.operations_release_resolution import _contains_all
+
+    entered = asyncio.Event()
+    active = set()
+
+    async def contains(_binding, source, _candidate):
+        task = asyncio.current_task()
+        active.add(task)
+        if len(active) == 4:
+            entered.set()
+        try:
+            await entered.wait()
+            if source == 0:
+                raise CycleBlockedError("deployment_repository_identity_mismatch")
+            await asyncio.Event().wait()
+        finally:
+            active.remove(task)
+
+    with pytest.raises(CycleBlockedError, match="deployment_repository_identity_mismatch"):
+        await asyncio.wait_for(_contains_all(SimpleNamespace(contains=contains), None, set(range(13)), 99), timeout=2)
+    assert not active

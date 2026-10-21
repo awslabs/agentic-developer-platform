@@ -1,5 +1,6 @@
 """Resolve an accepted operational release from settled, scoped merge receipts."""
 
+import asyncio
 import json
 from dataclasses import replace
 from types import SimpleNamespace
@@ -23,6 +24,26 @@ from .models import (
 from .plan_lineage import ancestor_plan
 from .review_cycle import CycleBlockedError
 from .run_reports import OrchestrationRunReport
+
+
+async def _contains_all(provider, binding, sources, candidate):
+    """Bound parallel provider reads and drain them before releasing authority."""
+    limit = asyncio.Semaphore(4)
+
+    async def check(source):
+        async with limit:
+            await provider.contains(binding, source, candidate)
+
+    tasks = [asyncio.create_task(check(source)) for source in sorted(sources) if source != candidate]
+    try:
+        await asyncio.gather(*tasks)
+    finally:
+        # A refused proof or an admission deadline must leave no provider reads
+        # running after the caller rolls back the claim/dispatch transaction.
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def operational_execution_pins(session, *, node, execution, contract, run_id):
@@ -141,19 +162,22 @@ async def resolve_operations_release(session, node, *, installation_id, reposito
         )
         for predecessor in release.predecessors
     }
-    candidates = {receipt.merge_sha for _, receipt in receipts.values()}
-    eligible = []
+    # Try the newest receipt first, but never use its timestamp as ancestry
+    # evidence. Every required merge and the manifest baseline still need proof.
+    ordered = sorted((receipt for _, receipt in receipts.values()), key=lambda receipt: (receipt.merged_at, receipt.merge_sha), reverse=True)
+    candidates = dict.fromkeys(receipt.merge_sha for receipt in ordered)
     for candidate in candidates:
         try:
-            for merge_sha in candidates | {entry.artifact_revision}:
-                if merge_sha != candidate:
-                    await provider.contains(binding, merge_sha, candidate)
+            await _contains_all(provider, binding, set(candidates) | {entry.artifact_revision}, candidate)
         except CycleBlockedError:
             continue
-        eligible.append(candidate)
-    if len(eligible) != 1:
+        # Git ancestry is antisymmetric: once a distinct candidate is proven to
+        # contain every other candidate, none of those ancestors can also win.
+        # Rechecking them fetched large forward comparisons and exhausted ticks.
+        source = candidate
+        break
+    else:
         raise CycleBlockedError("operations_release_ancestry_missing_or_ambiguous")
-    source = eligible[0]
     definition = (
         receipts[release.definition_predecessor][1].merge_sha if release.definition_predecessor is not None else entry.workflow.definition_revision
     )
