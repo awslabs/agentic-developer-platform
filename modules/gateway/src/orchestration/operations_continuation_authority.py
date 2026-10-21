@@ -142,6 +142,11 @@ async def transfer(session, *, node, execution, report):
 
 async def assignment_matches(session, *, node, execution, report):
     fences = (report.dispatch_metadata or {}).get("handoff_expect") or {}
+    from .operations_agent_recovery import PREFIX as RETURN_PREFIX
+    from .operations_agent_recovery import closed_assignment
+
+    if (execution.handoff_receipt_ref or "").startswith(RETURN_PREFIX):
+        return await closed_assignment(session, node=node, execution=execution, report=report) is not None
     if execution.handoff_receipt_ref and execution.handoff_receipt_ref.startswith(PREFIX):
         return await transfer(session, node=node, execution=execution, report=report) is not None
     return (

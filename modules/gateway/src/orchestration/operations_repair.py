@@ -93,9 +93,29 @@ async def repair_revisions(session, *, node_id, org_id, plan_version, cycle, pin
         or not policy.policy_hash
     ):
         return None
+    from .operations_agent_recovery import maintenance_pins
+
     merged = set()
+    previous_execution = None
     for row, execution in rows:
+        if previous_execution is not None and previous_execution.id != execution.id:
+            result = await maintenance_pins(session, node=node, execution=previous_execution, pins=result, policy=policy)
+            if result is None:
+                return None
+        previous_execution = execution
         detail = row.detail or {}
+        policy_matches = detail.get("policy_hash") == policy.policy_hash
+        if not policy_matches and (execution.handoff_receipt_ref or "").startswith("operations-agent-return:"):
+            from .dispatch_pass import attempt_run_id
+            from .operations_agent_recovery import closed_assignment
+            from .run_reports import OrchestrationRunReport
+            from .shared_retry import verified_limits_increased
+
+            report = await session.get(OrchestrationRunReport, attempt_run_id(node.id, execution.cycle))
+            closure = await closed_assignment(session, node=node, execution=execution, report=report) if report is not None else None
+            policy_matches = bool(
+                closure and detail.get("policy_hash") == closure["policy"]["policy_hash"] and verified_limits_increased(closure["policy"], policy)
+            )
         sha = detail.get("merge_sha")
         pull = detail.get("pull_number")
         head = detail.get("head")
@@ -113,7 +133,7 @@ async def repair_revisions(session, *, node_id, org_id, plan_version, cycle, pin
             or detail.get("repository") not in policy.repository_ids
             or contract.node.repository_identity not in (None, detail.get("repository"))
             or detail.get("default_branch") != result["default_branch"]
-            or detail.get("policy_hash") != policy.policy_hash
+            or not policy_matches
             or detail.get("workflows") != _workflows(contract)
             or detail.get("repair_paths") != sorted(policy.repair_paths)
             or detail.get("before_source_revision") != result["source_revision"]
@@ -125,6 +145,9 @@ async def repair_revisions(session, *, node_id, org_id, plan_version, cycle, pin
             return None
         result.update(source_revision=sha, definition_revision=sha)
         merged.add((row.receipt_ref, head))
+    result = await maintenance_pins(session, node=node, execution=previous_execution, pins=result, policy=policy)
+    if result is None:
+        return None
     if any((receipt, head) not in merged for receipt, head in published.items()):
         raise RepairMergeRequiredError("operations_repair_merge_required")
     return result

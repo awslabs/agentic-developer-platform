@@ -53,7 +53,9 @@ async def retry_context(session, node, previous_attempt):
             and row.actor_kind == "service"
         ):
             return json.loads(row.reason)
-    return None
+    from .operations_agent_recovery import retry_context as closed_controller_context
+
+    return await closed_controller_context(session, node, previous_attempt)
 
 
 async def recover_developer(session, node, *, now):

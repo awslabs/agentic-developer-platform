@@ -1302,9 +1302,10 @@ async def run_execution_runner(
 
     operations_handler = None
     if handlers is None:
-        from .operations_continuation import OperationsContinuationHandler, recover_pending_operations
+        from .operations_continuation import OperationsContinuationHandler
 
-        await recover_pending_operations(factory, limit=min(config.max_actions, 5))
+        # New recovery stays with the operations agent and the ordinary bounded
+        # retry path. Existing controller claims still need reconciliation/closure.
         operations_handler = OperationsContinuationHandler(factory)
         from .deployment_controller import handlers as runtime_handlers
         from .deployment_workflows import handlers as deployment_handlers

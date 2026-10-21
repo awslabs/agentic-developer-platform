@@ -97,6 +97,7 @@ from .execution_state import BlockCode, BlockRecord
 from .handoff import outstanding_block
 from .lifecycle_recovery import RecoveryRefusedError, ResumeContinuationRequest, resume_continuation
 from .models import DecisionKind, OrchestrationNode
+from .operations_agent_recovery import OperationsAgentRecoveryRequest
 from .repository import OrchestrationRepository
 from .review_recovery import ReviewRecoveryRequest, request_review_recovery
 from .state import ActorKind, NodeState, transition
@@ -775,6 +776,54 @@ async def read_node_recovery(
     await access.check_permission(current_user, Permission.USAGE_READ, target_org_id=current_user.org_id)
     _, result = await snapshot(db, org_id=current_user.org_id, node_id=node_id, flow_id=flow_id)
     return result
+
+
+async def _operations_agent_recovery(node_id, body, current_user, access, db, *, accept):
+    from src.agentauth.bootstrap import BootstrapRefusedError
+    from src.agentauth.human_control import authorize_human_session
+
+    from .compile import ApprovalContext
+    from .operations_agent_recovery import recover
+    from .review_cycle import CycleBlockedError
+
+    access.require_platform_admin(current_user)
+    await access.check_permission(current_user, Permission.PLAN_APPROVE, target_org_id=current_user.org_id)
+    try:
+        human = await authorize_human_session(current_user, db)
+    except BootstrapRefusedError:
+        raise HTTPException(403, "An authenticated operations recovery owner is required.") from None
+    actor = ApprovalContext(
+        org_id=human.tenant_id, actor_id=human.user_id, actor_role=(await access.get_user_role(current_user))[0].value, reason=body.reason
+    )
+    try:
+        result = await recover(db, node_id=node_id, actor=actor, request=body, accept=accept)
+        await (db.commit() if accept else db.rollback())
+        return result
+    except CycleBlockedError as error:
+        await db.rollback()
+        raise HTTPException(404 if error.reason == "node_not_found" else 409, error.reason) from None
+
+
+@router.post("/nodes/{node_id}/operations-agent-recovery/preview")
+async def preview_operations_agent_recovery(
+    node_id: Annotated[str, Path(min_length=1, max_length=36)],
+    body: OperationsAgentRecoveryRequest,
+    current_user: Annotated[TokenContext, Depends(get_current_user)],
+    access: Annotated[AccessControl, Depends(get_access_control)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    return await _operations_agent_recovery(node_id, body, current_user, access, db, accept=False)
+
+
+@router.post("/nodes/{node_id}/operations-agent-recovery/accept")
+async def accept_operations_agent_recovery(
+    node_id: Annotated[str, Path(min_length=1, max_length=36)],
+    body: OperationsAgentRecoveryRequest,
+    current_user: Annotated[TokenContext, Depends(get_current_user)],
+    access: Annotated[AccessControl, Depends(get_access_control)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    return await _operations_agent_recovery(node_id, body, current_user, access, db, accept=True)
 
 
 @router.post("/nodes/{node_id}/resume", response_model=ResumeResponse)
