@@ -76,7 +76,7 @@ def apply_retry_limit(policy, limit, decision_id):
     return effective
 
 
-async def effective_shared_retry(session, plan, policy, *, display_lineage=None):
+async def effective_shared_retry(session, plan, policy, *, display_lineage=None, as_of=None):
     from .shared_window import accepted_document_hash, policy_owner_matches
 
     marker = (plan.plan_document or {}).get("execution_continuation")
@@ -88,6 +88,7 @@ async def effective_shared_retry(session, plan, policy, *, display_lineage=None)
             OrchestrationDecision.org_id == plan.org_id,
             OrchestrationDecision.flow_id == plan.flow_id,
             OrchestrationDecision.kind == KIND,
+            *([OrchestrationDecision.created_at <= as_of] if as_of is not None else []),
         )
         .order_by(OrchestrationDecision.created_at.desc(), OrchestrationDecision.id.desc())
         .limit(1)

@@ -259,10 +259,12 @@ async def test_unmerged_repair_blocks_dispatch_until_qualified_merge_of_latest_h
     with pytest.raises(operations_repair.RepairMergeRequiredError):
         await revisions()
     assert await revisions(mutate=False) == pins
-    # A retry inherits the unresolved publication; another accepted plan does not.
+    # A retry inherits the unresolved publication.
     with pytest.raises(operations_repair.RepairMergeRequiredError):
         await revisions(cycle=2)
-    assert await revisions(plan_version=2) == pins
+    # Advancing a version cannot silently discard the outstanding repair.
+    with pytest.raises(operations_repair.RepairMergeRequiredError):
+        await revisions(plan_version=2)
     merge.status = "succeeded"
     session.add(
         OrchestrationAction(

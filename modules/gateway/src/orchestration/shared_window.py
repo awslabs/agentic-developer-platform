@@ -71,13 +71,14 @@ def apply_window(policy, limit, decision_id, wall_clock=None):
     return effective
 
 
-async def effective_shared_window(session, plan, policy, *, display_lineage=None):
+async def effective_shared_window(session, plan, policy, *, display_lineage=None, as_of=None):
     decision = await session.scalar(
         select(OrchestrationDecision)
         .where(
             OrchestrationDecision.org_id == plan.org_id,
             OrchestrationDecision.flow_id == plan.flow_id,
             OrchestrationDecision.kind == KIND,
+            *([OrchestrationDecision.created_at <= as_of] if as_of is not None else []),
         )
         .order_by(OrchestrationDecision.created_at.desc(), OrchestrationDecision.id.desc())
         .limit(1)

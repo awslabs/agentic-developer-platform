@@ -618,7 +618,8 @@ async def test_three_repair_merges_advance_pins_durably_without_changing_accepte
     assert (await repair_revisions(session, node_id=node.id, org_id=ORG, plan_version=1, cycle=1, pins=original))["source_revision"] == "e" * 40
     row.claim_generation = execution_before
     assert original["source_revision"] == "a" * 40
-    assert await repair_revisions(session, node_id=node.id, org_id=ORG, plan_version=2, cycle=1, pins=original) == original
+    # An unaccepted version cannot discard the recorded repairs and return their base.
+    assert await repair_revisions(session, node_id=node.id, org_id=ORG, plan_version=2, cycle=1, pins=original) is None
     assignment.claim_generation = 2
     import pytest
 

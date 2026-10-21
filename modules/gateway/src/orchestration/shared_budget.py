@@ -98,7 +98,7 @@ def apply_limits(policy, limits, decision_id):
     return effective
 
 
-async def effective_shared_budget(session, plan, policy, *, display_lineage=None):
+async def effective_shared_budget(session, plan, policy, *, display_lineage=None, as_of=None):
     """A budget receipt cannot confer authority outside its exact accepted plan."""
     decision = await session.scalar(
         select(OrchestrationDecision)
@@ -106,6 +106,7 @@ async def effective_shared_budget(session, plan, policy, *, display_lineage=None
             OrchestrationDecision.org_id == plan.org_id,
             OrchestrationDecision.flow_id == plan.flow_id,
             OrchestrationDecision.kind == KIND,
+            *([OrchestrationDecision.created_at <= as_of] if as_of is not None else []),
         )
         .order_by(OrchestrationDecision.created_at.desc(), OrchestrationDecision.id.desc())
         .limit(1)
