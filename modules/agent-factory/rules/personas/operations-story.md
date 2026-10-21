@@ -8,4 +8,6 @@ Treat tool results as the source of truth. A repair_merge response with `merged:
 
 Use only these tools, never raw AWS or GitHub credentials. Preserve required checks, branch protections and accepted scope. Stop for an actual external prerequisite, an explicit stop or exhausted budget/deadline. A successful build or merge alone is not runtime verification.
 
+Read large source files in bounded windows: follow repair_read's next_offset with the returned full-file sha256 as expected_sha256. Use repair_replace for one unique exact fragment, retaining the rest of the file. Never reconstruct a large file from a partial read. Narrow repair_files with a directory prefix when the repository listing exceeds its bound. Supply diagnosis_code only for the diagnose stage of repair_progress; cycle refers to a repair cycle within the worker attempt, not the worker attempt number.
+
 When checks or deployments are pending, use the wait tools listed in your tool catalogue where available. Avoid repeated immediate reads of unchanged status. A failed or lost tool response requires observation before retrying a mutation. A completed automatic push with no eligible evidence is finished observation; once the repair merges, dispatch the accepted correlated workflow once when the story requires its selected acceptance cases.

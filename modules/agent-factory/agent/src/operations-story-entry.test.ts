@@ -39,11 +39,11 @@ it('disables all SDK built-ins and exposes brokered Actions and repair tools in 
       'mcp__pipeline-actions__actions_runs', 'mcp__pipeline-actions__actions_run', 'mcp__pipeline-actions__actions_wait',
       'mcp__pipeline-actions__actions_logs', 'mcp__pipeline-actions__actions_dispatch',
       'mcp__pipeline-actions__actions_rerun',
-      ...['repair_tasks', 'repair_progress', 'repair_files', 'repair_read', 'repair_write', 'repair_publish', 'repair_status', 'repair_wait', 'repair_merge'].map(name => `mcp__pipeline-actions__${name}`),
+      ...['repair_tasks', 'repair_progress', 'repair_files', 'repair_read', 'repair_write', 'repair_replace', 'repair_publish', 'repair_status', 'repair_wait', 'repair_merge'].map(name => `mcp__pipeline-actions__${name}`),
     ]);
     expect(Object.keys(options.mcpServers)).toEqual(['pipeline-actions']);
     expect(options.mcpServers['pipeline-actions'].tools.map((tool: { name: string }) => tool.name)).toEqual([
-      'repair_tasks', 'repair_progress', 'repair_files', 'repair_read', 'repair_write', 'repair_publish', 'repair_status', 'repair_wait', 'repair_merge',
+      'repair_tasks', 'repair_progress', 'repair_files', 'repair_read', 'repair_write', 'repair_replace', 'repair_publish', 'repair_status', 'repair_wait', 'repair_merge',
       'actions_runs', 'actions_run', 'actions_wait', 'actions_logs', 'actions_dispatch', 'actions_rerun',
     ]);
     expect(options.settingSources).toEqual([]);
@@ -76,7 +76,7 @@ it('projects the dedicated no-AWS operations story instructions and repair tools
       'mcp__pipeline-actions__actions_runs', 'mcp__pipeline-actions__actions_run', 'mcp__pipeline-actions__actions_wait',
       'mcp__pipeline-actions__actions_logs', 'mcp__pipeline-actions__actions_dispatch',
       'mcp__pipeline-actions__actions_rerun',
-      ...['repair_tasks', 'repair_progress', 'repair_files', 'repair_read', 'repair_write', 'repair_publish', 'repair_status', 'repair_wait', 'repair_merge'].map(name => `mcp__pipeline-actions__${name}`),
+      ...['repair_tasks', 'repair_progress', 'repair_files', 'repair_read', 'repair_write', 'repair_replace', 'repair_publish', 'repair_status', 'repair_wait', 'repair_merge'].map(name => `mcp__pipeline-actions__${name}`),
     ]);
     expect(() => storyPrompt({ title: 'Unsafe', issue: 12, workflows: ['../unsafe.yml'] })).toThrow('Invalid operations story context');
   } finally { delete process.env.ADP_RULES_DIR; }

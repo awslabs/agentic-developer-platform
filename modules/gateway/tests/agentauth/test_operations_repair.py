@@ -221,7 +221,8 @@ async def test_merge_refuses_credential_context_in_any_spelling(provider_data, e
 
 @pytest.mark.parametrize("operation", ["validate_repair_edit", "publish_commit"])
 @pytest.mark.parametrize("change", ["trigger", "permissions", "secret", "bracket_secret", "delete", "symlink", "safe"])
-async def test_workflow_authority_is_checked_before_publication(monkeypatch, operation, change):
+@pytest.mark.parametrize("padding", [0, 40000])
+async def test_workflow_authority_is_checked_before_publication(monkeypatch, operation, change, padding):
     from src.agentauth.github_operation_routes import OperationRequest, _perform
 
     original = {
@@ -239,7 +240,7 @@ async def test_workflow_authority_is_checked_before_publication(monkeypatch, ope
         original["jobs"]["deploy"]["steps"][0]["run"] = "echo ${{ " + expression + " }}"
     else:
         original["jobs"]["deploy"]["steps"][0]["run"] = "echo fixed"
-    proposed = yaml.safe_dump(original).encode()
+    proposed = yaml.safe_dump(original).encode() + (b"#" + b"x" * padding + b"\n" if padding else b"")
     recorder = Recorder(
         overrides={
             "GET /repos/acme/widgets/contents/.github/workflows/deploy.yml": httpx.Response(
@@ -398,7 +399,8 @@ def test_repair_edit_refuses_paths_outside_scope_and_authority_files(path):
         check_paths([path], allowed)
 
 
-async def test_edit_validation_rechecks_current_operations_authority_without_a_provider_token(monkeypatch):
+@pytest.mark.parametrize("size", [14, 65536, 256 * 1024, 256 * 1024 + 1])
+async def test_edit_validation_rechecks_current_operations_authority_without_a_provider_token(monkeypatch, size):
     import base64
     from datetime import UTC, datetime
     from unittest.mock import AsyncMock
@@ -412,13 +414,17 @@ async def test_edit_validation_rechecks_current_operations_authority_without_a_p
     monkeypatch.setattr("src.agentauth.operations_repair.ensure_repair_readiness", AsyncMock())
     authorized = authorization()
     authorized.assignment = SimpleNamespace(repository="acme/widgets", branch="agent/issue-1")
-    content = b"healthy = True\n"
+    content = b"#" + b"x" * (size - 2) + b"\n"
     request = OperationRequest(
         operation="validate_repair_edit",
         repository="acme/widgets",
         changes=[{"path": "src/deploy.py", "content_base64": base64.b64encode(content).decode()}],
     )
     current = AsyncMock(return_value=authorized)
+    if size > 256 * 1024:
+        with pytest.raises(OperationRefusedError, match="exceeds"):
+            await _perform(request, authorized, current, now=datetime.now(UTC))
+        return
     receipt = await _perform(request, authorized, current, now=datetime.now(UTC))
     import hashlib
 

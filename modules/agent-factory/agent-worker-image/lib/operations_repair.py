@@ -8,6 +8,16 @@ from pathlib import Path
 
 from lib import mediated_github as github
 from lib.codex_workspace import CodexWorkspace, WorkspaceError
+from lib.operations_workspace import read_window, replace_text
+
+
+def validate_edit(repository, path, encoded):
+    receipt = github._request({
+        "operation": "validate_repair_edit", "repository": repository,
+        "changes": [{"path": path, "content_base64": base64.b64encode(encoded).decode("ascii"), "mode": "100644"}],
+    })
+    if receipt.get("path") != path or receipt.get("sha256") != hashlib.sha256(encoded).hexdigest():
+        raise github.MediatedRefused("repair validation receipt differs from edit")
 
 
 def invoke(name, args):
@@ -21,10 +31,14 @@ def invoke(name, args):
     if name == "repair_tasks":
         return github._request({"operation": "read_repair_tasks"})
     if name == "repair_progress":
+        if args.get("diagnosis_code") is not None and args["stage"] != "diagnose":
+            raise WorkspaceError("diagnosis_code is only accepted for stage diagnose; omit it for other stages")
         return github._request({"operation": "record_repair_task", "task_stage": args["stage"],
                                 "task_state": args["state"], "task_cycle": args.get("cycle", 1), "diagnosis_code": args.get("diagnosis_code")})
     if name == "repair_read":
-        return workspace.read_file(**args)
+        return read_window(workspace, **args)
+    if name == "repair_replace":
+        return replace_text(workspace, **args, validate=lambda path, content: validate_edit(state["repository"], path, content))
     if name == "repair_files":
         return workspace.list_files(**args)
     if name == "repair_write":
@@ -32,13 +46,7 @@ def invoke(name, args):
         if not isinstance(content, str):
             raise github.MediatedRefused("repair content must be UTF-8 text")
         encoded = content.encode("utf-8")
-        receipt = github._request({
-            "operation": "validate_repair_edit",
-            "repository": state["repository"],
-            "changes": [{"path": args.get("path"), "content_base64": base64.b64encode(encoded).decode("ascii"), "mode": "100644"}],
-        })
-        if receipt.get("path") != args.get("path") or receipt.get("sha256") != hashlib.sha256(encoded).hexdigest():
-            raise github.MediatedRefused("repair validation receipt differs from edit")
+        validate_edit(state["repository"], args.get("path"), encoded)
         return workspace.write_file(**args)
     if name == "repair_publish":
         # A repeated call after a lost response can reuse the confirmed local receipt.

@@ -87,3 +87,130 @@ def test_repair_tasks_are_brokered_without_local_progress_files(tmp_path, monkey
         {'operation': 'record_repair_task', 'task_stage': 'diagnose', 'task_state': 'done', 'task_cycle': 1, 'diagnosis_code': 'runtime_failed'},
     ]
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.fixture
+def large_source(tmp_path, monkeypatch):
+    import base64
+
+    source = tmp_path / 'large.py'
+    content = '# café\n' * 7000 + 'value = "original"\n' + '# end\n' * 2000
+    source.write_text(content)
+    source.chmod(0o755)
+    monkeypatch.setenv('ADP_ENGINE_OPERATIONS_STORY', 'true')
+    monkeypatch.setenv('AGENT_TYPE', 'operations')
+    monkeypatch.setenv('WORK_DIR', str(tmp_path))
+    monkeypatch.setattr(repair.github, 'read_repository', lambda: {'repository': {'repository': 'example/service', 'default_branch_head': 'a'*40}})
+    validated = []
+
+    def request(body):
+        assert body['operation'] == 'validate_repair_edit'
+        item = body['changes'][0]
+        data = base64.b64decode(item['content_base64'])
+        validated.append(data)
+        return {'path': item['path'], 'sha256': hashlib.sha256(data).hexdigest()}
+
+    monkeypatch.setattr(repair.github, '_request', request)
+    return source, content, validated
+
+
+def test_large_file_windows_reassemble_utf8_with_full_file_digest(large_source):
+    source, original, validated = large_source
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    offset, pages = 0, []
+    while offset is not None:
+        page = repair.invoke('repair_read', {'path': source.name, 'offset': offset, 'expected_sha256': digest})
+        assert page['sha256'] == digest and len(page['content'].encode()) <= 8192
+        assert page['offset_unit'] == 'characters'
+        pages.append(page['content'])
+        offset = page['next_offset']
+    assert ''.join(pages) == original and len(pages) > 4
+    assert validated == []
+    source.write_text(original + '# another editor\n')
+    with pytest.raises(WorkspaceError, match='changed'):
+        repair.invoke('repair_read', {'path': source.name, 'offset': 8192, 'expected_sha256': digest})
+
+
+def test_exact_large_file_repair_validates_complete_result_and_preserves_rest(large_source):
+    source, original, validated = large_source
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    result = repair.invoke('repair_replace', {'path': source.name, 'old_text': 'value = "original"',
+        'new_text': 'value = "fixed"', 'expected_sha256': digest})
+    expected = original.replace('value = "original"', 'value = "fixed"').encode()
+    assert source.read_bytes() == expected
+    assert validated == [expected]
+    assert result['sha256'] == hashlib.sha256(expected).hexdigest()
+    assert source.stat().st_mode & 0o777 == 0o755
+    with pytest.raises(WorkspaceError, match='stale'):
+        repair.invoke('repair_replace', {'path': source.name, 'old_text': 'value = "fixed"',
+            'new_text': 'incorrect', 'expected_sha256': digest})
+    assert validated == [expected]
+
+
+@pytest.mark.parametrize('old_text', ['not present', '# end\n', ''])
+def test_replacement_requires_one_nonempty_match(large_source, old_text):
+    source, original, validated = large_source
+    with pytest.raises(WorkspaceError):
+        repair.invoke('repair_replace', {'path': source.name, 'old_text': old_text,
+            'new_text': 'changed', 'expected_sha256': hashlib.sha256(source.read_bytes()).hexdigest()})
+    assert source.read_text() == original and not validated
+
+
+def test_replacement_rejects_overlapping_matches(large_source):
+    source, _, validated = large_source
+    source.write_text('aaa')
+    with pytest.raises(WorkspaceError, match='exactly once'):
+        repair.invoke('repair_replace', {'path': source.name, 'old_text': 'aa', 'new_text': 'x',
+            'expected_sha256': hashlib.sha256(source.read_bytes()).hexdigest()})
+    assert source.read_text() == 'aaa' and not validated
+
+
+def test_policy_refusal_or_mismatched_receipt_cannot_edit_large_source(large_source, monkeypatch):
+    source, original, _ = large_source
+    args = {'path': source.name, 'old_text': 'value = "original"', 'new_text': 'value = "fixed"',
+            'expected_sha256': hashlib.sha256(source.read_bytes()).hexdigest()}
+    monkeypatch.setattr(repair.github, '_request', lambda body: {'path': source.name, 'sha256': '0'*64})
+    with pytest.raises(repair.github.MediatedRefused):
+        repair.invoke('repair_replace', args)
+    assert source.read_text() == original
+    def refuse(body):
+        raise repair.github.MediatedRefused('scope changed')
+    monkeypatch.setattr(repair.github, '_request', refuse)
+    with pytest.raises(repair.github.MediatedRefused):
+        repair.invoke('repair_replace', args)
+    assert source.read_text() == original
+
+
+@pytest.mark.parametrize('args', [{'offset': -1}, {'offset': True}, {'offset': 999999}, {'limit': 8193}, {'limit': 0}])
+def test_invalid_read_windows_are_refused(large_source, args):
+    source, _, _ = large_source
+    with pytest.raises(WorkspaceError):
+        repair.invoke('repair_read', {'path': source.name, **args})
+
+
+def test_large_source_bounds_and_links_remain_enforced(large_source):
+    import os
+    source, original, validated = large_source
+    source.write_bytes(b'x' * (256 * 1024 + 1))
+    with pytest.raises(WorkspaceError, match='256 KiB'):
+        repair.invoke('repair_read', {'path': source.name})
+    source.write_bytes(b'\xff')
+    with pytest.raises(WorkspaceError, match='UTF-8'):
+        repair.invoke('repair_read', {'path': source.name})
+    source.write_text(original)
+    link = source.with_name('linked.py')
+    link.symlink_to(source)
+    with pytest.raises(OSError):
+        repair.invoke('repair_read', {'path': link.name})
+    link.unlink()
+    os.link(source, link)
+    with pytest.raises(WorkspaceError, match='one link'):
+        repair.invoke('repair_read', {'path': source.name})
+    assert not validated
+
+
+def test_invalid_progress_diagnosis_explains_correction_before_gateway_call(large_source):
+    _, _, validated = large_source
+    with pytest.raises(WorkspaceError, match='only accepted for stage diagnose'):
+        repair.invoke('repair_progress', {'stage': 'deploy', 'state': 'in_progress', 'diagnosis_code': 'waiting'})
+    assert not validated

@@ -87,6 +87,19 @@ function callTool(name: string, args: object) {
   return server.tools.find(tool => tool.name === name)!.handler(args);
 }
 
+it('carries a large-file read cursor and guarded exact replacement through the operations broker', async () => {
+  const digest = 'a'.repeat(64);
+  const inputs = broker([{ content: 'value = 1', sha256: digest, next_offset: 8192 }, { sha256: 'b'.repeat(64) }]);
+  const read = { path: 'src/large.py', offset: 4096, expected_sha256: digest };
+  const edit = { path: 'src/large.py', old_text: 'value = 1', new_text: 'value = 2', expected_sha256: digest };
+  expect((await callTool('repair_read', read)).isError).toBe(false);
+  expect((await callTool('repair_replace', edit)).isError).toBe(false);
+  expect(inputs).toEqual([JSON.stringify(read), JSON.stringify(edit)]);
+  expect((execFile as unknown as jest.Mock).mock.calls.map(call => call[1])).toEqual([
+    ['-m', 'lib.operations_repair', 'repair_read'], ['-m', 'lib.operations_repair', 'repair_replace'],
+  ]);
+});
+
 const board = (merged: boolean) => ({ operations_tasks: { cycles: [{ evidence: [
   { kind: 'operations_repair_pr', pull_number: 7, head: 'a'.repeat(40) },
   { kind: 'operations_repair_merge', pull_number: 7, head: (merged ? 'a' : 'b').repeat(40) },
