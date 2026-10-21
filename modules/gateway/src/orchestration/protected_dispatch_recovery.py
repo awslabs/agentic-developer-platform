@@ -114,6 +114,26 @@ async def recover_one(session, *, node, dispatch, envelope, config, store):
         or source.get("provider_repository_id") != dispatch.get("provider_repository_id")
     ):
         raise ValueError("protected_dispatch_assignment_changed")
+    expected = envelope.get("handoff_expect") or {}
+    if expected.get("execution_id"):
+        from .models import OrchestrationExecution
+        from .operations_continuation_authority import PREFIX, transfer
+        from .run_reports import OrchestrationRunReport
+
+        execution = await session.get(OrchestrationExecution, expected["execution_id"])
+        if (
+            execution is not None
+            and execution.org_id == node.org_id
+            and execution.node_id == node.id
+            and execution.flow_id == node.flow_id
+            and (execution.handoff_receipt_ref or "").startswith(PREFIX)
+        ):
+            report = await session.get(OrchestrationRunReport, run_id)
+            if report is not None and await transfer(session, node=node, execution=execution, report=report) is not None:
+                # The failed worker's claim now belongs to a validated service
+                # continuation. It has no pending worker delivery to replay.
+                # Other dispatches retain ownership checks before protected I/O.
+                return None
     # The approval recorded at dispatch stays valid while the node's lineage keeps
     # it (#7535); a newer approval from an unrelated amendment is not a change of
     # assignment.
