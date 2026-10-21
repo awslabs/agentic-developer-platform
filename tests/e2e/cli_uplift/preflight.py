@@ -220,6 +220,8 @@ def check_served_cli_hashes(cfg, expected_hashes, record, *, fetch=None):
     """
     import hashlib
 
+    from . import release
+
     require(
         expected_hashes,
         "No expected release hashes were supplied; served bytes cannot be judged",
@@ -230,24 +232,16 @@ def check_served_cli_hashes(cfg, expected_hashes, record, *, fetch=None):
         url = f"{cfg['gateway_url'].rstrip('/')}/cli/{name}"
         payload = read(url)
         # A misrouted request returns the SPA's index.html with HTTP 200, which
-        # would otherwise hash cleanly as "some file we served".
-        if name.endswith(".json"):
-            try:
-                parsed = json.loads(payload)
-            except (ValueError, TypeError):
-                parsed = None
-            require(
-                isinstance(parsed, dict),
-                f"{url} did not return a JSON release artifact",
-            )
-        else:
-            require(
-                isinstance(payload, bytes) and payload.startswith(b"#!"),
-                f"{url} did not return a script; the release route is misconfigured",
-            )
+        # would otherwise hash cleanly as "some file we served". Each artifact is
+        # judged by its own contract — script, JSON manifest or pinned pip input
+        # (#8242) — using the same rule `release.manifest` applied to the
+        # committed bytes, so the two sides cannot drift apart.
+        problem = release.artifact_problem(name, payload)
+        require(
+            not problem,
+            f"{url} {problem}; the release route is misconfigured",
+        )
         served[name] = hashlib.sha256(payload).hexdigest()
-
-    from . import release
 
     ok, report = release.compare(served, expected_hashes)
     record["served_cli_hashes"] = served

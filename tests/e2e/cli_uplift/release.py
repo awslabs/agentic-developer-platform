@@ -17,6 +17,15 @@ The helper list is read the same way — parsed out of `install.sh`'s own
 added to the installer therefore becomes a hash this evaluation checks, without
 anyone remembering to update a list in the test harness. That is what closes the
 "three of nine" gap permanently rather than for today's nine.
+
+Reading the list from the installer means this module must also accept every
+KIND of artifact the installer installs. #8242: the release gained
+`native-host-requirements.txt`, the hash-pinned pip input the native credential
+host builds its runtime from. It is neither a script nor a JSON document, so the
+blanket "must start with #!" rule rejected it and the whole manifest raised
+`ReleaseError` before preflight could check anything — a derivation failure, not
+a product defect. Each artifact is therefore judged by its own contract, which is
+the same split `install.sh::validate_staged` already makes on the download side.
 """
 
 from __future__ import annotations
@@ -39,6 +48,31 @@ CLI_VERSION_LINE = re.compile(
 # served, it is what `curl | sh` executes, and `adp update` re-pulls it. A stale
 # install.sh is exactly the mixed-artifact case R10 is about.
 ALWAYS = ("install.sh",)
+
+# The pip input for the native credential host's runtime. Plain text with no
+# shebang and no JSON shape; what makes it a release artifact rather than an
+# arbitrary file is that every requirement is version- and hash-pinned.
+NATIVE_REQUIREMENTS = "native-host-requirements.txt"
+REQUIREMENTS_SUFFIX = "requirements.txt"
+
+# `name==version`, then one or more `--hash=sha256:<64 hex>`. Nothing else is
+# accepted: a bare `cryptography` or an unhashed pin would let pip resolve
+# whatever the index serves at install time, which is the supply-chain hole the
+# pinned file exists to close. Matched against logical lines, after pip's own
+# backslash continuations are joined.
+REQUIREMENT_PIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*==[A-Za-z0-9][A-Za-z0-9.+!-]*")
+REQUIREMENT_HASH = re.compile(r"--hash=sha256:[0-9a-f]{64}")
+
+# install.sh validates the downloaded requirements file against a digest written
+# into the script itself (`validate_staged`), because a pip input cannot be
+# recognised by shape the way a shebang or a JSON manifest can. Anchored on that
+# comparison so the pin is read from the check that actually enforces it, not
+# from the first 64 hex characters that happen to appear in the script.
+INSTALLER_NATIVE_PIN = re.compile(
+    r'\[\s*"\$\{name\}"\s*=\s*"native-host-requirements\.txt"\s*\]'
+    r'.*?"([0-9a-f]{64})"',
+    re.DOTALL,
+)
 
 
 class ReleaseError(RuntimeError):
@@ -75,6 +109,71 @@ def git_blob(revision, path, *, repo_root=None):
     return result.stdout
 
 
+def requirement_pins(payload):
+    """`{"name==version": [hashes]}` for a pinned pip file, or None if it is not one.
+
+    None rather than an exception because both callers want to name where the
+    payload came from (a revision, or a URL) in their own message, and because
+    the served-bytes caller uses the same answer to reject the SPA fallback: an
+    HTML body simply has no pinned requirement in it.
+
+    An empty file parses cleanly and pins nothing, so it is refused too — the
+    native host would build no runtime at all and fail later, somewhere less
+    obvious.
+    """
+    try:
+        text = payload.decode("utf-8")
+    except (AttributeError, UnicodeDecodeError):
+        return None
+    # pip joins backslash continuations before parsing a requirement and its
+    # hashes; so does this, or every hash line would look like a bare option.
+    pins = {}
+    for raw in text.replace("\\\n", " ").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        requirement, *hashes = line.split()
+        if not REQUIREMENT_PIN.fullmatch(requirement):
+            return None
+        if not hashes or not all(
+            REQUIREMENT_HASH.fullmatch(option) for option in hashes
+        ):
+            return None
+        pins[requirement] = sorted(hashes)
+    return pins or None
+
+
+def artifact_problem(name, payload):
+    """Why `payload` is not the release artifact `name`, or None if it is.
+
+    One function for both sides of the comparison: `manifest` judges the bytes
+    committed at the revision, `preflight.check_served_cli_hashes` judges the
+    bytes the gateway serves, and a rule that differed between them would let a
+    mixed release through on one side or abort a correct one on the other.
+
+    Every branch has to reject a 200 whose body is the SPA's index.html, which
+    is what a misrouted `/cli/<name>` returns.
+    """
+    if name.endswith(".json"):
+        try:
+            document = json.loads(payload)
+        except (ValueError, TypeError):
+            document = None
+        if not isinstance(document, dict):
+            return "is not a JSON release artifact"
+        return None
+    if name.endswith(REQUIREMENTS_SUFFIX):
+        if requirement_pins(payload) is None:
+            return (
+                "is not a version- and hash-pinned pip requirements file; the "
+                "native credential host would build an unverified runtime"
+            )
+        return None
+    if not (isinstance(payload, bytes) and payload.startswith(b"#!")):
+        return "is not a script"
+    return None
+
+
 def helper_names(revision, *, repo_root=None, read=git_blob):
     """Every file the release installs, from the installer's own list.
 
@@ -100,6 +199,20 @@ def helper_names(revision, *, repo_root=None, read=git_blob):
     return tuple(sorted(ordered))
 
 
+def installer_native_pin(revision, *, repo_root=None, read=git_blob):
+    """The native-requirements digest install.sh will accept at this revision."""
+    text = read(revision, f"{CLI_DIR}/install.sh", repo_root=repo_root).decode(
+        "utf-8", "replace"
+    )
+    found = INSTALLER_NATIVE_PIN.search(text)
+    require(
+        found,
+        f"install.sh at the revision under test ships {NATIVE_REQUIREMENTS} but "
+        "no digest to validate it against; the download could not be checked",
+    )
+    return found.group(1)
+
+
 def manifest(revision, *, repo_root=None, read=git_blob):
     """name -> sha256 for the whole release, at the revision under test.
 
@@ -115,21 +228,24 @@ def manifest(revision, *, repo_root=None, read=git_blob):
     hashes = {}
     for name in helper_names(revision, repo_root=repo_root, read=read):
         payload = read(revision, f"{CLI_DIR}/{name}", repo_root=repo_root)
-        if name.endswith(".json"):
-            try:
-                document = json.loads(payload)
-            except (ValueError, TypeError):
-                document = None
-            require(
-                isinstance(document, dict),
-                f"{name} at the revision under test is not a JSON document",
-            )
-        else:
-            require(
-                payload.startswith(b"#!"),
-                f"{name} at the revision under test is not a script; the release is malformed",
-            )
+        problem = artifact_problem(name, payload)
+        require(
+            not problem,
+            f"{name} at the revision under test {problem}; the release is malformed",
+        )
         hashes[name] = hashlib.sha256(payload).hexdigest()
+    if NATIVE_REQUIREMENTS in hashes:
+        # The installer refuses any other bytes, so a pin that does not match the
+        # shipped file is a release that cannot be installed at all. Catch that
+        # here, from the revision, rather than as an opaque install failure on
+        # the instance.
+        pinned = installer_native_pin(revision, repo_root=repo_root, read=read)
+        require(
+            pinned == hashes[NATIVE_REQUIREMENTS],
+            f"install.sh pins {NATIVE_REQUIREMENTS} digest {pinned[:12]} but the "
+            f"revision ships {hashes[NATIVE_REQUIREMENTS][:12]}; the installer "
+            "would refuse the released runtime",
+        )
     return hashes
 
 
@@ -169,10 +285,14 @@ def compare(served, expected):
 
 __all__ = [
     "CLI_DIR",
+    "NATIVE_REQUIREMENTS",
     "ReleaseError",
+    "artifact_problem",
     "cli_version",
     "compare",
     "git_blob",
     "helper_names",
+    "installer_native_pin",
     "manifest",
+    "requirement_pins",
 ]
