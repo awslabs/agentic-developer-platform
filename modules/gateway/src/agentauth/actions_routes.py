@@ -164,15 +164,16 @@ async def _definition(
         inputs = dispatch.get("inputs", {}) if isinstance(dispatch, dict) else {}
         if not isinstance(inputs, dict):
             raise OperationRefusedError("workflow inputs are invalid")
-        # The maintained Gateway workflow uses this optional input only for
-        # non-dev deployments. Its reviewed dev defaults need no approval.
+        # The maintained Gateway backend and frontend workflows use this
+        # optional input only for non-dev deployments. Their reviewed dev
+        # defaults need no approval.
         # Keep every other approval-bearing workflow refused; callers still
         # cannot override defaults, and both definition refs must match below.
         approval = inputs.get("adp_approved_revision")
         environment = inputs.get("environment")
         dev_gateway_defaults = (
             allow_dev_dispatch
-            and workflow == "gateway-deploy.yml"
+            and workflow in {"gateway-deploy.yml", "gateway-frontend-deploy.yml"}
             and isinstance(environment, dict)
             and environment.get("default") == "dev"
             and isinstance(approval, dict)
