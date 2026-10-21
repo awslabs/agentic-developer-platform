@@ -773,7 +773,7 @@ async def _dispatch_one_unclaimed(
                 _admission_refused(
                     "operations_release_unverified",
                     owner="flow-owner",
-                    required_input="provide scoped, settled predecessor merge receipts",
+                    required_input="provide scoped, settled predecessor release receipts",
                     detail="operational release prerequisites are not verified",
                 )
             )

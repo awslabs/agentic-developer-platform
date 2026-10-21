@@ -129,7 +129,7 @@ async def _merged(session, flow, *, node_ref, sha):
     return node, action
 
 
-async def _dispatched_release(session, monkeypatch, *, retry=False):
+async def _dispatched_release(session, monkeypatch, *, retry=False, prepare_release=None, expected_dispatched=1):
     monkeypatch.setenv("ADP_ENGINE_OPERATIONS_EXECUTOR", "true")
     monkeypatch.setenv("ADP_SHARED_RUN_REPORTING_ENABLED", "true")
     monkeypatch.setenv("AGENT_RUN_CREDENTIAL_KEY", "test-only-operations-report-key")
@@ -205,8 +205,15 @@ async def _dispatched_release(session, monkeypatch, *, retry=False):
         ),
     )
     monkeypatch.setattr("src.orchestration.operations_release_resolution.ReleaseProvider", lambda: provider)
+    if prepare_release is not None:
+        prepared_manifest = await prepare_release(flow, node, plan, manifest, provider)
+        if prepared_manifest is not None:
+            manifest = prepared_manifest
     first_pass = await run_dispatch_pass(session, _config())
-    assert first_pass.dispatched == 1 and len(first_pass.pending) == 1
+    assert first_pass.dispatched == expected_dispatched and len(first_pass.pending) == expected_dispatched, [
+        item.rejection_reason
+        for item in (await session.scalars(select(OrchestrationDecision).where(OrchestrationDecision.kind == "transition_rejected"))).all()
+    ]
     return SimpleNamespace(flow=flow, node=node, plan=plan, provider=provider, manifest=manifest, first_pass=first_pass)
 
 

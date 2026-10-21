@@ -166,9 +166,13 @@ literal revision inputs. For example, alongside
 }
 ```
 
-Every predecessor must be an accepted story and a required `node:` input with
-an engine-verified merge receipt in this tenant and flow. Build prerequisites
-must name predecessors whose merges the source contains. The repository must
+Every predecessor must be an accepted story and a required `node:` input in
+this tenant and flow. `verified_merge` requires an engine-verified merge receipt;
+`verified_operations_release` requires a completed operations agent, its accepted
+runtime receipt, and the matching correlated GitHub Actions evidence. The latter
+retains a deployed repair as source lineage for a subsequent operations story.
+It does not establish current runtime health or replace that story's verification.
+Build prerequisites must name `verified_merge` predecessors whose merges the source contains. The repository must
 match the node and accepted policy; the target names an enabled private manifest
 entry covered by the accepted connection and component. The workflow must also
 be a required `deployment_workflow:` input. If a predecessor changes the

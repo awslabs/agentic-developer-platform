@@ -133,7 +133,7 @@ class OperationalReleasePredecessor(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     address: str = Field(pattern=ADDRESS_PATTERN)
-    receipt_kind: Literal["verified_merge"]
+    receipt_kind: Literal["verified_merge", "verified_operations_release"]
 
 
 class OperationalReleaseBinding(BaseModel):
@@ -156,6 +156,9 @@ class OperationalReleaseBinding(BaseModel):
             raise ValueError("release predecessors and workflows must be unique")
         if not set(self.build_prerequisites) <= set(addresses):
             raise ValueError("build prerequisites must name release predecessors")
+        merges = {item.address for item in self.predecessors if item.receipt_kind == "verified_merge"}
+        if not set(self.build_prerequisites) <= merges:
+            raise ValueError("build prerequisites require verified merge predecessors")
         if self.definition_predecessor is not None and self.definition_predecessor not in addresses:
             raise ValueError("definition predecessor must name a release predecessor")
         if any(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.ya?ml", workflow) is None for workflow in self.workflows):
