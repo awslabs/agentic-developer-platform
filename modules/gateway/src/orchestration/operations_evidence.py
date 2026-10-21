@@ -52,7 +52,7 @@ async def assignment_version_preserved(session, node, *, fenced, in_force) -> bo
     return plan is not None and await ancestor_plan(session, plan, fenced, node_id=node.id) is not None
 
 
-async def observed_operations_evidence(session, node, dispatch, *, expected=None, observation=None):
+async def observed_operations_evidence(session, node, dispatch, *, expected=None, observation=None, controller=False):
     expected = expected or await operational_expectations(session, node, dispatch)
     if expected is None:
         return None, "evidence_missing"
@@ -69,11 +69,17 @@ async def observed_operations_evidence(session, node, dispatch, *, expected=None
     ):
         return None, "operations_report_missing"
     terminal = report.terminal_receipt or {}
-    if terminal.get("outcome") != "complete" or terminal.get("run_id") != report.run_id or terminal.get("attempt") != report.attempt:
+    if (
+        (not controller and terminal.get("outcome") != "complete")
+        or terminal.get("run_id") != report.run_id
+        or terminal.get("attempt") != report.attempt
+    ):
         return None, "operations_report_missing"
     metadata = report.dispatch_metadata.get("orchestration") or {}
     fences = report.dispatch_metadata.get("handoff_expect") or {}
     assignment_version = fences.get("accepted_plan_version")
+    from .operations_continuation_authority import assignment_matches, transfer
+
     if (
         report.persona != contract.node.executor.persona
         or metadata.get("executor_role") != "operate"
@@ -93,12 +99,14 @@ async def observed_operations_evidence(session, node, dispatch, *, expected=None
             OrchestrationExecution.accepted_plan_version == assignment_version,
         )
     )
+    if controller and (execution is None or await transfer(session, node=node, execution=execution, report=report) is None):
+        return None, "operations_continuation_transfer_changed"
     if (
         execution is None
         or execution.id != fences.get("execution_id")
-        or execution.status in {"concluded", "superseded"}
-        or execution.claim_id != fences.get("claim_id")
-        or execution.claim_generation != fences.get("claim_generation")
+        or execution.status == "superseded"
+        or (not controller and execution.status == "concluded")
+        or not await assignment_matches(session, node=node, execution=execution, report=report)
     ):
         return None, "evidence_missing"
     bound_release = getattr(contract.node, "operational_release_binding", None) is not None
@@ -162,7 +170,7 @@ async def observed_operations_evidence(session, node, dispatch, *, expected=None
             or not set(receipt.workflow_operation_keys).issubset(verified_workflows)
         ):
             continue
-        if bound_release or action.operation_key.startswith("operations-runtime:"):
+        if controller or bound_release or action.operation_key.startswith("operations-runtime:"):
             suffix = action.operation_key.removeprefix("operations-runtime:")
             if not action.operation_key.startswith("operations-runtime:") or receipt.workflow_operation_keys != [f"operations-workflow:{suffix}"]:
                 continue
@@ -229,6 +237,12 @@ async def observed_operations_evidence(session, node, dispatch, *, expected=None
         evidence_ids.add(str(action.id))
     if not set(components).issubset(observed):
         return None, "evidence_missing"
+    if controller:
+        # The controller's signed workflow and independent runtime receipts are
+        # its completion evidence. Never manufacture a successful worker report.
+        if observation is not None:
+            observation["evidence_ids"] = sorted(evidence_ids)
+        return execution.handoff_receipt_ref, ""
     bounded_report = getattr(report, "operations_report_receipt", None)
     if (
         not isinstance(bounded_report, dict)

@@ -53,6 +53,7 @@ async def verify_operations_runtime(
     targets=None,
     runtime=None,
     manifest_loader=load_packaged_manifest,
+    controller_authority=None,
 ):
     provider = provider or ReleaseProvider()
     targets = targets or DeploymentTargetResolver()
@@ -139,9 +140,11 @@ async def verify_operations_runtime(
         identity = ExecutionIdentity(binding.org_id, node.id, node.attempts, issued.plan_version, row.claim_id, row.claim_generation)
         source = SimpleNamespace(identity=identity, execution=row)
         flow = await session.get(OrchestrationFlow, node.flow_id)
-        _, _, admission, principal, _, auth = await ReviewCycleServices(factory).authority_context(
-            session, source, node, binding, invocation, Action.DEPLOY
-        )
+        if controller_authority is None:
+            authority = await ReviewCycleServices(factory).authority_context(session, source, node, binding, invocation, Action.DEPLOY)
+        else:
+            authority = await controller_authority(session, source)
+        _, _, admission, principal, _, auth = authority
         policy = admission.policy
         require(flow is not None and policy is not None and policy.permits(Action.DEPLOY), "operations_runtime_policy_missing")
         release = getattr(contract.node, "operational_release_binding", None)
@@ -298,7 +301,10 @@ async def verify_operations_runtime(
         locked = await session.scalar(select(OrchestrationExecution).where(OrchestrationExecution.id == row.id).with_for_update())
         current_node = await session.get(OrchestrationNode, node.id)
         current = await session.get(OrchestrationAction, context_action_id)
-        await require_current_claim(session, org_id=binding.org_id, invocation_id=invocation, claim_generation=identity.claim_generation)
+        if controller_authority is None:
+            await require_current_claim(session, org_id=binding.org_id, invocation_id=invocation, claim_generation=identity.claim_generation)
+        else:
+            await controller_authority(session, source)
         current_policy = await load_in_force_policy(session, org_id=binding.org_id, flow_id=node.flow_id)
         current_contract = await accepted_node_contract(session, current_node) if current_node is not None else None
         current_base_pins = (
@@ -407,7 +413,11 @@ async def verify_operations_runtime(
                 kind="deployment_workflow",
                 status="succeeded",
                 attempt=1,
-                detail={"runtime_verified": True, "context_action_id": context_action_id},
+                detail={
+                    "runtime_verified": True,
+                    "context_action_id": context_action_id,
+                    **({"controller_observation": True} if controller_authority is not None else {}),
+                },
                 receipt_ref=current.receipt_ref,
             )
         )

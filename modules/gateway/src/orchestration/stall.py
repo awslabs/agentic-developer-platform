@@ -1202,6 +1202,14 @@ async def _continuation_clock(session, candidate):
         # unreadable (#7467). The runner re-evaluates a block on its own schedule;
         # a worker that is actually running keeps its clock below.
         return True, None
+    if (execution.handoff_receipt_ref or "").startswith("operations-continuation:"):
+        from .dispatch_pass import attempt_run_id
+        from .operations_continuation_authority import transfer
+
+        node = await session.get(OrchestrationNode, candidate.node_id)
+        source = await session.get(OrchestrationRunReport, attempt_run_id(candidate.node_id, candidate.attempts))
+        if node is not None and source is not None and await transfer(session, node=node, execution=execution, report=source) is not None:
+            return True, None
     row = await session.get(OrchestrationRunReport, claim.active_run_id)
     if row is None:
         # Protected workers have no SQL run report. Their committed dispatch

@@ -52,7 +52,8 @@ async def operational_execution_pins(session, *, node, execution, contract, run_
     report = await session.get(OrchestrationRunReport, run_id)
     if report is None:
         return None
-    fences = (report.dispatch_metadata or {}).get("handoff_expect") or {}
+    from .operations_continuation_authority import assignment_matches
+
     if (
         report.org_id != node.org_id
         or report.flow_id != node.flow_id
@@ -60,10 +61,7 @@ async def operational_execution_pins(session, *, node, execution, contract, run_
         or report.attempt != execution.cycle
         or report.repo != contract.node.operational_release_binding.repository
         or report.run_id != run_id
-        or fences.get("execution_id") != execution.id
-        or fences.get("accepted_plan_version") != execution.accepted_plan_version
-        or fences.get("claim_id") != execution.claim_id
-        or fences.get("claim_generation") != execution.claim_generation
+        or not await assignment_matches(session, node=node, execution=execution, report=report)
     ):
         return None
     return await recorded_operations_release(

@@ -217,9 +217,14 @@ def _inputs_match_defaults(recorded: dict[str, str], defaults: dict[str, str], *
     return {**expected, **actual} == expected
 
 
-async def _perform(request: Request, runtime: AgentRuntime, *, workflow: str | None, run_id: int | None, inputs: dict[str, str]):
+async def _perform(request: Request, runtime: AgentRuntime, *, workflow: str | None, run_id: int | None, inputs: dict[str, str], authority=None):
+    # The internal controller supplies its own service authority. HTTP routes
+    # never accept an authority callback or controller identity from the caller.
+    async def authorize():
+        return await authority() if authority is not None else await _authority(request, runtime, mutate=True)
+
     try:
-        issued, binding, execution = await _authority(request, runtime, mutate=True)
+        issued, binding, execution = await authorize()
         source = execution.get("source_revision", {}).get("S", "")
         definition = execution.get("definition_revision", {}).get("S", "")
         correlation = execution.get("invocation_id", {}).get("S", "")
@@ -302,7 +307,7 @@ async def _perform(request: Request, runtime: AgentRuntime, *, workflow: str | N
             raise OperationRefusedError("reviewed Product workflow selection is unavailable")
         if inputs:
             raise OperationRefusedError("custom workflow inputs are not admitted")
-        current, current_binding, current_execution = await _authority(request, runtime, mutate=True)
+        current, current_binding, current_execution = await authorize()
         if current != issued or current_binding != binding or current_execution != execution:
             raise OperationRefusedError("operations authority changed")
         if run_id is None:
@@ -502,14 +507,17 @@ async def _s3_context(provider, binding, raw, *, workflow: str, revision: str, e
     return WorkflowContext.model_validate_json(payload), digest, reference
 
 
-async def _capture_correlated_run(request, runtime, *, execution, binding, raw, provider):
+async def _capture_correlated_run(request, runtime, *, execution, binding, raw, provider, authority=None, runtime_authority=None):
+    async def authorize():
+        return await authority() if authority is not None else await _authority(request, runtime, mutate=True)
+
     if (
         execution.get("persona", {}).get("S") not in {"operations", "agent-codex-operations"}
         or raw.get("status") != "completed"
         or raw.get("conclusion") != "success"
     ):
         return
-    issued, current_binding, current_execution = await _authority(request, runtime, mutate=True)
+    issued, current_binding, current_execution = await authorize()
     pins = {key: execution.get(key, {}).get("S") for key in ("source_revision", "definition_revision", "default_branch")}
     workflow = str(raw.get("path", "")).removeprefix(".github/workflows/")
     if (
@@ -594,7 +602,7 @@ async def _capture_correlated_run(request, runtime, *, execution, binding, raw, 
         raise OperationRefusedError("correlated context identity is unavailable")
     from src.orchestration.operations_workflow_evidence import record_correlated_workflow
 
-    again, again_binding, again_execution = await _authority(request, runtime, mutate=True)
+    again, again_binding, again_execution = await authorize()
     if again != issued or again_binding != binding or again_execution != execution:
         raise OperationRefusedError("operations authority changed")
     async with get_session_factory()() as session:
@@ -615,11 +623,12 @@ async def _capture_correlated_run(request, runtime, *, execution, binding, raw, 
         from src.orchestration.operations_runtime_evidence import verify_operations_runtime
 
         async def reauthorize():
-            current, current_binding, current_execution = await _authority(request, runtime, mutate=True)
+            current, current_binding, current_execution = await authorize()
             if current != issued or current_binding != binding or current_execution != execution:
                 raise OperationRefusedError("operations authority changed during runtime verification")
 
         try:
+            controller = {"controller_authority": runtime_authority} if runtime_authority is not None else {}
             result["runtime_evidence_id"] = await verify_operations_runtime(
                 get_session_factory(),
                 binding=binding,
@@ -628,6 +637,7 @@ async def _capture_correlated_run(request, runtime, *, execution, binding, raw, 
                 raw_run=raw,
                 context_action_id=receipt_id,
                 reauthorize=reauthorize,
+                **controller,
             )
         except CycleBlockedError as exc:
             accepted_reasons = RUNTIME_HOLD_REASONS

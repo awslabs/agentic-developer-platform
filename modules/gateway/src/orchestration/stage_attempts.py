@@ -24,6 +24,9 @@ def stage_expression():
     # Existing deployed effects predate attempt_stage. Evidence/notification rows
     # deliberately have no stage: recording an observation is not an attempt.
     return case(
+        # The controller reserved its deployment before provider I/O. Its later
+        # signed workflow observation is evidence, not a second deployment.
+        (and_(OrchestrationAction.kind == "deployment_workflow", OrchestrationAction.detail["controller_observation"].as_boolean().is_(True)), None),
         (OrchestrationAction.kind == "review_cycle_dispatch", func.coalesce(OrchestrationAction.detail["action"].as_string(), Action.REVIEW.value)),
         else_=func.coalesce(OrchestrationAction.detail["attempt_stage"].as_string(), case(LEGACY_STAGES, value=OrchestrationAction.kind)),
     )

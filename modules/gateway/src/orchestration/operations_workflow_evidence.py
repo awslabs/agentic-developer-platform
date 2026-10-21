@@ -119,7 +119,8 @@ async def record_correlated_workflow(session, *, execution, binding, issued, raw
         or assignment.provider_repository_id != binding.provider_repository_id
     ):
         return None
-    fences = assignment.dispatch_metadata.get("handoff_expect") or {}
+    from .operations_continuation_authority import assignment_matches
+
     row = await session.scalar(
         select(OrchestrationExecution)
         .where(
@@ -132,10 +133,8 @@ async def record_correlated_workflow(session, *, execution, binding, issued, raw
     )
     if (
         row is None
-        or row.id != fences.get("execution_id")
         or row.status in {"concluded", "superseded"}
-        or row.claim_id != fences.get("claim_id")
-        or row.claim_generation != fences.get("claim_generation")
+        or not await assignment_matches(session, node=node, execution=row, report=assignment)
         or row.flow_id != node.flow_id
     ):
         return None
