@@ -7,7 +7,7 @@ import { canonicalJson } from '../../invocability-probe/canonical-json';
 import { qualificationClaim, qualificationFixtures, qualificationPlan, qualificationResult, QualificationFixtures } from '../qualification-contract';
 import { validateBaseUrl } from '../../lib/url-guard';
 import { AnswerEvidence, answerEvidenceSchema } from './answer-evidence';
-import { ChatModelRequest, modelOutputBlock, modelRequestSchema } from './chat-model-contract';
+import { ChatModelRequest, modelOutputBlock, modelRequestSchema, type ModelStreamEvent } from './chat-model-contract';
 import { MODEL_STREAM_TYPE, ModelStreamBinding, ModelStreamError, ModelTextListener, readModelStream } from './chat-model-stream';
 
 const identifier = z.string().regex(/^[A-Za-z0-9_.:-]{1,128}$/);
@@ -348,6 +348,13 @@ export interface ChatDataClientConfig {
 
 export class ChatDataClient {
   get crewRunId() { return this.#crewRunId; }
+  /**
+   * Optional streaming twin of {@link invokeModel}, implemented by the Dev Box host client
+   * (crew-host-model-client.ts) over the gateway's `invoke-with-response-stream` route. The chat
+   * sandbox has no streaming route, so the loopback adapter synthesises events from the buffered
+   * result when this is absent. Yields the gateway's Anthropic-format events in order.
+   */
+  declare invokeModelStream?: (operationId: string, input: ChatModelRequest, signal?: AbortSignal) => AsyncIterable<ModelStreamEvent>;
   readonly #origin: string;
   readonly #workloadToken: () => Promise<string>;
   readonly #crewRunId?: string;

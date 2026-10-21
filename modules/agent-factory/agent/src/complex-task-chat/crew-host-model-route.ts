@@ -91,7 +91,38 @@ export async function invokeCrewHostTools(options: CrewHostRouteOptions, method:
   return toolsReplySchema.parse(await response.json());
 }
 
-export async function invokeCrewHostModel(options: CrewHostRouteOptions, body: unknown): Promise<unknown> {
+
+/**
+ * Run a pre-call (token refresh, busy mark) again once when it failed on transport or a 5xx: one
+ * slow or dropped answer must not fail the owner's turn (#8223 cause 48). A refusal (4xx) or a
+ * fence is final and is not retried.
+ */
+async function retryOnce<T>(call: () => Promise<T>): Promise<T> {
+  try {
+    return await call();
+  } catch (error) {
+    if (error instanceof CrewHostModelRouteError ? error.status < 500 : error instanceof Error && /fenced|unavailable/.test(error.message)) throw error;
+    return await call();
+  }
+}
+
+/** One parsed Server-Sent Event from the gateway's streaming model route. */
+export type HostModelStreamEvent = { event: string; data: string };
+
+type HostModelCall = {
+  url: URL; path: string; headers: Record<string, string>; payload: string;
+  stopped: AbortController; finish: (completed: boolean) => Promise<void>; failure: () => unknown;
+};
+
+/**
+ * The prologue every host model call shares: approved route, fresh instance credentials, a token
+ * refresh so the gateway has pushed a model token for this run, the busy activity mark, and the
+ * signed request. Returns the signed call plus a 30 s heartbeat that renews the token and the busy
+ * mark while the call is in flight; a refused renewal aborts the call through `stopped`.
+ * `finish(completed)` stops the heartbeat and, when the call completed under the same run, marks idle.
+ */
+async function beginHostModelCall(options: CrewHostRouteOptions, body: unknown, route: 'invoke' | 'invoke-with-response-stream',
+  extraHeaders: Record<string, string> = {}): Promise<HostModelCall> {
   const url = approvedHostRoute(options);
   const credentials = await options.credentials();
   if (!credentials.sessionToken || options.currentRun() !== options.runId) {
@@ -105,11 +136,13 @@ export async function invokeCrewHostModel(options: CrewHostRouteOptions, body: u
     path: refreshPath, body: refreshBody,
     headers: { host: url.hostname, 'content-type': 'application/json', 'x-agent-runid': options.runId } });
   if (options.currentRun() !== options.runId) throw new Error('Crew host run was fenced');
-  const delivered = await (options.send ?? fetch)(`${url.origin}${refreshPath}`, {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000), headers: refresh.headers, body: refreshBody,
+  await retryOnce(async () => {
+    const delivered = await (options.send ?? fetch)(`${url.origin}${refreshPath}`, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000), headers: refresh.headers, body: refreshBody,
+    });
+    await delivered.body?.cancel();
+    if (delivered.status !== 204) throw new CrewHostModelRouteError(delivered.status);
   });
-  await delivered.body?.cancel();
-  if (delivered.status !== 204) throw new CrewHostModelRouteError(delivered.status);
   if (options.currentRun() !== options.runId) throw new Error('Crew host run was fenced');
   const readToken = async () => {
     const token = await options.modelToken();
@@ -138,17 +171,17 @@ export async function invokeCrewHostModel(options: CrewHostRouteOptions, body: u
     if (reply.status !== 204) throw new CrewHostModelRouteError(reply.status);
     if (options.currentRun() !== options.runId) throw new Error('Crew host run was fenced');
   };
-  await activity(true);
+  await retryOnce(() => activity(true));
   const modelToken = await readToken();
-  const path = `${url.pathname.replace(/\/$/, '')}/agent/model/${encodeURIComponent(options.modelId)}/invoke`;
+  const path = `${url.pathname.replace(/\/$/, '')}/agent/model/${encodeURIComponent(options.modelId)}/${route}`;
   const payload = JSON.stringify(body);
   const signed = await signer.sign({
     method: 'POST', protocol: 'https:', hostname: url.hostname, path, body: payload,
-    headers: { host: url.hostname, 'content-type': 'application/json', 'x-agent-runid': options.runId, 'x-adp-crew-model-token': modelToken },
+    headers: { host: url.hostname, 'content-type': 'application/json', 'x-agent-runid': options.runId,
+      'x-adp-crew-model-token': modelToken, ...extraHeaders },
   });
   if (options.currentRun() !== options.runId) throw new Error('Crew host run was fenced');
   const stopped = new AbortController();
-  let completed = false;
   let heartbeatFailure: unknown;
   let heartbeatInFlight: Promise<void> | undefined;
   const keepAlive = setInterval(() => {
@@ -172,14 +205,32 @@ export async function invokeCrewHostModel(options: CrewHostRouteOptions, body: u
       await activity(true);
     })().catch(error => { heartbeatFailure = error; stopped.abort(); }).finally(() => { heartbeatInFlight = undefined; });
   }, 30_000);
+  let finished = false;
+  return {
+    url, path, headers: signed.headers as Record<string, string>, payload, stopped,
+    failure: () => heartbeatFailure,
+    finish: async (completed: boolean) => {
+      if (finished) return;
+      finished = true;
+      clearInterval(keepAlive);
+      await heartbeatInFlight;
+      if (heartbeatFailure) throw heartbeatFailure;
+      if (completed && options.currentRun() === options.runId) await activity(false);
+    },
+  };
+}
+
+export async function invokeCrewHostModel(options: CrewHostRouteOptions, body: unknown): Promise<unknown> {
+  const call = await beginHostModelCall(options, body, 'invoke');
+  let completed = false;
   try {
-    const response = await (options.send ?? fetch)(`${url.origin}${path}`, {
-      method: 'POST', redirect: 'error', signal: AbortSignal.any([AbortSignal.timeout(3_660_000), stopped.signal]),
-      headers: signed.headers, body: payload,
+    const response = await (options.send ?? fetch)(`${call.url.origin}${call.path}`, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.any([AbortSignal.timeout(3_660_000), call.stopped.signal]),
+      headers: call.headers, body: call.payload,
     });
-    if (heartbeatFailure) {
+    if (call.failure()) {
       await response.body?.cancel();
-      throw heartbeatFailure;
+      throw call.failure();
     }
     if (!response.ok) {
       await response.body?.cancel();
@@ -193,11 +244,92 @@ export async function invokeCrewHostModel(options: CrewHostRouteOptions, body: u
     completed = true;
     return reply;
   } catch (error) {
-    throw heartbeatFailure ?? error;
+    throw call.failure() ?? error;
   } finally {
-    clearInterval(keepAlive);
-    await heartbeatInFlight;
-    if (heartbeatFailure) throw heartbeatFailure;
-    if (completed && options.currentRun() === options.runId) await activity(false);
+    await call.finish(completed);
+  }
+}
+
+/** Split a byte stream into Server-Sent Events; comment lines (keepalives) are dropped. */
+export async function* parseServerSentEvents(body: AsyncIterable<Uint8Array>): AsyncGenerator<HostModelStreamEvent> {
+  const decoder = new TextDecoder();
+  let buffered = '';
+  let event = '';
+  const data: string[] = [];
+  const flush = (): HostModelStreamEvent | undefined => {
+    if (!event && !data.length) return undefined;
+    const parsed = { event: event || 'message', data: data.join('\n') };
+    event = '';
+    data.length = 0;
+    return parsed;
+  };
+  for await (const chunk of body) {
+    buffered += decoder.decode(chunk, { stream: true });
+    let newline: number;
+    while ((newline = buffered.indexOf('\n')) >= 0) {
+      const line = buffered.slice(0, newline).replace(/\r$/, '');
+      buffered = buffered.slice(newline + 1);
+      if (line === '') {
+        const parsed = flush();
+        if (parsed) yield parsed;
+      } else if (line.startsWith(':')) {
+        continue;
+      } else if (line.startsWith('event:')) {
+        event = line.slice(6).trim();
+      } else if (line.startsWith('data:')) {
+        data.push(line.slice(5).replace(/^ /, ''));
+      }
+    }
+  }
+  buffered += decoder.decode();
+  if (buffered.trim()) {
+    const line = buffered.replace(/\r$/, '');
+    if (line.startsWith('event:')) event = line.slice(6).trim();
+    else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
+  }
+  const parsed = flush();
+  if (parsed) yield parsed;
+}
+
+/**
+ * The streaming twin of {@link invokeCrewHostModel}: the same proof, refresh, busy bracket and
+ * heartbeat, against `/agent/model/{model}/invoke-with-response-stream` with `accept:
+ * text/event-stream`, yielding the gateway's Anthropic-format events as they arrive so Claude Code
+ * sees tokens while Bedrock is still generating (a 23 s one-word turn on dev 2026-10-21 waited for
+ * the whole reply). A refusal before the first byte is a thrown route error, exactly like the
+ * non-streaming call; `signal` (the caller going away) cancels the upstream body.
+ */
+export async function* invokeCrewHostModelStream(options: CrewHostRouteOptions, body: unknown,
+  signal?: AbortSignal): AsyncGenerator<HostModelStreamEvent> {
+  const call = await beginHostModelCall(options, body, 'invoke-with-response-stream', { accept: 'text/event-stream' });
+  let completed = false;
+  try {
+    const response = await (options.send ?? fetch)(`${call.url.origin}${call.path}`, {
+      method: 'POST', redirect: 'error', headers: call.headers, body: call.payload,
+      signal: AbortSignal.any([AbortSignal.timeout(3_660_000), call.stopped.signal, ...(signal ? [signal] : [])]),
+    });
+    if (call.failure()) {
+      await response.body?.cancel();
+      throw call.failure();
+    }
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new CrewHostModelRouteError(response.status);
+    }
+    if (options.currentRun() !== options.runId || !response.body) {
+      await response.body?.cancel();
+      throw new Error('Crew host run was fenced');
+    }
+    for await (const event of parseServerSentEvents(response.body as unknown as AsyncIterable<Uint8Array>)) {
+      if (call.failure()) throw call.failure();
+      if (options.currentRun() !== options.runId) throw new Error('Crew host run was fenced');
+      yield event;
+    }
+    completed = true;
+  } catch (error) {
+    throw call.failure() ?? error;
+  } finally {
+    call.stopped.abort();
+    await call.finish(completed);
   }
 }

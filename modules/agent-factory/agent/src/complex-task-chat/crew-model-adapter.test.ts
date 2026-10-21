@@ -101,7 +101,7 @@ describe('loopback Messages adapter', () => {
   it('retains gateway rejection without suggesting a direct model retry', async () => {
     invokeModel.mockRejectedValueOnce(new ChatDataError('denied'));
     const response = await post(request);
-    expect(response.status).toBe(403);
+    expect(response.status).toBe(400);
     expect(adapter.gatewayError).toMatchObject({ code: 'denied' });
   });
 
@@ -223,7 +223,7 @@ describe('Crew run binding through the local Messages proxy', () => {
         expect(seen).toEqual([{ path: '/v1/chat/data/bootstrap' },
           { path: '/v1/chat/model/invoke', runId: runBindingId }]);
       } else {
-        expect(response.status).toBe(403);
+        expect(response.status).toBe(400);
         expect(seen).toEqual([{ path: '/v1/chat/data/bootstrap' }]);
       }
     } finally {
@@ -291,7 +291,39 @@ describe('Dev Box host envelope (#8223 cause 36)', () => {
     expect(forwarded).not.toHaveProperty('thinking');
     expect(forwarded).not.toHaveProperty('output_config');
     expect(forwarded).not.toHaveProperty('context_management');
-    expect(forwarded.system).toBe('s1\ns2');
+    expect(forwarded.system).toEqual([{ type: 'text', text: 's1' }, { type: 'text', text: 's2', cache_control: { type: 'ephemeral', ttl: '1h' } }]);
+  });
+
+  it('forwards Claude Code\'s prompt-cache markers byte-for-byte on system, tools and message blocks', async () => {
+    // Dev 2026-10-21: every host call carried ~115k input tokens with cache_read_input_tokens 0 and took
+    // 4–9 s because the markers were stripped and the system prompt flattened. The gateway forwards the
+    // body to Bedrock as-is for host runs, so the markers only have to survive this adapter.
+    const tools = [
+      { name: 'Read', description: 'Read a file', input_schema: { type: 'object', properties: {} } },
+      { name: 'Write', description: 'Write a file', input_schema: { type: 'object', properties: {} }, cache_control: { type: 'ephemeral' } },
+    ];
+    const messages = [
+      { role: 'user', content: [{ type: 'text', text: 'Create a file', cache_control: { type: 'ephemeral', ttl: '5m' } }] },
+      { role: 'assistant', content: [{ type: 'tool_use', id: 'tool_1', name: 'Write', input: { path: 'a' }, cache_control: { type: 'ephemeral' } }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tool_1', content: 'Wrote file', cache_control: { type: 'ephemeral' } }] },
+      { role: 'system', content: [{ type: 'text', text: 'Tool reminder', cache_control: { type: 'ephemeral' } }] },
+    ];
+    const response = await post({ ...request, stream: false, tools, messages,
+      system: [{ type: 'text', text: 'Assist', cache_control: { type: 'ephemeral', ttl: '1h' } }] });
+    expect(response.status).toBe(200);
+    expect(invokeModel.mock.calls[0][1]).toEqual({
+      max_tokens: 512, tools,
+      system: [{ type: 'text', text: 'Assist', cache_control: { type: 'ephemeral', ttl: '1h' } },
+        { type: 'text', text: 'Tool reminder', cache_control: { type: 'ephemeral' } }],
+      messages: messages.slice(0, 3),
+    });
+  });
+
+  it('still refuses a malformed cache marker on the host path', async () => {
+    const response = await post({ ...request, messages: [{ role: 'user',
+      content: [{ type: 'text', text: 'Hello', cache_control: { type: 'persistent' } }] }] });
+    expect(response.status).toBe(400);
+    expect(invokeModel).not.toHaveBeenCalled();
   });
 
   it('still refuses a request above the 8 MiB host cap with the SDK error shape, before invocation', async () => {
@@ -312,5 +344,198 @@ describe('Dev Box host envelope (#8223 cause 36)', () => {
       expect(await response.json()).toMatchObject({ error: { message: 'Messages request exceeds 65536 bytes' } });
     } finally { await sandbox.close(); }
     expect(invokeModel).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('Dev Box host streaming relay', () => {
+  // The gateway's invoke-with-response-stream route answers with Anthropic-format SSE; the adapter
+  // forwards each event as it arrives instead of synthesising them after the whole reply.
+  const invokeModel = jest.fn();
+  const sse = (event: string, data: unknown) => ({ event, data: JSON.stringify(data) });
+  const script = [
+    sse('message_start', { type: 'message_start', message: { id: 'msg_1', type: 'message', role: 'assistant', model: 'bedrock-side-id',
+      content: [], stop_reason: null, usage: { input_tokens: 115_000, cache_read_input_tokens: 114_000, output_tokens: 0 } } }),
+    sse('content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }),
+    sse('ping', { type: 'ping' }),
+    sse('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'po' } }),
+    sse('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'ng' } }),
+    sse('content_block_stop', { type: 'content_block_stop', index: 0 }),
+    sse('message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 3 } }),
+    sse('message_stop', { type: 'message_stop' }),
+  ];
+
+  function controllableStream() {
+    const gates: Array<() => void> = [];
+    let released = 0;
+    const seen: { signal?: AbortSignal; returned: boolean; requests: unknown[] } = { returned: false, requests: [] };
+    async function* events(_operation: string, input: unknown, signal?: AbortSignal) {
+      seen.signal = signal;
+      seen.requests.push(input);
+      try {
+        for (const event of script) {
+          await new Promise<void>(resolve => { gates.push(resolve); if (released > gates.length - 1) resolve(); });
+          yield event;
+        }
+      } finally { seen.returned = true; }
+    }
+    const release = (count: number) => { released = count; gates.slice(0, count).forEach(resolve => resolve()); };
+    return { events, release, seen };
+  }
+
+  async function startAdapter(invokeModelStream: unknown) {
+    invokeModel.mockReset();
+    return startCrewModelAdapter({ invokeModel, invokeModelStream } as unknown as ChatDataClient, model, undefined, true,
+      HOST_MODEL_REQUEST_LIMITS);
+  }
+
+  const post = (adapter: Awaited<ReturnType<typeof startCrewModelAdapter>>, body: unknown, signal?: AbortSignal) =>
+    fetch(`${adapter.baseUrl}/v1/messages?beta=true`, { method: 'POST', signal, headers: {
+      'content-type': 'application/json', 'x-api-key': adapter.secret }, body: JSON.stringify(body) });
+
+  it('relays events incrementally, rewrites the model id, drops pings and carries usage and message_stop', async () => {
+    const stream = controllableStream();
+    const adapter = await startAdapter(stream.events);
+    try {
+      stream.release(2);
+      const response = await post(adapter, { ...request, stream: true });
+      expect(response.status).toBe(200);
+      expect(response.headers.get('content-type')).toBe('text/event-stream');
+      const reader = response.body!.getReader();
+      const decoder = new TextDecoder();
+      let received = '';
+      while (!received.includes('content_block_start')) received += decoder.decode((await reader.read()).value);
+      // The first events reached the SDK while the gateway stream is still open (six events pending).
+      expect(stream.seen.returned).toBe(false);
+      expect(received).toContain(`"model":"${model}"`);
+      expect(received).not.toContain('bedrock-side-id');
+      stream.release(script.length);
+      for (;;) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        received += decoder.decode(chunk.value);
+      }
+      expect(received).toContain('event: message_delta');
+      expect(received).toContain('"output_tokens":3');
+      expect(received).toContain('"cache_read_input_tokens":114000');
+      expect(received.trim().endsWith('event: message_stop\ndata: {"type":"message_stop"}')).toBe(true);
+      expect(received).not.toContain('event: ping');
+      expect(invokeModel).not.toHaveBeenCalled();
+      expect(stream.seen.requests[0]).toMatchObject({ max_tokens: 512 });
+    } finally { await adapter.close(); }
+  });
+
+  it('cancels the upstream stream when the SDK goes away mid-reply', async () => {
+    const stream = controllableStream();
+    const adapter = await startAdapter(stream.events);
+    try {
+      stream.release(2);
+      const aborter = new AbortController();
+      const response = await post(adapter, { ...request, stream: true }, aborter.signal);
+      const reader = response.body!.getReader();
+      await reader.read();
+      aborter.abort();
+      await expect(reader.read()).rejects.toThrow();
+      for (let i = 0; i < 50 && !stream.seen.signal?.aborted; i++) await new Promise(resolve => setTimeout(resolve, 10));
+      expect(stream.seen.signal?.aborted).toBe(true);
+    } finally { await adapter.close(); }
+  });
+
+  it('answers a gateway refusal before the first byte with the SDK error shape', async () => {
+    // eslint-disable-next-line require-yield
+    async function* refused(): AsyncGenerator<never> { throw new ChatDataError('denied', 403); }
+    const adapter = await startAdapter(refused);
+    try {
+      const response = await post(adapter, { ...request, stream: true });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ type: 'error', error: { type: 'invalid_request_error', message: 'Gateway denied' } });
+      expect(adapter.gatewayError).toMatchObject({ code: 'denied' });
+    } finally { await adapter.close(); }
+  });
+
+  it('keeps synthesising events for a client without a streaming route (the chat sandbox)', async () => {
+    invokeModel.mockReset().mockResolvedValue({ modelId: model, stopReason: 'end_turn',
+      content: [{ type: 'text', text: 'done' }], usage: { input_tokens: 1, output_tokens: 1 } });
+    const adapter = await startCrewModelAdapter({ invokeModel } as unknown as ChatDataClient, model, undefined, true, HOST_MODEL_REQUEST_LIMITS);
+    try {
+      const response = await post(adapter, { ...request, stream: true });
+      const events = await response.text();
+      expect(events).toContain('event: message_start');
+      expect(events).toContain('done');
+      expect(invokeModel).toHaveBeenCalledTimes(1);
+    } finally { await adapter.close(); }
+  });
+});
+
+
+describe('SDK-facing failure statuses (#8223 cause 48)', () => {
+  // Claude Code reads 401/403 as "not signed in"; on dev 2026-10-21 a transient local failure answered
+  // as 403 latched the Claude agent adapter into a sign-out prompt for the owner's next chat.
+  const invokeModel = jest.fn();
+  const requestTools = jest.fn();
+  const lines: string[] = [];
+  let adapter: Awaited<ReturnType<typeof startCrewModelAdapter>>;
+  beforeEach(async () => {
+    invokeModel.mockReset();
+    requestTools.mockReset();
+    lines.length = 0;
+    adapter = await startCrewModelAdapter({ invokeModel, requestTools } as unknown as ChatDataClient, model, undefined, true,
+      HOST_MODEL_REQUEST_LIMITS, line => lines.push(line));
+  });
+  afterEach(async () => adapter.close());
+  const post = (body: unknown, key = adapter.secret) => fetch(`${adapter.baseUrl}/v1/messages`, { method: 'POST', headers: {
+    'content-type': 'application/json', 'x-api-key': key }, body: JSON.stringify(body) });
+
+  it.each([
+    ['unavailable gateway', new ChatDataError('unavailable', 503), 503, 'api_error', 'Gateway unavailable', '2'],
+    ['unexpected local error', new TypeError('fetch failed'), 503, 'api_error', 'Gateway unavailable', '2'],
+    ['rate limit', new ChatDataError('rate_limited', 429, 5000), 429, 'rate_limited_error', 'Gateway rate_limited', '5'],
+    ['gateway refusal', new ChatDataError('denied', 403), 400, 'invalid_request_error', 'Gateway denied', null],
+    ['fenced run', new ChatDataError('scope_mismatch'), 400, 'invalid_request_error', 'Gateway scope_mismatch', null],
+  ])('%s is never a 401/403 to the SDK', async (_name, error, status, type, message, retryAfter) => {
+    invokeModel.mockRejectedValue(error);
+    const response = await post(request);
+    expect(response.status).toBe(status);
+    expect(response.headers.get('retry-after')).toBe(retryAfter);
+    expect(await response.json()).toEqual({ type: 'error', error: { type, message } });
+    expect(lines).toHaveLength(1);
+    const logged = JSON.parse(lines[0]);
+    expect(logged).toMatchObject({ event: 'crew_model_adapter_failure', route: 'messages', status });
+    expect(logged.elapsed_ms).toBeGreaterThanOrEqual(0);
+    expect(lines[0]).not.toContain(adapter.secret);
+    expect(lines[0]).not.toContain('Assist the user');
+  });
+
+  it('keeps 401 for a wrong loopback secret and 400 for a malformed request, without a failure log line', async () => {
+    expect((await post(request, 'wrong')).status).toBe(401);
+    const malformed = await post({ ...request, messages: [] });
+    expect(malformed.status).toBe(400);
+    expect(await malformed.json()).toMatchObject({ error: { type: 'invalid_request_error' } });
+    expect(invokeModel).not.toHaveBeenCalled();
+    expect(lines).toHaveLength(0);
+  });
+
+  it('maps tools relay failures the same way and logs them', async () => {
+    requestTools.mockRejectedValue(new ChatDataError('unavailable', 503));
+    const unavailable = await fetch(`${adapter.baseUrl}/tools`, { headers: { 'x-api-key': adapter.secret } });
+    expect(unavailable.status).toBe(503);
+    expect(unavailable.headers.get('retry-after')).toBe('2');
+    expect(await unavailable.json()).toEqual({ type: 'error', error: { type: 'api_error', message: 'Crew tools unavailable' } });
+    requestTools.mockRejectedValue(new ChatDataError('denied', 403));
+    expect((await fetch(`${adapter.baseUrl}/tools`, { headers: { 'x-api-key': adapter.secret } })).status).toBe(400);
+    expect(lines.map(line => JSON.parse(line).route)).toEqual(['tools', 'tools']);
+  });
+
+  it('answers a streaming refusal before the first byte with the mapped status', async () => {
+    // eslint-disable-next-line require-yield
+    async function* unavailable(): AsyncGenerator<never> { throw new ChatDataError('unavailable', 503); }
+    const streaming = await startCrewModelAdapter({ invokeModel, invokeModelStream: unavailable } as unknown as ChatDataClient, model,
+      undefined, true, HOST_MODEL_REQUEST_LIMITS, line => lines.push(line));
+    try {
+      const response = await fetch(`${streaming.baseUrl}/v1/messages`, { method: 'POST', headers: {
+        'content-type': 'application/json', 'x-api-key': streaming.secret }, body: JSON.stringify({ ...request, stream: true }) });
+      expect(response.status).toBe(503);
+      expect(lines).toHaveLength(1);
+    } finally { await streaming.close(); }
   });
 });

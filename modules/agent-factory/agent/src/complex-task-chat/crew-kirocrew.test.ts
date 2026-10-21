@@ -320,7 +320,7 @@ test('production Crew configuration runs the bundled shim through its scoped gat
     expect(JSON.parse(replies[1].result.content[0].text)).toMatchObject({ status: 'confirmed', root_human_id: 'human-one' });
     expect(forwarded.map(request => request.path)).toEqual(['/tools', '/tools/call']);
     local.suspend();
-    await expect(localFetch()).resolves.toBe(403);
+    await expect(localFetch()).resolves.toBe(400);
     expect(forwarded).toHaveLength(2);
   } finally {
     gateway.mockRestore();

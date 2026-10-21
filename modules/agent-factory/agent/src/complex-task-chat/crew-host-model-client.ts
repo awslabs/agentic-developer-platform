@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { ChatDataError, type ChatDataClient } from './gateway/chat-data-client';
 import { modelOutputBlock, type ChatModelRequest } from './gateway/chat-model-contract';
-import { CrewHostModelRouteError, invokeCrewHostModel, invokeCrewHostTools } from './crew-host-model-route';
+import { CrewHostModelRouteError, invokeCrewHostModel, invokeCrewHostModelStream, invokeCrewHostTools } from './crew-host-model-route';
 
 const replySchema = z.object({
   content: z.array(modelOutputBlock).max(64),
@@ -41,6 +41,23 @@ export function crewHostModelClient(route: Route, signal?: AbortSignal): ChatDat
             reply.usage.output_tokens > request.max_tokens) throw new ChatDataError('invalid_response');
         return { modelId: route.modelId, stopReason: reply.stop_reason, content: reply.content,
           usage: { input_tokens: reply.usage.input_tokens, output_tokens: reply.usage.output_tokens } };
+      } catch (error) {
+        if (error instanceof ChatDataError) throw error;
+        if (error instanceof CrewHostModelRouteError) throw new ChatDataError(
+          error.status === 429 ? 'rate_limited' : error.status >= 500 ? 'unavailable' : 'denied', error.status);
+        throw new ChatDataError('unavailable');
+      }
+    },
+    // Streaming twin: the gateway's SSE events are relayed as they arrive; a refusal before the first
+    // byte surfaces on the first `next()` with the same ChatDataError mapping as a buffered call.
+    invokeModelStream: async function* (_operation: string, request: ChatModelRequest, abort?: AbortSignal) {
+      signal?.throwIfAborted();
+      const bounded = AbortSignal.any([...(signal ? [signal] : []), ...(abort ? [abort] : [])]);
+      try {
+        for await (const event of invokeCrewHostModelStream(route, { anthropic_version: 'bedrock-2023-05-31', ...request }, bounded)) {
+          signal?.throwIfAborted();
+          yield event;
+        }
       } catch (error) {
         if (error instanceof ChatDataError) throw error;
         if (error instanceof CrewHostModelRouteError) throw new ChatDataError(
