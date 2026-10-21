@@ -33,7 +33,7 @@ features, not claims of deployed behavior today.
 | B06 | Use the supplied Idea/Existing assets/Running product examples; inspect guidance and edit a field directly | Guidance asks for relevant gaps/choices, direct forms stay usable, and no suggestion silently changes confirmed values |
 | B07 | Resume the prepared authorized admin/provider handoff | The same onboarding session continues and displays the actual completed or blocked outcome; no credentials appear |
 | B08 | Save a 75.00 USD plan; import the prepared different amount/date suggestion and accept only the date | The amount remains 75.00 USD with its manual provenance; only the date changes and retains source provenance |
-| B09 | Complete the prepared onboarding journey, switch clients and inspect the downstream handoff/result | Saved Product/sources/plan agree across clients; the real peer result is visible; unavailable/denied examples remain truthful |
+| B09 | Complete the prepared onboarding journey and switch clients to inspect deferred peer availability | Saved Product/sources/plan agree across clients; Context and L5 report explicit unavailability without a peer request, receipt or result; denied examples remain truthful. Real peer receipt/result acceptance is deferred to #8266 and #8149/#8150. |
 | B10 | Add the demo Product to two Portfolios and inspect its prepared Initiative/Contribution relationships | Both memberships appear without duplicating the Product or changing its first-save requirements/access |
 | B11 | Run the installed Insights context command for the prepared overlapping-Portfolio/as-of fixture | Output shows qualified lineage, effective-time context and coverage; the one 10.00 USD cost fact remains 10.00 USD |
 

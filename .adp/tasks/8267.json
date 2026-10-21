@@ -1,0 +1,609 @@
+{
+  "version": 2,
+  "issue": 8267,
+  "updated_at": "2026-10-21T00:54:40.269Z",
+  "node_address": "product-onboarding-8141/epic-8141/b09-build/v10",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "journeys",
+      "title": "Verify saved onboarding journeys against independent observations",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-t2",
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "unavailable",
+      "title": "Prove deferred peers cannot affect a usable saved Profile",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "release",
+      "title": "Retain trustworthy release and recovery evidence",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "packet",
+      "title": "Publish complete evidence for one human BOLT decision",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "SCN-04-c1",
+        "SCN-04-t1",
+        "SCN-04-t2"
+      ],
+      "completed": 4,
+      "total": 6
+    },
+    {
+      "id": "ci-repair",
+      "title": "Restore the required offline check without changing acceptance behavior",
+      "status": "done",
+      "taskIds": [
+        "CI-format-c1",
+        "CI-format-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Implement direct, guided, and UI-resumed installed-CLI journey assertions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/product_onboarding_full.py"
+      ],
+      "note": "Prior completion preserved. Formatting repair retains an identical Python syntax tree; relevant tests pass.",
+      "planStep": {
+        "id": "journeys",
+        "title": "Verify saved onboarding journeys against independent observations"
+      },
+      "commits": [
+        "d98400b"
+      ],
+      "started_at": "2026-10-21T00:16:26.736Z",
+      "finished_at": "2026-10-21T00:19:28.130Z",
+      "run_id": "orch:6ca3d1cb-9b20-5b32-ab34-9499bfc6f986",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved. Formatting repair retains an identical Python syntax tree; relevant tests pass."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run fixture-backed CLI journey unit tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "tests/e2e/cli_uplift/test_product_onboarding_full.py"
+      ],
+      "note": "Revalidated in the Python 3.12 suite: 208 passed, 3 live-only skipped.",
+      "planStep": {
+        "id": "journeys",
+        "title": "Verify saved onboarding journeys against independent observations"
+      },
+      "started_at": "2026-10-21T00:19:28.130Z",
+      "finished_at": "2026-10-21T00:19:28.130Z",
+      "run_id": "orch:6ca3d1cb-9b20-5b32-ab34-9499bfc6f986",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the Python 3.12 suite: 208 passed, 3 live-only skipped."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run live installed-CLI full journeys against pinned deployed artifacts",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Unchanged post-deploy obligation: assigned verification owner needs compatible artifacts, protected fixtures and independent observations. Not run in this repair.",
+      "planStep": {
+        "id": "journeys",
+        "title": "Verify saved onboarding journeys against independent observations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged post-deploy obligation: assigned verification owner needs compatible artifacts, protected fixtures and independent observations. Not run in this repair."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire the full-journeys selector into the existing evaluator",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/test_v10.py",
+        "tests/e2e/product_onboarding/conftest.py"
+      ],
+      "note": "Prior completion preserved; implementation unchanged by this repair.",
+      "planStep": {
+        "id": "journeys",
+        "title": "Verify saved onboarding journeys against independent observations"
+      },
+      "commits": [
+        "5743a82",
+        "d4eb5c5"
+      ],
+      "started_at": "2026-10-21T00:19:28.130Z",
+      "finished_at": "2026-10-21T00:22:59.937Z",
+      "run_id": "orch:6ca3d1cb-9b20-5b32-ab34-9499bfc6f986",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; implementation unchanged by this repair."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run selector contract tests with owned and pinned fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v10_selector.py"
+      ],
+      "note": "Selector tests pass in the rerun; deployed verification remains separate.",
+      "planStep": {
+        "id": "journeys",
+        "title": "Verify saved onboarding journeys against independent observations"
+      },
+      "started_at": "2026-10-21T00:22:59.937Z",
+      "finished_at": "2026-10-21T00:22:59.937Z",
+      "run_id": "orch:6ca3d1cb-9b20-5b32-ab34-9499bfc6f986",
+      "attempt": 1,
+      "checkpoint_note": "Selector tests pass in the rerun; deployed verification remains separate."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Assert peer unavailability, unchanged lineage, and no peer effects after resume",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/product_onboarding_full.py"
+      ],
+      "note": "Prior completion preserved. Formatting repair retains an identical Python syntax tree.",
+      "planStep": {
+        "id": "unavailable",
+        "title": "Prove deferred peers cannot affect a usable saved Profile"
+      },
+      "commits": [
+        "20d700b"
+      ],
+      "started_at": "2026-10-21T00:22:59.937Z",
+      "finished_at": "2026-10-21T00:25:15.891Z",
+      "run_id": "orch:6ca3d1cb-9b20-5b32-ab34-9499bfc6f986",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved. Formatting repair retains an identical Python syntax tree."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run fixture-backed unavailable-peer and denied-actor tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "tests/e2e/cli_uplift/test_product_onboarding_full.py"
+      ],
+      "note": "Fixture-backed unavailability and denial tests pass in the rerun.",
+      "planStep": {
+        "id": "unavailable",
+        "title": "Prove deferred peers cannot affect a usable saved Profile"
+      },
+      "started_at": "2026-10-21T00:25:15.891Z",
+      "finished_at": "2026-10-21T00:25:15.891Z",
+      "run_id": "orch:6ca3d1cb-9b20-5b32-ab34-9499bfc6f986",
+      "attempt": 1,
+      "checkpoint_note": "Fixture-backed unavailability and denial tests pass in the rerun."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run live unavailable-peer and no-effect readback",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Unchanged post-deploy obligation: assigned verification owner needs protected fixtures and authoritative peer-effect observations. Not run in this repair.",
+      "planStep": {
+        "id": "unavailable",
+        "title": "Prove deferred peers cannot affect a usable saved Profile"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged post-deploy obligation: assigned verification owner needs protected fixtures and authoritative peer-effect observations. Not run in this repair."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Wire the unavailable-peer selector into the installed-CLI suite",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/test_v10.py",
+        "tests/e2e/product_onboarding/conftest.py",
+        "tests/e2e/new_ui/test_product_resume.py"
+      ],
+      "note": "Prior completion preserved; implementation unchanged by this repair.",
+      "planStep": {
+        "id": "unavailable",
+        "title": "Prove deferred peers cannot affect a usable saved Profile"
+      },
+      "commits": [
+        "285bead"
+      ],
+      "started_at": "2026-10-21T00:25:15.891Z",
+      "finished_at": "2026-10-21T00:27:55.845Z",
+      "run_id": "orch:6ca3d1cb-9b20-5b32-ab34-9499bfc6f986",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; implementation unchanged by this repair."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run negative-path selection and no-effect fixture tests",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v10_peer_selector.py"
+      ],
+      "note": "Peer-selector and installed-CLI wiring tests pass in the rerun.",
+      "planStep": {
+        "id": "unavailable",
+        "title": "Prove deferred peers cannot affect a usable saved Profile"
+      },
+      "started_at": "2026-10-21T00:27:55.845Z",
+      "finished_at": "2026-10-21T00:27:55.845Z",
+      "run_id": "orch:6ca3d1cb-9b20-5b32-ab34-9499bfc6f986",
+      "attempt": 1,
+      "checkpoint_note": "Peer-selector and installed-CLI wiring tests pass in the rerun."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Capture release provenance, access/replay checks, rollback, and owned cleanup",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/product_onboarding_full.py"
+      ],
+      "note": "Prior completion preserved. Formatting repair retains an identical Python syntax tree.",
+      "planStep": {
+        "id": "release",
+        "title": "Retain trustworthy release and recovery evidence"
+      },
+      "commits": [
+        "d30bc93"
+      ],
+      "started_at": "2026-10-21T00:27:55.845Z",
+      "finished_at": "2026-10-21T00:30:06.704Z",
+      "run_id": "orch:6ca3d1cb-9b20-5b32-ab34-9499bfc6f986",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved. Formatting repair retains an identical Python syntax tree."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run fixture-backed regression and evidence-completeness tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "tests/e2e/cli_uplift/test_product_onboarding_full.py"
+      ],
+      "note": "Release-evidence regression tests pass in the rerun.",
+      "planStep": {
+        "id": "release",
+        "title": "Retain trustworthy release and recovery evidence"
+      },
+      "started_at": "2026-10-21T00:30:06.704Z",
+      "finished_at": "2026-10-21T00:30:06.704Z",
+      "run_id": "orch:6ca3d1cb-9b20-5b32-ab34-9499bfc6f986",
+      "attempt": 1,
+      "checkpoint_note": "Release-evidence regression tests pass in the rerun."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run live access/replay, rollback smoke, and owned cleanup",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Unchanged post-deploy obligation: assigned verification owner needs authorized deployed artifacts, owned fixtures and durable cleanup evidence. Not run in this repair.",
+      "planStep": {
+        "id": "release",
+        "title": "Retain trustworthy release and recovery evidence"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged post-deploy obligation: assigned verification owner needs authorized deployed artifacts, owned fixtures and durable cleanup evidence. Not run in this repair."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Wire release-evidence selector to prior regression cases and cleanup",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/test_v10.py",
+        "tests/e2e/product_onboarding/conftest.py"
+      ],
+      "note": "Prior completion preserved; implementation unchanged by this repair.",
+      "planStep": {
+        "id": "release",
+        "title": "Retain trustworthy release and recovery evidence"
+      },
+      "commits": [
+        "b85c933"
+      ],
+      "started_at": "2026-10-21T00:30:06.704Z",
+      "finished_at": "2026-10-21T00:31:54.692Z",
+      "run_id": "orch:6ca3d1cb-9b20-5b32-ab34-9499bfc6f986",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; implementation unchanged by this repair."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run release-evidence selector and incomplete-attempt tests",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v10_release_selector.py"
+      ],
+      "note": "Release-selector, rollback-ordering and cleanup tests pass in the rerun.",
+      "planStep": {
+        "id": "release",
+        "title": "Retain trustworthy release and recovery evidence"
+      },
+      "started_at": "2026-10-21T00:31:54.692Z",
+      "finished_at": "2026-10-21T00:31:54.692Z",
+      "run_id": "orch:6ca3d1cb-9b20-5b32-ab34-9499bfc6f986",
+      "attempt": 1,
+      "checkpoint_note": "Release-selector, rollback-ordering and cleanup tests pass in the rerun."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Assemble a versioned, attempt-aware BOLT evidence packet without overstating deferred checks",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/product_v10_evidence.py"
+      ],
+      "note": "Prior completion preserved; implementation unchanged. Actual packet publication remains pending.",
+      "planStep": {
+        "id": "packet",
+        "title": "Publish complete evidence for one human BOLT decision"
+      },
+      "commits": [
+        "33641c6"
+      ],
+      "started_at": "2026-10-21T00:31:54.692Z",
+      "finished_at": "2026-10-21T00:34:51.365Z",
+      "run_id": "orch:6ca3d1cb-9b20-5b32-ab34-9499bfc6f986",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; implementation unchanged. Actual packet publication remains pending."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run packet validation tests rejecting missing or failed required evidence",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_v10_evidence.py"
+      ],
+      "note": "Synthetic packet-validation tests pass in the rerun; no live packet acceptance claimed.",
+      "planStep": {
+        "id": "packet",
+        "title": "Publish complete evidence for one human BOLT decision"
+      },
+      "started_at": "2026-10-21T00:34:51.365Z",
+      "finished_at": "2026-10-21T00:34:51.365Z",
+      "run_id": "orch:6ca3d1cb-9b20-5b32-ab34-9499bfc6f986",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic packet-validation tests pass in the rerun; no live packet acceptance claimed."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Publish the populated packet after completed live runs and cleanup",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Unchanged post-deploy obligation: assigned verification owner needs completed live runs, verified cleanup and the separate V11 contribution.",
+      "planStep": {
+        "id": "packet",
+        "title": "Publish complete evidence for one human BOLT decision"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged post-deploy obligation: assigned verification owner needs completed live runs, verified cleanup and the separate V11 contribution."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Record the exact packet revision for the existing single BOLT decision path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/product_v10_evidence.py",
+        "docs/delivery-flow/plans/product-onboarding-8141/human-checks.md"
+      ],
+      "note": "Prior completion preserved; implementation and documentation unchanged by this repair.",
+      "planStep": {
+        "id": "packet",
+        "title": "Publish complete evidence for one human BOLT decision"
+      },
+      "commits": [
+        "1e7e88a"
+      ],
+      "started_at": "2026-10-21T00:34:51.365Z",
+      "finished_at": "2026-10-21T00:37:36.857Z",
+      "run_id": "orch:6ca3d1cb-9b20-5b32-ab34-9499bfc6f986",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; implementation and documentation unchanged by this repair."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Obtain human acceptance or rejection of the published packet revision",
+      "status": "blocked",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: PranavSharma1000 reviews the exact combined B09 packet after live execution and publication. No decision claimed.",
+      "planStep": {
+        "id": "packet",
+        "title": "Publish complete evidence for one human BOLT decision"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: PranavSharma1000 reviews the exact combined B09 packet after live execution and publication. No decision claimed."
+    },
+    {
+      "id": "SCN-04-t2",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run local decision-binding tests for exact B09 packet and plan revision",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_v10_evidence.py"
+      ],
+      "note": "Decision-binding tests pass in the rerun: combined relevant suite reports 208 passed and 3 live-only skipped.",
+      "planStep": {
+        "id": "packet",
+        "title": "Publish complete evidence for one human BOLT decision"
+      },
+      "started_at": "2026-10-21T00:37:36.857Z",
+      "finished_at": "2026-10-21T00:37:36.857Z",
+      "run_id": "orch:6ca3d1cb-9b20-5b32-ab34-9499bfc6f986",
+      "attempt": 1,
+      "checkpoint_note": "Decision-binding tests pass in the rerun: combined relevant suite reports 208 passed and 3 live-only skipped."
+    },
+    {
+      "id": "CI-format-c1",
+      "kind": "code",
+      "criterion": "Required offline lint and format check",
+      "title": "Repair formatting rejected by the pinned CI formatter",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/product_onboarding_full.py",
+        "tests/e2e/cli_uplift/test_product_onboarding_full.py"
+      ],
+      "note": "Mechanical repair using Ruff 0.9.6 output. Final syntax trees match HEAD; only these two files are modified.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore the required offline check without changing acceptance behavior"
+      },
+      "started_at": "2026-10-21T00:54:40.269Z",
+      "finished_at": "2026-10-21T00:54:40.269Z",
+      "run_id": "bc1339db-7b9e-5880-8aa2-bbd29d6c1f54",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair using Ruff 0.9.6 output. Final syntax trees match HEAD; only these two files are modified."
+    },
+    {
+      "id": "CI-format-t1",
+      "kind": "test",
+      "criterion": "Required offline lint and format check",
+      "title": "Verify formatting and affected acceptance behavior",
+      "status": "done",
+      "covers": [
+        "CI-format-c1"
+      ],
+      "files": [],
+      "note": "Exact CI lint/format commands pass for 110 files; Python 3.12 tests report 208 passed/3 live-only skipped and 1,578 offline guards passed. git diff --check passes. Published-head CI remains controller-owned.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore the required offline check without changing acceptance behavior"
+      },
+      "started_at": "2026-10-21T00:54:40.269Z",
+      "finished_at": "2026-10-21T00:54:40.269Z",
+      "run_id": "bc1339db-7b9e-5880-8aa2-bbd29d6c1f54",
+      "attempt": 1,
+      "checkpoint_note": "Exact CI lint/format commands pass for 110 files; Python 3.12 tests report 208 passed/3 live-only skipped and 1,578 offline guards passed. git diff --check passes. Published-head CI remains controller-owned."
+    }
+  ]
+}

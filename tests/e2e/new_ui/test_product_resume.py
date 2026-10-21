@@ -33,13 +33,15 @@ def checked_fixture(fixture, source_revision):
     return fixture
 
 
-def installed_cli(binary, checksums, owner, origin, arguments, *, input_body=None, record=None):
+def installed_cli(binary, checksums, owner, origin, arguments, *, input_body=None, record=None, command="onboard"):
+    if command not in ("onboard", "product"):
+        raise ValueError("Unknown installed Product command")
     binary = Path(binary)
     if binary.name != "adp" or not binary.is_file() or not isinstance(checksums, dict) or not all(
         re.fullmatch(r"[a-f0-9]{64}", checksums.get(name, ""))
         and (binary.parent / name).is_file()
         and hashlib.sha256((binary.parent / name).read_bytes()).hexdigest() == checksums[name]
-        for name in ("adp", "adp-onboard.py")
+        for name in ("adp", "adp-" + command + ".py")
     ):
         raise ValueError("Installed onboarding CLI differs from pinned helper checksums")
     with tempfile.TemporaryDirectory(prefix="product-resume-") as directory:
@@ -57,7 +59,7 @@ def installed_cli(binary, checksums, owner, origin, arguments, *, input_body=Non
             path.chmod(0o600)
         environment = {"HOME": directory, "BG_CONFIG_DIR": str(config), "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
                        "ADP_TENANT": owner["tenant_id"]}
-        result = subprocess.run([str(binary), "onboard", *arguments, "--json"],
+        result = subprocess.run([str(binary), command, *arguments, "--json"],
                                 input=json.dumps(input_body) if input_body is not None else None,
                                 env=environment, capture_output=True, text=True, timeout=60, check=False)
         if record is not None:
@@ -67,7 +69,7 @@ def installed_cli(binary, checksums, owner, origin, arguments, *, input_body=Non
                         text = text.replace(token, "[REDACTED]")
                 return re.sub(r"\beyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b", "[REDACTED]", text)
 
-            record.cli_events.append({"command": ["adp", "onboard", *arguments, "--json"],
+            record.cli_events.append({"command": ["adp", command, *arguments, "--json"],
                                       "exit_code": result.returncode, "stdout": scrub(result.stdout),
                                       "stderr": scrub(result.stderr), "installed_cli_sha256": checksums["adp"]})
         if result.returncode != 0:

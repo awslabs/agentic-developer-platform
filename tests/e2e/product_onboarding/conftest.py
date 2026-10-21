@@ -44,3 +44,6 @@ def pytest_configure(config):
     config.addinivalue_line("python_functions", "live_financial_selective_import")
     config.addinivalue_line("python_functions", "live_financial_denials")
     config.addinivalue_line("python_functions", "live_financial_resume")
+    config.addinivalue_line("python_functions", "live_cli_full_journeys")
+    config.addinivalue_line("python_functions", "live_cli_peer_unavailable")
+    config.addinivalue_line("python_functions", "live_cli_release_evidence")
