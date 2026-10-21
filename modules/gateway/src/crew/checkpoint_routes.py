@@ -35,6 +35,7 @@ from src.crew.checkpoint_identity import (
 from src.crew.checkpoint_objects import InvalidCheckpointObjectsError, VersionedCheckpointObjects
 from src.crew.checkpoint_store import CheckpointConflictError, CheckpointMissingError, CrewCheckpointStore
 from src.crew.host_client_identity import gateway_client_identity
+from src.crew.host_routes import host_run_route
 from src.crew.proxy import current_crew_owner
 from src.crew.targets import CrewLeaseFencedError, CrewOwner
 from src.proxy.routes import get_token_context
@@ -269,7 +270,7 @@ async def _host_restore_binding(
 # ``/agent/crew/model-token/refresh`` as ``/crew/model-token/refresh``. Declaring these routes
 # with the prefix made every Crew host bootstrap 404 on dev (2026-10-19, #8223); the IAM grant
 # the guest holds names the edge path (``.../POST/agent/crew/host-restore/*``) and is unchanged.
-@router.post("/crew/host-restore/context", dependencies=[Depends(enabled)])
+@router.post(host_run_route("/crew/host-restore/context"), dependencies=[Depends(enabled)])
 async def host_restore_context(
     request: Request,
     context: Annotated[TokenContext, Depends(get_token_context)],
@@ -406,7 +407,7 @@ async def host_restore_context(
         )
 
 
-@router.post("/crew/host-restore/grant", dependencies=[Depends(enabled)])
+@router.post(host_run_route("/crew/host-restore/grant"), dependencies=[Depends(enabled)])
 async def host_restore_grant(
     request: Request,
     body: HostRestoreGrant,
@@ -447,7 +448,7 @@ class HostRestoreRelease(HostRestoreGrant):
     restore_token: str = Field(min_length=32, max_length=128)
 
 
-@router.post("/crew/host-restore/release", dependencies=[Depends(enabled)])
+@router.post(host_run_route("/crew/host-restore/release"), dependencies=[Depends(enabled)])
 async def host_restore_release(
     request: Request,
     body: HostRestoreRelease,
@@ -565,7 +566,7 @@ async def _host_checkpoint_binding(request: Request, context: TokenContext, stor
         return CrewOwner(box.org_id, box.user_id), executor.owner_key, executor.latest_verified_checkpoint_id
 
 
-@router.post("/crew/host-checkpoint/begin", dependencies=[Depends(enabled)])
+@router.post(host_run_route("/crew/host-checkpoint/begin"), dependencies=[Depends(enabled)])
 async def host_checkpoint_begin(
     request: Request,
     body: HostCheckpointBegin,
@@ -611,7 +612,7 @@ async def host_checkpoint_begin(
         raise _map_error(error) from None
 
 
-@router.post("/crew/host-checkpoint/complete", dependencies=[Depends(enabled)])
+@router.post(host_run_route("/crew/host-checkpoint/complete"), dependencies=[Depends(enabled)])
 async def host_checkpoint_complete(
     request: Request,
     body: HostCheckpointComplete,

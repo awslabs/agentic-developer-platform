@@ -31,6 +31,7 @@ from starlette.responses import JSONResponse
 
 from src.agentauth.chat_tools import READ_PATH, WRITE_PATH, facade_endpoint
 from src.crew import model_token
+from src.crew.host_routes import host_run_route
 from src.crew.targets import CrewLeaseFencedError, CrewOwner, CrewTargetMissingError, ResolvedCrewTarget
 from src.proxy.routes import get_token_context, set_agent_run_id_from_header
 from src.shared.schemas.auth import TokenContext
@@ -218,7 +219,7 @@ def _validate_tools_path(method: str, path: str, body: dict | None) -> str:
     return path
 
 
-@router.post("/crew/tools")
+@router.post(host_run_route("/crew/tools"))
 async def host_tools_request(
     body: HostToolsRequest,
     request: Request,

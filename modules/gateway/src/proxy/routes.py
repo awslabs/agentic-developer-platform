@@ -36,6 +36,7 @@ from pydantic import ValidationError
 from src.auth.caller_provenance import has_caller_identity_assertion
 from src.auth.middleware import extract_iam_identity_from_headers, validate_cognito_jwt
 from src.chat_logging.service import ChatLoggingService, create_streaming_logging_wrapper
+from src.crew.host_routes import HOST_RUN_ROUTE_PATHS, host_run_route
 from src.proxy.bedrock_streaming_response import BedrockStreamingResponse
 from src.proxy.client_tool import normalize_client_tool
 from src.proxy.eventstream_codec import EVENTSTREAM_CONTENT_TYPE, EVENTSTREAM_KEEPALIVE, sse_to_eventstream
@@ -207,7 +208,11 @@ async def set_agent_run_id_from_header(request: Request) -> str | None:
             raise HTTPException(503, "Host run verification unavailable") from exc
         if restricted_host and (row is None or row.get("kind") != "crew" or row.get("target_kind") != "ec2-instance"):
             raise HTTPException(403, "Host run is not authorized")
-        if route is not None and route.path not in ("/model/{model_id}/invoke", "/crew/model-token/refresh"):
+        # The host allowlist is the set the crew routers register at decoration
+        # time (src/crew/host_routes.py), not a literal here: the literal missed
+        # the #8380 tools relay and every Dev Box tools call was refused (#8223
+        # cause 33).
+        if route is not None and route.path not in HOST_RUN_ROUTE_PATHS:
             if row is None or row.get("target_kind") == "ec2-instance":
                 raise HTTPException(403, "Host run is not authorized for this model route")
         if row is not None and row.get("target_kind") == "ec2-instance":
@@ -828,7 +833,7 @@ async def invoke_model_with_response_stream(
 # These routes match that pattern and delegate to the existing handlers.
 
 
-@router.post("/model/{model_id}/invoke")
+@router.post(host_run_route("/model/{model_id}/invoke"))
 async def invoke_model_by_path(
     model_id: str,
     request: Request,

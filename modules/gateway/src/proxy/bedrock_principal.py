@@ -132,8 +132,17 @@ async def resolve_routing_principal(db: AsyncSession, context: TokenContext, *, 
                 raise BedrockRoutingIdentityError("host_fenced")
         if row is None:
             raise BedrockRoutingIdentityError("unknown_run")
+        # A Dev Box host authenticates as the platform's guest agent (org
+        # ``__platform__``), never as a tenant member, so its attributed tenant can
+        # never equal the owner's tenant on the run row. The host identity above
+        # (instance id, role ARN, live host) is the proof for an ``ec2-instance`` run;
+        # the tenant it is bound to is the row's server-written one. Every other
+        # hosted caller keeps asserting its own tenant (#8223 cause 32b, dev
+        # 2026-10-21: every box model call answered ``tenant_mismatch`` → 403).
+        host_verified = row.get("kind") == "crew" and row.get("target_kind") == "ec2-instance" and context._dev_box_role_arn is not None
+        caller_org_id = str(row.get("tenant_id") or "") if host_verified else context.attributed_org_id
         try:
-            binding = verify_row_matches_caller(run_id=agent_run_id, row=row, caller_user_id=context.user_id, caller_org_id=context.attributed_org_id)
+            binding = verify_row_matches_caller(run_id=agent_run_id, row=row, caller_user_id=context.user_id, caller_org_id=caller_org_id)
         except RunBindingError as exc:
             raise BedrockRoutingIdentityError(exc.reason) from exc
         if not row.get("status"):

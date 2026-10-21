@@ -19,6 +19,7 @@ from src.auth.dependencies import get_current_user
 from src.cloud_desktop.host_identity import current_host
 from src.cloud_desktop.routes import ActivityRequest, accept_box_activity
 from src.crew.handoff_tickets import HANDOFF_TICKET_LIFETIME_SECONDS, mint_handoff_ticket
+from src.crew.host_routes import host_run_route
 from src.crew.inventory import CrewExecutorInventory
 from src.crew.targets import (
     CrewLeaseFencedError,
@@ -47,7 +48,7 @@ class HostActivity(BaseModel):
     consolidation_complete: bool | None = None
 
 
-@router.post("/crew/model-token/refresh", status_code=204)
+@router.post(host_run_route("/crew/model-token/refresh"), status_code=204)
 async def refresh_crew_model_token(
     context: Annotated[TokenContext, Depends(get_token_context)],
     run_id: Annotated[str | None, Depends(set_agent_run_id_from_header)],
