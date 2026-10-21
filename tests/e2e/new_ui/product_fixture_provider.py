@@ -124,7 +124,8 @@ class BrowserFixtureProvider:
             run_id=self.run_id, tenant_id=self.binding["tenant_id"], actor_id=self.binding["actor_id"],
             source_revision=self.binding["source_revision"], owner_token=self.owner["access_token"], request_body=document["request"],
             name_suffix="-" + case if case in ("resume_ui", "resume_cli", "progress", "recovery",
-                                               "guidance_idea", "guidance_existing_assets", "guidance_running_product") else "",
+                                               "guidance_idea", "guidance_existing_assets", "guidance_running_product",
+                                               "v11_idea", "v11_existing_assets", "v11_running_product", "v11_resume", "v11_release") else "",
         )
 
     def cleanup(self, case, request):
@@ -146,8 +147,10 @@ class BrowserFixtureProvider:
     @contextmanager
     def fixture(self, case, record):
         guidance_cases = {"guidance_idea": "idea", "guidance_existing_assets": "existing_assets",
-                          "guidance_running_product": "running_product"}
-        if case not in ("create", "conflict", "evidence", "resume_ui", "resume_cli", "progress", "recovery", *guidance_cases) or case in self.state.document["cases"]:
+                          "guidance_running_product": "running_product",
+                          "v11_idea": "idea", "v11_existing_assets": "existing_assets",
+                          "v11_running_product": "running_product"}
+        if case not in ("create", "conflict", "evidence", "resume_ui", "resume_cli", "progress", "recovery", "v11_resume", "v11_release", *guidance_cases) or case in self.state.document["cases"]:
             raise ValueError("recover the original case instead of creating another browser intent")
         value = deepcopy(self.state.document)
         value["cases"][case] = {"before": self.snapshot(), "document": None, "manifest": None}
@@ -161,7 +164,7 @@ class BrowserFixtureProvider:
         }
         try:
             if case != "create":
-                name = "eval-product-" + self.run_id + ("-" + case if case in ("resume_ui", "resume_cli", "progress", "recovery", *guidance_cases) else "")
+                name = "eval-product-" + self.run_id + ("-" + case if case in ("resume_ui", "resume_cli", "progress", "recovery", "v11_resume", "v11_release", *guidance_cases) else "")
                 body = {"name": name, "purpose": "Verify saved Product workspace information",
                         "intended_users": ["Maintainers"], "starting_point": "idea", "project": {"mode": "create"}}
                 run = self.run(case, {"request": body})

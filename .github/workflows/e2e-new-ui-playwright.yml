@@ -32,6 +32,11 @@ on:
         type: string
         required: false
         default: auto
+      product_v11:
+        description: Run only pinned, onboarding-enabled V11 Product cases
+        type: boolean
+        required: false
+        default: false
       product_source_revision:
         type: string
         required: false
@@ -71,6 +76,11 @@ on:
         type: choice
         options: [auto, 'on', 'off']
         default: auto
+      product_v11:
+        description: 'Run only pinned, onboarding-enabled V11 Product cases.'
+        required: false
+        type: boolean
+        default: false
       product_source_revision:
         description: 'Matched frontend and API source commit for Product cases.'
         required: false
@@ -118,6 +128,7 @@ jobs:
       REGRESSION_INVENTORY: ${{ github.workspace }}/test-results/new-ui-inventory.json
       ADP_CHECKS_ROLE_ARN: ${{ vars.ADP_CHECKS_ROLE_ARN }}
       GITHUB_REPOSITORY_ID: ${{ github.repository_id }}
+      PRODUCT_V11_MODE: ${{ inputs.product_v11 && 'true' || 'false' }}
       PRODUCT_EXPECTED_REVISION: ${{ inputs.product_source_revision }}
       PRODUCT_RELEASE_RUN_ID: ${{ inputs.product_release_run_id }}
       PRODUCT_RELEASE_ATTEMPT: ${{ inputs.product_release_attempt }}
@@ -248,7 +259,17 @@ jobs:
           set -euo pipefail
           umask 077
           mkdir -p test-results
-          python -m pytest tests/e2e/new_ui/ -p regression_pytest \
+          if [ "$PRODUCT_V11_MODE" = 'true' ]; then
+            if [[ ! "$PRODUCT_EXPECTED_REVISION" =~ ^[a-f0-9]{40}$ ]] || [ "$E2E_NEW_UI_EXPECTED_FLAG" != 'on' ]; then
+              echo '::error::V11 needs a pinned Product revision and onboarding-enabled preview target'
+              exit 1
+            fi
+            mapfile -t selected_cases < <(python -m tests.e2e.product_onboarding.product_v11_selection --selectors)
+            [ "${#selected_cases[@]}" -eq 5 ] || { echo '::error::Missing V11 browser selectors'; exit 1; }
+          else
+            selected_cases=(tests/e2e/new_ui/)
+          fi
+          python -m pytest "${selected_cases[@]}" -p regression_pytest \
             -v \
             --tb=short \
             --junitxml=test-results/e2e-new-ui-junit.xml \
@@ -330,9 +351,16 @@ jobs:
             --inventory test-results/new-ui-inventory.json \
             --output test-results/new-ui-result.json
 
+      - name: Verify exact V11 browser case inventory
+        id: v11-inventory
+        if: always() && inputs.product_v11
+        run: |
+          python -m tests.e2e.product_onboarding.product_v11_selection \
+            --inventory test-results/new-ui-inventory.json
+
       - name: Bind Product B02 evidence to the browser result
         id: bind-product
-        if: always() && inputs.product_source_revision != ''
+        if: always() && inputs.product_source_revision != '' && !inputs.product_v11
         env:
           PRODUCT_RELEASE_REVISION: ${{ inputs.product_source_revision }}
           BROWSER_WORKFLOW_REVISION: ${{ github.workflow_sha }}
@@ -350,6 +378,26 @@ jobs:
             --workflow-run-id "$GITHUB_RUN_ID" \
             --workflow-attempt "$GITHUB_RUN_ATTEMPT"
 
+      - name: Bind V11 reports to the reviewed browser result
+        id: v11-bind
+        if: always() && inputs.product_v11
+        env:
+          V11_SOURCE_REVISION: ${{ inputs.product_source_revision }}
+          V11_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+        run: |
+          umask 077
+          python -m tests.e2e.product_onboarding.product_v11_publish \
+            --directory test-results/screenshots \
+            --inventory test-results/new-ui-inventory.json \
+            --junit test-results/e2e-new-ui-junit.xml \
+            --suite test-results/new-ui-result.json \
+            --output test-results/product-v11-packet.json \
+            --release-revision "$V11_SOURCE_REVISION" \
+            --checkout-revision "$GITHUB_SHA" \
+            --workflow-revision "$V11_WORKFLOW_REVISION" \
+            --workflow-run-id "$GITHUB_RUN_ID" \
+            --workflow-attempt "$GITHUB_RUN_ATTEMPT"
+
       - name: Upload test results
         id: upload-results
         if: always()
@@ -360,7 +408,7 @@ jobs:
           retention-days: 14
 
       - name: Expose the reviewed B02 packet revision
-        if: always() && inputs.product_source_revision != ''
+        if: always() && inputs.product_source_revision != '' && !inputs.product_v11
         env:
           PRODUCT_BROWSER_STATUS: ${{ steps.browser-run.outcome == 'success' && steps.product-cleanup.outcome == 'success' && 'success' || 'failure' }}
           PRODUCT_REPORT_STATUS: ${{ steps.browser-report.outcome }}
@@ -395,6 +443,43 @@ jobs:
                   summary.write('Incomplete: no packet revision is ready for human acceptance.\n')
           if status != 'review_ready':
               sys.exit('::error::Product B02 evidence or private upload is incomplete')
+          PY
+
+      - name: Expose V11 contribution only after private upload
+        if: always() && inputs.product_v11
+        env:
+          V11_BROWSER_STATUS: ${{ steps.browser-run.outcome }}
+          V11_REPORT_STATUS: ${{ steps.browser-report.outcome }}
+          V11_INVENTORY_STATUS: ${{ steps.v11-inventory.outcome }}
+          V11_BIND_STATUS: ${{ steps.v11-bind.outcome }}
+          V11_CLEANUP_STATUS: ${{ steps.product-cleanup.outcome }}
+          V11_UPLOAD_STATUS: ${{ steps.upload-results.outcome }}
+          V11_MANIFEST_VERSION: ${{ steps.upload-results.outputs.manifest-version }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+          from tests.e2e.product_onboarding.product_v11_publish import contribution_status
+
+          try:
+              packet = json.loads(Path('test-results/product-v11-packet.json').read_text())
+          except (OSError, ValueError):
+              packet = {}
+          steps = {name: os.environ.get('V11_' + name.upper() + '_STATUS')
+                   for name in ('browser', 'report', 'inventory', 'bind', 'cleanup', 'upload')}
+          status = contribution_status(packet, steps, os.environ.get('V11_MANIFEST_VERSION'))
+          with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a') as summary:
+              summary.write('\n### Product V11 evidence\n')
+              if status == 'contribution_ready':
+                  summary.write('V11 contribution revision: `' + packet['packet_revision'] + '`. '
+                                'Private artifact: `e2e-new-ui-results` in this run. '
+                                'B09 still requires V10 evidence and one human decision.\n')
+              else:
+                  summary.write('Incomplete V11 evidence; no B09 acceptance claim.\n')
+          if status != 'contribution_ready':
+              sys.exit('::error::V11 evidence or private upload is incomplete')
           PY
 
       # Screenshots contain real UI data (see tests/e2e/new_ui/README.md) and the

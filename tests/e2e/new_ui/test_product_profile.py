@@ -33,6 +33,180 @@ def assert_saved_profile(response, product_id, project_id, name, purpose, users)
     return profile
 
 
+def assert_journey_readback(response, fixture, starting_point, name, purpose, users, previous_revision):
+    profile = assert_saved_profile(response, fixture["product_id"], fixture["project_id"], name, purpose, users)
+    assert profile["product"]["starting_point"] == starting_point, "Saved starting point changed during browser editing"
+    assert profile["revision"] == previous_revision + 1, "Browser save did not advance the saved revision once"
+    return profile
+
+
+def assert_offline_unchanged(response, fixture, baseline):
+    saved = assert_saved_profile(response, fixture["product_id"], fixture["project_id"],
+                                 baseline["product"]["name"], baseline["product"]["purpose"],
+                                 baseline["product"]["intended_users"])
+    assert saved["revision"] == baseline["revision"], "Offline attempt committed or duplicated a Profile edit"
+    assert saved["product"]["starting_point"] == baseline["product"]["starting_point"]
+    return saved
+
+
+@pytest.mark.preview_on
+@pytest.mark.parametrize("starting_point", ("idea", "existing_assets", "running_product"))
+def test_product_full_journey(page, base_url, deployed_features, product_resume_provider, starting_point):
+    from playwright.sync_api import expect
+
+    from tests.e2e.product_onboarding.product_v02_record import CaseEvidence, private_json
+    from tests.e2e.product_onboarding.test_v11 import verify_full_journey_report
+
+    assert deployed_features.get("product_profile") is True
+    assert deployed_features.get("product_onboarding") is True
+    record = CaseEvidence()
+    case = "v11_" + starting_point
+    record.phases = {"setup": "failed", "call": "failed", "teardown": "failed"}
+    with product_resume_provider.fixture(case, record) as fixture:
+        check_served_assets(product_resume_provider.request, base_url, fixture["frontend_release"],
+                            os.environ["PRODUCT_EXPECTED_REVISION"])
+        assert fixture["source_revision"] == os.environ["PRODUCT_EXPECTED_REVISION"]
+        assert fixture["evidence_context"]["deployment"]["observed"]["product_onboarding_enabled"] is True
+        owner = fixture["owner"]
+        request = record.request(page.context.request)
+        path = product_path(fixture["product_id"], fixture["project_id"])
+        name = "eval-product-" + fixture["run_id"] + "-" + case
+        purpose = "Verify saved Product workspace information"
+        users = ["Maintainers"]
+        initial = assert_saved_profile(product_api(request, base_url, owner, path),
+                                       fixture["product_id"], fixture["project_id"], name, purpose, users)
+        assert initial["product"]["starting_point"] == starting_point
+        assert initial["revision"] >= 1
+        record.phases["setup"] = "passed"
+        directory = private_capture_directory(os.environ["E2E_SCREENSHOT_DIR"])
+        for width in (390, 1440):
+            page.set_viewport_size({"width": width, "height": 900})
+            inject_tokens_and_navigate(page, owner, path=path)
+            expect(page.get_by_role("heading", name=name)).to_be_visible()
+            expect(page.get_by_label("Name")).to_have_value(name)
+            expect(page.get_by_label("Purpose")).to_have_value(purpose)
+            expect(page.get_by_label("Intended users")).to_have_value(users[0])
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.get_by_label("Name").focus()
+            page.keyboard.press("Tab")
+            assert page.evaluate("document.activeElement.id") == "product-edit-purpose"
+            edited_purpose = purpose + f" at {width}px"
+            page.context.set_offline(True)
+            try:
+                page.get_by_label("Purpose").fill(edited_purpose)
+                page.get_by_role("button", name="Save changes").click()
+                expect(page.get_by_role("status")).to_contain_text("couldn't confirm the changes")
+                expect(page.get_by_label("Purpose")).to_have_value(edited_purpose)
+            finally:
+                page.context.set_offline(False)
+            assert_offline_unchanged(product_api(request, base_url, owner, path), fixture, initial)
+            page.get_by_role("button", name="Check save status").click()
+            expect(page.get_by_text(f"Saved revision {initial['revision'] + 1}")).to_be_visible()
+            updated = assert_journey_readback(product_api(request, base_url, owner, path), fixture,
+                                              starting_point, name, edited_purpose, users, initial["revision"])
+            page.reload(wait_until="domcontentloaded")
+            expect(page.get_by_label("Purpose")).to_have_value(edited_purpose)
+            screenshot = directory / f"{fixture['run_id']}-{case}-{width}.png"
+            descriptor = os.open(screenshot, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(descriptor, "wb") as output:
+                output.write(page.screenshot(full_page=True))
+            record.viewports.append({"width": width, "screenshot": str(screenshot),
+                                     "revision": updated["revision"], "purpose": edited_purpose,
+                                     "keyboard": "pass", "offline_retry": "pass"})
+            purpose, initial = edited_purpose, updated
+        record.phases["call"] = "passed"
+    record.phases["teardown"] = "passed"
+    identities = fixture["evidence_context"]["identities"]
+    report = verify_full_journey_report({
+        "scenario_id": "SCN-01", "ac_id": "AC-01", "starting_point": starting_point,
+        "run_id": fixture["run_id"], "source_revision": fixture["source_revision"],
+        "requirements_revision": identities["requirements_revision"],
+        "observed": fixture["evidence_context"]["deployment"]["observed"],
+        "evidence_context": fixture["evidence_context"],
+        "frontend_release_ref": identities["frontend_release_ref"],
+        "api_image_digest": identities["api_image_digest"], "schema_head": identities["schema_head"],
+        "product_id": fixture["product_id"], "project_id": fixture["project_id"],
+        "browser_status": record.status, "viewports": record.viewports,
+        "api_reads": record.reads, "cleanup": record.cleanup[-1] if record.cleanup else None,
+    }, directory)
+    private_json(directory / f"{fixture['run_id']}-{case}-report.json", report)
+
+
+@pytest.mark.preview_on
+def test_v11_release_regressions(page, base_url, deployed_features, product_resume_provider):
+    from playwright.sync_api import expect
+
+    from tests.e2e.product_onboarding.product_v02_record import CaseEvidence, private_json
+    from tests.e2e.product_onboarding.test_v11 import verify_release_report
+
+    assert deployed_features.get("product_profile") is True
+    assert deployed_features.get("product_onboarding") is True
+    record = CaseEvidence()
+    record.phases = {"setup": "failed", "call": "failed", "teardown": "failed"}
+    with product_resume_provider.fixture("v11_release", record) as fixture:
+        validate_conflict_fixture(fixture, fixture["owner"], os.environ["PRODUCT_EXPECTED_REVISION"])
+        check_served_assets(product_resume_provider.request, base_url, fixture["frontend_release"], fixture["source_revision"])
+        request = record.request(product_resume_provider.request)
+        path = product_path(fixture["product_id"], fixture["project_id"])
+        owner = fixture["owner"]
+        current = product_api(request, base_url, owner, path)
+        assert current.status == 200
+        baseline = current.json()
+        name, purpose, users = (baseline["product"][key] for key in ("name", "purpose", "intended_users"))
+        assert_denied_read(product_api(request, base_url, fixture["nonmember"], path), (name, purpose))
+        record.phases["setup"] = "passed"
+
+        inject_tokens_and_navigate(page, owner, path=path)
+        expect(page.get_by_role("heading", name=name)).to_be_visible()
+        drafted_purpose = purpose + " from V11 browser"
+        page.get_by_label("Purpose").fill(drafted_purpose)
+        other_purpose = purpose + " from another client"
+        other = patch_product(request, base_url, owner, path, baseline["revision"], other_purpose)
+        assert other.status == 200
+        assert other.json()["revision"] == baseline["revision"] + 1
+        page.reload(wait_until="domcontentloaded")
+        expect(page.get_by_role("heading", name="Review conflicting changes")).to_be_visible()
+        expect(page.get_by_label("Purpose")).to_have_value(drafted_purpose)
+
+        page.context.set_offline(True)
+        try:
+            page.get_by_role("button", name="Replace saved fields with my edits").click()
+            expect(page.get_by_role("status")).to_contain_text("couldn't confirm the changes")
+            expect(page.get_by_label("Purpose")).to_have_value(drafted_purpose)
+        finally:
+            page.context.set_offline(False)
+        assert_offline_unchanged(product_api(request, base_url, owner, path), fixture, other.json())
+        page.get_by_role("button", name="Check save status").click()
+        expect(page.get_by_text(f"Saved revision {other.json()['revision'] + 1}")).to_be_visible()
+        saved = assert_saved_profile(product_api(request, base_url, owner, path),
+                                     fixture["product_id"], fixture["project_id"], name, drafted_purpose, users)
+        assert saved["revision"] == other.json()["revision"] + 1
+        directory = private_capture_directory(os.environ["E2E_SCREENSHOT_DIR"])
+        record.viewports = capture_product_viewports(page, directory, fixture["run_id"] + "-v11-release", name)
+        fixture["revoke"]()
+        assert_revoked_read(product_api(request, base_url, fixture["revoked"], path), (name, drafted_purpose))
+        page.reload(wait_until="domcontentloaded")
+        expect(page.get_by_role("alert")).to_contain_text("Product unavailable or you do not have access")
+        record.phases["call"] = "passed"
+    record.phases["teardown"] = "passed"
+    identities = fixture["evidence_context"]["identities"]
+    report = verify_release_report({
+        "scenario_id": "SCN-03", "ac_id": "AC-03", "run_id": fixture["run_id"],
+        "source_revision": fixture["source_revision"],
+        "requirements_revision": identities["requirements_revision"],
+        "observed": fixture["evidence_context"]["deployment"]["observed"],
+        "evidence_context": fixture["evidence_context"],
+        "frontend_release_ref": identities["frontend_release_ref"],
+        "api_image_digest": identities["api_image_digest"], "schema_head": identities["schema_head"],
+        "tenant_id": fixture["tenant_id"], "product_id": fixture["product_id"],
+        "project_id": fixture["project_id"], "baseline": baseline,
+        "concurrent": other.json(), "saved": saved,
+        "browser_status": record.status, "viewports": record.viewports,
+        "api_reads": record.reads, "cleanup": record.cleanup[-1] if record.cleanup else None,
+    }, directory)
+    private_json(directory / f"{fixture['run_id']}-v11-release-report.json", report)
+
+
 @pytest.mark.preview_on
 def test_product_create(page, base_url, deployed_features, product_case_evidence, product_run_fixture):
     cognito_tokens = product_run_fixture["owner"]

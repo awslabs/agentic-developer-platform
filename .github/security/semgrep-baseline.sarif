@@ -2933,10 +2933,10 @@
           ],
           "properties": {
             "review": {
-              "justification": "Fallback re-exec selects the installed private native-host Python runtime, isolated mode and this exact script. Installation uses hash-pinned wheels under an owner-only directory; caller arguments cannot replace executable or script.",
+              "justification": "Revalidated 2026-10-21: both native entry points are unchanged from the prior reviewed sources. The only adp_common.py change extracts a code from dictionary-valued API errors and cannot affect runtime or executable selection. Fallback re-exec still selects the installed private native-host Python runtime, isolated mode and this exact script. Installation uses hash-pinned wheels under an owner-only directory; caller arguments cannot replace executable or script.",
               "sources": {
                 "modules/gateway/cli/adp-native-credential-host.py": "ed7084e06e503772da76a90e0d8008cf4b2ef4fcdea6cf4f527f21021e1e01d4",
-                "modules/gateway/cli/adp_common.py": "d89194945e79754d313d96979da592738eef1e47afc3e85c97535b4358c217cc",
+                "modules/gateway/cli/adp_common.py": "399d77b0bad7646749309614d4fcca8a15c4ad6f504aadaee00663f46dd9abf1",
                 "modules/gateway/cli/adp-native-credentials.py": "9826ecaa48b1ff53f2b22aee9e95ec24f95e400e0dee1aef6105370171abdb40"
               },
               "evidence": [
@@ -2965,10 +2965,10 @@
           ],
           "properties": {
             "review": {
-              "justification": "Fallback re-exec selects the installed private native-host Python runtime, isolated mode and this exact script. Installation uses hash-pinned wheels under an owner-only directory; caller arguments cannot replace executable or script.",
+              "justification": "Revalidated 2026-10-21: the native credential entry point is unchanged from the prior reviewed source. The only adp_common.py change extracts a code from dictionary-valued API errors and cannot affect runtime or executable selection. Fallback re-exec still selects the installed private native-host Python runtime, isolated mode and this exact script. Installation uses hash-pinned wheels under an owner-only directory; caller arguments cannot replace executable or script.",
               "sources": {
                 "modules/gateway/cli/adp-native-credentials.py": "9826ecaa48b1ff53f2b22aee9e95ec24f95e400e0dee1aef6105370171abdb40",
-                "modules/gateway/cli/adp_common.py": "d89194945e79754d313d96979da592738eef1e47afc3e85c97535b4358c217cc"
+                "modules/gateway/cli/adp_common.py": "399d77b0bad7646749309614d4fcca8a15c4ad6f504aadaee00663f46dd9abf1"
               },
               "evidence": [
                 "modules/gateway/tests/cli/test_adp_native_credentials.py",

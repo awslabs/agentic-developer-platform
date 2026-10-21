@@ -119,3 +119,14 @@ def test_v05_owned_product_names_preserve_v01_guard(recovery_fixture, case):
     ProductRun(recovery_fixture["state_store"], lambda _: None, **args, name_suffix="-" + case)
     with pytest.raises(ValueError, match="name differs"):
         ProductRun(recovery_fixture["state_store"], lambda _: None, **args)
+
+
+@pytest.mark.parametrize("case", ("v11_idea", "v11_existing_assets", "v11_running_product", "v11_resume", "v11_release"))
+def test_v11_owned_product_names_preserve_original_guard(recovery_fixture, case):
+    body = {"name": f"eval-product-{RUN_ID}-{case}", "purpose": "Recovery",
+            "intended_users": ["Maintainers"], "starting_point": "idea", "project": {"mode": "create"}}
+    args = {"run_id": RUN_ID, "tenant_id": "tenant", "actor_id": "owner",
+            "source_revision": SOURCE, "owner_token": "test-only-token", "request_body": body}
+    ProductRun(recovery_fixture["state_store"], lambda _: None, **args, name_suffix="-" + case)
+    with pytest.raises(ValueError, match="name differs"):
+        ProductRun(recovery_fixture["state_store"], lambda _: None, **args)

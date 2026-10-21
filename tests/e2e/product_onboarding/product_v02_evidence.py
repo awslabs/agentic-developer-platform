@@ -18,7 +18,7 @@ DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 IMAGE = re.compile(r"sha256:[0-9a-f]{64}\Z")
 
 
-def build_packet(inputs):
+def build_packet(inputs, *, case_specs=CASES, require_traces=True):
     """Preserve incomplete and previous attempts; only complete live observations can be review-ready."""
     if not isinstance(inputs, dict):
         raise TypeError("B02 evidence inputs must be a mapping")
@@ -86,7 +86,7 @@ def build_packet(inputs):
     viewports = ui.get("viewports") if isinstance(ui.get("viewports"), dict) else {}
     for width in ("390", "1440"):
         viewport = viewports.get(width)
-        for key in ("screenshot_ref", "trace_ref"):
+        for key in (("screenshot_ref", "trace_ref") if require_traces else ("screenshot_ref",)):
             require(viewport, key, f"ui.viewport.{width}")
         if not isinstance(viewport, dict) or viewport.get("overflow") is not False or viewport.get("keyboard") != "pass":
             problems.append(f"ui.viewport.{width} failed keyboard or overflow checks")
@@ -119,9 +119,9 @@ def build_packet(inputs):
         require(cleanup, key, "cleanup")
 
     cases = packet["cases"] if isinstance(packet["cases"], dict) else {}
-    if set(cases) != set(CASES):
+    if set(cases) != set(case_specs):
         problems.append("required B02 case inventory is incomplete or contains unexpected cases")
-    for name, (criterion, scenario, test_ref) in CASES.items():
+    for name, (criterion, scenario, test_ref) in case_specs.items():
         case = cases.get(name) if isinstance(cases.get(name), dict) else {}
         if (case.get("ac_id"), case.get("scenario_id"), case.get("test_ref")) != (criterion, scenario, test_ref):
             problems.append(f"{name} AC/scenario/test mapping differs from the reviewed case")

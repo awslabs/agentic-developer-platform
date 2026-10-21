@@ -26,8 +26,8 @@ def read_json(path, label, issues):
         return None
 
 
-def check_browser_results(junit_path, inventory, report, *, checkout_revision, issues):
-    expected = set(CASES[name][2] for name in CASES)
+def check_browser_results(junit_path, inventory, report, *, checkout_revision, issues, case_specs=CASES):
+    expected = set(spec[2] for spec in case_specs.values())
     if not isinstance(inventory, list) or not all(isinstance(value, str) for value in inventory) or not expected <= set(inventory):
         issues.append("browser inventory does not select every Product scenario")
         return
@@ -59,7 +59,7 @@ def check_browser_results(junit_path, inventory, report, *, checkout_revision, i
         issues.append("browser JUnit is missing, incomplete or differs from the inventory")
 
 
-def check_private_files(packet, output_path, issues):
+def check_private_files(packet, output_path, issues, *, case_specs=CASES, require_traces=True):
     root = Path(output_path).parent.resolve()
     surfaces = packet.get("surfaces") if isinstance(packet.get("surfaces"), dict) else {}
     ui = surfaces.get("ui") if isinstance(surfaces.get("ui"), dict) else {}
@@ -72,12 +72,22 @@ def check_private_files(packet, output_path, issues):
     for width in ("390", "1440"):
         viewports = ui.get("viewports") if isinstance(ui.get("viewports"), dict) else {}
         viewport = viewports.get(width) if isinstance(viewports.get(width), dict) else {}
-        for key in ("screenshot_ref", "trace_ref"):
+        for key in (("screenshot_ref", "trace_ref") if require_traces else ("screenshot_ref",)):
             files[f"viewport {width} {key}"] = viewport.get(key)
-    for name in CASES:
+    if not require_traces:
+        for key in ("inventory_ref", "suite_ref"):
+            files[f"V11 {key}"] = ui.get(key)
+        cli = surfaces.get("cli") if isinstance(surfaces.get("cli"), dict) else {}
+        for key in ("artifact_ref", "stdout_ref", "stderr_ref"):
+            files[f"V11 CLI {key}"] = cli.get(key)
+    for name in case_specs:
         case = cases.get(name) if isinstance(cases.get(name), dict) else {}
         files[f"{name} API readback"] = case.get("readback_ref")
         files[f"{name} browser evidence"] = case.get("evidence_ref")
+        if not require_traces:
+            files[f"{name} scenario report"] = case.get("report_ref")
+            if name == "v11_resume":
+                files["V11 CLI event"] = case.get("cli_event_ref")
         attempts = case.get("attempts") if isinstance(case.get("attempts"), list) else []
         for index, attempt in enumerate(attempts):
             files[f"{name} attempt {index}"] = attempt.get("evidence_ref") if isinstance(attempt, dict) else None

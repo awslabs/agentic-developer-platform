@@ -1,0 +1,968 @@
+{
+  "version": 2,
+  "issue": 8268,
+  "updated_at": "2026-10-21T01:54:50.490Z",
+  "node_address": "product-onboarding-8141/epic-8141/b09-build/v11",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "journeys",
+      "title": "Verify Profile saves from every starting journey",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-t2",
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "AC-01-t3"
+      ],
+      "completed": 4,
+      "total": 6
+    },
+    {
+      "id": "resume",
+      "title": "Verify cross-client resume without inventing peer success",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "AC-02-t4"
+      ],
+      "completed": 5,
+      "total": 7
+    },
+    {
+      "id": "release",
+      "title": "Produce independent release and recovery evidence",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "AC-03-t4",
+        "SCN-03-c-wire",
+        "SCN-03-t2"
+      ],
+      "completed": 7,
+      "total": 9
+    },
+    {
+      "id": "packet",
+      "title": "Make each result reviewable in one evidence packet",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "SCN-04-c1",
+        "SCN-04-t1",
+        "SCN-04-t2",
+        "AC-04-c-wire",
+        "AC-04-t3"
+      ],
+      "completed": 6,
+      "total": 8
+    },
+    {
+      "id": "smoke-repair",
+      "title": "Preserve both authenticated smoke modes",
+      "status": "done",
+      "taskIds": [
+        "CI-smoke-contract"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "dependency-repair",
+      "title": "Remove dependency vulnerabilities without changing frontend behavior",
+      "status": "done",
+      "taskIds": [
+        "CI-frontend-dependencies",
+        "CI-frontend-validation"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "base-integration",
+      "title": "Preserve the latest maintenance fixes",
+      "status": "in_progress",
+      "taskIds": [
+        "CI-base-integration",
+        "CI-latest-base"
+      ],
+      "completed": 1,
+      "total": 2
+    },
+    {
+      "id": "semgrep-repair",
+      "title": "Renew only security reviews whose reasoning still holds",
+      "status": "blocked",
+      "taskIds": [
+        "CI-semgrep-review",
+        "CI-semgrep-validation",
+        "CI-native-host-validation"
+      ],
+      "completed": 2,
+      "total": 3
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Exercise each starting journey and progressive Profile saves in the served browser",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/new_ui/test_product_profile.py"
+      ],
+      "note": "Prior implementation and offline verification retained. Live browser execution remains pending.",
+      "planStep": {
+        "id": "journeys",
+        "title": "Verify Profile saves from every starting journey"
+      },
+      "started_at": "2026-10-21T01:54:50.490Z",
+      "finished_at": "2026-10-21T01:54:50.490Z",
+      "run_id": "b3ccc475-d275-5bbe-8ac6-bb216ee8fc37",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and offline verification retained. Live browser execution remains pending."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run local browser-fixture journey tests at narrow and wide viewports with API readback",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: verification owner needs pinned deployed target, revisions and enable flags.",
+      "planStep": {
+        "id": "journeys",
+        "title": "Verify Profile saves from every starting journey"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: verification owner needs pinned deployed target, revisions and enable flags."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Capture live served-browser journeys and independent API observations",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: verification owner needs pinned deployed artifacts and access.",
+      "planStep": {
+        "id": "journeys",
+        "title": "Verify Profile saves from every starting journey"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: verification owner needs pinned deployed artifacts and access."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Bind journey scenario to controlled fixtures, revisions, polling and cleanup",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/test_v11.py"
+      ],
+      "note": "Prior implementation and offline verification retained.",
+      "planStep": {
+        "id": "journeys",
+        "title": "Verify Profile saves from every starting journey"
+      },
+      "started_at": "2026-10-21T01:54:50.490Z",
+      "finished_at": "2026-10-21T01:54:50.490Z",
+      "run_id": "b3ccc475-d275-5bbe-8ac6-bb216ee8fc37",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and offline verification retained."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run local SCN-01 journey scenario with fixture and cleanup assertions",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v11.py"
+      ],
+      "note": "Prior synthetic-fixture test results retained; not live evidence.",
+      "planStep": {
+        "id": "journeys",
+        "title": "Verify Profile saves from every starting journey"
+      },
+      "started_at": "2026-10-21T01:54:50.490Z",
+      "finished_at": "2026-10-21T01:54:50.490Z",
+      "run_id": "b3ccc475-d275-5bbe-8ac6-bb216ee8fc37",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic-fixture test results retained; not live evidence."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run offline independent-readback contract tests for all starting points",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v11.py"
+      ],
+      "note": "Prior affected 260-test run retained; not rerun in this metadata repair.",
+      "planStep": {
+        "id": "journeys",
+        "title": "Verify Profile saves from every starting journey"
+      },
+      "started_at": "2026-10-21T01:54:50.490Z",
+      "finished_at": "2026-10-21T01:54:50.490Z",
+      "run_id": "b3ccc475-d275-5bbe-8ac6-bb216ee8fc37",
+      "attempt": 1,
+      "checkpoint_note": "Prior affected 260-test run retained; not rerun in this metadata repair."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Exercise CLI-created session resume and visibly unavailable peer integrations",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/new_ui/test_product_resume.py"
+      ],
+      "note": "Prior implementation and affected test results retained.",
+      "planStep": {
+        "id": "resume",
+        "title": "Verify cross-client resume without inventing peer success"
+      },
+      "started_at": "2026-10-21T01:54:50.490Z",
+      "finished_at": "2026-10-21T01:54:50.490Z",
+      "run_id": "b3ccc475-d275-5bbe-8ac6-bb216ee8fc37",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and affected test results retained."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run local cross-client browser-fixture assertions for revision, scope and unavailable peers",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: verification owner needs pinned deployment and installed CLI fixture.",
+      "planStep": {
+        "id": "resume",
+        "title": "Verify cross-client resume without inventing peer success"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: verification owner needs pinned deployment and installed CLI fixture."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject queued peer work, private or revoked data, and fabricated success in local fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v11.py"
+      ],
+      "note": "Prior completion and offline rejection results retained; these tests were not rerun here.",
+      "planStep": {
+        "id": "resume",
+        "title": "Verify cross-client resume without inventing peer success"
+      },
+      "started_at": "2026-10-21T01:54:50.490Z",
+      "finished_at": "2026-10-21T01:54:50.490Z",
+      "run_id": "b3ccc475-d275-5bbe-8ac6-bb216ee8fc37",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and offline rejection results retained; these tests were not rerun here."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Capture live CLI-created session resume and peer-unavailable observations",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: verification owner needs pinned browser/API artifacts and authorized CLI fixture.",
+      "planStep": {
+        "id": "resume",
+        "title": "Verify cross-client resume without inventing peer success"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: verification owner needs pinned browser/API artifacts and authorized CLI fixture."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Bind cross-client scenario to controlled CLI fixture and independent readback",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/test_v11.py"
+      ],
+      "note": "Prior implementation and offline verification retained.",
+      "planStep": {
+        "id": "resume",
+        "title": "Verify cross-client resume without inventing peer success"
+      },
+      "started_at": "2026-10-21T01:54:50.490Z",
+      "finished_at": "2026-10-21T01:54:50.490Z",
+      "run_id": "b3ccc475-d275-5bbe-8ac6-bb216ee8fc37",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and offline verification retained."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run local SCN-02 scenario with session identity and peer-unavailable assertions",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v11.py"
+      ],
+      "note": "Prior offline mismatch and cleanup rejection results retained.",
+      "planStep": {
+        "id": "resume",
+        "title": "Verify cross-client resume without inventing peer success"
+      },
+      "started_at": "2026-10-21T01:54:50.490Z",
+      "finished_at": "2026-10-21T01:54:50.490Z",
+      "run_id": "b3ccc475-d275-5bbe-8ac6-bb216ee8fc37",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline mismatch and cleanup rejection results retained."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run offline peer-availability and scope contract tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v11.py"
+      ],
+      "note": "Prior offline positive and rejection results retained.",
+      "planStep": {
+        "id": "resume",
+        "title": "Verify cross-client resume without inventing peer success"
+      },
+      "started_at": "2026-10-21T01:54:50.490Z",
+      "finished_at": "2026-10-21T01:54:50.490Z",
+      "run_id": "b3ccc475-d275-5bbe-8ac6-bb216ee8fc37",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline positive and rejection results retained."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Check keyboard access, stale/offline/retry/denial behavior and cleanup",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/new_ui/test_product_profile.py"
+      ],
+      "note": "Prior implementation retained; live browser execution remains pending.",
+      "planStep": {
+        "id": "release",
+        "title": "Produce independent release and recovery evidence"
+      },
+      "started_at": "2026-10-21T01:54:50.490Z",
+      "finished_at": "2026-10-21T01:54:50.490Z",
+      "run_id": "b3ccc475-d275-5bbe-8ac6-bb216ee8fc37",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; live browser execution remains pending."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run local browser-fixture keyboard and recovery regression tests",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: verification owner needs pinned deployment inputs.",
+      "planStep": {
+        "id": "release",
+        "title": "Produce independent release and recovery evidence"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: verification owner needs pinned deployment inputs."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject stale writes, duplicate effects and wrong-scope disclosure in negative-path tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v11.py"
+      ],
+      "note": "Prior completion and offline negative-path results retained; these tests were not rerun here.",
+      "planStep": {
+        "id": "release",
+        "title": "Produce independent release and recovery evidence"
+      },
+      "started_at": "2026-10-21T01:54:50.490Z",
+      "finished_at": "2026-10-21T01:54:50.490Z",
+      "run_id": "b3ccc475-d275-5bbe-8ac6-bb216ee8fc37",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and offline negative-path results retained; these tests were not rerun here."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Capture live release regression and owned-resource cleanup evidence",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: verification owner needs pinned integrated release and owned fixtures.",
+      "planStep": {
+        "id": "release",
+        "title": "Produce independent release and recovery evidence"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: verification owner needs pinned integrated release and owned fixtures."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Bind release scenario to actual bundle/API/requirements revisions and cleanup",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/test_v11.py",
+        "tests/e2e/new_ui/test_product_profile.py"
+      ],
+      "note": "Prior implementation and offline report-contract verification retained.",
+      "planStep": {
+        "id": "release",
+        "title": "Produce independent release and recovery evidence"
+      },
+      "started_at": "2026-10-21T01:54:50.490Z",
+      "finished_at": "2026-10-21T01:54:50.490Z",
+      "run_id": "b3ccc475-d275-5bbe-8ac6-bb216ee8fc37",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and offline report-contract verification retained."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run local SCN-03 evidence and cleanup contract tests",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v11.py",
+        "tests/e2e/product_onboarding/test_product_resume_recovery.py"
+      ],
+      "note": "Prior offline V11/recovery results retained; deployed execution remains pending.",
+      "planStep": {
+        "id": "release",
+        "title": "Produce independent release and recovery evidence"
+      },
+      "started_at": "2026-10-21T01:54:50.490Z",
+      "finished_at": "2026-10-21T01:54:50.490Z",
+      "run_id": "b3ccc475-d275-5bbe-8ac6-bb216ee8fc37",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline V11/recovery results retained; deployed execution remains pending."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify offline retention and keyboard/retry report gates in synthetic fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v11.py"
+      ],
+      "note": "Prior synthetic report-gate results retained; not browser acceptance.",
+      "planStep": {
+        "id": "release",
+        "title": "Produce independent release and recovery evidence"
+      },
+      "started_at": "2026-10-21T01:54:50.490Z",
+      "finished_at": "2026-10-21T01:54:50.490Z",
+      "run_id": "b3ccc475-d275-5bbe-8ac6-bb216ee8fc37",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic report-gate results retained; not browser acceptance."
+    },
+    {
+      "id": "SCN-03-c-wire",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Select only pinned V11 Product cases in the maintained browser workflow",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/e2e-new-ui-playwright.yml",
+        "tests/e2e/product_onboarding/product_v11_selection.py"
+      ],
+      "note": "Prior implementation and exact-selection verification retained.",
+      "planStep": {
+        "id": "release",
+        "title": "Produce independent release and recovery evidence"
+      },
+      "started_at": "2026-10-21T01:54:50.490Z",
+      "finished_at": "2026-10-21T01:54:50.490Z",
+      "run_id": "b3ccc475-d275-5bbe-8ac6-bb216ee8fc37",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and exact-selection verification retained."
+    },
+    {
+      "id": "SCN-03-t2",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Verify exact V11 case collection and reject missing or unrelated selections",
+      "status": "done",
+      "covers": [
+        "SCN-03-c-wire"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_v11_selection.py"
+      ],
+      "note": "Prior selector tests, including offline pytest collection, retained.",
+      "planStep": {
+        "id": "release",
+        "title": "Produce independent release and recovery evidence"
+      },
+      "started_at": "2026-10-21T01:54:50.490Z",
+      "finished_at": "2026-10-21T01:54:50.490Z",
+      "run_id": "b3ccc475-d275-5bbe-8ac6-bb216ee8fc37",
+      "attempt": 1,
+      "checkpoint_note": "Prior selector tests, including offline pytest collection, retained."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Publish versioned UI evidence into the combined BOLT packet without claiming deferred peers passed",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/product_v02_evidence.py",
+        "tests/e2e/product_onboarding/product_v11_evidence.py"
+      ],
+      "note": "Prior publisher implementation retained. No live packet was published.",
+      "planStep": {
+        "id": "packet",
+        "title": "Make each result reviewable in one evidence packet"
+      },
+      "started_at": "2026-10-21T01:54:50.490Z",
+      "finished_at": "2026-10-21T01:54:50.490Z",
+      "run_id": "b3ccc475-d275-5bbe-8ac6-bb216ee8fc37",
+      "attempt": 1,
+      "checkpoint_note": "Prior publisher implementation retained. No live packet was published."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run local packet-contract tests for every AC, attempt, revision, artifact and cleanup result",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_v11_evidence.py"
+      ],
+      "note": "Prior V11/B02 packet and publisher test results retained; synthetic evidence only.",
+      "planStep": {
+        "id": "packet",
+        "title": "Make each result reviewable in one evidence packet"
+      },
+      "started_at": "2026-10-21T01:54:50.490Z",
+      "finished_at": "2026-10-21T01:54:50.490Z",
+      "run_id": "b3ccc475-d275-5bbe-8ac6-bb216ee8fc37",
+      "attempt": 1,
+      "checkpoint_note": "Prior V11/B02 packet and publisher test results retained; synthetic evidence only."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Publish deployed-run packet and obtain linked human BOLT decision",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: verification owner publishes live V10/V11 evidence; human owner decides on the combined B09 packet.",
+      "planStep": {
+        "id": "packet",
+        "title": "Make each result reviewable in one evidence packet"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: verification owner publishes live V10/V11 evidence; human owner decides on the combined B09 packet."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Provide reviewable evidence mapping for one combined human decision",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/product_v11_evidence.py"
+      ],
+      "note": "Prior implementation and mapping verification retained; no combined readiness or decision is invented.",
+      "planStep": {
+        "id": "packet",
+        "title": "Make each result reviewable in one evidence packet"
+      },
+      "started_at": "2026-10-21T01:54:50.490Z",
+      "finished_at": "2026-10-21T01:54:50.490Z",
+      "run_id": "b3ccc475-d275-5bbe-8ac6-bb216ee8fc37",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and mapping verification retained; no combined readiness or decision is invented."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Validate local packet mapping to the manual review scenario",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_v11_evidence.py"
+      ],
+      "note": "Prior local mapping and tampering-rejection test results retained.",
+      "planStep": {
+        "id": "packet",
+        "title": "Make each result reviewable in one evidence packet"
+      },
+      "started_at": "2026-10-21T01:54:50.490Z",
+      "finished_at": "2026-10-21T01:54:50.490Z",
+      "run_id": "b3ccc475-d275-5bbe-8ac6-bb216ee8fc37",
+      "attempt": 1,
+      "checkpoint_note": "Prior local mapping and tampering-rejection test results retained."
+    },
+    {
+      "id": "SCN-04-t2",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Record human acceptance or rejection of the exact combined packet revision",
+      "status": "blocked",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: human BOLT owner acts after publication of the combined packet.",
+      "planStep": {
+        "id": "packet",
+        "title": "Make each result reviewable in one evidence packet"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: human BOLT owner acts after publication of the combined packet."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Bind complete V11 case reports to the maintained workflow’s result publisher",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/e2e-new-ui-playwright.yml",
+        "tests/e2e/product_onboarding/product_v11_publish.py",
+        "tests/e2e/product_onboarding/product_v02_publish.py",
+        "tests/e2e/product_onboarding/product_v11_evidence.py"
+      ],
+      "note": "Prior implementation and affected publisher verification retained. Live publication remains pending.",
+      "planStep": {
+        "id": "packet",
+        "title": "Make each result reviewable in one evidence packet"
+      },
+      "started_at": "2026-10-21T01:54:50.490Z",
+      "finished_at": "2026-10-21T01:54:50.490Z",
+      "run_id": "b3ccc475-d275-5bbe-8ac6-bb216ee8fc37",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and affected publisher verification retained. Live publication remains pending."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Reject missing, skipped or fabricated V11 evidence in publisher tests",
+      "status": "done",
+      "covers": [
+        "AC-04-c-wire"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_v11_publish.py"
+      ],
+      "note": "Prior affected 260-test run retained; no deployed evidence is claimed.",
+      "planStep": {
+        "id": "packet",
+        "title": "Make each result reviewable in one evidence packet"
+      },
+      "started_at": "2026-10-21T01:54:50.490Z",
+      "finished_at": "2026-10-21T01:54:50.490Z",
+      "run_id": "b3ccc475-d275-5bbe-8ac6-bb216ee8fc37",
+      "attempt": 1,
+      "checkpoint_note": "Prior affected 260-test run retained; no deployed evidence is claimed."
+    },
+    {
+      "id": "CI-smoke-contract",
+      "kind": "test",
+      "criterion": "Current-head regression-contracts CI",
+      "title": "Preserve fail-closed smoke coverage for legacy and Product modes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/unit/test_regression_stack.py"
+      ],
+      "note": "Repair unchanged. Prior 189-test/Ruff verification retained; supplied current-head CI reports regression-contracts success at 35fb1c2.",
+      "planStep": {
+        "id": "smoke-repair",
+        "title": "Preserve both authenticated smoke modes"
+      },
+      "started_at": "2026-10-21T01:54:50.490Z",
+      "finished_at": "2026-10-21T01:54:50.490Z",
+      "run_id": "b3ccc475-d275-5bbe-8ac6-bb216ee8fc37",
+      "attempt": 1,
+      "checkpoint_note": "Repair unchanged. Prior 189-test/Ruff verification retained; supplied current-head CI reports regression-contracts success at 35fb1c2."
+    },
+    {
+      "id": "CI-frontend-dependencies",
+      "kind": "code",
+      "criterion": "Current-head frontend dependency security CI",
+      "title": "Replace vulnerable frontend dependencies with compatible patch releases",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/package.json",
+        "modules/gateway/frontend/package-lock.json"
+      ],
+      "note": "follow-redirects 1.16.1 and Vite 6.4.4 repairs are unchanged. Supplied current-head npm audit CI reports success.",
+      "planStep": {
+        "id": "dependency-repair",
+        "title": "Remove dependency vulnerabilities without changing frontend behavior"
+      },
+      "started_at": "2026-10-21T01:54:50.490Z",
+      "finished_at": "2026-10-21T01:54:50.490Z",
+      "run_id": "b3ccc475-d275-5bbe-8ac6-bb216ee8fc37",
+      "attempt": 1,
+      "checkpoint_note": "follow-redirects 1.16.1 and Vite 6.4.4 repairs are unchanged. Supplied current-head npm audit CI reports success."
+    },
+    {
+      "id": "CI-frontend-validation",
+      "kind": "test",
+      "criterion": "Current-head frontend dependency security CI",
+      "title": "Verify the patched dependency tree with audit and frontend checks",
+      "status": "done",
+      "covers": [
+        "CI-frontend-dependencies"
+      ],
+      "files": [
+        "modules/gateway/frontend/package.json",
+        "modules/gateway/frontend/package-lock.json"
+      ],
+      "note": "Prior zero-vulnerability audit, 3,509 frontend tests, lint and build results retained. Supplied current-head frontend CI reports success; not rerun in this metadata repair.",
+      "planStep": {
+        "id": "dependency-repair",
+        "title": "Remove dependency vulnerabilities without changing frontend behavior"
+      },
+      "started_at": "2026-10-21T01:54:50.490Z",
+      "finished_at": "2026-10-21T01:54:50.490Z",
+      "run_id": "b3ccc475-d275-5bbe-8ac6-bb216ee8fc37",
+      "attempt": 1,
+      "checkpoint_note": "Prior zero-vulnerability audit, 3,509 frontend tests, lint and build results retained. Supplied current-head frontend CI reports success; not rerun in this metadata repair."
+    },
+    {
+      "id": "CI-base-integration",
+      "kind": "test",
+      "criterion": "Requested current-base integration",
+      "title": "Preserve CLI caller-context and engine evidence-completion fixes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/eval-cli-uplift.yml",
+        "tests/e2e/cli_uplift/workflow_context.py",
+        "tests/unit/test_cli_workflow_context.py",
+        "modules/gateway/src/orchestration/operations_evidence.py",
+        "modules/gateway/tests/orchestration/test_operations_evidence.py"
+      ],
+      "note": "Prepared merge matches cbaae5d for all five files. CLI-context tests: 19 passed. Engine operations-evidence tests: 26 passed. No unresolved conflicts.",
+      "planStep": {
+        "id": "base-integration",
+        "title": "Preserve the latest maintenance fixes"
+      },
+      "started_at": "2026-10-21T01:54:50.490Z",
+      "finished_at": "2026-10-21T01:54:50.490Z",
+      "run_id": "b3ccc475-d275-5bbe-8ac6-bb216ee8fc37",
+      "attempt": 1,
+      "checkpoint_note": "Prepared merge matches cbaae5d for all five files. CLI-context tests: 19 passed. Engine operations-evidence tests: 26 passed. No unresolved conflicts."
+    },
+    {
+      "id": "CI-latest-base",
+      "kind": "infra",
+      "criterion": "Requested latest-main integration",
+      "title": "Include the final worker-entrypoint maintenance merge before renewed CI",
+      "status": "open",
+      "covers": [
+        "CI-base-integration"
+      ],
+      "files": [],
+      "note": "Controller action required: main 73b3b9e502a55da84504eb83d184c7d89a82ae3c is not in this checkout’s object store. Prepared MERGE_HEAD remains cbaae5d. No GitHub or merge commands were run.",
+      "planStep": {
+        "id": "base-integration",
+        "title": "Preserve the latest maintenance fixes"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Controller action required: main 73b3b9e502a55da84504eb83d184c7d89a82ae3c is not in this checkout’s object store. Prepared MERGE_HEAD remains cbaae5d. No GitHub or merge commands were run."
+    },
+    {
+      "id": "CI-semgrep-review",
+      "kind": "code",
+      "criterion": "Current-head Semgrep required check",
+      "title": "Renew only the two native credential reviews whose security reasoning remains valid",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/security/semgrep-baseline.sarif"
+      ],
+      "note": "Verified prior and current hashes for every recorded source. Both native entry points are unchanged; only shared API-error normalization changed. Updated two justifications and two shared-source digests, with no other baseline or gate changes.",
+      "planStep": {
+        "id": "semgrep-repair",
+        "title": "Renew only security reviews whose reasoning still holds"
+      },
+      "started_at": "2026-10-21T01:54:50.490Z",
+      "finished_at": "2026-10-21T01:54:50.490Z",
+      "run_id": "b3ccc475-d275-5bbe-8ac6-bb216ee8fc37",
+      "attempt": 1,
+      "checkpoint_note": "Verified prior and current hashes for every recorded source. Both native entry points are unchanged; only shared API-error normalization changed. Updated two justifications and two shared-source digests, with no other baseline or gate changes."
+    },
+    {
+      "id": "CI-semgrep-validation",
+      "kind": "test",
+      "criterion": "Current-head Semgrep required check",
+      "title": "Verify the exact baseline renewal and unchanged security gate",
+      "status": "done",
+      "covers": [
+        "CI-semgrep-review"
+      ],
+      "files": [
+        ".github/security/semgrep-baseline.sarif",
+        ".github/scripts/tests/test_diff_security_findings.py",
+        ".github/scripts/tests/test_security_scan_tool_invocations.py"
+      ],
+      "note": "44 baseline tests passed; scanner contracts: 59 passed, two detect-secrets-dependent tests skipped. Hash-verified supplied current-head SARIF reproduces two high findings before renewal and zero new high/critical afterward through the canonical gate. Exactly two reviews change validity. Redundant local full scan stopped; fresh final-head CI remains required.",
+      "planStep": {
+        "id": "semgrep-repair",
+        "title": "Renew only security reviews whose reasoning still holds"
+      },
+      "started_at": "2026-10-21T01:54:50.490Z",
+      "finished_at": "2026-10-21T01:54:50.490Z",
+      "run_id": "b3ccc475-d275-5bbe-8ac6-bb216ee8fc37",
+      "attempt": 1,
+      "checkpoint_note": "44 baseline tests passed; scanner contracts: 59 passed, two detect-secrets-dependent tests skipped. Hash-verified supplied current-head SARIF reproduces two high findings before renewal and zero new high/critical afterward through the canonical gate. Exactly two reviews change validity. Redundant local full scan stopped; fresh final-head CI remains required."
+    },
+    {
+      "id": "CI-native-host-validation",
+      "kind": "test",
+      "criterion": "Native credential review verification",
+      "title": "Rerun native credential and shared-helper checks on the supported host",
+      "status": "blocked",
+      "covers": [
+        "CI-semgrep-review"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_adp_native_credentials.py",
+        "modules/gateway/tests/cli/test_native_private_credentials.py",
+        "modules/gateway/tests/cli/test_adp_common_deployment.py",
+        "modules/gateway/tests/cli/test_adp_insights.py"
+      ],
+      "note": "Local run: 26 passed, one private-host wrapper failed. Its inner suite has 64 setup errors because required distro /usr/bin/python3.12 is absent; four independent cases pass. No prerequisite was bypassed. Controller must verify on the maintained CI runner; this is an environment limitation, not a demonstrated code defect.",
+      "planStep": {
+        "id": "semgrep-repair",
+        "title": "Renew only security reviews whose reasoning still holds"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Local run: 26 passed, one private-host wrapper failed. Its inner suite has 64 setup errors because required distro /usr/bin/python3.12 is absent; four independent cases pass. No prerequisite was bypassed. Controller must verify on the maintained CI runner; this is an environment limitation, not a demonstrated code defect."
+    }
+  ]
+}

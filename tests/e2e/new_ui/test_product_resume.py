@@ -103,6 +103,26 @@ def read_profile(provider, base_url, fixture):
     return response.json()
 
 
+def assert_deferred_profile(profile, fixture):
+    assert profile["product_id"] == fixture["product_id"]
+    assert profile["project_id"] == fixture["project_id"]
+    assert profile["tenant_id"] == fixture["tenant_id"]
+    assert type(profile["revision"]) is int and profile["revision"] >= 1
+    assert profile["context_status"] == "unavailable"
+    availability = profile["peer_availability"]
+    assert set(availability) == {"context", "l5"}, "Both optional peers must have explicit states"
+    for peer, name in (("context", "Product Context"), ("l5", "L5 services")):
+        state = availability[peer]
+        assert set(state) == {"status", "reason", "message"}, "Deferred peer cannot report a receipt or result"
+        assert state["status"] == "unavailable"
+        assert state["reason"] == "integration_deferred"
+        assert name in state["message"] and "saved Product remains available" in state["message"]
+    checks = profile["progress"]["checks"]
+    assert isinstance(checks, list)
+    assert not any(check["id"] in ("context", "l5") and check.get("required") for check in checks)
+    return availability
+
+
 def assert_progress(session, profile, stage):
     expected = {"initial": (2, 2, 100), "selected": (2, 3, 66),
                 "later": (2, 3, 66), "not_applicable": (2, 2, 100)}
@@ -148,12 +168,18 @@ def exercise_resume(page, base_url, deployed_features, product_resume_fixture, p
         profile = fixture["evidence_record"].request(product_resume_provider.request).get(base_url + "/api/v1" + route,
             headers={"Authorization": "Bearer " + fixture["observer"]["access_token"]}, timeout=30_000)
         assert profile.status == 200
+        availability = assert_deferred_profile(profile.json(), fixture)
         started = installed_cli(binary, checksums, fixture["owner"], base_url,
             ["start", *scope, "--revision", str(profile.json()["revision"]),
              "--idempotency-key", "resume_cli_" + fixture["run_id"].replace("-", "_")], record=fixture["evidence_record"])
         first = read_session(product_resume_provider, base_url, fixture, started["id"])
         assert_resume(first, started, first, product_id=fixture["product_id"], project_id=fixture["project_id"])
     inject_tokens_and_navigate(page, fixture["owner"], path=route)
+    if cli_first:
+        peer_section = page.get_by_role("region", name="Context and Services")
+        for peer, name in (("context", "Product Context"), ("l5", "L5 services")):
+            expect(peer_section.get_by_role("heading", name=f"{name}: unavailable")).to_be_visible()
+            expect(peer_section).to_contain_text(availability[peer]["message"])
     expect(page.get_by_role("button", name="Start or resume onboarding")).to_be_visible()
     page.get_by_role("button", name="Start or resume onboarding").click()
     expect(page.get_by_role("status")).to_contain_text("Session ")
@@ -173,6 +199,28 @@ def exercise_resume(page, base_url, deployed_features, product_resume_fixture, p
     assert_resume(first, read_session(product_resume_provider, base_url, fixture, session_id),
                   read_session(product_resume_provider, base_url, fixture, session_id),
                   product_id=fixture["product_id"], project_id=fixture["project_id"])
+    if cli_first:
+        peer_section = page.get_by_role("region", name="Context and Services")
+        for peer, name in (("context", "Product Context"), ("l5", "L5 services")):
+            expect(peer_section.get_by_role("heading", name=f"{name}: unavailable")).to_be_visible()
+            expect(peer_section).to_contain_text(availability[peer]["message"])
+        before = read_profile(product_resume_provider, base_url, fixture)
+        assert assert_deferred_profile(before, fixture) == availability
+        purpose = before["product"]["purpose"] + " after unavailable peer resume"
+        page.get_by_label("Purpose").fill(purpose)
+        page.get_by_role("button", name="Save changes").click()
+        expect(page.get_by_text(f"Saved revision {before['revision'] + 1}")).to_be_visible()
+        after = read_profile(product_resume_provider, base_url, fixture)
+        assert after["revision"] == before["revision"] + 1
+        assert after["product"]["purpose"] == purpose
+        assert assert_deferred_profile(after, fixture) == availability
+        page.reload(wait_until="domcontentloaded")
+        expect(page.get_by_label("Purpose")).to_have_value(purpose)
+        final = read_session(product_resume_provider, base_url, fixture, session_id)
+        expect(page.get_by_role("status")).to_contain_text(f"Session {session_id} · Revision {final['revision']}")
+        assert final["id"] == first["id"] and final["resume_path"] == first["resume_path"]
+        assert final["operation_ids"] == []
+        return {"started": started, "first": first, "final": final, "before": before, "after": after}
 
 
 @pytest.mark.preview_on
@@ -183,6 +231,46 @@ def test_resume_ui_to_cli(page, base_url, deployed_features, product_resume_fixt
 @pytest.mark.preview_on
 def test_resume_cli_to_ui(page, base_url, deployed_features, product_resume_fixture, product_resume_provider):
     exercise_resume(page, base_url, deployed_features, product_resume_fixture, product_resume_provider, True)
+
+
+@pytest.mark.preview_on
+def test_v11_cross_client_unavailable(page, base_url, deployed_features, product_resume_provider):
+    from tests.e2e.new_ui.product_release import private_capture_directory
+    from tests.e2e.product_onboarding.product_v02_record import CaseEvidence, private_json
+    from tests.e2e.product_onboarding.test_v11 import verify_cross_client_report
+
+    record = CaseEvidence()
+    record.cli_events = []
+    record.phases = {"setup": "failed", "call": "failed", "teardown": "failed"}
+    directory = private_capture_directory(os.environ["E2E_SCREENSHOT_DIR"])
+    with product_resume_provider.fixture("v11_resume", record) as fixture:
+        fixture["evidence_record"] = record
+        checked_fixture(fixture, os.environ["PRODUCT_EXPECTED_REVISION"])
+        record.phases["setup"] = "passed"
+        observed = exercise_resume(page, base_url, deployed_features, fixture, product_resume_provider, True)
+        screenshot = directory / f"{fixture['run_id']}-v11_resume.png"
+        descriptor = os.open(screenshot, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(descriptor, "wb") as output:
+            output.write(page.screenshot(full_page=True))
+        record.viewports.append({"screenshot": str(screenshot)})
+        record.phases["call"] = "passed"
+    record.phases["teardown"] = "passed"
+    identities = fixture["evidence_context"]["identities"]
+    report = verify_cross_client_report({
+        "scenario_id": "SCN-02", "ac_id": "AC-02", "run_id": fixture["run_id"],
+        "source_revision": fixture["source_revision"], "requirements_revision": identities["requirements_revision"],
+        "observed": fixture["evidence_context"]["deployment"]["observed"],
+        "evidence_context": fixture["evidence_context"],
+        "frontend_release_ref": identities["frontend_release_ref"],
+        "api_image_digest": identities["api_image_digest"], "schema_head": identities["schema_head"],
+        "tenant_id": fixture["tenant_id"], "product_id": fixture["product_id"], "project_id": fixture["project_id"],
+        "browser_status": record.status, "viewports": record.viewports, "cli_events": record.cli_events,
+        "api_reads": record.reads, "cleanup": record.cleanup[-1] if record.cleanup else None,
+        "session_started": observed["started"], "session_before": observed["first"],
+        "session_after": observed["final"], "profile_before": observed["before"],
+        "profile_after": observed["after"],
+    }, directory)
+    private_json(directory / f"{fixture['run_id']}-v11_resume-report.json", report)
 
 
 @pytest.mark.preview_on

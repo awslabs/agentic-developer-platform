@@ -350,6 +350,7 @@ def test_coordinators_require_smoke_token_instead_of_optional_skip(tmp_path):
         assert workflow(name)["jobs"]["smoke"]["with"]["require_token"] is True
     steps = workflow("gateway-smoke.yml")["jobs"]["smoke"]["steps"]
     token = next(step for step in steps if step.get("id") == "token")
+    assert token["if"] == "${{ !inputs.product_profile }}"
     output = tmp_path / "output"
     result = subprocess.run(
         ["bash", "-e", "-c", token["run"]],
@@ -365,14 +366,45 @@ def test_coordinators_require_smoke_token_instead_of_optional_skip(tmp_path):
     )
     assert (
         gate["if"]
-        == "${{ inputs.require_token && steps.token.outputs.token_available != 'true' }}"
+        == "${{ inputs.require_token && !inputs.product_profile && steps.token.outputs.token_available != 'true' }}"
     )
+    assert not gate.get("continue-on-error", False)
     assert (
         subprocess.run(
             ["bash", "-e", "-c", gate["run"]], capture_output=True
         ).returncode
         == 1
     )
+
+
+def test_product_smoke_requires_protected_fixture_instead_of_refresh_token():
+    smoke = workflow("gateway-smoke.yml")
+    assert triggers(smoke)["workflow_call"]["inputs"]["product_profile"]["default"] is False
+    job = smoke["jobs"]["smoke"]
+    product = next(step for step in job["steps"] if step.get("id") == "product-smoke")
+    assert product["if"] == "inputs.product_profile"
+    assert product["env"] == {
+        "ADP_PRODUCT_SMOKE_FIXTURE_ARN": "${{ vars.ADP_PRODUCT_SMOKE_FIXTURE_ARN }}"
+    }
+    assert product["run"] == "python3 platform/scripts/product_authenticated_smoke.py"
+    assert not job.get("continue-on-error", False)
+    assert not product.get("continue-on-error", False)
+    result = subprocess.run(
+        ["bash", "-e", "-c", product["run"]],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=10,
+        env={
+            "PATH": os.environ["PATH"],
+            "ENVIRONMENT": "dev",
+            "ACCOUNT_ID": "123456789012",
+            "ADP_PRODUCT_SMOKE_FIXTURE_ARN": "",
+        },
+    )
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert "Authenticated Product smoke failed" in result.stderr
 
 
 def test_revision_drift_and_missing_revision_fail_even_when_jobs_pass(
