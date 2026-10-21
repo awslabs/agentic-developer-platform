@@ -73,7 +73,8 @@ class OperationsContinuationHandler:
             repository=state.binding.repo,
             permissions={
                 **operation_permissions(GitHubOperation.MERGE_PULL_REQUEST if mutate else GitHubOperation.READ_REPOSITORY),
-                **({"administration": "read"} if mutate else {}),
+                "statuses": "read",
+                **({"administration": "read", "workflows": "write"} if mutate else {}),
             },
         )
         async with GitHubProvider(token=token, assignment=state.authorized.assignment) as provider:

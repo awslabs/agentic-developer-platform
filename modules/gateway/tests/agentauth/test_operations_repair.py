@@ -462,3 +462,55 @@ async def test_repair_route_can_read_commit_status_without_bypassing_failure(pro
     else:
         assert result["merge"]["merged"] is (status_state == "success")
         assert any(method == "PUT" for method, _, _ in rec.requests) is (status_state == "success")
+
+
+@pytest.mark.parametrize("mutate", [False, True])
+@pytest.mark.parametrize("status_state", ["success", "failure", "pending"])
+async def test_continuation_can_read_commit_status_without_bypassing_failure(provider_data, monkeypatch, mutate, status_state):
+    from src.orchestration import operations_continuation as continuation
+
+    rec, _, _, _ = provider_data
+    rec.overrides[f"GET /repos/acme/widgets/commits/{HEAD}/status"] = httpx.Response(200, json={"total_count": 1, "state": status_state})
+    authorized = authorization()
+    authorized.assignment = _assignment()
+    state = SimpleNamespace(authorized=authorized, binding=SimpleNamespace(org_id="tenant", installation_id=42, repo="acme/widgets"))
+    minted = []
+
+    async def mint(**kwargs):
+        minted.append(kwargs["permissions"])
+        return "gateway-held-test-token"
+
+    def response(request):
+        if request.url.path.endswith("/status") and minted[-1].get("statuses") != "read":
+            return httpx.Response(403, json={"message": "Resource not accessible by integration"})
+        return rec.handler(request)
+
+    @asynccontextmanager
+    async def scoped_provider(**kwargs):
+        async with httpx.AsyncClient(base_url="https://api.github.com", transport=httpx.MockTransport(response)) as client:
+            async with GitHubProvider(**kwargs, client=client) as gh:
+                yield gh
+
+    @asynccontextmanager
+    async def factory():
+        yield SimpleNamespace(commit=AsyncMock())
+
+    handler = continuation.OperationsContinuationHandler(factory, services=SimpleNamespace(authorize=AsyncMock(return_value=state)))
+    monkeypatch.setattr(handler, "state", AsyncMock(return_value=state))
+    monkeypatch.setattr(continuation, "installation_token", mint)
+    monkeypatch.setattr(continuation, "GitHubProvider", scoped_provider)
+    monkeypatch.setattr(continuation, "qualify_repair_readiness", AsyncMock())
+    record = AsyncMock()
+    monkeypatch.setattr(continuation, "record_repair_merge", record)
+    result = await handler.merge(None, {"pull_number": 7, "head": HEAD}, mutate=mutate)
+    assert minted[0]["statuses"] == "read"
+    if not mutate:
+        assert all(value == "read" for value in minted[0].values())
+        assert result["checks_verified"] is (status_state == "success")
+        assert not any(method == "PUT" for method, _, _ in rec.requests)
+        record.assert_not_awaited()
+    else:
+        assert minted[0]["workflows"] == "write"
+        assert result["merged"] is (status_state == "success")
+        assert any(method == "PUT" for method, _, _ in rec.requests) is (status_state == "success")
+        assert record.await_count == (1 if status_state == "success" else 0)

@@ -114,6 +114,15 @@ async def recover_one(session, *, node, dispatch, envelope, config, store):
         or source.get("provider_repository_id") != dispatch.get("provider_repository_id")
     ):
         raise ValueError("protected_dispatch_assignment_changed")
+    raw = await run_in_threadpool(store._read, f"TENANT#{node.org_id}", f"EXEC#{run_id}")
+    if raw:
+        # A finished or bound worker can never be replayed. Its release and claim
+        # may legitimately have moved to a controller after it finished; those
+        # changes are not a failed delivery of the original worker envelope.
+        if raw.get("status") != {"S": "pending"} or raw.get("workload_binding"):
+            return None
+        if raw.get("envelope_digest") != {"S": envelope_digest(envelope)}:
+            raise ValueError("protected_dispatch_digest_changed")
     # The approval recorded at dispatch stays valid while the node's lineage keeps
     # it (#7535); a newer approval from an unrelated amendment is not a change of
     # assignment.
@@ -173,14 +182,6 @@ async def recover_one(session, *, node, dispatch, envelope, config, store):
             )
             if claim is None or claim.generation != execution.claim_generation:
                 raise ValueError("protected_dispatch_claim_changed")
-    raw = await run_in_threadpool(store._read, f"TENANT#{node.org_id}", f"EXEC#{run_id}")
-    if raw:
-        # Atomic bootstrap forbids a second pod binding. Never restart a bound,
-        # terminal, revoked or cancelled invocation, even if queue ack was lost.
-        if raw.get("status") != {"S": "pending"} or raw.get("workload_binding"):
-            return None
-        if raw.get("envelope_digest") != {"S": envelope_digest(envelope)}:
-            raise ValueError("protected_dispatch_digest_changed")
     if _unsatisfied(await _predecessor_states(session, org_id=node.org_id, node_id=node.id)):
         return None
     genesis = await resolve_engine_genesis(session, org_id=node.org_id, decision_id=root)
