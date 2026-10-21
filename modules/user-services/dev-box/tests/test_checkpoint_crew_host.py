@@ -283,3 +283,58 @@ def test_helper_imports_its_archive_module_under_isolated_python(tmp_path):
                             capture_output=True, text=True, cwd=tmp_path)
     assert result.returncode == 0, result.stderr
     assert "ModuleNotFoundError" not in result.stderr
+
+
+def _fake_owner(monkeypatch, path, uid):
+    """Present ``path`` as owned by ``uid`` without root: the helper stats the home through ``_lstat``."""
+    real = HELPER._lstat
+
+    def lstat(target):
+        entry = real(target)
+        if Path(target) == Path(path):
+            values = list(entry)
+            values[4] = uid
+            return os.stat_result(values)
+        return entry
+
+    monkeypatch.setattr(HELPER, "_lstat", lstat)
+
+
+@pytest.mark.parametrize("mode", ["periodic", "final"])
+def test_capture_accepts_the_agent_owned_home_a_provisioned_box_has(host, monkeypatch, mode):
+    """dev 2026-10-20/21 (#8223 cause 35): the restorer chowns the home to agent, Kiro Crew runs as
+    agent, and every periodic and final capture was refused as an untrusted directory — the bucket
+    never received a single object. The home owner is agent (or root); the receipts stay root-only."""
+    root, home = host
+    agent_uid = os.getuid() + 5000
+    _fake_owner(monkeypatch, home, agent_uid)
+    with pytest.raises(HELPER.CheckpointRefused, match="untrusted Crew host directory"):
+        HELPER.run_checkpoint(mode, home=home, root=root, uid=os.getuid(), opener=World(),
+                              run=lambda command, **kwargs: None, agent_uid=os.getuid() + 1)
+    result, world, units = run(host, mode, agent_uid=agent_uid)
+    assert result["status"] == "verified" and result["mode"] == mode
+    assert world.uploads and HELPER.read_state(home, os.getuid())["checkpoint_id"] == result["checkpoint_id"]
+    assert (mode == "final") == any("stop" in command for command in units)
+
+
+def test_home_refused_by_name_when_world_writable_or_a_symlink(host, monkeypatch, tmp_path):
+    root, home = host
+    home.chmod(0o777)
+    with pytest.raises(HELPER.CheckpointRefused, match=r"untrusted Crew host directory: .*found uid \d+, mode 0777"):
+        run(host, "periodic")
+    home.chmod(0o700)
+    link = tmp_path / "home-link"
+    link.symlink_to(home)
+    with pytest.raises(HELPER.CheckpointRefused, match="untrusted Crew host directory"):
+        HELPER.run_checkpoint("periodic", home=link, root=root, uid=os.getuid(), opener=World(),
+                              run=lambda command, **kwargs: None)
+    assert not World().uploads
+
+
+def test_receipts_directory_still_requires_root_even_when_the_home_is_agent_owned(host, monkeypatch):
+    root, home = host
+    _fake_owner(monkeypatch, home, os.getuid() + 5000)
+    with pytest.raises(HELPER.CheckpointRefused, match="untrusted Crew host"):
+        HELPER.run_checkpoint("periodic", home=home, root=root, uid=os.getuid() + 7, opener=World(),
+                              run=lambda command, **kwargs: None, agent_uid=os.getuid() + 5000)
+

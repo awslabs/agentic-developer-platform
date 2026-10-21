@@ -31,6 +31,7 @@ import hashlib
 import hmac
 import json
 import os
+import pwd
 import re
 import stat
 import subprocess
@@ -73,10 +74,42 @@ GATEWAY_ARN = re.compile(r"^arn:aws:execute-api:([a-z0-9-]+):([0-9]{12}):([a-z0-
 AUTHORITY_FIELDS = ("run_id", "tenant_id", "user_id", "box_id", "instance_ref", "lease_generation")
 
 
+_lstat = os.lstat   # module hook so tests can present a home owned by another uid
+
+
 def _trusted_directory(path: Path, uid: int) -> None:
     entry = path.lstat()
     if not stat.S_ISDIR(entry.st_mode) or entry.st_uid != uid or entry.st_mode & 0o022:
         raise CheckpointRefused("untrusted Crew host directory")
+
+
+def _agent_uid(agent_uid, uid: int) -> int:
+    if agent_uid is not None:
+        return agent_uid
+    try:
+        return pwd.getpwnam("agent").pw_uid
+    except KeyError:
+        return uid
+
+
+def _trusted_home(home: Path, uid: int, agent_uid: int) -> None:
+    """The Crew home belongs to ``agent`` once provisioned; root only until then.
+
+    Twin of ``restore_crew_host._trusted_home`` (#8437): the restorer hands the whole tree to the
+    agent user and Kiro Crew keeps writing to it, so a capture of a provisioned home must accept
+    the agent owner. This helper kept its own root-only copy of the check, and on dev
+    2026-10-20/21 every periodic and final capture on a real box was refused with "untrusted Crew
+    host directory" — the bucket stayed empty (#8223 cause 35). Group/world write and symlinks are
+    still refused; ``/run/adp``, its receipts and the ``.adp-host`` state directory keep requiring
+    root. The refusal names the path and the owners it would accept so the controller log is
+    actionable.
+    """
+    entry = _lstat(home)
+    if not stat.S_ISDIR(entry.st_mode) or entry.st_uid not in (uid, agent_uid) or entry.st_mode & 0o022:
+        raise CheckpointRefused(
+            f"untrusted Crew host directory: {home} must be a directory owned by uid {uid} or {agent_uid} "
+            f"without group/world write (found uid {entry.st_uid}, mode {stat.S_IMODE(entry.st_mode):04o})"
+        )
 
 
 def _trusted_file(path: Path, uid: int, *, limit: int = 16384) -> bytes:
@@ -259,12 +292,12 @@ class StoppedCrewUnits:
 # --- capture + publish -----------------------------------------------------------
 
 def run_checkpoint(mode: str, *, home: Path = HOME, root: Path = RUN_ROOT, uid: int = 0, opener=None,
-                   run=subprocess.run, credentials=None, now=None) -> dict:
+                   run=subprocess.run, credentials=None, now=None, agent_uid=None) -> dict:
     if mode not in ("periodic", "final"):
         raise CheckpointRefused("unknown checkpoint mode")
     opener = opener or build_opener(NoRedirect, ProxyHandler({}))
     receipts = read_receipts(root, uid)
-    _trusted_directory(home, uid)
+    _trusted_home(home, uid, _agent_uid(agent_uid, uid))
     previous = read_state(home, uid)
     endpoint = gateway_endpoint(receipts["gateway_execute_arn"])
     with tempfile.TemporaryDirectory(prefix="crew-checkpoint-", dir="/var/tmp" if Path("/var/tmp").is_dir() else None) as scratch:
