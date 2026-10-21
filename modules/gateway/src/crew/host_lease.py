@@ -16,6 +16,73 @@ from src.shared.models.crew_executor import CrewExecutor
 from src.shared.models.dev_box import DevBox, DevBoxAccessSession, DevBoxInstance
 
 
+def _mirror_key(owner) -> dict:
+    return {"PK": f"crew#{owner.tenant_id}#{owner.user_id}", "SK": "executor"}
+
+
+def clear_host_lease_mirror(table, owner, box_id: str) -> bool:
+    """Drop the owner's published lease for ``box_id`` when its host authority is fenced.
+
+    ``fence_host`` revokes the run and terminates the access session in the control plane,
+    but the DynamoDB mirror (``crew#<tenant>#<user>`` / ``executor``) kept the pre-stop lease
+    with its original expiry. ``publish_host_lease`` then refused every same-generation restart
+    as a conflicting live lease (#8223, cause 39). The mirror is a projection of the control
+    DB, so the fence clears it: state ``fenced`` (**not** ``revoked``, which is terminal for the
+    owner) and no ``crewLease``. Only a lease for this very box is touched; a pod lease or a
+    revoked mirror is left alone. Returns whether a lease was cleared.
+    """
+    if table is None:
+        return False
+    try:
+        table.update_item(
+            Key=_mirror_key(owner),
+            UpdateExpression="SET crewLeaseState = :fenced REMOVE crewLease",
+            ConditionExpression=(
+                "attribute_exists(PK) AND tenantId = :tenant AND ownerUserId = :user AND crewLeaseState <> :revoked "
+                "AND crewLease.target_kind = :kind AND crewLease.target_ref = :box"
+            ),
+            ExpressionAttributeValues={
+                ":fenced": "fenced",
+                ":tenant": owner.tenant_id,
+                ":user": owner.user_id,
+                ":revoked": "revoked",
+                ":kind": "ec2-instance",
+                ":box": box_id,
+            },
+        )
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            return False
+        raise
+    return True
+
+
+def _old_lease_replaceable(store, prior: dict, old_lease, box, run_id: str, now: int) -> bool:
+    """Whether the mirrored lease may be overwritten by this host's new lease.
+
+    A lease that is not a mapping, has expired, or was cleared by a fence is replaceable, as
+    before. A lease this same box published earlier is replaceable when the run it stood for is
+    gone: its generation marker is absent, names this very run, or names a run that is no longer
+    active or provisioning (a stop/replace revoked it but an older controller left the mirror).
+    A lease for another target (a pod, another box) or for a run that is still live stays a fence.
+    """
+    if not isinstance(old_lease, dict) or int(old_lease.get("expires_at", 0)) <= now:
+        return True
+    if prior.get("crewLeaseState") == "fenced":
+        return True
+    if old_lease.get("target_kind") != "ec2-instance" or old_lease.get("target_ref") != box.id:
+        return False
+    generation = old_lease.get("generation")
+    if generation is None:
+        return False
+    marker_key = {"event_id": f"crew-lease#{box.org_id}#{box.id}#{int(generation)}", "arrived_at": "crew"}
+    marker = store.table.get_item(Key=marker_key, ConsistentRead=True).get("Item")
+    if marker is None or marker.get("run_id") == run_id:
+        return True
+    old_run = store.read_run(marker["run_id"]) if marker.get("run_id") else None
+    return old_run is None or old_run.get("status") not in ("active", "provisioning")
+
+
 async def publish_host_lease(session_factory, table, owner, deployment_id: str, now: int) -> None:
     async with session_factory.begin() as session:
         box = await session.scalar(
@@ -99,7 +166,7 @@ async def publish_host_lease(session_factory, table, owner, deployment_id: str, 
             )
         ):
             raise CrewLeaseFencedError("lease_fenced")
-        key = {"PK": f"crew#{owner.tenant_id}#{owner.user_id}", "SK": "executor"}
+        key = _mirror_key(owner)
         prior = await asyncio.to_thread(table.get_item, Key=key, ConsistentRead=True)
         prior = prior.get("Item")
         if prior is not None and (
@@ -138,7 +205,8 @@ async def publish_host_lease(session_factory, table, owner, deployment_id: str, 
             endpoint=f"https://{address}:8443",
         ).model_dump()
         old_lease = prior.get("crewLease") if prior else None
-        if prior and old_lease != lease and (not isinstance(old_lease, dict) or old_lease.get("expires_at", 0) > now):
+        replaceable = bool(prior) and old_lease != lease
+        if replaceable and not await asyncio.to_thread(_old_lease_replaceable, store, prior, old_lease, box, access.provider_session_ref, now):
             raise CrewLeaseFencedError("lease_fenced")
         if run["status"] == "provisioning":
             host_store = CrewRunStore(store.table, host_role_arn=run["host_role_arn"])
@@ -161,8 +229,13 @@ async def publish_host_lease(session_factory, table, owner, deployment_id: str, 
                 await asyncio.to_thread(
                     table.put_item,
                     Item={**key, "tenantId": owner.tenant_id, "ownerUserId": owner.user_id, "crewLeaseState": "ready", "crewLease": lease},
+                    # The read above decided the old lease is replaceable; the write still demands that
+                    # nothing changed the mirror in between (same old lease, or none after a fence).
                     ConditionExpression=(
                         "attribute_not_exists(PK) OR (tenantId = :tenant AND ownerUserId = :user "
+                        "AND (crewLease = :old OR attribute_not_exists(crewLease)))"
+                        if replaceable
+                        else "attribute_not_exists(PK) OR (tenantId = :tenant AND ownerUserId = :user "
                         "AND crewLease = :old AND (crewLease.expires_at <= :now OR "
                         "crewLeaseState = :provisioning))"
                     ),

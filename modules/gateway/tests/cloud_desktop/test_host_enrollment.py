@@ -1625,6 +1625,198 @@ async def test_controller_rebinds_a_started_box_without_the_owner_browser(active
     assert await rebind_host_run(factory, Instance(), witness, store, "host-box") is None
 
 
+def _lease_mirror_table(name):
+    """A fresh context table (the owner lease mirror) in the test's moto session."""
+    return boto3.resource("dynamodb", region_name="us-east-1").create_table(
+        TableName=name,
+        BillingMode="PAY_PER_REQUEST",
+        KeySchema=[{"AttributeName": "PK", "KeyType": "HASH"}, {"AttributeName": "SK", "KeyType": "RANGE"}],
+        AttributeDefinitions=[{"AttributeName": "PK", "AttributeType": "S"}, {"AttributeName": "SK", "AttributeType": "S"}],
+    )
+
+
+def _published_host_lease(table, *, generation=1, expires_at=None, target_ref="host-box", target_kind="ec2-instance", state="ready"):
+    """What a verified host leaves in the mirror: the state the pre-fix fence never touched."""
+    item = {
+        "PK": "crew#one#alice",
+        "SK": "executor",
+        "tenantId": "one",
+        "ownerUserId": "alice",
+        "crewLeaseState": state,
+        "crewLease": {
+            "tenant_id": "one",
+            "user_id": "alice",
+            "target_kind": target_kind,
+            "target_ref": target_ref,
+            "generation": generation,
+            "expires_at": expires_at or int(time.time()) + 600,
+            "endpoint": "https://10.4.0.3:8443",
+        },
+    }
+    table.put_item(Item=item)
+    return item
+
+
+async def _machine_back_on_the_same_generation(factory):
+    """What reconcile_state records after a start: running again, Crew verified, same generation."""
+    async with factory() as db:
+        box = await db.get(DevBox, "host-box")
+        box.desired_state = "running"
+        box.status = "running"
+        box.observed_state = "running"
+        box.lease_expires_at = datetime.now(UTC) + timedelta(hours=4)
+        instance = await db.scalar(select(DevBoxInstance))
+        instance.observed_state = "running"
+        instance.readiness_class = "crew_ready"
+        instance.certificate_fingerprint = "c" * 64
+        instance.private_address = "10.4.0.3"
+        await db.commit()
+
+
+@pytest.mark.parametrize("action", ["stop", "replace", "release"])
+@pytest.mark.asyncio
+async def test_lifecycle_fence_clears_the_owner_lease_mirror(active_host, monkeypatch, action):
+    """#8223 cause 39: stop/replace/release revoke the run but left the DynamoDB lease mirror
+    holding the pre-fence lease with its original expiry, so publish_host_lease refused every
+    same-generation restart as a conflicting live lease. The fence now clears the mirror."""
+    factory, store, _ = active_host
+    table = _lease_mirror_table(f"lease-mirror-{action}")
+    _published_host_lease(table)
+    monkeypatch.setattr("src.cloud_desktop.host_fencing.current_crew_store", lambda: store)
+    monkeypatch.setattr("src.orchestration.intake_wiring._get_context_table", lambda: table)
+    if action == "replace":
+        # Replace is admitted only for a stopped, fenced box with a retained workspace disk. Stop
+        # first (clearing the mirror), then re-seed the stale lease: an older controller's stop
+        # left exactly that behind, and the replace fence must clear it too.
+        assert (
+            client(factory, context("alice-sub")).post("/cloud-desktops/host-box/stop", headers={"Idempotency-Key": "stop-first"}).status_code == 202
+        )
+        from src.shared.models.dev_box import DevBoxOperation
+
+        async with factory.begin() as db:
+            for operation in await db.scalars(select(DevBoxOperation)):
+                operation.status = "succeeded"  # the controller finished the stop
+            box = await db.get(DevBox, "host-box")
+            box.status = "stopped"
+            box.observed_state = "stopped"
+            box.desired_state = "stopped"
+            db.add(
+                DevBoxResource(
+                    id="disk-ws",
+                    box_id=box.id,
+                    user_id=box.user_id,
+                    org_id=box.org_id,
+                    deployment_id=box.deployment_id,
+                    machine_generation=box.machine_generation,
+                    resource_kind="workspace_disk",
+                    provider_resource_id="vol-09b67859b1a446c98",
+                    size_gb=100,
+                    encrypted=True,
+                    retention_state="retained",
+                    deletion_state="present",
+                )
+            )
+        _published_host_lease(table)
+    body = {"json": {"workspace_retention": "delete"}} if action == "release" else {}
+    response = client(factory, context("alice-sub")).post(f"/cloud-desktops/host-box/{action}", headers={"Idempotency-Key": action}, **body)
+    assert response.status_code == 202, response.text
+    mirror = table.get_item(Key={"PK": "crew#one#alice", "SK": "executor"})["Item"]
+    assert mirror["crewLeaseState"] == "fenced", "fenced, never revoked: revoked is terminal for the owner"
+    assert "crewLease" not in mirror
+    assert (mirror["tenantId"], mirror["ownerUserId"]) == ("one", "alice")
+    async with factory() as db:
+        assert (await db.get(DevBox, "host-box")).auth_readiness == "fenced"
+
+
+@pytest.mark.asyncio
+async def test_fence_completes_when_the_lease_mirror_is_unreachable(active_host, monkeypatch):
+    """The control DB is the authority and publication tolerates a stale mirror, so a mirror
+    failure is logged rather than leaving the stop half-done."""
+    factory, store, run_id = active_host
+    monkeypatch.setattr("src.cloud_desktop.host_fencing.current_crew_store", lambda: store)
+
+    def unreachable():
+        raise RuntimeError("dynamodb unreachable")
+
+    monkeypatch.setattr("src.orchestration.intake_wiring._get_context_table", unreachable)
+    assert client(factory, context("alice-sub")).post("/cloud-desktops/host-box/stop", headers={"Idempotency-Key": "fence"}).status_code == 202
+    assert store.read_run(run_id) is None
+    async with factory() as db:
+        assert (await db.get(DevBox, "host-box")).auth_readiness == "fenced"
+
+
+@pytest.mark.parametrize("mirror_cleared_by_fence", [True, False])
+@pytest.mark.asyncio
+async def test_stopped_box_restarts_and_publishes_its_lease_again(active_host, monkeypatch, mirror_cleared_by_fence):
+    """The live sequence of 2026-10-21 (gen 25): publish → API stop → API start → controller
+    re-binds → readiness passes → publication. It must publish whether the fence cleared the
+    mirror (new controller) or an older controller left the pre-stop lease in place with an
+    unexpired expiry: the run that lease stood for is revoked, so it fences nothing."""
+    from controller.worker import scan_once
+
+    from src.crew.host_lease import publish_host_lease
+    from src.crew.targets import CrewOwner
+
+    factory, store, old_run = active_host
+    table = _lease_mirror_table("lease-mirror-restart")
+    monkeypatch.setattr("src.cloud_desktop.host_fencing.current_crew_store", lambda: store)
+    monkeypatch.setattr("src.crew.host_lease.current_crew_store", lambda: store)
+    monkeypatch.setattr("src.orchestration.intake_wiring._get_context_table", lambda: table if mirror_cleared_by_fence else None)
+    stale = _published_host_lease(table)
+    assert client(factory, context("alice-sub")).post("/cloud-desktops/host-box/stop", headers={"Idempotency-Key": "fence"}).status_code == 202
+    assert store.read_run(old_run) is None
+    mirror = table.get_item(Key={"PK": "crew#one#alice", "SK": "executor"})["Item"]
+    assert ("crewLease" in mirror) is not mirror_cleared_by_fence
+
+    await _machine_back_on_the_same_generation(factory)
+    witness = InstanceProof(challenge_digest="unused")
+    assert await scan_once(factory, Instance(), witness, "test-deployment", None, "worker", run_store=store) >= 1
+    async with factory.begin() as db:
+        live = [s for s in (await db.scalars(select(DevBoxAccessSession))).all() if s.terminated_at is None]
+        assert len(live) == 1 and live[0].provider_session_ref != old_run
+        new_run = live[0].provider_session_ref
+        # The tick re-verified the host; readiness then records Crew answering on it.
+        (await db.scalar(select(DevBoxInstance))).readiness_class = "crew_ready"
+
+    now = int(time.time())
+    await publish_host_lease(factory, table, CrewOwner("one", "alice"), "test-deployment", now)
+    mirror = table.get_item(Key={"PK": "crew#one#alice", "SK": "executor"})["Item"]
+    assert mirror["crewLeaseState"] == "ready"
+    assert mirror["crewLease"]["generation"] == 1 and mirror["crewLease"]["target_ref"] == "host-box"
+    assert mirror["crewLease"]["endpoint"] == "https://10.4.0.3:8443"
+    assert mirror["crewLease"] != stale["crewLease"], "the new run's lease replaced the stale one"
+    assert store.read_run(new_run)["status"] == "active"
+    async with factory() as db:
+        executor = await db.scalar(select(CrewExecutor))
+        assert (executor.state, executor.lease_generation) == ("ready", 1)
+
+
+@pytest.mark.asyncio
+async def test_live_rival_run_on_the_same_generation_still_fences_publication(active_host, monkeypatch):
+    """Tolerating a stale mirror must not admit a second host while the lease's run is live."""
+    from src.crew.host_lease import publish_host_lease
+    from src.crew.targets import CrewLeaseFencedError, CrewOwner
+
+    factory, store, run_id = active_host
+    table = _lease_mirror_table("lease-mirror-rival")
+    monkeypatch.setattr("src.crew.host_lease.current_crew_store", lambda: store)
+    await _machine_back_on_the_same_generation(factory)
+    stale = _published_host_lease(table)
+    # The generation marker names another, still active run: the mirrored lease is live.
+    rival = store.read_run(run_id) | {"event_id": "rival-run", "status": "active"}
+    store.table.put_item(Item=rival)
+    store.table.update_item(
+        Key={"event_id": "crew-lease#one#host-box#1", "arrived_at": "crew"},
+        UpdateExpression="SET run_id = :rival",
+        ExpressionAttributeValues={":rival": "rival-run"},
+    )
+    with pytest.raises(CrewLeaseFencedError):
+        await publish_host_lease(factory, table, CrewOwner("one", "alice"), "test-deployment", int(time.time()))
+    assert table.get_item(Key={"PK": "crew#one#alice", "SK": "executor"})["Item"] == stale
+    async with factory() as db:
+        assert (await db.scalar(select(CrewExecutor))).lease_generation is None
+
+
 @pytest.mark.asyncio
 async def test_release_and_replace_revoke_the_approved_device(active_host, monkeypatch):
     factory, store, run_id = active_host

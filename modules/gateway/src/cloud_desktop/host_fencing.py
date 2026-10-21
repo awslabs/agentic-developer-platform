@@ -1,5 +1,6 @@
 """Revoke current host authority before admitting a lifecycle transition."""
 
+import logging
 from datetime import UTC, datetime
 
 from fastapi import HTTPException
@@ -7,7 +8,11 @@ from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
 
 from src.agentauth.chat_crew_run import current_crew_store
+from src.crew.host_lease import clear_host_lease_mirror
+from src.crew.targets import CrewOwner
 from src.shared.models.dev_box import DevBoxAccessSession, DevBoxDevice
+
+logger = logging.getLogger(__name__)
 
 
 async def fence_host(db, box, run_store=None, *, keep_devices=False):
@@ -88,3 +93,14 @@ async def fence_host(db, box, run_store=None, *, keep_devices=False):
     # the controller can neither complete its stop (require_access_fenced) nor admit a replace.
     if sessions or box.auth_readiness in ("ready", "pending"):
         box.auth_readiness = "fenced"
+    # The owner's DynamoDB lease mirror is a projection of the authority revoked above. Left as it
+    # was, it still named this box's pre-fence lease with its original expiry, and every restart on
+    # the same generation was refused as a conflicting live lease (#8223, cause 39). The control DB
+    # stays the authority and publication tolerates a stale mirror, so a failure here is logged,
+    # never a half-done fence.
+    from src.orchestration import intake_wiring
+
+    try:
+        await run_in_threadpool(clear_host_lease_mirror, intake_wiring._get_context_table(), CrewOwner(box.org_id, box.user_id), box.id)
+    except Exception:  # noqa: BLE001 - best effort; publish_host_lease tolerates the stale mirror
+        logger.warning("host lease mirror not cleared for box %s", box.id, exc_info=True)
