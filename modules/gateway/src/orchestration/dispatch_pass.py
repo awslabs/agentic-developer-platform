@@ -137,6 +137,7 @@ it as undispatchable. Dispatch does not create issues or invent test results.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -276,6 +277,7 @@ DEFAULT_MAX_DISPATCHES_PER_TICK = 10
 # nothing downstream may read it as such.
 DEFAULT_PERSONA = "developer"
 EVALUATION_PERSONA = "operations"
+OPERATIONS_RELEASE_TIMEOUT_SECONDS = 30
 
 
 def attempt_run_id(node_id: str, attempt: int) -> str:
@@ -1045,14 +1047,18 @@ async def _dispatch_one_unclaimed(
                 )
             )
         try:
-            release_resolution = await resolve_operations_release(session, node, installation_id=installation_id, repository_id=repository_id)
-        except CycleBlockedError as exc:
+            async with asyncio.timeout(OPERATIONS_RELEASE_TIMEOUT_SECONDS):
+                release_resolution = await resolve_operations_release(session, node, installation_id=installation_id, repository_id=repository_id)
+        except (CycleBlockedError, TimeoutError) as exc:
+            timed_out = isinstance(exc, TimeoutError)
             raise _AdmissionRefusedError(
                 _admission_refused(
                     "operations_release_unverified",
-                    owner="flow-owner",
-                    required_input="provide verified predecessor merges, a permitted target and repository evidence",
-                    detail=str(exc),
+                    owner="platform-operator" if timed_out else "flow-owner",
+                    required_input="wait for automatic admission retry; inspect provider latency if it repeats"
+                    if timed_out
+                    else "provide verified predecessor merges, a permitted target and repository evidence",
+                    detail="operations_release_verification_timed_out" if timed_out else str(exc),
                 )
             ) from None
 
