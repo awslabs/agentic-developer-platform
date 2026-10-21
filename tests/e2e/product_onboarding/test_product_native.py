@@ -2,13 +2,14 @@
 
 import hashlib
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 
 from src.orchestration.deployment_runtime_contract import ReleaseArtifact
-from tests.e2e.cli_uplift import live, ports, preflight, product_release
+from tests.e2e.cli_uplift import live, ports, preflight, product_release, release
 from tests.e2e.cli_uplift.ports import PortError
 from tests.e2e.product_onboarding import (
     product_execution,
@@ -88,7 +89,7 @@ def test_native_producer_checks_selected_release_and_actual_runtime(
         "digest": digest,
         "pods": [{"uid": "pod-uid"}],
     }
-    release = ReleaseArtifact(
+    artifact = ReleaseArtifact(
         schema_version=1,
         repository_id=17,
         run_id=42,
@@ -114,8 +115,8 @@ def test_native_producer_checks_selected_release_and_actual_runtime(
         "run": {"run_id": 43},
         "flags": {"product_onboarding_enabled": True},
     }
-    release = release.model_copy(update=changes.get(failure, {}))
-    payload = release.model_dump_json().encode()
+    artifact = artifact.model_copy(update=changes.get(failure, {}))
+    payload = artifact.model_dump_json().encode()
     stored = Mock(
         return_value=None
         if failure == "missing"
@@ -170,11 +171,9 @@ def test_native_producer_checks_selected_release_and_actual_runtime(
     monkeypatch.setattr(product_inventory, "observe", lambda *_: inventory)
 
     def cli_preflight():
-        selected, artifact, observed = live.wire(cfg)[
-            "product_release_evidence"
-        ]()
+        selected, receipt, observed = live.wire(cfg)["product_release_evidence"]()
         record = {"served_cli_hashes": {"command-manifest.json": "c" * 64}}
-        preflight.check_product_release(cfg, selected, artifact, observed, record)
+        preflight.check_product_release(cfg, selected, receipt, observed, record)
         return record
 
     if failure:
@@ -195,7 +194,7 @@ def test_native_producer_checks_selected_release_and_actual_runtime(
         assert constructor.call_args.kwargs == {
             "proof_invoke_url": cfg["internal_invoke_url"]
         }
-        assert kube.gateway.call_args.kwargs["product"] == release
+        assert kube.gateway.call_args.kwargs["product"] == artifact
         assert (
             tick.call_args.kwargs["FunctionName"]
             == f"arn:aws:lambda:us-east-1:{account}:function:adp-dev-orchestration-tick"
@@ -220,3 +219,148 @@ def test_native_producer_checks_selected_release_and_actual_runtime(
         mutation.assert_not_called()
     assert stored.call_args.kwargs["run_id"] == 42
     assert stored.call_args.kwargs["attempt"] == 1
+
+
+# #8242: the native credential host's pinned pip input is a release artifact.
+#
+# `release.manifest` reads the installed-file list out of install.sh, so the set
+# it must hash is whatever the installer installs. When
+# `native-host-requirements.txt` joined CLI_FILES, the blanket "every non-JSON
+# artifact starts with #!" rule made the manifest raise ReleaseError and the live
+# run died in preflight with no case executed. These tests pin the three artifact
+# contracts and the installer's own digest pin, so neither side of the
+# served/committed comparison can regress to a shape rule the release violates.
+
+REVISION = "a" * 40
+
+SPA_FALLBACK = b"<!doctype html>\n<html><body>ADP</body></html>\n"
+
+
+def requirement(name, version, *fills):
+    """One pip requirement with its hash pins, in the real file's own layout."""
+    pins = [f"    --hash=sha256:{fill * 64}" for fill in fills]
+    return f"{name}=={version} \\\n" + " \\\n".join(pins) + "\n"
+
+
+PINNED_REQUIREMENTS = (
+    "# Pinned runtime subset from modules/gateway/uv.lock; wheels only.\n"
+    + requirement("cryptography", "50.0.0", "1", "2")
+    + requirement("pycparser", "3.0", "3")
+).encode()
+
+
+def native_release(*, requirements=PINNED_REQUIREMENTS, pin=None):
+    """A minimal release whose installer list includes the requirements file."""
+    files = {
+        "adp": b'#!/usr/bin/env bash\nreadonly ADP_VERSION="2.0.0"\n',
+        "command-manifest.json": b'{"schema_version": "1.0", "commands": ["login"]}',
+        release.NATIVE_REQUIREMENTS: requirements,
+    }
+    digest = hashlib.sha256(requirements).hexdigest()
+    files["install.sh"] = "\n".join(
+        [
+            "#!/bin/sh",
+            f'CLI_FILES="adp command-manifest.json {release.NATIVE_REQUIREMENTS}"',
+            f'if [ "${{name}}" = "{release.NATIVE_REQUIREMENTS}" ]; then',
+            f'    python3 -I -c digest-check "${{tmp}}" "{pin or digest}"',
+            "fi",
+            "",
+        ]
+    ).encode()
+
+    def read(revision, path, *, repo_root=None):
+        assert revision == REVISION
+        name = path.rsplit("/", 1)[-1]
+        if name not in files:
+            raise release.ReleaseError(f"{path} does not exist at {revision[:12]}")
+        return files[name]
+
+    return files, read
+
+
+def test_release_manifest_pins_the_native_host_requirements_file():
+    files, read = native_release()
+    hashes = release.manifest(REVISION, read=read)
+    assert set(hashes) == set(files)
+    assert (
+        hashes[release.NATIVE_REQUIREMENTS]
+        == hashlib.sha256(PINNED_REQUIREMENTS).hexdigest()
+    )
+    assert release.requirement_pins(PINNED_REQUIREMENTS) == {
+        "cryptography==50.0.0": [
+            "--hash=sha256:" + "1" * 64,
+            "--hash=sha256:" + "2" * 64,
+        ],
+        "pycparser==3.0": ["--hash=sha256:" + "3" * 64],
+    }
+
+
+@pytest.mark.parametrize(
+    "requirements",
+    [
+        SPA_FALLBACK,
+        b"",
+        b"# nothing but a comment\n",
+        b"cryptography==50.0.0\n",
+        b"cryptography\n    --hash=sha256:" + b"1" * 64 + b"\n",
+        b"cryptography==50.0.0 \\\n    --hash=md5:" + b"1" * 32 + b"\n",
+        b"\xff\xfe not text at all\n",
+    ],
+)
+def test_release_manifest_refuses_an_unpinned_native_runtime(requirements):
+    _, read = native_release(requirements=requirements)
+    with pytest.raises(release.ReleaseError, match="hash-pinned pip requirements"):
+        release.manifest(REVISION, read=read)
+
+
+def test_release_manifest_refuses_an_installer_pin_the_release_cannot_satisfy():
+    _, read = native_release(pin="f" * 64)
+    with pytest.raises(release.ReleaseError, match="would refuse the released runtime"):
+        release.manifest(REVISION, read=read)
+
+
+def test_release_manifest_still_refuses_a_non_script_helper():
+    files, read = native_release()
+    files["adp"] = SPA_FALLBACK
+    with pytest.raises(release.ReleaseError, match="adp .* is not a script"):
+        release.manifest(REVISION, read=read)
+
+
+def test_served_requirements_are_hashed_and_a_misrouted_one_aborts():
+    files, read = native_release()
+    expected = release.manifest(REVISION, read=read)
+    cfg = {"gateway_url": "https://gw.example.com/api"}
+    record = {}
+
+    served = preflight.check_served_cli_hashes(
+        cfg,
+        expected,
+        record,
+        fetch=lambda url: files[url.rsplit("/", 1)[-1]],
+    )
+    assert served == expected
+    assert record["release_comparison"]["mismatched"] == []
+    assert record["release_comparison"]["missing"] == []
+    assert release.NATIVE_REQUIREMENTS in record["served_cli_hashes"]
+
+    def spa(url):
+        name = url.rsplit("/", 1)[-1]
+        return SPA_FALLBACK if name == release.NATIVE_REQUIREMENTS else files[name]
+
+    with pytest.raises(preflight.PreflightError) as error:
+        preflight.check_served_cli_hashes(cfg, expected, {}, fetch=spa)
+    assert release.NATIVE_REQUIREMENTS in str(error.value)
+    assert "hash-pinned pip requirements" in str(error.value)
+
+
+def test_the_shipped_installer_and_requirements_file_agree():
+    """The real artifacts, not a double: the pin and the file must match on main."""
+    cli = Path(__file__).resolve().parents[3] / release.CLI_DIR
+    installer = (cli / "install.sh").read_bytes().decode()
+    requirements = (cli / release.NATIVE_REQUIREMENTS).read_bytes()
+
+    assert release.NATIVE_REQUIREMENTS in installer
+    assert release.artifact_mismatch(release.NATIVE_REQUIREMENTS, requirements) is None
+    found = release.INSTALLER_NATIVE_PIN.search(installer)
+    assert found, "install.sh no longer pins the native requirements digest"
+    assert found.group(1) == hashlib.sha256(requirements).hexdigest()
