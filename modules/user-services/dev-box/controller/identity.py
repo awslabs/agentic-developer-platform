@@ -30,7 +30,7 @@ from src.shared.models.dev_box import (
 )
 from src.shared.models.onboarding import TenantMembership
 
-from controller.launch import ownership_tags, private_host_address
+from controller.launch import ReleasePins, ownership_tags, private_host_address, release_pins
 from controller.state import owned_instance
 
 logger = logging.getLogger(__name__)
@@ -46,39 +46,167 @@ def crew_profile_command(profile_revision, source_revision, bundle_sha256=None):
     root-owned first-boot receipt /run/adp/crew-bootstrap.json recording status "ok"
     for exactly this profile revision, source revision and bundle digest; a missing,
     failed, foreign or writable receipt fails closed before the profile is examined.
+
+    Every refusal names itself on stderr as ``Crew host profile refused: <Class>: <detail>``
+    so ``record_host_refusal`` can carry the class to the owner's page (#8223 cause 34: a
+    bare ``sys.exit(1)`` read as "lease fenced" for an hour while the controller pinned a
+    release the box was never provisioned from).
     """
     receipt = "" if bundle_sha256 is None else (
-        "import os,stat; marker=Path('/run/adp/crew-bootstrap.json'); "
-        "(not marker.is_symlink() and marker.is_file()) or sys.exit(1); entry=marker.lstat(); "
-        "(stat.S_ISREG(entry.st_mode) and entry.st_uid==0 and not entry.st_mode & 0o022) or sys.exit(1); "
-        "receipt=json.loads(marker.read_text()); "
-        "(receipt.get('status')=='ok' and receipt.get('crew_bootstrap')=='user-data' "
-        "and receipt.get('profile_revision')==sys.argv[1] and receipt.get('source_revision')==sys.argv[2] "
-        "and receipt.get('bundle_sha256')==sys.argv[3]) or sys.exit(1); "
+        "import os,stat\n"
+        "marker=Path('/run/adp/crew-bootstrap.json')\n"
+        "if marker.is_symlink() or not marker.is_file(): refuse('CrewReceiptMissing', str(marker))\n"
+        "entry=marker.lstat()\n"
+        "if not (stat.S_ISREG(entry.st_mode) and entry.st_uid==0 and not entry.st_mode & 0o022): "
+        "refuse('CrewReceiptUntrusted', str(marker))\n"
+        "receipt=json.loads(marker.read_text())\n"
+        "if receipt.get('status')!='ok' or receipt.get('crew_bootstrap')!='user-data': "
+        "refuse('CrewReceiptRefused', str(receipt.get('status')))\n"
+        "got=(receipt.get('profile_revision'), receipt.get('source_revision'), receipt.get('bundle_sha256'))\n"
+        "if got!=(sys.argv[1], sys.argv[2], sys.argv[3]): "
+        "refuse('CrewProfileMismatch', 'expected='+sys.argv[1]+' got='+str(got[0]))\n"
     )
     code = (
-        "import json,sys; from pathlib import Path; "
+        "import json,sys\nfrom pathlib import Path\n"
+        "def refuse(kind, detail):\n"
+        "    print('Crew host profile refused: '+kind+': '+detail, file=sys.stderr)\n"
+        "    sys.exit(1)\n"
         + receipt +
-        "current=Path('/opt/adp/crew/current'); "
-        "profile=json.loads((current/'profile.json').read_text()); "
+        "current=Path('/opt/adp/crew/current')\n"
+        "installed=str(current.readlink()) if current.is_symlink() else 'none'\n"
+        "if installed!=sys.argv[1]: refuse('CrewProfileMismatch', 'expected='+sys.argv[1]+' got='+installed)\n"
+        "profile=json.loads((current/'profile.json').read_text())\n"
+        "if profile.get('revision')!=sys.argv[1] or profile.get('source_revision')!=sys.argv[2]: "
+        "refuse('CrewProfileMismatch', 'expected='+sys.argv[1]+' got='+str(profile.get('revision')))\n"
         "required=('/etc/systemd/system/adp-crew.service', "
         "'/etc/systemd/system/adp-crew-host.service', "
         "'/opt/adp/crew/current/venv/bin/kirocrew', "
-        "'/opt/adp/crew/current/host/crew-host-dashboard.js', '/opt/adp/crew/current/host/crew-host-model.js', '/opt/adp/crew/current/host/crew-host-bootstrap.js'); "
-        "sys.exit(not (current.is_symlink() and current.readlink()==Path(sys.argv[1]) "
-        "and profile.get('revision')==sys.argv[1] "
-        "and profile.get('source_revision')==sys.argv[2] "
-        "and all(Path(path).is_file() for path in required)))"
+        "'/opt/adp/crew/current/host/crew-host-dashboard.js', '/opt/adp/crew/current/host/crew-host-model.js', "
+        "'/opt/adp/crew/current/host/crew-host-bootstrap.js')\n"
+        "missing=[path for path in required if not Path(path).is_file()]\n"
+        "if missing: refuse('CrewInstallIncomplete', ','.join(missing))\n"
     )
     digest = "" if bundle_sha256 is None else f" {shlex.quote(bundle_sha256)}"
     return (f"python3 -c {shlex.quote(code)} {shlex.quote(profile_revision)} "
             f"{shlex.quote(source_revision)}{digest} && printf 'crew-profile-ok\\n'")
 
 
+RELEASE_PINS_READBACK = "crew-profile-pins"
+
+
+def release_pins_discovery_command():
+    """Secret-free SSM readback of the release a host was provisioned from.
+
+    For instance rows that predate the recorded pins (#8223 cause 34) the controller learns
+    them from the host's own root-owned first-boot receipt, accepted only when the installed
+    profile agrees with it. Prints exactly ``crew-profile-pins <profile> <source> <bundle>``.
+    """
+    code = (
+        "import json,os,stat,sys\nfrom pathlib import Path\n"
+        "marker=Path('/run/adp/crew-bootstrap.json')\n"
+        "if marker.is_symlink() or not marker.is_file(): sys.exit(1)\n"
+        "entry=marker.lstat()\n"
+        "if not (stat.S_ISREG(entry.st_mode) and entry.st_uid==0 and not entry.st_mode & 0o022): sys.exit(1)\n"
+        "receipt=json.loads(marker.read_text())\n"
+        "if receipt.get('status')!='ok' or receipt.get('crew_bootstrap')!='user-data': sys.exit(1)\n"
+        "current=Path('/opt/adp/crew/current')\n"
+        "profile=json.loads((current/'profile.json').read_text())\n"
+        "pins=(receipt.get('profile_revision'), receipt.get('source_revision'), receipt.get('bundle_sha256'))\n"
+        "if (not current.is_symlink() or str(current.readlink())!=pins[0] or profile.get('revision')!=pins[0] "
+        "or profile.get('source_revision')!=pins[1] or not all(isinstance(pin, str) and pin for pin in pins)): sys.exit(1)\n"
+        "print('crew-profile-pins', *pins)\n"
+    )
+    return f"python3 -c {shlex.quote(code)}"
+
+
+_PIN_PATTERNS = (re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}"), re.compile(r"[0-9a-f]{7,40}"), re.compile(r"[0-9a-f]{64}"))
+
+
+def parse_release_pins_readback(output):
+    """The three pins from a discovery readback, or ``None`` for anything malformed."""
+    lines = (output or "").splitlines()
+    if len(lines) != 1 or not lines[0].startswith(RELEASE_PINS_READBACK + " "):
+        return None
+    parts = lines[0].split(" ")[1:]
+    if len(parts) != 3 or any(not pattern.fullmatch(part) for pattern, part in zip(_PIN_PATTERNS, parts)):
+        return None
+    return tuple(parts)
+
+
+def generation_pins(instance, launch_template):
+    """The release a box must be verified against: the instance row's recorded pins when it has
+    them, else the current release (rows from before the pins existed, and image-mode boxes)."""
+    if instance is not None and getattr(instance, "profile_revision", None):
+        return ReleasePins(
+            profile_revision=instance.profile_revision,
+            source_revision=instance.source_revision,
+            crew_bundle_sha256=instance.crew_bundle_sha256,
+            crew_bootstrap="user-data" if instance.crew_bundle_sha256 else "image",
+            image_id=instance.image_ref,
+            launch_template_version=getattr(instance, "launch_template_version", None),
+        )
+    return release_pins(launch_template) if launch_template is not None else None
+
+
+def expected_image_id(instance, launch_template):
+    """The AMI the machine must run: its own once the generation is pinned, else the release's."""
+    if instance is not None and getattr(instance, "profile_revision", None):
+        return instance.image_ref
+    return launch_template.image_id if launch_template is not None else None
+
+
+async def discover_release_pins(ssm, instance_id):
+    try:
+        command = await asyncio.to_thread(
+            ssm.send_command, InstanceIds=[instance_id], DocumentName="AWS-RunShellScript",
+            Parameters={"commands": [release_pins_discovery_command()]},
+            CloudWatchOutputConfig={"CloudWatchOutputEnabled": False},
+        )
+        async with asyncio.timeout(ATTESTATION_TIMEOUT_SECONDS):
+            while True:
+                try:
+                    result = await asyncio.to_thread(
+                        ssm.get_command_invocation, CommandId=command["Command"]["CommandId"], InstanceId=instance_id,
+                    )
+                except ClientError as error:
+                    if error.response.get("Error", {}).get("Code") != "InvocationDoesNotExist":
+                        raise
+                else:
+                    if result.get("Status") not in {"Pending", "InProgress", "Delayed"}:
+                        break
+                await asyncio.sleep(ATTESTATION_POLL_SECONDS)
+    except (TimeoutError, OSError, BotoCoreError, ClientError):
+        return None
+    if result.get("Status") != "Success":
+        return None
+    return parse_release_pins_readback(result.get("StandardOutputContent", ""))
+
+
+async def resolve_generation_pins(db, ssm, instance, launch_template):
+    """The pins to verify ``instance`` against, learning them from the host once for a row
+    that predates the recorded pins. A failed discovery leaves the row alone and verifies
+    against the current release, exactly as before."""
+    if (instance is None or getattr(instance, "profile_revision", None) or launch_template is None
+            or launch_template.crew_bootstrap != "user-data" or not instance.provider_instance_id):
+        return generation_pins(instance, launch_template)
+    discovered = await discover_release_pins(ssm, instance.provider_instance_id)
+    if discovered is None:
+        return generation_pins(instance, launch_template)
+    instance.profile_revision, instance.source_revision, instance.crew_bundle_sha256 = discovered
+    instance.launch_template_version = None
+    await db.commit()
+    logger.info(
+        "dev-box generation pins recorded from the host receipt: instance=%s profile=%s source=%s",
+        instance.provider_instance_id, instance.profile_revision, instance.source_revision,
+    )
+    return generation_pins(instance, launch_template)
+
+
 def crew_source_revision(launch_template):
     """The commit the installed profile must declare: the bundle's own source revision
-    in user-data mode (the base AMI was built from another commit), else the release's."""
-    return launch_template.crew_source_revision or launch_template.source_revision
+    in user-data mode (the base AMI was built from another commit), else the release's.
+    A ``ReleasePins`` already carries the derived value as ``source_revision``."""
+    return getattr(launch_template, "crew_source_revision", None) or launch_template.source_revision
 
 
 def host_profile_command(launch_template):
@@ -160,13 +288,13 @@ async def reconcile_host_key(session_factory, ec2, ssm, instance_id, *, launch_t
             observed = await asyncio.to_thread(owned_instance, ec2, instance.provider_instance_id, ownership_tags(box, box))
         except ValueError:
             return False
-        if observed.get("State", {}).get("Name") != "running" or observed.get("ImageId") != launch_template.image_id:
+        if observed.get("State", {}).get("Name") != "running" or observed.get("ImageId") != expected_image_id(instance, launch_template):
             return False
         command = await asyncio.to_thread(
             ssm.send_command,
             InstanceIds=[instance.provider_instance_id], DocumentName="AWS-RunShellScript",
             Parameters={"commands": [
-                host_profile_command(launch_template),
+                host_profile_command(generation_pins(instance, launch_template)),
                 "python3 /opt/adp/crew/write_enrollment.py --generate-key",
                 crew_key_command(),
             ]},
@@ -230,13 +358,14 @@ async def reconcile_host_fingerprint(session_factory, ec2, ssm, instance_id, *, 
             return False
         address = private_host_address(observed)
         if (observed.get("State", {}).get("Name") != "running"
-                or observed.get("ImageId") != launch_template.image_id
+                or observed.get("ImageId") != expected_image_id(instance, launch_template)
                 or not address or address != instance.private_address):
             return False
+        pins = await resolve_generation_pins(db, ssm, instance, launch_template)
         command = await asyncio.to_thread(
             ssm.send_command, InstanceIds=[instance.provider_instance_id], DocumentName="AWS-RunShellScript",
             Parameters={"commands": [
-                f"set -e; {host_profile_command(launch_template)}"
+                f"set -e; {host_profile_command(pins)}"
                 f" && python3 /opt/adp/crew/write_host_certificate.py --private-ip {shlex.quote(address)}"
                 f" --generation {box.machine_generation} --fingerprint",
             ]}, CloudWatchOutputConfig={"CloudWatchOutputEnabled": False},
@@ -521,7 +650,7 @@ async def rebind_host_run(
         if observed.get("State", {}).get("Name") != "running" or (
             launch_template
             and launch_template.image_id
-            and observed.get("ImageId") != launch_template.image_id
+            and observed.get("ImageId") != expected_image_id(instance, launch_template)
         ):
             await db.rollback()
             return None
@@ -590,6 +719,8 @@ async def reconcile_host_readiness(session_factory, ec2, ssm, store, instance_id
                 or not release_image_matches(box, instance, launch_template)
                 or not await ec2_crew_allowed(db, box.org_id)):
             return False
+        # Verify against the release THIS generation was provisioned from (#8223 cause 34).
+        pins = await resolve_generation_pins(db, ssm, instance, launch_template)
         refusal = dashboard_origin_refusal()
         if refusal is not None:
             # Never configure a loopback dashboard behind the edge (#8223 cause 20): name the
@@ -649,13 +780,13 @@ async def reconcile_host_readiness(session_factory, ec2, ssm, store, instance_id
             return False
         address = private_host_address(observed)
         if (observed.get("State", {}).get("Name") != "running"
-                or observed.get("ImageId") != launch_template.image_id
+                or observed.get("ImageId") != expected_image_id(instance, launch_template)
                 or not address or address != instance.private_address):
             return False
         scope = {
             "run_id": access.provider_session_ref, "tenant_id": box.org_id, "user_id": box.user_id,
             "box_id": box.id, "instance_ref": instance.provider_instance_id, "private_ip": address,
-            "profile_revision": launch_template.profile_revision, "lease_generation": box.machine_generation,
+            "profile_revision": pins.profile_revision, "lease_generation": box.machine_generation,
             "restore_manifest_version": 0 if fresh else checkpoint.sequence,
             "checkpoint_id": None if fresh else checkpoint.id,
             "manifest_sha256": None if fresh else checkpoint.manifest_sha256,
@@ -671,7 +802,7 @@ async def reconcile_host_readiness(session_factory, ec2, ssm, store, instance_id
         ).order_by(DevBoxResource.machine_generation.desc()).limit(1))
         mount = f"{workspace_mount_command(workspace)} && " if workspace else ""
         command_text = (
-            f"{mount}{host_profile_command(launch_template)}"
+            f"{mount}{host_profile_command(pins)}"
             f" && (test -e /run/adp/crew-ready || {bootstrap})"
             f" && python3 /opt/adp/crew/verify_crew_ready.py --scope {shlex.quote(json.dumps(public_scope))}"
         )
@@ -763,7 +894,7 @@ async def deliver_sealed_enrollment(db, ec2, ssm, box, instance, device, ciphert
         observed = await asyncio.to_thread(owned_instance, ec2, instance.provider_instance_id, ownership_tags(box, box))
     except ValueError:
         return False
-    if observed.get("State", {}).get("Name") != "running" or observed.get("ImageId") != launch_template.image_id:
+    if observed.get("State", {}).get("Name") != "running" or observed.get("ImageId") != expected_image_id(instance, launch_template):
         return False
     encoded = base64.b64encode(ciphertext).decode("ascii")
     commands = [
@@ -866,21 +997,25 @@ async def attest_host(ec2, ssm, box, instance, device, *, expected_image_id=None
 
 
 def release_image_matches(box, instance, launch_template):
+    """The box belongs to this release's template. A generation with recorded pins is judged
+    by them (its own image stays valid after the release moves on, #8223 cause 34); an
+    unpinned row still has to run the release's image."""
     return (launch_template is None or not launch_template.profile_revision
-            or (box.profile == "crew" and instance.image_ref == launch_template.image_id
-                and box.template_revision == launch_template.revision))
+            or (box.profile == "crew" and box.template_revision == launch_template.revision
+                and (bool(getattr(instance, "profile_revision", None)) or instance.image_ref == launch_template.image_id)))
 
 
 async def attest_release_host(ec2, ssm, box, instance, device, launch_template):
     if launch_template and launch_template.profile_revision:
-        user_data = launch_template.crew_bootstrap == "user-data"
-        if user_data and not launch_template.crew_bundle_sha256:
+        pins = generation_pins(instance, launch_template)
+        user_data = pins.crew_bootstrap == "user-data"
+        if user_data and not pins.crew_bundle_sha256:
             return False
         return await attest_host(ec2, ssm, box, instance, device,
-                                 expected_image_id=launch_template.image_id,
-                                 expected_profile_revision=launch_template.profile_revision,
-                                 expected_source_revision=crew_source_revision(launch_template),
-                                 expected_bundle_sha256=launch_template.crew_bundle_sha256 if user_data else None)
+                                 expected_image_id=pins.image_id,
+                                 expected_profile_revision=pins.profile_revision,
+                                 expected_source_revision=pins.source_revision,
+                                 expected_bundle_sha256=pins.crew_bundle_sha256 if user_data else None)
     return await attest_host(ec2, ssm, box, instance, device)
 
 
@@ -960,7 +1095,7 @@ async def reconcile_expired_host_key(session_factory, ec2, ssm, store, instance_
             observed = await asyncio.to_thread(owned_instance, ec2, instance.provider_instance_id, ownership_tags(box, box))
         except ValueError:
             return False
-        if observed.get("State", {}).get("Name") != "running" or observed.get("ImageId") != launch_template.image_id:
+        if observed.get("State", {}).get("Name") != "running" or observed.get("ImageId") != expected_image_id(instance, launch_template):
             return False
         old_public = instance.enrollment_public_key
         if active is not None:
@@ -997,7 +1132,7 @@ async def rotate_host_key(ssm, instance, old_public, *, launch_template):
     and stops the host service; ``write_enrollment.py --rotate-key`` is idempotent for the same retired digest.
     """
     command_text = (
-        f"set -e; {host_profile_command(launch_template)}"
+        f"set -e; {host_profile_command(generation_pins(instance, launch_template))}"
         " && rm -f /run/adp/crew-ready && systemctl stop adp-crew-host.service"
         " && python3 /opt/adp/crew/write_enrollment.py --rotate-key "
         f"{hashlib.sha256(old_public).hexdigest()}"
@@ -1094,7 +1229,7 @@ async def reconcile_expired_enrollment(session_factory, ec2, ssm, device_id, *, 
             observed = await asyncio.to_thread(owned_instance, ec2, instance.provider_instance_id, ownership_tags(box, box))
         except ValueError:
             return False
-        if observed.get("State", {}).get("Name") != "running" or observed.get("ImageId") != launch_template.image_id:
+        if observed.get("State", {}).get("Name") != "running" or observed.get("ImageId") != expected_image_id(instance, launch_template):
             return False
         old_public = instance.enrollment_public_key
         new_public = await rotate_host_key(ssm, instance, old_public, launch_template=launch_template)
@@ -1157,7 +1292,7 @@ async def reconcile_revoked_host_ingress(session_factory, ec2, ssm, store, insta
             )
         except (ValueError, OSError, BotoCoreError, ClientError, RuntimeError):
             return False
-        if observed.get("State", {}).get("Name") != "running" or observed.get("ImageId") != launch_template.image_id:
+        if observed.get("State", {}).get("Name") != "running" or observed.get("ImageId") != expected_image_id(instance, launch_template):
             return False
         run_digest = hashlib.sha256(session.provider_session_ref.encode()).hexdigest()
         check = (
@@ -1172,7 +1307,7 @@ async def reconcile_revoked_host_ingress(session_factory, ec2, ssm, store, insta
             "or authority['lease_generation']!=int(sys.argv[2]))"
         )
         command_text = (
-            f"set -e; {host_profile_command(launch_template)}"
+            f"set -e; {host_profile_command(generation_pins(instance, launch_template))}"
             " && if test -f /run/adp/crew-host.json; then "
             f"python3 -c {shlex.quote(check)} {run_digest} {box.machine_generation}"
             " && rm -f /run/adp/crew-ready && systemctl stop adp-crew-host.service; "

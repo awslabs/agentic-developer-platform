@@ -40,7 +40,15 @@ def test_dev_box_migration_constraints_and_rollback(pg_url):
                 "dev_box_access_sessions",
             } <= set(inspector.get_table_names())
             later_columns = {
-                "dev_box_instances": {"enrollment_public_key", "certificate_fingerprint"},
+                # 099/101 enrollment + fingerprint; 123 the generation's release pins (#8223 cause 34)
+                "dev_box_instances": {
+                    "enrollment_public_key",
+                    "certificate_fingerprint",
+                    "profile_revision",
+                    "source_revision",
+                    "crew_bundle_sha256",
+                    "launch_template_version",
+                },
                 "dev_box_devices": {"sealed_enrollment"},
                 "dev_box_operations": {"retention_choice"},
                 "dev_boxes": {"assistant_activity_at", "assistant_busy_until_at", "assistant_consolidated_at"},

@@ -375,4 +375,8 @@ it('names the host readiness refusal the controller recorded, and stays silent o
   expect(hostReadinessSentence({ host_readiness_refusal: 'host_refused:InvalidCheckpoint' }))
     .toBe('Crew could not start on this host (InvalidCheckpoint); the controller retries automatically. If it persists, Replace the box.');
   expect(hostReadinessSentence({ host_readiness_refusal: 'TimedOut' })).toContain('(TimedOut)');
+  // #8223 cause 34: the controller pinned a release the box was never provisioned from.
+  expect(hostReadinessSentence({ host_readiness_refusal: 'host_refused:CrewProfileMismatch' }))
+    .toBe('This machine runs a different Crew release than its record says. Replace the box to update it; the controller keeps retrying meanwhile.');
+  expect(hostReadinessSentence({ host_readiness_refusal: 'host_refused:CrewReceiptMissing' })).toContain('never installed');
 });

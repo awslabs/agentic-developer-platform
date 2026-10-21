@@ -93,6 +93,38 @@ class LaunchTemplate:
     instance_hour_rates_usd: dict | None = None
 
 
+@dataclass(frozen=True)
+class ReleasePins:
+    """What a generation was provisioned from: the Crew profile revision, the commit the
+    installed profile declares, the bundle digest (user-data mode) and the launch template
+    version. Carries the attribute names ``host_profile_command`` and ``attest_release_host``
+    read, so it stands in for a ``LaunchTemplate`` wherever a running box is verified.
+
+    Recorded on the ``DevBoxInstance`` row at launch and read back from the host's first-boot
+    receipt for rows that predate the column (#8223 cause 34): a same-generation restart must
+    be verified against the release it was provisioned from, not the one current today.
+    """
+    profile_revision: str | None
+    source_revision: str | None
+    crew_bundle_sha256: str | None = None
+    crew_bootstrap: str = "image"
+    image_id: str | None = None
+    launch_template_version: str | None = None
+
+
+def release_pins(launch_template):
+    """The pins a launch from ``launch_template`` records on its generation."""
+    user_data = launch_template.crew_bootstrap == "user-data"
+    return ReleasePins(
+        profile_revision=launch_template.profile_revision,
+        source_revision=launch_template.crew_source_revision or launch_template.source_revision,
+        crew_bundle_sha256=launch_template.crew_bundle_sha256 if user_data else None,
+        crew_bootstrap=launch_template.crew_bootstrap,
+        image_id=launch_template.image_id,
+        launch_template_version=launch_template.version,
+    )
+
+
 def ownership_tags(box, operation):
     return {
         "adp:component": "dev-box",
@@ -377,6 +409,7 @@ async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_
         retry_launch = operation.progress == "launch_intent" and retry_window_open(operation, claimed, now)
         launch_exhausted = operation.progress == "launch_intent" and not retry_launch
         if instance is None:
+            pins = release_pins(launch_template)
             instance = DevBoxInstance(
                 id=new_uuid(), box_id=box.id, user_id=box.user_id, org_id=box.org_id, deployment_id=box.deployment_id,
                 machine_generation=operation.machine_generation, template_revision=box.template_revision,
@@ -384,6 +417,10 @@ async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_
                 instance_size=(attempts[attempt_index][0] if attempts else None) or template.instance_size,
                 provider_account_ref=launch_template.account_id,
                 observed_state="unknown",
+                # The generation's release (#8223 cause 34); a Replace launches a new generation
+                # and so records the release current at that moment.
+                profile_revision=pins.profile_revision, source_revision=pins.source_revision,
+                crew_bundle_sha256=pins.crew_bundle_sha256, launch_template_version=pins.launch_template_version,
             )
             db.add(instance)
         if operation.progress == "admitted":

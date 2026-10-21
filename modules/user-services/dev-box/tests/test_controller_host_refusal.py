@@ -29,6 +29,8 @@ from test_controller_dashboard_origin import origin_db  # noqa: E402,F401  (fixt
         ("Crew host bootstrap refused: CrewHomeUnknownProvenanceError: Crew home has unknown provenance: Crew provisioning marker missing\n",
          "Failed", "host_refused:CrewHomeUnknownProvenanceError"),
         ("Crew host bootstrap refused: Error\n", "Failed", "host_refused:Error"),
+        ("Crew host profile refused: CrewProfileMismatch: expected=crew-r2 got=crew-r1\n", "Failed",
+         "host_refused:CrewProfileMismatch"),
         ("", "TimedOut", "host_refused:TimedOut"),
         ("", "Success", "host_refused:unexpected_output"),
         ("refused: " + "A" * 200, "Failed", ("host_refused:" + "A" * 200)[:64]),

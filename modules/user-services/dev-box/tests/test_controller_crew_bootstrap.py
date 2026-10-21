@@ -25,8 +25,14 @@ from controller.identity import (  # noqa: E402
     crew_source_revision,
     host_profile_command,
     workspace_mount_command,
+    expected_image_id,
+    generation_pins,
+    host_refusal_class,
+    parse_release_pins_readback,
+    release_image_matches,
+    release_pins_discovery_command,
 )
-from controller.launch import LaunchTemplate  # noqa: E402
+from controller.launch import LaunchTemplate, ReleasePins, release_pins  # noqa: E402
 from controller.worker import validate_release  # noqa: E402
 
 PROFILE = "crew-r1"
@@ -235,3 +241,83 @@ def test_workspace_mount_command_addresses_the_disk_by_volume_id_and_never_forma
 @pytest.mark.parametrize("volume_id", ["", None, "vol-XYZ", "vol-09b67859b1a446c98; rm -rf /", "i-0123456789abcdef0"])
 def test_workspace_mount_command_refuses_anything_but_a_volume_id(volume_id):
     assert workspace_mount_command(volume_id) == "false"
+
+
+# ── #8223 cause 34: a generation is verified against the release it was provisioned from ──
+
+
+def test_a_profile_mismatch_names_itself_on_stderr(host):
+    """The host records the release it was installed from; a controller pinning a newer one must
+    be told so by name, not by a bare exit status (dev 2026-10-21: an hour of "lease fenced")."""
+    write_receipt(host)
+    result = run_on_host(host, host_profile_command(user_data_template(profile_revision="crew-r2")))
+    assert result.returncode != 0 and result.stdout == ""
+    assert f"Crew host profile refused: CrewProfileMismatch: expected=crew-r2 got={PROFILE}" in result.stderr
+    assert host_refusal_class(result.stderr, "Failed") == "host_refused:CrewProfileMismatch"
+
+
+def test_a_missing_receipt_names_itself(host):
+    result = run_on_host(host, host_profile_command(user_data_template()))
+    assert result.returncode != 0
+    assert "Crew host profile refused: CrewReceiptMissing:" in result.stderr
+    assert host_refusal_class(result.stderr, "Failed") == "host_refused:CrewReceiptMissing"
+
+
+def test_an_installed_profile_that_differs_from_the_receipt_names_itself(host):
+    write_receipt(host, profile_revision="crew-r2")
+    result = run_on_host(host, host_profile_command(user_data_template(profile_revision="crew-r2")))
+    assert result.returncode != 0
+    assert f"Crew host profile refused: CrewProfileMismatch: expected=crew-r2 got={PROFILE}" in result.stderr
+
+
+def test_generation_pins_prefer_the_instance_row_and_fall_back_to_the_release():
+    current = user_data_template(profile_revision="crew-r9", crew_bundle_sha256="d" * 64, crew_source_revision="e" * 40,
+                                 image_id="ami-newer", version="11")
+    row = SimpleNamespace(profile_revision=PROFILE, source_revision=BUNDLE_SOURCE, crew_bundle_sha256=BUNDLE_SHA,
+                          image_ref="ami-base", launch_template_version="4")
+    pinned = generation_pins(row, current)
+    assert pinned == ReleasePins(profile_revision=PROFILE, source_revision=BUNDLE_SOURCE, crew_bundle_sha256=BUNDLE_SHA,
+                                 crew_bootstrap="user-data", image_id="ami-base", launch_template_version="4")
+    # The readback the controller sends is the one for the GENERATION's release, byte for byte.
+    assert host_profile_command(pinned) == crew_profile_command(PROFILE, BUNDLE_SOURCE, bundle_sha256=BUNDLE_SHA)
+    assert expected_image_id(row, current) == "ami-base"
+    legacy = SimpleNamespace(profile_revision=None, source_revision=None, crew_bundle_sha256=None, image_ref="ami-base",
+                             launch_template_version=None)
+    assert generation_pins(legacy, current) == release_pins(current)
+    assert expected_image_id(legacy, current) == "ami-newer"
+    # An image-mode row records no digest and verifies without a receipt.
+    image_row = SimpleNamespace(profile_revision=PROFILE, source_revision=BASE_SOURCE, crew_bundle_sha256=None,
+                                image_ref="ami-base", launch_template_version="4")
+    assert generation_pins(image_row, current).crew_bootstrap == "image"
+    assert "crew-bootstrap.json" not in host_profile_command(generation_pins(image_row, current))
+
+
+def test_release_image_matches_judges_a_pinned_generation_by_its_own_release():
+    box = SimpleNamespace(profile="crew", template_revision="r1")
+    current = user_data_template(image_id="ami-newer")
+    pinned = SimpleNamespace(profile_revision=PROFILE, image_ref="ami-base")
+    legacy = SimpleNamespace(profile_revision=None, image_ref="ami-base")
+    assert release_image_matches(box, pinned, current)
+    assert not release_image_matches(box, legacy, current)
+    assert release_image_matches(box, legacy, user_data_template(image_id="ami-base"))
+    assert not release_image_matches(SimpleNamespace(profile="crew", template_revision="r2"), pinned, current)
+
+
+def test_the_discovery_readback_prints_the_receipt_pins_only_when_the_installed_profile_agrees(host):
+    write_receipt(host)
+    result = run_on_host(host, release_pins_discovery_command())
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == f"crew-profile-pins {PROFILE} {BUNDLE_SOURCE} {BUNDLE_SHA}\n"
+    assert parse_release_pins_readback(result.stdout) == (PROFILE, BUNDLE_SOURCE, BUNDLE_SHA)
+    write_receipt(host, profile_revision="crew-r2")
+    assert run_on_host(host, release_pins_discovery_command()).returncode != 0
+    host.marker.unlink()
+    assert run_on_host(host, release_pins_discovery_command()).returncode != 0
+
+
+@pytest.mark.parametrize("output", [
+    "", "crew-profile-ok\n", "crew-profile-pins a b\n", f"crew-profile-pins {PROFILE} {BUNDLE_SOURCE} {BUNDLE_SHA}\nextra\n",
+    f"crew-profile-pins ../x {BUNDLE_SOURCE} {BUNDLE_SHA}\n", f"crew-profile-pins {PROFILE} {BUNDLE_SOURCE} {'z' * 64}\n",
+])
+def test_malformed_discovery_readbacks_are_rejected(output):
+    assert parse_release_pins_readback(output) is None

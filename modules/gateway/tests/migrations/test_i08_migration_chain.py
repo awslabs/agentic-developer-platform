@@ -14,7 +14,8 @@ def test_source_migrations_extend_single_catalog_head():
     config = Config(str(root / "alembic.ini"))
     config.set_main_option("script_location", str(root / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["122_product_handoff_callbacks"]
+    assert scripts.get_heads() == ["123_dev_box_release_pins"]
+    assert scripts.get_revision("123_dev_box_release_pins").down_revision == "122_product_handoff_callbacks"
     assert scripts.get_revision("122_product_handoff_callbacks").down_revision == "121_merge_metering_sources"
     assert scripts.get_revision("121_merge_metering_sources").down_revision == (
         "120_merge_metering_initiatives",
@@ -46,7 +47,7 @@ def test_postgres_upgrade_preserves_initiative_and_adds_verification(pg_url):
             )
         upgrade(pg_url, "head")
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "122_product_handoff_callbacks"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "123_dev_box_release_pins"
             inspector = inspect(connection)
             assert {"catalog_initiative_versions", "product_source_bindings", "product_operations"} <= set(inspector.get_table_names())
             assert connection.scalar(text("SELECT id FROM catalog_initiative_versions WHERE tenant_id = 'example'")) == "synthetic-initiative"

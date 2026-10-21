@@ -131,6 +131,14 @@ class DevBoxInstance(ScopedBoxRecord, Base):
     error_class: Mapped[str | None] = mapped_column(String(64))
     enrollment_public_key: Mapped[bytes | None] = mapped_column(LargeBinary)
     certificate_fingerprint: Mapped[str | None] = mapped_column(String(64))
+    # Release the GENERATION was provisioned from (#8223 cause 34): a same-generation
+    # restart is verified against these, never against the release that is current when the
+    # box comes back. Nullable for rows written before the migration; the controller fills
+    # them from the host's first-boot receipt on the next verification.
+    profile_revision: Mapped[str | None] = mapped_column(String(64))
+    source_revision: Mapped[str | None] = mapped_column(String(64))
+    crew_bundle_sha256: Mapped[str | None] = mapped_column(String(64))
+    launch_template_version: Mapped[str | None] = mapped_column(String(32))
 
 
 class DevBoxResource(ScopedBoxRecord, Base):

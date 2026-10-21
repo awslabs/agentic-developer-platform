@@ -206,6 +206,12 @@ export function hostReadinessSentence(box: Pick<DevBox, 'host_readiness_refusal'
   const refusal = box?.host_readiness_refusal;
   if (!refusal) return null;
   const reason = refusal.startsWith('host_refused:') ? refusal.slice('host_refused:'.length) : refusal;
+  if (reason === 'CrewProfileMismatch') {
+    return 'This machine runs a different Crew release than its record says. Replace the box to update it; the controller keeps retrying meanwhile.';
+  }
+  if (reason === 'CrewReceiptMissing' || reason === 'CrewReceiptRefused' || reason === 'CrewReceiptUntrusted') {
+    return `Crew was never installed on this machine (${reason}); Replace the box.`;
+  }
   return `Crew could not start on this host (${reason}); the controller retries automatically. If it persists, Replace the box.`;
 }
 

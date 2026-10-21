@@ -985,3 +985,26 @@ def test_controller_release_carries_the_launch_plan_and_refuses_a_plan_that_disa
     outputs.pop("guest_security_group_id")
     with pytest.raises(ValueError, match="guest security group"):
         validate_release(manifest, outputs, "example-deployment")
+
+
+@pytest.mark.asyncio
+async def test_a_launch_records_the_release_its_generation_was_provisioned_from(controller_database):
+    """#8223 cause 34: readiness after a stop/start verifies the box against THESE pins, never
+    against whatever release is current by then."""
+    ec2 = FakeEC2()
+    launch = MODULE.LaunchTemplate("lt-example", "9", "us-east-1", account_id="000000000000", image_id="ami-example",
+                                   revision="r1", profile_revision="crew-r1", source_revision="a" * 40,
+                                   crew_bootstrap="user-data", crew_bundle_sha256="c" * 64, crew_source_revision="b" * 40)
+    assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "first-worker", launch)
+    async with controller_database() as session:
+        instance = await session.scalar(select(DevBoxInstance))
+        assert instance.profile_revision == "crew-r1"
+        assert instance.source_revision == "b" * 40, "user-data mode pins the bundle's own source commit"
+        assert instance.crew_bundle_sha256 == "c" * 64
+        assert instance.launch_template_version == "9"
+    pins = MODULE.release_pins(launch)
+    assert (pins.profile_revision, pins.source_revision, pins.crew_bundle_sha256, pins.crew_bootstrap) == (
+        "crew-r1", "b" * 40, "c" * 64, "user-data")
+    image_mode = MODULE.release_pins(MODULE.LaunchTemplate("lt-example", "9", "us-east-1", profile_revision="crew-r1",
+                                                           source_revision="a" * 40))
+    assert (image_mode.source_revision, image_mode.crew_bundle_sha256, image_mode.crew_bootstrap) == ("a" * 40, None, "image")
