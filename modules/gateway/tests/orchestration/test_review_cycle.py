@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
+import sys
+from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -1372,13 +1376,18 @@ def _delivery_blocked(state, checks):
     }
 
 
-async def test_owned_delivery_blocked_only_by_failed_checks_dispatches_a_repair(cycle):
+@pytest.mark.parametrize("terminal_outcome", ["complete", "failed"])
+async def test_owned_delivery_blocked_only_by_failed_checks_dispatches_a_repair(cycle, terminal_outcome):
     """The reviewer approved the code and stopped because required checks failed.
     That is developer work within the accepted allowance, not a human decision."""
     assert (await tick(cycle)).effects_succeeded == 1
     assert cycle.calls[-1]["review_cycle_input"]["reviewer_owned_delivery"] is True
     checks = [{"name": "Lint", "state": "failure"}, {"name": "Unit Tests", "state": "pending"}, {"name": "Smoke", "state": "success"}]
     await review(cycle, findings=[_delivery_blocked("failed", checks)])
+    run_id = cycle.calls[-1]["message_id"]
+    raw = cycle.store._read(f"TENANT#{ORG}", f"EXEC#{run_id}")
+    raw["terminal_outcome"] = {"S": terminal_outcome}
+    cycle.store.client.put_item(TableName=cycle.store.table, Item=raw)
     result = await tick(cycle)
     execution, _, _, actions = await state(cycle)
     assert result.effects_succeeded == 1, execution.block_detail
@@ -1390,9 +1399,37 @@ async def test_owned_delivery_blocked_only_by_failed_checks_dispatches_a_repair(
     assert actions[-1].detail["action"] == "repair"
 
 
-async def test_owned_delivery_waiting_on_pending_checks_is_not_a_repair(cycle):
+async def test_large_worker_ci_finding_survives_recording_and_failed_exit(cycle, monkeypatch):
+    """Use the real worker normalizer before persisting the engine's review receipt."""
+    path = Path(__file__).resolve().parents[4] / "modules/agent-factory/agent-worker-image/lib/review_result.py"
+    spec = importlib.util.spec_from_file_location("worker_ci_review_result", path)
+    worker = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, worker)
+    spec.loader.exec_module(worker)
+    checks = [{"name": f"Successful CI check {i}", "state": "success"} for i in range(120)]
+    checks.append({"name": "gateway-ci / Test shard 8", "state": "failure"})
+    findings = [asdict(f) for f in worker.findings_from_agent_report({"findings": [_delivery_blocked("failed", checks)]})]
+    assert (await tick(cycle)).effects_succeeded == 1
+    run_id = cycle.calls[-1]["message_id"]
+    await review(cycle, findings=findings)
+    raw = cycle.store._read(f"TENANT#{ORG}", f"EXEC#{run_id}")
+    raw["terminal_outcome"] = {"S": "failed"}
+    cycle.store.client.put_item(TableName=cycle.store.table, Item=raw)
+    result = await tick(cycle)
+    execution, _, node, actions = await state(cycle)
+    assert result.effects_succeeded == 1, execution.block_detail
+    assert node.attempts == 1 and actions[-1].detail["action"] == "repair"
+    assert "gateway-ci / Test shard 8: failure" in cycle.calls[-1]["review_cycle_input"]["findings"][0]["summary"]
+
+
+@pytest.mark.parametrize("terminal_outcome", ["complete", "failed"])
+async def test_owned_delivery_waiting_on_pending_checks_is_not_a_repair(cycle, terminal_outcome):
     assert (await tick(cycle)).effects_succeeded == 1
     await review(cycle, findings=[_delivery_blocked("pending", [{"name": "Lint", "state": "pending"}])])
+    run_id = cycle.calls[-1]["message_id"]
+    raw = cycle.store._read(f"TENANT#{ORG}", f"EXEC#{run_id}")
+    raw["terminal_outcome"] = {"S": terminal_outcome}
+    cycle.store.client.put_item(TableName=cycle.store.table, Item=raw)
     result = await tick(cycle)
     execution, _, _, _ = await state(cycle)
     assert result.effects_attempted == 0 and len(cycle.calls) == 1

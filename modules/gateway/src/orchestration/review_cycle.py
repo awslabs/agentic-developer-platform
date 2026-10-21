@@ -163,6 +163,32 @@ def failing_required_checks(findings) -> list[str] | None:
     return failing or None
 
 
+def repairable_review_findings(findings) -> list[dict]:
+    """Classified code defects and failed CI use the same bounded repair lane.
+
+    A failed reviewer exit does not turn a CI repair into a human decision.
+    Unreadable observations and pending-only checks still cannot authorize one.
+    """
+    repairs = open_blocking_findings(findings)
+    failing = failing_required_checks(findings)
+    if failing is None and repairs:
+        failing = failing_required_checks(
+            [finding for finding in findings if isinstance(finding, dict) and finding.get("finding_id") == "delivery-blocked"]
+        )
+    if failing:
+        repairs.append(
+            {
+                "finding_id": "required-checks-failed",
+                "stage": "functional",
+                "severity": "blocking",
+                "disposition": "open",
+                "summary": ("Repair the failing CI checks for this story and rerun validation: " + "; ".join(failing))[:2000],
+                "evidence_refs": [],
+            }
+        )
+    return repairs
+
+
 class ReviewCycleHandler:
     def __init__(self, factory, services=None, *, max_bootstrap_failures_per_cycle=3):
         self.factory, self.services = factory, services
@@ -314,7 +340,7 @@ class ReviewCycleHandler:
                             # developer work within the repair allowance, exactly as it
                             # is when the reviewer exits cleanly (#7482); an external
                             # blocker or an exhausted allowance still stops for a human.
-                            repair_findings = open_blocking_findings(reviewed.get("findings"))
+                            repair_findings = repairable_review_findings(reviewed.get("findings"))
                             if repair_findings and facts.get("remaining_repair_attempts", 0) > 0:
                                 owned_repair = (repair_findings, evidence.artifact_ref)
                                 break
@@ -385,55 +411,11 @@ class ReviewCycleHandler:
                     from .review_assignment import reviewer_owns_delivery
 
                     if await reviewer_owns_delivery(session, org_id=node.org_id, node_id=node.id, run_id=facts["active_run_id"]):
-                        # This reviewer already owned repair. An explicit blocker
-                        # is not permission to dispatch the same work again —
-                        # with one exception: a reviewer that approved the code
-                        # and stopped only because required checks FAILED on the
-                        # inspected head has left developer work, not a human
-                        # decision. Hand that to a repair while the accepted
-                        # allowance lasts, exactly as the merge phase does for a
-                        # failed required check (#7457). Pending checks, external
-                        # blockers and open defects still stop here.
-                        failing = failing_required_checks(data.get("findings"))
-                        remaining = facts.get("remaining_repair_attempts", 0)
-                        if failing is not None and remaining > 0:
-                            repair_findings = [
-                                {
-                                    "finding_id": "required-checks-failed",
-                                    "stage": "functional",
-                                    "severity": "blocking",
-                                    "disposition": "open",
-                                    "summary": ("Repair the failing CI checks for this story and rerun validation: " + "; ".join(failing))[:2000],
-                                    "evidence_refs": [],
-                                }
-                            ]
-                        else:
-                            # An open blocking defect the reviewer could not fix is
-                            # developer work too: the same bounded repair the
-                            # engine-owned path dispatches (#7482). Findings without a
-                            # contract disposition/severity (external blockers,
-                            # missing evidence) and an exhausted allowance still stop
-                            # here for a human.
-                            repair_findings = open_blocking_findings(data.get("findings"))
-                            if not repair_findings or remaining <= 0:
-                                raise CycleBlockedError("reviewer_delivery_blocked", BlockCode.HUMAN_INPUT_REQUIRED)
-                            ci_failures = failing_required_checks(
-                                [f for f in data.get("findings") or [] if isinstance(f, dict) and f.get("finding_id") == "delivery-blocked"]
-                            )
-                            if ci_failures:
-                                # Red checks beside the defect are the same repair's work.
-                                repair_findings.append(
-                                    {
-                                        "finding_id": "required-checks-failed",
-                                        "stage": "functional",
-                                        "severity": "blocking",
-                                        "disposition": "open",
-                                        "summary": ("Repair the failing CI checks for this story and rerun validation: " + "; ".join(ci_failures))[
-                                            :2000
-                                        ],
-                                        "evidence_refs": [],
-                                    }
-                                )
+                        # Reuse the same classification for a clean or failed
+                        # reviewer exit. Neither can reset the repair allowance.
+                        repair_findings = repairable_review_findings(data.get("findings"))
+                        if not repair_findings or facts.get("remaining_repair_attempts", 0) <= 0:
+                            raise CycleBlockedError("reviewer_delivery_blocked", BlockCode.HUMAN_INPUT_REQUIRED)
                         snapshot.update(
                             next_action=Action.REPAIR.value,
                             findings=repair_findings,

@@ -5,6 +5,7 @@ from decimal import Decimal
 
 import psycopg2
 import pytest
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from src.admin.schemas import BudgetPeriodSetRequest
@@ -77,7 +78,7 @@ async def test_budget_reduction_waits_for_admission_and_preserves_original_hold(
         await engine.dispose()
 
 
-async def test_person_cap_reduction_waits_for_admission_across_tenants(metering_db, journal, monkeypatch):
+async def test_person_cap_reduction_fails_closed_during_admission_across_tenants(metering_db, journal, monkeypatch):
     await seed_person(metering_db, users=[("root-a", "tenant-1", "123"), ("root-b", "tenant-2", "123")], cap="0.02")
     activate_person_scopes(
         metering_db,
@@ -113,11 +114,20 @@ async def test_person_cap_reduction_waits_for_admission_across_tenants(metering_
         admitted = asyncio.create_task(prepare(admission, caller, "person-before-reduction"))
         await asyncio.wait_for(entered.wait(), 3)
         mutation = asyncio.create_task(reduce())
-        await asyncio.sleep(0.05)
-        assert not mutation.done()
+        # The production lock wait is bounded to 500 ms. Hold admission until the
+        # writer refuses, instead of assuming all remaining admission queries
+        # finish inside that window on a shared CI runner. The original cap and
+        # the admitted reservation must survive; a fresh write can then succeed.
+        with pytest.raises(DBAPIError) as blocked:
+            await asyncio.wait_for(mutation, 3)
+        assert blocked.value.orig.sqlstate == "55P03"
+        assert "lock timeout" in str(blocked.value.orig)
+        with psycopg2.connect(metering_db) as connection, connection.cursor() as cursor:
+            cursor.execute("SELECT budget_amount_usd FROM person_budget_configs WHERE person_anchor='github:123'")
+            assert cursor.fetchone() == (Decimal("0.02"),)
         release.set()
         await asyncio.wait_for(admitted, 3)
-        await asyncio.wait_for(mutation, 3)
+        await asyncio.wait_for(reduce(), 3)
         with pytest.raises(MeteringBudgetExceededError):
             await prepare(admission, rooted_context("tenant-2", "owner-2", "root-b"), "person-after-reduction")
         with psycopg2.connect(metering_db) as connection, connection.cursor() as cursor:
