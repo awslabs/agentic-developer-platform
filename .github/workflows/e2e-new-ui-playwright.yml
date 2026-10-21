@@ -266,6 +266,13 @@ jobs:
             fi
             mapfile -t selected_cases < <(python -m tests.e2e.product_onboarding.product_v11_selection --selectors)
             [ "${#selected_cases[@]}" -eq 5 ] || { echo '::error::Missing V11 browser selectors'; exit 1; }
+          elif [ -n "$PRODUCT_EXPECTED_REVISION" ]; then
+            if [[ ! "$PRODUCT_EXPECTED_REVISION" =~ ^[a-f0-9]{40}$ ]] || [ "$E2E_NEW_UI_EXPECTED_FLAG" != 'on' ]; then
+              echo '::error::B02 needs a pinned Product revision and preview target'
+              exit 1
+            fi
+            mapfile -t selected_cases < <(python -m tests.e2e.product_onboarding.product_v02_selection --selectors)
+            [ "${#selected_cases[@]}" -eq 3 ] || { echo '::error::Missing B02 browser selectors'; exit 1; }
           else
             selected_cases=(tests/e2e/new_ui/)
           fi
@@ -366,6 +373,8 @@ jobs:
           BROWSER_WORKFLOW_REVISION: ${{ github.workflow_sha }}
         run: |
           umask 077
+          python -m tests.e2e.product_onboarding.product_v02_selection \
+            --inventory test-results/new-ui-inventory.json
           python -m tests.e2e.product_onboarding.product_v02_publish \
             --inputs test-results/product-v02-inputs.json \
             --junit test-results/e2e-new-ui-junit.xml \

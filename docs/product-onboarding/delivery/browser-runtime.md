@@ -6,6 +6,14 @@ later verification node owns the matched deployment, browser execution, private
 packet publication and cleanup. The human reviews one B02 packet revision; this
 integration adds no human approval gate.
 
+For B02, dispatch with `product_source_revision` and the matched frontend release
+inputs, leaving `product_v11=false`. The workflow selects only Product create,
+conflict/denial and evidence/cleanup from the B02 scenario inventory. It rejects
+missing, duplicated or unrelated collected cases before publishing the packet.
+This core Profile checkpoint does not require the later onboarding fixtures or
+enable onboarding. An unpinned ordinary UI run retains the full suite; the
+explicit `product_v11=true` run selects its five integrated onboarding cases.
+
 ## Browser evidence producer
 
 `tests/e2e/product_onboarding/product_v02_record.py` collects the actual pytest
