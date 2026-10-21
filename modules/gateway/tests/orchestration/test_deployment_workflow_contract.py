@@ -299,7 +299,9 @@ def test_product_workflow_gate_requires_reviewed_successful_deployment(variant):
     assert jobs["product-acceptance"]["needs"] == ["product-acceptance-guard", "product-cli-evidence"]
     assert jobs["product-cli-evidence"]["needs"] == "product-acceptance-guard"
     assert jobs["product-cli-evidence"]["uses"] == "./.github/workflows/eval-cli-uplift.yml"
-    assert jobs["product-cli-evidence"]["with"]["suites"] == "product-profile"
+    # This checkpoint executes the installed CLI cases. The full Product suite
+    # also contains independent release/rollback scenarios owned by D01.
+    assert jobs["product-cli-evidence"]["with"]["suites"] == "case:PR03-C01,case:PR03-C02,case:PR03-C03"
     assert jobs["product-cli-evidence"]["with"]["expected_revision"] == "${{ inputs.adp_source_revision }}"
     assert jobs["product-cli-evidence"]["if"] == jobs["product-acceptance"]["if"] == "inputs.product_cases != '' && inputs.product_cases != 'none'"
     assert jobs["product-acceptance"]["uses"] == "./.github/workflows/gateway-live-tests.yml"

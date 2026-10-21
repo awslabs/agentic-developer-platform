@@ -7589,7 +7589,21 @@ def test_deployment_dispatch_requires_bound_v03_before_product_packet():
     assert v03["needs"] == "product-acceptance-guard"
     assert v03["uses"] == "./.github/workflows/eval-cli-uplift.yml"
     assert v03["with"]["target_environment"] == "dev"
-    assert v03["with"]["suites"] == "product-profile"
+    selection = tuple(v03["with"]["suites"].split(","))
+    assert {case.id for case in cases.resolve_suites(selection)} == {
+        "E01",
+        "C01",
+        "PR03-C01",
+        "PR03-C02",
+        "PR03-C03",
+    }
+    # Passing the CLI checkpoint cannot silently pass D01's release scenarios.
+    full = cases.new_matrix(("product-profile",))
+    for case_id in ("PR03-C01", "PR03-C02", "PR03-C03"):
+        cases.record(full, case_id, cases.PASSED)
+    status, reasons = cases.accept(full, ("product-profile",))
+    assert status != cases.PASSED
+    assert any("PR01-C03" in reason for reason in reasons)
     assert v03["with"]["product_run_id"] == (
         "${{ format('product-{0}-{1}', github.run_id, github.run_attempt) }}"
     )

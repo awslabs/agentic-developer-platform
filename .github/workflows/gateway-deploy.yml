@@ -1742,7 +1742,9 @@ jobs:
       target_environment: dev
       environment: dev
       expected_revision: ${{ inputs.adp_source_revision }}
-      suites: product-profile
+      # This checkpoint supplies V03's installed CLI evidence. D01's release
+      # and rollback scenarios remain separate acceptance requirements.
+      suites: case:PR03-C01,case:PR03-C02,case:PR03-C03
       product_run_id: ${{ format('product-{0}-{1}', github.run_id, github.run_attempt) }}
 
   product-acceptance:

@@ -89,6 +89,7 @@ def observe(cfg, inventory, aws):
             "product_onboarding_enabled": receipt.product_onboarding_enabled,
             "observation_ref": "runtime:sha256:" + observation_hash,
             "runtime_receipt": observed,
+            "release_artifact": release.model_dump(mode="json"),
         }
     except Exception:
         raise ports.PortError(

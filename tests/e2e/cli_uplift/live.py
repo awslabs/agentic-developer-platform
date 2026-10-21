@@ -23,7 +23,7 @@ from urllib.parse import quote
 
 from tests.e2e.product_onboarding.product_profile_api import PROTECTED_SELECTIONS
 
-from . import assistant_fault_control, bundle, cleanup, config
+from . import assistant_fault_control, bundle, cleanup, config, product_release
 from . import ports as ports_module
 
 
@@ -2340,6 +2340,7 @@ def wire(cfg, supplied=None, *, journeys=None):
         # The revision the results bind to, from trusted deployment evidence
         # rather than from a public health field the product does not publish.
         "deployed_revision": _deployed_revision(aws, http, cfg),
+        "product_release_evidence": lambda: product_release.observe(cfg, aws),
         "wait_online": _wait_online(aws),
         "ssm_reachable": lambda: True,
         "install_bundle": install,

@@ -8,8 +8,45 @@ from unittest.mock import Mock
 import pytest
 
 from src.orchestration.deployment_runtime_contract import ReleaseArtifact
+from tests.e2e.cli_uplift import live, ports, preflight, product_release
 from tests.e2e.cli_uplift.ports import PortError
-from tests.e2e.product_onboarding import product_execution, product_native
+from tests.e2e.product_onboarding import (
+    product_execution,
+    product_inventory,
+    product_native,
+)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"GITHUB_RUN_ID": "43"},
+        {"GITHUB_RUN_ATTEMPT": "2"},
+        {"GITHUB_REPOSITORY": ""},
+        {
+            "GITHUB_WORKFLOW_REF": "example/repo/.github/workflows/eval-cli-uplift.yml@refs/heads/main"
+        },
+        {
+            "GITHUB_WORKFLOW_REF": "example/repo/.github/workflows/gateway-deploy.yml@refs/heads/topic"
+        },
+    ],
+)
+def test_cli_release_requires_selected_parent_before_reading_evidence(
+    monkeypatch, changes
+):
+    for key, value in {
+        "GITHUB_REPOSITORY": "example/repo",
+        "GITHUB_RUN_ID": "42",
+        "GITHUB_RUN_ATTEMPT": "1",
+        "GITHUB_WORKFLOW_REF": "example/repo/.github/workflows/gateway-deploy.yml@refs/heads/main",
+        **changes,
+    }.items():
+        monkeypatch.setenv(key, value)
+    inventory = Mock(side_effect=AssertionError("Must validate parent before I/O"))
+    monkeypatch.setattr(product_inventory, "observe", inventory)
+    with pytest.raises(PortError, match="selected parent Gateway run"):
+        product_release.observe({"product_run_id": "product-42-1"}, object())
+    inventory.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -36,12 +73,14 @@ def test_native_producer_checks_selected_release_and_actual_runtime(
         "GITHUB_RUN_ID": "42",
         "GITHUB_RUN_ATTEMPT": "1",
         "GITHUB_WORKFLOW_SHA": source,
+        "GITHUB_WORKFLOW_REF": "example/repo/.github/workflows/gateway-deploy.yml@refs/heads/main",
     }.items():
         monkeypatch.setenv(key, value)
     cfg = {
         "platform_account": account,
         "region": "us-east-1",
         "expected_revision": source,
+        "product_run_id": "product-42-1",
         "internal_invoke_url": "https://example.execute-api.us-east-1.amazonaws.com/dev",
     }
     inventory = {
@@ -127,10 +166,23 @@ def test_native_producer_checks_selected_release_and_actual_runtime(
             }
         },
     )
+    monkeypatch.setattr(ports, "AwsPort", lambda *_args, **_kwargs: aws)
+    monkeypatch.setattr(product_inventory, "observe", lambda *_: inventory)
+
+    def cli_preflight():
+        selected, artifact, observed = live.wire(cfg)[
+            "product_release_evidence"
+        ]()
+        record = {"served_cli_hashes": {"command-manifest.json": "c" * 64}}
+        preflight.check_product_release(cfg, selected, artifact, observed, record)
+        return record
+
     if failure:
         with pytest.raises(PortError, match="unavailable or mismatched") as error:
             product_execution.native_observation(cfg, inventory, aws)
         assert "private provider" not in str(error.value)
+        with pytest.raises(PortError, match="unavailable or mismatched"):
+            cli_preflight()
     else:
         result = product_execution.native_observation(cfg, inventory, aws)
         assert result["database_heads"] == result["image_heads"] == ["head"]
@@ -144,7 +196,10 @@ def test_native_producer_checks_selected_release_and_actual_runtime(
             tick.call_args.kwargs["FunctionName"]
             == f"arn:aws:lambda:us-east-1:{account}:function:adp-dev-orchestration-tick"
         )
-        from tests.e2e.product_onboarding import product_inventory
+        recorded = cli_preflight()["product_release_check"]
+        assert recorded["source_revision"] == source
+        assert recorded["image_digest"] == digest
+        assert recorded["run_attempt"] == 1
 
         monkeypatch.setattr(product_inventory, "observe", lambda *_: inventory)
         mutation = Mock(
@@ -157,7 +212,7 @@ def test_native_producer_checks_selected_release_and_actual_runtime(
             ValueError, match="cancellation recovery requires private durable state"
         ):
             product_execution.evaluate(cfg, inventory, "product-42-1", aws)
-        assert constructor.call_count == 2
+        assert constructor.call_count == 3
         mutation.assert_not_called()
     assert stored.call_args.kwargs["run_id"] == 42
     assert stored.call_args.kwargs["attempt"] == 1

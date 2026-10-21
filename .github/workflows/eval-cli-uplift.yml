@@ -213,6 +213,14 @@ jobs:
         # unenforced in the one place that enforces them.
         run: pip install pytest pytest-timeout pytest-socket pyyaml ruff==0.9.6 boto3
 
+      - name: Check Product production release wiring
+        env:
+          AWS_EC2_METADATA_DISABLED: 'true'
+        run: |
+          pip install ./modules/gateway
+          python -m pytest tests/e2e/product_onboarding/test_product_native.py \
+            -q --timeout=60 --disable-socket --allow-unix-socket
+
       - name: Install assistant isolation test dependencies
         run: |
           set -euo pipefail
@@ -425,6 +433,10 @@ jobs:
 
       - name: Install runner dependencies
         run: pip install boto3 pytest pytest-timeout
+
+      - name: Install canonical Product runtime evidence reader
+        if: inputs.product_run_id != ''
+        run: pip install ./modules/gateway
 
       - name: Require private target configuration
         run: |
