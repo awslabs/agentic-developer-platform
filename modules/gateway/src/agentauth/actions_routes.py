@@ -31,6 +31,7 @@ from src.agentauth.run_credential import CredentialError
 from src.agentauth.store import AuthorityStoreError
 from src.agentauth.workload import WorkloadRefusedError
 from src.orchestration.deployment_workflow_provider import MAX_WORKFLOW_RESPONSE_BYTES, WorkflowProvider, decode_workflow_content
+from src.orchestration.product_case_selection import PRODUCT_CASE_BINDINGS
 from src.orchestration.review_cycle import CycleBlockedError
 from src.orchestration.runtime_policy import ACTIONS_OPERATION_PATH, authorize_worker_credential
 from src.shared.database import get_session_factory
@@ -275,7 +276,10 @@ async def _perform(request: Request, runtime: AgentRuntime, *, workflow: str | N
         )
         product_cases = getattr(issued, "product_cases", "none")
         if product_cases != "none" and (
-            run_id is not None or workflow != "gateway-deploy.yml" or defaults.get("environment") != "dev" or defaults.get("product_cases") != "none"
+            run_id is not None
+            or workflow != PRODUCT_CASE_BINDINGS.get(product_cases, (None, None))[1]
+            or defaults.get("environment") != "dev"
+            or defaults.get("product_cases") != "none"
         ):
             raise OperationRefusedError("reviewed Product workflow selection is unavailable")
         if inputs:

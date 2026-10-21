@@ -35,6 +35,12 @@ on:
         description: Deployment environment
         type: string
         default: dev
+      product_cases:
+        description: 'Accepted B02 browser inventory; none preserves ordinary publication.'
+        required: false
+        type: choice
+        options: [none, 'live_browser_create,live_browser_conflict_denial,live_browser_evidence']
+        default: none
       adp_approved_revision:
         description: 'Assistant rollout approval for non-dev targets only (dev needs none): full 40-hex commit whose frontend files this candidate must match (see docs/architecture/assistant-deploy-boundary.md).'
         required: false
@@ -63,6 +69,8 @@ jobs:
           ADP_SOURCE: ${{ inputs.adp_source_revision }}
           ADP_DEFINITION: ${{ inputs.adp_definition_revision }}
           ACTUAL_DEFINITION: ${{ github.workflow_sha }}
+          INPUT_PRODUCT_CASES: ${{ inputs.product_cases || 'none' }}
+          INPUT_ENVIRONMENT: ${{ inputs.environment || 'dev' }}
         run: |
           set -euo pipefail
           if [ -n "$ADP_CORRELATION$ADP_SOURCE$ADP_DEFINITION" ]; then
@@ -70,6 +78,11 @@ jobs:
             [[ "$ADP_SOURCE" =~ ^[0-9a-f]{40}$ ]] || exit 1
             [[ "$ADP_DEFINITION" =~ ^[0-9a-f]{40}$ ]] || exit 1
             test "$ACTUAL_DEFINITION" = "$ADP_DEFINITION"
+          fi
+          if [ "${INPUT_PRODUCT_CASES:-none}" != none ]; then
+            test "$INPUT_PRODUCT_CASES" = 'live_browser_create,live_browser_conflict_denial,live_browser_evidence'
+            test "$INPUT_ENVIRONMENT" = dev
+            test -n "$ADP_CORRELATION"
           fi
       - uses: actions/checkout@v7
         with:
@@ -137,6 +150,7 @@ jobs:
           CONTEXT_REPOSITORY_ID: ${{ github.repository_id }}
           INPUT_ENVIRONMENT: ${{ inputs.environment || 'dev' }}
           INPUT_ADP_APPROVED_REVISION: ${{ inputs.adp_approved_revision || '' }}
+          INPUT_PRODUCT_CASES: ${{ inputs.product_cases || 'none' }}
         run: python3 "$RUNNER_TEMP/adp-deployment-evidence/scripts/deployment-workflow-context.py"
 
       - name: Publish deployment workflow context to S3
@@ -232,3 +246,21 @@ jobs:
         env:
           ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
         run: python3 "$RUNNER_TEMP/adp-deployment-evidence/scripts/publish-deployment-evidence.py" release gateway-frontend "$RUNNER_TEMP/adp-release-gateway-frontend/release.json"
+
+  # Native completion observes this entire correlated run. Browser failures,
+  # cleanup failures and missing private evidence all fail the deployment.
+  product-browser:
+    needs: [publish]
+    if: inputs.product_cases != '' && inputs.product_cases != 'none'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/e2e-new-ui-playwright.yml
+    with:
+      environment: dev
+      expected_flag: 'on'
+      product_v11: false
+      product_source_revision: ${{ inputs.adp_source_revision }}
+      product_release_run_id: ${{ github.run_id }}
+      product_release_attempt: ${{ github.run_attempt }}
+      product_release_workflow_revision: ${{ github.workflow_sha }}

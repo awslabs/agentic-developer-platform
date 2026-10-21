@@ -64,6 +64,7 @@ from .address import ADDRESS_PATTERN, split_address
 from .execution_policy import ExecutionPolicy
 from .executor_assignment import ExecutorAssignment, validate_executor
 from .models import NodeKind
+from .product_case_selection import PRODUCT_CASE_BINDINGS, ProductCases
 from .state import NodeState
 
 __all__ = [
@@ -144,7 +145,7 @@ class OperationalReleaseBinding(BaseModel):
     target: str = Field(min_length=1, max_length=128)
     component: str = Field(min_length=1, max_length=128)
     workflows: list[str] = Field(min_length=1, max_length=16)
-    product_cases: Literal["none", "api_product_lifecycle,api_denial_oracle,api_recovery_cleanup"] = "none"
+    product_cases: ProductCases = "none"
     definition_predecessor: str | None = None
     default_branch: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 
@@ -159,8 +160,10 @@ class OperationalReleaseBinding(BaseModel):
             raise ValueError("definition predecessor must name a release predecessor")
         if any(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.ya?ml", workflow) is None for workflow in self.workflows):
             raise ValueError("release workflows must be workflow filenames")
-        if self.product_cases != "none" and (self.component != "gateway-backend" or self.workflows != ["gateway-deploy.yml"]):
-            raise ValueError("Product acceptance needs the maintained Gateway deployment binding")
+        if self.product_cases != "none":
+            component, workflow = PRODUCT_CASE_BINDINGS[self.product_cases]
+            if self.component != component or self.workflows != [workflow]:
+                raise ValueError("Product acceptance needs its maintained Gateway deployment binding")
         return self
 
     @model_serializer(mode="wrap")

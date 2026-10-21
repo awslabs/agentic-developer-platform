@@ -549,6 +549,8 @@ def test_frontend_publishers_guard_both_events_before_credentials(workflow, job,
             "ADP_SOURCE": "${{ inputs.adp_source_revision }}",
             "ADP_DEFINITION": "${{ inputs.adp_definition_revision }}",
             "ACTUAL_DEFINITION": "${{ github.workflow_sha }}",
+            "INPUT_PRODUCT_CASES": "${{ inputs.product_cases || 'none' }}",
+            "INPUT_ENVIRONMENT": "${{ inputs.environment || 'dev' }}",
         }
         ancestry = next(step for step in steps if step.get("name") == "Verify reviewed main source")
         assert 'git fetch --no-tags origin "$GITHUB_SHA"' in ancestry["run"]

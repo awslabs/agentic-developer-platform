@@ -82,16 +82,23 @@ async def test_dispatch_carries_protected_correlation_and_rechecks_authority(bro
     assert all("test-token" == request[2]["token"] for request in provider.requests)
 
 
-async def test_accepted_product_inventory_dispatches_only_through_reviewed_gateway_workflow(broker):
+@pytest.mark.parametrize(
+    "workflow,selection",
+    [
+        ("gateway-deploy.yml", "api_product_lifecycle,api_denial_oracle,api_recovery_cleanup"),
+        ("gateway-frontend-deploy.yml", "live_browser_create,live_browser_conflict_denial,live_browser_evidence"),
+    ],
+)
+async def test_accepted_product_inventory_dispatches_only_through_reviewed_gateway_workflow(broker, workflow, selection):
     provider, calls = broker
-    provider.issued.workflow_allowlist = {"gateway-deploy.yml"}
-    provider.issued.product_cases = "api_product_lifecycle,api_denial_oracle,api_recovery_cleanup"
+    provider.issued.workflow_allowlist = {workflow}
+    provider.issued.product_cases = selection
     provider.workflow = (
         b"on:\n  workflow_dispatch:\n    inputs:\n      adp_correlation: {}\n"
         b"      adp_source_revision: {}\n      adp_definition_revision: {}\n"
         b"      environment:\n        default: dev\n      product_cases:\n        default: none\n"
     )
-    result = await actions_routes._perform(None, None, workflow="gateway-deploy.yml", run_id=None, inputs={})
+    result = await actions_routes._perform(None, None, workflow=workflow, run_id=None, inputs={})
     assert result["dispatched"] is True
     assert len(calls) == 2
     assert provider.requests[-1][2]["json"]["inputs"] == {
@@ -100,6 +107,25 @@ async def test_accepted_product_inventory_dispatches_only_through_reviewed_gatew
         "adp_definition_revision": "b" * 40,
         "product_cases": provider.issued.product_cases,
     }
+
+
+@pytest.mark.parametrize(
+    "workflow,selection",
+    [
+        ("gateway-deploy.yml", "live_browser_create,live_browser_conflict_denial,live_browser_evidence"),
+        ("gateway-frontend-deploy.yml", "api_product_lifecycle,api_denial_oracle,api_recovery_cleanup"),
+        ("gateway-frontend-deploy.yml", "live_browser_create"),
+    ],
+)
+async def test_product_selection_cannot_cross_workflows_or_select_partial_inventory(broker, workflow, selection):
+    provider, _calls = broker
+    provider.workflow = maintained_gateway_workflow(workflow)
+    provider.issued.workflow_allowlist = {workflow}
+    provider.issued.product_cases = selection
+    with pytest.raises(HTTPException) as error:
+        await actions_routes._perform(None, None, workflow=workflow, run_id=None, inputs={})
+    assert error.value.status_code == 404
+    assert not any(method == "POST" for method, _path, _options in provider.requests)
 
 
 @pytest.mark.parametrize("environment,selection", [("staging", "none"), ("dev", "api_product_lifecycle"), ("dev", "api_denial_oracle")])
@@ -152,9 +178,12 @@ async def test_maintained_gateway_dev_dispatch_does_not_require_non_dev_approval
     provider.workflow = maintained_gateway_workflow(workflow)
     provider.issued.workflow_allowlist = {workflow}
     product_inputs = {}
-    if workflow == "gateway-deploy.yml":
-        provider.issued.product_cases = "api_product_lifecycle,api_denial_oracle,api_recovery_cleanup"
-        product_inputs = {"product_cases": provider.issued.product_cases}
+    provider.issued.product_cases = (
+        "api_product_lifecycle,api_denial_oracle,api_recovery_cleanup"
+        if workflow == "gateway-deploy.yml"
+        else "live_browser_create,live_browser_conflict_denial,live_browser_evidence"
+    )
+    product_inputs = {"product_cases": provider.issued.product_cases}
 
     result = await actions_routes._perform(None, None, workflow=workflow, run_id=None, inputs={})
 

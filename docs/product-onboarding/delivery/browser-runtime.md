@@ -134,6 +134,15 @@ evidence inventory, whose production history integration remains outstanding.
 
 ## Native frontend observation and completion
 
+For native B02 delivery, the accepted frontend release binding selects
+`product_cases=live_browser_create,live_browser_conflict_denial,live_browser_evidence`
+on `gateway-frontend-deploy.yml`. After publishing the frontend and signed release,
+that workflow calls the existing browser workflow with its immutable source,
+release run, attempt and workflow revision. The parent deployment succeeds only
+after browser checks, cleanup and private packet publication succeed. The engine
+then independently verifies the served frontend. No separate dispatch or human
+deployment approval is needed.
+
 The native flow path is distinct from the workflow-local asset check:
 
 1. The `adp-dev-gateway-frontend` manifest entry selects `gateway-frontend`, the maintained frontend
@@ -146,6 +155,11 @@ The native flow path is distinct from the workflow-local asset check:
    publish a signed workflow-context object and a separate signed frontend
    release object. Uncorrelated manual and push runs preserve their existing
    release-only behavior and do not acquire a new cluster-read prerequisite.
+   The optional Product selection defaults to `none`. Selected B02 runs require
+   the complete fixed browser inventory, dev and valid engine correlation before
+   publication; the signed context records that selection. The API inventory
+   remains restricted to the backend workflow. Partial inventories and arbitrary
+   workflow inputs are refused.
 3. The context publisher verifies account and cluster identity. The evidence
    store and `WorkflowReceipt` accept the frontend context name explicitly, not
    arbitrary workflow names. `deployment_controller.py` and

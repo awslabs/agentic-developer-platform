@@ -24,6 +24,7 @@ from .operations_release_resolution import operational_execution_pins
 from .operations_repair import repair_revisions
 from .operations_workflow_evidence import CorrelatedWorkflowReceipt, context_receipt_ref, current_push_head
 from .policy_admission import load_in_force_policy
+from .product_case_selection import PRODUCT_CASE_BINDINGS
 from .review_cycle_dispatch import ReviewCycleServices
 
 
@@ -149,12 +150,7 @@ async def verify_operations_runtime(
             product_cases == getattr(issued, "product_cases", "none")
             and (
                 product_cases == "none"
-                or (
-                    product_cases == "api_product_lifecycle,api_denial_oracle,api_recovery_cleanup"
-                    and components == ["gateway-backend"]
-                    and workflow == "gateway-deploy.yml"
-                    and raw_run.get("event") == "workflow_dispatch"
-                )
+                or (PRODUCT_CASE_BINDINGS.get(product_cases) == (components[0], workflow) and raw_run.get("event") == "workflow_dispatch")
             ),
             "operations_runtime_product_selection_changed",
         )

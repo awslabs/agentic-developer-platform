@@ -784,7 +784,7 @@ async def test_bound_repair_preserves_source_definition_and_scope(session, monke
 @pytest.mark.parametrize("context_transport", ["github", "s3"])
 @pytest.mark.parametrize(
     ("repaired_push", "bound_release", "product_selected"),
-    [(False, False, False), (True, False, False), (False, True, False), (False, True, True)],
+    [(False, False, False), (True, False, False), (False, True, False), (False, True, True), (False, True, "browser")],
 )
 async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
     session,  # noqa: F811
@@ -807,10 +807,14 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
     from src.orchestration.review_cycle import CycleBlockedError
 
     monkeypatch.setenv("ADP_ENGINE_OPERATIONS_EXECUTOR", "true")
-    component = "gateway-backend" if product_selected else "gateway-frontend"
-    workflow_name = "gateway-deploy.yml" if product_selected else "deploy.yml"
-    target_name = "gateway" if product_selected else "frontend"
-    selected_cases = "api_product_lifecycle,api_denial_oracle,api_recovery_cleanup"
+    component = "gateway-backend" if product_selected is True else "gateway-frontend"
+    workflow_name = "gateway-deploy.yml" if product_selected is True else "gateway-frontend-deploy.yml" if product_selected else "deploy.yml"
+    target_name = "gateway" if product_selected is True else "frontend"
+    selected_cases = (
+        "live_browser_create,live_browser_conflict_denial,live_browser_evidence"
+        if product_selected == "browser"
+        else "api_product_lifecycle,api_denial_oracle,api_recovery_cleanup"
+    )
     node = await prepare(session)
     node.state, node.attempts = "running", 1
     node_id, flow_id = node.id, node.flow_id
@@ -1021,8 +1025,8 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
         region=context.region,
         resource_id=context.resource_id,
         component=component,
-        image_digest="sha256:" + "d" * 64 if product_selected else None,
-        assets={} if product_selected else {"index.html": "f" * 64},
+        image_digest="sha256:" + "d" * 64 if product_selected is True else None,
+        assets={} if product_selected is True else {"index.html": "f" * 64},
         produced_at=now,
     )
     runtime_component = RuntimeComponent(
@@ -1032,11 +1036,11 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
         healthy=True,
         evidence_ref=reference,
         observed_at=now,
-        asset_count=0 if product_selected else 1,
-        image_digest="sha256:" + "d" * 64 if product_selected else None,
-        tick_digest="sha256:" + "d" * 64 if product_selected else None,
-        migration_head="head" if product_selected else None,
-        pod_uids=["serving-pod"] if product_selected else [],
+        asset_count=0 if product_selected is True else 1,
+        image_digest="sha256:" + "d" * 64 if product_selected is True else None,
+        tick_digest="sha256:" + "d" * 64 if product_selected is True else None,
+        migration_head="head" if product_selected is True else None,
+        pod_uids=["serving-pod"] if product_selected is True else [],
     )
     targets = SimpleNamespace(
         resolve=AsyncMock(
@@ -1110,6 +1114,33 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
         ]
         provider.observe.reset_mock()
         authority.reset_mock()
+    if product_selected == "browser":
+        # A signed frontend publication alone cannot complete the node while
+        # the child browser checks run, or when verification/upload fails.
+        for status, conclusion in (("in_progress", None), ("completed", "failure"), ("completed", "cancelled")):
+            run.status, run.conclusion = status, conclusion
+            with pytest.raises(CycleBlockedError, match="operations_runtime_run_changed"):
+                await verify_operations_runtime(
+                    session_factory,
+                    binding=binding,
+                    issued=issued,
+                    execution=execution,
+                    raw_run=raw_run,
+                    context_action_id=context_id,
+                    reauthorize=AsyncMock(),
+                    provider=provider,
+                    targets=targets,
+                    runtime=SimpleNamespace(inspect=lambda *_args, **_kwargs: runtime_component),
+                    manifest_loader=lambda: SimpleNamespace(entries=[entry]),
+                )
+            assert provider.release.await_count == 0
+            targets.resolve.reset_mock()
+            targets.resolve.side_effect = [
+                SimpleNamespace(physical=physical),
+                SimpleNamespace(physical=physical, observation=runtime_component),
+            ]
+            authority.reset_mock()
+        run.status, run.conclusion = "completed", "success"
     receipt_id = await verify_operations_runtime(
         session_factory,
         binding=binding,

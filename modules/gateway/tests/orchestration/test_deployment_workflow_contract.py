@@ -322,7 +322,8 @@ def test_product_workflow_gate_requires_reviewed_successful_deployment(variant):
     assert (result.returncode == 0) == (variant == "selected"), result.stderr
 
 
-def test_frontend_context_reaches_the_signed_store_and_workflow_receipt(evidence):
+@pytest.mark.parametrize("selection", ["none", "live_browser_create,live_browser_conflict_denial,live_browser_evidence"])
+def test_frontend_context_reaches_the_signed_store_and_workflow_receipt(evidence, selection):
     from typing import Annotated
 
     from pydantic import TypeAdapter, ValidationError
@@ -331,10 +332,10 @@ def test_frontend_context_reaches_the_signed_store_and_workflow_receipt(evidence
     from src.orchestration.deployment_workflows import WorkflowReceipt
 
     env, read = evidence
-    env.update(CONTEXT_WORKFLOW=".github/workflows/gateway-frontend-deploy.yml", INPUT_ADP_APPROVED_REVISION="")
+    env.update(CONTEXT_WORKFLOW=".github/workflows/gateway-frontend-deploy.yml", INPUT_ADP_APPROVED_REVISION="", INPUT_PRODUCT_CASES=selection)
     context = WorkflowContext.model_validate(context_module.context(env, read))
     assert context.workflow_path == env["CONTEXT_WORKFLOW"]
-    assert context.inputs == {"environment": "dev", "adp_approved_revision": ""}
+    assert context.inputs == {"environment": "dev", "adp_approved_revision": "", "product_cases": selection}
     key = object_key(123, 42, 1, "context", "gateway-frontend-deploy.yml")
     reference = "s3://example-private-evidence/" + key + "?versionId=version-one"
     adapter = TypeAdapter(Annotated[str | None, WorkflowReceipt.model_fields["artifact_ref"]])
@@ -349,6 +350,55 @@ def test_frontend_context_reaches_the_signed_store_and_workflow_receipt(evidence
     assert record["if"] == "inputs.adp_correlation != ''"
     assert record["env"]["CONTEXT_SOURCE"] == "${{ inputs.adp_source_revision || github.sha }}"
     assert record["env"]["CONTEXT_CORRELATION"] == "${{ inputs.adp_correlation }}"
+    assert record["env"]["INPUT_PRODUCT_CASES"] == "${{ inputs.product_cases || 'none' }}"
+
+
+def test_frontend_deployment_requires_browser_success_for_selected_product_cases():
+    document = workflow("gateway-frontend-deploy.yml")
+    selection = document[True]["workflow_dispatch"]["inputs"]["product_cases"]
+    assert selection["default"] == "none"
+    assert selection["options"] == ["none", "live_browser_create,live_browser_conflict_denial,live_browser_evidence"]
+    job = document["jobs"]["product-browser"]
+    assert job["needs"] == ["publish"]
+    assert job["if"] == "inputs.product_cases != '' && inputs.product_cases != 'none'"
+    assert not job.get("continue-on-error")
+    assert job["uses"] == "./.github/workflows/e2e-new-ui-playwright.yml"
+    assert job["permissions"] == {"contents": "read", "id-token": "write"}
+    assert job["with"] == {
+        "environment": "dev",
+        "expected_flag": "on",
+        "product_v11": False,
+        "product_source_revision": "${{ inputs.adp_source_revision }}",
+        "product_release_run_id": "${{ github.run_id }}",
+        "product_release_attempt": "${{ github.run_attempt }}",
+        "product_release_workflow_revision": "${{ github.workflow_sha }}",
+    }
+
+
+@pytest.mark.parametrize("variant", ["selected", "none", "partial", "wrong_cases", "non_dev", "uncorrelated"])
+def test_frontend_product_selection_is_checked_before_publication(variant):
+    env = {
+        "ADP_SOURCE": "b" * 40,
+        "ADP_DEFINITION": "a" * 40,
+        "ACTUAL_DEFINITION": "a" * 40,
+        "ADP_CORRELATION": "c" * 64,
+        "INPUT_ENVIRONMENT": "dev",
+        "INPUT_PRODUCT_CASES": "live_browser_create,live_browser_conflict_denial,live_browser_evidence",
+    }
+    if variant == "none":
+        env["INPUT_PRODUCT_CASES"] = "none"
+        env.update(ADP_SOURCE="", ADP_DEFINITION="", ADP_CORRELATION="")
+    elif variant == "partial":
+        env["INPUT_PRODUCT_CASES"] = "live_browser_create"
+    elif variant == "wrong_cases":
+        env["INPUT_PRODUCT_CASES"] = "api_product_lifecycle,api_denial_oracle,api_recovery_cleanup"
+    elif variant == "non_dev":
+        env["INPUT_ENVIRONMENT"] = "prod"
+    elif variant == "uncorrelated":
+        env.update(ADP_SOURCE="", ADP_DEFINITION="", ADP_CORRELATION="")
+    guard = workflow("gateway-frontend-deploy.yml")["jobs"]["publish"]["steps"][0]
+    result = subprocess.run(["/bin/bash", "-c", guard["run"]], env=env, capture_output=True)
+    assert (result.returncode == 0) is (variant in {"selected", "none"}), result.stderr
 
 
 @pytest.mark.parametrize("field,value", [("ACCOUNT_ID", "999999999999"), ("EKS_CLUSTER", "other-cluster"), ("AWS_REGION", "us-west-2")])

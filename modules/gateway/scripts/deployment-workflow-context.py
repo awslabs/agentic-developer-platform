@@ -31,7 +31,7 @@ def context(env, read):
     if workflow.endswith("gateway-deploy.yml"):
         names.append("product_cases")
     if workflow.endswith("gateway-frontend-deploy.yml"):
-        names = ["environment", "adp_approved_revision"]
+        names = ["environment", "adp_approved_revision", "product_cases"]
     if workflow.endswith("run-gateway-migrations.yml"):
         names.extend(("expected_image", "expected_image_tag", "expected_image_digest"))
     return {

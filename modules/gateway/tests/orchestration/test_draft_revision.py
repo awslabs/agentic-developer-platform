@@ -145,15 +145,21 @@ def test_future_release_binding_round_trips_without_changing_literal_nodes():
     assert not any(violation.rule == "operational_release_binding_invalid" for violation in validate_proposal(proposal))
 
 
-def test_product_inventory_requires_reviewed_gateway_deployment_binding():
+@pytest.mark.parametrize(
+    "component,workflow,selected",
+    [
+        ("gateway-backend", "gateway-deploy.yml", "api_product_lifecycle,api_denial_oracle,api_recovery_cleanup"),
+        ("gateway-frontend", "gateway-frontend-deploy.yml", "live_browser_create,live_browser_conflict_denial,live_browser_evidence"),
+    ],
+)
+def test_product_inventory_requires_reviewed_gateway_deployment_binding(component, workflow, selected):
     from src.orchestration.proposal import LoopProposal
 
-    selected = "api_product_lifecycle,api_denial_oracle,api_recovery_cleanup"
     raw = _release_proposal().model_dump(mode="json")
     node = next(item for item in raw["nodes"] if item.get("operational_release_binding"))
     binding = node["operational_release_binding"]
     assert "product_cases" not in binding
-    binding.update(component="gateway-backend", product_cases=selected)
+    binding.update(component=component, workflows=[workflow], product_cases=selected)
     accepted = LoopProposal.model_validate(raw)
     persisted = next(item for item in accepted.model_dump(mode="json")["nodes"] if item.get("operational_release_binding"))
     assert persisted["operational_release_binding"]["product_cases"] == selected
