@@ -50,7 +50,9 @@ async def _claim_initialization(*, org_id: str, flow_id: str, allow_create: bool
     )
 
 
-async def prepare_flow_meter(*, org_id: str, flow_id: str, policy: ExecutionPolicy, nodes: list) -> bool:
+async def prepare_flow_meter(
+    *, org_id: str, flow_id: str, policy: ExecutionPolicy, nodes: list, unexecuted_eval_ids: frozenset[str] = frozenset()
+) -> bool:
     from src.budget.config import budget_config
 
     if not budget_config.budget_reservation_enabled:
@@ -65,9 +67,14 @@ async def prepare_flow_meter(*, org_id: str, flow_id: str, policy: ExecutionPoli
             # A flow may create its meter only while nothing has run. A node a plan
             # revision superseded before its first attempt has not run either; it
             # must not keep a never-dispatched flow from ever getting a meter (#7408).
+            # Evaluations can also finish before the first worker. Admission proves
+            # their absence of dispatch/usage evidence; state alone cannot.
             allow_create=all(
-                n.attempts == 0
-                and (n.kind == NodeKind.GATE.value or n.state in {NodeState.PENDING.value, NodeState.READY.value, NodeState.SUPERSEDED.value})
+                (
+                    n.attempts == 0
+                    and (n.kind == NodeKind.GATE.value or n.state in {NodeState.PENDING.value, NodeState.READY.value, NodeState.SUPERSEDED.value})
+                )
+                or (n.kind == NodeKind.EVAL.value and n.id in unexecuted_eval_ids)
                 for n in nodes
             ),
         )

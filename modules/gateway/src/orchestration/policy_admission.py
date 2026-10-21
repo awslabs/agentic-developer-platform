@@ -318,6 +318,9 @@ class SpendObservation:
 
     total_usd: Decimal | None
     settled_node_ids: frozenset[str] = frozenset()
+    # Only evaluations without dispatch or usage evidence may
+    # finish before the first worker initializes the shared model meter.
+    unexecuted_eval_ids: frozenset[str] = frozenset()
 
 
 def _engine_evaluation():
@@ -396,6 +399,7 @@ async def _observed_spend(
 
     total = Decimal(0)
     settled: set[str] = set()
+    unexecuted_evals: set[str] = set()
     unreported_running: list[OrchestrationNode] = []
     for node in nodes:
         # `graph_address` rather than a local f-string: the ledger is grouped by
@@ -412,6 +416,8 @@ async def _observed_spend(
             continue
         # No usable figure. Whether that is expected depends on whether this node
         # ever ran, and on whether it is the kind of node that bills at all.
+        if node.kind == NodeKind.EVAL.value and node.id not in dispatched and cost is None:
+            unexecuted_evals.add(node.id)
         if node.kind == NodeKind.GATE.value or node.id in observers:
             continue
         if node.kind == NodeKind.EVAL.value and node.id not in dispatched:
@@ -459,7 +465,7 @@ async def _observed_spend(
         # These are overlapping flow-wide readings, not additive charges. Never
         # lower the SQL observation or discard failed-call bounds in the meter.
         total = max(total, meter.total_usd)
-    return SpendObservation(total_usd=total, settled_node_ids=frozenset(settled))
+    return SpendObservation(total_usd=total, settled_node_ids=frozenset(settled), unexecuted_eval_ids=frozenset(unexecuted_evals))
 
 
 async def _running_count(session: AsyncSession, *, org_id: str, flow_id: str) -> int:
@@ -749,7 +755,9 @@ async def authorize_node_dispatch(
         from .flow_meter import prepare_flow_meter, reconcile_flow_meter
 
         await reconcile_flow_meter(session, org_id=node.org_id, flow_id=node.flow_id, policy=inputs.policy)
-        await prepare_flow_meter(org_id=node.org_id, flow_id=node.flow_id, policy=inputs.policy, nodes=flow_nodes)
+        await prepare_flow_meter(
+            org_id=node.org_id, flow_id=node.flow_id, policy=inputs.policy, nodes=flow_nodes, unexecuted_eval_ids=spend.unexecuted_eval_ids
+        )
         return decision
 
     # --- The flow's shared allowance, held transactionally (#5128 step 4). ---
@@ -806,7 +814,9 @@ async def authorize_node_dispatch(
     # request whose strict marker expired with no receipt, must not refuse every
     # story of the flow as "allowance unavailable" (#7451).
     await reconcile_flow_meter(session, org_id=node.org_id, flow_id=node.flow_id, policy=inputs.policy)
-    if not await prepare_flow_meter(org_id=node.org_id, flow_id=node.flow_id, policy=inputs.policy, nodes=flow_nodes):
+    if not await prepare_flow_meter(
+        org_id=node.org_id, flow_id=node.flow_id, policy=inputs.policy, nodes=flow_nodes, unexecuted_eval_ids=spend.unexecuted_eval_ids
+    ):
         await release_flow_admission(
             org_id=node.org_id, flow_id=node.flow_id, policy=inputs.policy, settled_usd=context.observed_spend_usd or Decimal(0), node_id=node.id
         )
