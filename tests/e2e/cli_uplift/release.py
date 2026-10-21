@@ -255,11 +255,14 @@ def manifest(revision, *, repo_root=None, read=git_blob):
     for name in helper_names(revision, repo_root=repo_root, read=read):
         payload = read(revision, f"{CLI_DIR}/{name}", repo_root=repo_root)
         mismatch = artifact_mismatch(name, payload)
-        require(
-            not mismatch,
-            f"{name} at the revision under test {MANIFEST_PROBLEM[mismatch]}; "
-            "the release is malformed",
-        )
+        if mismatch:
+            # Raised rather than require()d: the message is only well-defined
+            # for a mismatch, and require() would build it for every artifact —
+            # looking up the None that means "this one is fine".
+            raise ReleaseError(
+                f"{name} at the revision under test {MANIFEST_PROBLEM[mismatch]}; "
+                "the release is malformed"
+            )
         hashes[name] = hashlib.sha256(payload).hexdigest()
     if NATIVE_REQUIREMENTS in hashes:
         # The installer refuses any other bytes, so a pin that does not match the

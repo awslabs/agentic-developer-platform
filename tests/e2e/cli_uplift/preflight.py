@@ -245,7 +245,11 @@ def check_served_cli_hashes(cfg, expected_hashes, record, *, fetch=None):
         url = f"{cfg['gateway_url'].rstrip('/')}/cli/{name}"
         payload = read(url)
         mismatch = release.artifact_mismatch(name, payload)
-        require(not mismatch, f"{url} {problems[mismatch]}")
+        if mismatch:
+            # Raised rather than require()d: the sentence only exists for a
+            # mismatch, and require() would look up the None that means the
+            # served bytes are the kind of artifact they should be.
+            raise PreflightError(f"{url} {problems[mismatch]}")
         served[name] = hashlib.sha256(payload).hexdigest()
 
     ok, report = release.compare(served, expected_hashes)
