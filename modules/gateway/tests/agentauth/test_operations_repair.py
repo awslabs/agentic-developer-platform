@@ -73,6 +73,25 @@ async def test_operations_merges_after_checks_without_reviewer(provider_data):
     assert [body for method, path, body in rec.requests if method == "PUT"] == [{"sha": HEAD, "merge_method": "merge"}]
 
 
+async def test_pending_legacy_status_names_actual_dependency_and_still_blocks_merge(provider_data):
+    rec, _, _, _ = provider_data
+    rec.overrides[f"GET /repos/acme/widgets/commits/{HEAD}/status"] = httpx.Response(
+        200,
+        json={
+            "total_count": 1,
+            "state": "pending",
+            "statuses": [{"context": "Product rollback baseline compatibility", "state": "pending"}],
+        },
+    )
+    async with provider(rec) as gh:
+        status = await repair_status(gh, 7, expected_head=HEAD, required_checks=["tests"])
+        result = await merge_repair(gh, SimpleNamespace(pull_number=7, expected_head=HEAD), authorization(), Counter())
+    assert status["status_contexts"] == [{"context": "Product rollback baseline compatibility", "state": "pending"}]
+    assert not status["checks_verified"] and not status["ready"]
+    assert result["merged"] is False
+    assert not any(method == "PUT" for method, _, _ in rec.requests)
+
+
 @pytest.mark.parametrize(
     "failure", ["failure", "cancelled", "in_progress", "wrong_head", "no_checks", "required_missing", "protected", "base_moved", "branch_moved"]
 )

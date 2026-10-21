@@ -3,6 +3,7 @@
 import base64
 import os
 import subprocess
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -12,6 +13,51 @@ import yaml
 from fastapi import HTTPException
 
 from src.agentauth import actions_routes
+
+
+@pytest.mark.parametrize("mutate", [False, True])
+async def test_authority_keeps_reads_available_while_published_repair_is_unmerged(monkeypatch, mutate):
+    from src.orchestration import operations_repair
+
+    caller = SimpleNamespace(tenant_id="org", invocation_id="run-1")
+    grant = SimpleNamespace(tenant_id="org")
+    execution = {
+        "persona": {"S": "operations"},
+        "orchestration_node_attempt": {"N": "3"},
+        "installation_id": {"N": "123"},
+        "source_revision": {"S": "a" * 40},
+        "definition_revision": {"S": "b" * 40},
+        "default_branch": {"S": "main"},
+    }
+    runtime = SimpleNamespace(validate_flow=AsyncMock(), store=SimpleNamespace(_read=lambda *_: execution))
+    issued = SimpleNamespace(node_id="node", plan_version=11, repository="owner/repo")
+    session = SimpleNamespace(commit=AsyncMock())
+
+    @asynccontextmanager
+    async def session_factory():
+        yield session
+
+    async def revisions(_session, **kwargs):
+        if kwargs["require_merged"]:
+            raise operations_repair.RepairMergeRequiredError("operations_repair_merge_required")
+        return kwargs["pins"]
+
+    monkeypatch.setattr(actions_routes, "get_session_factory", lambda: session_factory)
+    monkeypatch.setattr(actions_routes, "_authenticated", AsyncMock(return_value=(None, caller, {}, grant)))
+    monkeypatch.setattr(actions_routes, "authorize_worker_credential", AsyncMock(return_value=SimpleNamespace(provider_repository_id=789)))
+    for method in ("authorize_operations_grant", "authorize_actions_read_grant"):
+        monkeypatch.setattr(actions_routes, method, AsyncMock(return_value=issued))
+    monkeypatch.setattr(actions_routes, "current_claim_generation", AsyncMock(return_value=1))
+    claim = AsyncMock()
+    monkeypatch.setattr(actions_routes, "require_current_claim", claim)
+    monkeypatch.setattr(operations_repair, "repair_revisions", revisions)
+    if mutate:
+        with pytest.raises(actions_routes.OperationRefusedError, match="operations_repair_merge_required"):
+            await actions_routes._authority(None, runtime, mutate=True)
+        claim.assert_awaited_once()
+    else:
+        assert (await actions_routes._authority(None, runtime, mutate=False))[2] == execution
+        claim.assert_not_awaited()
 
 
 @pytest.fixture(params=[base64.b64encode, base64.encodebytes], ids=["single-line", "github-wrapped"])
@@ -83,6 +129,33 @@ def broker(monkeypatch, request):
     monkeypatch.setattr(actions_routes, "installation_token", token)
     monkeypatch.setattr(actions_routes, "WorkflowProvider", Provider)
     return Provider, calls
+
+
+@pytest.mark.parametrize("late", [False, True])
+@pytest.mark.parametrize("rerun", [False, True])
+async def test_unmerged_repair_refuses_dispatch_and_rerun_before_provider_mutation(broker, monkeypatch, late, rerun):
+    provider, calls = broker
+    provider.run = {
+        "path": ".github/workflows/deploy.yml",
+        "repository": {"id": 789},
+        "event": "push",
+        "head_sha": "b" * 40,
+        "head_branch": "main",
+        "conclusion": "failure",
+    }
+    original = actions_routes._authority
+
+    async def authority(*args, **kwargs):
+        if len(calls) == int(late):
+            raise actions_routes.OperationRefusedError("operations_repair_merge_required")
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(actions_routes, "_authority", authority)
+    with pytest.raises(HTTPException) as error:
+        await actions_routes._perform(None, None, workflow=None if rerun else "deploy.yml", run_id=7 if rerun else None, inputs={})
+    assert error.value.status_code == 409
+    assert error.value.detail == "operations_repair_merge_required"
+    assert not any(method == "POST" for method, _, _ in provider.requests)
 
 
 async def test_dispatch_carries_protected_correlation_and_rechecks_authority(broker):

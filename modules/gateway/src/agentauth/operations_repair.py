@@ -10,6 +10,7 @@ import yaml
 
 from src.orchestration.execution_policy import Action
 
+from .actions_logs import redact_text
 from .github_operations import OperationRefusedError, escalating_paths
 from .github_provider import ProviderBranchRulesUnavailableError, ProviderConflictError
 
@@ -211,6 +212,19 @@ async def repair_status(provider, pull_number, *, expected_head=None, required_c
     status = await provider._call("GET", f"/repos/{provider.repo}/commits/{head}/status")
     result["checks"] = [{"name": r.get("name"), "status": r.get("status"), "conclusion": r.get("conclusion")} for r in checks]
     result["status"] = status.get("state")
+    # Legacy commit statuses can be the only pending merge dependency. Expose
+    # bounded context names so the worker can wait for the actual prerequisite.
+    # These are diagnostic only; the aggregate state still gates readiness.
+    contexts = status.get("statuses", [])
+    result["status_contexts"] = (
+        [
+            {"context": redact_text(str(item.get("context") or ""), max_bytes=256), "state": item.get("state")}
+            for item in contexts[:100]
+            if isinstance(item, dict)
+        ]
+        if isinstance(contexts, list)
+        else []
+    )
     required = set(required_checks)
     successful = {
         run.get("name") for run in checks if run.get("head_sha") == head and run.get("status") == "completed" and run.get("conclusion") == "success"

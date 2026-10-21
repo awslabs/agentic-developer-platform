@@ -15,7 +15,11 @@ def _workflows(contract):
     )
 
 
-async def repair_revisions(session, *, node_id, org_id, plan_version, cycle, pins, contract=None):
+class RepairMergeRequiredError(ValueError):
+    """A published repair has no qualified merge receipt yet."""
+
+
+async def repair_revisions(session, *, node_id, org_id, plan_version, cycle, pins, contract=None, require_merged=False):
     """Advance the pins through verified repair merges recorded under `plan_version`.
 
     `contract` may be supplied by a caller that has already verified, through the
@@ -34,14 +38,24 @@ async def repair_revisions(session, *, node_id, org_id, plan_version, cycle, pin
                 OrchestrationExecution.node_id == node_id,
                 OrchestrationExecution.accepted_plan_version == plan_version,
                 OrchestrationExecution.cycle <= cycle,
-                OrchestrationAction.kind == "operations_repair_merge",
+                OrchestrationAction.kind.in_(("operations_repair_merge", "operations_repair_pr") if require_merged else ("operations_repair_merge",)),
                 OrchestrationAction.status == "succeeded",
             )
             .order_by(OrchestrationExecution.cycle, OrchestrationAction.created_at, OrchestrationAction.id)
         )
     ).all()
+    # A PR can have several recorded heads as CI repairs are published. Only
+    # its latest published head needs a merge receipt; progress reports and
+    # checks_verified never substitute for the protected merge journal.
+    published = {}
+    for action, _execution in rows:
+        if action.kind == "operations_repair_pr":
+            published[action.receipt_ref] = (action.detail or {}).get("head")
+    rows = [(action, execution) for action, execution in rows if action.kind == "operations_repair_merge"]
     result = dict(pins)
     if not rows:
+        if published:
+            raise RepairMergeRequiredError("operations_repair_merge_required")
         return result
     node = await session.get(OrchestrationNode, node_id)
     if node is None or node.org_id != org_id:
@@ -79,6 +93,7 @@ async def repair_revisions(session, *, node_id, org_id, plan_version, cycle, pin
         or not policy.policy_hash
     ):
         return None
+    merged = set()
     for row, execution in rows:
         detail = row.detail or {}
         sha = detail.get("merge_sha")
@@ -109,6 +124,9 @@ async def repair_revisions(session, *, node_id, org_id, plan_version, cycle, pin
         ):
             return None
         result.update(source_revision=sha, definition_revision=sha)
+        merged.add((row.receipt_ref, head))
+    if any((receipt, head) not in merged for receipt, head in published.items()):
+        raise RepairMergeRequiredError("operations_repair_merge_required")
     return result
 
 
