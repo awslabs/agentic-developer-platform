@@ -132,10 +132,14 @@ describe('loopback Messages adapter', () => {
     expect(invokeModel).not.toHaveBeenCalled();
   });
 
-  it.each([{ type: 'adaptive' }, { type: 'enabled', budget_tokens: 4096 }])(
-    'rejects thinking settings the gateway cannot execute: %j', async thinking => {
-      expect((await post({ ...request, thinking })).status).toBe(400);
-      expect(invokeModel).not.toHaveBeenCalled();
+  it.each([{ type: 'adaptive' }, { type: 'adaptive', display: 'updates' }, { type: 'enabled', budget_tokens: 4096 }])(
+    'accepts thinking settings and never forwards them (#8223 cause 44): %j', async thinking => {
+      // The gateway does not execute extended thinking, but Claude Code 2.1.296 asks for adaptive
+      // thinking on every turn; refusing it meant no Dev Box turn could ever start. The setting is
+      // dropped and the turn runs without thinking blocks.
+      expect((await post({ ...request, thinking })).status).toBe(200);
+      expect(invokeModel).toHaveBeenCalledTimes(1);
+      expect(invokeModel.mock.calls[0][1]).not.toHaveProperty('thinking');
     },
   );
 
@@ -259,6 +263,35 @@ describe('Dev Box host envelope (#8223 cause 36)', () => {
     expect(invokeModel).toHaveBeenCalledTimes(1);
     expect(invokeModel.mock.calls[0][1]).toMatchObject({ max_tokens: HOST_MODEL_REQUEST_LIMITS.maxTokens });
     expect(invokeModel.mock.calls[0][1].messages).toHaveLength(400);
+  });
+
+  it('accepts the request shape Claude Code 2.1.296 sends on a Dev Box turn (#8223 cause 44)', async () => {
+    // Captured on dev 2026-10-21: adaptive thinking with a display hint, context management, a JSON
+    // user_id in metadata, cached system blocks, and more tool definitions than the 128 the host
+    // envelope first allowed (built-ins plus every MCP tool the host exposes). The adapter drops the
+    // thinking and output configuration and forwards the rest.
+    const tools = Array.from({ length: 300 }, (_, i) => ({
+      name: `mcp__adp-tools__server___tool_${i}`, description: `tool ${i}`,
+      input_schema: { type: 'object', properties: { a: { type: 'string' } }, required: ['a'], additionalProperties: false },
+    }));
+    const response = await post({
+      ...request, max_tokens: 64_000,
+      metadata: { user_id: JSON.stringify({ device_id: 'd'.repeat(64), account_uuid: '', session_id: 'session' }) },
+      thinking: { type: 'adaptive', display: 'updates' },
+      context_management: { edits: [{ type: 'clear_thinking_20251015', keep: 'all' }] },
+      output_config: { effort: 'high' },
+      system: [{ type: 'text', text: 's1' }, { type: 'text', text: 's2', cache_control: { type: 'ephemeral', ttl: '1h' } }],
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'Reply with the single word pong.', cache_control: { type: 'ephemeral' } }] }],
+      tools,
+    });
+    expect(response.status).toBe(200);
+    expect(invokeModel).toHaveBeenCalledTimes(1);
+    const forwarded = invokeModel.mock.calls[0][1];
+    expect(forwarded.tools).toHaveLength(300);
+    expect(forwarded).not.toHaveProperty('thinking');
+    expect(forwarded).not.toHaveProperty('output_config');
+    expect(forwarded).not.toHaveProperty('context_management');
+    expect(forwarded.system).toBe('s1\ns2');
   });
 
   it('still refuses a request above the 8 MiB host cap with the SDK error shape, before invocation', async () => {

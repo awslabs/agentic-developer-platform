@@ -32,7 +32,9 @@ export const DEFAULT_MODEL_REQUEST_LIMITS: ModelRequestLimits = {
 };
 export const HOST_MODEL_REQUEST_LIMITS: ModelRequestLimits = {
   bodyBytes: 8 * 1024 * 1024, messages: 1_000, blocks: 256, contentChars: 1_000_000, systemChars: 1_000_000,
-  tools: 128, toolDescriptionChars: 65_536, maxTokens: 32_000,
+  // Claude Code's built-in tools plus every MCP tool the host exposes (adp-tools, Kiro Crew) exceeded 128
+  // on dev 2026-10-21 (#8223 cause 44: `tools:too_big` on a 314 KB turn); the Messages API itself allows far more.
+  tools: 1_024, toolDescriptionChars: 65_536, maxTokens: 32_000,
 };
 
 export function buildModelRequestSchema(limits: ModelRequestLimits) {

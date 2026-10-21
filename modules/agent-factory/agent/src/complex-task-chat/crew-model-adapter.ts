@@ -32,7 +32,9 @@ function buildSdkRequestSchema(limits: ModelRequestLimits) {
     stream: z.boolean().optional(),
     temperature: z.number().min(0).max(1).optional(),
     metadata: z.object({ user_id: z.string().max(256).optional() }).strict().optional(),
-    thinking: z.object({ type: z.literal('disabled') }).strict().optional(),
+    // Claude Code 2.1.296 sends `{ type: 'adaptive', display: 'updates' }` on every turn (#8223 cause 44);
+    // the adapter never forwards thinking configuration, so any object is accepted and dropped.
+    thinking: z.record(z.string(), z.unknown()).optional(),
     context_management: z.object({ edits: z.array(z.object({ type: z.literal('clear_thinking_20251015'),
       keep: z.literal('all') }).strict()).max(1) }).strict().optional(),
     // Discarded, never forwarded: Claude Code 2.1.296 sends structured-output `format` next to `effort`
