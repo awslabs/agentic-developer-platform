@@ -68,6 +68,14 @@ SCRIPT_KIND = "script"
 REQUIREMENT_PIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*==[A-Za-z0-9][A-Za-z0-9.+!-]*")
 REQUIREMENT_HASH = re.compile(r"--hash=sha256:[0-9a-f]{64}")
 
+# pip's own strictest marker: with it, pip refuses to install anything unhashed.
+# A file that declares it is MORE pinned than one that does not, so refusing the
+# release because that line is not a requirement would abort a correct — indeed
+# a safer — runtime. An allowlist of exactly one: every other bare option line
+# (an index URL, a `-r` include, `--no-binary`) still makes the file something
+# this harness will not vouch for.
+GLOBAL_OPTIONS = ("--require-hashes",)
+
 # Shared tail of both callers' messages, so the explanation of WHY an unpinned
 # pip input is refused lives in one place even though the two sentences differ.
 REQUIREMENTS_PROBLEM = (
@@ -148,7 +156,7 @@ def requirement_pins(payload):
     pins = {}
     for raw in text.replace("\\\n", " ").splitlines():
         line = raw.strip()
-        if not line or line.startswith("#"):
+        if not line or line.startswith("#") or line in GLOBAL_OPTIONS:
             continue
         requirement, *hashes = line.split()
         if not REQUIREMENT_PIN.fullmatch(requirement):
