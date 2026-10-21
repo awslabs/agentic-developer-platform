@@ -247,6 +247,37 @@ async def repair_status(provider, pull_number, *, expected_head=None, required_c
         and head == state["branch_head"]
         and result["checks_verified"]
     )
+    # Give the agent the actual prerequisite. The old combined reason made
+    # pending commit statuses look like branch drift, causing needless PR
+    # republishes followed by deployment of the still-unmerged repair.
+    blockers = []
+    if not required:
+        blockers.append({"code": "required_checks_unconfigured"})
+    for name in sorted(required - {run.get("name") for run in checks}):
+        blockers.append({"code": "required_check_missing", "name": redact_text(str(name), max_bytes=256)})
+    for check in checks:
+        if check.get("head_sha") != head:
+            code = "check_head_changed"
+        elif check.get("status") != "completed":
+            code = "check_pending"
+        elif check.get("conclusion") not in {"success", "neutral", "skipped"} or (
+            check.get("name") in required and check.get("conclusion") != "success"
+        ):
+            code = "check_failed"
+        else:
+            continue
+        blockers.append({"code": code, "name": redact_text(str(check.get("name") or ""), max_bytes=256)})
+    if status.get("total_count", 0) and status.get("state") != "success":
+        blockers.append({"code": "commit_status_pending" if status.get("state") == "pending" else "commit_status_failed"})
+    result["mergeable_state"] = pull.get("mergeable_state")
+    if pull.get("merged") is not True:
+        if pull.get("mergeable") is not True or pull.get("mergeable_state") != "clean":
+            blockers.append({"code": "branch_not_mergeable", "state": pull.get("mergeable_state")})
+        if pull["base"]["sha"] != state["default_branch_head"] or head != state["branch_head"]:
+            blockers.append({"code": "branch_changed"})
+        if pull.get("draft") is not False or pull.get("state") != "open":
+            blockers.append({"code": "pull_request_not_open_for_merge"})
+    result["blockers"] = blockers[:100]
     return result
 
 

@@ -3,7 +3,7 @@
 import json
 import sys
 
-from .mediated_github import _request
+from .mediated_github import MediatedError, _request
 
 PATHS = {
     "actions_dispatch": "/internal/v1/agent/actions/dispatch",
@@ -20,7 +20,12 @@ def main() -> None:
     body = sys.stdin.read(8193)
     if len(body) > 8192:
         raise SystemExit("Actions request exceeds limit")
-    result = _request(json.loads(body), path=PATHS[sys.argv[1]])
+    try:
+        result = _request(json.loads(body), path=PATHS[sys.argv[1]])
+    except MediatedError as exc:
+        # These exceptions already contain bounded transport categories, never
+        # response bodies or credentials. Preserve them for agent recovery.
+        result = {"error": str(exc), "error_code": type(exc).__name__}
     print(json.dumps(result))
 
 

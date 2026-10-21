@@ -11,7 +11,7 @@ export function storyPrompt(context: { title: string; workflows: string[]; issue
     throw new Error('Invalid operations story context');
   }
   const instructions = readFileSync(join(process.env.ADP_RULES_DIR || '/app/codex-harness/rules', 'personas', 'operations-story.md'), 'utf8');
-  return `${instructions}\n\nAssigned story: ${context.title} (#${context.issue}). Allowed workflows: ${context.workflows.join(', ') || 'none'}. Use the repair and Actions tools to fix, test, merge and retry until runtime verification passes. Return a short report of observed runs and remaining unverified evidence.`;
+  return `${instructions}\n\nUse actions_wait with a run ID for queued or running deployments, and repair_wait with a PR number for pending checks. Leave their default five-minute bound: each tool reads through the gateway every 30 seconds and returns when status changes or the bound expires, without extra model turns between unchanged observations.\n\nAssigned story: ${context.title} (#${context.issue}). Allowed workflows: ${context.workflows.join(', ') || 'none'}. Use the repair and Actions tools to fix, test, merge and retry until runtime verification passes. Return a short report of observed runs and remaining unverified evidence.`;
 }
 
 export async function main(): Promise<void> {
@@ -25,6 +25,7 @@ export async function main(): Promise<void> {
   let report = '';
   let outcome = '';
   let lastAssistantText = '';
+  let failure = '';
   try {
     for await (const message of query({ prompt, options: {
       model: process.env.ANTHROPIC_MODEL,
@@ -44,19 +45,24 @@ export async function main(): Promise<void> {
       if (message.type === 'result') {
         outcome = message.subtype;
         if (message.subtype === 'success') report = message.result;
+        else failure = sdkFailure((message as { errors?: string[] }).errors?.join('\n') || message.subtype);
+        // Result is terminal. Waiting for another SDK message can hang or
+        // turn an already-observed result into a transport/cleanup failure.
+        break;
       }
     }
   } catch (error) {
     // The SDK can throw instead of yielding an error result (including its
     // turn limit). Always leave a receipt for the engine's next attempt.
-    outcome = error instanceof Error && /maximum number of turns/i.test(error.message)
-      ? 'error_max_turns' : 'error_sdk';
+    failure = sdkFailure(error instanceof Error ? error.message : String(error));
+    if (!outcome) outcome = failure === 'turn_limit' ? 'error_max_turns' : 'error_sdk';
+    console.error(`Operations SDK diagnostic: ${failure}`);
   }
   if (outcome !== 'success') {
     // The engine's operations report receipt must never be empty: record the
     // bounded reason (turn cap, budget, error) and the agent's last words so the
     // retry and the operator can see what the story attempted.
-    const summary = `Operations story ended without a success result (${outcome || 'no result'}). Last assistant text: ${lastAssistantText}`;
+    const summary = `Operations story ended without a success result (${outcome || 'no result'}). Diagnostic: ${failure || 'no_terminal_result'}. Last assistant text: ${lastAssistantText}`;
     writeFileSync(process.env.ADP_OPERATIONS_REPORT_FILE, JSON.stringify({ report: bounded(summary) }), { mode: 0o600 });
     console.error(`Operations story result subtype: ${outcome || 'none'}`);
     throw new Error('Operations story did not complete');
@@ -76,6 +82,21 @@ const REPORT_LIMIT_BYTES = 12000;
 // far more than the 20 turns the first cut allowed; every live operate story
 // exhausted them on workspace reads and failed without a report.
 const DEFAULT_MAX_TURNS = 60;
+
+// Keep failure causes useful without copying provider bodies, credentials,
+// URLs or arbitrary SDK stderr into the durable agent report.
+export function sdkFailure(message: string): string {
+  if (/maximum number of turns|max.?turns/i.test(message)) return 'turn_limit';
+  if (/context.{0,30}(large|long|limit)|prompt.{0,20}too long/i.test(message)) return 'context_limit';
+  if (/budget|spend limit/i.test(message)) return 'budget_limit';
+  if (/timed?\s*out|timeout/i.test(message)) return 'sdk_timeout';
+  if (/connection|socket|ECONN|network|transport interrupted/i.test(message)) return 'sdk_connection_interrupted';
+  const status = message.match(/(?:HTTP\s*|status(?: code)?[=: ]+)([45][0-9]{2})\b/i);
+  if (status) return `sdk_http_${status[1]}`;
+  const exit = message.match(/(?:exited with code|exit code)\s*([0-9]{1,3})\b/i);
+  if (exit) return `sdk_process_exit_${exit[1]}`;
+  return 'sdk_unclassified_error';
+}
 
 export function operationsMaxTurns(value: string | undefined): number {
   if (value === undefined || value === '') return DEFAULT_MAX_TURNS;

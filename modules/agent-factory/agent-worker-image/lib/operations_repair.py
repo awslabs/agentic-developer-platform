@@ -66,7 +66,7 @@ def main():
         raise SystemExit("repair input exceeds bound")
     try:
         result = invoke(sys.argv[1], json.loads(body))
-    except (WorkspaceError, github.MediatedRefused, github.MediatedConflict, FileNotFoundError, FileExistsError) as exc:
+    except (WorkspaceError, github.MediatedError, FileNotFoundError, FileExistsError) as exc:
         result = {"error": str(exc)}
     print(json.dumps(result))
 

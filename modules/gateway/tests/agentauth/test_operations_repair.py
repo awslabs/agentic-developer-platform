@@ -88,8 +88,22 @@ async def test_pending_legacy_status_names_actual_dependency_and_still_blocks_me
         result = await merge_repair(gh, SimpleNamespace(pull_number=7, expected_head=HEAD), authorization(), Counter())
     assert status["status_contexts"] == [{"context": "Product rollback baseline compatibility", "state": "pending"}]
     assert not status["checks_verified"] and not status["ready"]
+    assert status["blockers"] == [{"code": "commit_status_pending"}]
+    assert status["mergeable_state"] == "clean"
     assert result["merged"] is False
     assert not any(method == "PUT" for method, _, _ in rec.requests)
+
+
+async def test_agent_can_distinguish_failed_and_missing_required_checks(provider_data):
+    rec, _, checks, _ = provider_data
+    checks["check_runs"][0]["conclusion"] = "failure"
+    async with provider(rec) as gh:
+        status = await repair_status(gh, 7, required_checks=["tests", "integration"])
+    assert status["blockers"] == [
+        {"code": "required_check_missing", "name": "integration"},
+        {"code": "check_failed", "name": "tests"},
+    ]
+    assert not status["ready"]
 
 
 @pytest.mark.parametrize(
