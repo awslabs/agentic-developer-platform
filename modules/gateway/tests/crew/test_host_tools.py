@@ -292,3 +292,59 @@ async def test_assertion_is_bound_to_the_live_lease_and_never_outlives_it(active
     assert fenced.value.status_code == 409
     with pytest.raises(HTTPException):
         host_tools.mint_host_tools_assertion(active.owner, active.target, "another-run", now=active.now)
+
+
+async def test_the_catalogue_listing_is_remembered_per_run_for_a_minute(active, relay, monkeypatch):
+    """#8223 Dev Box latency: Claude Code lists tools every time Kiro Crew spawns it for a turn,
+    and the façade's authority round trip cost 3.8–12 s each time. Only the exact `GET /tools`
+    listing is cached, per (tenant, owner, run), for LISTING_CACHE_TTL_SECONDS; calls and
+    operation reads always reach the façade, and a different run never shares an entry."""
+    host_tools._LISTING_CACHE.clear()
+    token = await mint_model_token(active.owner, active.target, now=active.now)
+    first = await post_tools(relay, active, token)
+    second = await post_tools(relay, active, token)
+    assert first.status_code == second.status_code == 200
+    assert first.json() == second.json()
+    assert [r.method for r in relay.forwarded] == ["GET"], "the second listing must be served from the relay cache"
+    # A tool call is never cached.
+    call = await post_tools(
+        relay,
+        active,
+        token,
+        method="POST",
+        path="/tools/call",
+        body={"tool": "websearch___search", "arguments": {}, "request_id": "11111111-1111-4111-8111-111111111111"},
+    )
+    assert call.status_code == 200 and [r.method for r in relay.forwarded] == ["GET", "POST"]
+    # Another run of the same owner gets its own listing.
+    other_run = active.store.mint(
+        tenant_id="tenant-a",
+        user_id="owner-a",
+        session_id="box-a",
+        lease_generation=4,
+        lease_expires_at=active.now + 300,
+        target_kind="ec2-instance",
+        target_ref=INSTANCE,
+        deployment_id="dep-a",
+        now=active.now,
+    )
+    assert host_tools._cached_listing(("tenant-a", "owner-a", other_run), active.now) is None
+    # The entry expires after the TTL.
+    monkeypatch.setattr(host_tools.time, "time", lambda: active.now + host_tools.LISTING_CACHE_TTL_SECONDS + 1)
+    token = await mint_model_token(active.owner, active.target, now=active.now + host_tools.LISTING_CACHE_TTL_SECONDS + 1)
+    third = await post_tools(relay, active, token)
+    assert third.status_code == 200 and [r.method for r in relay.forwarded] == ["GET", "POST", "GET"]
+    host_tools._LISTING_CACHE.clear()
+
+
+async def test_a_failed_or_foreign_listing_is_never_remembered(active, relay, monkeypatch):
+    host_tools._LISTING_CACHE.clear()
+    token = await mint_model_token(active.owner, active.target, now=active.now)
+
+    def refusing(request):
+        return httpx.Response(503, json={"error": "tool authority unavailable"})
+
+    monkeypatch.setattr(host_tools.httpx, "AsyncClient", lambda **kwargs: AsyncClient(transport=httpx.MockTransport(refusing), **kwargs))
+    refused = await post_tools(relay, active, token)
+    assert refused.status_code == 200 and refused.json()["status"] == 503
+    assert host_tools._LISTING_CACHE == {}

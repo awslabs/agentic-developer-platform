@@ -177,3 +177,104 @@ async def test_model_receipt_route_uses_owner_or_admin_membership(active, db_ses
     with pytest.raises(HTTPException) as denied:
         await proxy.crew_model_receipts(target.host_run_id, SimpleNamespace(user_id="foreign-a", org_id="tenant-a", account_type="human"), db_session)
     assert denied.value.status_code == 403
+
+
+def _sse(event: dict) -> bytes:
+    import json
+
+    return f"data: {json.dumps(event)}\n\n".encode()
+
+
+def _receipts_in_table(store, run_id):
+    from boto3.dynamodb.conditions import Key
+
+    return store.table.query(KeyConditionExpression=Key("event_id").eq(f"crew-model#{run_id}"))["Items"]
+
+
+async def test_streamed_model_call_confirms_the_receipt_with_the_streams_usage_at_its_end(active):
+    """#8223 Dev Box latency: the stream route accounts like the buffered one. The receipt is
+    reserved before Bedrock is opened, still pending while bytes flow, and confirmed with the
+    usage the stream itself reported (input from message_start, output from message_delta)."""
+    store, owner, target = active
+    token = await mint_model_token(owner, target, now=NOW)
+    usage = CrewModelUsage(store)
+    events = [
+        _sse({"type": "message_start", "message": {"usage": {"input_tokens": 115_000, "cache_read_input_tokens": 110_000, "output_tokens": 1}}}),
+        _sse({"type": "content_block_delta", "delta": {"type": "text_delta", "text": "pong"}}),
+        _sse({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 7}}),
+        _sse({"type": "message_stop"}),
+    ]
+    opened = []
+
+    async def open_stream():
+        opened.append("provider")
+        assert [r["status"] for r in _receipts_in_table(store, target.host_run_id)] == ["pending"]
+
+        async def chunks():
+            for event in events:
+                yield event
+
+        return chunks()
+
+    stream = await usage.invoke_stream(token, target, "test-model", open_stream, now=NOW + 1)
+    seen = []
+    async for chunk in stream:
+        seen.append(chunk)
+        assert [r["status"] for r in _receipts_in_table(store, target.host_run_id)] == ["pending"], "settled before the stream ended"
+    assert seen == events and opened == ["provider"]
+    (receipt,) = _receipts_in_table(store, target.host_run_id)
+    assert receipt["status"] == "confirmed" and receipt["usage"] == {"input_tokens": 115_000, "output_tokens": 7}
+
+
+@pytest.mark.parametrize("failure", ["provider_error", "no_usage", "client_gone", "open_refused"])
+async def test_a_stream_that_does_not_complete_with_usage_is_recorded_failed(active, failure):
+    store, owner, target = active
+    token = await mint_model_token(owner, target, now=NOW)
+    usage = CrewModelUsage(store)
+
+    async def open_stream():
+        if failure == "open_refused":
+            raise RuntimeError("provider refused")
+
+        async def chunks():
+            yield _sse({"type": "message_start", "message": {"usage": {"input_tokens": 3, "output_tokens": 1}}})
+            if failure == "provider_error":
+                raise RuntimeError("upstream reset")
+            if failure == "no_usage":
+                yield _sse({"type": "message_stop"})
+                return
+            yield _sse({"type": "content_block_delta", "delta": {"type": "text_delta", "text": "po"}})
+            yield _sse({"type": "message_delta", "usage": {"output_tokens": 9}})
+
+        return chunks()
+
+    if failure == "open_refused":
+        with pytest.raises(RuntimeError):
+            await usage.invoke_stream(token, target, "test-model", open_stream, now=NOW + 1)
+    else:
+        stream = await usage.invoke_stream(token, target, "test-model", open_stream, now=NOW + 1)
+        if failure == "client_gone":
+            await stream.__anext__()  # the client read one chunk and went away
+            await stream.aclose()
+        elif failure == "provider_error":
+            with pytest.raises(RuntimeError):
+                async for _ in stream:
+                    pass
+        else:
+            async for _ in stream:
+                pass
+    (receipt,) = _receipts_in_table(store, target.host_run_id)
+    assert receipt["status"] == "failed" and "usage" not in receipt
+
+
+async def test_stream_reservation_is_refused_like_the_buffered_call(active):
+    store, owner, target = active
+    usage = CrewModelUsage(store)
+
+    async def never():
+        raise AssertionError("provider must not be opened")
+
+    with pytest.raises(HTTPException) as denied:
+        await usage.invoke_stream("not-a-token", target, "test-model", never, now=NOW + 1)
+    assert denied.value.status_code == 401
+    assert _receipts_in_table(store, target.host_run_id) == []

@@ -1,6 +1,7 @@
 """Reserve and record EC2 Crew model usage under a verified owner run."""
 
 import asyncio
+import json
 import logging
 from datetime import UTC, datetime
 from uuid import uuid4
@@ -16,6 +17,41 @@ from src.shared.models.onboarding import TenantMembership
 logger = logging.getLogger(__name__)
 
 
+def _well_formed_usage(usage) -> bool:
+    return isinstance(usage, dict) and all(type(usage.get(field)) is int and usage[field] >= 0 for field in ("input_tokens", "output_tokens"))
+
+
+def _collect_stream_usage(chunk: bytes, usage: dict) -> None:
+    """Fold the usage carried by Anthropic SSE events into ``usage``.
+
+    ``message_start`` carries ``input_tokens`` (and the cache counters); ``message_delta``
+    carries the final ``output_tokens``. Anything unparseable is ignored: the stream is
+    the client's, accounting only reads it.
+    """
+    try:
+        text = chunk.decode("utf-8", errors="ignore")
+    except AttributeError:
+        return
+    for line in text.split("\n"):
+        if not line.startswith("data:"):
+            continue
+        payload = line[5:].strip()
+        if not payload or payload == "[DONE]":
+            continue
+        try:
+            event = json.loads(payload)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        if event.get("type") == "message_start":
+            start = event.get("message", {}).get("usage", {}) if isinstance(event.get("message"), dict) else {}
+            if isinstance(start, dict):
+                usage.update({name: value for name, value in start.items() if name != "output_tokens"})
+        elif event.get("type") == "message_delta" and isinstance(event.get("usage"), dict):
+            usage.update(event["usage"])
+
+
 def _denied():
     return HTTPException(403, detail={"error": "crew_model_usage_denied"})
 
@@ -25,7 +61,12 @@ class CrewModelUsage:
         self.run_store = run_store
         self.table = run_store.table
 
-    async def invoke(self, token, target, model_id, call, *, now):
+    async def _reserve(self, token, target, model_id, *, now):
+        """Verify the host's model token and reserve a pending receipt under its run.
+
+        Returns the receipt key; ``_confirm``/``_fail`` close it. Shared by the
+        buffered and the streaming call so both account identically.
+        """
         claims = await verify_model_token(token, target, now=now)
         if not isinstance(model_id, str) or not model_id or len(model_id) > 256:
             raise HTTPException(422, detail={"error": "crew_model_invalid"})
@@ -90,23 +131,19 @@ class CrewModelUsage:
                 error.response.get("Error", {}).get("Code"),
             )
             raise HTTPException(401, detail={"error": "crew_model_credential_denied"}) from None
-        try:
-            result = await call()
-            usage = result.get("usage") if isinstance(result, dict) else None
-            if not isinstance(usage, dict) or any(
-                type(usage.get(field)) is not int or usage[field] < 0 for field in ("input_tokens", "output_tokens")
-            ):
-                raise ValueError("model response lacks usage")
-        except BaseException:
-            await asyncio.to_thread(
-                self.table.update_item,
-                Key=key,
-                UpdateExpression="SET #status = :failed",
-                ConditionExpression="#status = :pending",
-                ExpressionAttributeNames={"#status": "status"},
-                ExpressionAttributeValues={":failed": "failed", ":pending": "pending"},
-            )
-            raise
+        return key
+
+    async def _fail(self, key):
+        await asyncio.to_thread(
+            self.table.update_item,
+            Key=key,
+            UpdateExpression="SET #status = :failed",
+            ConditionExpression="#status = :pending",
+            ExpressionAttributeNames={"#status": "status"},
+            ExpressionAttributeValues={":failed": "failed", ":pending": "pending"},
+        )
+
+    async def _confirm(self, key, usage):
         await asyncio.to_thread(
             self.table.update_item,
             Key=key,
@@ -119,7 +156,51 @@ class CrewModelUsage:
                 ":usage": {field: usage[field] for field in ("input_tokens", "output_tokens")},
             },
         )
+
+    async def invoke(self, token, target, model_id, call, *, now):
+        key = await self._reserve(token, target, model_id, now=now)
+        try:
+            result = await call()
+            usage = result.get("usage") if isinstance(result, dict) else None
+            if not _well_formed_usage(usage):
+                raise ValueError("model response lacks usage")
+        except BaseException:
+            await self._fail(key)
+            raise
+        await self._confirm(key, usage)
         return result
+
+    async def invoke_stream(self, token, target, model_id, open_stream, *, now):
+        """The streaming twin of :meth:`invoke` (Dev Box latency, #8223).
+
+        Reserves the receipt before the provider is opened, then yields the SSE bytes
+        through untouched. The receipt is confirmed only when the stream has ended with
+        the usage Bedrock reports in ``message_start`` (input) and ``message_delta``
+        (output); a stream that errors, is cut by the client, or ends without usage is
+        recorded ``failed`` — exactly what the buffered call does for a bad reply.
+        """
+        key = await self._reserve(token, target, model_id, now=now)
+        try:
+            stream = await open_stream()
+        except BaseException:
+            await self._fail(key)
+            raise
+        return self._account_stream(stream, key)
+
+    async def _account_stream(self, stream, key):
+        usage: dict = {}
+        completed = False
+        try:
+            async for chunk in stream:
+                if chunk:
+                    _collect_stream_usage(chunk, usage)
+                yield chunk
+            completed = True
+        finally:
+            if completed and _well_formed_usage(usage):
+                await self._confirm(key, usage)
+            else:
+                await self._fail(key)
 
     async def receipts(self, run_id, identity, db):
         if identity.account_type != "human" or not isinstance(run_id, str) or not run_id:

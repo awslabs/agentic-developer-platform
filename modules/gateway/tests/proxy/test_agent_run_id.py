@@ -156,6 +156,7 @@ class TestHostRunRouteAllowlist:
 
     HOST_ROUTES = {
         "/model/{model_id}/invoke",
+        "/model/{model_id}/invoke-with-response-stream",
         "/crew/model-token/refresh",
         "/crew/tools",
         "/crew/host-restore/context",

@@ -833,6 +833,28 @@ async def invoke_model_with_response_stream(
 # These routes match that pattern and delegate to the existing handlers.
 
 
+async def _authorized_host_target(context: TokenContext, agent_run_id: str | None):
+    """The owner's resolved target for a verified Dev Box host run, or 403.
+
+    Shared by the buffered and the streaming invoke routes so a host run is admitted
+    to both under exactly the same checks (#8223: the stream route had none and so
+    refused every host call; the box fell back to buffered replies).
+    """
+    from src.agentauth.chat_crew_run import current_crew_store
+    from src.crew.proxy import get_target_resolver
+    from src.crew.targets import CrewOwner
+
+    run_store = current_crew_store()
+    row = await asyncio.to_thread(run_store.read_run, agent_run_id)
+    if row is None or row.get("target_kind") != "ec2-instance":
+        raise HTTPException(403, "Host run is not authorized")
+    owner = CrewOwner(row["tenant_id"], row["user_id"])
+    target = await get_target_resolver().resolve(owner, now=int(time.time()))
+    if target.host_run_id != agent_run_id or target.host_instance_ref != context._dev_box_instance_id:
+        raise HTTPException(403, "Host run is not authorized")
+    return run_store, target
+
+
 @router.post(host_run_route("/model/{model_id}/invoke"))
 async def invoke_model_by_path(
     model_id: str,
@@ -902,19 +924,9 @@ async def invoke_model_by_path(
                 )
 
             if context._dev_box_instance_id:
-                from src.agentauth.chat_crew_run import current_crew_store
                 from src.crew.model_usage import CrewModelUsage
-                from src.crew.proxy import get_target_resolver
-                from src.crew.targets import CrewOwner
 
-                run_store = current_crew_store()
-                row = await asyncio.to_thread(run_store.read_run, _agent_run_id)
-                if row is None or row.get("target_kind") != "ec2-instance":
-                    raise HTTPException(403, "Host run is not authorized")
-                owner = CrewOwner(row["tenant_id"], row["user_id"])
-                target = await get_target_resolver().resolve(owner, now=int(time.time()))
-                if target.host_run_id != _agent_run_id or target.host_instance_ref != context._dev_box_instance_id:
-                    raise HTTPException(403, "Host run is not authorized")
+                run_store, target = await _authorized_host_target(context, _agent_run_id)
                 response = await CrewModelUsage(run_store).invoke(
                     request.headers.get("x-adp-crew-model-token", ""),
                     target,
@@ -976,7 +988,7 @@ async def invoke_model_by_path(
         raise handle_proxy_error(e)
 
 
-@router.post("/model/{model_id}/invoke-with-response-stream")
+@router.post(host_run_route("/model/{model_id}/invoke-with-response-stream"))
 async def invoke_model_stream_by_path(
     model_id: str,
     request: Request,
@@ -1002,7 +1014,9 @@ async def invoke_model_stream_by_path(
 
     try:
         body = await request.json()
-        request_body_copy = body.copy()  # Copy for logging
+        # A Dev Box host's prompt is the owner's private Crew context: never copied into
+        # the chat log, exactly as the buffered sibling does.
+        request_body_copy = {} if context._dev_box_instance_id else body.copy()  # Copy for logging
 
         # Get request metadata for logging
         request_id = getattr(request.state, "request_id", None) or str(id(request))
@@ -1010,10 +1024,9 @@ async def invoke_model_stream_by_path(
         pricing_capture = PricingCapture(request_id, model_id)
         t0 = time.monotonic()
 
-        # Issue #144: Time to get the stream object (includes model resolution)
-        with timings.time_segment("bedrock_ttfb"):
+        async def open_stream():
             # Issue #1755: thread agent_run_id explicitly (see non-streaming route).
-            stream = await proxy_service.invoke_model(
+            return await proxy_service.invoke_model(
                 model_id,
                 body,
                 context,
@@ -1022,6 +1035,25 @@ async def invoke_model_stream_by_path(
                 agent_run_id=_agent_run_id,
                 pricing_capture=pricing_capture,
             )
+
+        # Issue #144: Time to get the stream object (includes model resolution)
+        with timings.time_segment("bedrock_ttfb"):
+            if context._dev_box_instance_id:
+                # Same host gate and usage receipt as the buffered route (#8223 Dev Box
+                # latency): the receipt is reserved before Bedrock is opened and settled
+                # with the stream's own usage when it ends.
+                from src.crew.model_usage import CrewModelUsage
+
+                run_store, target = await _authorized_host_target(context, _agent_run_id)
+                stream = await CrewModelUsage(run_store).invoke_stream(
+                    request.headers.get("x-adp-crew-model-token", ""),
+                    target,
+                    model_id,
+                    open_stream,
+                    now=int(time.time()),
+                )
+            else:
+                stream = await open_stream()
         chat_logger = get_chat_logging_service()
 
         # Issue #143: Use shared streaming logging wrapper
@@ -1044,7 +1076,7 @@ async def invoke_model_stream_by_path(
             model=model_id,
             api_format="bedrock",
             request_body=request_body_copy,
-            headers=dict(request.headers) if request.headers else None,
+            headers=None if context._dev_box_instance_id else dict(request.headers) if request.headers else None,
             start_time=t0,
             pricing_capture=pricing_capture,
         )
