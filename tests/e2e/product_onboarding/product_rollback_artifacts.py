@@ -22,9 +22,12 @@ from src.orchestration.deployment_runtime_contract import ReleaseArtifact
 from tests.e2e.cli_uplift import deployment_provenance
 
 ROOT = Path(__file__).resolve().parents[3]
-BASELINE_SOURCE = "a044c73d98b6d89670b39d933581acaf2d163206"
-BASELINE_RUN = 39537019013
-BASELINE_ATTEMPT = 1
+# Verified installed schema-123 release, including the operations retry fixes.
+# The former schema-122 baseline cannot qualify against the current candidate:
+# compatible() deliberately requires equal schema heads before any mutation.
+BASELINE_SOURCE = "eb693553c0452df513fadb4e4cc46dafa77e4bc2"
+BASELINE_RUN = 39602981030
+BASELINE_ATTEMPT = 2
 spec = importlib.util.spec_from_file_location(
     "product_release_qualification",
     ROOT / "modules/gateway/scripts/product-release-qualification.py",

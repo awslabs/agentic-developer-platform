@@ -91,12 +91,12 @@ def test_reviewed_main_history_is_available_to_live_baseline_qualification(tmp_p
     )
 
 
-def release(source, digest, *, run, workflow):
+def release(source, digest, *, run, workflow, attempt=1):
     return ReleaseArtifact(
         schema_version=1,
         repository_id=17,
         run_id=run,
-        run_attempt=1,
+        run_attempt=attempt,
         source_revision=source,
         workflow_revision=workflow,
         workflow_path=".github/workflows/gateway-deploy.yml",
@@ -121,9 +121,10 @@ def signed_baseline(monkeypatch):
         "sha256:" + "b" * 64,
         run=artifacts.BASELINE_RUN,
         workflow="d" * 40,
+        attempt=artifacts.BASELINE_ATTEMPT,
     )
     bucket = "adp-dev-deployment-evidence-000000000000"
-    key = "deployment-evidence/v1/17/39537019013/1/release/gateway-backend.json"
+    key = f"deployment-evidence/v1/17/{artifacts.BASELINE_RUN}/{artifacts.BASELINE_ATTEMPT}/release/gateway-backend.json"
     reference = f"s3://{bucket}/{key}?versionId=one"
     token = jwt.encode({"workflow_sha": "d" * 40}, "f" * 64, algorithm="HS256")
     raw = json.dumps({"signature": token}).encode()
@@ -150,7 +151,7 @@ def signed_baseline(monkeypatch):
     def read(**kwargs):
         assert kwargs["workflow_revision"] == "d" * 40
         assert kwargs["run_id"] == artifacts.BASELINE_RUN
-        assert kwargs["attempt"] == 1
+        assert kwargs["attempt"] == artifacts.BASELINE_ATTEMPT
         assert kwargs["repository"] == "example/repo"
         return (
             (json.dumps(baseline).encode(), "digest", values["reference"])
@@ -178,7 +179,14 @@ def test_installed_baseline_requires_signed_same_version_receipt(signed_baseline
 
 @pytest.mark.parametrize(
     "failure",
-    ["wrong_version", "missing", "wrong_source", "wrong_workflow", "invalid_hint"],
+    [
+        "wrong_version",
+        "missing",
+        "wrong_source",
+        "wrong_workflow",
+        "wrong_attempt",
+        "invalid_hint",
+    ],
 )
 def test_baseline_refuses_missing_stale_or_unverified_signed_receipt(
     signed_baseline, failure
@@ -192,6 +200,8 @@ def test_baseline_refuses_missing_stale_or_unverified_signed_receipt(
         baseline["source_revision"] = "0" * 40
     elif failure == "wrong_workflow":
         baseline["workflow_revision"] = "0" * 40
+    elif failure == "wrong_attempt":
+        baseline["run_attempt"] = artifacts.BASELINE_ATTEMPT - 1
     else:
         values["raw"] = json.dumps(
             {"signature": jwt.encode({}, "f" * 64, algorithm="HS256")}

@@ -81,7 +81,7 @@ jobs:
           [[ "$PRODUCT_EXPECTED_REVISION" =~ ^[a-f0-9]{40}$ ]]
           git rev-parse --verify refs/remotes/origin/main^{commit} >/dev/null
           git merge-base --is-ancestor "$PRODUCT_EXPECTED_REVISION" refs/remotes/origin/main
-          git merge-base --is-ancestor a044c73d98b6d89670b39d933581acaf2d163206 "$PRODUCT_EXPECTED_REVISION"
+          git merge-base --is-ancestor eb693553c0452df513fadb4e4cc46dafa77e4bc2 "$PRODUCT_EXPECTED_REVISION"
           git merge-base --is-ancestor 7c59980125ae38e5e5558df8c636547fb64f3242 "$PRODUCT_EXPECTED_REVISION"
       - name: Assume gateway checks identity
         if: inputs.product_cases == '' || inputs.product_cases == 'none'
