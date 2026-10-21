@@ -128,8 +128,8 @@ async def workspace(session_factory, ec2, operation_id, worker_id, lease_generat
             await db.rollback()
             return "workspace_policy_mismatch"
         previous_id = await db.scalar(select(DevBoxInstance.provider_instance_id).where(
-            DevBoxInstance.box_id == box.id, DevBoxInstance.machine_generation == operation.machine_generation - 1,
-        ))
+            *previous_machine_filter(box.id, operation.machine_generation)
+        ).order_by(previous_machine_order()).limit(1))
         if operation.progress not in ATTACH_PROGRESS:
             operation.progress = "volume_intent"
         await db.commit()
@@ -196,6 +196,24 @@ async def workspace(session_factory, ec2, operation_id, worker_id, lease_generat
         return "workspace_provider_unknown"
 
 
+def previous_machine_filter(box_id, below_generation: int):
+    """Where-clause pieces selecting the machine a generation ``below_generation`` replaces.
+
+    Not ``machine_generation == below_generation - 1``: a Replace whose launch never produced a
+    machine (dev 2026-10-21, gen 29: the controller restarted between the detach and
+    RunInstances, #8223 cause 49) still consumed an owner generation, so the next Replace
+    (gen 30) found no row at 29 and refused forever with
+    ``replacement_not_stopped_or_missing_workspace``. The machine being replaced is the latest
+    recorded one below the new generation.
+    """
+    return (DevBoxInstance.box_id == box_id, DevBoxInstance.machine_generation < below_generation,
+            DevBoxInstance.provider_instance_id.is_not(None))
+
+
+def previous_machine_order():
+    return DevBoxInstance.machine_generation.desc()
+
+
 async def prepare_replacement(session_factory, ec2, operation_id, worker_id, lease_generation, launch_template, *, fence=None,
                               target_instance_id=None):
     """Observe the workspace disk free of the previous machine before a replace launches, detaching it once if needed.
@@ -211,8 +229,8 @@ async def prepare_replacement(session_factory, ec2, operation_id, worker_id, lea
             return error
 
         previous = await db.scalar(select(DevBoxInstance).where(
-            DevBoxInstance.box_id == box.id, DevBoxInstance.machine_generation == box.machine_generation - 1,
-        ))
+            *previous_machine_filter(box.id, box.machine_generation)
+        ).order_by(previous_machine_order()).limit(1))
         target_id = target_instance_id or await db.scalar(select(DevBoxInstance.provider_instance_id).where(
             DevBoxInstance.box_id == box.id, DevBoxInstance.machine_generation == box.machine_generation,
         ))

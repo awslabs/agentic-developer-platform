@@ -21,7 +21,7 @@ from src.shared.models.dev_box import (
 
 from controller.fencing import current as current_operation
 from controller.fencing import finish, maintained_lease
-from controller.storage import PAST_DETACH_PROGRESS, prepare_replacement, workspace
+from controller.storage import PAST_DETACH_PROGRESS, prepare_replacement, workspace, previous_machine_filter, previous_machine_order
 
 logger = logging.getLogger(__name__)
 
@@ -395,8 +395,8 @@ async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_
         zone = None
         if operation.action == "replace":
             zone = await db.scalar(select(DevBoxInstance.availability_zone).where(
-                DevBoxInstance.box_id == box.id, DevBoxInstance.machine_generation == operation.machine_generation - 1,
-            ))
+                *previous_machine_filter(box.id, operation.machine_generation)
+            ).order_by(previous_machine_order()).limit(1))
         attempts = launch_attempts(launch_template, zone=zone)
         base_token, attempt_index = launch_reference(operation)
         attempt_index = min(attempt_index, max(len(attempts) - 1, 0))
