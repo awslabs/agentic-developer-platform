@@ -1626,12 +1626,18 @@ async def test_controller_rebinds_a_started_box_without_the_owner_browser(active
 
 
 def _lease_mirror_table(name):
-    """A fresh context table (the owner lease mirror) in the test's moto session."""
-    return boto3.resource("dynamodb", region_name="us-east-1").create_table(
-        TableName=name,
-        BillingMode="PAY_PER_REQUEST",
-        KeySchema=[{"AttributeName": "PK", "KeyType": "HASH"}, {"AttributeName": "SK", "KeyType": "RANGE"}],
-        AttributeDefinitions=[{"AttributeName": "PK", "AttributeType": "S"}, {"AttributeName": "SK", "AttributeType": "S"}],
+    """A fresh context table (the owner lease mirror) in the test's moto session, behaving as
+    DynamoDB does under the gateway role (#8223 cause 43: unused expression values are refused,
+    UpdateItem on crew#* keys is denied)."""
+    from tests.crew.lease_mirror_table import GatewayRoleTable
+
+    return GatewayRoleTable(
+        boto3.resource("dynamodb", region_name="us-east-1").create_table(
+            TableName=name,
+            BillingMode="PAY_PER_REQUEST",
+            KeySchema=[{"AttributeName": "PK", "KeyType": "HASH"}, {"AttributeName": "SK", "KeyType": "RANGE"}],
+            AttributeDefinitions=[{"AttributeName": "PK", "AttributeType": "S"}, {"AttributeName": "SK", "AttributeType": "S"}],
+        )
     )
 
 

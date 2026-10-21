@@ -16,6 +16,7 @@ from moto import mock_aws
 
 from src.crew.host_lease import clear_host_lease_mirror
 from src.crew.targets import CrewOwner
+from tests.crew.lease_mirror_table import GatewayRoleTable
 
 KEY = {"PK": "crew#one#alice", "SK": "executor"}
 OWNER = CrewOwner("one", "alice")
@@ -24,11 +25,15 @@ OWNER = CrewOwner("one", "alice")
 @pytest.fixture
 def table():
     with mock_aws():
-        yield boto3.resource("dynamodb", region_name="us-east-1").create_table(
-            TableName="lease-mirror",
-            BillingMode="PAY_PER_REQUEST",
-            KeySchema=[{"AttributeName": "PK", "KeyType": "HASH"}, {"AttributeName": "SK", "KeyType": "RANGE"}],
-            AttributeDefinitions=[{"AttributeName": "PK", "AttributeType": "S"}, {"AttributeName": "SK", "AttributeType": "S"}],
+        # Wrapped so the helper is proven against the gateway role's real grant (PutItem +
+        # DeleteItem on crew#* keys) and DynamoDB's expression validation, not moto's leniency.
+        yield GatewayRoleTable(
+            boto3.resource("dynamodb", region_name="us-east-1").create_table(
+                TableName="lease-mirror",
+                BillingMode="PAY_PER_REQUEST",
+                KeySchema=[{"AttributeName": "PK", "KeyType": "HASH"}, {"AttributeName": "SK", "KeyType": "RANGE"}],
+                AttributeDefinitions=[{"AttributeName": "PK", "AttributeType": "S"}, {"AttributeName": "SK", "AttributeType": "S"}],
+            )
         )
 
 
@@ -88,3 +93,11 @@ def test_fence_never_touches_another_owners_row(table):
     before = _mirror(table, tenant="two", user="alice")
     assert clear_host_lease_mirror(table, OWNER, "box-a") is False
     assert table.get_item(Key=KEY)["Item"] == before
+
+
+def test_fence_uses_only_the_grants_the_gateway_role_holds(table):
+    """#8223 cause 43: the clear ran as UpdateItem, which the role may not call on crew#* keys, so
+    dev's stop left the stale lease behind. The wrapped table refuses UpdateItem like IAM does."""
+    _mirror(table)
+    assert clear_host_lease_mirror(table, OWNER, "box-a") is True
+    assert "crewLease" not in table.get_item(Key=KEY)["Item"]

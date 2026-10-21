@@ -33,16 +33,18 @@ def clear_host_lease_mirror(table, owner, box_id: str) -> bool:
     """
     if table is None:
         return False
+    # PutItem, not UpdateItem: the gateway role's CrewHostLeaseWrite grant on ``crew#*`` keys is
+    # PutItem + DeleteItem only (gateway-intake-access.tf), and dev 2026-10-21 showed an UpdateItem
+    # here is AccessDenied, which left the stale lease in place (#8223 cause 43). The full item is
+    # rewritten without ``crewLease``; the condition still names the exact lease being retracted.
     try:
-        table.update_item(
-            Key=_mirror_key(owner),
-            UpdateExpression="SET crewLeaseState = :fenced REMOVE crewLease",
+        table.put_item(
+            Item={**_mirror_key(owner), "tenantId": owner.tenant_id, "ownerUserId": owner.user_id, "crewLeaseState": "fenced"},
             ConditionExpression=(
                 "attribute_exists(PK) AND tenantId = :tenant AND ownerUserId = :user AND crewLeaseState <> :revoked "
                 "AND crewLease.target_kind = :kind AND crewLease.target_ref = :box"
             ),
             ExpressionAttributeValues={
-                ":fenced": "fenced",
                 ":tenant": owner.tenant_id,
                 ":user": owner.user_id,
                 ":revoked": "revoked",
@@ -239,12 +241,14 @@ async def publish_host_lease(session_factory, table, owner, deployment_id: str, 
                         "AND crewLease = :old AND (crewLease.expires_at <= :now OR "
                         "crewLeaseState = :provisioning))"
                     ),
+                    # DynamoDB rejects a value the expression does not use (ValidationException), so
+                    # each branch carries exactly its own values (#8223 cause 43: every GET /crew/target
+                    # was a 500 once the replaceable branch dropped :now/:provisioning).
                     ExpressionAttributeValues={
                         ":tenant": owner.tenant_id,
                         ":user": owner.user_id,
                         ":old": old_lease or {},
-                        ":now": now,
-                        ":provisioning": "provisioning",
+                        **({} if replaceable else {":now": now, ":provisioning": "provisioning"}),
                     },
                 )
             except ClientError as error:
