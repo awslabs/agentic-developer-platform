@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { getOnboarding, getProduct, guideOnboarding, listInitiatives, listProductContributions, listProductChanges, productReceipt, saveFinancialsStep, setFinancialsApplicabilityStep, startOnboarding, type FinancialAllocation, type InitiativeRecord, type ProductContribution, type RecordReference, type OnboardingGuidance, type OnboardingSession, type ProductProfile } from '@/services/products';
+import { confirmFinancialDate, getOnboarding, getProduct, guideOnboarding, listInitiatives, listProductContributions, listProductChanges, productReceipt, saveFinancialsStep, setFinancialsApplicabilityStep, startOnboarding, type FinancialAllocation, type InitiativeRecord, type ProductContribution, type RecordReference, type OnboardingGuidance, type OnboardingSession, type ProductProfile } from '@/services/products';
 
 type Props = { productId: string; projectId: string; revision: number; userId: string; orgId: string };
 
@@ -141,6 +141,7 @@ export default function ProductOnboarding({ productId, projectId, revision, user
       if (scopeRef.current !== storageKey) return;
       setProfile(confirmed);
       setSession(updated);
+      setGuidanceProposals(updated.proposals ?? []);
     } catch (failure) {
       if (scopeRef.current !== storageKey) return;
       const status = (failure as { status?: number }).status;
@@ -220,6 +221,30 @@ export default function ProductOnboarding({ productId, projectId, revision, user
     }
   }
 
+  async function acceptSuggestedDate(proposalId: string) {
+    if (!session || loading) return;
+    setLoading(true);
+    setError('');
+    const key = `${receiptKey}:date:${proposalId}`;
+    const receipt = sessionStorage.getItem(key) ?? productReceipt();
+    sessionStorage.setItem(key, receipt);
+    try {
+      await confirmFinancialDate(productId, projectId, session.id, session.revision, proposalId, receipt);
+      const saved = await getOnboarding(productId, projectId, session.id);
+      const current = await getProduct(productId, projectId);
+      if (scopeRef.current !== storageKey) return;
+      setSession(saved);
+      setGuidanceProposals(saved.proposals ?? []);
+      setProfile(current);
+      setReleaseDate(current.configuration?.financials?.release_target_date ?? '');
+      sessionStorage.removeItem(key);
+    } catch {
+      if (scopeRef.current === storageKey) setError('Could not confirm the suggested date. Check saved values before retrying.');
+    } finally {
+      if (scopeRef.current === storageKey) setLoading(false);
+    }
+  }
+
   const saved = loadedKey === storageKey ? session : null;
   const initiativeOptions = catalogCoverage === 'ready' && profile ? catalogInitiatives
     .filter((record) => record.tenant_id === profile.tenant_id)
@@ -250,10 +275,16 @@ export default function ProductOnboarding({ productId, projectId, revision, user
       <button type="submit" disabled={loading || !guidanceInput.trim()}>Suggest next steps</button>
       {guidanceMessage && <p aria-live="polite" className="whitespace-pre-line">{guidanceMessage}</p>}
       {guidanceProposals.length > 0 && <div aria-label="Review-only suggestions">
-        <p>Review-only suggestions; nothing has been applied. Use a direct edit to save a chosen change.</p>
+        <p>Review suggestions; nothing has been applied automatically. Select only the date below or use a direct edit.</p>
         <ul>{guidanceProposals.map((proposal) => <li key={proposal.id}>
           <p>Proposal {proposal.id} at revision {proposal.base_revision}</p>
           <p>Remaining paths: {proposal.remaining_paths.join(', ')}</p>
+          {proposal.remaining_paths.includes('/configuration/financials/release_target_date') &&
+            proposal.configuration?.financials?.release_target_date && <button type="button" disabled={loading}
+              onClick={() => void acceptSuggestedDate(proposal.id)}
+              aria-label={`Accept suggested date from ${proposal.id}`}>
+              Accept suggested date: {proposal.configuration.financials.release_target_date}
+            </button>}
           <pre className="whitespace-pre-wrap">{JSON.stringify(proposal.product, null, 2)}</pre>
         </li>)}</ul>
       </div>}

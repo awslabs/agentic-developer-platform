@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import ProductOnboarding from '@/pages/products/ProductOnboarding';
-import { getOnboarding, getProduct, guideOnboarding, listInitiatives, listProductContributions, listProductChanges, saveFinancialsStep, setFinancialsApplicabilityStep, startOnboarding, type OnboardingSession } from '@/services/products';
+import { confirmFinancialDate, getOnboarding, getProduct, guideOnboarding, listInitiatives, listProductContributions, listProductChanges, saveFinancialsStep, setFinancialsApplicabilityStep, startOnboarding, type OnboardingSession } from '@/services/products';
 
 vi.mock('@/services/products', () => ({
-  getOnboarding: vi.fn(), getProduct: vi.fn(), guideOnboarding: vi.fn(), listInitiatives: vi.fn(), listProductContributions: vi.fn(), listProductChanges: vi.fn(), saveFinancialsStep: vi.fn(), setFinancialsApplicabilityStep: vi.fn(), startOnboarding: vi.fn(), productReceipt: () => 'browser_receipt_12345',
+  confirmFinancialDate: vi.fn(), getOnboarding: vi.fn(), getProduct: vi.fn(), guideOnboarding: vi.fn(), listInitiatives: vi.fn(), listProductContributions: vi.fn(), listProductChanges: vi.fn(), saveFinancialsStep: vi.fn(), setFinancialsApplicabilityStep: vi.fn(), startOnboarding: vi.fn(), productReceipt: () => 'browser_receipt_12345',
 }));
 
 const saved: OnboardingSession = {
@@ -29,7 +29,24 @@ beforeEach(() => {
   vi.mocked(listProductChanges).mockResolvedValue({ items: [{ event_id: 'change-1', revision: 1 }] });
   vi.mocked(saveFinancialsStep).mockResolvedValue({ ...saved, revision: 2 });
   vi.mocked(setFinancialsApplicabilityStep).mockResolvedValue({ ...saved, revision: 2 });
+  vi.mocked(confirmFinancialDate).mockResolvedValue({ ...saved, revision: 2 });
   vi.mocked(listInitiatives).mockResolvedValue({ items: [] }); vi.mocked(listProductContributions).mockResolvedValue({ items: [] });
+});
+
+it('confirms only the suggested date and reloads authoritative session and profile', async () => {
+  const proposal = { id: 'business-case-1', base_revision: 1, product: {}, expires_at: '2027-01-01T00:00:00Z',
+    remaining_paths: ['/configuration/financials/allocations', '/configuration/financials/release_target_date'],
+    configuration: { financials: { release_target_date: '2026-12-01' } } };
+  vi.mocked(getOnboarding).mockResolvedValueOnce({ ...saved, proposals: [proposal] })
+    .mockResolvedValueOnce({ ...saved, revision: 2, proposals: [{ ...proposal, remaining_paths: ['/configuration/financials/allocations'] }] });
+  sessionStorage.setItem('product-onboarding:org-1:actor-1:product-1:project-1', saved.id);
+  render(<ProductOnboarding {...props} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Accept suggested date from business-case-1' }));
+  await waitFor(() => expect(confirmFinancialDate).toHaveBeenCalledWith(
+    'product-1', 'project-1', saved.id, 1, 'business-case-1', 'browser_receipt_12345',
+  ));
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Accept suggested date from business-case-1' })).not.toBeInTheDocument());
+  expect(getProduct).toHaveBeenCalledTimes(2);
 });
 
 describe('Product onboarding', () => {

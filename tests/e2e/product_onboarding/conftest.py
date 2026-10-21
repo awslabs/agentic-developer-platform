@@ -41,3 +41,6 @@ def pytest_configure(config):
     config.addinivalue_line("python_functions", "live_admin_handoff")
     config.addinivalue_line("python_functions", "live_repository_recovery")
     config.addinivalue_line("python_functions", "live_provider_cleanup")
+    config.addinivalue_line("python_functions", "live_financial_selective_import")
+    config.addinivalue_line("python_functions", "live_financial_denials")
+    config.addinivalue_line("python_functions", "live_financial_resume")

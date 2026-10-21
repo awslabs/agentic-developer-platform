@@ -223,6 +223,7 @@ export const confirmRepository = (productId: string, projectId: string, sessionI
 
 export interface OnboardingProposal {
   id: string; base_revision: number; product: Record<string, unknown>; remaining_paths: string[]; expires_at: string;
+  configuration?: { financials?: { release_target_date?: string } };
 }
 export interface OnboardingGuidance { revision: number; message: string; proposals: OnboardingProposal[]; mode: 'deterministic' | 'model' }
 
@@ -243,6 +244,13 @@ export const saveFinancialsStep = (
   method: 'PUT',
   headers: { 'Idempotency-Key': receipt, 'If-Profile-Revision': String(revision) },
   body: { action: 'save', configuration: { financials } },
+});
+
+export const confirmFinancialDate = (
+  productId: string, projectId: string, sessionId: string, revision: number, proposalId: string, receipt: string,
+) => apiClient.request<OnboardingSession>(`/v1${productPath(productId, projectId)}/onboarding-sessions/${encodeURIComponent(sessionId)}/steps/financials`, {
+  method: 'PUT', headers: { 'Idempotency-Key': receipt, 'If-Profile-Revision': String(revision) },
+  body: { action: 'confirm', proposal_id: proposalId, confirmed_paths: ['/configuration/financials/release_target_date'] },
 });
 
 export const setFinancialsApplicabilityStep = (

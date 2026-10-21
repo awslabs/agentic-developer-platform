@@ -1,0 +1,847 @@
+{
+  "version": 2,
+  "issue": 8264,
+  "updated_at": "2026-10-20T23:49:17.783Z",
+  "node_address": "product-onboarding-8141/epic-8141/b08-build/v09",
+  "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Prove selective imports preserve the financial plan",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-t2",
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-01-t2",
+        "AC-01-i1"
+      ],
+      "completed": 4,
+      "total": 7
+    },
+    {
+      "id": "P2",
+      "title": "Reject unsafe proposals without changing saved values",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-02-t2",
+        "AC-02-i1"
+      ],
+      "completed": 4,
+      "total": 9
+    },
+    {
+      "id": "P3",
+      "title": "Recover interrupted confirmation and reconcile progress",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-03-t2",
+        "AC-03-i1"
+      ],
+      "completed": 4,
+      "total": 7
+    },
+    {
+      "id": "P4",
+      "title": "Publish complete evidence for a single human decision",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "SCN-04-c1",
+        "SCN-04-t1",
+        "SCN-04-t2"
+      ],
+      "completed": 4,
+      "total": 6
+    },
+    {
+      "id": "P5",
+      "title": "Restore required offline checks without changing behavior",
+      "status": "done",
+      "taskIds": [
+        "CI-format-c1",
+        "CI-format-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P6",
+      "title": "Make lock-contention verification independent of policy-read latency",
+      "status": "done",
+      "taskIds": [
+        "CI-lock-t1"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Assert selective date import preserves manually entered financial values and proposal state",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/product_financials.py"
+      ],
+      "note": "Prior implementation and verification retained; unchanged in this repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prove selective imports preserve the financial plan"
+      },
+      "commits": [
+        "632176c"
+      ],
+      "started_at": "2026-10-20T22:29:11.396Z",
+      "finished_at": "2026-10-20T22:31:14.827Z",
+      "run_id": "orch:1cc9ec55-1b74-569d-aa66-0729d23f575c",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and verification retained; unchanged in this repair."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run unit fixture tests for selective-import finance oracle",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "tests/e2e/cli_uplift/test_product_financials.py"
+      ],
+      "note": "Previous passing financial/progress suite retained; not rerun in this test-only repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prove selective imports preserve the financial plan"
+      },
+      "started_at": "2026-10-20T22:31:14.827Z",
+      "finished_at": "2026-10-20T22:31:14.827Z",
+      "run_id": "orch:1cc9ec55-1b74-569d-aa66-0729d23f575c",
+      "attempt": 1,
+      "checkpoint_note": "Previous passing financial/progress suite retained; not rerun in this test-only repair."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run selective-import assertion against deployed browser and CLI artifacts",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v09.py"
+      ],
+      "note": "Deferred live work: verification owner needs compatible deployed artifacts and AC-01-i1. Not executed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prove selective imports preserve the financial plan"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred live work: verification owner needs compatible deployed artifacts and AC-01-i1. Not executed."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire named selective-import scenario to real client and authoritative readback",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/test_v09.py",
+        "tests/e2e/new_ui/test_product_financials.py",
+        "modules/gateway/frontend/src/pages/products/ProductOnboarding.tsx",
+        "modules/gateway/frontend/src/services/products.ts"
+      ],
+      "note": "Prior implementation and frontend verification retained; unchanged in this repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prove selective imports preserve the financial plan"
+      },
+      "commits": [
+        "3a3c903"
+      ],
+      "started_at": "2026-10-20T22:31:14.827Z",
+      "finished_at": "2026-10-20T22:35:22.969Z",
+      "run_id": "orch:1cc9ec55-1b74-569d-aa66-0729d23f575c",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and frontend verification retained; unchanged in this repair."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run fixture-backed selector and browser-flow contract tests",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_v09.py",
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductOnboarding.test.tsx"
+      ],
+      "note": "Previous passing Python/frontend results retained. Live selectors remain unexecuted.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prove selective imports preserve the financial plan"
+      },
+      "started_at": "2026-10-20T22:35:22.969Z",
+      "finished_at": "2026-10-20T22:35:22.969Z",
+      "run_id": "orch:1cc9ec55-1b74-569d-aa66-0729d23f575c",
+      "attempt": 1,
+      "checkpoint_note": "Previous passing Python/frontend results retained. Live selectors remain unexecuted."
+    },
+    {
+      "id": "SCN-01-t2",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Execute live selective-import scenario with separate surface reports",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v09.py"
+      ],
+      "note": "Deferred live work: verification owner needs AC-01-i1 and pinned deployed artifacts. Not executed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prove selective imports preserve the financial plan"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred live work: verification owner needs AC-01-i1 and pinned deployed artifacts. Not executed."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Assert denied financial mutations preserve saved state and create no funding effects",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/product_financials.py"
+      ],
+      "note": "Prior implementation and verification retained; unchanged in this repair.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject unsafe proposals without changing saved values"
+      },
+      "commits": [
+        "4e02c0d"
+      ],
+      "started_at": "2026-10-20T22:35:22.969Z",
+      "finished_at": "2026-10-20T22:36:40.413Z",
+      "run_id": "orch:1cc9ec55-1b74-569d-aa66-0729d23f575c",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and verification retained; unchanged in this repair."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run unit fixture tests for rejection and unchanged-state oracle",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "tests/e2e/cli_uplift/test_product_financials.py"
+      ],
+      "note": "Previous passing financial/progress suite retained; not rerun in this test-only repair.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject unsafe proposals without changing saved values"
+      },
+      "started_at": "2026-10-20T22:36:40.413Z",
+      "finished_at": "2026-10-20T22:36:40.413Z",
+      "run_id": "orch:1cc9ec55-1b74-569d-aa66-0729d23f575c",
+      "attempt": 1,
+      "checkpoint_note": "Previous passing financial/progress suite retained; not rerun in this test-only repair."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify stale and expired proposals are rejected on deployed clients",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v09.py"
+      ],
+      "note": "Deferred live work: verification owner needs AC-02-i1 and pinned clock/artifacts. Not executed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject unsafe proposals without changing saved values"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred live work: verification owner needs AC-02-i1 and pinned clock/artifacts. Not executed."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify revoked proposals are rejected without disclosure",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v09.py"
+      ],
+      "note": "Deferred live work: verification owner needs AC-02-i1 and revoked actor/source fixtures. Not executed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject unsafe proposals without changing saved values"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred live work: verification owner needs AC-02-i1 and revoked actor/source fixtures. Not executed."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify invalid periods are rejected without financial side effects",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v09.py"
+      ],
+      "note": "Deferred live work: verification owner needs AC-02-i1 and a dated fixture. Not executed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject unsafe proposals without changing saved values"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred live work: verification owner needs AC-02-i1 and a dated fixture. Not executed."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Wire named denial scenario through CLI, browser, and API paths",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/test_v09.py",
+        "tests/e2e/new_ui/test_product_financials.py"
+      ],
+      "note": "Prior implementation and verification retained; unchanged in this repair.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject unsafe proposals without changing saved values"
+      },
+      "commits": [
+        "c92a1ba"
+      ],
+      "started_at": "2026-10-20T22:36:40.413Z",
+      "finished_at": "2026-10-20T22:38:32.182Z",
+      "run_id": "orch:1cc9ec55-1b74-569d-aa66-0729d23f575c",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and verification retained; unchanged in this repair."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run fixture-backed tests for denied scenario dispatch and result reporting",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_v09.py"
+      ],
+      "note": "Previous passing fixture results retained. Live denial selectors remain unexecuted.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject unsafe proposals without changing saved values"
+      },
+      "started_at": "2026-10-20T22:38:32.182Z",
+      "finished_at": "2026-10-20T22:38:32.182Z",
+      "run_id": "orch:1cc9ec55-1b74-569d-aa66-0729d23f575c",
+      "attempt": 1,
+      "checkpoint_note": "Previous passing fixture results retained. Live denial selectors remain unexecuted."
+    },
+    {
+      "id": "SCN-02-t2",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Execute live financial denial scenario with independent readback",
+      "status": "blocked",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v09.py"
+      ],
+      "note": "Deferred live work: verification owner needs AC-02-i1 and compatible deployed clients. Not executed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject unsafe proposals without changing saved values"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred live work: verification owner needs AC-02-i1 and compatible deployed clients. Not executed."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Assert explicit progress choices and recovered confirmation have correct arithmetic and one receipt",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/product_financials.py"
+      ],
+      "note": "Prior implementation and verification retained; unchanged in this repair.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover interrupted confirmation and reconcile progress"
+      },
+      "commits": [
+        "b9556d4"
+      ],
+      "started_at": "2026-10-20T22:38:32.182Z",
+      "finished_at": "2026-10-20T22:39:48.705Z",
+      "run_id": "orch:1cc9ec55-1b74-569d-aa66-0729d23f575c",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and verification retained; unchanged in this repair."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run unit fixture tests for Later/N/A arithmetic and dropped-response receipt",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "tests/e2e/cli_uplift/test_product_financials.py"
+      ],
+      "note": "Previous passing financial/progress suite retained; not rerun in this test-only repair.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover interrupted confirmation and reconcile progress"
+      },
+      "started_at": "2026-10-20T22:39:48.705Z",
+      "finished_at": "2026-10-20T22:39:48.705Z",
+      "run_id": "orch:1cc9ec55-1b74-569d-aa66-0729d23f575c",
+      "attempt": 1,
+      "checkpoint_note": "Previous passing financial/progress suite retained; not rerun in this test-only repair."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify resume, one confirmation, and owned cleanup on deployed clients",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v09.py"
+      ],
+      "note": "Deferred live work: verification owner needs AC-03-i1 and compatible artifacts. Not executed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover interrupted confirmation and reconcile progress"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred live work: verification owner needs AC-03-i1 and compatible artifacts. Not executed."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Wire named resume scenario through bounded recovery and cleanup",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/test_v09.py",
+        "tests/e2e/new_ui/test_product_financials.py"
+      ],
+      "note": "Prior implementation and verification retained; unchanged in this repair.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover interrupted confirmation and reconcile progress"
+      },
+      "commits": [
+        "9eee988"
+      ],
+      "started_at": "2026-10-20T22:39:48.705Z",
+      "finished_at": "2026-10-20T22:42:30.963Z",
+      "run_id": "orch:1cc9ec55-1b74-569d-aa66-0729d23f575c",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and verification retained; unchanged in this repair."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run fixture-backed recovery selector and cleanup tests",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_v09.py"
+      ],
+      "note": "Previous passing fixture results retained. Live recovery remains unexecuted.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover interrupted confirmation and reconcile progress"
+      },
+      "started_at": "2026-10-20T22:42:30.963Z",
+      "finished_at": "2026-10-20T22:42:30.963Z",
+      "run_id": "orch:1cc9ec55-1b74-569d-aa66-0729d23f575c",
+      "attempt": 1,
+      "checkpoint_note": "Previous passing fixture results retained. Live recovery remains unexecuted."
+    },
+    {
+      "id": "SCN-03-t2",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Execute live recovery scenario and verify cleanup receipts",
+      "status": "blocked",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_v09.py"
+      ],
+      "note": "Deferred live work: verification owner needs AC-03-i1 and run-owned cleanup. Not executed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover interrupted confirmation and reconcile progress"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred live work: verification owner needs AC-03-i1 and run-owned cleanup. Not executed."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Publish revision-pinned attempt-aware financial evidence into combined BOLT packet",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/product_v09_evidence.py"
+      ],
+      "note": "Prior builder implementation completion retained. No actual live packet was published.",
+      "planStep": {
+        "id": "P4",
+        "title": "Publish complete evidence for a single human decision"
+      },
+      "commits": [
+        "22f5b7e"
+      ],
+      "started_at": "2026-10-20T22:42:30.963Z",
+      "finished_at": "2026-10-20T22:44:46.802Z",
+      "run_id": "orch:1cc9ec55-1b74-569d-aa66-0729d23f575c",
+      "attempt": 1,
+      "checkpoint_note": "Prior builder implementation completion retained. No actual live packet was published."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run unit fixture tests rejecting missing, failed, or mismatched packet evidence",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_v09_evidence.py"
+      ],
+      "note": "Previous passing packet tests retained; unchanged in this repair.",
+      "planStep": {
+        "id": "P4",
+        "title": "Publish complete evidence for a single human decision"
+      },
+      "started_at": "2026-10-20T22:44:46.802Z",
+      "finished_at": "2026-10-20T22:44:46.802Z",
+      "run_id": "orch:1cc9ec55-1b74-569d-aa66-0729d23f575c",
+      "attempt": 1,
+      "checkpoint_note": "Previous passing packet tests retained; unchanged in this repair."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Publish deployed-run packet and cleanup evidence for human review",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Deferred live work: verification owner needs passing live attempts and verified cleanup before publication. Not performed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Publish complete evidence for a single human decision"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred live work: verification owner needs passing live attempts and verified cleanup before publication. Not performed."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Bind packet to exact plan revision and existing single-decision review path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/product_v09_evidence.py"
+      ],
+      "note": "Prior implementation and verification retained; unchanged in this repair.",
+      "planStep": {
+        "id": "P4",
+        "title": "Publish complete evidence for a single human decision"
+      },
+      "commits": [
+        "7f7270e"
+      ],
+      "started_at": "2026-10-20T22:44:46.802Z",
+      "finished_at": "2026-10-20T22:45:46.558Z",
+      "run_id": "orch:1cc9ec55-1b74-569d-aa66-0729d23f575c",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and verification retained; unchanged in this repair."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run unit fixture tests for packet revision and decision eligibility",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_v09_evidence.py"
+      ],
+      "note": "Previous passing packet tests retained; unchanged in this repair.",
+      "planStep": {
+        "id": "P4",
+        "title": "Publish complete evidence for a single human decision"
+      },
+      "started_at": "2026-10-20T22:45:46.558Z",
+      "finished_at": "2026-10-20T22:45:46.558Z",
+      "run_id": "orch:1cc9ec55-1b74-569d-aa66-0729d23f575c",
+      "attempt": 1,
+      "checkpoint_note": "Previous passing packet tests retained; unchanged in this repair."
+    },
+    {
+      "id": "SCN-04-t2",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Record human accept/reject decision against exact combined packet revision",
+      "status": "blocked",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Human owner acts after the verification owner publishes the actual packet. No decision claimed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Publish complete evidence for a single human decision"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Human owner acts after the verification owner publishes the actual packet. No decision claimed."
+    },
+    {
+      "id": "AC-01-i1",
+      "kind": "infra",
+      "criterion": "AC-01",
+      "title": "Bind an authorized dated business-case fixture to the deployed browser and CLI checks",
+      "status": "blocked",
+      "covers": [
+        "AC-01-t2",
+        "SCN-01-t2"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/conftest.py"
+      ],
+      "note": "Provider owner and delivery coordinator must establish the authorized source adapter, fixture contract, and target. No live binding or deployment verified.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prove selective imports preserve the financial plan"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Provider owner and delivery coordinator must establish the authorized source adapter, fixture contract, and target. No live binding or deployment verified."
+    },
+    {
+      "id": "AC-02-i1",
+      "kind": "infra",
+      "criterion": "AC-02",
+      "title": "Bind isolated stale, expired, revoked and invalid-period fixtures to deployed checks",
+      "status": "blocked",
+      "covers": [
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4",
+        "SCN-02-t2"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/conftest.py"
+      ],
+      "note": "Delivery coordinator and provider owner must establish protected actor/source fixtures and target configuration. Not performed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject unsafe proposals without changing saved values"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Delivery coordinator and provider owner must establish protected actor/source fixtures and target configuration. Not performed."
+    },
+    {
+      "id": "AC-03-i1",
+      "kind": "infra",
+      "criterion": "AC-03",
+      "title": "Bind a run-owned confirmation and receipt observer for deployed recovery",
+      "status": "blocked",
+      "covers": [
+        "AC-03-t2",
+        "SCN-03-t2"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/conftest.py"
+      ],
+      "note": "Delivery coordinator and provider owner must bind the protected resume fixture, source observer, and deployment access. Not performed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover interrupted confirmation and reconcile progress"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Delivery coordinator and provider owner must bind the protected resume fixture, source observer, and deployment access. Not performed."
+    },
+    {
+      "id": "CI-format-c1",
+      "kind": "code",
+      "criterion": "Required offline CI",
+      "title": "Correct the financial files to match the CI-pinned formatter",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/product_financials.py",
+        "tests/e2e/cli_uplift/test_product_financials.py"
+      ],
+      "note": "Prior formatting repair retained. Supplied controller evidence confirms Offline guards succeeded at 20aec7d99c324de9e8e2a0684911aa9edf40f114.",
+      "planStep": {
+        "id": "P5",
+        "title": "Restore required offline checks without changing behavior"
+      },
+      "started_at": "2026-10-20T23:12:02.957Z",
+      "finished_at": "2026-10-20T23:12:02.957Z",
+      "run_id": "2fc0f6c2-4003-5166-a71b-bc56885abd70",
+      "attempt": 1,
+      "checkpoint_note": "Prior formatting repair retained. Supplied controller evidence confirms Offline guards succeeded at 20aec7d99c324de9e8e2a0684911aa9edf40f114."
+    },
+    {
+      "id": "CI-format-t1",
+      "kind": "test",
+      "criterion": "Required offline CI",
+      "title": "Verify the formatter repair and affected behavior locally",
+      "status": "done",
+      "covers": [
+        "CI-format-c1"
+      ],
+      "files": [
+        ".github/workflows/eval-cli-uplift.yml",
+        "tests/e2e/cli_uplift/test_product_financials.py",
+        "modules/gateway/tests/agentauth/test_actions_observe.py"
+      ],
+      "note": "Previous local verification retained. Supplied controller evidence confirms the offline CI check passed; gateway shard 8 is the separate failure addressed in this batch.",
+      "planStep": {
+        "id": "P5",
+        "title": "Restore required offline checks without changing behavior"
+      },
+      "started_at": "2026-10-20T23:12:02.957Z",
+      "finished_at": "2026-10-20T23:12:02.957Z",
+      "run_id": "2fc0f6c2-4003-5166-a71b-bc56885abd70",
+      "attempt": 1,
+      "checkpoint_note": "Previous local verification retained. Supplied controller evidence confirms the offline CI check passed; gateway shard 8 is the separate failure addressed in this batch."
+    },
+    {
+      "id": "CI-lock-t1",
+      "kind": "test",
+      "criterion": "Required gateway CI",
+      "title": "Isolate the lock-contention deadline from policy-read latency and verify the regression",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/orchestration/test_wave_amendment_postgres.py"
+      ],
+      "note": "Mechanical test-only repair. A controlled slow-policy case failed before the fix; 60 related PostgreSQL amendment tests passed afterward. Real node locks, the two-second contention deadline, and the two-second flow-lock reacquisition assertion remain exercised. Remote CI remains pending.",
+      "planStep": {
+        "id": "P6",
+        "title": "Make lock-contention verification independent of policy-read latency"
+      },
+      "started_at": "2026-10-20T23:49:17.783Z",
+      "finished_at": "2026-10-20T23:49:17.783Z",
+      "run_id": "2fc0f6c2-4003-5166-a71b-bc56885abd70",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical test-only repair. A controlled slow-policy case failed before the fix; 60 related PostgreSQL amendment tests passed afterward. Real node locks, the two-second contention deadline, and the two-second flow-lock reacquisition assertion remain exercised. Remote CI remains pending."
+    }
+  ]
+}
