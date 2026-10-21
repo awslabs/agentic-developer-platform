@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import select
 
 from src.orchestration.dispatch_pass import publish_pending, run_dispatch_pass
-from src.orchestration.models import OrchestrationDecision, OrchestrationFlow, OrchestrationNode
+from src.orchestration.models import OrchestrationDecision, OrchestrationFlow
 from tests.orchestration.test_dispatch_pass import (  # noqa: F401
     FakeSQS,
     _config,
@@ -64,10 +64,7 @@ async def test_next_tick_replays_exact_protected_assignment(session, protected_e
     assert len(decisions) == 1
 
 
-@pytest.mark.parametrize(
-    "change",
-    ["active", "completed", "cancelled", "revoked", "paused", "policy", "digest", "completed_digest", "completed_release", "pending_release"],
-)
+@pytest.mark.parametrize("change", ["active", "completed", "cancelled", "revoked", "paused", "policy", "digest", "completed_digest"])
 async def test_protected_replay_does_not_restart_or_bypass_fences(session, protected_engine, monkeypatch, change):
     from src.orchestration.execution_policy import Decision, DenyReason
 
@@ -78,13 +75,13 @@ async def test_protected_replay_does_not_restart_or_bypass_fences(session, prote
     pending = first.pending[0]
     writer.provision(pending)
     key = {"pk": {"S": f"TENANT#{pending.org_id}"}, "sk": {"S": f"EXEC#{pending.envelope['message_id']}"}}
-    if change in {"active", "completed", "cancelled", "revoked", "completed_digest", "completed_release"}:
+    if change in {"active", "completed", "cancelled", "revoked", "completed_digest"}:
         store.client.update_item(
             TableName=store.table,
             Key=key,
             UpdateExpression="SET #s = :s",
             ExpressionAttributeNames={"#s": "status"},
-            ExpressionAttributeValues={":s": {"S": "completed" if change.startswith("completed_") else change}},
+            ExpressionAttributeValues={":s": {"S": "completed" if change == "completed_digest" else change}},
         )
         if change == "completed_digest":
             store.client.update_item(
@@ -102,52 +99,11 @@ async def test_protected_replay_does_not_restart_or_bypass_fences(session, prote
         monkeypatch.setattr(
             "src.orchestration.policy_admission.authorize_node_dispatch", AsyncMock(return_value=Decision.block(DenyReason.POLICY_EXPIRED, "expired"))
         )
-    if change in {"completed_release", "pending_release"}:
-        # A controller can take over the release and claim after a failed worker
-        # finishes. A terminal worker needs no replay; a pending one must still
-        # refuse a release binding that no longer matches its accepted contract.
-        decision = await session.scalar(select(OrchestrationDecision).where(OrchestrationDecision.kind == "node_dispatched"))
-        dispatch = json.loads(decision.reason)
-        dispatch["dispatch_envelope"]["orchestration"]["release_binding"] = {"retired_worker": True}
-        from src.orchestration.protected_dispatch_recovery import recover_one
-
-        if change == "pending_release":
-            from src.agentauth.bootstrap import envelope_digest
-
-            store.client.update_item(
-                TableName=store.table,
-                Key=key,
-                UpdateExpression="SET envelope_digest = :s",
-                ExpressionAttributeValues={":s": {"S": envelope_digest(dispatch["dispatch_envelope"])}},
-            )
-        if change == "completed_release":
-            assert (
-                await recover_one(
-                    session,
-                    node=await session.get(OrchestrationNode, pending.node_id),
-                    dispatch=dispatch,
-                    envelope=dispatch["dispatch_envelope"],
-                    config=_config(),
-                    store=store,
-                )
-                is None
-            )
-        else:
-            with pytest.raises(ValueError, match="protected_dispatch_release_changed"):
-                await recover_one(
-                    session,
-                    node=await session.get(OrchestrationNode, pending.node_id),
-                    dispatch=dispatch,
-                    envelope=dispatch["dispatch_envelope"],
-                    config=_config(),
-                    store=store,
-                )
-        return
     second = await run_dispatch_pass(session, _config())
     assert second.pending == []
-    if change in {"completed_digest", "completed_release"}:
+    if change == "completed_digest":
         assert second.publish_failed == 0  # A terminal worker has no dispatch to replay.
-    elif change in {"digest", "pending_release"}:
+    elif change == "digest":
         assert second.publish_failed == 1  # Pending dispatches still enforce the digest.
 
 

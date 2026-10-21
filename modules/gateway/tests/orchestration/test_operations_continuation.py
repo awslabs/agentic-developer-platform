@@ -167,6 +167,61 @@ async def test_transfer_preserves_failure_budget_and_attempts(session, retained)
     assert await observed_operations_evidence(session, retained.node, dispatch, controller=True) == (None, "evidence_missing")
 
 
+@pytest.mark.parametrize("invalid_transfer", [False, True])
+async def test_protected_replay_skips_only_validated_controller_transfer(session, retained, monkeypatch, invalid_transfer):
+    from unittest.mock import Mock
+
+    from src.orchestration import dispatch_pass
+    from src.orchestration.protected_dispatch_recovery import recover_one
+
+    await recover(session, retained)
+    if invalid_transfer:
+        retained.claim.active_run_id = "unrelated-controller"
+        await session.commit()
+    dispatch = {
+        "run_id": retained.report.run_id,
+        "attempt": 3,
+        "root_decision_id": "approval",
+        "installation_id": retained.report.installation_id,
+        "provider_repository_id": retained.report.provider_repository_id,
+    }
+    envelope = {
+        "message_id": retained.report.run_id,
+        "tenant_id": retained.node.org_id,
+        "orchestration": {
+            "flow_id": retained.node.flow_id,
+            "node_id": retained.node.id,
+            "attempt": 3,
+            "root_decision_id": "approval",
+        },
+        "source_ref": {
+            "repo": retained.report.repo,
+            "issue": int(str(retained.node.issue_ref).lstrip("#")),
+            "installation_id": retained.report.installation_id,
+            "provider_repository_id": retained.report.provider_repository_id,
+        },
+        "handoff_expect": retained.report.dispatch_metadata["handoff_expect"],
+    }
+    original_checks = AsyncMock(side_effect=ValueError("original dispatch checks still required"))
+    monkeypatch.setattr(dispatch_pass, "_latest_approval_decision_id", original_checks)
+    store = SimpleNamespace(_read=Mock(side_effect=AssertionError("No protected worker read is authorized")))
+    if invalid_transfer:
+        with pytest.raises(ValueError, match="original dispatch checks still required"):
+            await recover_one(
+                session, node=retained.node, dispatch=dispatch, envelope=envelope, config=SimpleNamespace(repo=retained.report.repo), store=store
+            )
+        original_checks.assert_awaited_once()
+    else:
+        assert (
+            await recover_one(
+                session, node=retained.node, dispatch=dispatch, envelope=envelope, config=SimpleNamespace(repo=retained.report.repo), store=store
+            )
+            is None
+        )
+        original_checks.assert_not_awaited()
+    store._read.assert_not_called()
+
+
 @pytest.mark.parametrize("change", ["pause", "halt", "human_failure", "unsettled", "claim_taken", "missing_pr", "revoked", "wrong_persona"])
 async def test_recovery_refuses_changed_authority(session, retained, change):
     from src.agentauth.bootstrap import BootstrapRefusedError
