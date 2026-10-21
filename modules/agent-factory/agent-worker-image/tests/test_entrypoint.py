@@ -4984,6 +4984,85 @@ def test_failed_story_report_is_recorded_before_the_terminal_failure():
     assert recorded == [json.loads(body)["report"]]
 
 
+@pytest.mark.parametrize("mode", ["failed", "aborted", "missing", "invalid", "oversized", "unreadable", "report-refused", "terminal-refused", "complete"])
+def test_operations_main_captures_report_before_cleanup(monkeypatch, tmp_path, mode):
+    """A real runtime report survives a nonzero exit and remains a failed attempt."""
+    import entrypoint
+    from lib import mediated_github
+
+    envelope = {**SAMPLE_ENVELOPE, "persona": "operations",
+                "orchestration": {"node_id": "node-1", "executor_role": "operate"}}
+    monkeypatch.setenv("QUEUE_URL", "https://sqs.us-east-1.amazonaws.com/123/test-queue")
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    monkeypatch.setenv("ADP_ENGINE_OPERATIONS_EXECUTOR", "true")
+    monkeypatch.setattr(entrypoint, "_receive_one_message", lambda *_: (json.dumps(envelope), "receipt"))
+    monkeypatch.setattr(entrypoint, "_protected_worker", lambda: True)
+    monkeypatch.setattr(entrypoint, "_already_completed", lambda *a, **kw: False)
+    monkeypatch.setattr(entrypoint, "VisibilityHeartbeat", MagicMock())
+    monkeypatch.setattr(entrypoint, "WORK_DIR", tmp_path / "repo")
+    monkeypatch.setattr(entrypoint, "run_cmd", MagicMock(return_value=MagicMock(stdout="", stderr="", returncode=0)))
+    monkeypatch.setattr(mediated_github, "materialize_repository", MagicMock(return_value={"remote_head": "a" * 40}))
+    monkeypatch.setattr(entrypoint.subprocess, "run", _subprocess_side_effect_fresh_branch)
+    monkeypatch.setattr(entrypoint, "_resolve_abort_outcome", lambda *a: "aborted" if mode == "aborted" else None)
+    monkeypatch.setattr(entrypoint.run_report, "begin_delivery", MagicMock())
+    status = MagicMock(return_value=True)
+    monkeypatch.setattr(entrypoint, "update_invocation_status", status)
+    events = []
+    report_paths = []
+    report = "Operations story ended without a success result (error_max_turns). Last assistant text: waiting for workflow"
+
+    def execute(command, **options):
+        assert command == ["node", "/app/dist/operations-story-entry.js"]
+        path = Path(options["env"]["ADP_OPERATIONS_REPORT_FILE"])
+        report_paths.append(path)
+        assert path.stat().st_mode & 0o777 == 0o600
+        if mode == "missing":
+            path.unlink()
+        elif mode == "unreadable":
+            path.write_bytes(b"\xff")
+        else:
+            path.write_text("not json" if mode == "invalid" else json.dumps({"report": "x" * 12001 if mode == "oversized" else report}))
+        return MagicMock(returncode=0 if mode in {"complete", "aborted"} else 1, stdout="", stderr="")
+
+    def record(text):
+        assert not report_paths[0].exists(), "capture must survive temporary directory cleanup"
+        events.append(("report", text))
+        if mode == "report-refused":
+            raise entrypoint.run_report.RunReportError("run_report_http_503")
+
+    def terminal(outcome, **fields):
+        events.append(("terminal", outcome, fields))
+        if mode == "terminal-refused":
+            raise entrypoint.run_report.RunReportError("run_report_http_503")
+
+    monkeypatch.setattr("lib.agent_process.run_agent", execute)
+    monkeypatch.setattr(entrypoint.run_report, "operations_report", record)
+    monkeypatch.setattr(entrypoint.run_report, "terminal", terminal)
+    monkeypatch.setattr(entrypoint, "_delete_message", lambda *a: events.append(("ack",)))
+    exit_code = entrypoint.main()
+    has_report = mode not in {"missing", "invalid", "oversized", "unreadable"}
+    expected = [("report", report)] if has_report else []
+    if mode == "complete":
+        expected += [("terminal", "complete", {}), ("ack",)]
+    else:
+        expected += [("terminal", "failed", {"failure": {"category": "cancelled" if mode == "aborted" else "unknown", "exit_code": 0 if mode == "aborted" else 1}})]
+        if mode != "terminal-refused":
+            expected.append(("ack",))
+    assert events == expected
+    assert exit_code == (entrypoint.AGENT_EXIT_RETRYABLE if mode == "terminal-refused" else 0 if mode == "complete" else 1)
+    terminal_status = [c for c in status.call_args_list if c.args[2] in {"complete", "failed"}]
+    if mode == "terminal-refused":
+        assert terminal_status == []
+    elif mode == "complete":
+        assert len(terminal_status) == 1 and terminal_status[0].args[2] == "complete"
+    else:
+        assert len(terminal_status) == 1 and terminal_status[0].args[2] == "failed"
+        assert terminal_status[0].kwargs["error_message"] == (
+            "Operations worker did not complete; report recorded" if has_report and mode != "report-refused"
+            else "Operations report unavailable"
+        )
+
+
 @pytest.mark.parametrize("persona", ["agent-codex-developer", "agent-codex-architect"])
 @pytest.mark.parametrize("budget,recorded", [(True, True), (True, False), (False, True)])
 def test_native_codex_failure_selects_first_terminal_outcome(monkeypatch, tmp_path, persona, budget, recorded):

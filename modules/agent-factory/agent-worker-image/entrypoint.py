@@ -3125,7 +3125,7 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
                 report_file.touch(mode=0o600)
                 agent_env["ADP_OPERATIONS_REPORT_FILE"] = str(report_file)
             result = run_agent(command, **run_options)
-            if operations_story and result.returncode == 0:
+            if operations_story:
                 try:
                     with report_file.open("r", encoding="utf-8") as source:
                         operations_report = source.read(24577)
@@ -3247,13 +3247,14 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
         return result.returncode or 1
 
     if operations_story:
+        report_recorded = False
         try:
             if result.returncode != 0 or abort_outcome is not None:
                 # The runtime now leaves a bounded report even when it fails (turn
                 # cap, SDK error, missing final text). Record it so the engine's
                 # retry and the operator see what the story attempted instead of
                 # an empty "unknown" failure.
-                record_failed_operations_report(run_report, operations_report, persona=persona, run_id=message_id)
+                report_recorded = record_failed_operations_report(run_report, operations_report, persona=persona, run_id=message_id)
                 raise ValueError("operations worker did not complete")
             validated = validated_operations_report(operations_report or "", persona=persona, run_id=message_id)
             run_report.operations_report(validated)
@@ -3262,13 +3263,14 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
             _delete_message(queue_url, region, receipt_handle)
             return 0
         except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
-            logger.warning("Operations report unavailable: %s", type(exc).__name__)
+            error = "Operations worker did not complete; report recorded" if report_recorded else "Operations report unavailable"
+            logger.warning("%s: %s", error, type(exc).__name__)
             try:
                 run_report.terminal("failed", failure=operations_failure_details(result, aborted=abort_outcome is not None))
             except run_report.RunReportError as report_error:
                 logger.warning("Operations failure report deferred: %s", report_error.code)
                 return AGENT_EXIT_RETRYABLE
-            update_invocation_status(message_id, arrived_at, "failed", error_message="Operations report unavailable")
+            update_invocation_status(message_id, arrived_at, "failed", error_message=error)
             _delete_message(queue_url, region, receipt_handle)
             return 1
         except run_report.RunReportError as exc:
