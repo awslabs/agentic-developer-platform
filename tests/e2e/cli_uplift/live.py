@@ -23,7 +23,15 @@ from urllib.parse import quote
 
 from tests.e2e.product_onboarding.product_profile_api import PROTECTED_SELECTIONS
 
-from . import assistant_fault_control, bundle, cleanup, config, product_release
+from . import (
+    assistant_fault_control,
+    bundle,
+    cleanup,
+    config,
+    product_profile_recovery,
+    product_release,
+    statestore,
+)
 from . import ports as ports_module
 
 
@@ -1200,6 +1208,25 @@ def _journey(ssm, cfg, install, journeys=None, *, fault_controller=None):
 
         def drive(instance_id, ctx):
             payload = _journey_payload(cfg, ctx)
+            if purpose.startswith("product_profile_"):
+                owner = ctx["document"].get("product_actor_session") or {}
+                fixture = ctx.get("product_profile") or {}
+                if (
+                    not owner.get("session_ref")
+                    or fixture.get("tenant_id") != owner.get("org_id")
+                    or fixture.get("login_user_id") != owner.get("user_id")
+                ):
+                    raise ports_module.PortError(
+                        "Product CLI has no verified owner session"
+                    )
+                payload.update(
+                    session_ref=owner["session_ref"],
+                    work_dir=bundle.REMOTE_DIR + "/product-actor",
+                    cli_path=owner.get("cli_path", ""),
+                    test_user_id=owner["user_id"],
+                    org_id=owner["org_id"],
+                    product_profile=fixture,
+                )
             if purpose in {
                 "hosted_coding",
                 "hosted_chat",
@@ -1266,6 +1293,152 @@ def _journey(ssm, cfg, install, journeys=None, *, fault_controller=None):
         return drive
 
     return resolve
+
+
+def _retain_product_session(cfg, store, ssm):
+    def retain(ctx):
+        if store is None:
+            raise ports_module.PortError(
+                "Product cancellation needs private durable state"
+            )
+        from tests.e2e.product_onboarding import product_sessions
+
+        product_sessions.retain(cfg, ctx, store, ssm)
+
+    return retain
+
+
+def _product_profile_owner(cfg, worker, aws, ssm, store):
+    def prepare(ctx):
+        run_id = ctx["evaluation_id"]
+        manifest = ctx["manifest"]
+        instance_id = ctx["document"].get("instance_id")
+        bootstrap = ctx["document"].get("session") or {}
+        release = (ctx.get("preflight") or {}).get("product_release_check") or {}
+        foreign_name = f"{run_id}-admin@adp-eval.example"
+        if (
+            not isinstance(run_id, str)
+            or not re.fullmatch(r"adp-e2e-[0-9]{8}-[0-9]{6}-[a-f0-9]{6}", run_id)
+            or store is None
+            or not isinstance(cfg.get("product_run_id"), str)
+            or not re.fullmatch(
+                r"product-[1-9][0-9]{0,19}-[1-9][0-9]{0,5}", cfg["product_run_id"]
+            )
+            or ctx["document"].get("product_run_id") != cfg["product_run_id"]
+            or not isinstance(manifest, cleanup.Manifest)
+            or manifest.prefix != run_id
+            or manifest.on_change is None
+            or not instance_id
+            or not any(
+                entry["kind"] == "ec2_instance"
+                and entry["id"] == instance_id
+                and entry.get("account") == str(cfg.get("platform_account"))
+                and entry.get("region") == cfg.get("region")
+                for entry in manifest.outstanding()
+            )
+            or bootstrap.get("session_ref") != bundle.REMOTE_DIR + "/session.json"
+            or not bootstrap.get("user_id")
+            or not bootstrap.get("org_id")
+            or bootstrap.get("created_username") != foreign_name
+            or not any(
+                entry["kind"] == "cognito_user"
+                and entry["id"] == f"{cfg['cognito_user_pool_id']}/{foreign_name}"
+                and entry.get("account") == str(cfg["platform_account"])
+                and entry.get("region") == cfg["region"]
+                for entry in manifest.outstanding()
+            )
+            or not ctx.get("expected_hashes", {}).get("adp-product.py")
+            or release.get("source_revision") != cfg.get("expected_revision")
+            or not re.fullmatch(
+                r"[a-f0-9]{40}", str(release.get("workflow_revision", ""))
+            )
+            or type(release.get("run_attempt")) is not int
+            or release["run_attempt"] < 1
+        ):
+            raise ports_module.PortError(
+                "Product CLI requires pinned release, durable workspace and authenticated bootstrap"
+            )
+        workspace_id = (
+            run_id
+            + "-product-"
+            + hashlib.sha256((run_id + ":product-workspace").encode()).hexdigest()[:24]
+        )
+        base = {
+            "evaluation_id": run_id,
+            "instance_id": instance_id,
+            "gateway_url": cfg["gateway_url"],
+            "platform_account": str(cfg["platform_account"]),
+            "region": cfg["region"],
+            "work_dir": bundle.REMOTE_DIR,
+            "session_ref": bootstrap["session_ref"],
+            "product_cases": "api_product_lifecycle",
+            "product_workspace_id": workspace_id,
+        }
+        from tests.e2e.product_onboarding import product_sessions
+
+        product_sessions.retain(cfg, ctx, store, ssm)
+        workspace = worker(instance_id, "product_workspace", base, manifest=manifest)
+        ctx["product_workspace_evidence"] = workspace
+        fixtures = _admin_fixtures(aws, cfg, product_workspace_id=workspace_id)(ctx)
+        manifest.record(
+            "adp_user_email",
+            workspace_id + f"/{run_id}-product-admin@adp-eval.example",
+            account=str(cfg["platform_account"]),
+            region=cfg["region"],
+        )
+        actor = worker(
+            instance_id,
+            "product_actor",
+            {
+                **base,
+                **fixtures,
+                "work_dir": bundle.REMOTE_DIR + "/product-actor",
+                "product_team_id": workspace["team_id"],
+                "cognito_user_pool_id": cfg["cognito_user_pool_id"],
+                "expected_hashes": ctx["expected_hashes"],
+                "login_required": True,
+                "admin_challenges_required": True,
+                "admin_setup_required": False,
+            },
+            manifest=manifest,
+        )
+        owner = actor.get("session") or {}
+        if (
+            actor.get("success") is not True
+            or owner.get("created_username")
+            != f"{run_id}-product-admin@adp-eval.example"
+            or owner.get("session_ref")
+            != bundle.REMOTE_DIR + "/product-actor/session.json"
+            or owner.get("org_id") != workspace_id
+            or not owner.get("user_id")
+            or owner.get("user_id") == bootstrap["user_id"]
+            or not owner.get("cli_path")
+        ):
+            raise ports_module.PortError(
+                "Product CLI actor did not match its owned workspace"
+            )
+        manifest.record(
+            "adp_user",
+            workspace_id + "/" + owner["user_id"],
+            account=str(cfg["platform_account"]),
+            region=cfg["region"],
+        )
+        ctx["document"]["product_actor_session"] = owner
+        product_sessions.retain(cfg, ctx, store, ssm, owner=True)
+        if bootstrap["org_id"] == workspace_id:
+            raise ports_module.PortError("Product CLI foreign actor is not run-owned")
+        fixture = {
+            "owned_mutations_authorized": True,
+            "tenant_id": workspace_id,
+            "login_user_id": owner["user_id"],
+            "foreign_tenant_id": bootstrap["org_id"],
+            "foreign_user_id": bootstrap["user_id"],
+            "foreign_session_ref": bootstrap["session_ref"],
+        }
+        ctx["product_profile"] = fixture
+        return fixture
+
+    return prepare
 
 
 def _journey_payload(cfg, ctx):
@@ -1508,7 +1681,7 @@ def _vault_token(ssm, instance_id, document):
     return (payload or {}).get("access_token") or ""
 
 
-def _deleters(aws, cfg, http=None, ssm=None):
+def _deleters(aws, cfg, http=None, ssm=None, product_store=None):
     """Live deletions, keyed by resource kind, scoped to the resource's account.
 
     Every kind the manifest can hold must appear, because `cleanup.sweep()` treats
@@ -2013,16 +2186,18 @@ def _deleters(aws, cfg, http=None, ssm=None):
                 separator != "/"
                 or not re.fullmatch(r"adp-e2e-[0-9]{8}-[0-9]{6}-[a-f0-9]{6}", prefix)
                 or not re.fullmatch(re.escape(prefix) + r"-product-[a-f0-9]{24}", org)
-                or email != f"{prefix}-product-user@adp-eval.example"
+                or email
+                not in {
+                    f"{prefix}-product-user@adp-eval.example",
+                    f"{prefix}-product-admin@adp-eval.example",
+                }
                 or not token
                 or (
                     account is not None and str(account) != str(cfg["platform_account"])
                 )
                 or (region is not None and region != cfg["region"])
             ):
-                raise ports_module.PortError(
-                    "Product ordinary user ownership is unavailable"
-                )
+                raise ports_module.PortError("Product user ownership is unavailable")
             url = (
                 cfg["gateway_url"].rstrip("/")
                 + "/api/admin/identity/organizations/"
@@ -2037,9 +2212,7 @@ def _deleters(aws, cfg, http=None, ssm=None):
                 or not isinstance(listing, dict)
                 or not isinstance(listing.get("users"), list)
             ):
-                raise ports_module.PortError(
-                    "Product ordinary user inventory is unavailable"
-                )
+                raise ports_module.PortError("Product user inventory is unavailable")
             matched = [
                 row
                 for row in listing["users"]
@@ -2051,9 +2224,7 @@ def _deleters(aws, cfg, http=None, ssm=None):
                 or row.get("org_id") != org
                 for row in matched
             ):
-                raise ports_module.PortError(
-                    "Product ordinary user identity is ambiguous"
-                )
+                raise ports_module.PortError("Product user identity is ambiguous")
             if not matched:
                 return
             user_id = matched[0]["id"]
@@ -2064,9 +2235,7 @@ def _deleters(aws, cfg, http=None, ssm=None):
                 expect=None,
             )
             if delete_status not in (200, 202, 204, 404):
-                raise ports_module.PortError(
-                    "Product ordinary user deletion was refused"
-                )
+                raise ports_module.PortError("Product user deletion was refused")
             status, after = http.get(url, token=token, expect=None)
             if (
                 status != 200
@@ -2078,9 +2247,7 @@ def _deleters(aws, cfg, http=None, ssm=None):
                     for row in after["users"]
                 )
             ):
-                raise ports_module.PortError(
-                    "Product ordinary user deletion was not observed"
-                )
+                raise ports_module.PortError("Product user deletion was not observed")
 
         return delete
 
@@ -2254,6 +2421,26 @@ def _deleters(aws, cfg, http=None, ssm=None):
         # the report and the durable state are built from.
         cached = {}
         if ctx is not None:
+            administrator = ctx["document"].get("session") or {}
+            if (
+                product_store is not None
+                and any(
+                    entry["kind"] == "adp_user"
+                    and entry["id"]
+                    == administrator.get("org_id", "")
+                    + "/"
+                    + administrator.get("user_id", "")
+                    and entry.get("prefix") == ctx["evaluation_id"]
+                    for entry in ctx["manifest"].outstanding()
+                )
+                and administrator.get("created_username")
+                == f"{ctx['evaluation_id']}-admin@adp-eval.example"
+            ):
+                from tests.e2e.product_onboarding import product_sessions
+
+                ctx["product_recovery_session"] = product_sessions.restore(
+                    cfg, ctx, product_store
+                )
             document = ctx["document"].get("session") or {}
             if document:
                 # Non-secret fields come straight from the document; only the token
@@ -2301,7 +2488,11 @@ def _deleters(aws, cfg, http=None, ssm=None):
             "bedrock_destination": delete_destination(http, session),
             "assistant_session": unsupported("assistant_session"),
             "assistant_worker": unsupported("assistant_worker"),
-            "product_fixture": unsupported("product_fixture"),
+            "product_fixture": product_profile_recovery.build(
+                cfg, aws, http, ctx, product_store
+            )
+            if ctx is not None and product_store is not None
+            else unsupported("product_fixture"),
             # Historical E18 evidence remains a real cleanup obligation. The
             # admin session above is not the ordinary resource owner's session;
             # never guess ownership or treat an unimplemented delete as success.
@@ -2331,6 +2522,9 @@ def wire(cfg, supplied=None, *, journeys=None):
     http = supplied.get("http") or base["http"]
     ssm = supplied.get("ssm") or ports_module.SsmPort(aws)
     install = _install_bundle(ssm, aws, cfg)
+    product_store = (
+        statestore.default_store(cfg, aws) if cfg.get("product_run_id") else None
+    )
 
     resolved = {
         "aws": aws,
@@ -2341,6 +2535,10 @@ def wire(cfg, supplied=None, *, journeys=None):
         # rather than from a public health field the product does not publish.
         "deployed_revision": _deployed_revision(aws, http, cfg),
         "product_release_evidence": lambda: product_release.observe(cfg, aws),
+        "prepare_product_profile": _product_profile_owner(
+            cfg, _run_worker(ssm, cfg, install), aws, ssm, product_store
+        ),
+        "retain_product_session": _retain_product_session(cfg, product_store, ssm),
         "wait_online": _wait_online(aws),
         "ssm_reachable": lambda: True,
         "install_bundle": install,
@@ -2353,7 +2551,7 @@ def wire(cfg, supplied=None, *, journeys=None):
         "harness_auth_helper": _read_harness_helper,
         # `ssm` so the API deleters can resolve the session token off the instance
         # before the sweep terminates it. See `_vault_token`.
-        "deleters": _deleters(aws, cfg, http, ssm),
+        "deleters": _deleters(aws, cfg, http, ssm, product_store),
         # R1: journeys are the SAME transport as every other remote step. There is
         # no separate driver layer to leave unpopulated: a case's purpose either
         # has a shipped script (`bundle.purposes()`) or `require_purpose()` names

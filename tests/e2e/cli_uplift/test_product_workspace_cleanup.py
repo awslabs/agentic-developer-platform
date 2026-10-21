@@ -77,12 +77,12 @@ def archived(monkeypatch):
         "duplicate",
         "unconfirmed",
         "wrong_account",
+        "wrong_region",
     ],
 )
-def test_run_owned_ordinary_user_intent_is_retired_by_verified_email(
-    monkeypatch, change
-):
-    email = RUN_ID + "-product-user@adp-eval.example"
+@pytest.mark.parametrize("role", ["user", "admin"])
+def test_run_owned_user_intent_is_retired_by_verified_email(monkeypatch, change, role):
+    email = RUN_ID + "-product-" + role + "@adp-eval.example"
 
     class UserAPI:
         def __init__(self):
@@ -129,13 +129,15 @@ def test_run_owned_ordinary_user_intent_is_retired_by_verified_email(
         "duplicate",
         "unconfirmed",
         "wrong_account",
+        "wrong_region",
     }:
-        with pytest.raises(ports.PortError, match="ordinary user"):
+        with pytest.raises(ports.PortError, match="Product user"):
             deleters["adp_user_email"](
                 intent,
                 account="000000000001"
                 if change == "wrong_account"
                 else cfg["platform_account"],
+                region="us-west-2" if change == "wrong_region" else cfg["region"],
             )
     else:
         deleters["adp_user_email"](intent)

@@ -195,28 +195,40 @@ checks out reviewed main and uses the accepted served target, never a local CLI
 installation as acceptance evidence.
 
 Required non-secret inputs are the accepted 40-character `expected_revision`,
-the protected `target_environment`, resource `environment`, `region`, and the
-`product-profile` suite selection. The protected environment supplies
-`CLI_UPLIFT_EVAL_BINDINGS_JSON` and `CLI_UPLIFT_EVAL_GATEWAY_CATALOG`, the
-scoped OIDC role, gateway release receipt/runtime observations, and the
-run-owned `product_profile` fixture authority (matching tenant/login user;
-for denial/retry, a distinct foreign session binding). Never put target
-identities, credentials, fixture references or evidence in the public
-`fixtures_json` input or in this document. The journey also requires a durable
-run-owned manifest and an authorized Product removal operation: archive retains
-the record. The default `product_fixture` cleanup handler explicitly refuses
-removal and has `available = False`, so registration alone cannot admit Product
-mutation. The protected integration must replace it with an authorized,
-absence-verifying callback through the existing `deleters(cfg, ctx)` factory.
-The journey resolves that factory and blocks before Product mutation until
-retention-compatible removal is supplied.
+the protected `target_environment`, resource `environment`, `region`, the
+`product-profile` suite selection, and the parent `product_run_id` from the
+same accepted Gateway dispatch. The protected environment supplies
+`CLI_UPLIFT_EVAL_BINDINGS_JSON`, `CLI_UPLIFT_EVAL_GATEWAY_CATALOG`,
+`CLI_UPLIFT_EVAL_STATE_BUCKET`, `CLI_UPLIFT_EVAL_INTERNAL_INVOKE_URL`,
+`AWS_CLI_UPLIFT_EVAL_ROLE_ARN`, and gateway release receipt/runtime observations.
+The `CLI_UPLIFT_EVAL_STATE_KMS_KEY_ID` is used when configured. The maintained
+workflow creates the Product workspace and owner from the disposable host with
+the authenticated run-owned bootstrap administrator; the bootstrap's separate
+tenant is the foreign identity for denial/retry. It verifies their server-side
+identities and retains both sessions in encrypted private state before Product
+mutation. There is no pre-provisioned `product_profile` binding to supply.
+Never put target identities, credentials, fixture references or evidence in the
+public `fixtures_json` input or in this document.
+
+Before create, the evaluator persists the Product's original tenant, actor,
+source revision and idempotency key in its durable run-owned manifest. The
+production `deleters(cfg, ctx)` factory uses the reviewed protected Gateway
+Product-fixture retirement route under the scoped evaluator role; the same
+identity and key reconcile a lost create response after instance termination.
+It checks the current Product, revisions, changes and owner listing are absent
+before marking cleanup complete. Archive is not removal. Missing state, a
+mismatched actor, a denied retirement, or a visible historical route keeps the
+fixture outstanding and the result failed. The recovery job uses the same
+protected state and scope, with no new manual setup or test-only callback.
 
 With `--out-dir "$EVAL_OUT_DIR"`, the sanitized result is
 `$EVAL_OUT_DIR/report.json` and the JUnit result is
 `$EVAL_OUT_DIR/results.xml`. The separate mode-0600
 `$EVAL_OUT_DIR/product-profile-cli.private.json` contains Product CLI command
-arguments, JSON outputs, exit codes, attempt IDs, API readback, pinned hashes
-and cleanup status; the durable recovery state/manifest is private under
+arguments, JSON outputs, exit codes, every recorded attempt, independent API
+readback, pinned hashes, Product retirement receipt, reconciliation attempts and
+cleanup results. Missing, failed, foreign, or stale proof leaves that private
+report incomplete; the durable recovery state/manifest is private under
 `$EVAL_STATE_DIR`. The public workflow artifact still contains only sanitized
 files. When a protected V03 call supplies a matching Product run ID,
 the evaluator retains the private CLI report in its encrypted, scoped state bucket. The Gateway packet

@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 
 import common
-from capability_contrast import _write_session, ordinary_session
+from capability_contrast import _write_session
 from product_profile_proxy import drop_product_response
 
 
@@ -352,13 +352,19 @@ def run_denial_retry(config, cli, foreign_cli, readback, fault_client, evidence)
 
 def execute_denial_retry(config, evidence):
     fixture = config.get("product_profile") or {}
+    work_dir = Path(config["work_dir"])
+    foreign_ref = str(work_dir.parent / "session.json")
     common.require(
-        fixture.get("foreign_fixture_name") and fixture.get("foreign_tenant_id"),
-        "A protected foreign Product session reference is required",
+        work_dir.name == "product-actor"
+        and fixture.get("foreign_session_ref") == foreign_ref
+        and fixture.get("foreign_tenant_id")
+        and fixture.get("foreign_user_id")
+        and fixture["foreign_tenant_id"] != config.get("org_id"),
+        "A distinct run-owned foreign Product session reference is required",
     )
     admin = common.session_tokens(config)
-    foreign = ordinary_session(
-        config, {"ordinary_fixture_name": fixture["foreign_fixture_name"]}
+    foreign = common.session_tokens(
+        {**config, "work_dir": str(work_dir.parent), "session_ref": foreign_ref}
     )
     _status, identity = common.api(
         config, "/auth/cli/admin-session", foreign["access_token"]

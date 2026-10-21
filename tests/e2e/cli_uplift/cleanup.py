@@ -345,12 +345,18 @@ def sweep(manifest, deleters, *, prefix=None):
     entries = manifest.outstanding()
     product_run = any(
         entry["kind"] == "product_fixture"
+        or (
+            entry["kind"] == "adp_user_email"
+            and entry["id"].endswith(f"/{prefix}-product-admin@adp-eval.example")
+        )
         for entry in manifest.read().get("resources", [])
     )
     if product_run:
         entries.sort(
             key=lambda entry: (
-                len(ORDER)
+                -1
+                if entry["kind"] == "product_fixture"
+                else len(ORDER)
                 if entry["kind"] in {"secret", "cognito_user"}
                 else ORDER.index(entry["kind"]),
                 entry["kind"] == "adp_user"
@@ -393,9 +399,19 @@ def sweep(manifest, deleters, *, prefix=None):
                 for resource in manifest.outstanding()
             )
         )
+        owner_registration_pending = kind == "adp_org" and any(
+            resource["kind"] == "adp_user_email"
+            and resource["id"]
+            == f"{identifier}/{prefix}-product-admin@adp-eval.example"
+            and owned(resource, prefix)
+            and resource.get("account") == entry.get("account")
+            and resource.get("region") == entry.get("region")
+            for resource in manifest.outstanding()
+        )
         if (
             actor_cleanup_pending
             or administrator_needed
+            or owner_registration_pending
             or any(
                 (
                     kind == "ec2_instance"

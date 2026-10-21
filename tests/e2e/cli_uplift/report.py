@@ -476,6 +476,14 @@ def product_cli_report(document, attempts, cleanup_outstanding=()):
             continue
         observed = [item for item in attempts if item.get("case_id") == case_id]
         proof = observed[-1] if observed else {}
+        receipt = proof.get("retirement_receipt") or {}
+        if any(
+            not isinstance(item.get("attempt_id"), str)
+            or not item["attempt_id"].startswith(document["evaluation_id"] + "-a")
+            or item.get("requirements_revision") != document.get("expected_revision")
+            for item in observed
+        ):
+            failures.append(f"{case_id} has an unbound CLI attempt")
         if case["status"] != cases.PASSED:
             failures.append(f"{case_id} is {case['status']}")
         elif (
@@ -488,6 +496,22 @@ def product_cli_report(document, attempts, cleanup_outstanding=()):
                     or not isinstance(proof.get("owned_product"), dict)
                     or not proof["owned_product"].get("product_id")
                     or not proof["owned_product"].get("project_id")
+                    or not isinstance(proof.get("retirement_receipt"), dict)
+                    or receipt.get("run_id") != document["evaluation_id"]
+                    or receipt.get("fixture_removed") is not True
+                    or type(receipt.get("cleanup_revision")) is not int
+                    or receipt["cleanup_revision"] < 1
+                    or any(
+                        receipt.get(field) != proof["owned_product"].get(field)
+                        for field in ("product_id", "project_id")
+                    )
+                    or not isinstance(proof.get("recovery_attempts"), list)
+                    or any(
+                        not isinstance(attempt, dict)
+                        or attempt.get("state")
+                        not in ("reconcile_started", "reconcile_received")
+                        for attempt in proof["recovery_attempts"]
+                    )
                     or not any(
                         isinstance(result, dict)
                         and result.get("kind") == "product_fixture"
@@ -503,9 +527,14 @@ def product_cli_report(document, attempts, cleanup_outstanding=()):
                     or not proof.get("installed_hashes")
                     or any(
                         not isinstance(event, dict)
-                        or not event.get("argv")
+                        or not isinstance(event.get("argv"), list)
+                        or len(event["argv"]) < 4
+                        or event["argv"][:2] != ["adp", "product"]
+                        or event["argv"][-1] != "--json"
+                        or event.get("actor") not in ("owner", "foreign")
                         or type(event.get("exit_code")) is not int
                         or not isinstance(event.get("output"), dict)
+                        or event["output"].get("status") not in ("ok", "failed")
                         for event in proof.get("cli_events") or []
                     )
                 )
@@ -515,6 +544,16 @@ def product_cli_report(document, attempts, cleanup_outstanding=()):
                 and (
                     len(proof.get("cli_events") or []) < 6
                     or len(proof.get("api_readback") or []) < 5
+                    or not isinstance(proof.get("owned_product"), dict)
+                    or any(
+                        not isinstance(readback, dict)
+                        or readback.get("status") != 200
+                        or any(
+                            readback.get(field) != proof["owned_product"].get(field)
+                            for field in ("product_id", "project_id")
+                        )
+                        for readback in proof.get("api_readback") or []
+                    )
                 )
             )
             or (

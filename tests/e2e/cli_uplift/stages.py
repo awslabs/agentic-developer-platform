@@ -633,7 +633,8 @@ def install_auth_stage(cfg, ports):
         #
         # Selected, not merely present in the matrix: a BLOCKED or already-passed
         # E02 must not create identities nothing will use.
-        challenges = selected(ctx, "E02")
+        product_owner = selected(ctx, "PR03-C01")
+        challenges = selected(ctx, "E02") or product_owner
         fixtures = ports["admin_fixtures"](ctx) if challenges else {}
         if fixtures.get("created_username"):
             # Published before the worker runs so a failed login still reports
@@ -693,6 +694,8 @@ def install_auth_stage(cfg, ports):
         # immediately on return, which is the earliest moment it is knowable.
         for kind, identifier in evidence.get("resources") or []:
             ctx["manifest"].record(kind, identifier, detail={"case": "E02"})
+        if product_owner and ports.get("retain_product_session"):
+            ports["retain_product_session"](ctx)
 
         # E01: discovery/download unauthenticated, executable install, hashes match.
         install = evidence.get("install") or {}
@@ -1094,8 +1097,14 @@ def journeys_stage(cfg, ports):
                         },
                     )
                     continue
-                fixture = cfg.get("product_profile") or {}
-                session = ctx["document"].get("session") or {}
+                if case_id == "PR03-C01" and ports.get("prepare_product_profile"):
+                    ports["prepare_product_profile"](ctx)
+                fixture = ctx.get("product_profile") or cfg.get("product_profile") or {}
+                session = (
+                    ctx["document"].get("product_actor_session")
+                    or ctx["document"].get("session")
+                    or {}
+                )
                 require(
                     fixture.get("owned_mutations_authorized") is True
                     and fixture.get("tenant_id") == session.get("org_id")
@@ -1114,11 +1123,19 @@ def journeys_stage(cfg, ports):
                     "tenant_id": fixture["tenant_id"],
                     "name": "Owned Product " + ctx["evaluation_id"],
                     "create_key": "create_" + ctx["evaluation_id"],
+                    "idempotency_key": "create_" + ctx["evaluation_id"],
+                    "actor_id": session["user_id"],
+                    "source_revision": cfg["expected_revision"],
+                    "instance_id": instance,
+                    "actor_secret_id": f"adp/cli-uplift-eval/{ctx['evaluation_id']}-product-fixtures",
+                    "actor_cognito_id": f"{cfg['cognito_user_pool_id']}/{ctx['evaluation_id']}-product-admin@adp-eval.example",
                 }
                 ctx["manifest"].record_diagnostic(case_id, plan)
                 ctx["manifest"].record(
                     "product_fixture",
                     ctx["evaluation_id"],
+                    account=str(cfg["platform_account"]),
+                    region=cfg["region"],
                     detail=plan,
                 )
             if (
@@ -1728,18 +1745,29 @@ def cleanup_stage(cfg, ports):
     """Delete exactly what this run created, by recorded ID."""
 
     def run(ctx):
-        if ctx["fault"] == "cleanup_failure":
-            if selected(ctx, "PR03-C03"):
-                record_selected(ctx, "PR03-C03", cases.FAILED, {"cleanup": "failed"})
-                ctx["document"].setdefault("product_cli_attempts", []).append(
+        cleanup_attempt = None
+        if selected(ctx, "PR03-C03"):
+            cleanup_attempt = {
+                "case_id": "PR03-C03",
+                "attempt_id": ctx["attempt_id"],
+                "requirements_revision": cfg.get("expected_revision"),
+                "status": "failed",
+                "cleanup_results": [],
+            }
+            ctx["document"].setdefault("product_cli_attempts", []).append(
+                cleanup_attempt
+            )
+            if ctx["manifest"].on_change is not None:
+                ctx["manifest"].record_diagnostic(
+                    "PR03-C03:" + ctx["attempt_id"],
                     {
-                        "case_id": "PR03-C03",
+                        "evaluation_id": ctx["evaluation_id"],
                         "attempt_id": ctx["attempt_id"],
-                        "requirements_revision": cfg.get("expected_revision"),
-                        "status": "failed",
-                        "cleanup_results": [],
-                    }
+                    },
                 )
+        if ctx["fault"] == "cleanup_failure":
+            if cleanup_attempt is not None:
+                record_selected(ctx, "PR03-C03", cases.FAILED, {"cleanup": "failed"})
             return False
         # `ctx` is passed so the connection deleter can use this run's own
         # authenticated session and check ownership before deleting (R8).
@@ -1749,7 +1777,7 @@ def cleanup_stage(cfg, ports):
         ctx["document"]["cleanup_results"] = [
             {"kind": r["kind"], "status": r["status"]} for r in results
         ]
-        if selected(ctx, "PR03-C03"):
+        if cleanup_attempt is not None:
             kind = CLEANUP_DRIVERS["PR03-C03"]
             product_entries = [
                 entry
@@ -1789,16 +1817,14 @@ def cleanup_stage(cfg, ports):
                 )
                 and not ctx["manifest"].outstanding()
             )
-            ctx["document"].setdefault("product_cli_attempts", []).append(
-                {
-                    "case_id": "PR03-C03",
-                    "attempt_id": ctx["attempt_id"],
-                    "requirements_revision": cfg.get("expected_revision"),
-                    "status": "passed" if verified else "failed",
-                    "owned_product": owned_product,
-                    "cleanup_results": ctx["document"]["cleanup_results"],
-                    "absence_verified": verified,
-                }
+            cleanup_attempt.update(
+                status="passed" if verified else "failed",
+                owned_product=owned_product,
+                cleanup_results=ctx["document"]["cleanup_results"],
+                absence_verified=verified,
+                retirement_receipt=ctx["document"].get("product_retirement_receipt"),
+                recovery_attempts=ctx["document"].get("product_recovery_attempts")
+                or [],
             )
             record_selected(
                 ctx,
