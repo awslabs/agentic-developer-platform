@@ -351,9 +351,7 @@ def test_workflows_serialize_and_pin_release_image():
         ("sha256:" + "b" * 64, "", 1, None, False),
     ],
 )
-def test_pricing_finalize_uses_deployment_context_and_release_digest(
-    tmp_path, digest, gap, context_exit, expected_flag, passes
-):
+def test_pricing_finalize_uses_deployment_context_and_release_digest(tmp_path, digest, gap, context_exit, expected_flag, passes):
     import os
 
     workflow = yaml.load(
@@ -364,7 +362,7 @@ def test_pricing_finalize_uses_deployment_context_and_release_digest(
     calls = tmp_path / "calls"
     # Execute the actual workflow shell with external commands replaced. The
     # fake rollout refuses the ARC context and captures the real helper args.
-    stubs = r'''
+    stubs = r"""
 git() { printf '%s\n' "$PRICING_RELEASE_SHA"; }
 aws() {
   if [ "$1 $2" = "eks update-kubeconfig" ]; then
@@ -379,7 +377,7 @@ python3() {
   [ "$KUBECONFIG" = "$RUNNER_TEMP/pricing-finalize-kubeconfig" ] || return 92
   printf '%s\n' "$@" >> "$PRICING_TEST_CALLS"
 }
-'''
+"""
     result = subprocess.run(
         ["bash", "-eu", "-c", stubs + step["run"]],
         env={
