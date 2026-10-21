@@ -8,7 +8,10 @@ import tarfile
 import tempfile
 from contextlib import closing
 from pathlib import PurePosixPath
+from urllib.parse import parse_qs, urlparse
 
+import boto3
+from botocore.config import Config
 from botocore.exceptions import ClientError
 
 HEX_SHA256 = re.compile(r"^[a-f0-9]{64}$")
@@ -43,6 +46,24 @@ EXCLUDED_SUFFIXES = ("-wal", "-shm", ".pid", ".lock", ".sock", ".tmp")
 
 class InvalidCheckpointObjectsError(Exception):
     pass
+
+
+def checkpoint_s3_client(region: str | None = None):
+    """The S3 client that signs checkpoint grants: SigV4, pinned to a region.
+
+    ``boto3.client("s3")`` in us-east-1 presigns with the legacy SigV2 scheme. S3 answers a SigV2
+    PUT on the KMS-encrypted checkpoint bucket with 403 SignatureDoesNotMatch and ignores the
+    checksum header the grant depends on, so every host upload failed as ``archive upload
+    refused: 403`` (dev 2026-10-21, #8223 cause 45). SigV4 signs the checksum header too.
+    """
+    return boto3.client("s3", region_name=region or None, config=Config(signature_version="s3v4"))
+
+
+def _require_sigv4(url: str) -> str:
+    query = parse_qs(urlparse(url).query)
+    if query.get("X-Amz-Algorithm") != ["AWS4-HMAC-SHA256"]:
+        raise InvalidCheckpointObjectsError("checkpoint grant must be SigV4")
+    return url
 
 
 def valid_path(name):
@@ -82,8 +103,10 @@ class VersionedCheckpointObjects:
                 raise InvalidCheckpointObjectsError("invalid checkpoint object")
             key = f"crew-checkpoints/{checkpoint.owner_key}/{checkpoint.id}/{label}"
             checksum = base64.b64encode(bytes.fromhex(digest)).decode("ascii")
-            url = self.s3.generate_presigned_url(
-                "put_object", Params={"Bucket": self.bucket, "Key": key, "ChecksumSHA256": checksum}, ExpiresIn=300, HttpMethod="PUT"
+            url = _require_sigv4(
+                self.s3.generate_presigned_url(
+                    "put_object", Params={"Bucket": self.bucket, "Key": key, "ChecksumSHA256": checksum}, ExpiresIn=300, HttpMethod="PUT"
+                )
             )
             result[label] = {"bucket": self.bucket, "key": key, "url": url, "headers": {"x-amz-checksum-sha256": checksum}}
         return result
@@ -100,8 +123,10 @@ class VersionedCheckpointObjects:
                 "version_id": version,
                 "sha256": getattr(checkpoint, f"{label}_sha256"),
                 "size": getattr(checkpoint, f"{label}_size"),
-                "url": self.s3.generate_presigned_url(
-                    "get_object", Params={"Bucket": bucket, "Key": key, "VersionId": version}, ExpiresIn=300, HttpMethod="GET"
+                "url": _require_sigv4(
+                    self.s3.generate_presigned_url(
+                        "get_object", Params={"Bucket": bucket, "Key": key, "VersionId": version}, ExpiresIn=300, HttpMethod="GET"
+                    )
                 ),
             }
         return result

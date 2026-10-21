@@ -3,7 +3,6 @@
 import base64
 import hashlib
 
-import boto3
 import pytest
 from botocore.exceptions import ClientError
 from moto import mock_aws
@@ -11,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from src.crew.checkpoint_identity import CheckpointHelperIdentity
-from src.crew.checkpoint_objects import VersionedCheckpointObjects
+from src.crew.checkpoint_objects import VersionedCheckpointObjects, checkpoint_s3_client
 from src.crew.checkpoint_store import CrewCheckpointStore
 from src.crew.targets import CrewOwner
 from src.shared.models.crew_checkpoint import CrewCheckpoint
@@ -42,7 +41,7 @@ async def test_aborted_multipart_leaves_previous_pointer_until_verified_retry(tm
         )
     store = CrewCheckpointStore(factory, retention_seconds=3600)
     with mock_aws():
-        s3 = boto3.client("s3", region_name="us-east-1")
+        s3 = checkpoint_s3_client("us-east-1")  # the route's SigV4 client (#8223 cause 45)
         s3.create_bucket(Bucket="fixture-bucket")
         s3.put_bucket_versioning(Bucket="fixture-bucket", VersioningConfiguration={"Status": "Enabled"})
         storage = VersionedCheckpointObjects(s3, "fixture-bucket")

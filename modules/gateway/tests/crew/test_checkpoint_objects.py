@@ -1,14 +1,18 @@
 """Use immutable version IDs and full-content hashes instead of S3 ETags."""
 
+import base64
 import hashlib
 import io
 import json
 import tarfile
+from urllib.parse import parse_qs, urlparse
 
+import boto3
 import pytest
 from botocore.exceptions import ClientError
+from moto import mock_aws
 
-from src.crew.checkpoint_objects import InvalidCheckpointObjectsError, VersionedCheckpointObjects
+from src.crew.checkpoint_objects import InvalidCheckpointObjectsError, VersionedCheckpointObjects, checkpoint_s3_client
 from src.shared.models.crew_checkpoint import CrewCheckpoint
 
 
@@ -30,7 +34,8 @@ class S3Fixture:
         else:
             assert operation == "get_object" and kwargs["HttpMethod"] == "GET"
             assert kwargs["Params"]["VersionId"]
-        return "https://s3.fixture/" + kwargs["Params"]["Key"]
+        # Shaped like a real SigV4 grant; the adapter refuses anything else (#8223 cause 45).
+        return "https://s3.fixture/" + kwargs["Params"]["Key"] + "?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-SignedHeaders=host"
 
     def head_object(self, **kwargs):
         if (kwargs["Bucket"], kwargs["Key"], kwargs["VersionId"]) not in self.objects:
@@ -143,13 +148,12 @@ def test_disabled_bucket_versioning_fails_before_grants():
 def test_late_helper_put_cannot_erase_accepted_s3_version():
     import base64
 
-    import boto3
     from moto import mock_aws
 
     archive, manifest = fixture()
     checkpoint = CrewCheckpoint(id="accepted", owner_key="a" * 52)
     with mock_aws():
-        s3 = boto3.client("s3", region_name="us-east-1")
+        s3 = checkpoint_s3_client("us-east-1")
         s3.create_bucket(Bucket="fixture-bucket")
         s3.put_bucket_versioning(Bucket="fixture-bucket", VersioningConfiguration={"Status": "Enabled"})
         signed = []
@@ -192,14 +196,13 @@ def test_late_helper_put_cannot_erase_accepted_s3_version():
 def test_retention_removes_only_recorded_versions_and_retry_keeps_newer_versions():
     import base64
 
-    import boto3
     from botocore.exceptions import ClientError
     from moto import mock_aws
 
     archive, manifest = fixture()
     checkpoint = CrewCheckpoint(id="retained", owner_key="a" * 52)
     with mock_aws():
-        s3 = boto3.client("s3", region_name="us-east-1")
+        s3 = checkpoint_s3_client("us-east-1")
         s3.create_bucket(Bucket="fixture-bucket")
         s3.put_bucket_versioning(Bucket="fixture-bucket", VersioningConfiguration={"Status": "Enabled"})
         adapter = VersionedCheckpointObjects(s3, "fixture-bucket")
@@ -223,3 +226,46 @@ def test_retention_removes_only_recorded_versions_and_retry_keeps_newer_versions
             s3.get_object(Bucket="fixture-bucket", Key=grants["archive"]["key"], VersionId=versions["archive"])
         assert error.value.response["Error"]["Code"] in ("NoSuchVersion", "NoSuchKey", "404")
         assert s3.get_object(Bucket="fixture-bucket", Key=grants["archive"]["key"], VersionId=late["VersionId"])["Body"].read() == b"newer-local"
+
+
+def test_checkpoint_client_presigns_sigv4_with_the_checksum_header_signed():
+    """#8223 cause 45: ``boto3.client("s3")`` in us-east-1 presigns SigV2, which S3 refused with 403
+    SignatureDoesNotMatch on the KMS-encrypted checkpoint bucket, so every host upload failed. The
+    client the route uses must sign V4 and bind the checksum header into the signature."""
+    with mock_aws():
+        s3 = checkpoint_s3_client("us-east-1")
+        s3.create_bucket(Bucket="fixture-bucket")
+        s3.put_bucket_versioning(Bucket="fixture-bucket", VersioningConfiguration={"Status": "Enabled"})
+        checkpoint = CrewCheckpoint(id="signed", owner_key="a" * 52)
+        archive, manifest = fixture()
+        grants = VersionedCheckpointObjects(s3, "fixture-bucket").grant(
+            checkpoint,
+            {
+                label: {"sha256": hashlib.sha256(content).hexdigest(), "size": len(content)}
+                for label, content in (("archive", archive), ("manifest", manifest))
+            },
+        )
+    contents = {"archive": archive, "manifest": manifest}
+    for label, grant in grants.items():
+        query = parse_qs(urlparse(grant["url"]).query)
+        assert query["X-Amz-Algorithm"] == ["AWS4-HMAC-SHA256"]
+        assert "x-amz-checksum-sha256" in query["X-Amz-SignedHeaders"][0].split(";")
+        assert grant["headers"] == {"x-amz-checksum-sha256": base64.b64encode(hashlib.sha256(contents[label]).digest()).decode()}
+
+
+def test_a_sigv2_client_can_never_hand_out_a_checkpoint_grant():
+    """The default boto3 S3 client in us-east-1 still signs V2; the adapter refuses its URLs instead
+    of letting the host discover the 403 on upload."""
+    with mock_aws():
+        s3 = boto3.client("s3", region_name="us-east-1")
+        s3.create_bucket(Bucket="fixture-bucket")
+        s3.put_bucket_versioning(Bucket="fixture-bucket", VersioningConfiguration={"Status": "Enabled"})
+        archive, manifest = fixture()
+        with pytest.raises(InvalidCheckpointObjectsError, match="SigV4"):
+            VersionedCheckpointObjects(s3, "fixture-bucket").grant(
+                CrewCheckpoint(id="legacy", owner_key="a" * 52),
+                {
+                    label: {"sha256": hashlib.sha256(content).hexdigest(), "size": len(content)}
+                    for label, content in (("archive", archive), ("manifest", manifest))
+                },
+            )

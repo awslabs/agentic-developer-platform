@@ -12,7 +12,6 @@ from decimal import Decimal
 from functools import lru_cache
 from typing import Annotated
 
-import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
@@ -32,7 +31,7 @@ from src.crew.checkpoint_identity import (
     CheckpointIdentityUnavailableError,
     RestoreHelperVerifier,
 )
-from src.crew.checkpoint_objects import InvalidCheckpointObjectsError, VersionedCheckpointObjects
+from src.crew.checkpoint_objects import InvalidCheckpointObjectsError, VersionedCheckpointObjects, checkpoint_s3_client
 from src.crew.checkpoint_store import CheckpointConflictError, CheckpointMissingError, CrewCheckpointStore
 from src.crew.host_client_identity import gateway_client_identity
 from src.crew.host_routes import host_run_route
@@ -67,7 +66,7 @@ def get_objects():
     if not bucket:
         raise HTTPException(503, detail={"error": "checkpoint_storage_unavailable"}, headers=NO_CACHE)
     try:
-        return VersionedCheckpointObjects(boto3.client("s3"), bucket)
+        return VersionedCheckpointObjects(checkpoint_s3_client(os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION")), bucket)
     except InvalidCheckpointObjectsError:
         raise HTTPException(503, detail={"error": "checkpoint_storage_unavailable"}, headers=NO_CACHE) from None
 
