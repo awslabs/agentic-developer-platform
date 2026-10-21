@@ -113,21 +113,29 @@ async def handoff_authority(test_client, db_session, source_member, app, admin_t
     assert oauth.status_code == 202, oauth.text
     oauth_path = f"/v1/products/{product_id}/projects/{project_id}/operations/{oauth.json()['id']}"
     assert "coverage" not in (await test_client.get(oauth_path)).json()
-    db_session.add(
-        UserCredential(
-            id="i12-credential",
-            org_id=source_member.org_id,
-            user_id=source_member.user_id,
-            service="example",
-            provider="example",
-            credential_type="oauth",
-            label="Handoff fixture",
-            secret_arn="fixture-only",
-            created_at=operation.created_at + timedelta(seconds=1),
-        )
+    oauth_operation = await db_session.get(ProductOperation, (source_member.org_id, oauth.json()["id"]))
+    # Credential freshness belongs to this OAuth handoff. The earlier admin
+    # callback may take arbitrarily long, so its timestamp cannot anchor this
+    # fixture. Exercise both sides of the actual handoff's freshness boundary.
+    credential = UserCredential(
+        id="i12-credential",
+        org_id=source_member.org_id,
+        user_id=source_member.user_id,
+        service="example",
+        provider="example",
+        credential_type="oauth",
+        label="Handoff fixture",
+        secret_arn="fixture-only",
+        created_at=oauth_operation.created_at - timedelta(seconds=1),
     )
+    db_session.add(credential)
     await db_session.commit()
-    assert (await test_client.get(oauth_path)).json()["coverage"] == "complete"
+    stale = await test_client.get(oauth_path)
+    assert stale.status_code == 200 and "coverage" not in stale.json(), stale.text
+    credential.created_at = oauth_operation.created_at + timedelta(seconds=1)
+    await db_session.commit()
+    fresh = await test_client.get(oauth_path)
+    assert fresh.status_code == 200 and fresh.json()["coverage"] == "complete", fresh.text
     assert (await test_client.post(path, json={"target": "oauth_connection", "action": "connect"}, headers=oauth_headers)).status_code == 422
     replay = await test_client.post(path, json={"target": "administrator", "action": "assign_team"}, headers=headers)
     assert replay.status_code == 200 and replay.json()["id"] == operation_id
