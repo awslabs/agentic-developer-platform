@@ -223,6 +223,72 @@ async def exited(database, work, attempt, *, diagnosis=None, repair=False, failu
     return claim, execution
 
 
+async def test_unmerged_repair_blocks_dispatch_until_qualified_merge_of_latest_head(session, work):  # noqa: F811
+    _, execution = await exited(session, work, 1, diagnosis="cli_verifier", repair=True)
+    pins = operational_revision_inputs(work.contract)
+
+    async def revisions(*, mutate=True, cycle=1, plan_version=1):
+        return await operations_repair.repair_revisions(
+            session,
+            node_id=work.node.id,
+            org_id=work.node.org_id,
+            plan_version=plan_version,
+            cycle=cycle,
+            pins=pins,
+            require_merged=mutate,
+        )
+
+    assert (await revisions())["source_revision"] == "1" * 40
+    rows = (await session.scalars(select(OrchestrationAction).where(OrchestrationAction.execution_id == execution.id))).all()
+    merge = next(row for row in rows if row.kind == "operations_repair_merge")
+    merge.status = "failed"
+    await session.flush()
+    # A published/green PR or worker progress report is not merge authority.
+    session.add(
+        OrchestrationAction(
+            org_id=work.node.org_id,
+            execution_id=execution.id,
+            kind="operations_task",
+            operation_key="operations-task:1:publish",
+            status="succeeded",
+            attempt=1,
+            detail={"state": "done"},
+        )
+    )
+    await session.flush()
+    with pytest.raises(operations_repair.RepairMergeRequiredError):
+        await revisions()
+    assert await revisions(mutate=False) == pins
+    # A retry inherits the unresolved publication; another accepted plan does not.
+    with pytest.raises(operations_repair.RepairMergeRequiredError):
+        await revisions(cycle=2)
+    assert await revisions(plan_version=2) == pins
+    merge.status = "succeeded"
+    session.add(
+        OrchestrationAction(
+            org_id=work.node.org_id,
+            execution_id=execution.id,
+            kind="operations_repair_pr",
+            operation_key=f"operations-repair-pr:1:{'2' * 40}:{'a' * 40}",
+            status="succeeded",
+            attempt=1,
+            receipt_ref="github/aws-e/adp/pull/1",
+            detail={"pull_number": 1, "head": "2" * 40, "base": "a" * 40},
+        )
+    )
+    await session.flush()
+    with pytest.raises(operations_repair.RepairMergeRequiredError):
+        await revisions()
+    merge.detail = {**merge.detail, "head": "2" * 40, "merge_sha": "3" * 40}
+    merge.operation_key = f"operations-repair:1:{'2' * 40}"
+    await session.flush()
+    assert (await revisions())["source_revision"] == "3" * 40
+    # A latest-head match cannot bypass the existing merge qualification fences.
+    merge.detail = {**merge.detail, "policy_hash": "different-policy"}
+    await session.flush()
+    assert await revisions() is None
+
+
 async def test_three_report_cycles_retry_then_observe_runtime_receipt(session, session_factory, work, monkeypatch):  # noqa: F811
     now = datetime.now(UTC)
     accepted_pins = operational_revision_inputs(work.contract)

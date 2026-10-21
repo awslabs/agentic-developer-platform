@@ -103,16 +103,20 @@ async def _authority(request: Request, runtime: AgentRuntime, *, mutate: bool):
             generation = await current_claim_generation(session, org_id=caller.tenant_id, invocation_id=caller.invocation_id)
             await require_current_claim(session, org_id=caller.tenant_id, invocation_id=caller.invocation_id, claim_generation=generation)
         if execution.get("persona", {}).get("S") in {"operations", "agent-codex-operations"}:
-            from src.orchestration.operations_repair import repair_revisions
+            from src.orchestration.operations_repair import RepairMergeRequiredError, repair_revisions
 
-            pins = await repair_revisions(
-                session,
-                node_id=issued.node_id,
-                org_id=grant.tenant_id,
-                plan_version=issued.plan_version,
-                cycle=int(execution["orchestration_node_attempt"]["N"]),
-                pins={name: execution.get(name, {}).get("S") for name in ("source_revision", "definition_revision", "default_branch")},
-            )
+            try:
+                pins = await repair_revisions(
+                    session,
+                    node_id=issued.node_id,
+                    org_id=grant.tenant_id,
+                    plan_version=issued.plan_version,
+                    cycle=int(execution["orchestration_node_attempt"]["N"]),
+                    pins={name: execution.get(name, {}).get("S") for name in ("source_revision", "definition_revision", "default_branch")},
+                    require_merged=mutate,
+                )
+            except RepairMergeRequiredError as exc:
+                raise OperationRefusedError(str(exc)) from None
             if pins is None:
                 raise OperationRefusedError("repair revision authority changed")
             execution = {**execution, **{name: {"S": value} for name, value in pins.items() if value is not None}}
@@ -329,6 +333,8 @@ async def _perform(request: Request, runtime: AgentRuntime, *, workflow: str | N
     except OperationRefusedError as exc:
         if str(exc) == "human_approval_input":
             raise HTTPException(403, "human_approval_input") from None
+        if str(exc) == "operations_repair_merge_required":
+            raise HTTPException(409, "operations_repair_merge_required") from None
         raise HTTPException(404, "actions operation is not authorized") from None
 
 
