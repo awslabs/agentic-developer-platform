@@ -129,14 +129,13 @@ async def _merged(session, flow, *, node_ref, sha):
     return node, action
 
 
-@pytest.mark.parametrize("invalid", [None, "missing_action", "changed_target", "changed_claim", "advanced_claim"])
-async def test_restart_reconciles_same_release(session, engine, monkeypatch, governed_work_ownership, invalid):  # noqa: F811
+async def _dispatched_release(session, monkeypatch, *, retry=False):
     monkeypatch.setenv("ADP_ENGINE_OPERATIONS_EXECUTOR", "true")
     monkeypatch.setenv("ADP_SHARED_RUN_REPORTING_ENABLED", "true")
     monkeypatch.setenv("AGENT_RUN_CREDENTIAL_KEY", "test-only-operations-report-key")
     flow, node = await _fixture(
         session,
-        policy=_policy(allowed_actions=["operate"], human_gates=[], environment_connection_ids=["conn-1"]),
+        policy=_policy(allowed_actions=["operate", "repair"] if retry else ["operate"], human_gates=[], environment_connection_ids=["conn-1"]),
     )
     plan = await session.scalar(select(OrchestrationAcceptedPlan).where(OrchestrationAcceptedPlan.flow_id == flow.id))
     approval = await session.scalar(select(OrchestrationDecision).where(OrchestrationDecision.flow_id == flow.id))
@@ -146,6 +145,7 @@ async def test_restart_reconciles_same_release(session, engine, monkeypatch, gov
     addresses = [f"{flow.slug}/{item.epic_ref}/{item.wave_ref}/{item.node_ref}" for item in (first, second)]
     plan.plan_document = {
         **plan.plan_document,
+        "edges": [],
         "nodes": [
             *[{"address": address, "kind": "story", "title": item.title} for address, item in zip(addresses, (first, second), strict=True)],
             {
@@ -207,6 +207,13 @@ async def test_restart_reconciles_same_release(session, engine, monkeypatch, gov
     monkeypatch.setattr("src.orchestration.operations_release_resolution.ReleaseProvider", lambda: provider)
     first_pass = await run_dispatch_pass(session, _config())
     assert first_pass.dispatched == 1 and len(first_pass.pending) == 1
+    return SimpleNamespace(flow=flow, node=node, plan=plan, provider=provider, manifest=manifest, first_pass=first_pass)
+
+
+@pytest.mark.parametrize("invalid", [None, "missing_action", "changed_target", "changed_claim", "advanced_claim"])
+async def test_restart_reconciles_same_release(session, engine, monkeypatch, governed_work_ownership, invalid):  # noqa: F811
+    fixture = await _dispatched_release(session, monkeypatch)
+    flow, node, provider, first_pass = fixture.flow, fixture.node, fixture.provider, fixture.first_pass
     envelope = first_pass.pending[0].envelope
     deduplication_id = first_pass.pending[0].deduplication_id
     node_id, flow_id = node.id, flow.id
@@ -643,3 +650,184 @@ async def test_refused_ancestry_drains_sibling_reads():
     with pytest.raises(CycleBlockedError, match="deployment_repository_identity_mismatch"):
         await asyncio.wait_for(_contains_all(SimpleNamespace(contains=contains), None, set(range(13)), 99), timeout=2)
     assert not active
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        None,
+        "missing_recovery",
+        "stale_recovery",
+        "live_execution",
+        "uncertain_effect",
+        "missing_report",
+        "changed_claim",
+        "changed_repository",
+        "missing_release",
+        "changed_metadata",
+        "changed_pins",
+        "changed_resource",
+        "changed_baseline",
+        "changed_definition",
+        "missing_receipt",
+        "changed_plan_hash",
+        "preserved_plan",
+    ],
+)
+async def test_settled_release_retries_with_identical_pins(session, monkeypatch, governed_work_ownership, invalid):  # noqa: F811
+    from src.orchestration.developer_recovery import recover_developer, recovery_id
+    from src.orchestration.results import observe_results
+    from src.orchestration.run_reports import OrchestrationRunReport, record_terminal
+
+    fixture = await _dispatched_release(session, monkeypatch, retry=True)
+    node = fixture.node
+    first = fixture.first_pass.pending[0].envelope
+    run_id = first["message_id"]
+    report = await session.get(OrchestrationRunReport, run_id)
+    assert report is not None
+    text = "Deployment revision guard failed before mutation; runtime acceptance remains incomplete."
+    report.operations_report_receipt = {
+        "recorded": True,
+        "run_id": run_id,
+        "attempt": 1,
+        "node_id": node.id,
+        "receipt_id": f"operations-report:{run_id}",
+        "report": text,
+        "sha256": hashlib.sha256(text.encode()).hexdigest(),
+    }
+    record_terminal(report, "complete")
+    for action in (await session.scalars(select(OrchestrationAction).where(OrchestrationAction.kind == "operations_task"))).all():
+        action.status = "succeeded"
+        action.detail = {**action.detail, "state": "done"}
+    await session.commit()
+    observed = await observe_results(session)
+    assert observed.advanced == 1, observed
+    assert node.state == "failed"
+    assert await recover_developer(session, node, now=datetime.now(UTC) + timedelta(minutes=5)) == "scheduled"
+    await session.commit()
+    previous = await session.get(OrchestrationExecution, first["handoff_expect"]["execution_id"])
+    released = await session.scalar(
+        select(OrchestrationAction).where(OrchestrationAction.execution_id == previous.id, OrchestrationAction.kind == "operations_release_binding")
+    )
+    recovery = await session.get(OrchestrationDecision, recovery_id(node.id, 1, operations=True))
+    if invalid == "missing_recovery":
+        await session.delete(recovery)
+    elif invalid == "stale_recovery":
+        # Corrupt the SQLite fixture below the append-only ORM boundary.
+        await (await session.connection()).execute(
+            OrchestrationDecision.__table__.update()
+            .where(OrchestrationDecision.id == recovery.id)
+            .values(reason=json.dumps({**json.loads(recovery.reason), "previous_attempt": 2}))
+        )
+        await session.refresh(recovery)
+    elif invalid == "live_execution":
+        previous.phase, previous.status = "delivering", "runnable"
+    elif invalid == "uncertain_effect":
+        session.add(
+            OrchestrationAction(
+                org_id=node.org_id,
+                execution_id=previous.id,
+                operation_key="uncertain-deployment",
+                kind="deployment_workflow",
+                status="unknown",
+                attempt=1,
+                detail={},
+            )
+        )
+    elif invalid == "missing_report":
+        await session.delete(report)
+    elif invalid == "changed_claim":
+        previous.claim_generation += 1
+    elif invalid == "changed_repository":
+        report.provider_repository_id += 1
+    elif invalid == "missing_release":
+        await session.delete(released)
+    elif invalid == "changed_metadata":
+        report.dispatch_metadata = {**report.dispatch_metadata, "orchestration": {}}
+    elif invalid == "changed_pins":
+        pins = {**released.detail["pins"], "source_revision": "e" * 40}
+        released.detail = {**released.detail, "pins": pins}
+        metadata = copy.deepcopy(report.dispatch_metadata)
+        metadata["orchestration"].update(release_binding=released.detail, deployment_revisions=pins)
+        report.dispatch_metadata = metadata
+    elif invalid in {"changed_resource", "changed_baseline", "changed_definition"}:
+        entry = fixture.manifest.entries[0]
+        change = (
+            {"resource_id": "other-cluster/adp"}
+            if invalid == "changed_resource"
+            else (
+                {"artifact_revision": "e" * 40}
+                if invalid == "changed_baseline"
+                else {"workflow": replace(entry.workflow, definition_revision="e" * 40)}
+            )
+        )
+        manifest = replace(fixture.manifest, entries=(replace(entry, **change),))
+        monkeypatch.setattr("src.orchestration.operations_release_resolution.load_packaged_manifest", lambda: manifest)
+        if invalid == "changed_definition":
+            fixture.provider.definition.return_value = SimpleNamespace(
+                approved_revision="e" * 40, source_revision=SOURCE, dispatch_ref="main", dispatch_revision=SOURCE
+            )
+    elif invalid == "missing_receipt":
+        build_action = await session.scalar(select(OrchestrationAction).where(OrchestrationAction.kind == "merge_pull_request").limit(1))
+        await session.delete(build_action)
+    elif invalid == "changed_plan_hash":
+        released.detail = {**released.detail, "accepted_plan_hash": "e" * 64}
+        metadata = copy.deepcopy(report.dispatch_metadata)
+        metadata["orchestration"]["release_binding"] = released.detail
+        report.dispatch_metadata = metadata
+    elif invalid == "preserved_plan":
+        fixture.plan.superseded_at = datetime.now(UTC)
+        amendment = OrchestrationDecision(
+            org_id=node.org_id,
+            flow_id=node.flow_id,
+            kind="plan_amended",
+            actor_id=policy_fixtures.APPROVER,
+            actor_role="org_admin",
+            actor_kind="human",
+            reason="Retitle only",
+        )
+        session.add(amendment)
+        await session.flush()
+        document = copy.deepcopy(fixture.plan.plan_document)
+        document["nodes"][-1]["title"] = "Retitled operations story"
+        session.add(
+            OrchestrationAcceptedPlan(
+                org_id=node.org_id,
+                flow_id=node.flow_id,
+                version=2,
+                plan_hash="hash-v2",
+                plan_document=document,
+                accepted_by_decision_id=amendment.id,
+            )
+        )
+    await session.commit()
+    retried = await run_dispatch_pass(session, _config())
+    if invalid and invalid != "preserved_plan":
+        assert retried.dispatched == 0 and retried.pending == [], retried.per_org
+        assert node.state == "ready" and node.attempts == 1
+        assert len((await session.scalars(select(OrchestrationExecution).where(OrchestrationExecution.node_id == node.id))).all()) == 1
+        return
+    assert retried.dispatched == 1, retried.per_org
+    assert node.attempts == 2
+    second = retried.pending[0].envelope
+    assert second["orchestration"]["deployment_revisions"] == first["orchestration"]["deployment_revisions"]
+    expected_release = copy.deepcopy(first["orchestration"]["release_binding"])
+    if invalid == "preserved_plan":
+        expected_release.update(accepted_plan_version=2, accepted_plan_hash="hash-v2")
+    assert second["orchestration"]["release_binding"] == expected_release
+    assert second["message_id"] != first["message_id"]
+    assert second["handoff_expect"]["execution_id"] != first["handoff_expect"]["execution_id"]
+    assert second["handoff_expect"]["claim_generation"] > first["handoff_expect"]["claim_generation"]
+    assert second["orchestration"]["operations_recovery"]["previous_run_id"] == run_id
+    assert released.detail == first["orchestration"]["release_binding"]
+    assert previous.status == "concluded" and previous.cycle == 1
+    from src.orchestration.accepted_node import accepted_node_contract
+    from src.orchestration.operations_release_resolution import operational_execution_pins
+
+    current = await session.get(OrchestrationExecution, second["handoff_expect"]["execution_id"])
+    assert (
+        await operational_execution_pins(
+            session, node=node, execution=current, contract=await accepted_node_contract(session, node), run_id=second["message_id"]
+        )
+        == second["orchestration"]["deployment_revisions"]
+    )

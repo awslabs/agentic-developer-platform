@@ -1037,15 +1037,6 @@ async def _dispatch_one_unclaimed(
         from .operations_release_resolution import resolve_operations_release
         from .review_cycle import CycleBlockedError
 
-        if observed_attempts:
-            raise _AdmissionRefusedError(
-                _admission_refused(
-                    "operations_release_recovery_required",
-                    owner="platform-operator",
-                    required_input="reconcile the previous operational release before retrying",
-                    detail="an operational release cannot be switched on a new attempt",
-                )
-            )
         try:
             async with asyncio.timeout(OPERATIONS_RELEASE_TIMEOUT_SECONDS):
                 release_resolution = await resolve_operations_release(session, node, installation_id=installation_id, repository_id=repository_id)
