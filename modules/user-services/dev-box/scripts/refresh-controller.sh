@@ -24,7 +24,15 @@
 # Usage:
 #   refresh-controller.sh [--namespace adp-gateway] [--image <gateway image ref>]
 #                         [--source-revision <sha>] [--timeout 300s] [--dry-run]
-#                         [--container controller]
+#                         [--container controller] [--allow-downgrade]
+#
+# Code never rolls back by accident (#8223 cause 54): when the running controller's
+# recorded source revision is a descendant of --source-revision in this checkout's
+# history, the code ConfigMap is left alone and only the image is updated. A gateway
+# deploy legitimately moves the image; controller code is deployed from main, and a
+# deploy started from an older commit must not undo a controller fix merged since
+# (dev 2026-10-22 07:03: a workflow_dispatch run from 06:20 replaced controller code
+# merged at 06:55). --allow-downgrade is the deliberate rollback switch.
 #
 #   --image defaults to the image deploy/bedrockgateway runs right now, so the
 #   controller never runs an image the gateway does not. --source-revision defaults
@@ -45,6 +53,7 @@ IMAGE=""
 SOURCE_REVISION=""
 TIMEOUT="300s"
 DRY_RUN=false
+ALLOW_DOWNGRADE=false
 CODE_CONFIGMAP="dev-box-controller-code"
 DEPLOYMENT="dev-box-controller"
 CONTAINER="controller"   # the container name in k8s/controller.yaml
@@ -58,7 +67,8 @@ while [[ $# -gt 0 ]]; do
     --timeout)         TIMEOUT="${2:?--timeout requires a kubectl duration}"; shift 2 ;;
     --container)       CONTAINER="${2:?--container requires the controller container name}"; shift 2 ;;
     --dry-run)         DRY_RUN=true; shift ;;
-    -h|--help)         sed -n '2,34p' "$0"; exit 0 ;;
+    --allow-downgrade) ALLOW_DOWNGRADE=true; shift ;;
+    -h|--help)         sed -n '2,42p' "$0"; exit 0 ;;
     *) echo "refresh-controller.sh: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -83,20 +93,52 @@ fi
 CONTAINERS=$(kubectl -n "$NAMESPACE" get "deploy/$DEPLOYMENT" -o jsonpath='{range .spec.template.spec.containers[*]}{.name}{"\n"}{end}')
 grep -qx "$CONTAINER" <<<"$CONTAINERS" || { echo "refresh-controller.sh: deploy/$DEPLOYMENT has no container named $CONTAINER (has: $(tr '\n' ' ' <<<"$CONTAINERS"))" >&2; exit 2; }
 CURRENT_IMAGE=$(kubectl -n "$NAMESPACE" get "deploy/$DEPLOYMENT" -o jsonpath="{.spec.template.spec.containers[?(@.name==\"$CONTAINER\")].image}")
+RUNNING_REVISION=$(kubectl -n "$NAMESPACE" get "deploy/$DEPLOYMENT" -o jsonpath='{.spec.template.metadata.annotations.adp\.aws-e\.io/source-revision}' 2>/dev/null || true)
 echo "refresh-controller.sh: $NAMESPACE/$DEPLOYMENT container $CONTAINER"
 echo "  code   : $MODULE_ROOT/controller ($(ls "$MODULE_ROOT"/controller/*.py | wc -l | tr -d ' ') files) @ $SOURCE_REVISION"
+echo "  running: ${RUNNING_REVISION:-unknown}"
 echo "  image  : $CURRENT_IMAGE"
 echo "       -> : $IMAGE"
 
+# Never roll controller code back by accident (#8223 cause 54). The running revision
+# is compared against the candidate in this checkout's history; a candidate that is an
+# ancestor of what already runs is older code, so the ConfigMap is left alone and only
+# the image follows the gateway. Unknown or unresolvable revisions (no annotation yet,
+# shallow clone) keep the historical behaviour, and say so.
+APPLY_CODE=true
+if [ "$ALLOW_DOWNGRADE" != true ] && [[ "$RUNNING_REVISION" =~ ^[0-9a-f]{40}$ ]] \
+   && [[ "$SOURCE_REVISION" =~ ^[0-9a-f]{40}$ ]] && [ "$RUNNING_REVISION" != "$SOURCE_REVISION" ]; then
+  if git -C "$REPO_ROOT" cat-file -e "${RUNNING_REVISION}^{commit}" 2>/dev/null \
+     && git -C "$REPO_ROOT" cat-file -e "${SOURCE_REVISION}^{commit}" 2>/dev/null; then
+    if git -C "$REPO_ROOT" merge-base --is-ancestor "$SOURCE_REVISION" "$RUNNING_REVISION"; then
+      APPLY_CODE=false
+      echo "refresh-controller.sh: refusing to roll the controller back from $RUNNING_REVISION to $SOURCE_REVISION; refresh from a newer checkout (or pass --allow-downgrade for a deliberate rollback). Only the image is updated."
+    fi
+  else
+    echo "refresh-controller.sh: running revision ${RUNNING_REVISION} or candidate ${SOURCE_REVISION} is not in this checkout's history; cannot compare, applying the candidate code"
+  fi
+fi
+
 if [ "$DRY_RUN" = true ]; then
-  echo "dry-run: would apply ConfigMap $CODE_CONFIGMAP, set the $CONTAINER image and wait for the rollout"
+  if [ "$APPLY_CODE" = true ]; then
+    echo "dry-run: would apply ConfigMap $CODE_CONFIGMAP, set the $CONTAINER image and wait for the rollout"
+  else
+    echo "dry-run: would keep the running controller code and only set the $CONTAINER image"
+  fi
+  exit 0
+fi
+
+if [ "$APPLY_CODE" != true ] && [ "$CURRENT_IMAGE" = "$IMAGE" ]; then
+  echo "refresh-controller.sh: $DEPLOYMENT already runs $IMAGE with newer controller code ($RUNNING_REVISION); nothing to refresh"
   exit 0
 fi
 
 # Same construction deploy-dev-box.sh uses, so a refresh and a full stage produce
 # an identical ConfigMap for the same checkout.
-kubectl create configmap "$CODE_CONFIGMAP" -n "$NAMESPACE" --from-file="$MODULE_ROOT/controller" \
-  --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+if [ "$APPLY_CODE" = true ]; then
+  kubectl create configmap "$CODE_CONFIGMAP" -n "$NAMESPACE" --from-file="$MODULE_ROOT/controller" \
+    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+fi
 
 # A stray container named after the Deployment was added by an earlier version of
 # this script (strategic patch by a wrong container name, dev 2026-10-19); it ran the
@@ -113,13 +155,20 @@ fi
 # property the earlier strategic patch lacked.
 kubectl -n "$NAMESPACE" set image "deploy/$DEPLOYMENT" "$CONTAINER=$IMAGE" >/dev/null
 # The annotation makes a code-only refresh visible as a new template generation
-# (a ConfigMap change alone does not restart pods) and records provenance.
-kubectl -n "$NAMESPACE" patch "deploy/$DEPLOYMENT" --type=merge \
-  -p "{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"adp.aws-e.io/source-revision\":\"$SOURCE_REVISION\",\"adp.aws-e.io/controller-refreshed-from\":\"refresh-controller.sh\"}}}}}" >/dev/null
+# (a ConfigMap change alone does not restart pods) and records provenance. When the
+# code was kept, the recorded revision stays the running one.
+if [ "$APPLY_CODE" = true ]; then
+  kubectl -n "$NAMESPACE" patch "deploy/$DEPLOYMENT" --type=merge \
+    -p "{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"adp.aws-e.io/source-revision\":\"$SOURCE_REVISION\",\"adp.aws-e.io/controller-refreshed-from\":\"refresh-controller.sh\"}}}}}" >/dev/null
+fi
 
 if ! kubectl -n "$NAMESPACE" rollout status "deploy/$DEPLOYMENT" --timeout="$TIMEOUT"; then
   kubectl -n "$NAMESPACE" logs "deploy/$DEPLOYMENT" --tail=50 || true
   echo "refresh-controller.sh: $DEPLOYMENT did not become ready; the log above names the refused release check or missing grant" >&2
   exit 1
 fi
-echo "refresh-controller.sh: $DEPLOYMENT running $IMAGE with controller code from $SOURCE_REVISION"
+if [ "$APPLY_CODE" = true ]; then
+  echo "refresh-controller.sh: $DEPLOYMENT running $IMAGE with controller code from $SOURCE_REVISION"
+else
+  echo "refresh-controller.sh: $DEPLOYMENT running $IMAGE with controller code kept at $RUNNING_REVISION"
+fi

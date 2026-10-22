@@ -1909,7 +1909,9 @@ jobs:
     # parallel with frontend/migrations/smoke, nothing depends on it, it is bounded
     # to a short rollout wait, and continue-on-error keeps it from ever failing or
     # delaying a gateway deploy. It is a no-op where Dev Box is not deployed. Code
-    # drift is handled by dev-box-controller-deploy.yml; both call the same script.
+    # drift is handled by dev-box-controller-deploy.yml; both call the same script,
+    # and both take controller code from main so a deploy never rolls it back (#8223
+    # cause 54).
     needs: [changes, deploy-backend]
     if: github.ref == 'refs/heads/main' && needs.deploy-backend.result == 'success'
     runs-on: arc-runner-deploy
@@ -1946,15 +1948,26 @@ jobs:
           region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
 
       - name: Refresh the controller to the digest this run released
+        # Controller CODE comes from origin/main, not from this run's checkout: a deploy
+        # started from an older commit (a queued push, a workflow_dispatch ref) must not
+        # replace a controller fix merged since (#8223 cause 54, dev 2026-10-22 07:03: a
+        # 06:20 workflow_dispatch run undid controller code merged at 06:55). The IMAGE is
+        # this run's release, which is the gateway deploy's legitimate job. The script
+        # itself also refuses to roll code back (see refresh-controller.sh), so a stale
+        # origin/main fetch cannot regress the controller either.
         env:
           RELEASE_DIGEST: ${{ needs.deploy-backend.outputs.release_digest }}
-          SOURCE_REVISION: ${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}
         run: |
           set -euo pipefail
           [ -n "$RELEASE_DIGEST" ] || { echo "no release digest from deploy-backend; nothing to refresh"; exit 0; }
+          git fetch --no-tags origin main
+          MAIN_REVISION=$(git rev-parse origin/main)
+          CONTROLLER_CHECKOUT="${RUNNER_TEMP}/dev-box-controller-main"
+          git worktree add --detach "$CONTROLLER_CHECKOUT" "$MAIN_REVISION"
+          echo "controller code from origin/main @ $MAIN_REVISION (this run: $(git rev-parse HEAD))"
           export KUBECONFIG="${RUNNER_TEMP}/dev-box-controller-kubeconfig"
           aws eks update-kubeconfig --name "adp-${ENVIRONMENT}-eks-cluster" --region "$AWS_REGION" --kubeconfig "$KUBECONFIG"
-          bash modules/user-services/dev-box/scripts/refresh-controller.sh \
+          bash "$CONTROLLER_CHECKOUT/modules/user-services/dev-box/scripts/refresh-controller.sh" \
             --namespace adp-gateway \
             --image "${ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/adp-gateway@${RELEASE_DIGEST}" \
-            --source-revision "$SOURCE_REVISION" --timeout 240s
+            --source-revision "$MAIN_REVISION" --timeout 240s
