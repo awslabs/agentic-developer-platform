@@ -69,7 +69,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.shared.models.base import utcnow
 
 from .dispatch_pass import attempt_run_id, resolve_installation_id
-from .execution_state import TERMINAL_EXECUTION_STATUSES, BlockCode, ExecutionIdentity, ExecutionPhase, ExecutionStatus, OutcomeKind, PhaseAdvance
+from .execution_state import (
+    TERMINAL_EXECUTION_STATUSES,
+    UNRESOLVED_ACTION_STATUSES,
+    BlockCode,
+    ExecutionIdentity,
+    ExecutionPhase,
+    ExecutionStatus,
+    OutcomeKind,
+    PhaseAdvance,
+)
 from .execution_store import advance_execution, load_execution
 from .handoff import current_identity, handoff_required, missing_receipt_hold, outstanding_block, receipt_for
 from .merge_evidence import GitHubEvidenceSource
@@ -520,13 +529,13 @@ async def observe_results(session: AsyncSession, *, run_store: Any | None = None
                     raise ValueError("run record does not match node/tenant/attempt")
                 status = row.get("status")
                 policy_failure = False
+                operational = False
                 if node.kind == NodeKind.STORY.value:
                     from .policy_admission import load_in_force_policy
 
                     policy = await load_in_force_policy(session, org_id=node.org_id, flow_id=node.flow_id)
                     governed = policy.policy is not None or policy.refusal is not None
                     policy_failure = governed and authenticated_assignment and status == "failed"
-                    operational = False
                     if governed and dispatch.get("conclusion_authority") == "evidence":
                         from .operations_evidence import operational_expectations
 
@@ -791,6 +800,56 @@ async def observe_results(session: AsyncSession, *, run_store: Any | None = None
                         detail = "The implementation binding changed during verification; its current head and scope will be verified again."
                         observation.pop("merge_receipt", None)
                         observation["binding"] = binding_snapshot(current) if current else None
+                operations_success = operational and target is NodeState.PASSED
+                if operations_success:
+                    # Runtime evidence has just been revalidated under the node
+                    # lock. Settle its ledger in the same transaction as the pass:
+                    # a released worker otherwise disappears from the due scan,
+                    # leaving verified release consumers blocked indefinitely.
+                    identity = await current_identity(session, org_id=locked.org_id, node_id=locked.id)
+                    current = (
+                        await load_execution(session, identity=identity, for_update=True, released_failure_run_id=dispatch["run_id"])
+                        if identity is not None
+                        else None
+                    )
+                    claim = await session.get(OrchestrationWorkClaim, identity.claim_id) if identity is not None else None
+                    if (
+                        identity is None
+                        or identity.cycle != locked.attempts
+                        or current is None
+                        or current.kind is not OutcomeKind.APPLIED
+                        or current.record is None
+                        or current.record.status in TERMINAL_EXECUTION_STATUSES
+                        or current.record.pending_action_key is not None
+                        or current.record.handoff_receipt_ref is not None
+                        or claim is None
+                        or not (
+                            (claim.state == "held" and claim.active_run_id == dispatch["run_id"])
+                            or (
+                                claim.state == "released"
+                                and claim.release_reason == "completed"
+                                and claim.active_run_id is None
+                                and claim.claim_event_id == dispatch["run_id"]
+                            )
+                        )
+                    ):
+                        report.waiting += 1
+                        report.reasons[node.id] = "The operations result no longer owns a settleable execution; reconcile its current owner."
+                        continue
+                    outstanding = await session.scalar(
+                        select(OrchestrationAction.id)
+                        .where(
+                            OrchestrationAction.org_id == locked.org_id,
+                            OrchestrationAction.execution_id == current.record.id,
+                            (OrchestrationAction.kind == "review_cycle_dispatch")
+                            | OrchestrationAction.status.in_([status.value for status in UNRESOLVED_ACTION_STATUSES]),
+                        )
+                        .limit(1)
+                    )
+                    if outstanding is not None:
+                        report.waiting += 1
+                        report.reasons[node.id] = "The operations execution has an unresolved action or continuation; reconcile it before completion."
+                        continue
                 payload = {"attempt": dispatch["attempt"], "run_id": dispatch["run_id"], "evidence": detail, **observation}
                 if row.get("status_source") == "claim_released":
                     # Developer recovery reads the settlement kind from this durable
@@ -846,7 +905,7 @@ async def observe_results(session: AsyncSession, *, run_store: Any | None = None
                     )
                 ).rowcount
                 if rows:
-                    if policy_failure or operations_retry:
+                    if policy_failure or operations_retry or operations_success:
                         from .work_claims import Disposition, ReleaseReason, release_work
 
                         ended = await advance_execution(
@@ -861,18 +920,18 @@ async def observe_results(session: AsyncSession, *, run_store: Any | None = None
                             ),
                         )
                         if ended.kind is not OutcomeKind.APPLIED:
-                            raise ValueError("failed-worker execution changed before settlement")
+                            raise ValueError("worker execution changed before settlement")
                         released = await release_work(
                             session,
                             org_id=node.org_id,
                             claim_id=identity.claim_id,
                             generation=identity.claim_generation,
-                            reason=ReleaseReason.FAILED,
+                            reason=ReleaseReason.COMPLETED if operations_success else ReleaseReason.FAILED,
                             terminal_evidence=f"{row.get('status_source', 'authenticated_run_report')}:{dispatch['run_id']}",
                         )
                         if released.disposition not in {Disposition.ADMITTED, Disposition.DUPLICATE}:
-                            raise ValueError("failed-worker claim release refused")
-                        payload["failed_execution_id"] = current.record.id
+                            raise ValueError("worker claim release refused")
+                        payload["completed_execution_id" if operations_success else "failed_execution_id"] = current.record.id
                     session.add(
                         OrchestrationDecision(
                             org_id=node.org_id,
