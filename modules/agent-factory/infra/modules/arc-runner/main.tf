@@ -115,7 +115,7 @@ resource "helm_release" "arc_runner_set" {
       # first waited for ARC to schedule a pod and for that pod to register --
       # 80 s between the change-detection job finishing and the backend deploy
       # starting on gateway-deploy run 39371211069. A single warm runner
-      # (cpu=4 / 4Gi requested while idle) removes that wait from the
+      # (one runner's requested resources while idle) removes that wait from the
       # first job of every workflow; later jobs still scale up as before.
       # maxRunners 40 -> 60 (2026-10-20): the pool is shared by CI shards and
       # every deploy workflow. At 40 Running runners (all CI shards) the tail
@@ -189,8 +189,12 @@ resource "helm_release" "arc_runner_set" {
         #    a quiet-cluster measurement will show no difference and will
         #    mislead you.
         #
-        # Memory is unchanged: revision 2 measured a peak of 2.7Gi against the
-        # 4Gi request, so that one is already honest. Limits stay 4 CPU / 8Gi.
+        # 4) 2026-10-22: Gateway CI shard 7 on PR #8577 was OOMKilled at
+        #    its 8Gi container limit (exit 137), after the other shards passed.
+        #    Reserve 16Gi and use the same limit so the scheduler accounts for
+        #    the full allocation rather than packing memory bursts together.
+        #    CPU and runner concurrency remain unchanged; the complete test
+        #    suite and its existing parallelism still run.
         spec = {
           serviceAccountName = kubernetes_service_account.runner.metadata[0].name
           containers = [
@@ -205,8 +209,8 @@ resource "helm_release" "arc_runner_set" {
                 { name = "GITHUB_ACTIONS_RUNNER_CHANNEL_TIMEOUT", value = "120" }
               ]
               resources = {
-                requests = { cpu = "4", memory = "4Gi" }
-                limits   = { cpu = "4", memory = "8Gi" }
+                requests = { cpu = "4", memory = "16Gi" }
+                limits   = { cpu = "4", memory = "16Gi" }
               }
             }
           ]
