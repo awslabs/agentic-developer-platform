@@ -151,6 +151,8 @@ async def observe(data):
             if callback := getattr(data, "after_artifact_read", None):
                 callback()
             return httpx.Response(200, content=data.binary)
+        if request.url.path.startswith("/repos/o/r/contents/") and request.url.params.get("ref") in getattr(data, "definitions", {}):
+            return httpx.Response(200, json=data.definitions[request.url.params["ref"]])
         assert request.url.path in data.responses, request.url.path
         return httpx.Response(200, json=data.responses[request.url.path])
 
@@ -1009,6 +1011,120 @@ async def test_deployment_predecessor_source_without_declared_checks_still_needs
     )
     observed = await _observe_deployment(source, responses, spec=spec)
     assert observed["deployments"][0]["checks"] == []
+
+
+def operation_workflow_case(evidence):
+    source = _deployment_source(
+        deployment_receipt_key="operations-runtime:10:2",
+        workflow_operation_keys=["operations-workflow:10:2"],
+        head_sha="b" * 40,
+        merge_sha="b" * 40,
+        required_checks=[],
+    )
+    atlassian_observer_case(evidence)
+    document = evidence.spec.model_dump()
+    document["external_pull_requests"] = []
+    document["predecessors"] = [{"address": source["address"]}]
+    workflow = document["workflows"][0]
+    workflow["source"] = workflow["definition"] = {"predecessor": source["address"]}
+    evidence.spec = RepositoryEvaluationSpecification.model_validate(document)
+    evidence.source = source
+    evidence.responses["/repos/o/r/commits/" + "b" * 40] = {"sha": "b" * 40}
+    evidence.responses["/repos/o/r/actions/runs/10"]["head_sha"] = "f" * 40
+    # A correlated dispatch uses current main, while its deployed source stays
+    # pinned. Searching GitHub by the deployed SHA therefore finds no run.
+    evidence.responses["/repos/o/r/actions/workflows/scan.yml/runs"] = {"workflow_runs": []}
+    evidence.responses["/repos/o/r/compare/" + "b" * 40 + "..." + "f" * 40] = {
+        "status": "ahead",
+        "base_commit": {"sha": "b" * 40},
+        "merge_base_commit": {"sha": "b" * 40},
+    }
+    atlassian_observer_archive(evidence)
+    return evidence
+
+
+async def test_operation_evaluation_reads_receipted_run_when_main_advanced(evidence):
+    operation_workflow_case(evidence)
+    receipt = await observe(evidence)
+    assert receipt["mandatory_passed"] is True
+    workflow = receipt["workflows"][0]
+    assert (workflow["run_id"], workflow["run_attempt"]) == (10, 2)
+    assert workflow["source_revision"] == "b" * 40
+    assert workflow["definition_revision"] == "f" * 40
+    assert receipt["deployments"][0]["deployment_receipt_key"] == "operations-runtime:10:2"
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"deployment_receipt_key": "operations-runtime:10:not-an-attempt"},
+        {"workflow_operation_keys": ["operations-workflow:11:2"]},
+        {"workflow_operation_keys": ["operations-workflow:10:2", "operations-workflow:11:2"]},
+    ],
+)
+async def test_operation_evaluation_refuses_inconsistent_runtime_workflow_keys(evidence, changes):
+    operation_workflow_case(evidence).source.update(changes)
+    with pytest.raises(CycleBlockedError, match="operation_workflow_binding_changed"):
+        await observe(evidence)
+
+
+@pytest.mark.parametrize(
+    "changes,reason",
+    [
+        ({"run_attempt": 3}, "operation_workflow_run_changed"),
+        ({"head_sha": "invalid"}, "operation_workflow_run_changed"),
+        ({"id": 11}, "workflow_run_not_successful_or_changed"),
+        ({"path": ".github/workflows/other.yml"}, "workflow_run_not_successful_or_changed"),
+        ({"repository": {"id": 456}}, "workflow_run_not_successful_or_changed"),
+        ({"head_repository": {"id": 456}}, "workflow_run_not_successful_or_changed"),
+        ({"conclusion": "failure"}, "workflow_run_not_successful_or_changed"),
+    ],
+)
+async def test_operation_evaluation_refuses_a_changed_or_failed_receipted_run(evidence, changes, reason):
+    operation_workflow_case(evidence).responses["/repos/o/r/actions/runs/10"].update(changes)
+    with pytest.raises(CycleBlockedError, match=reason):
+        await observe(evidence)
+
+
+async def test_operation_evaluation_refuses_changed_workflow_at_dispatch_head(evidence):
+    operation_workflow_case(evidence)
+    changed = b"on:\n  workflow_dispatch:\njobs: {changed: {}}\n"
+    evidence.definitions = {
+        "f" * 40: dict(
+            type="file",
+            encoding="base64",
+            size=len(changed),
+            content=base64.b64encode(changed).decode(),
+            sha=hashlib.sha1(b"blob " + str(len(changed)).encode() + b"\0" + changed).hexdigest(),
+        )
+    }
+    with pytest.raises(CycleBlockedError, match="workflow_definition_changed"):
+        await observe(evidence)
+
+
+async def test_operation_evaluation_refuses_unrelated_dispatch_head(evidence):
+    operation_workflow_case(evidence)
+    evidence.responses["/repos/o/r/compare/" + "b" * 40 + "..." + "f" * 40]["status"] = "diverged"
+    with pytest.raises(CycleBlockedError, match="workflow_missing_delivered_revision"):
+        await observe(evidence)
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [("source_revision", "f" * 40), ("definition_revision", "b" * 40), ("run_id", "11"), ("run_attempt", "3")],
+)
+async def test_operation_evaluation_refuses_artifacts_from_another_release_or_attempt(evidence, field, value):
+    operation_workflow_case(evidence).document[field] = value
+    atlassian_observer_archive(evidence)
+    with pytest.raises(CycleBlockedError, match="artifact_workflow_provenance_mismatch"):
+        await observe(evidence)
+
+
+async def test_operation_evaluation_refuses_rerun_while_reading_artifact(evidence):
+    operation_workflow_case(evidence)
+    evidence.after_artifact_read = lambda: evidence.responses["/repos/o/r/actions/runs/10"].update(run_attempt=3)
+    with pytest.raises(CycleBlockedError, match="workflow_run_changed_during_observation"):
+        await observe(evidence)
 
 
 @pytest.mark.parametrize(
