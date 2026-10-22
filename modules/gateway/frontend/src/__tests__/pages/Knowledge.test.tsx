@@ -5,7 +5,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import Knowledge from '@/pages/Knowledge';
@@ -18,6 +18,7 @@ vi.mock('@/services/knowledge', () => ({
   reindexAsset: vi.fn(),
   createAsset: vi.fn(),
   getAccessibleRepos: vi.fn(),
+  getAssetStatus: vi.fn(),
 }));
 
 // Mock toast context
@@ -26,7 +27,7 @@ vi.mock('@/contexts/ToastContext', () => ({
   useToast: () => mockToast,
 }));
 
-import { listAssets, getAssetDetail, deleteAsset, reindexAsset } from '@/services/knowledge';
+import { listAssets, getAssetDetail, deleteAsset, reindexAsset, getAssetStatus } from '@/services/knowledge';
 
 const mockListAssets = listAssets as ReturnType<typeof vi.fn>;
 const mockGetAssetDetail = getAssetDetail as ReturnType<typeof vi.fn>;
@@ -97,6 +98,12 @@ describe('Knowledge Page', () => {
     mockGetAssetDetail.mockResolvedValue(mockAsset1);
     mockDeleteAsset.mockResolvedValue(undefined);
     mockReindexAsset.mockResolvedValue({ ...mockAsset1, status: 'registered' });
+    vi.mocked(getAssetStatus).mockResolvedValue({
+      assetId: 'asset-001', sourceRef: mockAsset1.sourceRef, repoFound: true,
+      runId: 'run-001', runStatus: 'completed', runStartedAt: null,
+      stages: [{ stage: 'clone', status: 'verified', artifactRef: null, error: null,
+        startedAt: null, completedAt: null, metrics: { files: 50 }, workerPod: null }],
+    });
   });
 
   it('renders the page title and description', async () => {
@@ -209,15 +216,61 @@ describe('Knowledge Page', () => {
     });
   });
 
-  it('shows project context stub', async () => {
+  it('omits the unavailable project context panel', async () => {
     renderKnowledge();
 
-    expect(screen.getByText('Project Context')).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        'Project grouping and context will be available in a future release (#1728).',
-      ),
-    ).toBeInTheDocument();
+    await screen.findByText('acme/my-service');
+    expect(screen.queryByText('Project Context')).not.toBeInTheDocument();
+    expect(screen.queryByText(/future release/)).not.toBeInTheDocument();
+  });
+
+  it('shows completed indexing results for an indexed asset', async () => {
+    const user = userEvent.setup();
+    renderKnowledge();
+    await user.click(await screen.findByText('acme/my-service'));
+
+    expect(await screen.findByTestId('stage-chip-clone')).toHaveTextContent('✓');
+    expect(screen.getByTestId('stage-metrics-clone')).toHaveTextContent('50 files');
+    expect(screen.queryByText('Not yet indexed')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('polling-indicator')).not.toBeInTheDocument();
+  });
+
+  it('returns to the list and restores focus after viewing details', async () => {
+    const user = userEvent.setup();
+    renderKnowledge();
+    await user.click(await screen.findByText('acme/my-service'));
+    await screen.findByTestId('stage-chip-clone');
+    await user.click(screen.getByRole('button', { name: 'Back to assets' }));
+
+    const assetButton = await screen.findByRole('button', { name: /acme\/my-service/ });
+    expect(assetButton).toHaveFocus();
+    expect(assetButton).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryByRole('button', { name: 'Remove' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the current details when an earlier asset request finishes late', async () => {
+    const user = userEvent.setup();
+    let resolvePrevious!: (asset: typeof mockAsset1) => void;
+    mockGetAssetDetail.mockImplementationOnce(() => new Promise((resolve) => { resolvePrevious = resolve; }));
+    renderKnowledge();
+    await user.click(await screen.findByText('acme/my-service'));
+    mockGetAssetDetail.mockResolvedValue(mockAsset2);
+    await user.click(screen.getByText('API Docs'));
+    await screen.findByRole('heading', { name: 'API Docs' });
+    await act(async () => { resolvePrevious(mockAsset1); });
+
+    expect(screen.getByRole('heading', { name: 'API Docs' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'acme/my-service' })).not.toBeInTheDocument();
+  });
+
+  it('can retry a failed detail request', async () => {
+    const user = userEvent.setup();
+    mockGetAssetDetail.mockRejectedValueOnce(new Error('Unavailable'));
+    renderKnowledge();
+    await user.click(await screen.findByText('acme/my-service'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Unable to load this asset');
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('heading', { name: 'acme/my-service' })).toBeInTheDocument();
   });
 
   it('shows scope tabs (All, Personal, Tenant)', async () => {

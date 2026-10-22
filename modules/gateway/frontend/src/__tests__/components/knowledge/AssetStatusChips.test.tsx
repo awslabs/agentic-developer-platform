@@ -442,7 +442,7 @@ describe('AssetStatusChips — polling behavior', () => {
     expect(screen.queryByTestId('polling-indicator')).not.toBeInTheDocument();
   });
 
-  it('does not show polling indicator when enablePolling is false', async () => {
+  it('shows the fetched stages without polling when enablePolling is false', async () => {
     const indexingResponse = {
       ...fullStatusResponse,
       runStatus: 'indexing',
@@ -456,8 +456,11 @@ describe('AssetStatusChips — polling behavior', () => {
 
     await act(async () => { vi.advanceTimersByTime(0); });
 
-    // With enablePolling=false, the hook doesn't fetch at all, so we get loading/empty state
+    expect(screen.getByTestId('stage-chip-clone')).toHaveTextContent('Clone');
+    expect(screen.queryByText('Not yet indexed')).not.toBeInTheDocument();
     expect(screen.queryByTestId('polling-indicator')).not.toBeInTheDocument();
+    await act(async () => { vi.advanceTimersByTime(30_000); });
+    expect(mockGetAssetStatus).toHaveBeenCalledTimes(1);
   });
 
   it('calls onStatusChange when status transitions', async () => {
