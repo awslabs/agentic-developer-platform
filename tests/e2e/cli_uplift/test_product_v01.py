@@ -30,6 +30,7 @@ def protected_dispatch(selected, tmp_path, monkeypatch):
             {
                 "org_id": workspace,
                 "user_id": "owned-actor",
+                "adp_user_id": "owned-actor-row",
                 "access_token": "owner-token",
             },
             fixture.client,
@@ -46,6 +47,8 @@ def protected_dispatch(selected, tmp_path, monkeypatch):
         product_actor_session_ref=str(tmp_path / "product-actor/session.json"),
         internal_invoke_url="https://private.execute-api.us-east-1.amazonaws.com/dev",
         product_actor_id="owned-actor",
+        product_actor_row_id="owned-actor-row",
+        sts_endpoint="https://sts.us-east-1.amazonaws.com",
         product_inventory={
             "source_revision": revision,
             "digest": "sha256:" + "c" * 64,
@@ -71,6 +74,7 @@ def protected_dispatch(selected, tmp_path, monkeypatch):
             "platform_account",
             "expected_revision",
             "internal_invoke_url",
+            "sts_endpoint",
         )
     }
     cfg.update(
@@ -372,6 +376,7 @@ def selected(tmp_path, monkeypatch):
         "product_run_id": "product-123456-2",
         "product_intent_key": "product-create-" + "b" * 64,
         "product_actor_id": "owned-actor",
+        "product_actor_row_id": "owned-actor-row",
         "workflow_run_id": "product-123456-2",
         "product_cases": "api_product_lifecycle",
         "product_workspace_id": "owned-tenant",
@@ -382,6 +387,9 @@ def selected(tmp_path, monkeypatch):
     session = {
         "org_id": "owned-tenant",
         "user_id": "owned-actor",
+        # ProductOperation.actor_id stores the workspace users row, not the
+        # Cognito subject, so the driver carries both identifiers.
+        "adp_user_id": "owned-actor-row",
         "access_token": "owner-token",
     }
     monkeypatch.setattr(
@@ -437,7 +445,7 @@ def test_instance_driver_calls_checked_lifecycle_and_owned_retirement(
     assert result["results"]["api_product_lifecycle"]["revision"] == 2
     assert result["cleanup"]["fixture_removed"] is True
     assert retired[0]["run_id"] == config["product_run_id"]
-    assert retired[0]["actor_id"] == "owned-actor"
+    assert retired[0]["actor_id"] == "owned-actor-row"
     assert retired[0]["idempotency_key"] == fixture.create_key
     path = f"/v1/products/{fixture.product_id}/projects/owned-project"
     assert readbacks == [path, path + "/changes", path + "/revisions/1"]
@@ -648,7 +656,17 @@ def test_protected_dispatch_refuses_missing_durable_create_intent(protected_disp
 
 @pytest.mark.parametrize(
     "failure",
-    [None, "intent", "key", "instance", "intent_instance", "status", "receipt"],
+    [
+        None,
+        "intent",
+        "subject_actor",
+        "sts",
+        "key",
+        "instance",
+        "intent_instance",
+        "status",
+        "receipt",
+    ],
 )
 def test_protected_recovery_dispatch_verifies_instance_and_retirement(
     protected_dispatch, failure
@@ -670,20 +688,29 @@ def test_protected_recovery_dispatch_verifies_instance_and_retirement(
                 key: fixture["detail"][key]
                 for key in (
                     "tenant_id",
-                    "actor_id",
                     "source_revision",
                     "idempotency_key",
                 )
             },
+            # The wire actor is the ADP `users` row the retirement resolves,
+            # never the Cognito subject the detail also records.
+            "actor_id": fixture["detail"]["actor_row_id"],
         },
         "expected_revision": config["expected_revision"],
         "internal_invoke_url": config["internal_invoke_url"],
+        "sts_endpoint": cfg["sts_endpoint"],
         "work_dir": bundle.REMOTE_DIR,
         "platform_account": config["platform_account"],
         "region": config["region"],
     }
     if failure == "intent":
         payload["product_recovery_intent"]["actor_id"] = "unowned-actor"
+    elif failure == "subject_actor":
+        # The Cognito subject is a real identifier of this run's owner, and
+        # still the wrong namespace for the retirement to resolve.
+        payload["product_recovery_intent"]["actor_id"] = fixture["detail"]["actor_id"]
+    elif failure == "sts":
+        payload.pop("sts_endpoint")
     elif failure == "key":
         payload["product_recovery_intent"]["idempotency_key"] = (
             "product-create-" + "f" * 64
@@ -723,7 +750,15 @@ def test_protected_recovery_dispatch_verifies_instance_and_retirement(
             run("i-owned", "product_cleanup", payload, manifest=manifest)
         assert sent == (
             []
-            if failure in ("intent", "key", "instance", "intent_instance")
+            if failure
+            in (
+                "intent",
+                "subject_actor",
+                "sts",
+                "key",
+                "instance",
+                "intent_instance",
+            )
             else ["install", "ssm"]
         )
     else:
@@ -746,6 +781,7 @@ def test_on_instance_denial_uses_real_revocation_hook_before_oracle(
     owner = {
         "org_id": "owned-tenant",
         "user_id": "owned-actor",
+        "adp_user_id": "owned-actor-row",
         "access_token": "owner-token",
     }
     observed = []

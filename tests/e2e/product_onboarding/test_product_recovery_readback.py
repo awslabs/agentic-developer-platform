@@ -62,13 +62,11 @@ def held(monkeypatch):
         "idempotency_receipt": digest(receipt),
     }
     data = {
-        "/api/v1/products": {"items": [{"id": "owned-product"}]},
-        "/api/v1/products/owned-product/projects/owned-project": edited,
-        "/api/v1/products/owned-product/projects/owned-project/revisions/1": original,
-        "/api/v1/products/owned-product/projects/owned-project/revisions/2": edited,
-        "/api/v1/products/owned-product/projects/owned-project/changes": {
-            "items": history
-        },
+        "/v1/products": {"items": [{"id": "owned-product"}]},
+        "/v1/products/owned-product/projects/owned-project": edited,
+        "/v1/products/owned-product/projects/owned-project/revisions/1": original,
+        "/v1/products/owned-product/projects/owned-project/revisions/2": edited,
+        "/v1/products/owned-product/projects/owned-project/changes": {"items": history},
     }
     calls = []
 
@@ -77,8 +75,11 @@ def held(monkeypatch):
     ):
         calls.append((path, body, idempotency_key))
         assert token == "private-token"
+        # The configured base URL already carries the external /api prefix, so
+        # callers must address the mounted Product routes without repeating it.
+        assert path.startswith("/v1/products"), path
         if body is not None:
-            assert path == "/api/v1/products"
+            assert path == "/v1/products"
             assert idempotency_key == owned["idempotency_key"]
             assert body == readback.create_request(run_id)
             assert expected_status == 201
@@ -106,6 +107,16 @@ def test_baseline_checks_original_read_only_without_product_admissions(held):
     assert all(body is None for _, body, _ in calls)
 
 
+def test_baseline_reads_only_mounted_product_routes(held):
+    owned, _, calls, request = held
+    readback.read_owned({}, owned, "private-token", admissions=True, request=request)
+    assert calls, "readback made no Product request"
+    assert all(
+        path.startswith("/v1/products") and not path.startswith("/v1/products/api")
+        for path, _, _ in calls
+    )
+
+
 def test_candidate_replays_only_original_key_without_duplicate_history(held):
     owned, _, calls, request = held
     result = readback.read_owned(
@@ -125,25 +136,25 @@ def test_candidate_replays_only_original_key_without_duplicate_history(held):
 def test_missing_or_changed_product_evidence_refuses(held, change):
     owned, data, _, request = held
     if change == "history":
-        data["/api/v1/products/owned-product/projects/owned-project/changes"]["items"][
-            1
-        ]["event_id"] = "other-event"
+        data["/v1/products/owned-product/projects/owned-project/changes"]["items"][1][
+            "event_id"
+        ] = "other-event"
     elif change == "malformed_history":
-        data["/api/v1/products/owned-product/projects/owned-project/changes"]["items"][
+        data["/v1/products/owned-product/projects/owned-project/changes"]["items"][
             1
         ] = None
     elif change == "receipt":
         owned["idempotency_receipt"] = digest({"product_id": "different"})
     elif change == "revision":
-        data["/api/v1/products/owned-product/projects/owned-project/revisions/1"][
+        data["/v1/products/owned-product/projects/owned-project/revisions/1"][
             "revision"
         ] = 2
     elif change == "edited":
-        data["/api/v1/products/owned-product/projects/owned-project"]["product"][
+        data["/v1/products/owned-product/projects/owned-project"]["product"][
             "name"
         ] = "other-name"
     elif change == "list":
-        data["/api/v1/products"]["items"] = []
+        data["/v1/products"]["items"] = []
     else:
         original = request
 
