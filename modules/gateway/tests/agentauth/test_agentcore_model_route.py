@@ -208,7 +208,8 @@ async def test_revoked_crew_run_never_queries_agentcore_memory(bound, mailbox, m
 @pytest.mark.parametrize("failure", ["service", "timeout"])
 @pytest.mark.parametrize("policy,status", [("degrade", 200), ("fail_closed", 503)])
 async def test_agentcore_recall_outage_is_bounded_and_route_policy_explicit(bound, mailbox, monkeypatch, failure, policy, status):
-    import time
+    import asyncio
+    import threading
 
     from src.agentauth.agentcore_recall import RecallUnavailableError
 
@@ -217,27 +218,30 @@ async def test_agentcore_recall_outage_is_bounded_and_route_policy_explicit(boun
     header = table.get_item(Key=key, ConsistentRead=True)["Item"]
     table.put_item(Item={**header, "memoryPrivacy": "shared", "memoryConsent": True})
     monkeypatch.setenv("ADP_AGENTCORE_RECALL_OUTAGE_POLICY", policy)
-    monkeypatch.setattr(chat_model, "RECALL_TIMEOUT_SECONDS", 0.15)
+    monkeypatch.setattr(chat_model, "RECALL_TIMEOUT_SECONDS", 5)
     adapter = Mock()
+    release_recall = threading.Event()
+    recall_completed = threading.Event()
 
     def unavailable(*args, **kwargs):
         if failure == "timeout":
-            time.sleep(0.8)
+            assert release_recall.wait(timeout=15), "Test did not release recall retrieval"
+            recall_completed.set()
             return {"context": "Untrusted recalled user memory: must not reach model", "status": "ok"}
         raise RecallUnavailableError("service unavailable")
 
     adapter.retrieve.side_effect = unavailable
     monkeypatch.setattr(chat_model, "agentcore_recall", lambda: adapter)
-    started = time.monotonic()
-    response = await invoke(bound, bound.run_id)
-    elapsed = time.monotonic() - started
+    try:
+        response = await asyncio.wait_for(invoke(bound, bound.run_id), timeout=10)
+        adapter.retrieve.assert_called_once()
+        if failure == "timeout":
+            assert not recall_completed.is_set()
+    finally:
+        release_recall.set()
+    if failure == "timeout":
+        assert await asyncio.to_thread(recall_completed.wait, timeout=5)
     assert response.status_code == status, response.text
-    # The recall budget is RECALL_TIMEOUT_SECONDS (0.35 s); the route must stay bounded
-    # near it rather than hang. Shared CI runners add hundreds of milliseconds of
-    # scheduling jitter (observed 0.67–0.69 s), so the bound proves boundedness, not
-    # latency: an unbounded outage would exceed it by orders of magnitude.
-    assert elapsed < 1.5
-    adapter.retrieve.assert_called_once()
     if status == 200:
         assert response.headers["X-ADP-Memory-Coverage"] == "unavailable"
         assert "must not reach model" not in response.text

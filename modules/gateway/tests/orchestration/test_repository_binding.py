@@ -111,6 +111,45 @@ async def test_link_parent_id_comes_from_verified_provider_issue_readback(provid
 
 
 @pytest.mark.asyncio
+async def test_evaluation_harness_connection_verifies_repository_without_an_issue(provider, monkeypatch):
+    async def response(request):
+        if request.url.path == "/repositories/1001":
+            return httpx.Response(200, json={"id": 1001, "full_name": "acme/a"})
+        raise AssertionError(f"unexpected issue read: {request.url.path}")
+
+    monkeypatch.setattr(repository_binding, "_provider_read", real_provider_read)
+    monkeypatch.setattr(repository_binding, "resolve_tenant_app_credentials", AsyncMock(return_value=(123, "fixture-key")))
+    monkeypatch.setattr(repository_binding, "mint_installation_token_with_expiry", AsyncMock(return_value=("fixture-token", None)))
+    monkeypatch.setattr(
+        repository_binding,
+        "GitHubAppClient",
+        lambda *_args, **_kwargs: SimpleNamespace(get_installation=AsyncMock(return_value={"account": {"id": 111}})),
+    )
+    original_client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: original_client(transport=httpx.MockTransport(response), **kwargs))
+    harness = await repository_binding.resolve_story_repository(
+        Connections(11),
+        tenant_id="tenant-a",
+        name="acme/a",
+        repository_id=1001,
+        installation_id=11,
+        issue=None,
+        operation="evaluate",
+    )
+    assert (harness.repository_id, harness.installation_id, harness.issue_number) == (1001, 11, None)
+    with pytest.raises(repository_binding.RepositoryBindingError, match="repository_invalid"):
+        await repository_binding.resolve_story_repository(
+            Connections(11),
+            tenant_id="tenant-a",
+            name="acme/a",
+            repository_id=1001,
+            installation_id=11,
+            issue=None,
+            operation="dispatch",
+        )
+
+
+@pytest.mark.asyncio
 async def test_selector_cannot_choose_an_unrelated_connection(provider):
     with pytest.raises(repository_binding.RepositoryBindingError) as caught:
         await repository_binding.resolve_story_repository(

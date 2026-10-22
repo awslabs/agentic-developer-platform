@@ -7,6 +7,8 @@ import sys
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from pydantic import ValidationError
@@ -153,6 +155,87 @@ async def test_product_bound_proposal_preserves_explicit_sources_and_harness(ses
     specification["predecessors"][0]["repository_id"] = 101
     evaluation_node.provider_repository_id = 404
     assert "evaluation_harness_binding_mismatch" in {violation.rule for violation in validate_proposal(proposal)}
+
+
+@pytest.mark.parametrize("harness_issue", [None, "19"], ids=["missing-issue", "verified-issue"])
+async def test_repository_mode_acceptance_requires_a_verified_harness_issue(session, approval, verified_repositories, monkeypatch, harness_issue):  # noqa: F811
+    from sqlalchemy import select
+
+    from src.orchestration import evaluation_acceptance, repository_binding
+    from src.orchestration.compile import compile_proposal
+    from src.orchestration.evaluation_acceptance import (
+        EvaluationAcceptanceError,
+        EvaluationAcceptanceRequest,
+        accept_evaluation,
+        accepted_contract,
+        preview_evaluation,
+    )
+    from src.orchestration.models import OrchestrationAcceptedPlan, OrchestrationNode
+    from src.orchestration.proposal import RepositoryConnection, validate_proposal
+    from src.orchestration.repository_evaluation_contract import harness_digest
+    from tests.orchestration.test_compile import valid_proposal
+    from tests.orchestration.test_execution_policy_acceptance import a_policy
+
+    proposal = valid_proposal()
+    for story, repository_id, installation_id, issue_number in zip(proposal.nodes[:2], [101, 202], [901, 902], [17, 18]):
+        story.issue_ref = str(issue_number)
+        story.repository_identity = f"fixture/source-{story.address[-1]}"
+        story.provider_repository_id = repository_id
+        story.repository_connection = RepositoryConnection(provider="github", installation_id=installation_id)
+    evaluation_node = next(node for node in proposal.nodes if node.kind == "eval")
+    evaluation_node.repository_identity = "fixture/harness"
+    evaluation_node.provider_repository_id = 303
+    evaluation_node.repository_connection = RepositoryConnection(provider="github", installation_id=903)
+    evaluation_node.issue_ref = harness_issue
+    evidence = evaluation()
+    evidence["harness"].update(adapter="engine-repository-evidence-v1", operation="collect", harness_digest=harness_digest())
+    for source, story in zip(evidence["predecessors"], proposal.nodes[:2]):
+        source["address"] = story.address
+    evaluation_node.criteria = ["AC-01"]
+    evaluation_node.evaluation = evidence
+    proposal.execution_policy = a_policy(repository_ids=["fixture/source-a", "fixture/source-b", "fixture/harness"])
+    assert not validate_proposal(proposal)
+    accepted = await compile_proposal(session, proposal, approval)
+    plan = (await session.scalars(select(OrchestrationAcceptedPlan).where(OrchestrationAcceptedPlan.flow_id == accepted.flow_id))).one()
+    node = (
+        await session.scalars(select(OrchestrationNode).where(OrchestrationNode.flow_id == accepted.flow_id, OrchestrationNode.kind == "eval"))
+    ).one()
+    monkeypatch.setattr(evaluation_acceptance, "evaluation_inputs", AsyncMock(return_value=(None, None)))
+    observed = []
+
+    async def resolve(_session, **kwargs):
+        observed.append((kwargs["name"], kwargs["issue"], kwargs["installation_id"]))
+        return SimpleNamespace(repository_id=kwargs["repository_id"], installation_id=kwargs["installation_id"])
+
+    monkeypatch.setattr(repository_binding, "resolve_story_repository", resolve)
+    request = EvaluationAcceptanceRequest(
+        node_id=node.id,
+        expected_plan_version=plan.version,
+        expected_plan_hash=plan.plan_hash,
+        specification=evidence,
+        authorize_evaluate=True,
+        reason="Approve repository-only evidence from harness H.",
+    )
+    if harness_issue is None:
+        with pytest.raises(EvaluationAcceptanceError, match="evaluation_harness_issue_required"):
+            await preview_evaluation(session, flow_id=accepted.flow_id, actor=approval, request=request)
+        assert observed == []
+    else:
+        preview = await preview_evaluation(session, flow_id=accepted.flow_id, actor=approval, request=request)
+        assert preview["snapshot"] and observed == [
+            ("fixture/harness", 19, 903),
+            ("fixture/source-a", 17, 901),
+            ("fixture/source-b", 18, 902),
+        ]
+        receipt = await accept_evaluation(
+            session,
+            flow_id=accepted.flow_id,
+            actor=approval,
+            request=request.model_copy(update={"expected_snapshot": preview["snapshot"]}),
+        )
+        assert receipt["decision_id"]
+        attached = await accepted_contract(session, node=node, plan=plan)
+        assert attached[1].harness.repository == "fixture/harness" and attached[1].mode == "repository"
 
 
 def golden():

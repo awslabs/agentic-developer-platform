@@ -511,7 +511,11 @@ class EvaluationController:
                 node = await self.services.node(session, context)
                 accepted = await accepted_evaluation(session, node) if node.kind == "eval" else None
             if accepted is not None and accepted[1].evidence_schema == MULTI_REPOSITORY_SCHEMA:
-                raise CycleBlockedError("evaluation_adapter_unavailable")
+                from .repository_evaluation import repository_mode_supported
+
+                if not repository_mode_supported(accepted[1]):
+                    raise CycleBlockedError("evaluation_adapter_unavailable")
+                return await self.repository_producer.observe(context)
             if accepted is not None and getattr(accepted[1], "producer", None) is not None:
                 return await self.repository_producer.observe(context)
             return await (self.services.story(context) if node.kind == "story" else self.services.evaluate(context))

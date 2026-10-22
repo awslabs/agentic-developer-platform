@@ -12,6 +12,7 @@ import pytest
 
 from src.orchestration.deployment_runtime_contract import DeploymentReceipt, RuntimeComponent
 from src.orchestration.dispatch import graph_address
+from src.orchestration.evaluation_contract import specification
 from src.orchestration.execution_state import ExecutionIdentity, OutcomeKind
 from src.orchestration.execution_store import create_execution
 from src.orchestration.models import OrchestrationAcceptedPlan, OrchestrationAction, OrchestrationEdge, OrchestrationWorkClaim
@@ -69,7 +70,7 @@ def _receipt(*, org_id, flow_id, node_id, execution_id, claim_id, operation_key,
     )
 
 
-async def _story_graph(session, *, role="operate"):
+async def _story_graph(session, *, role="operate", multi_repository=False):
     await _make_org(session)
     flow = await _make_flow(session)
     story = await _make_node(session, flow, node_ref="door", state="passed", issue_ref="7289")
@@ -82,6 +83,26 @@ async def _story_graph(session, *, role="operate"):
         runner=dict(adapter="engine-repository-evidence-v1", repository=REPO, repository_id=123, harness_sha256=harness_digest()),
         predecessors=[dict(address=story_address, required_checks=[])],
     )
+    if multi_repository:
+        story.repository_identity = REPO
+        story.provider_repository_id = 123
+        spec = dict(
+            evidence_schema="multi-repository-evaluation/v1",
+            mode="repository",
+            acceptance_mode="machine",
+            harness=dict(
+                repository="fixture/harness",
+                repository_id=303,
+                installation_id=903,
+                source_revision="a" * 40,
+                definition_revision="b" * 40,
+                harness_digest="c" * 64,
+                adapter="approved-harness",
+                operation="evaluate",
+            ),
+            predecessors=[dict(address=story_address, repository_id=123, evidence_kind="deployment")],
+            criteria=[dict(criterion_id="AC-01")],
+        )
     plan = OrchestrationAcceptedPlan(
         org_id=flow.org_id,
         flow_id=flow.id,
@@ -119,7 +140,7 @@ async def _story_graph(session, *, role="operate"):
     # The operations worker's terminal report released the claim once its deployment was verified.
     claim.state, claim.release_reason, claim.claim_event_id, claim.active_run_id = "released", "completed", "orch:door-run", None
     await session.flush()
-    return flow, story, evaluation, plan, RepositoryEvaluationSpecification.model_validate(spec), claim, created.record.id
+    return flow, story, evaluation, plan, specification(spec), claim, created.record.id
 
 
 def _verification(flow, story, claim, execution_id, *, key="operations-runtime:1:1", revision=REVISION):
@@ -138,14 +159,16 @@ def _verification(flow, story, claim, execution_id, *, key="operations-runtime:1
     )
 
 
-async def test_operations_predecessor_without_pull_request_sources_its_deployment_receipt(session):
-    flow, story, evaluation, plan, spec, claim, execution_id = await _story_graph(session)
+@pytest.mark.parametrize("multi_repository", [False, True])
+async def test_operations_predecessor_without_pull_request_sources_its_deployment_receipt(session, multi_repository):
+    flow, story, evaluation, plan, spec, claim, execution_id = await _story_graph(session, multi_repository=multi_repository)
     session.add(_verification(flow, story, claim, execution_id))
     await session.flush()
 
     (source,) = await sources_for(session, evaluation, plan, spec)
 
     assert source == dict(
+        **({"repository_id": 123} if multi_repository else {}),
         address=graph_address(story, flow_slug=flow.slug),
         node_id=story.id,
         attempt=1,

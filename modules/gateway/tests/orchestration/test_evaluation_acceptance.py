@@ -56,6 +56,33 @@ async def accept(ctx, db, request=None):
     return await accept_evaluation(db, flow_id=ctx.flow.id, actor=ctx.actor, request=request), request
 
 
+@pytest.mark.parametrize("previous", ["original", "attached"])
+async def test_repository_mode_cannot_replace_cli_live_contract(contract_request, monkeypatch, previous):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from src.orchestration import evaluation_acceptance
+    from tests.orchestration.test_multi_repository_evaluation_contract import evaluation
+
+    ctx = contract_request
+    request = ctx.request.model_copy(update={"specification": evaluation()})
+    async with ctx.factory() as db:
+        if previous == "original":
+            plan = await db.get(OrchestrationAcceptedPlan, ctx.plan.id)
+            document = deepcopy(plan.plan_document)
+            document["nodes"][-1]["evaluation"] = {"evidence_schema": "cli-live-evaluation/v1"}
+            plan.plan_document = document
+            await db.flush()
+        else:
+            monkeypatch.setattr(
+                evaluation_acceptance,
+                "accepted_contract",
+                AsyncMock(return_value=(None, SimpleNamespace(evidence_schema="cli-live-evaluation/v1"), None)),
+            )
+        with pytest.raises(EvaluationAcceptanceError, match="live_contract_cannot_be_replaced"):
+            await preview_evaluation(db, flow_id=ctx.flow.id, actor=ctx.actor, request=request)
+
+
 async def test_acceptance_is_attributed_idempotent_and_keeps_worker_plan_meter_and_runs(contract_request):
     ctx = contract_request
     async with ctx.factory() as db:

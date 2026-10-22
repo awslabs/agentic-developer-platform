@@ -1745,7 +1745,8 @@ async def _dispatch_one_attempt(session, node, *, config, report, scope) -> None
     if contract is not None and contract.node.repository_identity and "/" in contract.node.repository_identity:
         config = replace(config, repo=contract.node.repository_identity)
 
-    if await human_evaluation(session, node):
+    human = await human_evaluation(session, node)
+    if human and (human[1] is None or human[1].evidence_schema != "multi-repository-evaluation/v1"):
         report.record(node.org_id, "undispatchable")
         return
 
@@ -1755,25 +1756,33 @@ async def _dispatch_one_attempt(session, node, *, config, report, scope) -> None
 
         accepted = await accepted_evaluation(session, node)
         if accepted is not None and accepted[1].evidence_schema == MULTI_REPOSITORY_SCHEMA:
-            await _record_admission_refusal(
-                session,
-                node_id=node.id,
-                org_id=node.org_id,
-                flow_id=node.flow_id,
-                admission=_admission_refused(
-                    "evaluation_adapter_unavailable",
-                    owner="orchestration-owner",
-                    required_input="Enable the approved repository or deployed evaluation adapter before retrying",
-                    detail="This evaluation version has no execution adapter; legacy workers and human acceptance cannot substitute.",
-                ),
-                scope=scope,
-            )
-            report.record(node.org_id, "admission_refused")
-            return
+            from .repository_evaluation import repository_mode_supported
+
+            if not repository_mode_supported(accepted[1]):
+                await _record_admission_refusal(
+                    session,
+                    node_id=node.id,
+                    org_id=node.org_id,
+                    flow_id=node.flow_id,
+                    admission=_admission_refused(
+                        "evaluation_adapter_unavailable",
+                        owner="orchestration-owner",
+                        required_input="Enable the approved repository or deployed evaluation adapter before retrying",
+                        detail="This evaluation version has no execution adapter; legacy workers and human acceptance cannot substitute.",
+                    ),
+                    scope=scope,
+                )
+                report.record(node.org_id, "admission_refused")
+                return
         if await block_on_required_inputs(session, node):
             report.record(node.org_id, "undispatchable")
             return
-        if accepted is not None and accepted[1].evidence_schema in {"repository-evaluation/v1", "cli-live-evaluation/v1", "workflow-evaluation/v1"}:
+        if accepted is not None and accepted[1].evidence_schema in {
+            "repository-evaluation/v1",
+            "cli-live-evaluation/v1",
+            "workflow-evaluation/v1",
+            MULTI_REPOSITORY_SCHEMA,
+        }:
             if not report._repository_evaluation_attempted:
                 report._repository_evaluation_attempted = True
                 await observe_repository_evaluation(session, node)

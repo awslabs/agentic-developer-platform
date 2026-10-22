@@ -433,8 +433,17 @@ async def _advance_node(session: AsyncSession, candidate: _Candidate, report: Ti
             try:
                 selected = await accepted_evaluation(session, evaluation)
                 if selected is not None and selected[1].evidence_schema == MULTI_REPOSITORY_SCHEMA:
-                    raise CycleBlockedError("evaluation_adapter_unavailable")
+                    from .repository_evaluation import repository_mode_supported
+
+                    if not repository_mode_supported(selected[1]):
+                        raise CycleBlockedError("evaluation_adapter_unavailable")
                 human = await human_evaluation(session, evaluation)
+                if (
+                    selected is not None
+                    and selected[1].evidence_schema == MULTI_REPOSITORY_SCHEMA
+                    and candidate.observed_state != NodeState.AWAITING_GATE.value
+                ):
+                    human = None
                 if human is not None:
                     evidence = await human_gate_evidence(session, evaluation, *human, now=datetime.now(UTC))
                 elif await managed_evaluation(session, evaluation):
@@ -443,7 +452,12 @@ async def _advance_node(session: AsyncSession, candidate: _Candidate, report: Ti
                         report.blocked[candidate.node_id] = ["evaluation_specification_missing"]
                         await _record_evaluation_wait(session, evaluation, "evaluation_specification_missing")
                         return
-                    if accepted[1].evidence_schema not in {"repository-evaluation/v1", "cli-live-evaluation/v1", "workflow-evaluation/v1"}:
+                    if accepted[1].evidence_schema not in {
+                        "repository-evaluation/v1",
+                        "cli-live-evaluation/v1",
+                        "workflow-evaluation/v1",
+                        MULTI_REPOSITORY_SCHEMA,
+                    }:
                         deployed = await predecessor_deployments(session, evaluation, accepted[0].version, now=datetime.now(UTC))
                         if not deployed:
                             report.blocked[candidate.node_id] = ["verified_deployment_required"]

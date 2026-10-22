@@ -30,13 +30,13 @@ class VerifiedRepository:
     full_name: str
     installation_id: int
     accepted_name: str
-    issue_number: int
+    issue_number: int | None
     operation: str
     issue_id: int | None = None
     issue_node_id: str | None = None
 
 
-async def _provider_read(tenant_id: str, installation_id: int, name: str, repository_id: int | None, issue: int):
+async def _provider_read(tenant_id: str, installation_id: int, name: str, repository_id: int | None, issue: int | None):
     app_id, private_key = await resolve_tenant_app_credentials(tenant_id)
     async with httpx.AsyncClient(base_url="https://api.github.com", timeout=10, trust_env=False, follow_redirects=False) as client:
         github = GitHubAppClient(app_id, private_key, http_client=client)
@@ -81,6 +81,8 @@ async def _provider_read(tenant_id: str, installation_id: int, name: str, reposi
                     name_response.raise_for_status()
                     if name_response.json().get("id") != repository_id:
                         raise RepositoryBindingError("repository_identity_mismatch")
+        if issue is None:
+            return repository, await github.get_installation(installation_id), None
         issue_response = await client.get(f"/repos/{actual_name}/issues/{issue}", headers=headers)
         if issue_response.status_code == 404:
             raise RepositoryBindingError("repository_identity_mismatch")
@@ -106,7 +108,7 @@ async def resolve_story_repository(
     *,
     tenant_id: str,
     name: str,
-    issue: int,
+    issue: int | None,
     operation: str,
     repository_id: int | None = None,
     installation_id: int | None = None,
@@ -115,7 +117,9 @@ async def resolve_story_repository(
     """Resolve registered tenant connections without trusting cached repo lists."""
     if not isinstance(name, str) or not _NAME.fullmatch(name) or any(part in {".", ".."} for part in name.split("/")):
         raise RepositoryBindingError("repository_invalid")
-    if type(issue) is not int or issue <= 0 or repository_id is not None and (type(repository_id) is not int or repository_id <= 0):
+    if (issue is None and operation != "evaluate") or (issue is not None and (type(issue) is not int or issue <= 0)):
+        raise RepositoryBindingError("repository_invalid")
+    if repository_id is not None and (type(repository_id) is not int or repository_id <= 0):
         raise RepositoryBindingError("repository_invalid")
     if installation_id is not None and (type(installation_id) is not int or installation_id <= 0):
         raise RepositoryBindingError("repository_invalid")
@@ -175,7 +179,15 @@ async def resolve_story_repository(
             raise RepositoryBindingError("repository_not_permitted")
         found.append(
             VerifiedRepository(
-                "github", actual_id, actual_name, selected_installation, name, issue, operation, issue_metadata["id"], issue_metadata["node_id"]
+                "github",
+                actual_id,
+                actual_name,
+                selected_installation,
+                name,
+                issue,
+                operation,
+                issue_metadata["id"] if issue_metadata else None,
+                issue_metadata["node_id"] if issue_metadata else None,
             )
         )
 

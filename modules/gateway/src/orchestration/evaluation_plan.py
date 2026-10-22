@@ -41,7 +41,12 @@ async def accepted_evaluation(session, node):
         return None
     raw = rows[0].get("evaluation")
     attached = None
-    if raw is None or raw.get("evidence_schema") in {"repository-evaluation/v1", "cli-live-evaluation/v1", "workflow-evaluation/v1"}:
+    if raw is None or raw.get("evidence_schema") in {
+        "repository-evaluation/v1",
+        "cli-live-evaluation/v1",
+        "workflow-evaluation/v1",
+        MULTI_REPOSITORY_SCHEMA,
+    }:
         from .evaluation_acceptance import accepted_contract
 
         attached = await accepted_contract(session, node=node, plan=plan)
@@ -72,10 +77,10 @@ async def human_evaluation(session, node):
         return None
     if plan.plan_document["execution_policy"].get("evaluation_acceptance", {}).get(address) == "machine":
         return None
-    if rows[0].get("evaluation") is None:
-        return plan, None
     accepted = await accepted_evaluation(session, node)
-    if accepted is None or accepted[1].acceptance_mode != "human" or accepted[1].evidence_schema == MULTI_REPOSITORY_SCHEMA:
+    if accepted is None:
+        return (plan, None) if rows[0].get("evaluation") is None else None
+    if accepted[1].acceptance_mode != "human":
         return None
     return plan, accepted[1]
 
@@ -105,6 +110,9 @@ async def legacy_worker_gate(session, node):
 
 
 async def human_gate_evidence(session, node, plan, spec, *, now, lock=False):
+    if spec is not None and spec.evidence_schema == MULTI_REPOSITORY_SCHEMA:
+        combined = await human_multi_repository_evidence(session, node, plan, spec, now=now, lock=lock)
+        return dict(contract="human-evaluation-gate/v1", plan_version=plan.version, plan_hash=plan.plan_hash, repository_receipt=combined)
     query = (
         select(OrchestrationNode)
         .join(OrchestrationEdge, OrchestrationEdge.from_node_id == OrchestrationNode.id)
@@ -227,6 +235,78 @@ async def human_gate_evidence(session, node, plan, spec, *, now, lock=False):
             key=lambda item: item["node_id"],
         ),
     )
+
+
+async def human_multi_repository_evidence(session, node, plan, spec, *, now, lock=False):
+    from .evaluation_acceptance import accepted_contract
+    from .evaluation_contract import verify_multi_repository_receipt
+    from .repository_evaluation import multi_repository_sources, multi_source_receipts
+    from .repository_producer import MULTI_CONTEXT_KIND, digest
+
+    require(node.state == "awaiting_gate", "evaluation_repository_receipt_not_collected")
+    row = await session.scalar(
+        select(OrchestrationDecision)
+        .where(
+            OrchestrationDecision.org_id == node.org_id,
+            OrchestrationDecision.flow_id == node.flow_id,
+            OrchestrationDecision.node_id == node.id,
+            OrchestrationDecision.kind == "result_observed",
+            OrchestrationDecision.actor_id == "system:repository-evaluation",
+            OrchestrationDecision.actor_kind == "service",
+        )
+        .order_by(OrchestrationDecision.created_at.desc(), OrchestrationDecision.id.desc())
+        .limit(1)
+    )
+    require(row is not None, "evaluation_repository_receipt_not_collected")
+    try:
+        data = json.loads(row.reason)
+        require(data.get("action") == "multi_repository_completed", "evaluation_repository_receipt_not_collected")
+        receipt = data["receipt"]
+        accepted = await accepted_contract(session, node=node, plan=plan)
+        require(accepted is not None and accepted[1] == spec, "evaluation_human_contract_changed")
+        execution = await session.get(OrchestrationExecution, data["producer_execution_id"])
+        require(
+            execution is not None
+            and execution.id == receipt["execution_id"]
+            and execution.org_id == node.org_id
+            and execution.flow_id == node.flow_id
+            and execution.node_id == node.id
+            and execution.cycle == node.attempts
+            and execution.claim_generation == receipt["claim_generation"]
+            and execution.accepted_plan_version == plan.version,
+            "evaluation_repository_execution_changed",
+        )
+        sources, _, _ = await multi_repository_sources(session, node, plan, spec, lock=lock)
+        contexts = list(
+            await session.scalars(
+                select(OrchestrationAction)
+                .where(
+                    OrchestrationAction.org_id == node.org_id,
+                    OrchestrationAction.execution_id == execution.id,
+                    OrchestrationAction.kind == MULTI_CONTEXT_KIND,
+                    OrchestrationAction.status == "succeeded",
+                )
+                .limit(2)
+            )
+        )
+        require(len(contexts) == 1, "evaluation_repository_context_changed")
+        context = contexts[0].detail or {}
+        require(
+            context.get("acceptance_decision_id") == accepted[0].id
+            and context.get("evaluation_policy_hash") == accepted[2].policy_hash
+            and context.get("specification_hash") == digest(spec.model_dump(mode="json"))
+            and (context.get("settled_source_snapshot_hash") or context.get("source_snapshot_hash")) == digest(sources)
+            and context.get("plan_id") == plan.id
+            and context.get("plan_hash") == plan.plan_hash,
+            "evaluation_repository_context_changed",
+        )
+        observations = [{"receipts": source["checks"]} for source in receipt["sources"]]
+        resolved = await multi_source_receipts(session, node, plan, spec, sources, observations)
+        verified = verify_multi_repository_receipt(spec.model_dump(mode="json"), receipt, resolved, now=now)
+        require(verified.verdict == "pass", "evaluation_repository_verdict_not_passed")
+    except (KeyError, TypeError, ValueError):
+        raise CycleBlockedError("evaluation_repository_receipt_unverifiable") from None
+    return {"decision_id": row.id, "input_set_digest": verified.input_set_digest, "receipt": verified.model_dump(mode="json")}
 
 
 async def record_human_gate_evidence(session, node, evidence, *, actor_id):

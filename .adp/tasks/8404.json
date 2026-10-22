@@ -1,0 +1,627 @@
+{
+  "version": 2,
+  "issue": 8404,
+  "updated_at": "2026-10-22T19:33:02.447Z",
+  "node_address": "product-epic-delivery-8394/epic-8394/s03-evidence-build/mr-10",
+  "flow_id": "16f14ba1-5fe2-4b3b-9b77-0dd7bf2daf5f",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Gather evidence from every declared repository",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t0"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P2",
+      "title": "Refuse incomplete or untrusted evidence",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4",
+        "AC-03-c1",
+        "AC-03-t1"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "P3",
+      "title": "Recheck changed inputs without bypassing approvals",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P4",
+      "title": "Demonstrate all four scenarios through the gateway",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-04-c1",
+        "SCN-04-t1"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "P5",
+      "title": "Keep full lineage-boundary coverage reliable under CI load",
+      "status": "done",
+      "taskIds": [
+        "CI-01-t1"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "P6",
+      "title": "Keep recall outage coverage deterministic under CI load",
+      "status": "done",
+      "taskIds": [
+        "CI-02-t1"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "P7",
+      "title": "Preserve deployment evaluation across the base merge",
+      "status": "done",
+      "taskIds": [
+        "MR10-BASE-01-c1",
+        "MR10-BASE-01-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Collect independently authorized predecessor and harness inputs",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained unchanged.",
+      "planStep": {
+        "id": "P1",
+        "title": "Gather evidence from every declared repository"
+      },
+      "started_at": "2026-10-22T19:33:02.447Z",
+      "finished_at": "2026-10-22T19:33:02.447Z",
+      "run_id": "e98d5bb9-a4d9-5954-82b9-fbf89805172f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained unchanged."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect combined repository receipts to the evaluation verdict and owning flow",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained unchanged.",
+      "planStep": {
+        "id": "P1",
+        "title": "Gather evidence from every declared repository"
+      },
+      "started_at": "2026-10-22T19:33:02.447Z",
+      "finished_at": "2026-10-22T19:33:02.447Z",
+      "run_id": "e98d5bb9-a4d9-5954-82b9-fbf89805172f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained unchanged."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway integration fixture for Product-bound A/B sources and harness H",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completion retained unchanged.",
+      "planStep": {
+        "id": "P1",
+        "title": "Gather evidence from every declared repository"
+      },
+      "started_at": "2026-10-22T19:33:02.447Z",
+      "finished_at": "2026-10-22T19:33:02.447Z",
+      "run_id": "e98d5bb9-a4d9-5954-82b9-fbf89805172f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained unchanged."
+    },
+    {
+      "id": "AC-01-t0",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway unit fixtures for independently scoped source and harness resolution",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained unchanged.",
+      "planStep": {
+        "id": "P1",
+        "title": "Gather evidence from every declared repository"
+      },
+      "started_at": "2026-10-22T19:33:02.447Z",
+      "finished_at": "2026-10-22T19:33:02.447Z",
+      "run_id": "e98d5bb9-a4d9-5954-82b9-fbf89805172f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained unchanged."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Prevent acceptance and identify an unavailable mandatory source",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Refuse incomplete or untrusted evidence"
+      },
+      "started_at": "2026-10-22T19:33:02.447Z",
+      "finished_at": "2026-10-22T19:33:02.447Z",
+      "run_id": "e98d5bb9-a4d9-5954-82b9-fbf89805172f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway negative fixture for a failing mandatory source",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Refuse incomplete or untrusted evidence"
+      },
+      "started_at": "2026-10-22T19:33:02.447Z",
+      "finished_at": "2026-10-22T19:33:02.447Z",
+      "run_id": "e98d5bb9-a4d9-5954-82b9-fbf89805172f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained unchanged."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway negative fixture for a missing mandatory source",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Refuse incomplete or untrusted evidence"
+      },
+      "started_at": "2026-10-22T19:33:02.447Z",
+      "finished_at": "2026-10-22T19:33:02.447Z",
+      "run_id": "e98d5bb9-a4d9-5954-82b9-fbf89805172f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained unchanged."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway negative fixture for a stale mandatory source",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Refuse incomplete or untrusted evidence"
+      },
+      "started_at": "2026-10-22T19:33:02.447Z",
+      "finished_at": "2026-10-22T19:33:02.447Z",
+      "run_id": "e98d5bb9-a4d9-5954-82b9-fbf89805172f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained unchanged."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway negative fixture for an inaccessible mandatory source",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Refuse incomplete or untrusted evidence"
+      },
+      "started_at": "2026-10-22T19:33:02.447Z",
+      "finished_at": "2026-10-22T19:33:02.447Z",
+      "run_id": "e98d5bb9-a4d9-5954-82b9-fbf89805172f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained unchanged."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Bind checks to immutable repository, PR, and workflow identities",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Refuse incomplete or untrusted evidence"
+      },
+      "started_at": "2026-10-22T19:33:02.447Z",
+      "finished_at": "2026-10-22T19:33:02.447Z",
+      "run_id": "e98d5bb9-a4d9-5954-82b9-fbf89805172f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway cross-repository substitution negative fixture",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Refuse incomplete or untrusted evidence"
+      },
+      "started_at": "2026-10-22T19:33:02.447Z",
+      "finished_at": "2026-10-22T19:33:02.447Z",
+      "run_id": "e98d5bb9-a4d9-5954-82b9-fbf89805172f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained unchanged."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Invalidate old receipts and preserve bounded retry and human acceptance mode",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recheck changed inputs without bypassing approvals"
+      },
+      "started_at": "2026-10-22T19:33:02.447Z",
+      "finished_at": "2026-10-22T19:33:02.447Z",
+      "run_id": "e98d5bb9-a4d9-5954-82b9-fbf89805172f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained unchanged."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run gateway revision-change regression fixture",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recheck changed inputs without bypassing approvals"
+      },
+      "started_at": "2026-10-22T19:33:02.447Z",
+      "finished_at": "2026-10-22T19:33:02.447Z",
+      "run_id": "e98d5bb9-a4d9-5954-82b9-fbf89805172f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained unchanged."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run gateway interrupted-read and human-mode regression fixture",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recheck changed inputs without bypassing approvals"
+      },
+      "started_at": "2026-10-22T19:33:02.447Z",
+      "finished_at": "2026-10-22T19:33:02.447Z",
+      "run_id": "e98d5bb9-a4d9-5954-82b9-fbf89805172f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained unchanged."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire the multi-source success scenario to the real evaluation entry point",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Demonstrate all four scenarios through the gateway"
+      },
+      "started_at": "2026-10-22T19:33:02.447Z",
+      "finished_at": "2026-10-22T19:33:02.447Z",
+      "run_id": "e98d5bb9-a4d9-5954-82b9-fbf89805172f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained unchanged."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run gateway integration selector for the multi-source success fixture",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Demonstrate all four scenarios through the gateway"
+      },
+      "started_at": "2026-10-22T19:33:02.447Z",
+      "finished_at": "2026-10-22T19:33:02.447Z",
+      "run_id": "e98d5bb9-a4d9-5954-82b9-fbf89805172f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained unchanged."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Wire the blocked-input scenario to the real evaluation entry point",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Demonstrate all four scenarios through the gateway"
+      },
+      "started_at": "2026-10-22T19:33:02.447Z",
+      "finished_at": "2026-10-22T19:33:02.447Z",
+      "run_id": "e98d5bb9-a4d9-5954-82b9-fbf89805172f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained unchanged."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run gateway integration selector for blocked-input fixture",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Demonstrate all four scenarios through the gateway"
+      },
+      "started_at": "2026-10-22T19:33:02.447Z",
+      "finished_at": "2026-10-22T19:33:02.447Z",
+      "run_id": "e98d5bb9-a4d9-5954-82b9-fbf89805172f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained unchanged."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Wire identity substitution refusal through the real provider",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Demonstrate all four scenarios through the gateway"
+      },
+      "started_at": "2026-10-22T19:33:02.447Z",
+      "finished_at": "2026-10-22T19:33:02.447Z",
+      "run_id": "e98d5bb9-a4d9-5954-82b9-fbf89805172f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained unchanged."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run gateway integration selector for cross-repository substitution fixture",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Demonstrate all four scenarios through the gateway"
+      },
+      "started_at": "2026-10-22T19:33:02.447Z",
+      "finished_at": "2026-10-22T19:33:02.447Z",
+      "run_id": "e98d5bb9-a4d9-5954-82b9-fbf89805172f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained unchanged."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Wire revision and interrupted-read replay through the evaluation controller",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Demonstrate all four scenarios through the gateway"
+      },
+      "started_at": "2026-10-22T19:33:02.447Z",
+      "finished_at": "2026-10-22T19:33:02.447Z",
+      "run_id": "e98d5bb9-a4d9-5954-82b9-fbf89805172f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained unchanged."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run gateway integration selector for revision-change and replay fixture",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Demonstrate all four scenarios through the gateway"
+      },
+      "started_at": "2026-10-22T19:33:02.447Z",
+      "finished_at": "2026-10-22T19:33:02.447Z",
+      "run_id": "e98d5bb9-a4d9-5954-82b9-fbf89805172f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained unchanged."
+    },
+    {
+      "id": "CI-01-t1",
+      "kind": "test",
+      "criterion": "Required CI",
+      "title": "Give the long-running lineage-boundary test a measured execution budget",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior repair and completion retained unchanged; not rerun in this batch.",
+      "planStep": {
+        "id": "P5",
+        "title": "Keep full lineage-boundary coverage reliable under CI load"
+      },
+      "started_at": "2026-10-22T19:33:02.447Z",
+      "finished_at": "2026-10-22T19:33:02.447Z",
+      "run_id": "e98d5bb9-a4d9-5954-82b9-fbf89805172f",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair and completion retained unchanged; not rerun in this batch."
+    },
+    {
+      "id": "CI-02-t1",
+      "kind": "test",
+      "criterion": "Required CI",
+      "title": "Make recall outage tests distinguish setup delays from retrieval failures",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior repair and completion retained unchanged; not rerun in this batch.",
+      "planStep": {
+        "id": "P6",
+        "title": "Keep recall outage coverage deterministic under CI load"
+      },
+      "started_at": "2026-10-22T19:33:02.447Z",
+      "finished_at": "2026-10-22T19:33:02.447Z",
+      "run_id": "e98d5bb9-a4d9-5954-82b9-fbf89805172f",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair and completion retained unchanged; not rerun in this batch."
+    },
+    {
+      "id": "MR10-BASE-01-c1",
+      "kind": "code",
+      "criterion": "MR10-BASE-01",
+      "title": "Preserve typed deployment-source collection alongside legacy artifact checks",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/repository_evaluation.py"
+      ],
+      "note": "Verified in this batch. Mechanical one-line guard uses getattr(spec, \"workflows\", ()) at line 488. Existing foundation validation conditions remain intact. No unresolved merge conflicts.",
+      "planStep": {
+        "id": "P7",
+        "title": "Preserve deployment evaluation across the base merge"
+      },
+      "started_at": "2026-10-22T19:33:02.447Z",
+      "finished_at": "2026-10-22T19:33:02.447Z",
+      "run_id": "e98d5bb9-a4d9-5954-82b9-fbf89805172f",
+      "attempt": 1,
+      "checkpoint_note": "Verified in this batch. Mechanical one-line guard uses getattr(spec, \"workflows\", ()) at line 488. Existing foundation validation conditions remain intact. No unresolved merge conflicts."
+    },
+    {
+      "id": "MR10-BASE-01-t1",
+      "kind": "test",
+      "criterion": "MR10-BASE-01",
+      "title": "Reproduce the typed-specification crash and verify both evaluation schemas",
+      "status": "done",
+      "covers": [
+        "MR10-BASE-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_evaluation_operations_predecessor.py"
+      ],
+      "note": "Verified in this batch. The parametrized test at line 163 failed with the reported AttributeError before repair. After repair, all 10 operations-predecessor tests and 306 affected evaluation/provider/contract/producer tests passed. From modules/gateway, reproduce the focused suite with: uv run --frozen --extra dev --python 3.12 pytest -q tests/orchestration/test_evaluation_operations_predecessor.p",
+      "planStep": {
+        "id": "P7",
+        "title": "Preserve deployment evaluation across the base merge"
+      },
+      "started_at": "2026-10-22T19:33:02.447Z",
+      "finished_at": "2026-10-22T19:33:02.447Z",
+      "run_id": "e98d5bb9-a4d9-5954-82b9-fbf89805172f",
+      "attempt": 1,
+      "checkpoint_note": "Verified in this batch. The parametrized test at line 163 failed with the reported AttributeError before repair. After repair, all 10 operations-predecessor tests and 306 affected evaluation/provider/contract/producer tests passed. From modules/gateway, reproduce the focused suite with: uv run --frozen --extra dev --python 3.12 pytest -q tests/orchestration/test_evaluation_operations_predecessor.p"
+    }
+  ]
+}

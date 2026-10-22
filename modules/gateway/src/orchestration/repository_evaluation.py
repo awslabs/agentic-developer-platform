@@ -45,6 +45,25 @@ logger = logging.getLogger(__name__)
 OBSERVATION_TIMEOUT_SECONDS = 15
 
 
+def repository_mode_supported(spec):
+    return (
+        spec.evidence_schema == "multi-repository-evaluation/v1"
+        and spec.mode == "repository"
+        and spec.harness.adapter == "engine-repository-evidence-v1"
+        and spec.harness.operation == "collect"
+        and spec.harness.harness_digest == harness_digest()
+    )
+
+
+def scoped_binding(org_id, verified):
+    return SimpleNamespace(
+        org_id=org_id,
+        installation_id=verified.installation_id,
+        repo=verified.full_name,
+        provider_repository_id=verified.repository_id,
+    )
+
+
 class RepositoryEvaluationReceipt(Contract):
     evidence_schema: Literal["repository-evaluation-receipt/v1"] = "repository-evaluation-receipt/v1"
     org_id: Name
@@ -87,6 +106,7 @@ class RepositoryEvaluationReceipt(Contract):
 
 
 async def sources_for(session, node, plan, spec, *, lock=False, preview_gate_id=None):
+    multi = spec.evidence_schema == "multi-repository-evaluation/v1"
     query = (
         select(OrchestrationNode)
         .join(OrchestrationEdge, OrchestrationEdge.from_node_id == OrchestrationNode.id)
@@ -111,26 +131,49 @@ async def sources_for(session, node, plan, spec, *, lock=False, preview_gate_id=
     )
     flow = await session.get(OrchestrationFlow, node.flow_id)
     stories = {graph_address(parent, flow_slug=flow.slug): parent for parent in parents if parent.kind == "story"}
+    if multi:
+        missing = next((item.address for item in spec.predecessors if item.address not in stories), None)
+        require(missing is None, f"repository_evaluation_source_missing:{missing}")
     require(set(stories) == {item.address for item in spec.predecessors}, "predecessor_set_changed")
     sources = []
     for expected in spec.predecessors:
         parent = stories[expected.address]
         binding = await active_binding_for_node(session, org_id=node.org_id, node_id=parent.id, attempt=parent.attempts)
         if binding is None and await _operations_story(session, parent):
+            require(not multi or expected.evidence_kind == "deployment", "predecessor_evidence_kind_changed")
             # An operate-role story delivers a deployment, not a pull request: its
             # accepted deployment receipt is the source (#7880, TLS-X02 live-2).
-            sources.append(await deployment_source(session, node=node, parent=parent, plan=plan, spec=spec, expected=expected))
+            if multi:
+                require(parent.provider_repository_id == expected.repository_id, "predecessor_repository_changed")
+            source = await deployment_source(session, node=node, parent=parent, plan=plan, spec=spec, expected=expected)
+            if multi:
+                source["repository_id"] = expected.repository_id
+            sources.append(source)
             continue
         require(binding is not None and binding_scope_matches(binding, parent), "predecessor_binding_missing_or_changed")
-        require(expected.required_checks, "predecessor_checks_missing")
-        require(
-            binding.repo == spec.runner.repository and binding.provider_repository_id == spec.runner.repository_id, "predecessor_repository_changed"
-        )
-        if expected.accepted_merge_decision_id is not None:
+        require(not multi or expected.evidence_kind == "merge", "predecessor_evidence_kind_changed")
+        require(multi or expected.required_checks, "predecessor_checks_missing")
+        if multi:
+            require(
+                binding.provider_repository_id == expected.repository_id
+                and parent.provider_repository_id == expected.repository_id
+                and parent.repository_identity == binding.repo
+                and type(parent.issue_ref) is str
+                and parent.issue_ref.isdecimal(),
+                "predecessor_repository_changed",
+            )
+        else:
+            require(
+                binding.repo == spec.runner.repository and binding.provider_repository_id == spec.runner.repository_id,
+                "predecessor_repository_changed",
+            )
+        if getattr(expected, "accepted_merge_decision_id", None) is not None:
             from .accepted_merge_evidence import accepted_merge_source
 
             source = await accepted_merge_source(session, parent=parent, plan=plan, binding=binding, decision_id=expected.accepted_merge_decision_id)
             source.update(address=expected.address, required_checks=[item.model_dump() for item in expected.required_checks])
+            if multi:
+                source["repository_id"] = expected.repository_id
             if getattr(spec, "qualification", None) is not None and str(parent.issue_ref).isdigit():
                 source["issue_number"] = int(parent.issue_ref)
             sources.append(source)
@@ -182,7 +225,7 @@ async def sources_for(session, node, plan, spec, *, lock=False, preview_gate_id=
             and receipt.pr_number == binding.pr_number
             and receipt.provider_pr_node_id == binding.provider_pr_node_id
             and receipt.reviewed_head_sha == binding.head_sha,
-            "merge_binding_changed",
+            f"repository_evaluation_source_stale:{expected.address}" if multi else "merge_binding_changed",
         )
         sources.append(
             dict(
@@ -191,6 +234,7 @@ async def sources_for(session, node, plan, spec, *, lock=False, preview_gate_id=
                     if getattr(spec, "qualification", None) is not None and str(parent.issue_ref).isdigit()
                     else {}
                 ),
+                **({"repository_id": expected.repository_id} if multi else {}),
                 address=expected.address,
                 node_id=parent.id,
                 attempt=parent.attempts,
@@ -207,8 +251,143 @@ async def sources_for(session, node, plan, spec, *, lock=False, preview_gate_id=
                 required_checks=[item.model_dump() for item in expected.required_checks],
             )
         )
-    sources.extend(item.model_dump() for item in spec.external_pull_requests)
+    if not multi:
+        sources.extend(item.model_dump() for item in spec.external_pull_requests)
     return sources
+
+
+async def multi_repository_sources(session, node, plan, spec, *, lock=False):
+    from .repository_binding import RepositoryBindingError, resolve_story_repository
+
+    require(spec.mode == "repository", "evaluation_mode_unavailable")
+    flow = await session.get(OrchestrationFlow, node.flow_id)
+    require(
+        flow is not None and flow.org_id == node.org_id and flow.product_id is not None and flow.product_id == plan.plan_document.get("product_id"),
+        "source_flow_changed",
+    )
+    require(
+        node.repository_identity == spec.harness.repository
+        and node.provider_repository_id == spec.harness.repository_id
+        and (node.repository_connection or {}).get("installation_id") == spec.harness.installation_id,
+        "harness_binding_changed",
+    )
+    sources = await sources_for(session, node, plan, spec, lock=lock)
+    missing = next((item.address for item in spec.predecessors if item.address not in {source["address"] for source in sources}), None)
+    require(missing is None, f"repository_evaluation_source_missing:{missing}")
+    require(len(sources) == len(spec.predecessors), "predecessor_set_changed")
+    bindings = {}
+    for source, expected in zip(sources, spec.predecessors):
+        require(source.get("repository_id") == expected.repository_id, "predecessor_repository_changed")
+        parent = await session.get(OrchestrationNode, source["node_id"])
+        require(parent is not None and parent.org_id == node.org_id and parent.flow_id == node.flow_id, "source_flow_changed")
+        require(parent.issue_ref is not None and parent.issue_ref.isdecimal(), "predecessor_issue_missing")
+        try:
+            binding = await resolve_story_repository(
+                session,
+                tenant_id=node.org_id,
+                name=parent.repository_identity,
+                issue=int(parent.issue_ref),
+                operation="evaluate",
+                repository_id=expected.repository_id,
+                installation_id=(parent.repository_connection or {}).get("installation_id"),
+            )
+        except RepositoryBindingError as error:
+            raise CycleBlockedError(f"repository_evaluation_source_{error.code}:{expected.address}") from None
+        require(
+            binding.repository_id == expected.repository_id
+            and binding.installation_id == (parent.repository_connection or {}).get("installation_id"),
+            "predecessor_repository_changed",
+        )
+        bindings[expected.address] = binding
+    try:
+        harness = await resolve_story_repository(
+            session,
+            tenant_id=node.org_id,
+            name=spec.harness.repository,
+            issue=int(node.issue_ref),
+            operation="evaluate",
+            repository_id=spec.harness.repository_id,
+            installation_id=spec.harness.installation_id,
+        )
+    except RepositoryBindingError as error:
+        raise CycleBlockedError(f"repository_evaluation_harness_{error.code}") from None
+    return sources, bindings, harness
+
+
+async def multi_source_receipts(session, node, plan, spec, sources, observations):
+    from .evaluation_contract import multi_repository_models
+    from .plan_lineage import ancestor_plan
+
+    models = multi_repository_models()
+    require(len(sources) == len(observations) == len(spec.predecessors), "predecessor_set_changed")
+    resolved = []
+    for expected, source, observed in zip(spec.predecessors, sources, observations):
+        require(source["address"] == expected.address and source.get("repository_id") == expected.repository_id, "predecessor_set_changed")
+        execution = await session.get(OrchestrationExecution, source["execution_id"])
+        require(
+            execution is not None
+            and execution.org_id == node.org_id
+            and execution.flow_id == node.flow_id
+            and execution.node_id == source["node_id"]
+            and execution.cycle == source["attempt"]
+            and execution.accepted_plan_version == source["accepted_plan_version"]
+            and execution.claim_generation > 0,
+            "predecessor_execution_changed",
+        )
+        ancestor = await ancestor_plan(session, plan, execution.accepted_plan_version, node_id=source["node_id"])
+        require(ancestor is not None, "predecessor_plan_changed")
+        require(
+            len(observed["receipts"]) == len(expected.required_checks)
+            and all(
+                receipt["name"] == check.name
+                and receipt["app_id"] == check.app_id
+                and receipt["head_sha"] == source["head_sha"]
+                and receipt["conclusion"] == "success"
+                for receipt, check in zip(observed["receipts"], expected.required_checks)
+            ),
+            "predecessor_checks_changed",
+        )
+        data = dict(
+            address=expected.address,
+            org_id=node.org_id,
+            flow_id=node.flow_id,
+            node_id=source["node_id"],
+            accepted_plan_hash=ancestor.plan_hash,
+            accepted_plan_version=execution.accepted_plan_version,
+            execution_id=execution.id,
+            cycle=execution.cycle,
+            claim_generation=execution.claim_generation,
+            source_binding_revision=hashlib.sha256(
+                canonical(
+                    {
+                        key: source[key]
+                        for key in (
+                            ("binding_id", "binding_revision") if expected.evidence_kind == "merge" else ("deployment_receipt_key", "execution_id")
+                        )
+                    }
+                ).encode()
+            ).hexdigest(),
+            repository_id=expected.repository_id,
+            checks=observed["receipts"],
+        )
+        if expected.evidence_kind == "merge":
+            data.update(
+                evidence_kind="merge",
+                pull_request_node_id=source["provider_pr_node_id"],
+                pull_request_number=source["pr_number"],
+                reviewed_head_sha=source["head_sha"],
+                merge_sha=source["merge_sha"],
+            )
+            resolved.append(models.MergeInput.model_validate(data))
+        else:
+            data.update(
+                evidence_kind="deployment",
+                deployment_receipt_key=source["deployment_receipt_key"],
+                operation_key=source["deployment_receipt_key"],
+                deployed_revision=source["head_sha"],
+            )
+            resolved.append(models.DeploymentInput.model_validate(data))
+    return resolved
 
 
 async def _operations_story(session, parent):
@@ -280,7 +459,8 @@ async def deployment_source(session, *, node, parent, plan, spec, expected):
     require(receipts, "predecessor_deployment_receipt_missing")
     require(len({(item.repo, item.actual_revision) for item in receipts}) == 1, "predecessor_deployment_receipt_ambiguous")
     receipt = max(receipts, key=lambda item: item.observed_at)
-    require(receipt.repo == spec.runner.repository, "predecessor_repository_changed")
+    expected_repo = parent.repository_identity if spec.evidence_schema == "multi-repository-evaluation/v1" else spec.runner.repository
+    require(receipt.repo == expected_repo, "predecessor_repository_changed")
     artifact_target = {}
     from .accepted_node import accepted_node_contract
     from .repository_evaluation_contract import IdentityProofArtifactTarget
@@ -305,7 +485,7 @@ async def deployment_source(session, *, node, parent, plan, spec, expected):
         workflow.source.predecessor == expected.address
         and workflow.path == ".github/workflows/tools-platform-deploy.yml"
         and any(artifact.name == "tools-live-evaluation-{run_id}-{run_attempt}" for artifact in workflow.artifacts)
-        for workflow in spec.workflows
+        for workflow in getattr(spec, "workflows", ())
     ):
         require(
             release is not None
@@ -336,7 +516,7 @@ async def deployment_source(session, *, node, parent, plan, spec, expected):
     )
 
 
-async def authorize(session, node, plan, spec, binding, provider, *, exclude_current_evaluation=False):
+async def authorize(session, node, plan, spec, binding, provider, *, exclude_current_evaluation=False, source_repositories=()):
     from . import shared_policy
     from .policy_admission import SpendObservation
 
@@ -348,7 +528,13 @@ async def authorize(session, node, plan, spec, binding, provider, *, exclude_cur
     from .evaluation_authority import evaluation_inputs
 
     inputs, marker = await evaluation_inputs(session, org_id=node.org_id, flow_id=node.flow_id)
-    require(inputs.plan_version == plan.version and spec.runner.repository in inputs.policy.repository_ids, "policy_changed")
+    repository = spec.harness.repository if spec.evidence_schema == "multi-repository-evaluation/v1" else spec.runner.repository
+    require(
+        inputs.plan_version == plan.version
+        and repository in inputs.policy.repository_ids
+        and set(source_repositories) <= set(inputs.policy.repository_ids),
+        "policy_changed",
+    )
     from .evaluation_acceptance import accepted_contract
 
     attached = await accepted_contract(session, node=node, plan=plan)
@@ -382,7 +568,7 @@ async def authorize(session, node, plan, spec, binding, provider, *, exclude_cur
     context = replace(
         context,
         work_owned_by_policy_flow=True,
-        evaluation_operation="collect" if spec.evidence_schema == "workflow-evaluation/v1" else "accept",
+        evaluation_operation="collect" if spec.evidence_schema == "workflow-evaluation/v1" or spec.acceptance_mode == "human" else "accept",
         observed_attempts=max(0, context.observed_attempts - int(exclude_current_evaluation and node.state == "running")),
         observed_concurrency=max(
             0,
@@ -505,7 +691,12 @@ async def block_on_required_inputs(session, node):
 
 async def _observe_repository_evaluation(session, node, *, provider=None):
     accepted = await accepted_evaluation(session, node)
-    if accepted is None or accepted[1].evidence_schema not in {"repository-evaluation/v1", "cli-live-evaluation/v1", "workflow-evaluation/v1"}:
+    if accepted is None or accepted[1].evidence_schema not in {
+        "repository-evaluation/v1",
+        "cli-live-evaluation/v1",
+        "workflow-evaluation/v1",
+        "multi-repository-evaluation/v1",
+    }:
         return False
     budget = _OBSERVATION_DEADLINE.set(time.monotonic() + OBSERVATION_TIMEOUT_SECONDS)
     try:
@@ -529,6 +720,11 @@ async def _observe_within_budget(session, node, accepted, *, provider=None):
         require(flow is not None and flow.org_id == node.org_id and flow.state in {"pending", "running"}, "flow_not_running")
         if await block_on_required_inputs(session, node):
             return True
+        if spec.evidence_schema == "multi-repository-evaluation/v1":
+            from .repository_producer import admit_producer
+
+            async with session.begin_nested():
+                return await admit_producer(session, node, provider=provider)
         if spec.producer is not None:
             from .repository_producer import admit_producer
 

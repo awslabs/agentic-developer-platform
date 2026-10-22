@@ -197,6 +197,115 @@ class RepositoryEvidenceProvider(WorkflowProvider):
             require(self.check_workflow_run(binding, source, suite, fresh) == run, "required_check_workflow_changed")
         return receipts
 
+    async def verified_multi_source(self, binding, source, declared):
+        """Read one source through its selected repository token and provider identity."""
+        require(
+            binding.provider_repository_id == declared.repository_id == source.get("repository_id"),
+            "source_repository_identity",
+        )
+        if declared.evidence_kind == "merge":
+            require(bool(source.get("provider_pr_node_id")), "source_pull_identity_missing")
+        bare = {**source, "required_checks": []}
+        if declared.evidence_kind == "merge":
+            observed = await self.pull_request(binding, bare)
+        else:
+            observed = await self.deployed_revision(binding, bare)
+        checks = (
+            await self.pages(
+                binding,
+                f"/repos/{binding.repo}/commits/{source['head_sha']}/check-runs",
+                "check_runs",
+                filter="latest",
+            )
+            if declared.required_checks
+            else []
+        )
+        evidence = []
+        receipts = []
+        suites = {}
+        attempt_jobs = {}
+        selected_suites = set()
+        definitions = {}
+        for required in declared.required_checks:
+            matches = [check for check in checks if check.get("name") == required.name and check.get("app", {}).get("id") == required.app_id]
+            workflow = None
+            if required.workflow_path is not None:
+                candidates = []
+                for check in matches:
+                    suite = (check.get("check_suite") or {}).get("id")
+                    require(type(suite) is int and suite > 0, "required_check_workflow_identity")
+                    if suite not in suites:
+                        runs = await self.pages(
+                            binding,
+                            f"/repos/{binding.repo}/actions/runs",
+                            "workflow_runs",
+                            check_suite_id=suite,
+                            head_sha=source["head_sha"],
+                        )
+                        require(len(runs) == 1, "required_check_workflow_missing_or_ambiguous")
+                        suites[suite] = self.check_workflow_run(binding, source, suite, runs[0])
+                    if suites[suite]["path"] == required.workflow_path:
+                        candidates.append((check, suites[suite]))
+                require(len(candidates) == 1, "required_check_missing_or_ambiguous")
+                check, run = candidates[0]
+                check, workflow = await self.qualified_check(
+                    binding,
+                    source,
+                    {"name": required.name, "workflow": {"workflow_id": run["workflow_id"], "workflow_path": required.workflow_path}},
+                    [check],
+                    suites,
+                    attempt_jobs,
+                )
+                selected_suites.add(workflow["check_suite_id"])
+                if required.workflow_source_revision is not None:
+                    for revision in (source["head_sha"], required.workflow_source_revision, required.workflow_definition_revision):
+                        key = (required.workflow_path, revision)
+                        if key not in definitions:
+                            definitions[key] = (await self.definition_blob(binding, *key))[0]
+                    actual_blob = definitions[(required.workflow_path, source["head_sha"])]
+                    require(
+                        actual_blob
+                        == definitions[(required.workflow_path, required.workflow_source_revision)]
+                        == definitions[(required.workflow_path, required.workflow_definition_revision)],
+                        "required_check_workflow_run_definition_changed",
+                    )
+                    workflow["workflow_blob_sha"] = actual_blob
+                matches = [check]
+            require(len(matches) == 1, "required_check_missing_or_ambiguous")
+            check = matches[0]
+            require(
+                type(check.get("id")) is int
+                and check["id"] > 0
+                and check.get("head_sha") == source["head_sha"]
+                and check.get("status") == "completed"
+                and check.get("conclusion") == "success",
+                "required_check_not_successful",
+            )
+            receipts.append(
+                dict(
+                    name=required.name,
+                    app_id=required.app_id,
+                    head_sha=source["head_sha"],
+                    workflow_path=required.workflow_path,
+                    workflow_source_revision=required.workflow_source_revision,
+                    workflow_definition_revision=required.workflow_definition_revision,
+                    conclusion="success",
+                )
+            )
+            evidence.append(
+                dict(
+                    repository_id=binding.provider_repository_id,
+                    pr_node_id=observed.get("provider_pr_node_id"),
+                    check_run_id=check["id"],
+                    workflow=workflow,
+                )
+            )
+        for suite in sorted(selected_suites):
+            run = suites[suite]
+            fresh = (await self.request(binding, "GET", f"/repos/{binding.repo}/actions/runs/{run['id']}")).json()
+            require(self.check_workflow_run(binding, source, suite, fresh) == run, "required_check_workflow_changed")
+        return receipts, evidence
+
     @staticmethod
     def check_workflow_run(binding, source, suite, run):
         require(

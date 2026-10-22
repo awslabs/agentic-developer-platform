@@ -16,6 +16,84 @@ from tests.orchestration import test_merge_controller as protocol
 from tests.orchestration.test_shared_cycle import cycle, pg_server, pg_url, shared, store  # noqa: F401
 
 
+@pytest.mark.parametrize("unavailable", [None, "fixture/source-a", "fixture/source-b", "fixture/harness"])
+async def test_multi_repository_sources_resolve_product_sources_and_harness_independently(monkeypatch, unavailable):
+    from src.orchestration import repository_binding, repository_evaluation
+    from src.orchestration.models import OrchestrationFlow
+    from src.orchestration.review_cycle import CycleBlockedError
+
+    flow = SimpleNamespace(org_id="org-fixture", product_id="product-fixture")
+    node = SimpleNamespace(
+        org_id="org-fixture",
+        flow_id="flow-fixture",
+        repository_identity="fixture/harness",
+        provider_repository_id=303,
+        repository_connection={"installation_id": 903},
+        issue_ref="19",
+    )
+    plan = SimpleNamespace(plan_document={"product_id": "product-fixture"})
+    predecessors = [
+        SimpleNamespace(address="a", repository_id=101),
+        SimpleNamespace(address="b", repository_id=202),
+    ]
+    spec = SimpleNamespace(
+        mode="repository",
+        predecessors=predecessors,
+        harness=SimpleNamespace(repository="fixture/harness", repository_id=303, installation_id=903),
+    )
+    parents = {
+        "node-a": SimpleNamespace(
+            org_id="org-fixture",
+            flow_id="flow-fixture",
+            issue_ref="17",
+            repository_identity="fixture/source-a",
+            repository_connection={"installation_id": 901},
+        ),
+        "node-b": SimpleNamespace(
+            org_id="org-fixture",
+            flow_id="flow-fixture",
+            issue_ref="18",
+            repository_identity="fixture/source-b",
+            repository_connection={"installation_id": 902},
+        ),
+    }
+    session = SimpleNamespace(get=AsyncMock(side_effect=lambda model, identity: flow if model is OrchestrationFlow else parents[identity]))
+    source_rows = [
+        {"address": "a", "node_id": "node-a", "repository_id": 101},
+        {"address": "b", "node_id": "node-b", "repository_id": 202},
+    ]
+    monkeypatch.setattr(repository_evaluation, "sources_for", AsyncMock(return_value=source_rows))
+    observed = []
+
+    async def resolve(_session, **kwargs):
+        observed.append(kwargs)
+        if kwargs["name"] == unavailable:
+            raise repository_binding.RepositoryBindingError("connection_revoked")
+        return SimpleNamespace(repository_id=kwargs["repository_id"], installation_id=kwargs["installation_id"])
+
+    monkeypatch.setattr(repository_binding, "resolve_story_repository", resolve)
+    if unavailable is not None:
+        expected = {
+            "fixture/source-a": "repository_evaluation_source_connection_revoked:a",
+            "fixture/source-b": "repository_evaluation_source_connection_revoked:b",
+            "fixture/harness": "repository_evaluation_harness_connection_revoked",
+        }[unavailable]
+        with pytest.raises(CycleBlockedError, match=expected):
+            await repository_evaluation.multi_repository_sources(session, node, plan, spec)
+        assert observed[-1]["name"] == unavailable
+        return
+    sources, bindings, harness = await repository_evaluation.multi_repository_sources(session, node, plan, spec)
+    assert sources == source_rows
+    assert {key: value.repository_id for key, value in bindings.items()} == {"a": 101, "b": 202}
+    assert harness.repository_id == 303
+    assert [(item["name"], item["issue"], item["installation_id"]) for item in observed] == [
+        ("fixture/source-a", 17, 901),
+        ("fixture/source-b", 18, 902),
+        ("fixture/harness", 19, 903),
+    ]
+    assert all(item["operation"] == "evaluate" and item["tenant_id"] == "org-fixture" for item in observed)
+
+
 @pytest.fixture
 async def repository_evaluation(shared, monkeypatch):  # noqa: F811
     async with protocol.prepared_merge(shared, monkeypatch) as ctx:
@@ -100,6 +178,106 @@ async def run(ctx):
         await db.commit()
         decisions = list(await db.scalars(select(OrchestrationDecision).where(OrchestrationDecision.node_id == node.id)))
         return node.state, node.attempts, decisions
+
+
+@pytest.mark.parametrize("case", ["complete", "missing-source", "stale-source"])
+async def test_multi_repository_source_lineage_reads_real_merge_ledger(repository_evaluation, monkeypatch, case):
+    from src.orchestration import repository_binding
+    from src.orchestration import repository_evaluation as evaluation_module
+    from src.orchestration.evaluation_contract import multi_repository_models
+    from src.orchestration.models import OrchestrationFlow, OrchestrationPullRequestBinding
+
+    ctx = repository_evaluation
+    product_id = "00000000-0000-4000-8000-000000000001"
+    async with ctx.factory() as db:
+        plan = await db.get(OrchestrationAcceptedPlan, ctx.plan.id)
+        flow = await db.get(OrchestrationFlow, ctx.node.flow_id)
+        parent = await db.get(OrchestrationNode, ctx.node.id)
+        evaluation = await db.get(OrchestrationNode, ctx.eval_id)
+        flow.product_id = product_id
+        document = deepcopy(plan.plan_document)
+        document["product_id"] = product_id
+        plan.plan_document = document
+        parent.repository_identity = ctx.binding.repo
+        parent.provider_repository_id = ctx.binding.provider_repository_id
+        parent.repository_connection = {"provider": "github", "installation_id": ctx.binding.installation_id}
+        evaluation.repository_identity = "fixture/harness"
+        evaluation.provider_repository_id = 303
+        evaluation.repository_connection = {"provider": "github", "installation_id": 903}
+        await db.flush()
+        specification = multi_repository_models().EvaluationSpecification.model_validate(
+            {
+                "evidence_schema": "multi-repository-evaluation/v1",
+                "mode": "repository",
+                "acceptance_mode": "machine",
+                "harness": {
+                    "repository": "fixture/harness",
+                    "repository_id": 303,
+                    "installation_id": 903,
+                    "source_revision": "a" * 40,
+                    "harness_digest": "b" * 64,
+                    "adapter": "fixture-adapter",
+                    "operation": "evaluate",
+                },
+                "predecessors": [
+                    {
+                        "address": ctx.spec["predecessors"][0]["address"],
+                        "repository_id": ctx.binding.provider_repository_id,
+                        "evidence_kind": "merge",
+                        "required_checks": [{"name": "Unit tests", "app_id": 15368}],
+                    }
+                ],
+                "criteria": [{"criterion_id": "repository-checks"}],
+            }
+        )
+        observed = []
+
+        async def resolve(_session, **kwargs):
+            observed.append(kwargs)
+            return SimpleNamespace(repository_id=kwargs["repository_id"], installation_id=kwargs["installation_id"])
+
+        monkeypatch.setattr(repository_binding, "resolve_story_repository", resolve)
+        if case == "missing-source":
+            missing_address = "cycle/E1/W1/missing-story"
+            missing = multi_repository_models().DeclaredInput(address=missing_address, repository_id=202, evidence_kind="merge")
+            incomplete = specification.model_copy(update={"predecessors": [*specification.predecessors, missing]})
+            from src.orchestration.review_cycle import CycleBlockedError
+
+            with pytest.raises(CycleBlockedError, match=f"repository_evaluation_source_missing:{missing_address}"):
+                await evaluation_module.multi_repository_sources(db, evaluation, plan, incomplete)
+            assert observed == []
+            return
+        if case == "stale-source":
+            binding = await db.get(OrchestrationPullRequestBinding, ctx.binding.id)
+            binding.head_sha = "0" * 40
+            binding.revision += 1
+            await db.flush()
+            from src.orchestration.review_cycle import CycleBlockedError
+
+            with pytest.raises(CycleBlockedError, match=f"repository_evaluation_source_stale:{specification.predecessors[0].address}"):
+                await evaluation_module.multi_repository_sources(db, evaluation, plan, specification)
+            assert evaluation.state == "ready" and observed == []
+            return
+        sources, bindings, harness = await evaluation_module.multi_repository_sources(db, evaluation, plan, specification)
+        assert len(sources) == 1
+        assert sources[0]["provider_pr_node_id"] == ctx.binding.provider_pr_node_id
+        assert sources[0]["merge_sha"] and sources[0]["head_sha"] == ctx.binding.head_sha
+        assert bindings[specification.predecessors[0].address].repository_id == ctx.binding.provider_repository_id
+        assert harness.repository_id == 303
+        assert [(item["name"], item["issue"]) for item in observed] == [
+            (ctx.binding.repo, int(parent.issue_ref)),
+            ("fixture/harness", 999),
+        ]
+        from src.orchestration.review_cycle import CycleBlockedError
+
+        with pytest.raises(CycleBlockedError, match="source_flow_changed"):
+            await evaluation_module.multi_repository_sources(
+                db,
+                evaluation,
+                SimpleNamespace(plan_document={"product_id": "different-product"}),
+                specification,
+            )
+        assert len(observed) == 2
 
 
 async def test_verified_repository_evidence_passes_through_engine_without_worker_or_claim(repository_evaluation):

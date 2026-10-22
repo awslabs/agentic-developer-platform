@@ -65,7 +65,8 @@ async def test_dispatch_refuses_unavailable_adapter_without_claim_or_human_fallb
     monkeypatch.setattr("src.orchestration.dispatch_pass.product_binding_pending_verification", AsyncMock(return_value=False))
     selected = await accepted_evaluation(session, node)
     assert selected is not None and selected[1].mode == mode
-    assert await human_evaluation(session, node) is None
+    human = await human_evaluation(session, node)
+    assert (human is not None) == (acceptance_mode == "human")
     report = DispatchPassReport(enabled=True)
     await _dispatch_one(session, node, config=DispatchPassConfig(queue_url="queue", repo="fixture/harness"), report=report)
     assert node.state == "ready" and node.attempts == 0 and report.pending == []
@@ -77,7 +78,6 @@ async def test_dispatch_refuses_unavailable_adapter_without_claim_or_human_fallb
 @pytest.mark.parametrize(
     ("version", "reason"),
     [
-        ("multi-repository-evaluation/v1", "evaluation_adapter_unavailable"),
         ("multi-repository-evaluation/v2", "evaluation_contract_version_unsupported"),
     ],
 )

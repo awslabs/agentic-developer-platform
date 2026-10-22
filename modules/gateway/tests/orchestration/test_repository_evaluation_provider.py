@@ -26,6 +26,214 @@ def archive_for(data, path="evidence.json"):
     return stream.getvalue()
 
 
+async def test_failed_required_check_in_second_repository_cannot_use_first_repository_success():
+    revision = "a" * 40
+    calls = []
+
+    def read(request):
+        repo = request.url.path.split("/")[3]
+        calls.append((repo, request.headers["Authorization"]))
+        assert request.url.path == f"/repos/fixture/{repo}/commits/{revision}/check-runs"
+        assert request.headers["Authorization"] == f"Bearer fixture-{repo}"
+        return httpx.Response(
+            200,
+            json={
+                "check_runs": [
+                    {
+                        "id": 17,
+                        "name": "ci",
+                        "app": {"id": 7},
+                        "head_sha": revision,
+                        "status": "completed",
+                        "conclusion": "success" if repo == "source-a" else "failure",
+                    }
+                ]
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(read)) as client:
+        provider = RepositoryEvidenceProvider(client=client)
+
+        async def token(binding, *, write=False):
+            assert not write
+            return f"fixture-{binding.repo.split('/')[-1]}"
+
+        provider.token = token
+        source = {"head_sha": revision, "required_checks": [{"name": "ci", "app_id": 7}]}
+        first = SimpleNamespace(org_id="org-fixture", repo="fixture/source-a", provider_repository_id=101, installation_id=901)
+        second = SimpleNamespace(org_id="org-fixture", repo="fixture/source-b", provider_repository_id=202, installation_id=902)
+        assert (await provider.required_checks(first, source))[0]["head_sha"] == revision
+        with pytest.raises(CycleBlockedError, match="repository_evaluation_required_check_not_successful"):
+            await provider.required_checks(second, source)
+    assert calls == [("source-a", "Bearer fixture-source-a"), ("source-b", "Bearer fixture-source-b")]
+
+
+@pytest.mark.parametrize(
+    ("substitution", "reason"),
+    [
+        (None, None),
+        ("source_repository", "source_repository_identity"),
+        ("pull_request", "pull_request_identity_changed"),
+        ("check_app", "required_check_missing_or_ambiguous"),
+        ("workflow_repository", "required_check_workflow_identity"),
+        ("workflow_path", "required_check_missing_or_ambiguous"),
+        ("workflow_attempt", "required_check_job_identity_or_result"),
+        ("workflow_pins_changed_at_head", "required_check_workflow_run_definition_changed"),
+        ("workflow_pins_compatible_separate_revisions", None),
+    ],
+)
+async def test_multi_source_rejects_equal_display_values_from_other_repository(substitution, reason):
+    from src.orchestration.evaluation_contract import multi_repository_models
+
+    revision, merge = "a" * 40, "b" * 40
+    workflow_path = ".github/workflows/ci.yml"
+    pins = (
+        {"workflow_source_revision": "c" * 40, "workflow_definition_revision": "d" * 40}
+        if substitution and substitution.startswith("workflow_pins_")
+        else {}
+    )
+    declared = multi_repository_models().DeclaredInput.model_validate(
+        dict(
+            address="flow/epic/wave/source-b",
+            repository_id=202,
+            evidence_kind="merge",
+            required_checks=[dict(name="ci", app_id=7, workflow_path=workflow_path, **pins)],
+        )
+    )
+    sources = {
+        repository: dict(
+            repository_id=repository_id,
+            pr_number=17,
+            provider_pr_node_id=f"PR_{repository}",
+            head_sha=revision,
+            merge_sha=merge,
+            required_checks=[],
+        )
+        for repository, repository_id in (("source-a", 101), ("source-b", 202))
+    }
+    selected = []
+
+    def read(request):
+        parts = request.url.path.split("/")
+        repository = parts[3]
+        assert repository in sources and request.headers["Authorization"] == f"Bearer scoped-{repository}"
+        selected.append((repository, request.url.path))
+        prefix = f"/repos/fixture/{repository}"
+        repository_id = sources[repository]["repository_id"]
+        if request.url.path == prefix + "/pulls/17":
+            return httpx.Response(
+                200,
+                json=dict(
+                    number=17,
+                    node_id=f"PR_{repository}",
+                    merged=True,
+                    merged_at="2026-10-21T00:00:00Z",
+                    merge_commit_sha=merge,
+                    base={"repo": {"id": repository_id}},
+                    head={"sha": revision, "repo": {"id": repository_id}},
+                ),
+            )
+        if request.url.path == prefix + "/contents/" + workflow_path:
+            revision_ref = request.url.params["ref"]
+            assert revision_ref in {revision, "c" * 40, "d" * 40}
+            body = (
+                b"jobs: {injected: {}}\n"
+                if substitution == "workflow_pins_changed_at_head" and repository == "source-b" and revision_ref == revision
+                else b"jobs: {ci: {}}\n"
+            )
+            blob = hashlib.sha1(b"blob " + str(len(body)).encode() + b"\0" + body).hexdigest()
+            return httpx.Response(
+                200, json={"type": "file", "encoding": "base64", "size": len(body), "content": base64.b64encode(body).decode(), "sha": blob}
+            )
+        if request.url.path == prefix + f"/commits/{revision}/check-runs":
+            return httpx.Response(
+                200,
+                json={
+                    "check_runs": [
+                        dict(
+                            id=17,
+                            name="ci",
+                            app={"id": 8 if substitution == "check_app" and repository == "source-b" else 7},
+                            check_suite={"id": 31},
+                            head_sha=revision,
+                            status="completed",
+                            conclusion="success",
+                        )
+                    ]
+                },
+            )
+        run = dict(
+            id=30,
+            workflow_id=40,
+            check_suite_id=31,
+            run_attempt=1,
+            head_sha=revision,
+            repository={"id": 101 if substitution == "workflow_repository" and repository == "source-b" else repository_id},
+            head_repository={"id": repository_id},
+            path=".github/workflows/other.yml" if substitution == "workflow_path" and repository == "source-b" else workflow_path,
+            status="completed",
+            conclusion="success",
+        )
+        if request.url.path == prefix + "/actions/runs":
+            return httpx.Response(200, json={"workflow_runs": [run]})
+        if request.url.path == prefix + "/actions/runs/30":
+            return httpx.Response(200, json=run)
+        if request.url.path == prefix + "/actions/runs/30/attempts/1/jobs":
+            return httpx.Response(
+                200,
+                json={
+                    "jobs": [
+                        dict(
+                            id=50,
+                            name="ci",
+                            run_id=30,
+                            run_attempt=2 if substitution == "workflow_attempt" and repository == "source-b" else 1,
+                            head_sha=revision,
+                            status="completed",
+                            conclusion="success",
+                            check_run_url=f"https://api.github.com{prefix}/check-runs/17",
+                        )
+                    ]
+                },
+            )
+        pytest.fail(f"unexpected provider read: {request.url.path}")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(read)) as client:
+        provider = RepositoryEvidenceProvider(client=client)
+        provider.token = AsyncMock(side_effect=lambda binding: f"scoped-{binding.repo.split('/')[-1]}")
+        provider.reviews.bound_pull_request = AsyncMock(return_value=SimpleNamespace(head_sha=revision, review_approved=True))
+        first = SimpleNamespace(org_id="org-fixture", repo="fixture/source-a", provider_repository_id=101, installation_id=901)
+        second = SimpleNamespace(org_id="org-fixture", repo="fixture/source-b", provider_repository_id=202, installation_id=902)
+        own = declared.model_copy(update={"repository_id": 101})
+        receipts, observations = await provider.verified_multi_source(first, sources["source-a"], own)
+        assert receipts[0]["head_sha"] == revision and observations[0]["repository_id"] == 101
+        candidate = dict(sources["source-b"])
+        if substitution in (None, "workflow_pins_compatible_separate_revisions"):
+            second_receipts, second_observations = await provider.verified_multi_source(second, candidate, declared)
+            assert second_receipts[0]["app_id"] == 7 and second_observations[0]["repository_id"] == 202
+            assert second_observations[0]["pr_node_id"] == "PR_source-b"
+            if substitution == "workflow_pins_compatible_separate_revisions":
+                definition = b"jobs: {ci: {}}\n"
+                blob = hashlib.sha1(b"blob " + str(len(definition)).encode() + b"\0" + definition).hexdigest()
+                assert second_observations[0]["workflow"]["workflow_blob_sha"] == blob
+                assert second_receipts[0]["workflow_source_revision"] == "c" * 40
+                assert second_receipts[0]["workflow_definition_revision"] == "d" * 40
+            assert {repo for repo, _ in selected} == {"source-a", "source-b"}
+            return
+        if substitution == "source_repository":
+            candidate["repository_id"] = 101
+        if substitution == "pull_request":
+            candidate["provider_pr_node_id"] = "PR_source-a"
+        with pytest.raises(CycleBlockedError, match="repository_evaluation_" + reason):
+            await provider.verified_multi_source(second, candidate, declared)
+        assert selected and all(repo == "source-a" or repo == "source-b" for repo, _ in selected)
+        assert (
+            all(repo == "source-a" for repo, _ in selected)
+            if substitution == "source_repository"
+            else any(repo == "source-b" for repo, _ in selected)
+        )
+
+
 @pytest.fixture
 def evidence():
     now = datetime.now(UTC)
