@@ -82,7 +82,12 @@ def validate(cfg, ctx, entry):
     return {
         "run_id": evaluation_id,
         "tenant_id": owner["org_id"],
-        "actor_id": owner["user_id"],
+        # The protected retirement route resolves ownership against the ADP
+        # `users` row (ProductOperation.actor_id, Product.owner_user_id,
+        # created_by and the binding provenance all store it), and its manifest
+        # forbids extra fields, so the row id is the wire actor. The Cognito
+        # subject is proved separately above against detail["actor_id"].
+        "actor_id": owner["adp_user_id"],
         "source_revision": cfg["expected_revision"],
         "idempotency_key": detail["idempotency_key"],
     }
@@ -104,7 +109,10 @@ def build(cfg, aws, http, ctx, store):
         intent = validate(cfg, ctx, entries[0])
         owner = product_sessions.restore(cfg, ctx, store, owner=True)
         if (
-            owner["user_id"] != intent["actor_id"]
+            # `validate` already matched the recorded Cognito subject; the
+            # intent itself carries the ADP `users` row the retirement resolves.
+            owner.get("adp_user_id") != intent["actor_id"]
+            or owner["user_id"] != (entries[0].get("detail") or {}).get("actor_id")
             or owner["org_id"] != intent["tenant_id"]
         ):
             raise ports.PortError("Product recovery actor differs from original create")
