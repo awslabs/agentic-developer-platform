@@ -413,13 +413,24 @@ def _onboard(config, evidence, token):
         ),
         "",
     )
-    # The team collection does NOT live under the identity base. `base` is
-    # `/api/admin/identity/organizations/<org>` and serves the workspace read and
-    # the `users` collection; the teams collection is served by
-    # `/api/admin/organizations/<org>/teams`. Requesting it under the identity
-    # prefix answered HTTP 404 live (run 39733378117), which is why this one
-    # request is built from its own base instead of sharing `base`.
-    teams_base = "/api/admin/organizations/" + quote(org, safe="")
+    # The team collection does NOT live under the identity base, and it does not
+    # carry the `/api` prefix either. `base` is
+    # `/api/admin/identity/organizations/<org>`: that is the prefix declared by
+    # the identity router (`modules/gateway/src/admin/identity/router.py`), and it
+    # serves the workspace read and the `users` collection used above and below.
+    # The team collection belongs to the admin router
+    # (`modules/gateway/src/admin/routes.py`), whose `APIRouter` prefix is
+    # `/admin` and which `modules/gateway/src/app.py` includes with
+    # `app.include_router(module.router)` — no further prefix — so the mounted
+    # path is `/admin/organizations/<org>/teams`.
+    #
+    # Both wrong spellings were observed live rather than reasoned about: the
+    # identity-prefixed form answered HTTP 404 (run 39733378117) and the
+    # `/api/admin/organizations/...` form answered HTTP 404 as well (run
+    # 39767400131). `tests/e2e/cli_uplift/test_product_team.py` now derives this
+    # path from the gateway's own router sources, so a mock that agrees with a
+    # guess can no longer keep a wrong prefix alive.
+    teams_base = "/admin/organizations/" + quote(org, safe="")
     _status, team_listing = common.api(
         config, teams_base + "/teams?page=1&page_size=100", token, expect=(200,)
     )
