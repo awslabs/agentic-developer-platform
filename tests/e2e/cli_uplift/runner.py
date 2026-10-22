@@ -978,7 +978,26 @@ def main(argv=None, stages=None, *, clock=time.time, store=None):
                     # Surfaced so the step log names the stage that broke; the
                     # authoritative verdict is `status`, which already accounts
                     # for it via the persisted stage map.
-                    "stage_failure": type(failure).__name__ if failure else None,
+                    #
+                    # The SENTENCE, not the bare class name, under exactly the
+                    # rule the recorded errors list already applies: every one of
+                    # the harness's OWN error types is written to carry no
+                    # provider text, so publishing its message is safe, while a
+                    # foreign exception still contributes its type alone. Printing
+                    # the class alone reported a refused transport as
+                    # `stage_failure: "PortError"` and left the sentence naming
+                    # the refused read reachable only inside the report artifact,
+                    # so an operator reading the step log could not tell which
+                    # read was refused.
+                    "stage_failure": (
+                        (
+                            f"{type(failure).__name__}: {failure}"
+                            if isinstance(failure, OWN_ERRORS)
+                            else type(failure).__name__
+                        )
+                        if failure
+                        else None
+                    ),
                 },
                 indent=2,
             )
