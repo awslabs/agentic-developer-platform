@@ -1,0 +1,596 @@
+{
+  "version": 2,
+  "issue": 8399,
+  "updated_at": "2026-10-22T08:21:05.993Z",
+  "node_address": "product-epic-delivery-8394/epic-8394/s02-journey-build/mr-05",
+  "flow_id": "16f14ba1-5fe2-4b3b-9b77-0dd7bf2daf5f",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Dispatch eligible stories across repositories without broadening authority",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-02-c1",
+        "AC-02-t1",
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "AC-01-t2"
+      ],
+      "completed": 10,
+      "total": 10
+    },
+    {
+      "id": "P2",
+      "title": "Keep same-number stories separate in waves and recovery",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "AC-03-c-wire",
+        "AC-03-t3",
+        "MR05-R1-code",
+        "MR05-R1-test"
+      ],
+      "completed": 9,
+      "total": 9
+    },
+    {
+      "id": "P3",
+      "title": "Prevent premature or duplicate cross-repository children",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "SCN-04-c1",
+        "SCN-04-t1"
+      ],
+      "completed": 4,
+      "total": 4
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Resolve repository-qualified accepted graph children",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/agentauth/graph_dispatch.py"
+      ],
+      "note": "Existing implementation retained; affected graph tests passed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Dispatch eligible stories across repositories without broadening authority"
+      },
+      "commits": [
+        "8f7d2ab"
+      ],
+      "started_at": "2026-10-22T06:19:06.860Z",
+      "finished_at": "2026-10-22T06:25:13.228Z",
+      "run_id": "orch:0353412a-dbeb-5691-991d-f16638f348de",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation retained; affected graph tests passed."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire repository-specific target and one-repository grant through dispatch",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/agentauth/graph_dispatch.py",
+        "modules/gateway/src/agentauth/dispatch.py"
+      ],
+      "note": "Existing implementation retained; authenticated dispatch tests passed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Dispatch eligible stories across repositories without broadening authority"
+      },
+      "commits": [
+        "257cd4a"
+      ],
+      "started_at": "2026-10-22T06:25:13.228Z",
+      "finished_at": "2026-10-22T06:32:52.183Z",
+      "run_id": "orch:0353412a-dbeb-5691-991d-f16638f348de",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation retained; authenticated dispatch tests passed."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run authenticated graph-dispatch integration with planning and two target repositories",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_graph_dispatch.py"
+      ],
+      "note": "Passed with the repair, including the PostgreSQL run.",
+      "planStep": {
+        "id": "P1",
+        "title": "Dispatch eligible stories across repositories without broadening authority"
+      },
+      "started_at": "2026-10-22T06:32:52.183Z",
+      "finished_at": "2026-10-22T06:32:52.183Z",
+      "run_id": "orch:0353412a-dbeb-5691-991d-f16638f348de",
+      "attempt": 1,
+      "checkpoint_note": "Passed with the repair, including the PostgreSQL run."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Intersect accepted policy with explicit parent delegation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/agentauth/graph_dispatch.py"
+      ],
+      "note": "Existing implementation retained; scope-refusal tests passed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Dispatch eligible stories across repositories without broadening authority"
+      },
+      "commits": [
+        "2f61881"
+      ],
+      "started_at": "2026-10-22T06:32:52.183Z",
+      "finished_at": "2026-10-22T06:38:28.527Z",
+      "run_id": "orch:0353412a-dbeb-5691-991d-f16638f348de",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation retained; scope-refusal tests passed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run delegation-scope refusal integration with an unauthorized target",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_graph_dispatch.py"
+      ],
+      "note": "Passed with the repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Dispatch eligible stories across repositories without broadening authority"
+      },
+      "started_at": "2026-10-22T06:38:28.527Z",
+      "finished_at": "2026-10-22T06:38:28.527Z",
+      "run_id": "orch:0353412a-dbeb-5691-991d-f16638f348de",
+      "attempt": 1,
+      "checkpoint_note": "Passed with the repair."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Qualify wave and control snapshot identities by repository",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/agentauth/waves.py"
+      ],
+      "note": "Qualified identities retained; MR05-R1 additionally preserves matching legacy reservations during replay.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep same-number stories separate in waves and recovery"
+      },
+      "commits": [
+        "e3bcb34"
+      ],
+      "started_at": "2026-10-22T06:38:28.527Z",
+      "finished_at": "2026-10-22T06:47:30.971Z",
+      "run_id": "orch:0353412a-dbeb-5691-991d-f16638f348de",
+      "attempt": 1,
+      "checkpoint_note": "Qualified identities retained; MR05-R1 additionally preserves matching legacy reservations during replay."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run wave registration/read regression for same-number cross-repository targets",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_wave_dispatch.py"
+      ],
+      "note": "Passed with the repair, including the PostgreSQL run.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep same-number stories separate in waves and recovery"
+      },
+      "started_at": "2026-10-22T06:47:30.971Z",
+      "finished_at": "2026-10-22T06:47:30.971Z",
+      "run_id": "orch:0353412a-dbeb-5691-991d-f16638f348de",
+      "attempt": 1,
+      "checkpoint_note": "Passed with the repair, including the PostgreSQL run."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run same-repository wave conflict and ambiguous legacy refusal regressions",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_wave_dispatch.py"
+      ],
+      "note": "Existing regressions and new legacy replay refusal cases passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep same-number stories separate in waves and recovery"
+      },
+      "started_at": "2026-10-22T06:47:30.971Z",
+      "finished_at": "2026-10-22T06:47:30.971Z",
+      "run_id": "orch:0353412a-dbeb-5691-991d-f16638f348de",
+      "attempt": 1,
+      "checkpoint_note": "Existing regressions and new legacy replay refusal cases passed."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Keep predecessor, gate and replay fencing on resolved child targets",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/agentauth/graph_dispatch.py"
+      ],
+      "note": "Existing implementation retained; eligibility, recovery and concurrency tests passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Prevent premature or duplicate cross-repository children"
+      },
+      "commits": [
+        "48b00cb"
+      ],
+      "started_at": "2026-10-22T06:53:07.951Z",
+      "finished_at": "2026-10-22T07:00:56.902Z",
+      "run_id": "orch:0353412a-dbeb-5691-991d-f16638f348de",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation retained; eligibility, recovery and concurrency tests passed."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run cross-repository dependency, gate and replay integration matrix",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_wave_dispatch.py"
+      ],
+      "note": "Passed with the repair, including PostgreSQL concurrency checks.",
+      "planStep": {
+        "id": "P3",
+        "title": "Prevent premature or duplicate cross-repository children"
+      },
+      "started_at": "2026-10-22T07:00:56.902Z",
+      "finished_at": "2026-10-22T07:00:56.902Z",
+      "run_id": "orch:0353412a-dbeb-5691-991d-f16638f348de",
+      "attempt": 1,
+      "checkpoint_note": "Passed with the repair, including PostgreSQL concurrency checks."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Provide authenticated two-repository dispatch scenario fixture",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/agentauth/test_graph_dispatch.py"
+      ],
+      "note": "Existing fixture retained and exercised.",
+      "planStep": {
+        "id": "P1",
+        "title": "Dispatch eligible stories across repositories without broadening authority"
+      },
+      "started_at": "2026-10-22T06:32:52.183Z",
+      "finished_at": "2026-10-22T06:32:52.183Z",
+      "run_id": "orch:0353412a-dbeb-5691-991d-f16638f348de",
+      "attempt": 1,
+      "checkpoint_note": "Existing fixture retained and exercised."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run SCN-01 authenticated graph-dispatch integration",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_graph_dispatch.py"
+      ],
+      "note": "Passed with the repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Dispatch eligible stories across repositories without broadening authority"
+      },
+      "started_at": "2026-10-22T06:32:52.183Z",
+      "finished_at": "2026-10-22T06:32:52.183Z",
+      "run_id": "orch:0353412a-dbeb-5691-991d-f16638f348de",
+      "attempt": 1,
+      "checkpoint_note": "Passed with the repair."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Provide unauthorized parent-delegation scenario fixture",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/agentauth/test_graph_dispatch.py"
+      ],
+      "note": "Existing fixture retained and exercised.",
+      "planStep": {
+        "id": "P1",
+        "title": "Dispatch eligible stories across repositories without broadening authority"
+      },
+      "started_at": "2026-10-22T06:38:28.527Z",
+      "finished_at": "2026-10-22T06:38:28.527Z",
+      "run_id": "orch:0353412a-dbeb-5691-991d-f16638f348de",
+      "attempt": 1,
+      "checkpoint_note": "Existing fixture retained and exercised."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run SCN-02 delegated-scope negative integration",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_graph_dispatch.py"
+      ],
+      "note": "Passed with the repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Dispatch eligible stories across repositories without broadening authority"
+      },
+      "started_at": "2026-10-22T06:38:28.527Z",
+      "finished_at": "2026-10-22T06:38:28.527Z",
+      "run_id": "orch:0353412a-dbeb-5691-991d-f16638f348de",
+      "attempt": 1,
+      "checkpoint_note": "Passed with the repair."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Provide cross-repository wave collision scenario fixture",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/agentauth/test_wave_dispatch.py"
+      ],
+      "note": "Existing fixture retained and exercised.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep same-number stories separate in waves and recovery"
+      },
+      "started_at": "2026-10-22T06:47:30.971Z",
+      "finished_at": "2026-10-22T06:47:30.971Z",
+      "run_id": "orch:0353412a-dbeb-5691-991d-f16638f348de",
+      "attempt": 1,
+      "checkpoint_note": "Existing fixture retained and exercised."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run SCN-03 wave registration/read regression",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_wave_dispatch.py"
+      ],
+      "note": "Passed with the repair.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep same-number stories separate in waves and recovery"
+      },
+      "started_at": "2026-10-22T06:47:30.971Z",
+      "finished_at": "2026-10-22T06:47:30.971Z",
+      "run_id": "orch:0353412a-dbeb-5691-991d-f16638f348de",
+      "attempt": 1,
+      "checkpoint_note": "Passed with the repair."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Provide cross-repository blocked-successor and replay scenario fixture",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/agentauth/test_wave_dispatch.py"
+      ],
+      "note": "Existing fixture retained and exercised.",
+      "planStep": {
+        "id": "P3",
+        "title": "Prevent premature or duplicate cross-repository children"
+      },
+      "commits": [
+        "541bb17"
+      ],
+      "started_at": "2026-10-22T07:00:56.902Z",
+      "finished_at": "2026-10-22T07:53:29.603Z",
+      "run_id": "orch:0353412a-dbeb-5691-991d-f16638f348de",
+      "attempt": 1,
+      "checkpoint_note": "Existing fixture retained and exercised."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run SCN-04 predecessor, gate and replay integration",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_wave_dispatch.py",
+        "modules/gateway/tests/proxy/test_claude_pricing_decision.py"
+      ],
+      "note": "Wave scenarios passed with this repair. Prior proxy verification is retained; proxy tests were not rerun in this bounded batch. Required CI remains controller-owned.",
+      "planStep": {
+        "id": "P3",
+        "title": "Prevent premature or duplicate cross-repository children"
+      },
+      "commits": [
+        "f3f7e19",
+        "e32c771"
+      ],
+      "started_at": "2026-10-22T07:53:29.603Z",
+      "finished_at": "2026-10-22T07:53:29.603Z",
+      "run_id": "orch:0353412a-dbeb-5691-991d-f16638f348de",
+      "attempt": 1,
+      "checkpoint_note": "Wave scenarios passed with this repair. Prior proxy verification is retained; proxy tests were not rerun in this bounded batch. Required CI remains controller-owned."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run accepted-repository assignment regression with same-number unit fixture",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_graph_dispatch.py"
+      ],
+      "note": "Passed with the repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Dispatch eligible stories across repositories without broadening authority"
+      },
+      "started_at": "2026-10-22T06:25:13.228Z",
+      "finished_at": "2026-10-22T06:25:13.228Z",
+      "run_id": "orch:0353412a-dbeb-5691-991d-f16638f348de",
+      "attempt": 1,
+      "checkpoint_note": "Passed with the repair."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Route qualified wave launches through their accepted control repository",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/agentauth/graph_dispatch.py"
+      ],
+      "note": "Existing implementation retained; launch and bootstrap tests passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep same-number stories separate in waves and recovery"
+      },
+      "commits": [
+        "55377cb"
+      ],
+      "started_at": "2026-10-22T06:47:30.971Z",
+      "finished_at": "2026-10-22T06:53:07.951Z",
+      "run_id": "orch:0353412a-dbeb-5691-991d-f16638f348de",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation retained; launch and bootstrap tests passed."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run authenticated qualified-wave launch and bootstrap regression",
+      "status": "done",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_wave_dispatch.py"
+      ],
+      "note": "Passed with the repair.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep same-number stories separate in waves and recovery"
+      },
+      "started_at": "2026-10-22T06:53:07.951Z",
+      "finished_at": "2026-10-22T06:53:07.951Z",
+      "run_id": "orch:0353412a-dbeb-5691-991d-f16638f348de",
+      "attempt": 1,
+      "checkpoint_note": "Passed with the repair."
+    },
+    {
+      "id": "MR05-R1-code",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Preserve matching legacy wave reservations during registration replay",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/agentauth/waves.py"
+      ],
+      "note": "Mechanical repair: preserve the original legacy payload and digest only for an exact validated match with an unambiguous legacy binding. Existing authority and conflict checks remain active.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep same-number stories separate in waves and recovery"
+      },
+      "started_at": "2026-10-22T08:21:05.993Z",
+      "finished_at": "2026-10-22T08:21:05.993Z",
+      "run_id": "04fbce89-ee57-57f8-a7a1-2a52f85771dd",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair: preserve the original legacy payload and digest only for an exact validated match with an unambiguous legacy binding. Existing authority and conflict checks remain active."
+    },
+    {
+      "id": "MR05-R1-test",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify legacy replay recovery, refusal checks and qualified new registrations",
+      "status": "done",
+      "covers": [
+        "MR05-R1-code"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_wave_dispatch.py"
+      ],
+      "note": "Both replay cases reproduced HTTP 409 before repair. All eight new regression cases now pass, including PostgreSQL execution: committed and interrupted recovery, five refusal cases, and qualified new-registration replay.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep same-number stories separate in waves and recovery"
+      },
+      "started_at": "2026-10-22T08:21:05.993Z",
+      "finished_at": "2026-10-22T08:21:05.993Z",
+      "run_id": "04fbce89-ee57-57f8-a7a1-2a52f85771dd",
+      "attempt": 1,
+      "checkpoint_note": "Both replay cases reproduced HTTP 409 before repair. All eight new regression cases now pass, including PostgreSQL execution: committed and interrupted recovery, five refusal cases, and qualified new-registration replay."
+    }
+  ]
+}

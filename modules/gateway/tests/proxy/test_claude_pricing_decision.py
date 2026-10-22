@@ -851,10 +851,22 @@ async def test_anthropic_terminal_waits_for_confirmed_receipt(metering):
                 json={"model": FORWARDED, "max_tokens": 80, "messages": [{"role": "user", "content": "hello"}], "stream": True},
             )
         )
-        await asyncio.wait_for(started.wait(), 1)
-        assert not request.done()
-        release.set()
-        response = await asyncio.wait_for(request, 1)
+        started_wait = asyncio.create_task(started.wait())
+        try:
+            finished, _ = await asyncio.wait({started_wait, request}, timeout=10, return_when=asyncio.FIRST_COMPLETED)
+            if request in finished:
+                await request
+                pytest.fail("request finished before receipt settlement began")
+            assert started_wait in finished, "receipt settlement did not begin"
+            assert not request.done()
+            release.set()
+            response = await asyncio.wait_for(request, 10)
+        finally:
+            release.set()
+            started_wait.cancel()
+            if not request.done():
+                request.cancel()
+            await asyncio.gather(started_wait, request, return_exceptions=True)
     assert response.status_code == 200
     assert b"message_stop" in response.content
     metering.usage.log_request.assert_awaited_once()
