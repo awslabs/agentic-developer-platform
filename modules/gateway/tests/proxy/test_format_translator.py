@@ -531,9 +531,14 @@ class TestErrorHandling:
 
 
 class TestSystemRoleMessagesFoldIntoBedrockSystem:
-    """Claude Desktop's local agent and claude-cli 2.1 send `system`-role messages (#7424)."""
+    """Claude Desktop's local agent and claude-cli 2.1 send `system`-role messages (#7424).
 
-    def test_system_role_messages_are_folded_in_order_after_the_top_level_system(self, format_translator: FormatTranslator) -> None:
+    Only system-role messages that precede the first user/assistant turn fold into the system
+    prompt. Later ones stay in the conversation, attached to the adjacent user turn, so Claude
+    Code's trailing `cache_control` breakpoint still caches the whole history (#8223 cause 51).
+    """
+
+    def test_mid_conversation_system_role_messages_stay_in_conversation_order(self, format_translator: FormatTranslator) -> None:
         request = AnthropicMessagesRequest(
             model="claude-sonnet-5-5",
             max_tokens=64,
@@ -550,12 +555,88 @@ class TestSystemRoleMessagesFoldIntoBedrockSystem:
             ],
         )
         result = format_translator.anthropic_to_bedrock(request)
+        assert result.system == "Top-level instructions.", "nothing after the first user turn folds into the system prompt"
         assert [message.role for message in result.messages] == ["user", "assistant", "user"]
+        # After a user turn: appended to it. Before a user turn (after an assistant): prepended to the next one.
+        assert result.messages[0].content == [{"type": "text", "text": "Hello"}, {"type": "text", "text": "Mid-conversation instructions."}]
+        assert result.messages[2].content == [
+            {"type": "text", "text": "Cached instructions.", "cache_control": {"type": "ephemeral"}},
+            {"type": "text", "text": "Continue"},
+        ]
+        assert json.dumps(result.model_dump(exclude_none=True)).count("cache_control") == 1
+
+    def test_trailing_marked_system_role_message_ends_the_last_user_turn(self, format_translator: FormatTranslator) -> None:
+        """Claude Code 2.1.296 (dev 2026-10-22): the final message is a system-role reminder carrying the
+        breakpoint that caches the whole conversation. It must be the last block of the last user turn,
+        not part of the system prompt."""
+        request = AnthropicMessagesRequest(
+            model="claude-sonnet-5-5",
+            max_tokens=64,
+            system=[{"type": "text", "text": "Top-level instructions.", "cache_control": {"type": "ephemeral"}}],
+            messages=[
+                AnthropicMessage(role=AnthropicRole.USER, content="Hello"),
+                AnthropicMessage(role=AnthropicRole.SYSTEM, content="<system-reminder>environment</system-reminder>"),
+                AnthropicMessage(role=AnthropicRole.ASSISTANT, content="Hi"),
+                AnthropicMessage(role=AnthropicRole.USER, content="Continue"),
+                AnthropicMessage(
+                    role=AnthropicRole.SYSTEM,
+                    content=[
+                        AnthropicTextContent(type="text", text="<system-reminder>budget</system-reminder>", cache_control={"type": "ephemeral"})
+                    ],
+                ),
+            ],
+        )
+        result = format_translator.anthropic_to_bedrock(request)
+        assert result.system == [{"type": "text", "text": "Top-level instructions.", "cache_control": {"type": "ephemeral"}}]
+        assert [message.role for message in result.messages] == ["user", "assistant", "user"]
+        assert result.messages[-1].content[-1] == {
+            "type": "text",
+            "text": "<system-reminder>budget</system-reminder>",
+            "cache_control": {"type": "ephemeral"},
+        }
+        assert result.messages[-1].content[0] == {"type": "text", "text": "Continue"}
+        assert json.dumps(result.model_dump(exclude_none=True)).count("cache_control") == 2
+
+    def test_trailing_system_role_message_after_an_assistant_turn_becomes_the_closing_user_turn(self, format_translator: FormatTranslator) -> None:
+        request = AnthropicMessagesRequest(
+            model="claude-sonnet-5-5",
+            max_tokens=64,
+            messages=[
+                AnthropicMessage(role=AnthropicRole.USER, content="Hello"),
+                AnthropicMessage(role=AnthropicRole.ASSISTANT, content="Hi"),
+                AnthropicMessage(
+                    role=AnthropicRole.SYSTEM,
+                    content=[AnthropicTextContent(type="text", text="Closing note.", cache_control={"type": "ephemeral"})],
+                ),
+            ],
+        )
+        result = format_translator.anthropic_to_bedrock(request)
+        assert result.system is None
+        assert [message.role for message in result.messages] == ["user", "assistant", "user"], "alternation kept; the last turn is user"
+        assert result.messages[-1].content == [{"type": "text", "text": "Closing note.", "cache_control": {"type": "ephemeral"}}]
+
+    def test_leading_system_role_messages_still_fold_in_order_after_the_top_level_system(self, format_translator: FormatTranslator) -> None:
+        request = AnthropicMessagesRequest(
+            model="claude-sonnet-5-5",
+            max_tokens=64,
+            system="Top-level instructions.",
+            messages=[
+                AnthropicMessage(role=AnthropicRole.SYSTEM, content="Leading one."),
+                AnthropicMessage(
+                    role=AnthropicRole.SYSTEM,
+                    content=[AnthropicTextContent(type="text", text="Leading two.", cache_control={"type": "ephemeral"})],
+                ),
+                AnthropicMessage(role=AnthropicRole.USER, content="Hello"),
+            ],
+        )
+        result = format_translator.anthropic_to_bedrock(request)
         assert result.system == [
             {"type": "text", "text": "Top-level instructions."},
-            {"type": "text", "text": "Mid-conversation instructions."},
-            {"type": "text", "text": "Cached instructions.", "cache_control": {"type": "ephemeral"}},
+            {"type": "text", "text": "Leading one."},
+            {"type": "text", "text": "Leading two.", "cache_control": {"type": "ephemeral"}},
         ]
+        assert [message.role for message in result.messages] == ["user"]
+        assert result.messages[0].content == [{"type": "text", "text": "Hello"}]
 
     def test_system_role_message_without_a_top_level_system_becomes_the_system_prompt(self, format_translator: FormatTranslator) -> None:
         request = AnthropicMessagesRequest(

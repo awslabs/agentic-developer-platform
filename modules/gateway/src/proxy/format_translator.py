@@ -237,12 +237,28 @@ class FormatTranslator:
             # blocks so cache_control markers survive.
             messages: list[BedrockMessage] = []
             system_blocks: list[dict[str, Any]] = []
+            # System-role messages that arrive once the conversation has started stay IN the
+            # conversation, attached to the adjacent user turn (#8223 cause 51). Folding them into
+            # the system prompt moved Claude Code's trailing `cache_control` breakpoint — the one
+            # that caches the whole history — out of the messages, and put per-turn reminders
+            # (date, token budget) ahead of the history, so every turn re-billed the conversation
+            # uncached. Only system-role messages that precede the first user/assistant turn fold.
+            pending_system: list[dict[str, Any]] = []
             thinking_enabled = isinstance(request.thinking, dict) and request.thinking.get("type") == "enabled"
             for msg in request.messages:
                 if msg.role is AnthropicRole.SYSTEM:
-                    system_blocks.extend(self._system_blocks_from_message(msg.content))
+                    blocks = self._system_blocks_from_message(msg.content)
+                    if not messages:
+                        system_blocks.extend(blocks)
+                    elif messages[-1].role == "user" and isinstance(messages[-1].content, list):
+                        messages[-1].content.extend(blocks)
+                    else:
+                        pending_system.extend(blocks)
                     continue
                 content = self._convert_anthropic_content_to_bedrock(msg.content)
+                if pending_system and msg.role is AnthropicRole.USER:
+                    content = [*pending_system, *content]
+                    pending_system = []
                 if not thinking_enabled:
                     # Thinking blocks are only valid in history while thinking is
                     # enabled on the request; with it off the provider rejects them.
@@ -250,6 +266,10 @@ class FormatTranslator:
                     # keep the turn's visible content (#7471).
                     content = [block for block in content if block.get("type") not in {"thinking", "redacted_thinking"}] or content
                 messages.append(BedrockMessage(role=msg.role.value, content=content))
+            if pending_system:
+                # Trailing system-role message(s) after an assistant turn: a user turn carrying them
+                # keeps conversation order and Bedrock's user/assistant alternation (last turn user).
+                messages.append(BedrockMessage(role="user", content=pending_system))
 
             # Build Bedrock request
             bedrock_request = BedrockInvokeRequest(
