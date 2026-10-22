@@ -199,6 +199,21 @@ describe('signed Crew host tools relay (#8380)', () => {
     expect(send.mock.calls.map(call => String(call[0]))).toEqual([`${gatewayUrl}/agent/crew/model-token/refresh`, `${gatewayUrl}/agent/crew/tools`]);
   });
 
+  it('treats an expiry reader that throws synchronously as not fresh and refreshes (#8223 cause 55)', async () => {
+    // The host entrypoint's reader evaluated the token file *before* any promise existed, so an expired
+    // file threw synchronously past the `.catch`: on dev 2026-10-22 every call failed locally in 5 ms
+    // once the pushed 60 s token lapsed. A synchronous throw must take the refresh path, not fail.
+    const expired = (() => { throw new Error('Crew model token expired or replaced'); }) as unknown as () => Promise<number>;
+    expect(await invokeCrewHostTools({ ...options(), modelTokenExpiresAt: expired }, 'GET', '/tools'))
+      .toEqual({ status: 200, body: { tools: [{ name: 'websearch___search' }] } });
+    expect(send.mock.calls.map(call => String(call[0]))).toEqual([`${gatewayUrl}/agent/crew/model-token/refresh`, `${gatewayUrl}/agent/crew/tools`]);
+    send.mockClear();
+    send.mockImplementation(async url => String(url).includes('/model-token/refresh') || String(url).includes('/activity')
+      ? new Response(null, { status: 204 }) : new Response(JSON.stringify({ content: [] }), { status: 200 }));
+    expect(await invokeCrewHostModel({ ...options(), modelTokenExpiresAt: expired }, body)).toEqual({ content: [] });
+    expect(String(send.mock.calls[0][0])).toBe(`${gatewayUrl}/agent/crew/model-token/refresh`);
+  });
+
   it('relays a tool call close to 1 MiB and refuses one above it before signing (#8223 cause 36)', async () => {
     expect(TOOLS_REQUEST_MAX_BYTES).toBe(1_048_576);
     const large = { tool: 'code_interpreter___file', arguments: { content: 'x'.repeat(TOOLS_REQUEST_MAX_BYTES - 4_096) } };

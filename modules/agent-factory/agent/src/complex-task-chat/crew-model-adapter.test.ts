@@ -560,6 +560,12 @@ describe('SDK-facing failure statuses (#8223 cause 48)', () => {
     expect(lines[0]).not.toContain('Assist the user');
   });
 
+  it('names the local reason behind an unavailable answer in the journal line (#8223 cause 55)', async () => {
+    invokeModel.mockRejectedValue(Object.assign(new ChatDataError('unavailable'), { cause: new Error('Crew model token expired or replaced') }));
+    expect((await post(request)).status).toBe(503);
+    expect(JSON.parse(lines[0])).toMatchObject({ route: 'messages', status: 503, gateway_code: 'unavailable', cause: 'Crew model token expired or replaced' });
+  });
+
   it('keeps 401 for a wrong loopback secret (unlogged) and 400 for a malformed request (logged, #8223 cause 50)', async () => {
     expect((await post(request, 'wrong')).status).toBe(401);
     const malformed = await post({ ...request, messages: [] });

@@ -28,7 +28,10 @@ export const TOOLS_TOKEN_REFRESH_MARGIN_SECONDS = 20;
 
 /** True while the token the gateway last pushed is good for the margin; an unreadable expiry is not fresh. */
 async function deliveredTokenIsFresh(options: CrewHostRouteOptions): Promise<boolean> {
-  const expiresAt = await options.modelTokenExpiresAt?.().catch(() => undefined);
+  let expiresAt: number | undefined;
+  // A reader that throws synchronously (an expired or missing token file read inside the call) is
+  // "not fresh" too, exactly like one that rejects (#8223 cause 55); only the refresh may fail a call.
+  try { expiresAt = await options.modelTokenExpiresAt?.(); } catch { return false; }
   return typeof expiresAt === 'number' && expiresAt - Math.floor(Date.now() / 1000) >= TOOLS_TOKEN_REFRESH_MARGIN_SECONDS;
 }
 

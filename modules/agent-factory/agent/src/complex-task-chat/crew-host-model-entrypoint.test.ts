@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync }
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChildProcess } from 'node:child_process';
-import { currentCrewHostModel, currentCrewModelToken, currentCrewModelTokenExpiry, probeClaudeBackend, startCrewHostModel, verifyCrewHostModelProfile } from './crew-host-model-entrypoint';
+import { DELIVERED_TOKEN_WAIT_MS, currentCrewHostModel, currentCrewModelToken, currentCrewModelTokenExpiry, probeClaudeBackend, startCrewHostModel, verifyCrewHostModelProfile, waitForDeliveredToken } from './crew-host-model-entrypoint';
 import type { currentCrewHostAuthority } from './crew-host-entrypoint';
 
 const runId = '11111111-2222-4333-8444-555555555555';
@@ -39,6 +39,7 @@ it('boots Crew with only an ephemeral loopback key and refuses model calls after
   let environment: NodeJS.ProcessEnv = {};
   let command: string[] = [];
   const renderTools = jest.fn(async () => undefined);
+  const awaitDeliveredToken = jest.fn(async () => 7);
   const reported: string[] = [];
   const probeBackend = jest.fn(async (env: NodeJS.ProcessEnv) => [
     `probe saw ${env.CLAUDE_CODE_EXECUTABLE}`, 'Crew host model: claude-agent-acp --version failed (ENOENT)']);
@@ -48,8 +49,13 @@ it('boots Crew with only an ephemeral loopback key and refuses model calls after
     return { runId, modelId, region: 'us-east-1', gatewayUrl };
   }, credentials: async () => ({ accessKeyId: 'TESTACCESSKEY', secretAccessKey: 'synthetic', sessionToken: 'temporary' }),
   send, modelToken: async () => 'eyJ0ZXN0IjoidG9rZW4ifQ.signature', verifyProfile: () => modelId, renderTools,
-  launch: (env, args) => { environment = env; command = args; return child; } });
+  awaitDeliveredToken, launch: (env, args) => { environment = env; command = args; return child; } });
   try {
+    // #8223 cause 55: Kiro Crew starts only after the gateway's first token push (or the bound), so
+    // its early probes of the ADP tools shim do not quarantine `adp-tools` at every boot.
+    expect(awaitDeliveredToken).toHaveBeenCalledTimes(1);
+    expect(reported[0]).toBe('Crew host model: model token delivered after 7 ms');
+    expect(renderTools.mock.invocationCallOrder[0]).toBeLessThan(awaitDeliveredToken.mock.invocationCallOrder[0]);
     // #8380: the ADP tools shim is registered for this boot's adapter and run before Crew starts.
     expect(renderTools).toHaveBeenCalledWith('/mnt/crew', {
       command: '/opt/adp/crew/current/venv/bin/python3', args: ['/opt/adp/crew/current/host/adp/adp-mcp.py'],
@@ -64,7 +70,7 @@ it('boots Crew with only an ephemeral loopback key and refuses model calls after
     // The Claude backend probe runs under the Crew environment, is reported line by line, and a
     // failing component never stops Kiro Crew from starting (the ACP attempt is the authority).
     expect(probeBackend).toHaveBeenCalledTimes(1);
-    expect(reported).toEqual(['probe saw /opt/adp/crew/current/clients/node_modules/.bin/claude',
+    expect(reported.slice(1)).toEqual(['probe saw /opt/adp/crew/current/clients/node_modules/.bin/claude',
       'Crew host model: claude-agent-acp --version failed (ENOENT)']);
     expect(environment.AWS_ACCESS_KEY_ID).toBeUndefined();
     const invoke = () => fetch(`${supervisor.adapter.baseUrl}/v1/messages`, { method: 'POST',
@@ -194,4 +200,17 @@ test('the token expiry reader shares the token reader\'s trust checks and return
     expect(() => currentCrewModelTokenExpiry(id, 3, tokenFile, 1_800_000_060, process.getuid!())).toThrow('expired or replaced');
     expect(() => currentCrewModelTokenExpiry(id, 4, tokenFile, 1_800_000_000, process.getuid!())).toThrow('expired or replaced');
   } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('the delivered-token wait polls until the expiry is readable and gives up at the bound (#8223 cause 55)', async () => {
+  const sleeps: number[] = [];
+  const sleep = async (ms: number) => { sleeps.push(ms); };
+  let attempts = 0;
+  const lateReader = async () => { attempts += 1; if (attempts < 3) throw new Error('ENOENT'); return 1_800_000_000; };
+  expect(typeof await waitForDeliveredToken(lateReader, 60_000, 500, sleep)).toBe('number');
+  expect(sleeps).toEqual([500, 500]);
+  // A reader that throws synchronously (the file read inside the call) is tolerated the same way.
+  const syncThrower = (() => { throw new Error('ENOENT'); }) as unknown as () => Promise<number>;
+  expect(await waitForDeliveredToken(syncThrower, 0, 500, sleep)).toBeUndefined();
+  expect(DELIVERED_TOKEN_WAIT_MS).toBe(60_000);
 });

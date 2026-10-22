@@ -88,6 +88,9 @@ function logFailure(route: 'messages' | 'tools', error: unknown, failure: SdkFai
     gateway_code: error instanceof ChatDataError ? error.code : undefined,
     gateway_status: error instanceof ChatDataError ? error.status : undefined,
     message: error instanceof ChatDataError ? undefined : error instanceof Error ? error.message.slice(0, 200) : undefined,
+    // The route's own reason behind a local `unavailable` (#8223 cause 55: the journal said only
+    // "unavailable" while every call failed on an expired token read). Static route text, never a body.
+    cause: error instanceof ChatDataError && error.cause instanceof Error ? error.cause.message.slice(0, 200) : undefined,
     elapsed_ms: Date.now() - startedAt,
   }));
 }

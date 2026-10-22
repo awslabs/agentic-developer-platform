@@ -11,6 +11,11 @@ const replySchema = z.object({
 
 type Route = Parameters<typeof invokeCrewHostModel>[0];
 
+/** A local route failure as the SDK-facing `unavailable`, keeping the route's own message for the journal. */
+function unavailable(cause: unknown): ChatDataError {
+  return Object.assign(new ChatDataError('unavailable'), { cause });
+}
+
 export function crewHostModelClient(route: Route, signal?: AbortSignal): ChatDataClient {
   const client = {
     withSignal: (next: AbortSignal) => crewHostModelClient(route, next),
@@ -27,7 +32,7 @@ export function crewHostModelClient(route: Route, signal?: AbortSignal): ChatDat
         if (error instanceof ChatDataError) throw error;
         if (error instanceof CrewHostModelRouteError) throw new ChatDataError(
           error.status === 429 ? 'rate_limited' : error.status >= 500 ? 'unavailable' : 'denied', error.status);
-        throw new ChatDataError('unavailable');
+        throw unavailable(error);
       }
     },
     invokeModel: async (_operation: string, request: ChatModelRequest) => {
@@ -45,7 +50,7 @@ export function crewHostModelClient(route: Route, signal?: AbortSignal): ChatDat
         if (error instanceof ChatDataError) throw error;
         if (error instanceof CrewHostModelRouteError) throw new ChatDataError(
           error.status === 429 ? 'rate_limited' : error.status >= 500 ? 'unavailable' : 'denied', error.status);
-        throw new ChatDataError('unavailable');
+        throw unavailable(error);
       }
     },
     // Streaming twin: the gateway's SSE events are relayed as they arrive; a refusal before the first
@@ -62,7 +67,7 @@ export function crewHostModelClient(route: Route, signal?: AbortSignal): ChatDat
         if (error instanceof ChatDataError) throw error;
         if (error instanceof CrewHostModelRouteError) throw new ChatDataError(
           error.status === 429 ? 'rate_limited' : error.status >= 500 ? 'unavailable' : 'denied', error.status);
-        throw new ChatDataError('unavailable');
+        throw unavailable(error);
       }
     },
   };
