@@ -75,6 +75,28 @@ def test_new_workspace_uses_its_only_verified_team_without_existing_users(onboar
     assert evidence["resources"] == [["adp_user", "owned-org/run-user"]]
 
 
+def test_team_inventory_uses_the_organizations_collection_route(onboard):
+    """The teams collection is not served under the identity base.
+
+    The fixture above only matches the `/teams?page=1&page_size=100` suffix, so a
+    wrong prefix passes every other test here while answering HTTP 404 live. This
+    pins the COMPLETE route, and keeps the identity-scoped base on the workspace
+    and users requests that really are served there.
+    """
+    config, evidence, calls = onboard(
+        users=[], teams=[{"id": "actual-team", "org_id": "owned-org"}]
+    )
+    install_auth._onboard(config, evidence, "private-token")
+    assert [path for path, _method, _body in calls if "/teams" in path] == [
+        "/api/admin/organizations/owned-org/teams?page=1&page_size=100"
+    ]
+    assert [path for path, _method, _body in calls if "/teams" not in path] and all(
+        path.startswith("/api/admin/identity/organizations/owned-org")
+        for path, _method, _body in calls
+        if "/teams" not in path
+    )
+
+
 def test_existing_workspace_uses_a_listed_team_from_existing_users(onboard):
     config, evidence, calls = onboard(
         users=[{"team_id": "second-team"}],

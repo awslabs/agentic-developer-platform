@@ -18,6 +18,7 @@ import product_workspace
 RUN_ID = "adp-e2e-20261020-113000-abcdef"
 WORKSPACE = RUN_ID + "-product-" + "a" * 24
 URL = "https://gateway.example.invalid"
+TEAMS_PATH = "/api/admin/organizations/" + WORKSPACE + "/teams?page=1&page_size=100"
 
 
 @pytest.fixture
@@ -78,7 +79,10 @@ def gateway(monkeypatch):
             )
         if path == org + "/users":
             return 200, {"users": state["users"]}
-        if path == org + "/teams?page=1&page_size=100":
+        # The teams collection is NOT served under the identity prefix: matching
+        # it exactly here is what keeps a wrong prefix (which answers HTTP 404
+        # live) failing in this suite instead of passing on a suffix match.
+        if path == TEAMS_PATH:
             return 200, {
                 "page": 1,
                 "page_size": 100,
@@ -116,6 +120,13 @@ def test_canonical_workspace_created_and_read_back(config, gateway):
         "GET",
     ]
     assert calls[2][1] == "/api/admin/identity/organizations"
+    # The complete routes, prefix included: the workspace and its users are
+    # identity-scoped, the team inventory is not.
+    assert [path for _method, path, _body in calls if "/teams" in path] == [TEAMS_PATH]
+    assert calls[1][1] == calls[3][1] == (
+        "/api/admin/identity/organizations/" + WORKSPACE
+    )
+    assert calls[4][1] == "/api/admin/identity/organizations/" + WORKSPACE + "/users"
 
 
 @pytest.mark.parametrize(

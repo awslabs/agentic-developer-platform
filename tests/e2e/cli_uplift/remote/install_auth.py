@@ -413,8 +413,15 @@ def _onboard(config, evidence, token):
         ),
         "",
     )
+    # The team collection does NOT live under the identity base. `base` is
+    # `/api/admin/identity/organizations/<org>` and serves the workspace read and
+    # the `users` collection; the teams collection is served by
+    # `/api/admin/organizations/<org>/teams`. Requesting it under the identity
+    # prefix answered HTTP 404 live (run 39733378117), which is why this one
+    # request is built from its own base instead of sharing `base`.
+    teams_base = "/api/admin/organizations/" + quote(org, safe="")
     _status, team_listing = common.api(
-        config, base + "/teams?page=1&page_size=100", token, expect=(200,)
+        config, teams_base + "/teams?page=1&page_size=100", token, expect=(200,)
     )
     require(
         isinstance(team_listing, dict)
