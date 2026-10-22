@@ -1168,11 +1168,14 @@ class TestPerTickCap:
 class TestUnconfigured:
     @pytest.mark.parametrize("overrides", [{"queue_url": ""}, {"repo": ""}])
     async def test_an_unconfigured_pass_dispatches_nothing(self, session, overrides):
-        await _ready_story(session)
+        _flow, node, _decision = await _ready_story(session)
         report = await run_dispatch_pass(session, _config(**overrides))
 
         assert report.dispatched == 0
-        assert report.enabled is False
+        assert report.pending == []
+        assert node.state == NodeState.READY.value
+        assert node.attempts == 0
+        assert report.enabled is bool(overrides.get("queue_url", "present"))
         assert report.undispatchable == 1, "ready nodes must be counted, so an unwired env is not mistaken for an idle one"
 
     async def test_an_unconfigured_pass_leaves_nodes_ready(self, session):
@@ -2491,3 +2494,94 @@ async def test_rejected_accepted_connection_records_refusal_without_claim_or_dis
         )
     ).one()
     assert json.loads(refused.rejection_reason)["block_code"] == refusal_code
+
+
+async def test_accepted_product_stories_dispatch_to_distinct_repositories_without_global_target(
+    session, work_claims_enabled, protected_engine, monkeypatch
+):
+    from src.orchestration import repository_binding
+    from src.orchestration.models import OrchestrationAcceptedPlan, OrchestrationWorkClaim
+
+    await _make_org(session, installations=[INSTALLATION_A, INSTALLATION_B])
+    flow = await _make_flow(session)
+    flow.product_id = "product-1"
+    approval = await _make_approval(session, flow)
+    first = await _make_node(session, flow, node_ref="story-a", issue_ref="42")
+    second = await _make_node(session, flow, node_ref="story-b", issue_ref="43")
+    targets = [(first, "example/a", 1001, INSTALLATION_A), (second, "example/b", 1002, INSTALLATION_B)]
+    accepted_nodes = []
+    for node, name, repository_id, installation_id in targets:
+        node.repository_identity = name
+        node.provider_repository_id = repository_id
+        node.repository_connection = {"provider": "github", "installation_id": installation_id}
+        accepted_nodes.append(
+            {
+                "address": f"{flow.slug}/{node.epic_ref}/{node.wave_ref}/{node.node_ref}",
+                "kind": "story",
+                "title": node.title,
+                "issue_ref": node.issue_ref,
+                "repository_identity": name,
+                "provider_repository_id": repository_id,
+                "repository_connection": node.repository_connection,
+            }
+        )
+    session.add(
+        OrchestrationAcceptedPlan(
+            org_id=flow.org_id,
+            flow_id=flow.id,
+            version=1,
+            plan_hash="a" * 64,
+            accepted_by_decision_id=approval.id,
+            plan_document={"product_id": flow.product_id, "nodes": accepted_nodes},
+        )
+    )
+    await session.flush()
+
+    async def verified(_session, *, name, repository_id, installation_id, issue, **_kwargs):
+        return repository_binding.VerifiedRepository("github", repository_id, name, installation_id, name, issue, "dispatch")
+
+    monkeypatch.setattr(repository_binding, "resolve_story_repository", verified)
+    monkeypatch.setenv("ADP_PRODUCT_STORY_DISPATCH_ENABLED", "true")
+    report = await run_dispatch_pass(session, _config(repo=""))
+
+    assert report.dispatched == 2
+    assert report.errors == 0
+    await session.commit()
+    sqs = FakeSQS()
+    publish_pending(report, _config(repo=""), client=sqs)
+    assert len(sqs.calls) == 2
+    assert report.publish_failed == 0
+    claims = (await session.scalars(select(OrchestrationWorkClaim))).all()
+    assert {(claim.provider_repository_id, claim.owner_ref) for claim in claims} == {(1001, flow.id), (1002, flow.id)}
+    target_by_id = {node.id: (node, name, repository_id, installation_id) for node, name, repository_id, installation_id in targets}
+    for pending in report.pending:
+        node, name, repository_id, installation_id = target_by_id[pending.node_id]
+        envelope = pending.envelope
+        assert envelope["source_ref"] == {
+            "repo": name,
+            "provider_repository_id": repository_id,
+            "installation_id": installation_id,
+            "issue": int(node.issue_ref),
+        }
+        assert envelope["orchestration"]["flow_id"] == flow.id
+        decision = await session.scalar(
+            select(OrchestrationDecision).where(
+                OrchestrationDecision.node_id == node.id,
+                OrchestrationDecision.kind == DecisionKind.NODE_DISPATCHED.value,
+            )
+        )
+        assert json.loads(decision.reason)["flow_id"] == flow.id
+        stored = protected_engine[0]._read(f"TENANT#{ORG_A}", f"EXEC#{envelope['message_id']}")
+        assert stored["source_ref"]["M"]["repo"]["S"] == name
+        grant = protected_engine[0].live_grant(invocation_id=envelope["message_id"], tenant_id=ORG_A, attempt=1, now=datetime.now(UTC))
+        assert grant.repo_scope == frozenset({name})
+        assert grant.flow_id == flow.id
+        assert (await session.get(OrchestrationFlow, envelope["orchestration"]["flow_id"])).product_id == "product-1"
+
+
+def test_disabled_global_repository_does_not_disable_queue_wiring(monkeypatch):
+    monkeypatch.setenv("BG_ORCH_DISPATCH_QUEUE_URL", "https://example.test/queue.fifo")
+    monkeypatch.setenv("BG_ORCH_DISPATCH_REPO", "disabled")
+    config = DispatchPassConfig.from_env()
+    assert config.configured
+    assert config.repo == ""

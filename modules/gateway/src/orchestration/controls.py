@@ -211,22 +211,22 @@ async def _adopt_lane_for_resume(
     if await db.scalar(candidates.with_only_columns(OrchestrationWorkClaim.id).limit(1)) is None:
         return None
 
-    # Claims are unique per repository, not per tenant-wide issue number. Use
-    # the same trusted configured repository and tenant installation as dispatch.
-    from .dispatch_pass import DispatchPassConfig, resolve_installation_id
-    from .work_admission import resolve_repository_id
+    # Resolve this story under the same accepted connection as dispatch.
+    from .accepted_node import accepted_node_contract
+    from .dispatch_pass import DispatchPassConfig
+    from .work_admission import resolve_accepted_repository
 
     try:
-        repository = DispatchPassConfig.from_env().repo
-        installation = await resolve_installation_id(db, org_id=org_id)
-        if not repository or installation is None:
-            raise WorkClaimError("repository_unresolved", "No trusted repository/installation binding is available.")
-        repository_id = await resolve_repository_id(org_id=org_id, installation_id=installation, repo=repository)
+        contract = await accepted_node_contract(db, node)
+        fallback_repo = DispatchPassConfig.from_env().repo
+        if not fallback_repo and (contract is None or not contract.node.repository_identity):
+            raise WorkClaimError("repository_unresolved", "No accepted repository is available for this story.")
+        _, repository_id, _ = await resolve_accepted_repository(db, node=node, contract=contract, repo=fallback_repo)
     except (WorkClaimError, ValueError, HTTPError) as exc:
         return outstanding_block(
             BlockCode.AUTHORITY_UNVERIFIABLE,
             owner="platform-operator",
-            required_input="resolve this tenant's configured repository identity before adopting its lane",
+            required_input="resolve this story's accepted repository identity before adopting its lane",
             detail=f"repository identity unavailable ({exc.code if isinstance(exc, WorkClaimError) else type(exc).__name__})",
         )
     claim = await db.scalar(candidates.where(OrchestrationWorkClaim.provider_repository_id == repository_id).with_for_update())

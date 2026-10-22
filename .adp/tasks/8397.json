@@ -1,0 +1,612 @@
+{
+  "version": 2,
+  "issue": 8397,
+  "updated_at": "2026-10-22T05:52:46.028Z",
+  "node_address": "product-epic-delivery-8394/epic-8394/s02-journey-build/mr-03",
+  "flow_id": "16f14ba1-5fe2-4b3b-9b77-0dd7bf2daf5f",
+  "plan": [
+    {
+      "id": "target",
+      "title": "Dispatch each story to its own accepted repository and preserve its Product lineage",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "replay",
+      "title": "Recover interrupted dispatch without changing the target or logical attempt",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "restart",
+      "title": "Keep pending work bound to its original repository across configuration changes",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "gates",
+      "title": "Refuse work that no longer has authority or available limits",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "SCN-04-c1",
+        "SCN-04-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "ci-evaluation",
+      "title": "Keep repository-free evaluations working without weakening worker admission",
+      "status": "done",
+      "taskIds": [
+        "CI-07-c1",
+        "CI-07-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Freeze verified story repository and owning flow in the initial dispatch assignment",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/dispatch_pass.py"
+      ],
+      "note": "Prior completed status retained.",
+      "planStep": {
+        "id": "target",
+        "title": "Dispatch each story to its own accepted repository and preserve its Product lineage"
+      },
+      "commits": [
+        "9024dff"
+      ],
+      "started_at": "2026-10-22T04:46:19.377Z",
+      "finished_at": "2026-10-22T04:50:39.857Z",
+      "run_id": "orch:3a614bc2-39dd-59b2-903a-50f75b888d89",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire saved assignment through tick, claim, envelope, grant, and result observation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/dispatch_pass.py"
+      ],
+      "note": "Prior completed status retained.",
+      "planStep": {
+        "id": "target",
+        "title": "Dispatch each story to its own accepted repository and preserve its Product lineage"
+      },
+      "started_at": "2026-10-22T04:50:39.857Z",
+      "finished_at": "2026-10-22T04:50:39.857Z",
+      "run_id": "orch:3a614bc2-39dd-59b2-903a-50f75b888d89",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway dispatch and agent-auth unit/integration tests with A/B stories and planning repo C",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_dispatch_pass.py"
+      ],
+      "note": "Prior completed status retained. Dispatch tests reran successfully; agent-auth suites were not repeated in this batch.",
+      "planStep": {
+        "id": "target",
+        "title": "Dispatch each story to its own accepted repository and preserve its Product lineage"
+      },
+      "started_at": "2026-10-22T04:50:39.857Z",
+      "finished_at": "2026-10-22T04:50:39.857Z",
+      "run_id": "orch:3a614bc2-39dd-59b2-903a-50f75b888d89",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained. Dispatch tests reran successfully; agent-auth suites were not repeated in this batch."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Persist immutable assignment with the protected publication operation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/dispatch_pass.py"
+      ],
+      "note": "Prior completed implementation retained.",
+      "planStep": {
+        "id": "replay",
+        "title": "Recover interrupted dispatch without changing the target or logical attempt"
+      },
+      "commits": [
+        "4a34995"
+      ],
+      "started_at": "2026-10-22T04:50:39.857Z",
+      "finished_at": "2026-10-22T04:54:00.435Z",
+      "run_id": "orch:3a614bc2-39dd-59b2-903a-50f75b888d89",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed implementation retained."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Replay the same saved envelope and reconcile its existing claim on scheduled recovery",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/protected_dispatch_recovery.py"
+      ],
+      "note": "Implementation unchanged; protected-recovery suite passed.",
+      "planStep": {
+        "id": "replay",
+        "title": "Recover interrupted dispatch without changing the target or logical attempt"
+      },
+      "started_at": "2026-10-22T04:54:00.435Z",
+      "finished_at": "2026-10-22T04:54:00.435Z",
+      "run_id": "orch:3a614bc2-39dd-59b2-903a-50f75b888d89",
+      "attempt": 1,
+      "checkpoint_note": "Implementation unchanged; protected-recovery suite passed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run protected-recovery fault-injection tests for before-publish and lost-ack fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_protected_dispatch_recovery.py"
+      ],
+      "note": "Protected-recovery suite passed in this batch.",
+      "planStep": {
+        "id": "replay",
+        "title": "Recover interrupted dispatch without changing the target or logical attempt"
+      },
+      "started_at": "2026-10-22T04:54:00.435Z",
+      "finished_at": "2026-10-22T04:54:00.435Z",
+      "run_id": "orch:3a614bc2-39dd-59b2-903a-50f75b888d89",
+      "attempt": 1,
+      "checkpoint_note": "Protected-recovery suite passed in this batch."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Assert replay does not create a duplicate active claim or second logical attempt",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_protected_dispatch_recovery.py"
+      ],
+      "note": "Existing assertions passed in the protected-recovery suite.",
+      "planStep": {
+        "id": "replay",
+        "title": "Recover interrupted dispatch without changing the target or logical attempt"
+      },
+      "started_at": "2026-10-22T04:54:00.435Z",
+      "finished_at": "2026-10-22T04:54:00.435Z",
+      "run_id": "orch:3a614bc2-39dd-59b2-903a-50f75b888d89",
+      "attempt": 1,
+      "checkpoint_note": "Existing assertions passed in the protected-recovery suite."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Remove global repository fallback from queued dispatch and restart recovery",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/dispatch_pass.py",
+        "modules/gateway/src/orchestration/protected_dispatch_recovery.py",
+        "modules/gateway/src/orchestration/routes.py",
+        "modules/gateway/src/orchestration/controls.py"
+      ],
+      "note": "Repository-bound worker behavior retained; evaluator guard-order regression repaired separately.",
+      "planStep": {
+        "id": "restart",
+        "title": "Keep pending work bound to its original repository across configuration changes"
+      },
+      "commits": [
+        "57aec84"
+      ],
+      "started_at": "2026-10-22T04:54:00.435Z",
+      "finished_at": "2026-10-22T05:06:04.484Z",
+      "run_id": "orch:3a614bc2-39dd-59b2-903a-50f75b888d89",
+      "attempt": 1,
+      "checkpoint_note": "Repository-bound worker behavior retained; evaluator guard-order regression repaired separately."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run restart/config-mutation gateway regression with global setting changed or absent",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_protected_dispatch_recovery.py",
+        "modules/gateway/tests/orchestration/test_controls.py"
+      ],
+      "note": "Prior completed status retained. Protected-recovery tests reran successfully; controls suite was not repeated.",
+      "planStep": {
+        "id": "restart",
+        "title": "Keep pending work bound to its original repository across configuration changes"
+      },
+      "started_at": "2026-10-22T05:06:04.484Z",
+      "finished_at": "2026-10-22T05:06:04.484Z",
+      "run_id": "orch:3a614bc2-39dd-59b2-903a-50f75b888d89",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained. Protected-recovery tests reran successfully; controls suite was not repeated."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Assert changing global repository to B never redirects an A assignment",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_protected_dispatch_recovery.py"
+      ],
+      "note": "Configuration-mutation assertions passed in this batch.",
+      "planStep": {
+        "id": "restart",
+        "title": "Keep pending work bound to its original repository across configuration changes"
+      },
+      "started_at": "2026-10-22T05:06:04.484Z",
+      "finished_at": "2026-10-22T05:06:04.484Z",
+      "run_id": "orch:3a614bc2-39dd-59b2-903a-50f75b888d89",
+      "attempt": 1,
+      "checkpoint_note": "Configuration-mutation assertions passed in this batch."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Retain authority, policy, pause, supersession, and limit checks before grant or replay",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/protected_dispatch_recovery.py"
+      ],
+      "note": "Prior completed implementation retained; replay and dispatch-admission regressions passed.",
+      "planStep": {
+        "id": "gates",
+        "title": "Refuse work that no longer has authority or available limits"
+      },
+      "commits": [
+        "d6c32c0"
+      ],
+      "started_at": "2026-10-22T05:06:04.484Z",
+      "finished_at": "2026-10-22T05:13:07.306Z",
+      "run_id": "orch:3a614bc2-39dd-59b2-903a-50f75b888d89",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed implementation retained; replay and dispatch-admission regressions passed."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run gateway admission unit regressions for paused, superseded, revoked, and exhausted fixtures",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_dispatch_pass.py",
+        "modules/gateway/tests/orchestration/test_policy_admission.py"
+      ],
+      "note": "Prior completed status retained. Dispatch tests reran successfully; policy-admission suite was not repeated.",
+      "planStep": {
+        "id": "gates",
+        "title": "Refuse work that no longer has authority or available limits"
+      },
+      "started_at": "2026-10-22T05:13:07.306Z",
+      "finished_at": "2026-10-22T05:13:07.306Z",
+      "run_id": "orch:3a614bc2-39dd-59b2-903a-50f75b888d89",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained. Dispatch tests reran successfully; policy-admission suite was not repeated."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Assert refused work cannot receive an expanded grant during recovery",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_protected_dispatch_recovery.py",
+        "modules/gateway/tests/orchestration/test_operations_continuation.py"
+      ],
+      "note": "Prior completed status retained. Protected-recovery tests reran successfully; operations-continuation suite was not repeated.",
+      "planStep": {
+        "id": "gates",
+        "title": "Refuse work that no longer has authority or available limits"
+      },
+      "started_at": "2026-10-22T05:13:07.306Z",
+      "finished_at": "2026-10-22T05:13:07.306Z",
+      "run_id": "orch:3a614bc2-39dd-59b2-903a-50f75b888d89",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained. Protected-recovery tests reran successfully; operations-continuation suite was not repeated."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Connect two-story scheduling fixture to the production dispatch and worker-source path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/orchestration/test_dispatch_pass.py"
+      ],
+      "note": "Existing fixture preserved.",
+      "planStep": {
+        "id": "target",
+        "title": "Dispatch each story to its own accepted repository and preserve its Product lineage"
+      },
+      "started_at": "2026-10-22T04:50:39.857Z",
+      "finished_at": "2026-10-22T04:50:39.857Z",
+      "run_id": "orch:3a614bc2-39dd-59b2-903a-50f75b888d89",
+      "attempt": 1,
+      "checkpoint_note": "Existing fixture preserved."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run two-installation scheduled-dispatch integration selector with bounded A/B/C fixture",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_dispatch_pass.py"
+      ],
+      "note": "Passed within this batch's dispatch suite.",
+      "planStep": {
+        "id": "target",
+        "title": "Dispatch each story to its own accepted repository and preserve its Product lineage"
+      },
+      "started_at": "2026-10-22T04:50:39.857Z",
+      "finished_at": "2026-10-22T04:50:39.857Z",
+      "run_id": "orch:3a614bc2-39dd-59b2-903a-50f75b888d89",
+      "attempt": 1,
+      "checkpoint_note": "Passed within this batch's dispatch suite."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Connect committed-publication interruption fixtures to scheduled recovery",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/orchestration/test_protected_dispatch_recovery.py"
+      ],
+      "note": "Existing fixtures preserved.",
+      "planStep": {
+        "id": "replay",
+        "title": "Recover interrupted dispatch without changing the target or logical attempt"
+      },
+      "started_at": "2026-10-22T04:54:00.435Z",
+      "finished_at": "2026-10-22T04:54:00.435Z",
+      "run_id": "orch:3a614bc2-39dd-59b2-903a-50f75b888d89",
+      "attempt": 1,
+      "checkpoint_note": "Existing fixtures preserved."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run before-publish and lost-ack scheduled-recovery integration selectors",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_protected_dispatch_recovery.py"
+      ],
+      "note": "Passed within this batch's protected-recovery suite.",
+      "planStep": {
+        "id": "replay",
+        "title": "Recover interrupted dispatch without changing the target or logical attempt"
+      },
+      "started_at": "2026-10-22T04:54:00.435Z",
+      "finished_at": "2026-10-22T04:54:00.435Z",
+      "run_id": "orch:3a614bc2-39dd-59b2-903a-50f75b888d89",
+      "attempt": 1,
+      "checkpoint_note": "Passed within this batch's protected-recovery suite."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Connect restart fixture with mutable global setting to saved-assignment recovery",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/orchestration/test_protected_dispatch_recovery.py"
+      ],
+      "note": "Existing fixture preserved.",
+      "planStep": {
+        "id": "restart",
+        "title": "Keep pending work bound to its original repository across configuration changes"
+      },
+      "started_at": "2026-10-22T05:06:04.484Z",
+      "finished_at": "2026-10-22T05:06:04.484Z",
+      "run_id": "orch:3a614bc2-39dd-59b2-903a-50f75b888d89",
+      "attempt": 1,
+      "checkpoint_note": "Existing fixture preserved."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run changed-or-deleted-global-setting restart integration selector",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_protected_dispatch_recovery.py"
+      ],
+      "note": "Passed within this batch's protected-recovery suite.",
+      "planStep": {
+        "id": "restart",
+        "title": "Keep pending work bound to its original repository across configuration changes"
+      },
+      "started_at": "2026-10-22T05:06:04.484Z",
+      "finished_at": "2026-10-22T05:06:04.484Z",
+      "run_id": "orch:3a614bc2-39dd-59b2-903a-50f75b888d89",
+      "attempt": 1,
+      "checkpoint_note": "Passed within this batch's protected-recovery suite."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Connect authority-loss fixture to scheduled dispatch and replay admission",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/orchestration/test_protected_dispatch_recovery.py",
+        "modules/gateway/tests/orchestration/test_operations_continuation.py"
+      ],
+      "note": "Existing fixtures preserved.",
+      "planStep": {
+        "id": "gates",
+        "title": "Refuse work that no longer has authority or available limits"
+      },
+      "started_at": "2026-10-22T05:13:07.306Z",
+      "finished_at": "2026-10-22T05:13:07.306Z",
+      "run_id": "orch:3a614bc2-39dd-59b2-903a-50f75b888d89",
+      "attempt": 1,
+      "checkpoint_note": "Existing fixtures preserved."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run paused/superseded/revoked/exhausted admission integration selector",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_protected_dispatch_recovery.py",
+        "modules/gateway/tests/orchestration/test_policy_admission.py"
+      ],
+      "note": "Prior completed status retained. Protected-recovery tests reran successfully; policy-admission suite was not repeated.",
+      "planStep": {
+        "id": "gates",
+        "title": "Refuse work that no longer has authority or available limits"
+      },
+      "started_at": "2026-10-22T05:13:07.306Z",
+      "finished_at": "2026-10-22T05:13:07.306Z",
+      "run_id": "orch:3a614bc2-39dd-59b2-903a-50f75b888d89",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained. Protected-recovery tests reran successfully; policy-admission suite was not repeated."
+    },
+    {
+      "id": "CI-07-c1",
+      "kind": "code",
+      "criterion": "Required CI: evaluator compatibility",
+      "title": "Apply the worker repository requirement only after evaluator handling",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/src/orchestration/dispatch_pass.py"
+      ],
+      "note": "Mechanical guard-order repair. Human and managed evaluations retain their existing checks; worker repository refusal remains before claim admission. Prepared base changes are untouched.",
+      "planStep": {
+        "id": "ci-evaluation",
+        "title": "Keep repository-free evaluations working without weakening worker admission"
+      },
+      "started_at": "2026-10-22T05:52:46.028Z",
+      "finished_at": "2026-10-22T05:52:46.028Z",
+      "run_id": "a69e7132-1cb4-5d78-8462-3079d71e307e",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical guard-order repair. Human and managed evaluations retain their existing checks; worker repository refusal remains before claim admission. Prepared base changes are untouched."
+    },
+    {
+      "id": "CI-07-t1",
+      "kind": "test",
+      "criterion": "Required CI: evaluator compatibility",
+      "title": "Reproduce the evaluator failure and verify evaluation and worker-refusal regressions",
+      "status": "done",
+      "covers": [
+        "CI-07-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_dispatch_pass.py",
+        "modules/gateway/tests/orchestration/test_amendment_ready_evaluation.py"
+      ],
+      "note": "Exact dispatch selector failed before repair with zero required-input blockers. After repair, all four unchanged amendment-evaluation tests and seven unconfigured-worker tests passed; the broader 10-file suite passed 279 tests using Python 3.12 and local PostgreSQL. Added assertions prevent worker envelopes, state advancement, and attempt consumption when configuration is missing. Ruff and diff ch",
+      "planStep": {
+        "id": "ci-evaluation",
+        "title": "Keep repository-free evaluations working without weakening worker admission"
+      },
+      "started_at": "2026-10-22T05:52:46.028Z",
+      "finished_at": "2026-10-22T05:52:46.028Z",
+      "run_id": "a69e7132-1cb4-5d78-8462-3079d71e307e",
+      "attempt": 1,
+      "checkpoint_note": "Exact dispatch selector failed before repair with zero required-input blockers. After repair, all four unchanged amendment-evaluation tests and seven unconfigured-worker tests passed; the broader 10-file suite passed 279 tests using Python 3.12 and local PostgreSQL. Added assertions prevent worker envelopes, state advancement, and attempt consumption when configuration is missing. Ruff and diff ch"
+    }
+  ]
+}

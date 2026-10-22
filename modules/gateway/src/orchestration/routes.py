@@ -316,7 +316,7 @@ async def _dispatch_blocked_causes(
 
     Bounded: one read of the just-compiled flow's nodes, scoped to `org_id`, with
     no per-node query. `installation_id` is resolved once for the whole flow
-    because it is a property of the org, not of a node.
+    only for nodes without an accepted story connection; bound stories resolve their own installation.
     """
     causes: list[DispatchBlockedCause] = []
     binding_hold = await product_binding_hold(db, org_id=org_id, flow_id=flow_id)
@@ -332,26 +332,6 @@ async def _dispatch_blocked_causes(
             )
         )
 
-    # --- Configuration: is there a repository to dispatch into at all? ---
-    #
-    # Reported as *unknown* rather than as a confirmed block. The gateway pod and
-    # the scheduled tick are configured from separate places (the pod's configmap
-    # versus the tick's own Terraform-stamped environment), so this process's view
-    # is evidence about the gateway, not proof about the deployed tick. Naming it
-    # `unknown_dispatch_repo` keeps the honest reading available; claiming the
-    # tick is misconfigured from here would be a guess, and claiming the plan is
-    # fine would hide a real and common cause.
-    if (os.environ.get(REPO_ENV) or "").strip() in ("", _DISPATCH_REPO_DISABLED):
-        causes.append(
-            DispatchBlockedCause(
-                cause=_CAUSE_UNKNOWN_DISPATCH_REPO,
-                detail=(
-                    "no dispatch target repository is configured for this gateway, so the engine may have no repository to "
-                    "deliver into; confirm the deployed engine's dispatch configuration"
-                ),
-            )
-        )
-
     # --- Per-node: story and evaluation nodes need a routable issue. ---
     #
     # Checked FIRST by dispatch, which is why reporting only the installation
@@ -359,9 +339,22 @@ async def _dispatch_blocked_causes(
     # by the tick and never consume a worker — and that exemption comes from the
     # shared predicate rather than a kind check written here.
     repo = OrchestrationRepository(db)
+    nodes = await repo.list_nodes(org_id=org_id, flow_id=flow_id)
+    legacy_target_needed = any(
+        node.kind != "story" or not (node.repository_identity and node.provider_repository_id and node.repository_connection)
+        for node in nodes
+        if node.kind in {"story", "eval"}
+    )
+    if legacy_target_needed and (os.environ.get(REPO_ENV) or "").strip() in ("", _DISPATCH_REPO_DISABLED):
+        causes.append(
+            DispatchBlockedCause(
+                cause=_CAUSE_UNKNOWN_DISPATCH_REPO,
+                detail="No legacy dispatch target is configured in this gateway; confirm the tick configuration for unbound nodes.",
+            )
+        )
     missing: list[str] = []
     malformed: list[str] = []
-    for node in await repo.list_nodes(org_id=org_id, flow_id=flow_id):
+    for node in nodes:
         blocker = routing_blocker_for_node(kind=node.kind, issue_ref=node.issue_ref)
         if blocker is RoutingBlocker.MISSING_ISSUE_REF:
             missing.append(f"{node.kind} node {node.node_ref!r}")
@@ -392,7 +385,10 @@ async def _dispatch_blocked_causes(
     #
     # Last because dispatch checks it last, and the ordering is what makes the
     # joined reason string read in the order an operator would hit the causes.
-    if installation_id is None:
+    if legacy_target_needed and installation_id is None:
+        bound_stories = any(
+            node.kind == "story" and node.repository_identity and node.provider_repository_id and node.repository_connection for node in nodes
+        )
         causes.append(
             DispatchBlockedCause(
                 cause=_CAUSE_AMBIGUOUS_INSTALLATION,
@@ -400,7 +396,11 @@ async def _dispatch_blocked_causes(
                 # how many: the count is another org's-shape detail that the
                 # submitter does not need in order to fix it, and this string is
                 # logged and rendered widely.
-                detail=f"org {org_id!r} does not resolve to exactly one GitHub installation",
+                detail=(
+                    "Unbound nodes need a tenant installation; verified stories retain their accepted connections"
+                    if bound_stories
+                    else f"org {org_id!r} does not resolve to exactly one GitHub installation"
+                ),
             )
         )
 
@@ -503,7 +503,7 @@ async def create_flow(
             f"org {actor.org_id!r} does not resolve to exactly one GitHub installation, so no node in this flow can be "
             "dispatched; the engine will count every node undispatchable until exactly one installation is configured"
         )
-        if cause.cause == _CAUSE_AMBIGUOUS_INSTALLATION
+        if cause.cause == _CAUSE_AMBIGUOUS_INSTALLATION and cause.detail.startswith("org ")
         else cause.detail
         for cause in causes
     ]

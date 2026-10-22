@@ -348,14 +348,8 @@ class DispatchPassConfig:
 
     @property
     def configured(self) -> bool:
-        """Whether this config can actually produce a dispatch.
-
-        Both fields are required. An empty queue url means there is nowhere to
-        publish; an empty repo means no complete `source_ref` can be built. Either
-        way the honest outcome is "nothing was dispatched and here is why", which
-        is what `undispatchable` records.
-        """
-        return bool(self.queue_url and self.repo)
+        """Whether publication is available; accepted stories supply their own target."""
+        return bool(self.queue_url)
 
     @classmethod
     def from_env(cls) -> DispatchPassConfig:
@@ -375,9 +369,10 @@ class DispatchPassConfig:
             )
             cap = DEFAULT_MAX_DISPATCHES_PER_TICK
 
+        repo = (os.environ.get(REPO_ENV) or "").strip()
         return cls(
             queue_url=(os.environ.get(QUEUE_URL_ENV) or "").strip(),
-            repo=(os.environ.get(REPO_ENV) or "").strip(),
+            repo="" if repo == "disabled" else repo,
             persona=(os.environ.get(PERSONA_ENV) or "").strip() or DEFAULT_PERSONA,
             max_dispatches_per_tick=cap,
             aws_region=os.environ.get("AWS_REGION") or os.environ.get("BG_AWS_REGION") or "us-east-1",
@@ -795,6 +790,9 @@ async def _dispatch_one_unclaimed(
             return
         if contract.node.repository_identity and "/" in contract.node.repository_identity:
             config = replace(config, repo=contract.node.repository_identity)
+    if not config.repo:
+        report.record(node.org_id, "undispatchable")
+        return
     org_id = node.org_id
     observed_attempts = node.attempts
 
@@ -1302,6 +1300,30 @@ async def _dispatch_one_unclaimed(
             "provider_pr_node_id": repair_pr.provider_pr_node_id,
         }
 
+    accepted_plan = await session.scalar(
+        select(OrchestrationAcceptedPlan).where(
+            OrchestrationAcceptedPlan.org_id == org_id,
+            OrchestrationAcceptedPlan.flow_id == node.flow_id,
+            OrchestrationAcceptedPlan.superseded_at.is_(None),
+        )
+    )
+    assignment = {
+        "tenant_id": org_id,
+        "flow_id": node.flow_id,
+        "node_id": node.id,
+        "graph_address": run.graph_address,
+        "accepted_plan_version": accepted_plan.version if accepted_plan is not None else None,
+        "accepted_plan_hash": accepted_plan.plan_hash if accepted_plan is not None else None,
+        "execution_id": admission.execution_id,
+        "invocation_id": envelope["message_id"],
+        "attempt": node.attempts,
+        "issue": issue,
+        "repo": config.repo,
+        "provider_repository_id": repository_id,
+        "installation_id": installation_id,
+        "claim_id": claim["claim_id"] if claim is not None else None,
+        "claim_generation": claim["generation"] if claim is not None else None,
+    }
     session.add(
         OrchestrationDecision(
             org_id=org_id,
@@ -1319,6 +1341,8 @@ async def _dispatch_one_unclaimed(
                     "attempt": node.attempts,
                     "arrived_at": envelope["arrived_at"],
                     "repo": config.repo,
+                    "flow_id": node.flow_id,
+                    "assignment": assignment,
                     "issue": issue,
                     "root_decision_id": genesis.decision_id,
                     "pr_binding_required": binding_required,
@@ -1593,7 +1617,14 @@ async def product_binding_hold(session: AsyncSession, *, org_id: str, flow_id: s
         for node in stories
     ):
         return "repository_verification_pending"
-    return "repository_execution_withheld"
+    if os.environ.get("ADP_PRODUCT_STORY_DISPATCH_ENABLED", "false").lower() != "true":
+        return "repository_execution_withheld"
+    projected_product = await session.scalar(
+        select(OrchestrationFlow.product_id).where(OrchestrationFlow.org_id == org_id, OrchestrationFlow.id == flow_id)
+    )
+    if projected_product != plan_document["product_id"]:
+        return "repository_verification_pending"
+    return None
 
 
 async def product_binding_pending_verification(session: AsyncSession, *, org_id: str, flow_id: str) -> bool:
@@ -1722,6 +1753,9 @@ async def _dispatch_one_attempt(session, node, *, config, report, scope) -> None
             report.record(node.org_id, "admission_refused")
         # The machine controller owns admission. Do not claim its issue lane or
         # create an operations worker while it is waiting for genuine evidence.
+        return
+    if not config.repo:
+        report.record(node.org_id, "undispatchable")
         return
     if not config.configured:
         await _dispatch_one_unclaimed(session, node, config=config, report=report)

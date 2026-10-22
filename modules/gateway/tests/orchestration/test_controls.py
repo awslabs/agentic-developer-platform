@@ -64,7 +64,6 @@ from src.orchestration.models import (
 )
 from src.orchestration.repository import OrchestrationRepository
 from src.orchestration.state import ActorKind, NodeState
-from src.shared.models.base import Base
 from src.shared.schemas.auth import TokenContext
 
 ORG_A = "org-alpha"
@@ -130,8 +129,10 @@ async def session():
     def _emit_explicit_begin(connection):
         connection.exec_driver_sql("BEGIN")
 
+    from src.budget.enforcement_settings import BudgetEnforcementSetting
+
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(BudgetEnforcementSetting.metadata.create_all)
     factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
     async with factory() as s:
         yield s
@@ -1825,3 +1826,51 @@ async def test_cli_recovery_read_rejects_missing_permission_and_foreign_flow(app
         assert client.get(f"/orchestration/nodes/{node.id}/recovery", params={"flow_id": flow.id}).status_code == 403
     with client_for(app_with_router) as client:
         assert client.get(f"/orchestration/nodes/{node.id}/recovery", params={"flow_id": "foreign"}).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_accepted_story_resume_adopts_only_its_repository_lane(session, app_with_router, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy import select
+
+    from src.orchestration import repository_binding
+    from src.orchestration.handoff import ADOPTION_ENABLED_ENV
+    from src.orchestration.models import ClaimState, OrchestrationAcceptedPlan, OrchestrationWorkClaim
+    from tests.orchestration.test_handoff_adoption import _exited_row
+
+    monkeypatch.setenv("ADP_WORK_CLAIMS_ENABLED", "true")
+    monkeypatch.setenv(ADOPTION_ENABLED_ENV, "true")
+    monkeypatch.setenv("BG_ORCH_DISPATCH_REPO", "acme/other")
+    monkeypatch.setattr("src.orchestration.dispatch_pass.resolve_installation_id", AsyncMock(return_value=None))
+    flow, node, receipt = await TestLegacyLaneAdoptionThroughResume._held_story(session, run_id="owned-run")
+    node.repository_identity = "acme/work"
+    node.provider_repository_id = 987_654_321
+    node.repository_connection = {"provider": "github", "installation_id": 42}
+    plan = await session.scalar(select(OrchestrationAcceptedPlan).where(OrchestrationAcceptedPlan.flow_id == flow.id))
+    plan.plan_document = {
+        **plan.plan_document,
+        "nodes": [
+            {
+                "address": f"{flow.slug}/{node.epic_ref}/{node.wave_ref}/{node.node_ref}",
+                "kind": "story",
+                "title": node.title,
+                "issue_ref": node.issue_ref,
+                "repository_identity": node.repository_identity,
+                "provider_repository_id": node.provider_repository_id,
+                "repository_connection": node.repository_connection,
+            }
+        ],
+    }
+    await session.flush()
+
+    async def verified(_session, *, name, repository_id, installation_id, issue, **_kwargs):
+        assert (name, repository_id, installation_id, issue) == ("acme/work", 987_654_321, 42, 5144)
+        return repository_binding.VerifiedRepository("github", repository_id, name, installation_id, name, issue, "dispatch")
+
+    monkeypatch.setattr(repository_binding, "resolve_story_repository", verified)
+    TestLegacyLaneAdoptionThroughResume._resolver(app_with_router, {"owned-run": _exited_row()})
+    response = client_for(app_with_router).post(resume_route(node.id), json={"reconciled": True})
+    assert response.status_code == 200, response.text
+    claim = await session.get(OrchestrationWorkClaim, receipt.claim_id)
+    assert (claim.provider_repository_id, claim.state, claim.generation) == (987_654_321, ClaimState.RELEASED.value, receipt.generation + 1)

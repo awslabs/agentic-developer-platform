@@ -83,7 +83,7 @@ async def recover_one(session, *, node, dispatch, envelope, config, store):
         issue_number_for_dispatch,
         message_deduplication_id,
         message_group_id,
-        resolve_installation_id,
+        product_binding_hold,
     )
     from .executor_assignment import accepted_executor_persona
     from .flow_execution import flow_is_paused
@@ -92,6 +92,8 @@ async def recover_one(session, *, node, dispatch, envelope, config, store):
     from .tick import _predecessor_states, _unsatisfied
 
     if await flow_is_paused(session, org_id=node.org_id, flow_id=node.flow_id, lock=True):
+        return None
+    if await product_binding_hold(session, org_id=node.org_id, flow_id=node.flow_id):
         return None
     run_id = attempt_run_id(node.id, node.attempts)
     graph, source = envelope.get("orchestration", {}), envelope.get("source_ref", {})
@@ -108,12 +110,79 @@ async def recover_one(session, *, node, dispatch, envelope, config, store):
         or graph.get("root_decision_id") != root
         or envelope.get("run_report")
         or envelope.get("execution_continuation")
-        or source.get("repo") != config.repo
+        or source.get("repo") != dispatch.get("repo")
         or source.get("issue") != issue_number_for_dispatch(node.issue_ref)
         or source.get("installation_id") != dispatch.get("installation_id")
         or source.get("provider_repository_id") != dispatch.get("provider_repository_id")
     ):
         raise ValueError("protected_dispatch_assignment_changed")
+    assignment = dispatch.get("assignment")
+    if assignment is not None:
+        expected_assignment = {
+            "tenant_id": node.org_id,
+            "flow_id": node.flow_id,
+            "node_id": node.id,
+            "graph_address": graph.get("graph_address"),
+            "invocation_id": run_id,
+            "attempt": node.attempts,
+            "issue": source.get("issue"),
+            "repo": source.get("repo"),
+            "provider_repository_id": source.get("provider_repository_id"),
+            "installation_id": source.get("installation_id"),
+        }
+        if any(assignment.get(key) != value for key, value in expected_assignment.items()):
+            raise ValueError("protected_dispatch_assignment_changed")
+        plan_version = assignment.get("accepted_plan_version")
+        plan_hash = assignment.get("accepted_plan_hash")
+        if (plan_version is None) != (plan_hash is None):
+            raise ValueError("protected_dispatch_plan_changed")
+        if plan_version is not None:
+            from .models import OrchestrationAcceptedPlan
+
+            original_plan = await session.scalar(
+                select(OrchestrationAcceptedPlan).where(
+                    OrchestrationAcceptedPlan.org_id == node.org_id,
+                    OrchestrationAcceptedPlan.flow_id == node.flow_id,
+                    OrchestrationAcceptedPlan.version == plan_version,
+                    OrchestrationAcceptedPlan.plan_hash == plan_hash,
+                )
+            )
+            if original_plan is None:
+                raise ValueError("protected_dispatch_plan_changed")
+            original_nodes = [
+                item
+                for item in (original_plan.plan_document or {}).get("nodes", [])
+                if isinstance(item, dict) and item.get("address") == graph.get("graph_address")
+            ]
+            product_id = (original_plan.plan_document or {}).get("product_id")
+            if product_id is not None:
+                current_product = await session.scalar(
+                    select(OrchestrationFlow.product_id).where(OrchestrationFlow.org_id == node.org_id, OrchestrationFlow.id == node.flow_id)
+                )
+                if current_product != product_id or len(original_nodes) != 1:
+                    raise ValueError("protected_dispatch_plan_changed")
+            if len(original_nodes) > 1 or (
+                original_nodes
+                and original_nodes[0].get("provider_repository_id") is not None
+                and (
+                    original_nodes[0].get("provider_repository_id") != source.get("provider_repository_id")
+                    or original_nodes[0].get("issue_ref", "").lstrip("#") != str(source.get("issue"))
+                    or (original_nodes[0].get("repository_connection") or {}).get("installation_id") != source.get("installation_id")
+                )
+            ):
+                raise ValueError("protected_dispatch_plan_changed")
+        handoff = envelope.get("handoff_expect") or {}
+        if assignment.get("execution_id") != handoff.get("execution_id") or (
+            handoff
+            and (
+                assignment.get("accepted_plan_version") != handoff.get("accepted_plan_version")
+                or assignment.get("claim_id") != handoff.get("claim_id")
+                or assignment.get("claim_generation") != handoff.get("claim_generation")
+            )
+        ):
+            raise ValueError("protected_dispatch_execution_changed")
+        if bool(assignment.get("claim_id")) != bool(envelope.get("work_claim_required")):
+            raise ValueError("protected_dispatch_claim_changed")
     expected = envelope.get("handoff_expect") or {}
     if expected.get("execution_id"):
         from .models import OrchestrationExecution
@@ -134,6 +203,23 @@ async def recover_one(session, *, node, dispatch, envelope, config, store):
                 # continuation. It has no pending worker delivery to replay.
                 # Other dispatches retain ownership checks before protected I/O.
                 return None
+    if assignment is not None:
+        if assignment.get("claim_id") is not None:
+            from .models import OrchestrationWorkClaim
+
+            claim = await session.get(OrchestrationWorkClaim, assignment["claim_id"], with_for_update=True)
+            if (
+                claim is None
+                or claim.org_id != node.org_id
+                or claim.provider_repository_id != source.get("provider_repository_id")
+                or claim.issue_number != source.get("issue")
+                or claim.owner_ref != node.flow_id
+                or claim.owner_kind != "engine_flow"
+                or claim.active_run_id != run_id
+                or claim.generation != assignment.get("claim_generation")
+                or claim.state != "held"
+            ):
+                raise ValueError("protected_dispatch_claim_changed")
     # The approval recorded at dispatch stays valid while the node's lineage keeps
     # it (#7535); a newer approval from an unrelated amendment is not a change of
     # assignment.
@@ -204,7 +290,14 @@ async def recover_one(session, *, node, dispatch, envelope, config, store):
     if _unsatisfied(await _predecessor_states(session, org_id=node.org_id, node_id=node.id)):
         return None
     genesis = await resolve_engine_genesis(session, org_id=node.org_id, decision_id=root)
-    if genesis.flow_id != node.flow_id or await resolve_installation_id(session, org_id=node.org_id) != source.get("installation_id"):
+    if genesis.flow_id != node.flow_id:
+        raise ValueError("protected_dispatch_authority_changed")
+    from .accepted_node import accepted_node_contract
+    from .work_admission import resolve_accepted_repository
+
+    contract = await accepted_node_contract(session, node)
+    installation_id, repository_id, observed_name = await resolve_accepted_repository(session, node=node, contract=contract, repo=source["repo"])
+    if (installation_id, repository_id, observed_name) != (source.get("installation_id"), source.get("provider_repository_id"), source.get("repo")):
         raise ValueError("protected_dispatch_authority_changed")
     if envelope.get("handoff_required"):
         from .execution_state import ExecutionIdentity, OutcomeKind
@@ -230,7 +323,7 @@ async def recover_one(session, *, node, dispatch, envelope, config, store):
         session,
         node=node,
         principal_user_id=user_id,
-        target_repository=config.repo,
+        target_repository=source["repo"],
         installation_resolved=True,
         provider_repository_id=source.get("provider_repository_id"),
         expected_invocation_id=run_id,

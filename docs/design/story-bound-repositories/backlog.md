@@ -159,6 +159,13 @@ handoff/reconciliation tests. Verify actual grant serialization and worker sourc
 consumption. Coordinate compatible gateway/tick/worker releases; keep pending
 inventory during rollback. MR-04/05 consume the frozen assignment.
 
+Product-bound story dispatch remains held by default (`ADP_PRODUCT_STORY_DISPATCH_ENABLED=false`).
+Enable it only for the Stage 2 combined rollout after MR-04/05 readers, the gateway,
+tick and worker consumers are compatible with the frozen assignment. On rollback,
+disable this switch without deleting accepted plans, claims or pending outbox
+operations; re-enable only after compatible readers return so saved assignments
+can replay.
+
 <a id="mr-04"></a>
 
 ## MR-04 — PR lifecycle, review, repair and diagnosis

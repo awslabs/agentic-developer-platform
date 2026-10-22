@@ -1946,3 +1946,24 @@ class TestAmendmentRegression:
         assert len(versions) == 1
         assert versions[0]["version"] == 1
         assert {node["address"] for node in versions[0]["plan_document"]["nodes"]} == {address("story-a"), address("eval")}
+
+
+@pytest.mark.asyncio
+async def test_readiness_flags_only_unbound_eval_not_verified_product_story(session, app_with_router, verified_repositories, monkeypatch):
+    monkeypatch.setenv("ADP_PRODUCT_STORY_DISPATCH_ENABLED", "true")
+    monkeypatch.delenv("BG_ORCH_DISPATCH_REPO", raising=False)
+    await seed_org(session, ORG_A, installation_ids=["12345", "901"])
+    await seed_product(session, org_id=ORG_A, actor_id=USER_ID, product_id="product-1")
+    proposal = valid_proposal(product_id="product-1")
+    story = proposal.nodes[0]
+    story.issue_ref = "42"
+    story.repository_identity = "demo/repo-a"
+    story.provider_repository_id = 1001
+    story.repository_connection = RepositoryConnection(provider="github", installation_id=12345)
+    proposal.nodes[1].issue_ref = "43"
+
+    response = client_for(app_with_router, permitted=True).post(ROUTE, json=proposal.model_dump(mode="json"))
+    assert response.status_code == 201, response.text
+    assert causes_of(response.json()) == {"unknown_dispatch_repo", "ambiguous_installation"}
+    assert "unbound nodes" in response.json()["dispatch_blocked_reason"].lower()
+    assert "no node in this flow" not in response.json()["dispatch_blocked_reason"]

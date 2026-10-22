@@ -19,7 +19,7 @@ from src.orchestration.execution_policy import Action, AuthorizationContext, Cre
 from src.orchestration.execution_runner import DecisionKind, RunnerContext
 from src.orchestration.execution_state import ExecutionIdentity, OutcomeKind
 from src.orchestration.execution_store import load_execution
-from src.orchestration.models import OrchestrationAction, OrchestrationDecision, OrchestrationExecution
+from src.orchestration.models import OrchestrationAction, OrchestrationDecision, OrchestrationExecution, OrchestrationFlow
 from src.orchestration.operations_continuation import DEPLOY, MERGE, OperationsContinuationHandler
 from src.orchestration.operations_evidence import observed_operations_evidence
 from src.orchestration.policy_admission import AdmissionInputs
@@ -167,8 +167,9 @@ async def test_transfer_preserves_failure_budget_and_attempts(session, retained)
     assert await observed_operations_evidence(session, retained.node, dispatch, controller=True) == (None, "evidence_missing")
 
 
+@pytest.mark.parametrize("assignment_shape", ["legacy", "frozen"])
 @pytest.mark.parametrize("invalid_transfer", [False, True])
-async def test_protected_replay_skips_only_validated_controller_transfer(session, retained, monkeypatch, invalid_transfer):
+async def test_protected_replay_skips_only_validated_controller_transfer(session, retained, monkeypatch, invalid_transfer, assignment_shape):
     from unittest.mock import Mock
 
     from src.orchestration import dispatch_pass
@@ -182,6 +183,7 @@ async def test_protected_replay_skips_only_validated_controller_transfer(session
         "run_id": retained.report.run_id,
         "attempt": 3,
         "root_decision_id": "approval",
+        "repo": retained.report.repo,
         "installation_id": retained.report.installation_id,
         "provider_repository_id": retained.report.provider_repository_id,
     }
@@ -202,15 +204,51 @@ async def test_protected_replay_skips_only_validated_controller_transfer(session
         },
         "handoff_expect": retained.report.dispatch_metadata["handoff_expect"],
     }
+    if assignment_shape == "frozen":
+        flow = await session.get(OrchestrationFlow, retained.node.flow_id)
+        graph_address = f"{flow.slug}/{retained.node.epic_ref}/{retained.node.wave_ref}/{retained.node.node_ref}"
+        envelope["orchestration"]["graph_address"] = graph_address
+        envelope["work_claim_required"] = True
+        handoff = envelope["handoff_expect"]
+        source = envelope["source_ref"]
+        dispatch["assignment"] = {
+            "tenant_id": retained.node.org_id,
+            "flow_id": retained.node.flow_id,
+            "node_id": retained.node.id,
+            "graph_address": graph_address,
+            "accepted_plan_version": 1,
+            "accepted_plan_hash": "b" * 64,
+            "execution_id": handoff["execution_id"],
+            "invocation_id": envelope["message_id"],
+            "attempt": retained.node.attempts,
+            "issue": source["issue"],
+            "repo": source["repo"],
+            "provider_repository_id": source["provider_repository_id"],
+            "installation_id": source["installation_id"],
+            "claim_id": handoff["claim_id"],
+            "claim_generation": handoff["claim_generation"],
+        }
     original_checks = AsyncMock(side_effect=ValueError("original dispatch checks still required"))
     monkeypatch.setattr(dispatch_pass, "_latest_approval_decision_id", original_checks)
     store = SimpleNamespace(_read=Mock(side_effect=AssertionError("No protected worker read is authorized")))
+    if assignment_shape == "frozen":
+        changed = copy.deepcopy(dispatch)
+        changed["assignment"]["repo"] = "another/repository"
+        with pytest.raises(ValueError, match="protected_dispatch_assignment_changed"):
+            await recover_one(
+                session, node=retained.node, dispatch=changed, envelope=envelope, config=SimpleNamespace(repo=retained.report.repo), store=store
+            )
+        original_checks.assert_not_awaited()
     if invalid_transfer:
-        with pytest.raises(ValueError, match="original dispatch checks still required"):
+        refusal = "protected_dispatch_claim_changed" if assignment_shape == "frozen" else "original dispatch checks still required"
+        with pytest.raises(ValueError, match=refusal):
             await recover_one(
                 session, node=retained.node, dispatch=dispatch, envelope=envelope, config=SimpleNamespace(repo=retained.report.repo), store=store
             )
-        original_checks.assert_awaited_once()
+        if assignment_shape == "legacy":
+            original_checks.assert_awaited_once()
+        else:
+            original_checks.assert_not_awaited()
     else:
         assert (
             await recover_one(
