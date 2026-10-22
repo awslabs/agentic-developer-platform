@@ -26,6 +26,9 @@ on:
       - 'modules/gateway/scripts/sync-gateway-engine.py'
       - 'modules/gateway/scripts/sync-gateway-writers.py'
       - 'modules/gateway/scripts/apply-gateway-deployment.py'
+      - 'platform/scripts/render-gateway-capacity.py'
+      - 'platform/scripts/tests/test_gateway_capacity_render.py'
+      - 'modules/gateway/k8s/**'
       - 'platform/scripts/tests/test_gateway_deployment_apply.py'
       - 'platform/scripts/tests/test_gateway_deployment_apply_wire.py'
       - 'platform/scripts/tests/test_gateway_writer_release.py'
@@ -113,6 +116,9 @@ on:
       - 'modules/gateway/scripts/sync-gateway-engine.py'
       - 'modules/gateway/scripts/sync-gateway-writers.py'
       - 'modules/gateway/scripts/apply-gateway-deployment.py'
+      - 'platform/scripts/render-gateway-capacity.py'
+      - 'platform/scripts/tests/test_gateway_capacity_render.py'
+      - 'modules/gateway/k8s/**'
       - 'platform/scripts/tests/test_gateway_deployment_apply.py'
       - 'platform/scripts/tests/test_gateway_deployment_apply_wire.py'
       - 'platform/scripts/tests/test_gateway_writer_release.py'
@@ -280,6 +286,9 @@ jobs:
       - run: python -m unittest discover -s platform/scripts/tests -p test_gateway_engine_release.py -v
       - run: python -m pytest platform/scripts/tests/test_gateway_writer_release.py -q
       - run: python -m pytest platform/scripts/tests/test_gateway_deployment_apply.py platform/scripts/tests/test_gateway_deployment_apply_wire.py -q
+      - run: python -m pytest platform/scripts/tests/test_gateway_capacity_render.py -q
+        env:
+          KUBECONFIG: /dev/null
       - run: python -m unittest discover -s platform/scripts/tests -p test_gateway_deployment_render.py -v
       - run: python -m unittest discover -s platform/scripts/tests -p test_self_managed_parity.py -v
       - run: bash platform/scripts/tests/test-configmap-render-parity.sh

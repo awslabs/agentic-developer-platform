@@ -12,8 +12,18 @@ Both profiles retain HPA `minReplicas: 2`, `maxReplicas: 12`, a one-pod disrupti
 
 | HTTP profile | CPU request / limit | Memory request / limit | Scale-out signal | Normal HPA downscale |
 |---|---|---|---|---|
-| `default` | 250m / 1000m | 1.5Gi / 2Gi | memory 75% of request, CPU 70% backup | stabilize 600s; at most one pod every 120s |
+| `default` | 250m / 1000m | 2Gi / 3Gi | memory 75% of request, CPU 70% backup | stabilize 600s; at most one pod every 120s |
 | `llm-proxy` comparison | 1 / 2 CPUs | 1Gi / 2Gi | CPU 1000m average per pod | stabilize 120s; at most one pod every 60s |
+
+The default memory floor addresses a confirmed pricing-verification OOM on
+2026-10-22: four-worker serving pods used approximately 1.3–1.9Gi before a
+migration/probe exec exceeded the former 2Gi limit. The maintained renderer
+raises older default manifests to a 2Gi request and 3Gi limit, preserving larger
+settings. This also covers workflow dispatches that deliberately deploy an older
+reviewed source. At the 12-replica ceiling, the six surge pods now request 12Gi
+in total, plus existing serving and terminating pods. The HPA memory threshold
+becomes 1.5Gi; these active-traffic observations do not establish idle memory,
+final load capacity, or cooldown acceptance. Pricing checks remain mandatory.
 
 These are configuration values, not recommended final settings or an OOM/success receipt. Starting at 12 replicas, if stabilization starts when admissions stop and scale-down remains eligible, ten one-pod steps require approximately 600 + 9 × 120 = 1,680 seconds for `default`, or 120 + 9 × 60 = 660 seconds for `llm-proxy`; lingering memory pressure, unavailable metrics, or drain can extend this. The campaign's separate 600-second cooldown observation cannot guarantee a two-pod return from 12 with either source profile. At the deadline record the actual desired/current/ready timeline, health, OOM/restarts and unchanged configuration as **incomplete** if two ready baseline pods have not returned. Do not shorten the HPA window, manually force replicas, or claim acceptance to meet a clock. A measured final cooldown policy needs the live owner and approved comparison.
 

@@ -14,6 +14,28 @@ ROOT = Path(__file__).resolve().parents[2] / "modules/gateway/k8s"
 PROFILES = ("default", "llm-proxy")
 
 
+def memory_bytes(value):
+    match = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)(Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E)?", str(value))
+    if not match:
+        raise ValueError("Unsupported gateway memory quantity")
+    units = {"": 1, **{unit + "i": 1024 ** power for power, unit in enumerate("KMGTPE", 1)},
+             **{unit: 1000 ** power for power, unit in enumerate("kMGTPE", 1)}}
+    return Decimal(match[1]) * units[match[2] or ""]
+
+
+def default_memory_headroom(resources):
+    # Maintained deployment control also applies to a pinned older source.
+    # Live four-worker pods reached 1.9Gi before the pricing exec OOMed at 2Gi.
+    # Preserve larger operator settings; never lower requests or limits.
+    requested = memory_bytes(resources["requests"]["memory"])
+    limited = memory_bytes(resources["limits"]["memory"])
+    if requested <= 0 or limited < requested:
+        raise ValueError("Gateway memory request must be positive and fit its limit")
+    for kind, floor in (("requests", "2Gi"), ("limits", "3Gi")):
+        if memory_bytes(resources[kind]["memory"]) < memory_bytes(floor):
+            resources[kind]["memory"] = floor
+
+
 def render(arguments):
     result = subprocess.run(["kubectl", *arguments], capture_output=True, text=True, check=False)
     if result.returncode:
@@ -61,6 +83,8 @@ def checked_bundle(manifest, profile, budget, root=ROOT, admission=None):
             or any(not isinstance(resources.get(kind), dict) or any(not resources[kind].get(name) for name in ("cpu", "memory"))
                    for kind in ("requests", "limits"))):
         raise ValueError("Capacity bundle needs explicit CPU and memory requests and limits")
+    if profile == "default":
+        default_memory_headroom(resources)
     if (base_container["image"] != container["image"] or base_container.get("securityContext") != container.get("securityContext")
             or base["spec"]["template"]["spec"].get("serviceAccountName") != deployment["spec"]["template"]["spec"].get("serviceAccountName")
             or any(base_container.get(probe) != container.get(probe) for probe in ("readinessProbe", "startupProbe", "livenessProbe"))):
