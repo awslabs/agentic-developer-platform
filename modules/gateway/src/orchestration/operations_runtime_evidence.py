@@ -157,6 +157,20 @@ async def verify_operations_runtime(
             ),
             "operations_runtime_product_selection_changed",
         )
+        proof_phase = getattr(release, "proof_phase", "none")
+        require(
+            proof_phase == getattr(issued, "proof_phase", "none")
+            and (
+                proof_phase == "none"
+                or (
+                    proof_phase == "stage.identity-proof"
+                    and product_cases == "none"
+                    and (components[0], workflow) == ("gateway-backend", "gateway-deploy.yml")
+                    and raw_run.get("event") == "workflow_dispatch"
+                )
+            ),
+            "operations_runtime_proof_selection_changed",
+        )
         resolved = None
         if release is not None:
             from .run_reports import OrchestrationRunReport
@@ -245,7 +259,10 @@ async def verify_operations_runtime(
             definition=definition,
             target=first.physical,
             source_revision=pins["source_revision"],
-            inputs={"product_cases": product_cases} if product_cases != "none" else {},
+            inputs={
+                **({"product_cases": product_cases} if product_cases != "none" else {}),
+                **({"proof_phase": proof_phase} if proof_phase != "none" else {}),
+            },
             correlation=invocation if raw_run.get("event") == "workflow_dispatch" else None,
             run_id=raw_run["id"],
         )
@@ -258,6 +275,8 @@ async def verify_operations_runtime(
             and run.artifact_digest == context_receipt.context_digest
             and run.context.source_revision == pins["source_revision"]
             and (product_cases == "none" or run.context.inputs.get("product_cases") == product_cases)
+            and run.context.inputs.get("proof_phase", "none") == proof_phase
+            and (proof_phase == "none" or run.context.inputs.get("environment") == "dev")
             and run.context.workflow_revision
             == (head if raw_run.get("event") == "workflow_dispatch" and head not in pinned_heads else pins["definition_revision"])
             and (run.context.account_id, run.context.region, run.context.resource_kind, run.context.resource_id)

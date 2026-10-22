@@ -784,8 +784,15 @@ async def test_bound_repair_preserves_source_definition_and_scope(session, monke
 
 @pytest.mark.parametrize("context_transport", ["github", "s3"])
 @pytest.mark.parametrize(
-    ("repaired_push", "bound_release", "product_selected"),
-    [(False, False, False), (True, False, False), (False, True, False), (False, True, True), (False, True, "browser")],
+    ("repaired_push", "bound_release", "product_selected", "proof_selected"),
+    [
+        (False, False, False, False),
+        (True, False, False, False),
+        (False, True, False, False),
+        (False, True, True, False),
+        (False, True, "browser", False),
+        (False, True, False, True),
+    ],
 )
 async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
     session,  # noqa: F811
@@ -794,6 +801,7 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
     repaired_push,
     bound_release,
     product_selected,  # noqa: F811
+    proof_selected,
     context_transport,
 ):
     import hashlib
@@ -802,15 +810,17 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
 
     from src.orchestration.deployment_manifest import EntryStatus, ManifestEntry, PhysicalTarget, TargetEvidence, WorkflowRef
     from src.orchestration.deployment_runtime_contract import ReleaseArtifact, RuntimeComponent
-    from src.orchestration.deployment_workflow_provider import WorkflowContext
+    from src.orchestration.deployment_workflow_provider import WorkflowContext, WorkflowDefinition, WorkflowProvider
     from src.orchestration.operations_runtime_evidence import verify_operations_runtime
     from src.orchestration.operations_workflow_evidence import record_correlated_workflow
     from src.orchestration.review_cycle import CycleBlockedError
 
     monkeypatch.setenv("ADP_ENGINE_OPERATIONS_EXECUTOR", "true")
-    component = "gateway-backend" if product_selected is True else "gateway-frontend"
-    workflow_name = "gateway-deploy.yml" if product_selected is True else "gateway-frontend-deploy.yml" if product_selected else "deploy.yml"
-    target_name = "gateway" if product_selected is True else "frontend"
+    backend = product_selected is True or proof_selected
+    component = "gateway-backend" if backend else "gateway-frontend"
+    workflow_name = "gateway-deploy.yml" if backend else "gateway-frontend-deploy.yml" if product_selected else "deploy.yml"
+    target_name = "gateway" if backend else "frontend"
+    proof_phase = "stage.identity-proof" if proof_selected else "none"
     selected_cases = (
         "live_browser_create,live_browser_conflict_denial,live_browser_evidence"
         if product_selected == "browser"
@@ -871,6 +881,7 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
             "component": component,
             "repository": "aws-e/adp",
             "product_cases": selected_cases if product_selected else "none",
+            "proof_phase": proof_phase,
             "accepted_plan_version": 1,
             "receipts": [{"address": "flow/epic/wave/build", "action_id": "merge-1", "merge_sha": accepted_revisions["source_revision"]}],
             "pins": accepted_revisions,
@@ -927,6 +938,7 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
                 default_branch="main",
                 workflows=[workflow_name],
                 product_cases=selected_cases if product_selected else "none",
+                proof_phase=proof_phase,
                 predecessors=[SimpleNamespace(address="flow/epic/wave/build")],
             )
             if bound_release
@@ -949,7 +961,11 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
         region="us-east-1",
         resource_kind="eks-namespace",
         resource_id="fictional-cluster/fictional-namespace",
-        inputs={"environment": "dev", **({"product_cases": selected_cases} if product_selected else {})},
+        inputs={
+            "environment": "dev",
+            **({"product_cases": selected_cases} if product_selected else {}),
+            **({"proof_phase": proof_phase} if proof_selected else {}),
+        },
         correlation="automatic-push-42" if repaired_push else run_id,
     )
     binding = SimpleNamespace(repo="aws-e/adp", org_id=ORG, provider_repository_id=123, installation_id=42)
@@ -958,6 +974,7 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
         plan_version=1,
         workflow_allowlist={workflow_name},
         product_cases=selected_cases if product_selected else "none",
+        proof_phase=proof_phase,
     )
     execution = {"invocation_id": {"S": run_id}, "persona": {"S": "operations"}, **{key: {"S": value} for key, value in revisions.items()}}
     context_artifact_id = 99 if context_transport == "github" else None
@@ -1026,8 +1043,8 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
         region=context.region,
         resource_id=context.resource_id,
         component=component,
-        image_digest="sha256:" + "d" * 64 if product_selected is True else None,
-        assets={} if product_selected is True else {"index.html": "f" * 64},
+        image_digest="sha256:" + "d" * 64 if backend else None,
+        assets={} if backend else {"index.html": "f" * 64},
         produced_at=now,
     )
     runtime_component = RuntimeComponent(
@@ -1037,11 +1054,11 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
         healthy=True,
         evidence_ref=reference,
         observed_at=now,
-        asset_count=0 if product_selected is True else 1,
-        image_digest="sha256:" + "d" * 64 if product_selected is True else None,
-        tick_digest="sha256:" + "d" * 64 if product_selected is True else None,
-        migration_head="head" if product_selected is True else None,
-        pod_uids=["serving-pod"] if product_selected is True else [],
+        asset_count=0 if backend else 1,
+        image_digest="sha256:" + "d" * 64 if backend else None,
+        tick_digest="sha256:" + "d" * 64 if backend else None,
+        migration_head="head" if backend else None,
+        pod_uids=["serving-pod"] if backend else [],
     )
     targets = SimpleNamespace(
         resolve=AsyncMock(
@@ -1067,7 +1084,91 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
         observe=AsyncMock(return_value=(run, None)),
         release=AsyncMock(return_value=(artifact, "f" * 64, reference)),
     )
+    if proof_selected:
+        # Exercise the real workflow input comparison, not an observer stub that
+        # would accept a proof run even when the verifier omitted its selector.
+        raw_run.update(
+            head_sha=revisions["definition_revision"],
+            repository={"id": binding.provider_repository_id},
+            display_title="ADP deployment " + run_id,
+            status="completed",
+            conclusion="success",
+        )
+        observer = WorkflowProvider()
+        observer.request = AsyncMock(return_value=SimpleNamespace(json=lambda: raw_run))
+        observer.context = AsyncMock(return_value=(context, context_artifact_id, "f" * 64))
+        observer.s3_evidence = AsyncMock(return_value=(context.model_dump_json().encode(), "f" * 64, context_reference))
+        provider.definition.return_value = WorkflowDefinition(
+            approved_revision=revisions["definition_revision"],
+            source_revision=revisions["source_revision"],
+            blob_sha="a" * 40,
+            defaults={"environment": "dev", "product_cases": "none", "proof_phase": "none"},
+            dispatchable=True,
+            dispatch_ref="main",
+            dispatch_revision=revisions["definition_revision"],
+            evidence_transport="s3-oidc-v1" if context_transport == "s3" else "github-artifact",
+        )
+        provider.observe.side_effect = observer.observe
     await session.commit()
+    if proof_selected:
+        for changed in ("issued", "accepted", "unknown", "product"):
+            issued.proof_phase = "none" if changed == "issued" else "other-phase" if changed == "unknown" else proof_phase
+            contract.node.operational_release_binding.proof_phase = (
+                "none" if changed == "accepted" else "other-phase" if changed == "unknown" else proof_phase
+            )
+            if changed == "product":
+                issued.product_cases = selected_cases
+                contract.node.operational_release_binding.product_cases = selected_cases
+            with pytest.raises(CycleBlockedError, match="operations_runtime_proof_selection_changed"):
+                await verify_operations_runtime(
+                    session_factory,
+                    binding=binding,
+                    issued=issued,
+                    execution=execution,
+                    raw_run=raw_run,
+                    context_action_id=context_id,
+                    reauthorize=AsyncMock(),
+                    provider=provider,
+                    targets=targets,
+                    manifest_loader=lambda: SimpleNamespace(entries=[entry]),
+                )
+            assert provider.observe.await_count == 0
+        issued.proof_phase = contract.node.operational_release_binding.proof_phase = proof_phase
+        issued.product_cases = contract.node.operational_release_binding.product_cases = "none"
+        for recorded in (
+            {"environment": "dev"},
+            {"environment": "dev", "proof_phase": "none"},
+            {"environment": "dev", "proof_phase": "other-phase"},
+            {**context.inputs, "unapproved_input": "true"},
+            {**context.inputs, "environment": "prod"},
+        ):
+            changed_context = context.model_copy(update={"inputs": recorded})
+            observer.context.return_value = changed_context, context_artifact_id, "f" * 64
+            observer.s3_evidence.return_value = changed_context.model_dump_json().encode(), "f" * 64, context_reference
+            targets.resolve.side_effect = [SimpleNamespace(physical=physical)]
+            with pytest.raises(CycleBlockedError, match="deployment_run_inputs_mismatch"):
+                await verify_operations_runtime(
+                    session_factory,
+                    binding=binding,
+                    issued=issued,
+                    execution=execution,
+                    raw_run=raw_run,
+                    context_action_id=context_id,
+                    reauthorize=AsyncMock(),
+                    provider=provider,
+                    targets=targets,
+                    manifest_loader=lambda: SimpleNamespace(entries=[entry]),
+                )
+            assert provider.release.await_count == 0
+        observer.context.return_value = context, context_artifact_id, "f" * 64
+        observer.s3_evidence.return_value = context.model_dump_json().encode(), "f" * 64, context_reference
+        targets.resolve.reset_mock()
+        targets.resolve.side_effect = [
+            SimpleNamespace(physical=physical),
+            SimpleNamespace(physical=physical, observation=runtime_component),
+        ]
+        provider.observe.reset_mock()
+        authority.reset_mock()
     if product_selected:
         for change in ("issued", "accepted"):
             if change == "issued":
@@ -1158,6 +1259,8 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
     assert receipt_id is not None
     if product_selected:
         assert provider.observe.await_args.kwargs["inputs"] == {"product_cases": selected_cases}
+    if proof_selected:
+        assert provider.observe.await_args.kwargs["inputs"] == {"proof_phase": proof_phase}
     targets.resolve.side_effect = [
         SimpleNamespace(physical=physical),
         SimpleNamespace(physical=physical, observation=runtime_component),
