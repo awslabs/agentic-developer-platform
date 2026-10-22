@@ -602,7 +602,11 @@ def retire_after_termination(cfg, aws, ctx, pending, recovery_intent, *, store=N
         store.save(ctx["evaluation_id"], ctx["document"], ctx["manifest"].read())
         status, receipt = product_sessions.request(
             cfg,
-            "/api/v1/products",
+            # The mounted product_onboarding create route. The reviewed gateway
+            # base already carries the external `/api` prefix CloudFront strips,
+            # so spelling `/api/v1/products` here reconciled the original create
+            # against `<base>/api/api/v1/products`, which nothing serves.
+            "/v1/products",
             token=owner["access_token"],
             body=body,
             idempotency_key=recovery_intent["idempotency_key"],

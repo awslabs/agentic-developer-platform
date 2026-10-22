@@ -33,6 +33,23 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+# The reviewed gateway BASE URL this run is configured with already carries the
+# external `/api` prefix CloudFront strips (`config.example.json` and the
+# private pre-production bindings both publish `https://<host>/api`), and the
+# product_onboarding routes are mounted at `/v1/products/...`. Every path below
+# is therefore a mounted app path appended to the base unchanged, exactly like
+# the `/api/admin/identity/...` and `/admin/organizations/...` paths
+# `common.api` sends with the same base.
+#
+# Refusing the base path outright refused the configured target itself, and
+# inserting a second `/api` on the way out addressed
+# `<base>/api/api/v1/products`, which nothing serves. Segments must begin with
+# an alphanumeric, so traversal, empty segments, percent-encoded separators and
+# control characters in the base are still refused, together with a non-HTTPS
+# scheme, embedded credentials, a query and a fragment.
+BASE_PATH = re.compile(r"(?:/[A-Za-z0-9][A-Za-z0-9._~-]*)*")
+
+
 class ProductClient:
     def __init__(self, origin, token):
         parsed = urllib.parse.urlsplit(origin)
@@ -41,7 +58,7 @@ class ProductClient:
             and parsed.netloc
             and not parsed.username
             and not parsed.password
-            and not parsed.path.rstrip("/")
+            and BASE_PATH.fullmatch(parsed.path.rstrip("/")) is not None
             and not parsed.query
             and not parsed.fragment,
             "Product API requires the reviewed HTTPS Gateway origin",
@@ -84,7 +101,7 @@ class ProductClient:
             "Product driver supplied headers outside its API scope",
         )
         request = urllib.request.Request(
-            self.origin + "/api" + path,
+            self.origin + path,
             data=json.dumps(json_body).encode() if json_body is not None else None,
             method=method,
             headers={
