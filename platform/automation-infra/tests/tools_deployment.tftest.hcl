@@ -91,7 +91,7 @@ run "release_profile_is_resource_scoped" {
       length([for statement in concat(jsondecode(aws_iam_role_policy.tools_deployment[0].policy).Statement, concat(jsondecode(aws_iam_role_policy.tools_deployment_ceiling[0].policy).Statement, jsondecode(aws_iam_policy.tools_deployment_resource_ceiling[0].policy).Statement)) : statement
       if statement.Sid == "DenyKeyMutation" && contains(statement.Action, "kms:PutKeyPolicy")]) == 1 &&
       length([for statement in concat(jsondecode(aws_iam_role_policy.tools_deployment[0].policy).Statement, concat(jsondecode(aws_iam_role_policy.tools_deployment_ceiling[0].policy).Statement, jsondecode(aws_iam_policy.tools_deployment_resource_ceiling[0].policy).Statement)) : statement
-      if statement.Sid == "DenyOtherRepositories" && statement.NotResource == local.tools_repository]) == 1 &&
+      if statement.Sid == "DenyOtherRepositories" && toset(statement.NotResource) == toset([local.tools_repository])]) == 1 &&
       length([for statement in concat(jsondecode(aws_iam_role_policy.tools_deployment[0].policy).Statement, concat(jsondecode(aws_iam_role_policy.tools_deployment_ceiling[0].policy).Statement, jsondecode(aws_iam_policy.tools_deployment_resource_ceiling[0].policy).Statement)) : statement
       if statement.Sid == "DenyOtherFunctions" && toset(statement.NotResource) == toset([local.tools_function, "${local.tools_function}:*", local.tools_shared_function, "${local.tools_shared_function}:*"])]) == 1 &&
       length([for statement in concat(jsondecode(aws_iam_role_policy.tools_deployment[0].policy).Statement, concat(jsondecode(aws_iam_role_policy.tools_deployment_ceiling[0].policy).Statement, jsondecode(aws_iam_policy.tools_deployment_resource_ceiling[0].policy).Statement)) : statement
@@ -138,13 +138,13 @@ run "gateway_update_passes_only_existing_role_to_agentcore" {
   assert {
     condition = (
       one([for s in local.tools_resource_grants : s if s.Sid == "GatewayPassRole"]) == {
-        Sid = "GatewayPassRole", Effect = "Allow", Action = ["iam:PassRole"],
-        Resource = "arn:aws:iam::123456789012:role/adp-tools-test-gateway",
+        Sid       = "GatewayPassRole", Effect = "Allow", Action = ["iam:PassRole"],
+        Resource  = "arn:aws:iam::123456789012:role/adp-tools-test-gateway",
         Condition = { StringEquals = { "iam:PassedToService" = "bedrock-agentcore.amazonaws.com" } }
       } &&
       one([for s in jsondecode(aws_iam_role_policy.tools_deployment[0].policy).Statement : s if s.Sid == "DenyOtherPassedRoles"]).NotResource == local.tools_gateway_role &&
       one([for s in jsondecode(aws_iam_role_policy.tools_deployment[0].policy).Statement : s if s.Sid == "DenyOtherGatewayRoleService"]) == {
-        Sid = "DenyOtherGatewayRoleService", Effect = "Deny", Action = "iam:PassRole", Resource = local.tools_gateway_role,
+        Sid       = "DenyOtherGatewayRoleService", Effect = "Deny", Action = "iam:PassRole", Resource = local.tools_gateway_role,
         Condition = { StringNotEquals = { "iam:PassedToService" = "bedrock-agentcore.amazonaws.com" } }
       } &&
       alltrue([for policy in [aws_iam_role_policy.tools_deployment[0].policy, aws_iam_role_policy.tools_deployment_ceiling[0].policy] :
@@ -196,7 +196,7 @@ run "evaluation_gateway_image_read_does_not_allow_other_reads_or_writes" {
   assert {
     condition = (
       !contains(one([for s in concat(jsondecode(aws_iam_role_policy.tools_deployment_ceiling[0].policy).Statement, jsondecode(aws_iam_policy.tools_deployment_resource_ceiling[0].policy).Statement) : s if s.Sid == "DenyOtherRepositories"]).Action, "ecr:DescribeImages") &&
-      one([for s in concat(jsondecode(aws_iam_role_policy.tools_deployment_ceiling[0].policy).Statement, jsondecode(aws_iam_policy.tools_deployment_resource_ceiling[0].policy).Statement) : s if s.Sid == "DenyOtherRepositories"]).NotResource == local.tools_repository &&
+      toset(one([for s in concat(jsondecode(aws_iam_role_policy.tools_deployment_ceiling[0].policy).Statement, jsondecode(aws_iam_policy.tools_deployment_resource_ceiling[0].policy).Statement) : s if s.Sid == "DenyOtherRepositories"]).NotResource) == toset([local.tools_repository]) &&
       toset(one([for s in concat(jsondecode(aws_iam_role_policy.tools_deployment_ceiling[0].policy).Statement, jsondecode(aws_iam_policy.tools_deployment_resource_ceiling[0].policy).Statement) : s if s.Sid == "DenyOtherRepositories"]).Action) == toset([
         "ecr:DescribeRepositories", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:BatchCheckLayerAvailability",
         "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:PutImage"
@@ -337,7 +337,7 @@ run "deny_foreign_resources_and_policy_mutation" {
   assert {
     condition = (
       length([for statement in concat(jsondecode(aws_iam_role_policy.tools_deployment[0].policy).Statement, concat(jsondecode(aws_iam_role_policy.tools_deployment_ceiling[0].policy).Statement, jsondecode(aws_iam_policy.tools_deployment_resource_ceiling[0].policy).Statement)) : statement
-        if statement.Sid == "DenyOtherRepositories" && statement.Effect == "Deny" && statement.NotResource != "arn:aws:ecr:us-east-1:123456789012:repository/other"
+        if statement.Sid == "DenyOtherRepositories" && statement.Effect == "Deny" && !contains(statement.NotResource, "arn:aws:ecr:us-east-1:123456789012:repository/other")
       ]) == 1 &&
       length([for statement in concat(jsondecode(aws_iam_role_policy.tools_deployment[0].policy).Statement, concat(jsondecode(aws_iam_role_policy.tools_deployment_ceiling[0].policy).Statement, jsondecode(aws_iam_policy.tools_deployment_resource_ceiling[0].policy).Statement)) : statement
         if statement.Sid == "DenyOtherFunctions" && statement.Effect == "Deny" && !contains(statement.NotResource, "arn:aws:lambda:us-east-1:123456789012:function:other")

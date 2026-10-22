@@ -32,6 +32,7 @@ from .execution_runner import (
 from .execution_state import ActionIntent, BlockCode, BlockRecord
 from .models import OrchestrationAction, OrchestrationDecision, OrchestrationExecution, OrchestrationFlow, OrchestrationNode
 from .operations_continuation_authority import ACTOR, OperationsContinuationServices, require
+from .operations_publication_recovery import ImageAbsence
 from .operations_repair import record_repair_merge
 from .review_cycle import CycleBlockedError
 from .state import ActorKind, NodeState, transition
@@ -121,6 +122,16 @@ class OperationsContinuationHandler:
         since = since.replace(microsecond=0)
         matches = []
         provider = WorkflowProvider()
+        native = action.kind == "operations_native_release_dispatch"
+        pin = (action.detail or {}).get("release_job") or {}
+        retry_started_at = (action.detail or {}).get("retry_started_at") if native else None
+        if retry_started_at is not None:
+            try:
+                retry_after = datetime.fromisoformat(retry_started_at)
+            except (TypeError, ValueError):
+                raise CycleBlockedError("operations_release_retry_intent_changed") from None
+            require(retry_after.tzinfo is not None and retry_after <= datetime.now(UTC), "operations_release_retry_intent_changed")
+            since = retry_after
         for page in range(1, 6):
             response = await provider.request(
                 state.binding,
@@ -140,6 +151,14 @@ class OperationsContinuationHandler:
                     and raw.get("event") == "workflow_dispatch"
                     and raw.get("path") == ".github/workflows/" + workflow
                     and (raw.get("repository") or {}).get("id") == state.binding.provider_repository_id
+                    and (
+                        not native
+                        or (
+                            raw.get("run_attempt") == 1
+                            and raw.get("head_sha") == action.detail.get("dispatch_revision")
+                            and (not pin or str(raw.get("id")) == pin.get("run_id"))
+                        )
+                    )
                 ):
                     matches.append(raw)
             if len(rows) < 10 or rows and datetime.fromisoformat(rows[-1]["created_at"].replace("Z", "+00:00")) < since:
@@ -219,11 +238,79 @@ class OperationsContinuationHandler:
                 operation_key=pending.operation_key if pending else None,
             )
         require(repairs, "operations_retained_repair_missing")
-        deployments = [a for a in actions if a.kind == DEPLOY]
+        state = await self.state(context, Action.DEPLOY)
+        from .operations_release_job import NativeReleaseJob
+
+        recovered = await NativeReleaseJob(self.factory).recover_terminal_publication(context, self.services)
+        if isinstance(recovered, ImageAbsence):
+            native = [action for action in actions if action.kind == "operations_native_release_dispatch"]
+            require(len(native) == 1, "operations_release_retry_intent_changed")
+            if (native[0].detail or {}).get("retry_started_at") is not None:
+                raise CycleBlockedError("operations_release_retry_exhausted")
+            workflow = (native[0].detail or {}).get("workflow")
+            require(workflow in state.issued.workflow_allowlist, "operations_release_retry_intent_changed")
+            if pending is not None:
+                require(
+                    pending.kind == DEPLOY
+                    and pending.status in {"prepared", "unknown"}
+                    and (pending.detail or {}).get("native_retry") is True
+                    and (pending.detail or {}).get("workflow") == workflow
+                    and "shared_release" not in (pending.detail or {}),
+                    "operations_release_retry_intent_changed",
+                )
+            return OperationsObservation(
+                ObservationKind.READY,
+                stage=DEPLOY,
+                data={"workflow": workflow, "native_retry": True},
+                operation_key=pending.operation_key if pending is not None else None,
+            )
+        deployments = [a for a in actions if a.kind in {DEPLOY, "operations_native_release_dispatch"}]
         if not deployments:
             return OperationsObservation(ObservationKind.READY, stage=DEPLOY, data={"workflow": next(iter(state.issued.workflow_allowlist))})
         latest = deployments[-1]
-        state = await self.state(context, Action.DEPLOY)
+        if (
+            pending is not None
+            and latest.id == pending.id
+            and pending.kind == DEPLOY
+            and (pending.detail or {}).get("native_retry") is not True
+            and state.node.wave_ref == "w03b-foundation-release"
+        ):
+            from .deployment_manifest import EntryStatus, load_packaged_manifest
+
+            release = getattr(state.contract.node, "operational_release_binding", None)
+            entry = load_packaged_manifest().entry(release.target) if release is not None else None
+            require(
+                release is not None
+                and entry is not None
+                and entry.status is EntryStatus.ENABLED
+                and entry.release_group is not None
+                and state.row.pending_action_key == pending.operation_key
+                and pending.status in {"prepared", "unknown"}
+                and (pending.detail or {}).get("workflow") in state.issued.workflow_allowlist
+                and not (pending.detail or {}).get("native_retry")
+                and not (pending.detail or {}).get("dispatch_started")
+                and not (pending.detail or {}).get("native_release_action_id"),
+                "operations_deployment_dispatch_changed",
+            )
+            return OperationsObservation(
+                ObservationKind.READY,
+                stage=DEPLOY,
+                data={"workflow": pending.detail["workflow"]},
+                operation_key=pending.operation_key,
+            )
+        if latest.kind == DEPLOY and (latest.detail or {}).get("native_retry") is True:
+            native = [action for action in deployments if action.kind == "operations_native_release_dispatch"]
+            require(len(native) == 1, "operations_release_retry_intent_changed")
+            latest = native[0]
+            if (latest.detail or {}).get("retry_started_at") is None:
+                return OperationsObservation(ObservationKind.WAITING, detail="Retry reservation is not committed; no repeat dispatch.")
+        elif pending is not None and pending.kind == DEPLOY and pending.id != latest.id:
+            require(
+                latest.kind == "operations_native_release_dispatch"
+                and (pending.detail or {}).get("native_release_action_id") == latest.id
+                and (pending.detail or {}).get("dispatch_started") is True,
+                "operations_deployment_dispatch_changed",
+            )
         raw = await self.runs(state, latest)
         if raw is None:
             return OperationsObservation(
@@ -284,6 +371,40 @@ class OperationsContinuationHandler:
                 dispatch = {"run_id": state.report.run_id, "attempt": state.node.attempts, "conclusion_authority": "evidence"}
                 evidence, hold = await observed_operations_evidence(session, state.node, dispatch, controller=True)
                 require(evidence is not None, hold or "operations_runtime_evidence_missing")
+                if state.node.wave_ref == "w03b-foundation-release" and state.contract.node.operational_release_binding is not None:
+                    from .environment_leases import LeaseHolder, release_lease
+                    from .environment_leases import ReleaseReason as EnvironmentReleaseReason
+
+                    flow = await session.get(OrchestrationFlow, state.node.flow_id)
+                    require(flow is not None and flow.slug == "atlassian-adapters-8445-parallel", "operations_release_handoff_scope_changed")
+                    actions = (
+                        await session.scalars(
+                            select(OrchestrationAction)
+                            .where(
+                                OrchestrationAction.org_id == state.node.org_id,
+                                OrchestrationAction.execution_id == state.row.id,
+                                OrchestrationAction.kind == "operations_native_release_dispatch",
+                                OrchestrationAction.detail["correlation"].as_string() == state.report.run_id,
+                            )
+                            .limit(2)
+                        )
+                    ).all()
+                    require(len(actions) == 1, "operations_release_handoff_action_changed")
+                    release = (actions[0].detail or {}).get("shared_release") or {}
+                    require(
+                        release.get("generation") == current.identity.claim_generation
+                        and isinstance(release.get("target_key"), str)
+                        and release.get("owner"),
+                        "operations_release_handoff_action_changed",
+                    )
+                    handed = await release_lease(
+                        session,
+                        canonical_target_key=release["target_key"],
+                        holder=LeaseHolder(state.node.org_id, release["owner"], current.identity.claim_generation),
+                        reason=EnvironmentReleaseReason.COMPLETED,
+                        terminal_evidence=observation.data["runtime_evidence_id"],
+                    )
+                    require(handed.applied, "operations_release_handoff_changed")
                 move = transition(
                     NodeState(state.node.state), NodeState.PASSED, actor_kind=ActorKind.SERVICE, reason="Verified operations continuation"
                 )
@@ -349,7 +470,15 @@ class OperationsContinuationHandler:
             from src.agentauth.actions_routes import _perform
 
             await _perform(
-                None, None, workflow=effect.intent.detail["workflow"], run_id=None, inputs={}, authority=lambda: self.actions_authority(context)
+                None,
+                None,
+                workflow=effect.intent.detail["workflow"],
+                run_id=None,
+                inputs={},
+                authority=lambda: self.actions_authority(context),
+                factory=self.factory,
+                native_retry=(context, self.services) if effect.intent.detail.get("native_retry") is True else None,
+                continuation_context=(context, self.services) if effect.intent.detail.get("native_retry") is not True else None,
             )
             return EffectResult(EffectOutcome.SUCCEEDED, detail="Deployment accepted; waiting for its correlated run.")
         except Exception:

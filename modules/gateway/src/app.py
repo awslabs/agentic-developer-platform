@@ -37,6 +37,7 @@ UNIT_MODULES = [
     "src.auth.native_credentials",  # Private native recipient delivery; default-off until configured.
     "src.auth.vault_routes",  # Issue #135: vault credential + identity CRUD
     "src.auth.connections_routes",  # OAuth consent and Identity-owned vault pointers
+    "src.auth.atlassian_mcp_routes",  # Read-only deployment readiness for Atlassian MCP
     "src.auth.vault_authority_routes",  # Workspace delegation and independent validation
     "src.auth.aws_connect_routes",  # Issue #562: self-serve AWS account connect
     "src.internal.routes",  # Issue #446: internal service-to-service endpoints
@@ -104,6 +105,7 @@ UNIT_MODULES = [
     "src.agentauth.cyber_jobs",
     "src.orchestration.shared_review",
     "src.orchestration.deployment_credentials",
+    "src.orchestration.operations_release_job",
     # #5223: mediated GitHub operations. A separate module from
     # registration_routes even though it shares the /self prefix, because this is
     # the only route on that prefix that reaches an external provider and holds an

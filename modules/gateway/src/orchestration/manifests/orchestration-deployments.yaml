@@ -123,6 +123,14 @@ path_rules:
   # Tools platform, façade and interceptor
   - { pattern: "modules/tools/platform/*", component: tools-platform }
   - { pattern: ".github/workflows/tools-platform-deploy.yml", component: tools-platform }
+  # Adapter source and its release workflow are separate from the tools gateway.
+  - { pattern: "modules/tools/adapters/tests/*", component: ignore }
+  - { pattern: "modules/tools/adapters/*.md", component: ignore }
+  - { pattern: "modules/tools/adapters/*", component: tool-adapters }
+  - { pattern: "modules/tools/adp_tools/adapter_contracts.py", component: tool-adapters }
+  - { pattern: "codebuild/bs-tools-adapters-build.yml", component: tool-adapters }
+  - { pattern: ".github/workflows/tools-adapters-deploy.yml", component: tool-adapters }
+  - { pattern: ".github/workflows/tools-adapters-ci.yml", component: ignore }
   - { pattern: "modules/tools/facade/*", component: tools-facade }
   - { pattern: "modules/tools/scripts/facade_receipt.py", component: tools-facade }
   - { pattern: ".github/workflows/tools-facade-deploy.yml", component: tools-facade }
@@ -160,6 +168,54 @@ path_rules:
   - { pattern: "modules/agent-factory/webhook-ingress/*", component: agent-webhook }
 
 entries:
+  - entry_id: adp-dev-tool-adapters
+    status: enabled
+    connection_id: 3cac43fc-f877-4cb0-9b36-9eb68244266c
+    mutation_role_arn: arn:aws:iam::879318057152:role/adp-dev-tools-trusted-deployment
+    component_selectors:
+      - tool-adapters
+    resource_kind: eks-namespace
+    resource_id: adp-dev-eks-cluster/adp-tools-adapters
+    workflow:
+      path: .github/workflows/tools-platform-deploy.yml
+      definition_revision: 9a501a1352d7af428ba24994339f74e6906dd067
+      correlation_input: adp_correlation
+      allowed_inputs:
+        environment:
+          - dev
+        mode:
+          - release
+        stage:
+          - tool-adapters
+    artifact_revision: 9a501a1352d7af428ba24994339f74e6906dd067
+    verification_adapter: tool-adapters-runtime-verification
+    rollback_adapter: ~
+    release_group: atlassian-foundation
+    docs_only: false
+
+  - entry_id: adp-dev-atlassian-foundation-gateway
+    status: enabled
+    connection_id: 3cac43fc-f877-4cb0-9b36-9eb68244266c
+    mutation_role_arn: arn:aws:iam::879318057152:role/adp-dev-gateway-trusted-deployment
+    component_selectors:
+      - gateway-backend
+    resource_kind: eks-namespace
+    resource_id: adp-dev-eks-cluster/adp-gateway
+    workflow:
+      path: .github/workflows/gateway-deploy.yml
+      definition_revision: 9a501a1352d7af428ba24994339f74e6906dd067
+      correlation_input: adp_correlation
+      allowed_inputs:
+        environment:
+          - dev
+        release_group:
+          - atlassian-foundation
+    artifact_revision: 9a501a1352d7af428ba24994339f74e6906dd067
+    verification_adapter: gateway-health-verification
+    rollback_adapter: gateway-revision-rollback
+    release_group: atlassian-foundation
+    docs_only: false
+
   - entry_id: adp-dev-agent-worker
     status: unresolved
     unresolved_reason: >-

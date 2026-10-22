@@ -338,6 +338,24 @@ async def test_competing_target_lease_blocks_dispatch_even_when_lapsed(deploymen
     assert "deployment_target_lease" in (await action(ctx)).detail["observation"]
 
 
+@pytest.mark.parametrize("existing_run", [False, True])
+async def test_grouped_d2_release_refuses_during_ordinary_discovery(deployment, existing_run):
+    ctx = deployment
+    ctx.entry = replace(
+        ctx.entry, release_group="atlassian-foundation", mutation_role_arn="arn:aws:iam::000000000000:role/adp-dev-trusted-deployment"
+    )
+    if existing_run:
+        ctx.runs.append(ctx.make_run())
+    await tick(ctx)
+    assert ctx.dispatches == []
+    assert (await state(ctx))[0].block_detail == "deployment_component_has_no_approved_manifest"
+    assert await action(ctx) is None
+    ctx.provider.definition.assert_not_awaited()
+    ctx.provider.observe.assert_not_awaited()
+    async with ctx.factory() as db:
+        assert await db.scalar(select(OrchestrationEnvironmentLease)) is None
+
+
 async def test_concurrent_ticks_dispatch_once(deployment):
     import asyncio
 

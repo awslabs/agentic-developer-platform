@@ -1,6 +1,7 @@
 """Current-head rollback cannot remove unresolved authority or its evidence."""
 
 import psycopg2
+import pytest
 from psycopg2 import sql
 
 from alembic.config import Config
@@ -8,8 +9,15 @@ from alembic.script import ScriptDirectory
 from tests.migrations.conftest_postgres import GATEWAY_ROOT, run_alembic, upgrade
 
 
-def test_current_head_refusal_and_reupgrade_preserve_metering_rows(pg_url):
-    upgrade(pg_url, "head")
+@pytest.mark.parametrize(
+    "starting_revision,barrier",
+    [
+        ("119_metering_binding_fence", "Metering identity and membership fences must survive rollback"),
+        ("head", "Atlassian setup and unresolved recovery evidence must survive rollback"),
+    ],
+)
+def test_current_head_refusal_and_reupgrade_preserve_metering_rows(pg_url, starting_revision, barrier):
+    upgrade(pg_url, starting_revision)
     config = Config(str(GATEWAY_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(GATEWAY_ROOT / "alembic"))
     expected_head = ScriptDirectory.from_config(config).get_current_head()
@@ -57,7 +65,7 @@ def test_current_head_refusal_and_reupgrade_preserve_metering_rows(pg_url):
         "metering_reconciliation_events": 1,
     }
 
-    def snapshot():
+    def snapshot(expected_revision):
         with psycopg2.connect(pg_url) as connection, connection.cursor() as cursor:
             rows = {}
             for table, count in expected_counts.items():
@@ -65,13 +73,14 @@ def test_current_head_refusal_and_reupgrade_preserve_metering_rows(pg_url):
                 rows[table] = cursor.fetchall()
                 assert len(rows[table]) == count
             cursor.execute("SELECT version_num FROM alembic_version ORDER BY version_num")
-            assert cursor.fetchall() == [(expected_head,)]
+            assert cursor.fetchall() == [(expected_revision,)]
             return rows
 
-    before = snapshot()
+    expected_revision = expected_head if starting_revision == "head" else starting_revision
+    before = snapshot(expected_revision)
     result = run_alembic(pg_url, "downgrade", "112_product_profile_foundation")
     assert result.returncode != 0
-    assert "Metering identity and membership fences must survive rollback" in result.stdout + result.stderr
-    assert snapshot() == before
+    assert barrier in result.stdout + result.stderr
+    assert snapshot(expected_revision) == before
     upgrade(pg_url, "head")
-    assert snapshot() == before
+    assert snapshot(expected_head) == before

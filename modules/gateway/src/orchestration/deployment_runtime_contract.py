@@ -7,7 +7,7 @@ import json
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 Sha = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
 Digest = Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
@@ -32,6 +32,7 @@ Component = Literal[
     "gateway-frontend",
     "gateway-migrations",
     "tools-facade",
+    "tool-adapters",
     "insights",
     "tools-interceptor",
     "tools-platform",
@@ -161,6 +162,10 @@ class ReleaseArtifact(StrictEvidence):
     adp_correlation: str | None = Field(default=None, max_length=255)
     door_identity_sha256: Hash | None = None
     assets: dict[Name, Hash] = Field(default_factory=dict, max_length=256)
+    # Both documents travel inside the existing authenticated release payload.
+    # Runtime state must never supply its own expected manifest or contract.
+    adapter_manifest: dict[str, JsonValue] | None = None
+    adapter_contract: dict[str, JsonValue] | None = None
     produced_at: datetime
 
     @model_validator(mode="after")
@@ -205,6 +210,15 @@ class ReleaseArtifact(StrictEvidence):
         elif self.component == "tools-interceptor":
             if self.image_digest is not None or self.assets or not self.lambda_version or not self.code_sha256:
                 raise ValueError("interceptor release requires a numbered Lambda version and code hash")
+        elif self.component == "tool-adapters":
+            if self.image_digest is None or set(self.assets) != {"adapter-manifest.json", "adapter-contract.json"}:
+                raise ValueError("adapter release requires a pinned image and both reviewed contract hashes")
+            for name, document in (("adapter-manifest.json", self.adapter_manifest), ("adapter-contract.json", self.adapter_contract)):
+                if document is None:
+                    raise ValueError("adapter release requires both expected documents")
+                payload = json.dumps(document, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+                if len(payload) > 24 * 1024 or hashlib.sha256(payload).hexdigest() != self.assets[name]:
+                    raise ValueError("adapter expected document is oversized or differs from its reviewed hash")
         elif self.component == "tools-platform":
             if (
                 self.image_digest is not None
@@ -236,6 +250,8 @@ class ReleaseArtifact(StrictEvidence):
                 raise ValueError("insights release requires bounded infrastructure hashes")
         elif self.image_digest is None or self.assets:
             raise ValueError("backend and migration releases require a container digest")
+        if self.component != "tool-adapters" and (self.adapter_manifest is not None or self.adapter_contract is not None):
+            raise ValueError("adapter expected documents belong to tool-adapters releases only")
         if self.component != "tools-platform" and (
             self.gateway_arn
             or self.targets
@@ -258,6 +274,8 @@ class RuntimeComponent(StrictEvidence):
     artifact_hash: Hash
     image_digest: Digest | None = None
     manifests_sha256: Hash | None = None
+    adapter_contract_sha256: Hash | None = None
+    adapter_probe_path: Literal["api_server_proxy"] | None = None
     host_image_id: str | None = Field(default=None, pattern=r"^ami-[0-9a-f]{8,17}$")
     host_template_id: str | None = Field(default=None, pattern=r"^lt-[0-9a-f]{8,17}$")
     lambda_version: str | None = Field(default=None, pattern=r"^[1-9][0-9]*$")
@@ -311,6 +329,18 @@ class RuntimeComponent(StrictEvidence):
         elif self.component in {"agent-worker", "chat-worker"}:
             if self.image_digest is None or self.manifests_sha256 is None or self.asset_count != len(CHAT_MANIFEST_KEYS):
                 raise ValueError("chat runtime requires pinned image and verified manifest evidence")
+        elif self.component == "tool-adapters":
+            if (
+                self.image_digest is None
+                or self.manifests_sha256 is None
+                or self.adapter_contract_sha256 is None
+                or self.adapter_probe_path != "api_server_proxy"
+                or len(self.pod_uids) != 2
+                or len(set(self.pod_uids)) != 2
+                or self.migration_head is not None
+                or self.asset_count != 0
+            ):
+                raise ValueError("adapter runtime requires two serving pods and independently probed contracts")
         elif self.component == "tools-interceptor":
             if self.image_digest is not None or not self.lambda_version or not self.code_sha256 or self.pod_uids:
                 raise ValueError("interceptor runtime requires the serving Lambda alias and version hash")
@@ -347,6 +377,8 @@ class RuntimeComponent(StrictEvidence):
             raise ValueError("scheduled tick must match the gateway release digest")
         if self.component != "knowledge-door" and self.door_probe_path is not None:
             raise ValueError("a Door probe path belongs to knowledge-door runtime only")
+        if self.component != "tool-adapters" and (self.adapter_contract_sha256 is not None or self.adapter_probe_path is not None):
+            raise ValueError("adapter contract evidence belongs to tool-adapters runtime only")
         return self
 
 

@@ -144,6 +144,123 @@ def test_reads_exact_owned_object_and_retains_version(signed):
     assert reference.endswith("?versionId=immutable%2Fversion") and response["Body"].closed
 
 
+@pytest.mark.parametrize("kind,name", [("release", "tool-adapters"), ("context", "tools-platform-deploy.yml")])
+def test_adapter_producer_signed_store_and_core_schema_roundtrip(tmp_path, monkeypatch, signed, kind, name):
+    """Real renderer/observer, producer, publisher, signature and core contracts compose."""
+    adapter_root = ROOT / "modules/tools/adapters"
+    for directory in (adapter_root.parent, adapter_root, adapter_root / "tests"):
+        monkeypatch.syspath_prepend(str(directory))
+
+    def load(label, path):
+        spec = importlib.util.spec_from_file_location(label, path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    from tool_adapters.config import AdapterConfiguration
+
+    from src.orchestration.deployment_runtime_contract import ReleaseArtifact
+    from src.orchestration.deployment_workflow_provider import WorkflowContext
+
+    producer = load("adapter_release_producer", adapter_root / "release_evidence.py")
+    fixtures = load("adapter_release_fixtures", adapter_root / "tests/test_release_evidence.py")
+    configuration = AdapterConfiguration.model_validate(
+        {
+            "schema_version": "1.0",
+            "mode": "foundation",
+            "release": {
+                "contract_version": "1.0",
+                "source_revision": "a" * 40,
+                "image_digest": "sha256:" + "b" * 64,
+                "group": "tool-connectors",
+                "group_generation": 1,
+                "backend_generation": 1,
+            },
+        }
+    )
+    cluster = fixtures.cluster.__wrapped__(configuration)
+    state = fixtures.document_inputs.__wrapped__(configuration, cluster)
+    release, context = fixtures.produce(producer, state)
+    document = release if kind == "release" else context
+    path = tmp_path / "document.json"
+    path.write_bytes(producer.encoded(document))
+    env = {
+        **state.env,
+        "ACCOUNT_ID": state.env["ADP_TOOLS_ACCOUNT_ID"],
+        "ENVIRONMENT": "dev",
+        "ADP_WORKFLOW_REVISION": "d" * 40,
+    }
+    signed.claims.update(run_attempt="1", workflow_ref=state.env["GITHUB_WORKFLOW_REF"], workflow_sha="d" * 40)
+    stored = {}
+
+    def aws(args):
+        if args == ["sts", "get-caller-identity"]:
+            return {"Account": "123456789012"}
+        assert args[:2] == ["s3api", "put-object"]
+        assert args[args.index("--if-none-match") + 1] == "*"
+        key = args[args.index("--key") + 1]
+        stored[key] = Path(args[args.index("--body") + 1]).read_bytes()
+        return {"VersionId": "adapter-receipt-v1"}
+
+    result = publisher.publish(
+        env,
+        path,
+        kind,
+        name,
+        aws=aws,
+        request_token=lambda aud: jwt.encode({**signed.claims, "aud": aud}, signed.key, algorithm="RS256", headers={"kid": "test"}),
+    )
+    calls = []
+
+    def get(**kwargs):
+        calls.append(kwargs)
+        raw = stored[kwargs["Key"]]
+        return {
+            "ContentLength": len(raw),
+            "Body": io.BytesIO(raw),
+            "VersionId": "adapter-receipt-v1",
+            "ServerSideEncryption": "AES256",
+            "LastModified": signed.expected["published_at"],
+        }
+
+    store = EvidenceStore(
+        s3=SimpleNamespace(get_object=get), keys=SimpleNamespace(get_signing_key_from_jwt=lambda _: SimpleNamespace(key=signed.key.public_key()))
+    )
+    expected = {
+        "account": "123456789012",
+        "environment": "dev",
+        "region": "us-east-1",
+        "repository": "org/repo",
+        "repository_id": 17,
+        "run_id": 42,
+        "attempt": 1,
+        "kind": kind,
+        "name": name,
+        "workflow_path": ".github/workflows/tools-platform-deploy.yml",
+        "workflow_revision": "d" * 40,
+    }
+    payload, digest, reference = store.read(**expected)
+    schema = ReleaseArtifact if kind == "release" else WorkflowContext
+    parsed = schema.model_validate_json(payload)
+    assert parsed.resource_id == "example-cluster/adp-tools"
+    assert digest == result["sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
+    assert reference.endswith("?versionId=adapter-receipt-v1")
+    assert calls == [
+        {
+            "Bucket": "adp-dev-deployment-evidence-123456789012",
+            "Key": f"deployment-evidence/v1/17/42/1/{kind}/{name}.json",
+            "ExpectedBucketOwner": "123456789012",
+        }
+    ]
+    # A bucket writer cannot change the expected documents while retaining the signature.
+    envelope_doc = json.loads(stored[result["key"]])
+    tampered = {**document, "resource_id": "different-cluster/adp-tools"}
+    envelope_doc["payload"] = base64.b64encode(producer.encoded(tampered)).decode()
+    stored[result["key"]] = json.dumps(envelope_doc).encode()
+    with pytest.raises(jwt.InvalidAudienceError):
+        store.read(**expected)
+
+
 @pytest.mark.parametrize(
     "changes", [{"VersionId": "null"}, {"VersionId": None}, {"ServerSideEncryption": None}, {"ContentLength": MAX_ENVELOPE + 1}, {"ContentLength": 1}]
 )
@@ -247,7 +364,7 @@ def test_publisher_creates_only_and_never_logs_or_passes_token_in_argv(tmp_path)
 
 
 @pytest.mark.parametrize("mutation", [None, "bytes", "version", "source", "attempt", "key", "size"])
-@pytest.mark.parametrize("artifact_name", ["scan", "identity-proof"])
+@pytest.mark.parametrize("artifact_name", ["scan", "identity-proof", "atlassian-foundation"])
 def test_signed_scan_archive_roundtrip_and_tampering(tmp_path, monkeypatch, signed, mutation, artifact_name):
     import zipfile
 
@@ -275,6 +392,21 @@ def test_signed_scan_archive_roundtrip_and_tampering(tmp_path, monkeypatch, sign
         path = tmp_path / "atlassian-stage-summary.json"
         path.write_text('{"generated_cleanup":true}')
         expected_files = {path.name: path.read_bytes()}
+    elif artifact_name == "atlassian-foundation":
+        env.update(
+            GITHUB_WORKFLOW_REF="org/repo/.github/workflows/tools-platform-deploy.yml@refs/heads/main",
+            GITHUB_EVENT_NAME="workflow_dispatch",
+            GITHUB_RUN_ATTEMPT="1",
+            ADP_FOUNDATION_EVIDENCE_STORE="s3-oidc-v1",
+        )
+        monkeypatch.setattr(publisher.subprocess, "check_output", lambda *args, **kwargs: "b" * 40)
+        ancestry = []
+        monkeypatch.setattr(publisher.subprocess, "check_call", lambda args: ancestry.append(args))
+        path = tmp_path / "atlassian-stage-summary.json"
+        path.write_text(json.dumps(dict(stage_id="foundation", source_revision="b" * 40, workflow_revision="a" * 40, run_id="42", run_attempt="1")))
+        expected_files = {path.name: path.read_bytes()}
+        signed.claims["run_attempt"] = "1"
+        signed.expected["attempt"] = 1
     else:
         monkeypatch.setattr(publisher.subprocess, "check_output", lambda *a, **kw: "b" * 40)
         path = tmp_path / "evidence"
@@ -301,9 +433,9 @@ def test_signed_scan_archive_roundtrip_and_tampering(tmp_path, monkeypatch, sign
         return jwt.encode({**signed.claims, "aud": aud}, signed.key, algorithm="RS256", headers={"kid": "test"})
 
     publisher.publish_archive(env, path, artifact_name, aws=aws, request_token=sign)
-    if artifact_name == "identity-proof":
+    if artifact_name in {"identity-proof", "atlassian-foundation"}:
         assert ancestry == [["git", "merge-base", "--is-ancestor", "b" * 40, "a" * 40]]
-    descriptor_key = object_key(17, 42, 2, "repository-artifact", artifact_name)
+    descriptor_key = object_key(17, 42, int(env["GITHUB_RUN_ATTEMPT"]), "repository-artifact", artifact_name)
     descriptor = json.loads(base64.b64decode(json.loads(stored[descriptor_key])["payload"]))
     if mutation in {"source", "key", "size"}:
         descriptor[{"source": "source_revision", "key": "key", "size": "size"}[mutation]] = {
@@ -391,6 +523,46 @@ def test_scan_archive_refuses_symlinks_before_aws(tmp_path):
     path.symlink_to("/etc/passwd")
     with pytest.raises(ValueError, match="regular archive"):
         publisher.publish_archive({}, path, "scan", aws=lambda _: pytest.fail("no AWS call"), request_token=lambda _: pytest.fail("no signature"))
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("GITHUB_WORKFLOW_REF", "org/repo/.github/workflows/tools-platform-deploy.yml@refs/heads/other"),
+        ("GITHUB_EVENT_NAME", "pull_request"),
+        ("GITHUB_RUN_ATTEMPT", "2"),
+        ("ENVIRONMENT", "prod"),
+        ("ADP_FOUNDATION_EVIDENCE_STORE", "github-artifact"),
+        ("EXPECTED_SOURCE_REVISION", "c" * 40),
+        ("stage_id", "identity-proof"),
+        ("source_revision", "c" * 40),
+        ("workflow_revision", "c" * 40),
+        ("run_id", "99"),
+        ("run_attempt", "2"),
+    ],
+)
+def test_foundation_publisher_rejects_unbound_context_before_signing(tmp_path, monkeypatch, field, value):
+    env = dict(
+        GITHUB_WORKFLOW_REF="org/repo/.github/workflows/tools-platform-deploy.yml@refs/heads/main",
+        GITHUB_REPOSITORY="org/repo",
+        GITHUB_EVENT_NAME="workflow_dispatch",
+        GITHUB_RUN_ATTEMPT="1",
+        GITHUB_RUN_ID="42",
+        ENVIRONMENT="dev",
+        ADP_FOUNDATION_EVIDENCE_STORE="s3-oidc-v1",
+        EXPECTED_SOURCE_REVISION="b" * 40,
+        ADP_WORKFLOW_REVISION="a" * 40,
+    )
+    report = dict(stage_id="foundation", source_revision="b" * 40, workflow_revision="a" * 40, run_id="42", run_attempt="1")
+    (env if field in env else report)[field] = value
+    monkeypatch.setattr(publisher.subprocess, "check_output", lambda *args, **kwargs: "b" * 40)
+    monkeypatch.setattr(publisher.subprocess, "check_call", lambda *args, **kwargs: None)
+    path = tmp_path / "atlassian-stage-summary.json"
+    path.write_text(json.dumps(report))
+    with pytest.raises(ValueError):
+        publisher.publish_archive(
+            env, path, "atlassian-foundation", aws=lambda _: pytest.fail("must not upload"), request_token=lambda _: pytest.fail("must not sign")
+        )
 
 
 def test_knowledge_door_context_and_release_keys_are_supported():

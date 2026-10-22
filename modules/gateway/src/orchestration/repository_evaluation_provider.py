@@ -422,6 +422,9 @@ class RepositoryEvidenceProvider(WorkflowProvider):
             )
         proof_transport = document.get("env", {}).get("ADP_IDENTITY_PROOF_EVIDENCE_STORE", "github-artifact")
         require(proof_transport in {"github-artifact", "s3-oidc-v1"}, "artifact_transport_unknown")
+        foundation_env = document.get("jobs", {}).get("adapter-foundation", {}).get("env", {})
+        foundation_transport = foundation_env.get("ADP_FOUNDATION_EVIDENCE_STORE", "github-artifact")
+        require(foundation_transport in {"github-artifact", "s3-oidc-v1"}, "artifact_transport_unknown")
         artifacts = None
         artifact_receipts, outcomes, archives = [], [], {}
         for expected in workflow.artifacts:
@@ -429,10 +432,29 @@ class RepositoryEvidenceProvider(WorkflowProvider):
             name = expected.name.replace("{run_id}", str(run_id)).replace("{run_attempt}", str(attempt))
             artifact_ref = None
             s3_proof = proof_transport == "s3-oidc-v1" and expected.name == "atlassian-stage-{run_id}-{run_attempt}"
-            if s3_artifacts or s3_proof:
+            s3_foundation = foundation_transport == "s3-oidc-v1" and expected.name == "tools-live-evaluation-{run_id}-{run_attempt}"
+            if s3_artifacts or s3_proof or s3_foundation:
                 from deployment_evidence.store import EvidenceStore
 
-                if s3_proof:
+                if s3_foundation:
+                    from .repository_evaluation_contract import IdentityProofArtifactTarget
+
+                    require(
+                        workflow.path == ".github/workflows/tools-platform-deploy.yml"
+                        and operation_run is not None
+                        and attempt == 1
+                        and expected.path == "atlassian-stage-summary.json"
+                        and expected.bind_workflow_provenance
+                        and "adapter-foundation" in workflow.required_jobs,
+                        "s3_foundation_requires_bound_operation",
+                    )
+                    try:
+                        target = IdentityProofArtifactTarget.model_validate(operation_source.get("foundation_artifact_target"))
+                    except ValueError:
+                        raise CycleBlockedError("foundation_artifact_target_changed") from None
+                    account, environment, region = target.account_id, target.environment, target.region
+                    archive_name = "atlassian-foundation"
+                elif s3_proof:
                     from .repository_evaluation_contract import IdentityProofArtifactTarget
 
                     require(
@@ -500,7 +522,11 @@ class RepositoryEvidenceProvider(WorkflowProvider):
                     isinstance(payload, dict)
                     and payload.get("source_revision") == source
                     and payload.get("definition_revision") == definition
-                    and payload.get("gateway_revision") == source
+                    and (
+                        isinstance(payload.get("gateway_revision"), str) and re.fullmatch(r"[0-9a-f]{40}", payload["gateway_revision"])
+                        if s3_foundation
+                        else payload.get("gateway_revision") == source
+                    )
                     and payload.get("run_id") == str(run_id)
                     and payload.get("run_attempt") == str(attempt),
                     "artifact_workflow_provenance_mismatch",

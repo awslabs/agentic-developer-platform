@@ -45,6 +45,9 @@ def test_gateway_staging_copies_shared_validator_and_fixture(tmp_path):
     identity.parent.mkdir(parents=True)
     identity.write_text("")
     (repo / "modules/agent-factory/rules/personas").mkdir(parents=True)
+    observer = repo / "modules/tools/adapters/runtime_evidence.py"
+    observer.parent.mkdir(parents=True)
+    shutil.copyfile(ROOT / "modules/tools/adapters/runtime_evidence.py", observer)
     script = scripts / "stage-contracts.sh"
     subprocess.run(["bash", str(script)], check=True, capture_output=True, text=True)
     for name in ("models.py", "evaluation-receipt.golden.json"):

@@ -94,6 +94,9 @@ COPY pricing_policy/ pricing_policy/
 # `contract_unavailable` — honest, but a total outage discovered on first use, which
 # is why `src.orchestration.review_contract_selfcheck` gates the build below.
 COPY contracts/ contracts/
+# Import the staged observer with only the standard library available. Missing
+# staging, damaged bytes or an adapter application dependency must fail the build.
+RUN python -I -B -S src/orchestration/adapter_observer_selfcheck.py
 RUN python -c "from contracts.insights import results; assert results.ResultsReader"
 RUN python src/auth/operation_contract.py
 COPY alembic/ alembic/

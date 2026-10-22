@@ -37,6 +37,7 @@ ADAPTERS = {
     "lambda-version-verification": frozenset({"tools-interceptor"}),
     "door-identity-verification": frozenset({"knowledge-door"}),
     "tools-facade-health-verification": frozenset({"tools-facade"}),
+    "tool-adapters-runtime-verification": frozenset({"tool-adapters"}),
 }
 # No rollback adapter is registered. A manifest name alone cannot authorize a
 # mutation; failed verification retains its lease and requires accepted repair.
@@ -224,6 +225,7 @@ class DeploymentServices(WorkflowServices):
         require(workflow.conclusion == "success", "deployment_workflow_failed_requires_accepted_repair")
         entry = next((e for e in manifest.entries if e.entry_id == workflow.manifest_entry_id), None)
         require(entry is not None and entry.status is EntryStatus.ENABLED and not entry.docs_only, "deployment_verification_manifest_unavailable")
+        require(entry.release_group is None, "deployment_shared_release_admission_unavailable")
         require(set(workflow.components) == {c for c in components if entry.covers(c)}, "deployment_verification_components_changed")
         require(set(workflow.components) <= ADAPTERS.get(entry.verification_adapter, frozenset()), "deployment_verification_adapter_unsupported")
         target = PhysicalTarget(**{**workflow.target, "evidence": TargetEvidence(**workflow.target["evidence"])})

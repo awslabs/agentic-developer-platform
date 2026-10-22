@@ -17,6 +17,7 @@ from .deployment_runtime_contract import DeploymentReceipt, RuntimeComponent
 from .deployment_runtime_reader import PilotRuntimeReader, require
 from .deployment_target import DeploymentTargetResolver
 from .dispatch import graph_address
+from .environment_leases import foundation_release_scope, shared_release_held
 from .execution_policy import Action, CredentialScope, ResourceRef, authorize_action
 from .execution_state import ExecutionIdentity
 from .models import OrchestrationAction, OrchestrationExecution, OrchestrationFlow, OrchestrationNode
@@ -194,9 +195,14 @@ async def verify_operations_runtime(
                     and entry.resource_id == resolved.get("resource_id")
                     and entry.workflow.definition_revision == resolved.get("manifest_definition_revision")
                     and entry.artifact_revision == resolved.get("manifest_artifact_revision")
+                    and (
+                        entry.release_group is None
+                        or (bool(entry.mutation_role_arn) and entry.mutation_role_arn == resolved.get("mutation_role_arn"))
+                    )
                 )
                 if resolved is not None
-                else entry.workflow.definition_revision == accepted_pins["definition_revision"]
+                else entry.release_group is None
+                and entry.workflow.definition_revision == accepted_pins["definition_revision"]
                 and entry.artifact_revision == accepted_pins["source_revision"]
             )
             and components[0] in ADAPTERS.get(entry.verification_adapter, frozenset())
@@ -262,6 +268,12 @@ async def verify_operations_runtime(
             inputs={
                 **({"product_cases": product_cases} if product_cases != "none" else {}),
                 **({"proof_phase": proof_phase} if proof_phase != "none" else {}),
+                **(
+                    {"release_group": "atlassian-foundation"}
+                    if approved_entry.release_group == "atlassian-foundation" and components == ["gateway-backend"]
+                    else {}
+                ),
+                **({"stage": "tool-adapters"} if approved_entry.release_group == "atlassian-foundation" and components == ["tool-adapters"] else {}),
             },
             correlation=invocation if raw_run.get("event") == "workflow_dispatch" else None,
             run_id=raw_run["id"],
@@ -276,6 +288,9 @@ async def verify_operations_runtime(
             and run.context.source_revision == pins["source_revision"]
             and (product_cases == "none" or run.context.inputs.get("product_cases") == product_cases)
             and run.context.inputs.get("proof_phase", "none") == proof_phase
+            and run.context.inputs.get("release_group", "none")
+            == ("atlassian-foundation" if approved_entry.release_group == "atlassian-foundation" and components == ["gateway-backend"] else "none")
+            and (components != ["tool-adapters"] or run.context.inputs.get("stage") == "tool-adapters")
             and (proof_phase == "none" or run.context.inputs.get("environment") == "dev")
             and run.context.workflow_revision
             == (head if raw_run.get("event") == "workflow_dispatch" and head not in pinned_heads else pins["definition_revision"])
@@ -374,6 +389,71 @@ async def verify_operations_runtime(
             and current.detail == context_action.detail,
             "operations_runtime_authority_changed",
         )
+        scope = foundation_release_scope(
+            node=current_node,
+            flow=flow,
+            entry=approved_entry,
+            component=components[0],
+            target=verified.physical,
+            environment=run.context.inputs["environment"],
+            source_revision=pins["source_revision"],
+        )
+        if scope is not None:
+            shared_target, owner = scope
+            started = raw_run.get("created_at")
+            try:
+                started_at = datetime.fromisoformat(started.replace("Z", "+00:00")) if isinstance(started, str) else None
+            except ValueError:
+                started_at = None
+            require(
+                raw_run.get("run_attempt") == 1
+                and started_at is not None
+                and await shared_release_held(
+                    session,
+                    target=shared_target,
+                    org_id=binding.org_id,
+                    action_id=owner,
+                    release_ref=pins["source_revision"],
+                    manifest_entry_id=approved_entry.entry_id,
+                    generation=identity.claim_generation,
+                    started_at=started_at,
+                ),
+                "operations_shared_release_lease_missing",
+            )
+            if flow.slug == "atlassian-adapters-8445-parallel" and current_node.wave_ref == "w03b-foundation-release":
+                native = (
+                    await session.scalars(
+                        select(OrchestrationAction)
+                        .where(
+                            OrchestrationAction.org_id == identity.org_id,
+                            OrchestrationAction.execution_id == row.id,
+                            OrchestrationAction.kind == "operations_native_release_dispatch",
+                            OrchestrationAction.detail["correlation"].as_string() == invocation,
+                        )
+                        .limit(2)
+                    )
+                ).all()
+                require(len(native) == 1, "operations_shared_release_run_unpinned")
+                saved = native[0].detail or {}
+                release = saved.get("shared_release") or {}
+                require(
+                    raw_run.get("event") == "workflow_dispatch"
+                    and native[0].status in {"prepared", "succeeded", "unknown"}
+                    and saved.get("dispatch_started") is True
+                    and saved.get("correlation") == invocation
+                    and saved.get("repo") == binding.repo
+                    and saved.get("provider_repository_id") == binding.provider_repository_id
+                    and saved.get("workflow") == approved_entry.workflow.path.removeprefix(".github/workflows/")
+                    and saved.get("source_revision") == pins["source_revision"]
+                    and saved.get("dispatch_revision") == raw_run.get("head_sha")
+                    and saved.get("release_job") == {"run_id": str(raw_run["id"]), "run_attempt": "1"}
+                    and release.get("owner") == owner
+                    and release.get("target_key") == shared_target.canonical_key
+                    and release.get("manifest_entry_id") == approved_entry.entry_id
+                    and release.get("generation") == identity.claim_generation
+                    and release.get("environment") == run.context.inputs["environment"],
+                    "operations_shared_release_run_unpinned",
+                )
         workflow_key = f"operations-workflow:{raw_run['id']}:{raw_run['run_attempt']}"
         receipt_key = f"operations-runtime:{raw_run['id']}:{raw_run['run_attempt']}"
         receipt = DeploymentReceipt(

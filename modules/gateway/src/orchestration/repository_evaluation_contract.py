@@ -250,12 +250,15 @@ class DeploymentSourceReceipt(Contract):
     checks: list[CheckReceipt] = Field(default_factory=list, max_length=64)
     issue_number: Count | None = None
     identity_proof_artifact_target: IdentityProofArtifactTarget | None = None
+    foundation_artifact_target: IdentityProofArtifactTarget | None = None
 
     @model_serializer(mode="wrap")
     def preserve_existing_deployments(self, handler):
         document = handler(self)
         if self.identity_proof_artifact_target is None:
             document.pop("identity_proof_artifact_target", None)
+        if self.foundation_artifact_target is None:
+            document.pop("foundation_artifact_target", None)
         return document
 
 

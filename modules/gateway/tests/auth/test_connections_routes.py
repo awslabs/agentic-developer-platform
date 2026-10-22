@@ -12,7 +12,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
-from src.auth import connections_routes
+from src.admin.connections import oauth_apps
+from src.auth import atlassian_mcp_routes, connections_routes
+from src.auth.dependencies import get_current_user
 from src.auth.middleware import get_current_user_context
 from src.shared.database import get_db
 from src.shared.models.audit import AuditLog
@@ -79,6 +81,7 @@ def api(session, monkeypatch):
     identity.get_resource_oauth2_token.return_value = {"authorizationUrl": "https://jira.example.com/authorize", "sessionUri": "opaque-session"}
     app = FastAPI()
     app.include_router(connections_routes.router)
+    app.include_router(atlassian_mcp_routes.router)
 
     async def db_override():
         yield session
@@ -87,6 +90,57 @@ def api(session, monkeypatch):
     app.dependency_overrides[get_current_user_context] = lambda: caller()
     app.dependency_overrides[connections_routes.get_identity_client] = lambda: identity
     return TestClient(app, raise_server_exceptions=False), app, identity
+
+
+@pytest.mark.asyncio
+async def test_atlassian_mcp_status_requires_current_human_and_never_changes_setup(api):
+    from src.shared.identity.oauth_setup import get_oauth_setup
+
+    client, app, _ = api
+    setup = MagicMock()
+    app.dependency_overrides[get_oauth_setup] = lambda: setup
+    for status in (
+        {"status": "setup_required", "owner": "platform_admin", "action": "Complete setup"},
+        {"status": "policy_blocked", "owner": "atlassian_organization_admin", "action": "Allow client"},
+        {"status": "ready", "owner": None, "action": None},
+    ):
+        setup.atlassian_mcp_status.return_value = status
+        response = client.get("/auth/connections/atlassian-mcp/status")
+        assert response.status_code == 200
+        assert response.json() == status
+        assert "secret" not in response.text
+    setup.prepare_atlassian_mcp.assert_not_called()
+    app.dependency_overrides[get_current_user_context] = lambda: caller(account_type="service")
+    response = client.get("/auth/connections/atlassian-mcp/status")
+    assert response.status_code == 403
+    assert setup.atlassian_mcp_status.call_count == 3
+    assert client.post("/auth/connections/atlassian-mcp/status").status_code == 405
+    assert client.post("/auth/connections/atlassian-mcp/prepare").status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_atlassian_admin_prepare_http_role_boundary(api, monkeypatch):
+    from src.shared.identity.oauth_setup import get_oauth_setup
+
+    monkeypatch.setattr(oauth_apps, "atlassian_mcp_config", lambda settings, store: {"registration_mode": "retained-deployment-client"})
+    monkeypatch.setattr(oauth_apps, "get_session_factory", lambda: object())
+    monkeypatch.setattr(oauth_apps, "process_setup_once", AsyncMock(return_value="resolved"))
+
+    _, app, _ = api
+    app.include_router(oauth_apps.router)
+    setup = MagicMock()
+    setup.prepare_atlassian_mcp.return_value = {"status": "prepared", "return_url": "https://example.test/return"}
+    app.dependency_overrides[get_oauth_setup] = lambda: setup
+    app.dependency_overrides[get_current_user] = lambda: caller()
+    client = TestClient(app, raise_server_exceptions=False)
+    denied = client.post("/admin/connections/atlassian-mcp/prepare")
+    assert denied.status_code == 403
+    setup.prepare_atlassian_mcp.assert_not_called()
+    app.dependency_overrides[get_current_user] = lambda: caller().model_copy(update={"is_admin": True})
+    permitted = client.post("/admin/connections/atlassian-mcp/prepare")
+    assert permitted.status_code == 200, permitted.text
+    assert permitted.json()["status"] == "prepared"
+    setup.prepare_atlassian_mcp.assert_called_once()
 
 
 @pytest.mark.asyncio
@@ -531,3 +585,93 @@ async def test_provider_readiness_is_authenticated_and_distinguishes_failed_chec
     setup.reset_mock()
     assert client.get("/auth/connections/oauth/providers").status_code == 403
     setup.status.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_atlassian_dynamic_admin_commits_intent_before_worker(api, session, monkeypatch):
+    from src.shared.identity.oauth_setup import get_oauth_setup
+    from src.shared.models.oauth_setup import OAuthRecoveryJob, OAuthSetupState
+
+    _, app, _ = api
+    app.include_router(oauth_apps.router)
+    setup = MagicMock()
+    plan = {"registration_mode": "dynamic-client-registration", "resource": "synthetic-pinned-resource"}
+    setup.prepare_atlassian_mcp.return_value = {"status": "setup_required"}
+    monkeypatch.setattr(oauth_apps, "atlassian_mcp_config", lambda settings, store: plan)
+    factory = object()
+    monkeypatch.setattr(oauth_apps, "get_session_factory", lambda: factory)
+    called = []
+
+    async def consume(sessions, *, setup, owner, now):
+        assert sessions is factory and owner.startswith("admin-")
+        assert not session.in_transaction()
+        called.append(now)
+        return "idle"
+
+    monkeypatch.setattr(oauth_apps, "process_setup_once", consume)
+    app.dependency_overrides[get_oauth_setup] = lambda: setup
+    app.dependency_overrides[get_current_user] = lambda: caller().model_copy(update={"is_admin": True})
+    response = TestClient(app, raise_server_exceptions=False).post("/admin/connections/atlassian-mcp/prepare")
+    assert response.status_code == 200, response.text
+    assert response.json() == {"status": "setup_required"}
+    assert len(called) == 1
+    state = await session.get(OAuthSetupState, "atlassian-mcp")
+    job = await session.get(OAuthRecoveryJob, (await session.execute(select(OAuthRecoveryJob.id))).scalar_one())
+    assert state.phase == "pending" and state.registration_mode == "dynamic-client-registration"
+    assert job.state == "pending" and job.expected_revision == state.config_digest
+    setup.prepare_atlassian_mcp.assert_called_once_with(before_effects=None)
+
+
+@pytest.mark.asyncio
+async def test_atlassian_status_reads_only_matching_tenant_policy(api, session):
+    from src.shared.identity.oauth_setup import get_oauth_setup
+    from src.shared.identity.oauth_setup_store import record_tenant_policy_observation
+    from src.shared.models.oauth_setup import OAuthSetupState
+
+    _, app, _ = api
+    setup = MagicMock()
+    setup.atlassian_mcp_status.side_effect = lambda *, policy_result: {
+        "status": "policy_blocked" if policy_result == "blocked" else "ready" if policy_result == "allowed" else "setup_required"
+    }
+    app.dependency_overrides[get_oauth_setup] = lambda: setup
+    client = TestClient(app, raise_server_exceptions=False)
+    assert client.get("/auth/connections/atlassian-mcp/status").json() == {"status": "setup_required"}
+    now = datetime.now(UTC)
+    session.add(
+        OAuthSetupState(
+            deployment_key="atlassian-mcp",
+            tenant_id="platform",
+            registration_mode="retained-deployment-client",
+            config_digest="a" * 64,
+            phase="prepared",
+            updated_at=now,
+        )
+    )
+    await session.flush()
+    await record_tenant_policy_observation(
+        session,
+        setup_key="atlassian-mcp",
+        tenant_id="org-unrelated",
+        config_digest="a" * 64,
+        result="allowed",
+        evidence_digest="b" * 64,
+        now=now,
+    )
+    await session.commit()
+    assert client.get("/auth/connections/atlassian-mcp/status").json() == {"status": "setup_required"}
+    await record_tenant_policy_observation(
+        session,
+        setup_key="atlassian-mcp",
+        tenant_id="org-acme",
+        config_digest="a" * 64,
+        result="blocked",
+        evidence_digest="c" * 64,
+        now=now,
+    )
+    await session.commit()
+    assert client.get("/auth/connections/atlassian-mcp/status").json() == {"status": "policy_blocked"}
+    assert setup.atlassian_mcp_status.call_args.kwargs == {"policy_result": "blocked"}
+    state = await session.get(OAuthSetupState, "atlassian-mcp")
+    state.config_digest = "d" * 64
+    await session.commit()
+    assert client.get("/auth/connections/atlassian-mcp/status").json() == {"status": "setup_required"}

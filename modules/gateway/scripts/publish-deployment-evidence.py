@@ -51,6 +51,28 @@ def publish_archive(env, path, name, *, aws, request_token):
         ):
             raise ValueError("Identity proof publication context mismatch")
         subprocess.check_call(["git", "merge-base", "--is-ancestor", source, checkout])
+    elif name == "atlassian-foundation":
+        if (
+            re.fullmatch(r"[0-9a-f]{40}", source) is None
+            or checkout != source
+            or env.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
+            or env.get("GITHUB_RUN_ATTEMPT") != "1"
+            or env.get("ENVIRONMENT") != "dev"
+            or env.get("ADP_FOUNDATION_EVIDENCE_STORE") != "s3-oidc-v1"
+            or not path.is_file()
+            or path.name != "atlassian-stage-summary.json"
+        ):
+            raise ValueError("Foundation publication context mismatch")
+        subprocess.check_call(["git", "merge-base", "--is-ancestor", source, env["ADP_WORKFLOW_REVISION"]])
+        report = json.loads(path.read_text())
+        if (
+            report.get("stage_id") != "foundation"
+            or report.get("source_revision") != source
+            or report.get("workflow_revision") != env["ADP_WORKFLOW_REVISION"]
+            or report.get("run_id") != env["GITHUB_RUN_ID"]
+            or report.get("run_attempt") != "1"
+        ):
+            raise ValueError("Foundation summary provenance mismatch")
     elif checkout != source:
         raise ValueError("repository evidence checkout mismatch")
     bucket = bucket_name(env["ACCOUNT_ID"], env["ENVIRONMENT"])

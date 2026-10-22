@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import ValidationError
 
+from src.orchestration.deployment_controller import ADAPTERS
 from src.orchestration.deployment_runtime_contract import ReleaseArtifact, RuntimeComponent
 
 DIGEST = "sha256:" + "b" * 64
@@ -13,6 +14,13 @@ COMPONENT_EVIDENCE = {
     "gateway-frontend": {"asset_count": 1},
     "gateway-migrations": {"image_digest": DIGEST, "pod_uids": ["pod"], "migration_head": "schema-head"},
     "tools-facade": {"image_digest": DIGEST, "pod_uids": ["pod"]},
+    "tool-adapters": {
+        "image_digest": DIGEST,
+        "pod_uids": ["adapter-pod-one", "adapter-pod-two"],
+        "manifests_sha256": "d" * 64,
+        "adapter_contract_sha256": "e" * 64,
+        "adapter_probe_path": "api_server_proxy",
+    },
     "insights": {"image_digest": DIGEST, "pod_uids": ["pod"], "asset_count": 1},
 }
 
@@ -45,6 +53,14 @@ def test_runtime_accepts_each_components_own_evidence(component):
         ("insights", {"migration_head": "schema-head"}),
         ("tools-facade", {"image_digest": None}),
         ("tools-facade", {"pod_uids": []}),
+        ("tool-adapters", {"image_digest": None}),
+        ("tool-adapters", {"pod_uids": ["adapter-pod-one"]}),
+        ("tool-adapters", {"pod_uids": ["same", "same"]}),
+        ("tool-adapters", {"adapter_probe_path": None}),
+        ("tool-adapters", {"adapter_contract_sha256": None}),
+        ("tool-adapters", {"manifests_sha256": None}),
+        ("tool-adapters", {"migration_head": "unrelated-head"}),
+        ("tools-facade", {"adapter_contract_sha256": "e" * 64}),
         ("gateway-backend", {"migration_head": None}),
         ("gateway-backend", {"tick_digest": "sha256:" + "d" * 64}),
         ("gateway-migrations", {"migration_head": None}),
@@ -56,6 +72,10 @@ def test_runtime_rejects_incomplete_or_cross_component_evidence(component, missi
         RuntimeComponent(**(runtime_fields(component) | missing_evidence))
 
 
+def test_adapter_reader_is_scoped_to_its_component():
+    assert ADAPTERS["tool-adapters-runtime-verification"] == frozenset({"tool-adapters"})
+
+
 @pytest.mark.parametrize(
     ("component", "evidence", "valid"),
     [
@@ -63,6 +83,22 @@ def test_runtime_rejects_incomplete_or_cross_component_evidence(component, missi
         ("insights", {"image_digest": DIGEST}, False),
         ("tools-facade", {"image_digest": DIGEST}, True),
         ("tools-facade", {"assets": {"platform/evidence.tf": "c" * 64}}, False),
+        (
+            "tool-adapters",
+            {"image_digest": DIGEST, "assets": {"adapter-manifest.json": "d" * 64, "adapter-contract.json": "e" * 64}},
+            False,  # Hashes without the authenticated expected documents are insufficient.
+        ),
+        ("tool-adapters", {"image_digest": DIGEST, "assets": {"adapter-manifest.json": "d" * 64}}, False),
+        (
+            "tool-adapters",
+            {"image_digest": DIGEST, "assets": {"adapter-manifest.json": "d" * 64, "adapter-contract.json": "e" * 64, "extra.json": "f" * 64}},
+            False,
+        ),
+        (
+            "tool-adapters",
+            {"assets": {"adapter-manifest.json": "d" * 64, "adapter-contract.json": "e" * 64}},
+            False,
+        ),
     ],
 )
 def test_release_preserves_insights_and_tools_artifact_contracts(component, evidence, valid):

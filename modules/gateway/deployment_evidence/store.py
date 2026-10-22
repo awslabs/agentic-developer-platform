@@ -46,6 +46,7 @@ RELEASE_COMPONENTS = frozenset(
         "tools-interceptor",
         "tools-facade",
         "tools-platform",
+        "tool-adapters",
         "agent-worker",
         "chat-worker",
         "knowledge-door",
@@ -56,6 +57,7 @@ REPOSITORY_ARTIFACT_WORKFLOWS = {
     "cleanup": ".github/workflows/security-scan.yml",
     "reconciliation": ".github/workflows/security-scan.yml",
     "identity-proof": ".github/workflows/gateway-deploy.yml",
+    "atlassian-foundation": ".github/workflows/tools-platform-deploy.yml",
 }
 
 

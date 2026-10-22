@@ -93,6 +93,12 @@ for source in projection.py results.py; do
   cp -f "${REPO_ROOT}/modules/insights/${source}" "${TARGET}/insights/${source}"
 done
 
+# Adapter verification shares only its stdlib observer with the gateway. Never
+# stage the adapter application, provider code, configuration or dependencies.
+mkdir -p "${TARGET}/tool-adapters"
+cp -f "${REPO_ROOT}/modules/tools/adapters/runtime_evidence.py" "${TARGET}/tool-adapters/runtime_evidence.py"
+( cd "${TARGET}/tool-adapters" && sha256sum runtime_evidence.py > runtime_evidence.sha256 )
+
 # The README explains the no-install rule the staged copy depends on; keep it with
 # the copy so a reader inside the image is not left guessing.
 if [[ -f "${SOURCE}/README.md" ]]; then

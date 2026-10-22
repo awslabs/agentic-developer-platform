@@ -12,7 +12,8 @@ from tests.migrations.conftest_postgres import GATEWAY_ROOT, run_alembic, upgrad
     "starting_revision,barrier",
     [
         ("080_usage_request_index", "Settlement receipts must survive rollback"),
-        ("head", "Metering identity and membership fences must survive rollback"),
+        ("119_metering_binding_fence", "Metering identity and membership fences must survive rollback"),
+        ("head", "Atlassian setup and unresolved recovery evidence must survive rollback"),
     ],
 )
 def test_current_head_installs_and_preserves_settlement_receipts(pg_url, starting_revision, barrier):
@@ -35,7 +36,7 @@ def test_current_head_installs_and_preserves_settlement_receipts(pg_url, startin
         # Migration 080 commits earlier downgrade steps before its concurrent
         # index operation. The later refusal preserves debit receipts, but does
         # not undo those already committed steps.
-        assert cursor.fetchone()[0] == (expected_head if starting_revision == "head" else "080_usage_request_index")
+        assert cursor.fetchone()[0] == (expected_head if starting_revision == "head" else starting_revision)
         cursor.execute("SELECT request_id,total_tokens FROM budget_settlement_receipts")
         assert cursor.fetchall() == [("request", 6)]
     # A partially committed rollback remains safe to upgrade again.

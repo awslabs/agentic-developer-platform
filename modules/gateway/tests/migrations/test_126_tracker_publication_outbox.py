@@ -58,7 +58,7 @@ def test_tracker_publication_outbox_is_additive():
     engine.dispose()
 
 
-def test_postgres_124_head_124_head_preserves_plan_and_wide_repository_id(pg_url):
+def test_postgres_124_126_124_126_preserves_plan_and_wide_repository_id(pg_url):
     from sqlalchemy import create_engine, inspect, text
 
     from tests.migrations.conftest_postgres import downgrade, upgrade
@@ -76,7 +76,7 @@ def test_postgres_124_head_124_head_preserves_plan_and_wide_repository_id(pg_url
             )
 
         for cycle in range(2):
-            upgrade(pg_url, "head")
+            upgrade(pg_url, "126_tracker_publication_outbox")
             with engine.begin() as connection:
                 columns = {column["name"]: column for column in inspect(connection).get_columns("orchestration_tracker_publications")}
                 assert str(columns["repository_id"]["type"]).upper() == "BIGINT"
@@ -106,6 +106,60 @@ def test_postgres_124_head_124_head_preserves_plan_and_wide_repository_id(pg_url
                         connection.execute(text("SELECT plan_hash FROM orchestration_accepted_plans WHERE id = 'plan-legacy'")).scalar_one()
                         == "old-hash"
                     )
+    finally:
+        engine.dispose()
+
+
+def test_postgres_head_refusal_and_reupgrade_preserve_plan_and_publication(pg_url):
+    from tests.migrations.conftest_postgres import run_alembic, upgrade
+
+    upgrade(pg_url, "124_flow_product_repo")
+    engine = sa.create_engine(pg_url)
+    config = Config(str(GATEWAY / "alembic.ini"))
+    config.set_main_option("script_location", str(GATEWAY / "alembic"))
+    expected_head = ScriptDirectory.from_config(config).get_current_head()
+
+    def snapshot():
+        with engine.connect() as connection:
+            assert connection.scalar(sa.text("SELECT version_num FROM alembic_version")) == expected_head
+            return {
+                table: connection.execute(sa.text(f"SELECT * FROM {table} ORDER BY id")).mappings().all()
+                for table in ("orchestration_flows", "orchestration_accepted_plans", "orchestration_tracker_publications")
+            }
+
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("INSERT INTO orchestration_flows (id, org_id, slug, title) VALUES ('flow-legacy', 'tenant', 'legacy', 'Legacy')")
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO orchestration_accepted_plans (id, org_id, flow_id, version, plan_document, plan_hash) "
+                    "VALUES ('plan-legacy', 'tenant', 'flow-legacy', 1, '{\"nodes\":[]}'::jsonb, 'old-hash')"
+                )
+            )
+        upgrade(pg_url, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO orchestration_tracker_publications "
+                    "(id, org_id, flow_id, repository_id, epic_ref, repo, installation_id, "
+                    "issue_number, body_region, version, watermark, created_at) "
+                    "VALUES ('operation', 'tenant', 'flow-legacy', :repository, 'epic', "
+                    "'example/planning', 303, 42, 'status', 1, 1, CURRENT_TIMESTAMP)"
+                ),
+                {"repository": 2**31 + 7},
+            )
+        before = snapshot()
+        assert before["orchestration_accepted_plans"][0]["plan_document"] == {"nodes": []}
+        assert before["orchestration_accepted_plans"][0]["plan_hash"] == "old-hash"
+        assert before["orchestration_tracker_publications"][0]["repository_id"] == 2**31 + 7
+        refused = run_alembic(pg_url, "downgrade", "124_flow_product_repo")
+        assert refused.returncode != 0
+        assert "Atlassian setup and unresolved recovery evidence must survive rollback" in refused.stderr
+        assert snapshot() == before
+        upgrade(pg_url, "head")
+        assert snapshot() == before
     finally:
         engine.dispose()
 

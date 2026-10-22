@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import secrets
@@ -21,6 +22,102 @@ PROVIDER_APPS = {
     "atlassian": ("AtlassianOauth2", "https://developer.atlassian.com/console/myapps/"),
     "slack": ("CustomOauth2", "https://api.slack.com/apps"),
 }
+
+ATLASSIAN_MCP_RETURN_PATH = "/api/auth/connections/atlassian-mcp/return"
+ATLASSIAN_MCP_CONFIG_KEYS = frozenset(
+    {
+        "resource",
+        "issuer",
+        "authorization_endpoint",
+        "token_endpoint",
+        "client_id",
+        "app_secret_ref",
+        "registration_mode",
+        "return_url",
+        "contract_revision",
+        "protected_resource_metadata",
+        "authorization_server_metadata",
+        "metadata_sha256",
+    }
+)
+
+
+def atlassian_mcp_config(settings, secret_store):
+    """Load the release-owned, nonsecret provider plan; never accept browser inputs."""
+    if not settings.atlassian_config_ref or not settings.atlassian_contract_revision or not settings.atlassian_metadata_sha256:
+        raise HTTPException(503, detail={"error": "atlassian_setup_unavailable"})
+    stored = secret_store.get_secret_value(SecretId=settings.atlassian_config_ref)
+    try:
+        plan = json.loads(stored["SecretString"])
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(503, detail={"error": "invalid_atlassian_config"}) from None
+    if not isinstance(plan, dict) or set(plan) != ATLASSIAN_MCP_CONFIG_KEYS:
+        raise HTTPException(503, detail={"error": "invalid_atlassian_config"})
+    documents = (plan["protected_resource_metadata"], plan["authorization_server_metadata"])
+    if any(
+        not isinstance(plan[key], str) or not plan[key]
+        for key in ATLASSIAN_MCP_CONFIG_KEYS - {"protected_resource_metadata", "authorization_server_metadata", "client_id"}
+    ) or any(not isinstance(document, dict) for document in documents):
+        raise HTTPException(503, detail={"error": "invalid_atlassian_config"})
+    protected, authorization = documents
+    metadata_digest = hashlib.sha256(json.dumps(list(documents), sort_keys=True).encode()).hexdigest()
+    issuer = urlparse(plan["issuer"])
+    return_url = urlparse(plan["return_url"])
+    dynamic = plan["registration_mode"] == "dynamic-client-registration"
+    registration = authorization.get("registration_endpoint")
+    endpoints = (plan["authorization_endpoint"], plan["token_endpoint"])
+    if (
+        plan["registration_mode"] not in {"retained-deployment-client", "dynamic-client-registration"}
+        or (dynamic and plan["client_id"] != "")
+        or (not dynamic and (not isinstance(plan["client_id"], str) or not plan["client_id"]))
+        or (
+            dynamic
+            and (
+                not isinstance(registration, str)
+                or urlparse(registration).scheme != "https"
+                or urlparse(registration).netloc != "auth.atlassian.com"
+                or not urlparse(registration).path
+                or urlparse(registration).query
+                or urlparse(registration).fragment
+            )
+        )
+        or plan["resource"] != "https://mcp.atlassian.com/v2/mcp"
+        or protected.get("resource") != plan["resource"]
+        or protected.get("authorization_servers") != [plan["issuer"]]
+        or authorization.get("issuer") != plan["issuer"]
+        or issuer.scheme != "https"
+        or issuer.netloc != "auth.atlassian.com"
+        or not issuer.path.strip("/")
+        or issuer.query
+        or issuer.fragment
+        or authorization.get("authorization_endpoint") != plan["authorization_endpoint"]
+        or authorization.get("token_endpoint") != plan["token_endpoint"]
+        or "S256" not in authorization.get("code_challenge_methods_supported", [])
+        or not {"authorization_code", "refresh_token"} <= set(authorization.get("grant_types_supported", []))
+        or "client_secret_basic" not in authorization.get("token_endpoint_auth_methods_supported", [])
+        or any(
+            urlparse(endpoint).scheme != "https"
+            or urlparse(endpoint).netloc != "auth.atlassian.com"
+            or not urlparse(endpoint).path
+            or urlparse(endpoint).query
+            or urlparse(endpoint).fragment
+            for endpoint in endpoints
+        )
+        or plan["metadata_sha256"] != metadata_digest
+        or settings.atlassian_metadata_sha256 != metadata_digest
+        or return_url.scheme != "https"
+        or not return_url.hostname
+        or return_url.path != ATLASSIAN_MCP_RETURN_PATH
+        or return_url.username
+        or return_url.password
+        or return_url.query
+        or return_url.fragment
+        or plan["contract_revision"] != settings.atlassian_contract_revision
+        or not re.fullmatch(r"arn:aws:secretsmanager:[a-z0-9-]+:\d{12}:secret:[A-Za-z0-9/_+=.@-]+", plan["app_secret_ref"])
+        or plan["app_secret_ref"].split(":")[3] != settings.aws_region
+    ):
+        raise HTTPException(503, detail={"error": "invalid_atlassian_config"})
+    return plan
 
 
 def identity_config(settings):
@@ -59,6 +156,121 @@ class OAuthAppSetup:
 
     def automate_slack(self, token, *, before_effects):
         return automate_slack(self, token, before_effects=before_effects)
+
+    def atlassian_mcp_status(self, *, policy_result=None):
+        """Expose deployment readiness only with trusted, explicit policy evidence."""
+        if policy_result not in (None, "allowed", "blocked"):
+            raise HTTPException(503, detail={"error": "atlassian_policy_unavailable"})
+        try:
+            result = self.prepare_atlassian_mcp(before_effects=None)
+        except HTTPException as exc:
+            if exc.status_code == 409:
+                result = {"status": "unavailable"}
+            elif exc.status_code == 503:
+                result = {"status": "unavailable" if exc.detail == {"error": "atlassian_registration_uncertain"} else "setup_required"}
+            else:
+                raise
+        if result["status"] == "unavailable":
+            return {
+                "status": "unavailable",
+                "owner": "platform_admin",
+                "action": "Ask a platform administrator to reconcile the deployment configuration.",
+            }
+        if policy_result == "blocked":
+            return {
+                "status": "policy_blocked",
+                "owner": "atlassian_organization_admin",
+                "action": "Ask the Atlassian organization administrator to allow this deployment client.",
+            }
+        if result["status"] == "prepared" and policy_result == "allowed":
+            return {"status": "ready", "owner": None, "action": None}
+        return {
+            "status": "setup_required",
+            "owner": "platform_admin",
+            "action": "Ask a platform administrator to complete and verify the deployment setup.",
+        }
+
+    def prepare_atlassian_mcp(self, *, before_effects, registration_lease=None, registration_post=None, recovery_only=False):
+        """Prepare an isolated Identity provider from the retained deployment plan."""
+        plan = atlassian_mcp_config(self.settings, self.secret_store)
+        if plan["registration_mode"] == "dynamic-client-registration":
+            from src.shared.identity.atlassian_client_registration import prepare_dynamic_client
+
+            return prepare_dynamic_client(
+                self, plan, before_effects=before_effects, lease_guard=registration_lease, post=registration_post, recovery_only=recovery_only
+            )
+        workload, _ = identity_config(self.settings)
+        workload_name = f"{workload.removesuffix('-oauth-user')}-atlassian-mcp-oauth-user"
+        provider_name = f"{workload.removesuffix('-oauth-user')}-atlassian-mcp-user"
+        metadata = {
+            "issuer": plan["issuer"],
+            "authorizationEndpoint": plan["authorization_endpoint"],
+            "tokenEndpoint": plan["token_endpoint"],
+            "responseTypes": ["code"],
+            "tokenEndpointAuthMethods": ["client_secret_basic"],
+        }
+        digest = hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
+        try:
+            self.secret_store.describe_secret(SecretId=plan["app_secret_ref"])
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] == "ResourceNotFoundException":
+                raise HTTPException(503, detail={"error": "atlassian_client_missing"}) from None
+            raise
+        existing_workload = self._get(self.control.get_workload_identity, name=workload_name)
+        existing_provider = self._get(self.control.get_oauth2_credential_provider, name=provider_name)
+        if existing_workload and existing_workload.get("allowedResourceOauth2ReturnUrls") != [plan["return_url"]]:
+            raise HTTPException(409, detail={"error": "atlassian_setup_conflict"})
+        if not existing_provider:
+            if before_effects is None:
+                return {"status": "setup_required"}
+            if not existing_workload:
+                before_effects()
+                self.control.create_workload_identity(name=workload_name, allowedResourceOauth2ReturnUrls=[plan["return_url"]])
+                existing_workload = self._get(self.control.get_workload_identity, name=workload_name)
+                if not existing_workload or existing_workload.get("allowedResourceOauth2ReturnUrls") != [plan["return_url"]]:
+                    raise HTTPException(503, detail={"error": "atlassian_setup_pending"})
+            before_effects()
+            self.control.create_oauth2_credential_provider(
+                name=provider_name,
+                credentialProviderVendor="CustomOauth2",
+                tags={"adp-config-digest": digest},
+                oauth2ProviderConfigInput={
+                    "customOauth2ProviderConfig": {
+                        "oauthDiscovery": {"authorizationServerMetadata": metadata},
+                        "clientId": plan["client_id"],
+                        "clientSecretSource": "EXTERNAL",
+                        "clientSecretConfig": {"secretId": plan["app_secret_ref"], "jsonKey": "client_secret"},
+                        "clientAuthenticationMethod": "CLIENT_SECRET_BASIC",
+                    }
+                },
+            )
+            existing_provider = self._get(self.control.get_oauth2_credential_provider, name=provider_name)
+        if existing_provider:
+            actual = existing_provider.get("oauth2ProviderConfigOutput", {}).get("customOauth2ProviderConfig", {})
+            callback = urlparse(existing_provider.get("callbackUrl", ""))
+            provider_arn = existing_provider.get("credentialProviderArn", "")
+            if not isinstance(provider_arn, str) or not provider_arn.startswith(f"arn:aws:bedrock-agentcore:{self.settings.aws_region}:"):
+                raise HTTPException(409, detail={"error": "atlassian_setup_conflict"})
+            tags = self.control.list_tags_for_resource(resourceArn=provider_arn).get("tags", {})
+            if (
+                existing_provider.get("credentialProviderVendor") != "CustomOauth2"
+                or tags.get("adp-config-digest") != digest
+                or actual.get("oauthDiscovery", {}).get("authorizationServerMetadata") != metadata
+                or actual.get("clientId") != plan["client_id"]
+                or actual.get("clientAuthenticationMethod") != "CLIENT_SECRET_BASIC"
+                or existing_provider.get("clientSecretSource") != "EXTERNAL"
+                or existing_provider.get("clientSecretArn") != plan["app_secret_ref"]
+                or callback.scheme != "https"
+                or callback.netloc != f"bedrock-agentcore.{self.settings.aws_region}.amazonaws.com"
+                or not callback.path.startswith("/identities/oauth2/callback/")
+                or callback.query
+                or callback.fragment
+            ):
+                raise HTTPException(409, detail={"error": "atlassian_setup_conflict"})
+            if existing_workload and existing_provider.get("status") == "READY":
+                return {"status": "prepared", "callback_url": existing_provider["callbackUrl"], "return_url": plan["return_url"]}
+            raise HTTPException(503, detail={"error": "atlassian_setup_pending"})
+        raise HTTPException(503, detail={"error": "atlassian_setup_pending"})
 
     @staticmethod
     def _get(method, **kwargs):

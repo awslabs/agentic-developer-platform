@@ -104,6 +104,23 @@ async def finish(ctx):
     assert result.advanced == 1, ((await state(ctx))[0].block_detail, result)
 
 
+async def test_grouped_release_without_shared_lease_cannot_be_verified(runtime):
+    ctx = runtime
+    ctx.entry = replace(
+        ctx.entry,
+        release_group="atlassian-foundation",
+        mutation_role_arn=f"arn:aws:iam::{ctx.target.account_id}:role/adp-test-trusted-deployment",
+    )
+    await tick(ctx)
+    execution = (await state(ctx))[0]
+    assert execution.phase == "awaiting_runtime_verification"
+    assert execution.status == "blocked"
+    assert execution.block_detail == "deployment_shared_release_admission_unavailable"
+    async with ctx.factory() as db:
+        assert (await db.scalar(select(OrchestrationEnvironmentLease))).state == "held"
+        assert await db.scalar(select(OrchestrationAction).where(OrchestrationAction.kind == DEPLOYMENT_KIND)) is None
+
+
 async def test_verified_release_releases_lease_and_advances_only_to_evaluation(runtime):
     ctx = runtime
     await finish(ctx)

@@ -1,0 +1,398 @@
+"""Exercise immutable runtime images on an owned, disconnected fixture network."""
+
+import base64
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+import uuid
+from pathlib import Path
+
+from foundation_contract import DEPENDENCIES, TESTS, qualified, require
+
+ROOT = Path(__file__).resolve().parents[3]
+MARKER = "ADP_FOUNDATION_RESULT_V1 "
+GATEWAY_FILES = [
+    "src/shared/identity/oauth_setup.py",
+    "src/shared/identity/atlassian_client_registration.py",
+    "src/shared/identity/oauth_setup_worker.py",
+    "src/shared/identity/oauth_setup_store.py",
+    "src/admin/connections/oauth_apps.py",
+    "src/auth/atlassian_mcp_routes.py",
+    "src/orchestration/environment_leases.py",
+    "src/shared/models/oauth_setup.py",
+]
+ADAPTER_FILES = ["tool_adapters/server.py", "tool_adapters/config.py"]
+
+
+def run(args, *, timeout=60, check=True, input=None):
+    result = subprocess.run(args, capture_output=True, timeout=timeout, input=input)
+    if check:
+        require(result.returncode == 0)
+    require(len(result.stdout) <= 4 * 1024 * 1024)
+    return result
+
+
+def docker(*args, **kwargs):
+    return run(["docker", *args], **kwargs)
+
+
+def image_observation(container, files, import_name):
+    script = """
+import hashlib,importlib,importlib.metadata,json,pathlib,sys
+module=importlib.import_module(sys.argv[1])
+root=pathlib.Path(module.__file__).parent
+root=pathlib.Path('/app') if sys.argv[1].startswith('src.') else root.parent
+files=json.loads(sys.argv[2])
+hashes={name:hashlib.sha256((root/name).read_bytes()).hexdigest() for name in files}
+distributions={}
+for dist in importlib.metadata.distributions():
+ distributions[dist.metadata['Name'].lower().replace('_','-')]=dist.version
+digest=hashlib.sha256(json.dumps(hashes,sort_keys=True).encode()).hexdigest()
+print(json.dumps({'import':module.__file__,'sha256':digest,'distributions':distributions}))
+"""
+    return json.loads(docker("exec", container, "python", "-c", script, import_name, json.dumps(files)).stdout)
+
+
+def execute(env, directory):
+    source, gateway_source = env["ADP_SOURCE_SHA"], env["ADP_FOUNDATION_GATEWAY_REVISION"]
+    gateway_image, adapter_image = env["ADP_FOUNDATION_GATEWAY_IMAGE"], env["ADP_FOUNDATION_ADAPTER_IMAGE"]
+    account, region, environment = env["ACCOUNT_ID"], env["AWS_REGION"], env["ADP_TOOLS_ENVIRONMENT"]
+    project = f"adp-tools-{environment}-adapters-foundation-check"
+    build_id = env["CODEBUILD_BUILD_ID"]
+    require(re.fullmatch(r"[0-9a-f]{40}", source) and re.fullmatch(r"[0-9a-f]{40}", gateway_source))
+    require(environment == "dev" and re.fullmatch(r"[0-9]{12}", account))
+    require(re.fullmatch(re.escape(project) + r":[0-9a-f-]{36}", build_id))
+    registry = f"{account}.dkr.ecr.{region}.amazonaws.com"
+    for image, repository in ((gateway_image, "adp-gateway"), (adapter_image, f"adp-tools-{environment}-adapters")):
+        require(re.fullmatch(re.escape(f"{registry}/{repository}@sha256:") + "[0-9a-f]{64}", image))
+    postgres_image = env["ADP_FOUNDATION_POSTGRES_IMAGE"]
+    require(
+        re.fullmatch(
+            r"(?:public\.ecr\.aws/docker/library/|docker\.io/library/)?postgres(?::[a-zA-Z0-9_.-]+)?@sha256:[0-9a-f]{64}",
+            postgres_image,
+        )
+    )
+    identity = json.loads(run(["aws", "sts", "get-caller-identity", "--output", "json"]).stdout)
+    require(
+        identity["Account"] == account and identity["Arn"].startswith(f"arn:aws:sts::{account}:assumed-role/{project}/")
+    )
+    password = run(["aws", "ecr", "get-login-password", "--region", region]).stdout
+    docker("login", "--username", "AWS", "--password-stdin", registry, input=password)
+    for image in (gateway_image, adapter_image, postgres_image):
+        docker("pull", image, timeout=300)
+    owner = "adp-foundation-" + uuid.uuid4().hex
+    containers = {name: owner + "-" + name for name in ("gateway", "adapter", "postgres")}
+    report = {
+        "schema_version": 1,
+        "source_revision": source,
+        "gateway_revision": gateway_source,
+        "gateway_image": gateway_image,
+        "adapter_image": adapter_image,
+        "build_id": build_id,
+        "expected_gateway_source_sha256": env["ADP_FOUNDATION_GATEWAY_HASH"],
+        "expected_adapter_source_sha256": env["ADP_FOUNDATION_ADAPTER_HASH"],
+    }
+    configuration = directory / "adapter.json"
+    configuration.write_text(
+        json.dumps(
+            {
+                "schema_version": "1.0",
+                "mode": "foundation",
+                "release": {
+                    "contract_version": "1.0",
+                    "source_revision": source,
+                    "image_digest": adapter_image.split("@", 1)[1],
+                    "group": "tool-connectors",
+                    "group_generation": 1,
+                    "backend_generation": 1,
+                },
+            }
+        )
+    )
+    configuration.chmod(0o644)
+    try:
+        docker("network", "create", "--internal", "--label", "adp.foundation=" + owner, owner)
+        docker(
+            "run",
+            "-d",
+            "--name",
+            containers["postgres"],
+            "--network",
+            owner,
+            "--label",
+            "adp.foundation=" + owner,
+            "--tmpfs",
+            "/var/lib/postgresql/data",
+            "-e",
+            "POSTGRES_PASSWORD=" + owner,
+            postgres_image,
+        )
+        for attempt in range(60):
+            if docker("exec", containers["postgres"], "pg_isready", "-U", "postgres", check=False).returncode == 0:
+                break
+            require(attempt < 59)
+            time.sleep(1)
+
+        def databases():
+            return (
+                docker(
+                    "exec",
+                    containers["postgres"],
+                    "psql",
+                    "-U",
+                    "postgres",
+                    "-At",
+                    "-c",
+                    "SELECT datname FROM pg_database ORDER BY datname",
+                )
+                .stdout.decode()
+                .splitlines()
+            )
+
+        report["database_names_before"] = databases()
+        wheels = directory / "wheels"
+        wheels.mkdir(mode=0o755)
+        common = [
+            "--read-only",
+            "--cap-drop=ALL",
+            "--security-opt=no-new-privileges",
+            "--network",
+            owner,
+            "--label",
+            "adp.foundation=" + owner,
+            "--tmpfs",
+            "/tmp:rw,noexec,mode=1777",
+        ]
+        docker(
+            "run",
+            "-d",
+            "--name",
+            containers["gateway"],
+            *common,
+            "--tmpfs",
+            "/testdeps:rw,exec,nosuid,nodev,uid=65532,gid=65532,mode=0755",
+            "-v",
+            f"{ROOT / 'modules/gateway/tests'}:/app/tests:ro",
+            "-v",
+            f"{wheels}:/wheels:ro",
+            "-e",
+            "BG_TEST_POSTGRES_URI=" + f"postgresql://postgres:{owner}@{containers['postgres']}:5432/postgres",
+            "-e",
+            "AWS_EC2_METADATA_DISABLED=true",
+            "-e",
+            "PYTHONDONTWRITEBYTECODE=1",
+            "-e",
+            "PYTHONPATH=/testdeps:/app",
+            "--entrypoint",
+            "python",
+            gateway_image,
+            "-c",
+            "import time; time.sleep(1800)",
+        )
+        gateway = image_observation(containers["gateway"], GATEWAY_FILES, "src.shared.identity.oauth_setup")
+        report.update(gateway_import=gateway["import"], gateway_source_sha256=gateway["sha256"])
+        locked = tomllib.loads((ROOT / "modules/gateway/uv.lock").read_text())
+        requirements = [
+            f"{package['name']}=={package['version']}"
+            for package in locked["package"]
+            if package["name"] in DEPENDENCIES and package["name"] not in gateway["distributions"]
+        ]
+        require(len({requirement.split("==")[0] for requirement in requirements}) == len(requirements))
+        if requirements:
+            run(
+                [
+                    sys.executable,
+                    "-m",
+                    "pip",
+                    "download",
+                    "--only-binary=:all:",
+                    "--no-deps",
+                    "--python-version",
+                    "313",
+                    "--platform",
+                    "manylinux2014_x86_64",
+                    "--implementation",
+                    "cp",
+                    "--abi",
+                    "cp313",
+                    "--dest",
+                    str(wheels),
+                    *requirements,
+                ],
+                timeout=300,
+            )
+            docker(
+                "exec",
+                containers["gateway"],
+                "python",
+                "-m",
+                "pip",
+                "install",
+                "--no-index",
+                "--no-deps",
+                "--find-links",
+                "/wheels",
+                "--target",
+                "/testdeps",
+                *requirements,
+                timeout=120,
+            )
+        test_script = (
+            "import pytest; raise SystemExit(pytest.main("
+            + repr(
+                [
+                    "-q",
+                    "-o",
+                    "asyncio_mode=auto",
+                    "-o",
+                    "junit_family=xunit1",
+                    "--timeout=60",
+                    "--junitxml=/tmp/foundation.xml",
+                    "-p",
+                    "no:cacheprovider",
+                    *TESTS,
+                ]
+            )
+            + "))"
+        )
+        tested = docker(
+            "exec", "-w", "/app", containers["gateway"], "python", "-c", test_script, timeout=600, check=False
+        )
+        report["test_exit"] = tested.returncode
+        report["junit"] = docker(
+            "exec",
+            containers["gateway"],
+            "python",
+            "-c",
+            "from pathlib import Path; print(Path('/tmp/foundation.xml').read_text())",
+        ).stdout.decode()
+        report["database_names_after"] = databases()
+        docker(
+            "run",
+            "-d",
+            "--name",
+            containers["adapter"],
+            *common,
+            "-v",
+            f"{configuration}:/configuration.json:ro",
+            "-e",
+            "ADP_TOOL_ADAPTER_CONFIG=/configuration.json",
+            adapter_image,
+        )
+        adapter = image_observation(containers["adapter"], ADAPTER_FILES, "tool_adapters.server")
+        report.update(adapter_import=adapter["import"], adapter_source_sha256=adapter["sha256"])
+        script = (
+            "import importlib.util,json; "
+            "names=['src','sqlalchemy','alembic','asyncpg','psycopg2']; "
+            "print(json.dumps([name for name in names if importlib.util.find_spec(name)]))"
+        )
+        report["forbidden_imports"] = json.loads(docker("exec", containers["adapter"], "python", "-c", script).stdout)
+        probe = """
+import http.client,json,time
+for attempt in range(30):
+ try:
+  connection=http.client.HTTPConnection('127.0.0.1',8080,timeout=2)
+  connection.request('GET','/healthz'); connection.getresponse().read(); connection.close(); break
+ except OSError:
+  if attempt==29: raise
+  time.sleep(1)
+statuses={}
+for path in ['/healthz','/contract','/readyz','/internal/observe']:
+ connection=http.client.HTTPConnection('127.0.0.1',8080,timeout=2)
+ connection.request('GET',path,headers={'Authorization':'Bearer forged-foundation-token'})
+ response=connection.getresponse(); body=response.read(16385)
+ assert len(body)<=16384 and b'forged-foundation-token' not in body
+ statuses[path]=response.status; connection.close()
+print(json.dumps(statuses))
+"""
+        report["adapter_statuses"] = json.loads(
+            docker("exec", containers["adapter"], "python", "-c", probe, timeout=45).stdout
+        )
+    finally:
+        for container in containers.values():
+            try:
+                docker("rm", "--force", container, check=False)
+            except (OSError, ValueError, subprocess.TimeoutExpired):
+                pass
+        try:
+            docker("network", "rm", owner, check=False)
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            pass
+        for field, args in (
+            ("remaining_containers", ["ps", "-aq"]),
+            ("remaining_networks", ["network", "ls", "-q"]),
+        ):
+            report[field] = ["unverified"]
+            try:
+                report[field] = docker(*args, "--filter", "label=adp.foundation=" + owner).stdout.decode().splitlines()
+            except (OSError, ValueError, subprocess.TimeoutExpired):
+                pass
+        (directory / "result.json").write_text(json.dumps(report, sort_keys=True))
+    qualified(
+        report,
+        source=source,
+        gateway_source=gateway_source,
+        gateway_image=gateway_image,
+        adapter_image=adapter_image,
+        build_id=build_id,
+    )
+    return report
+
+
+def main():
+    with tempfile.TemporaryDirectory(prefix="adp-foundation-") as name:
+        directory = Path(name)
+        directory.chmod(0o755)
+        os.environ["DOCKER_CONFIG"] = str(directory / "docker")
+        path = directory / "result.json"
+        failure = None
+        try:
+            report = execute(os.environ, directory)
+        except Exception as error:
+            failure = error
+            if not path.is_file():
+                raise
+            report = json.loads(path.read_text())
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        project, suffix = report["build_id"].split(":")
+        key = f"codebuild/artifacts/{project}/{suffix}/result.json"
+        checksum = base64.b64encode(bytes.fromhex(digest)).decode()
+        stored = json.loads(
+            run(
+                [
+                    "aws",
+                    "s3api",
+                    "put-object",
+                    "--bucket",
+                    os.environ["ADP_FOUNDATION_ARTIFACT_BUCKET"],
+                    "--key",
+                    key,
+                    "--body",
+                    str(path),
+                    "--if-none-match",
+                    "*",
+                    "--server-side-encryption",
+                    "AES256",
+                    "--checksum-algorithm",
+                    "SHA256",
+                    "--checksum-sha256",
+                    checksum,
+                    "--output",
+                    "json",
+                ]
+            ).stdout
+        )
+        require(stored.get("VersionId") not in (None, "", "null") and stored.get("ChecksumSHA256") == checksum)
+        print(MARKER + json.dumps({"key": key, "version": stored["VersionId"], "sha256": digest}, sort_keys=True))
+        if failure is not None:
+            raise ValueError("foundation_qualification_failed; retained result records cleanup state") from None
+
+
+if __name__ == "__main__":
+    main()

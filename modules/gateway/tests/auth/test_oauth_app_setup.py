@@ -1,15 +1,26 @@
 """Registration preserves existing apps, credentials and unrelated connections."""
 
+import hashlib
 import json
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 from botocore.exceptions import ClientError
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 
+from src.admin.connections.oauth_apps import require_app_admin
+from src.admin.connections.oauth_apps import router as admin_oauth_router
+from src.auth import atlassian_mcp_routes
+from src.auth.dependencies import get_current_user
+from src.auth.middleware import get_current_user_context
+from src.shared.database import get_db
 from src.shared.identity.oauth_setup import OAuthAppSetup
 from src.shared.identity.slack_setup import SLACK_USER_METADATA
+from src.shared.models.organization import Department, Organization, Team, User
+from src.shared.schemas.auth import TokenContext
 
 WORKLOAD = "adp-tools-dev-oauth-user"
 RETURN = "https://dashboard.example.test/api/auth/connections/oauth/return"
@@ -33,6 +44,372 @@ def setup():
     }
     sm.get_secret_value.side_effect = missing()
     return OAuthAppSetup(SimpleNamespace(oauth_workload_name=WORKLOAD, oauth_return_url=RETURN, aws_region="us-east-1"), control, sm)
+
+
+@pytest.fixture
+def mcp_setup(setup):
+    setup.settings.atlassian_config_ref = "adp/dev/mcp-config"
+    setup.settings.atlassian_contract_revision = "fixture-revision"
+    issuer = "https://auth.atlassian.com/example-issuer"
+    protected = {"resource": "https://mcp.atlassian.com/v2/mcp", "authorization_servers": [issuer]}
+    authorization = {
+        "issuer": issuer,
+        "authorization_endpoint": "https://auth.atlassian.com/authorize",
+        "token_endpoint": "https://auth.atlassian.com/oauth/token",
+        "code_challenge_methods_supported": ["S256"],
+        "grant_types_supported": ["authorization_code", "refresh_token"],
+        "token_endpoint_auth_methods_supported": ["client_secret_basic"],
+    }
+    metadata_sha256 = hashlib.sha256(json.dumps([protected, authorization], sort_keys=True).encode()).hexdigest()
+    setup.settings.atlassian_metadata_sha256 = metadata_sha256
+    plan = {
+        "resource": "https://mcp.atlassian.com/v2/mcp",
+        "issuer": issuer,
+        "authorization_endpoint": "https://auth.atlassian.com/authorize",
+        "token_endpoint": "https://auth.atlassian.com/oauth/token",
+        "client_id": "deployment-client",
+        "app_secret_ref": "arn:aws:secretsmanager:us-east-1:123456789012:secret:adp/dev/mcp-app",
+        "registration_mode": "retained-deployment-client",
+        "return_url": "https://dashboard.example.test/api/auth/connections/atlassian-mcp/return",
+        "contract_revision": "fixture-revision",
+        "protected_resource_metadata": protected,
+        "authorization_server_metadata": authorization,
+        "metadata_sha256": metadata_sha256,
+    }
+    records = {"workload": None, "provider": None}
+    legacy_workload = setup.control.get_workload_identity.return_value
+    legacy_provider = setup.control.get_oauth2_credential_provider.return_value
+    setup.secret_store.get_secret_value.side_effect = None
+    setup.secret_store.get_secret_value.return_value = {"SecretString": json.dumps(plan)}
+    setup.control.get_workload_identity.side_effect = (
+        lambda *, name: records["workload"] if name.endswith("-atlassian-mcp-oauth-user") else legacy_workload
+    )
+    setup.control.get_oauth2_credential_provider.side_effect = (
+        lambda *, name: records["provider"] if name.endswith("-atlassian-mcp-user") else legacy_provider
+    )
+    setup.control.create_workload_identity.side_effect = lambda **kwargs: records.update(
+        workload={"allowedResourceOauth2ReturnUrls": kwargs["allowedResourceOauth2ReturnUrls"]}
+    )
+
+    def create_provider(**kwargs):
+        config = kwargs["oauth2ProviderConfigInput"]["customOauth2ProviderConfig"]
+        records["provider"] = {
+            "credentialProviderArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:oauth2credentialprovider/test",
+            "credentialProviderVendor": kwargs["credentialProviderVendor"],
+            "oauth2ProviderConfigOutput": {
+                "customOauth2ProviderConfig": {
+                    "oauthDiscovery": config["oauthDiscovery"],
+                    "clientId": config["clientId"],
+                    "clientAuthenticationMethod": config["clientAuthenticationMethod"],
+                }
+            },
+            "clientSecretSource": "EXTERNAL",
+            "clientSecretArn": plan["app_secret_ref"],
+            "callbackUrl": CALLBACK,
+            "status": "READY",
+        }
+        setup.control.list_tags_for_resource.return_value = {"tags": kwargs["tags"]}
+
+    setup.control.create_oauth2_credential_provider.side_effect = create_provider
+    return setup, plan, records
+
+
+@pytest.fixture
+def mcp_registration_ledger(mcp_setup, tmp_path):
+    setup, plan, records = mcp_setup
+    ledger_path = tmp_path / "provider-registrations.json"
+    ledger_path.write_text("[]")
+    create_provider = setup.control.create_oauth2_credential_provider.side_effect
+
+    def record_registration(**kwargs):
+        registrations = json.loads(ledger_path.read_text())
+        registrations.append(
+            {
+                "name": kwargs["name"],
+                "vendor": kwargs["credentialProviderVendor"],
+                "metadata": kwargs["oauth2ProviderConfigInput"]["customOauth2ProviderConfig"]["oauthDiscovery"],
+            }
+        )
+        ledger_path.write_text(json.dumps(registrations))
+        create_provider(**kwargs)
+
+    setup.control.create_oauth2_credential_provider.side_effect = record_registration
+    return setup, plan, records, ledger_path
+
+
+@pytest.fixture
+async def mcp_http_matrix(db_session, mcp_registration_ledger, monkeypatch):
+    setup, _, records, ledger_path = mcp_registration_ledger
+    for tenant in ("alpha", "beta"):
+        org_id = f"org-{tenant}"
+        db_session.add(
+            Organization(
+                id=org_id, name=f"Fixture {tenant}", aws_accounts=[], role_mappings={}, settings={}, github_installation_ids=[], cognito_client_ids=[]
+            )
+        )
+        db_session.add(Department(id=f"dept-{tenant}", org_id=org_id, name=f"Department {tenant}"))
+        db_session.add(Team(id=f"team-{tenant}", org_id=org_id, department_id=f"dept-{tenant}", name=f"Team {tenant}"))
+        db_session.add(User(id=f"user-{tenant}", org_id=org_id, team_id=f"team-{tenant}", email=f"{tenant}@example.test"))
+    await db_session.commit()
+    actors = {
+        tenant: TokenContext(
+            user_id=f"user-{tenant}",
+            org_id=f"org-{tenant}",
+            team_id=f"team-{tenant}",
+            department_id=f"dept-{tenant}",
+            account_type="human",
+            expires_at=datetime(2030, 1, 1, tzinfo=UTC),
+        )
+        for tenant in ("alpha", "beta")
+    }
+    actors["admin"] = actors["alpha"].model_copy(update={"is_admin": True})
+    actor_state = {"current": actors["alpha"]}
+    policy_state = {}
+    inspect = setup.atlassian_mcp_status
+    setup.atlassian_mcp_status = lambda *, policy_result=None: inspect(
+        policy_result=policy_result if policy_result is not None else policy_state.get(actor_state["current"].org_id)
+    )
+
+    async def controlled_worker(*args, **kwargs):
+        setup.prepare_atlassian_mcp(before_effects=lambda: None)
+        return "resolved"
+
+    from src.admin.connections import oauth_apps
+
+    monkeypatch.setattr(oauth_apps, "process_setup_once", controlled_worker)
+    monkeypatch.setattr(oauth_apps, "get_session_factory", lambda: object())
+    setup.secret_store.describe_secret.return_value = {"canary": "fixture-user-token-sentinel"}
+    app = FastAPI()
+    app.include_router(atlassian_mcp_routes.router)
+    app.include_router(admin_oauth_router)
+
+    async def db_override():
+        yield db_session
+
+    app.dependency_overrides[get_db] = db_override
+    app.dependency_overrides[get_current_user] = lambda: actor_state["current"]
+    app.dependency_overrides[get_current_user_context] = lambda: actor_state["current"]
+    app.dependency_overrides[atlassian_mcp_routes.get_oauth_setup] = lambda: setup
+    yield TestClient(app, raise_server_exceptions=False), actors, actor_state, policy_state, records, ledger_path
+    records.clear()
+    ledger_path.unlink()
+
+
+def test_atlassian_automatic_setup_retains_single_provider_after_restart(mcp_registration_ledger, record_property):
+    setup, plan, records, ledger_path = mcp_registration_ledger
+    token_sentinel = "fixture-user-token-must-not-appear"
+    setup.secret_store.describe_secret.return_value = {"ARN": plan["app_secret_ref"], "note": token_sentinel}
+    original_legacy = setup.control.get_oauth2_credential_provider(name="adp-tools-dev-atlassian-user")
+    first = setup.prepare_atlassian_mcp(before_effects=MagicMock())
+    restarted = OAuthAppSetup(setup.settings, setup.control, setup.secret_store)
+    second = restarted.prepare_atlassian_mcp(before_effects=MagicMock())
+    assert first == second
+    assert first["return_url"] == "https://dashboard.example.test/api/auth/connections/atlassian-mcp/return"
+    assert first["callback_url"] == CALLBACK and first["callback_url"] != first["return_url"]
+    registrations = json.loads(ledger_path.read_text())
+    assert registrations == [
+        {
+            "name": "adp-tools-dev-atlassian-mcp-user",
+            "vendor": "CustomOauth2",
+            "metadata": {
+                "authorizationServerMetadata": {
+                    "issuer": "https://auth.atlassian.com/example-issuer",
+                    "authorizationEndpoint": "https://auth.atlassian.com/authorize",
+                    "tokenEndpoint": "https://auth.atlassian.com/oauth/token",
+                    "responseTypes": ["code"],
+                    "tokenEndpointAuthMethods": ["client_secret_basic"],
+                }
+            },
+        }
+    ]
+    assert setup.control.get_oauth2_credential_provider(name="adp-tools-dev-atlassian-user") == original_legacy
+    assert token_sentinel not in json.dumps(first)
+    assert token_sentinel not in json.dumps(registrations)
+    assert setup.secret_store.get_secret_value.call_count == 2
+    assert setup.secret_store.create_secret.call_count == 0
+    records.clear()
+    ledger_path.unlink()
+    assert not ledger_path.exists()
+    record_property(
+        "foundation_observation",
+        json.dumps(
+            {
+                "provider_registrations": len(registrations),
+                "secret_creates": setup.secret_store.create_secret.call_count,
+                "first": first,
+                "second": second,
+                "ledger_remaining": ledger_path.exists(),
+            }
+        ),
+    )
+
+
+@pytest.mark.asyncio
+async def test_atlassian_admin_readiness_isolated_role_policy_and_forged_callback(mcp_http_matrix, record_property):
+    client, actors, actor_state, policy_state, _, ledger_path = mcp_http_matrix
+    status_path = "/auth/connections/atlassian-mcp/status"
+    prepare_path = "/admin/connections/atlassian-mcp/prepare"
+    assert client.get(status_path).json()["status"] == "setup_required"
+    regular_status = client.post(prepare_path).status_code
+    assert regular_status == 403
+    actor_state["current"] = actors["admin"]
+    assert client.post(prepare_path).json()["status"] == "prepared"
+    policy_state["org-alpha"] = "allowed"
+    assert client.get(status_path).json() == {"status": "ready", "owner": None, "action": None}
+    actor_state["current"] = actors["beta"]
+    policy_state["org-beta"] = "blocked"
+    blocked = client.get(status_path)
+    assert blocked.json() == {
+        "status": "policy_blocked",
+        "owner": "atlassian_organization_admin",
+        "action": "Ask the Atlassian organization administrator to allow this deployment client.",
+    }
+    blocked_status = client.post(prepare_path).status_code
+    assert blocked_status == 403
+    callback_statuses = []
+    for request in (
+        client.get("/auth/connections/atlassian-mcp/return?code=forged&state=forged"),
+        client.post("/auth/connections/atlassian-mcp/return", json={"state": "forged", "code": "forged"}),
+    ):
+        assert request.status_code == 404
+        callback_statuses.append(request.status_code)
+    assert "fixture-user-token-sentinel" not in blocked.text
+    assert "fixture-user-token-sentinel" not in json.dumps(json.loads(ledger_path.read_text()))
+    assert len(json.loads(ledger_path.read_text())) == 1
+    record_property(
+        "foundation_observation",
+        json.dumps(
+            {
+                "regular_status": regular_status,
+                "blocked_status": blocked_status,
+                "policy": blocked.json(),
+                "callback_statuses": callback_statuses,
+                "provider_registrations": len(json.loads(ledger_path.read_text())),
+            }
+        ),
+    )
+
+
+def test_atlassian_mcp_prepares_once_and_preserves_legacy(mcp_setup):
+    setup, _, _ = mcp_setup
+    effects = MagicMock()
+    first = setup.prepare_atlassian_mcp(before_effects=effects)
+    assert setup.prepare_atlassian_mcp(before_effects=effects) == first
+    assert first == {
+        "status": "prepared",
+        "callback_url": CALLBACK,
+        "return_url": "https://dashboard.example.test/api/auth/connections/atlassian-mcp/return",
+    }
+    assert effects.call_count == 2
+    setup.control.create_workload_identity.assert_called_once()
+    setup.control.create_oauth2_credential_provider.assert_called_once()
+    setup.secret_store.describe_secret.assert_called_with(SecretId=mcp_setup[1]["app_secret_ref"])
+    assert setup.control.create_oauth2_credential_provider.call_args.kwargs["name"] == "adp-tools-dev-atlassian-mcp-user"
+    setup.secret_store.create_secret.assert_not_called()
+    assert "deployment-client" not in json.dumps(first) and "secret" not in json.dumps(first)
+
+
+@pytest.mark.parametrize("change", ["client_id", "return_url", "issuer", "contract_revision"])
+def test_atlassian_mcp_changed_config_never_replaces_registration(mcp_setup, change):
+    setup, plan, _ = mcp_setup
+    setup.prepare_atlassian_mcp(before_effects=MagicMock())
+    plan[change] = {
+        "client_id": "replacement",
+        "return_url": "https://other.example.test/api/auth/connections/atlassian-mcp/return",
+        "issuer": "https://other.example.test",
+        "contract_revision": "other",
+    }[change]
+    setup.secret_store.get_secret_value.return_value = {"SecretString": json.dumps(plan)}
+    with pytest.raises(HTTPException) as error:
+        setup.prepare_atlassian_mcp(before_effects=MagicMock())
+    assert error.value.status_code in {409, 503}
+    setup.control.create_oauth2_credential_provider.assert_called_once()
+    setup.control.create_workload_identity.assert_called_once()
+
+
+@pytest.mark.parametrize("mutation", ["root_issuer", "resource_issuer", "metadata", "pinned_digest"])
+def test_atlassian_mcp_requires_exact_metadata_binding(mcp_setup, mutation):
+    setup, plan, _ = mcp_setup
+    if mutation == "root_issuer":
+        plan["issuer"] = plan["issuer"].rsplit("/", 1)[0]
+    elif mutation == "resource_issuer":
+        plan["protected_resource_metadata"]["authorization_servers"] = ["https://auth.atlassian.com/other-issuer"]
+    elif mutation == "metadata":
+        plan["authorization_server_metadata"]["token_endpoint_auth_methods_supported"] = ["none"]
+    else:
+        setup.settings.atlassian_metadata_sha256 = "0" * 64
+    setup.secret_store.get_secret_value.return_value = {"SecretString": json.dumps(plan)}
+    with pytest.raises(HTTPException) as error:
+        setup.prepare_atlassian_mcp(before_effects=MagicMock())
+    assert error.value.status_code == 503
+    setup.control.create_workload_identity.assert_not_called()
+    setup.control.create_oauth2_credential_provider.assert_not_called()
+
+
+def test_atlassian_mcp_unverified_provider_cannot_report_ready(mcp_setup):
+    setup, _, records = mcp_setup
+    setup.prepare_atlassian_mcp(before_effects=MagicMock())
+    records["provider"]["status"] = "CREATE_FAILED"
+    with pytest.raises(HTTPException) as error:
+        setup.prepare_atlassian_mcp(before_effects=MagicMock())
+    assert error.value.status_code == 503
+    setup.control.create_oauth2_credential_provider.assert_called_once()
+
+
+def test_atlassian_admin_prepare_route_preserves_existing_oauth_endpoints():
+    paths = {(method, route.path) for route in admin_oauth_router.routes for method in route.methods}
+    assert ("POST", "/admin/connections/atlassian-mcp/prepare") in paths
+    assert ("POST", "/admin/connections/oauth/{provider}/app") in paths
+    assert ("GET", "/admin/connections/oauth/{provider}/app") in paths
+
+
+@pytest.mark.parametrize(
+    "is_admin,account_type,allowed",
+    [
+        (False, "human", False),
+        (True, "service", False),
+        (True, "human", True),
+    ],
+)
+def test_atlassian_prepare_requires_human_platform_admin(is_admin, account_type, allowed):
+    caller = SimpleNamespace(is_admin=is_admin, account_type=account_type)
+    if allowed:
+        assert require_app_admin(caller) is caller
+    else:
+        with pytest.raises(HTTPException) as error:
+            require_app_admin(caller)
+        assert error.value.status_code == 403
+
+
+def test_atlassian_policy_refusal_names_the_admin_without_reporting_ready(mcp_setup):
+    setup, _, records = mcp_setup
+    setup.secret_store.describe_secret.return_value = {"untrusted_note": "do-not-return-sentinel"}
+    assert setup.atlassian_mcp_status() == {
+        "status": "setup_required",
+        "owner": "platform_admin",
+        "action": "Ask a platform administrator to complete and verify the deployment setup.",
+    }
+    setup.control.create_oauth2_credential_provider.assert_not_called()
+    setup.prepare_atlassian_mcp(before_effects=MagicMock())
+    assert setup.atlassian_mcp_status()["status"] == "setup_required"
+    assert setup.atlassian_mcp_status(policy_result="allowed")["status"] == "ready"
+    refusal = setup.atlassian_mcp_status(policy_result="blocked")
+    assert refusal == {
+        "status": "policy_blocked",
+        "owner": "atlassian_organization_admin",
+        "action": "Ask the Atlassian organization administrator to allow this deployment client.",
+    }
+    assert "do-not-return-sentinel" not in json.dumps(refusal)
+    records["provider"]["status"] = "CREATE_FAILED"
+    assert setup.atlassian_mcp_status(policy_result="allowed")["status"] != "ready"
+    setup.control.create_oauth2_credential_provider.assert_called_once()
+
+
+def test_atlassian_status_does_not_echo_untrusted_policy_result(mcp_setup):
+    setup, _, _ = mcp_setup
+    with pytest.raises(HTTPException) as error:
+        setup.atlassian_mcp_status(policy_result="unverified-user-input")
+    assert error.value.status_code == 503
 
 
 def test_readiness_returns_metadata_only(setup):
@@ -132,3 +509,191 @@ def test_slack_connect_waits_for_automated_callback_readback(setup, stage, expec
     admin = setup.status("slack", admin=True)
     assert admin["status"] == "registered" and admin["automation_state"] == stage and admin["callback_url"] == CALLBACK
     assert "private-secret" not in json.dumps(admin)
+
+
+@pytest.fixture
+def dynamic_client_setup(mcp_setup):
+    setup, plan, records = mcp_setup
+    plan["registration_mode"] = "dynamic-client-registration"
+    plan["client_id"] = ""
+    plan["authorization_server_metadata"]["registration_endpoint"] = "https://auth.atlassian.com/register"
+    plan["metadata_sha256"] = hashlib.sha256(
+        json.dumps([plan["protected_resource_metadata"], plan["authorization_server_metadata"]], sort_keys=True).encode()
+    ).hexdigest()
+    setup.settings.atlassian_metadata_sha256 = plan["metadata_sha256"]
+    setup.settings.atlassian_identity_compatibility_verified = True
+    store = {"state": "unregistered"}
+    requests = []
+    events = []
+
+    def read_secret(**kwargs):
+        secret_id = kwargs["SecretId"]
+        if secret_id == setup.settings.atlassian_config_ref:
+            return {"SecretString": json.dumps(plan)}
+        assert secret_id == plan["app_secret_ref"]
+        return {"SecretString": json.dumps(store)}
+
+    def save_secret(**kwargs):
+        assert kwargs["SecretId"] == plan["app_secret_ref"]
+        store.clear()
+        store.update(json.loads(kwargs["SecretString"]))
+        events.append(store["state"])
+
+    def create_provider(**kwargs):
+        config = kwargs["oauth2ProviderConfigInput"]["customOauth2ProviderConfig"]
+        assert config["clientSecretSource"] == "MANAGED"
+        assert config["clientId"].startswith("adp-bootstrap-")
+        records["provider"] = {
+            "credentialProviderArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:oauth2credentialprovider/dynamic",
+            "credentialProviderVendor": "CustomOauth2",
+            "oauth2ProviderConfigOutput": {
+                "customOauth2ProviderConfig": {
+                    "oauthDiscovery": config["oauthDiscovery"],
+                    "clientId": config["clientId"],
+                    "clientAuthenticationMethod": config["clientAuthenticationMethod"],
+                }
+            },
+            "clientSecretSource": "MANAGED",
+            "callbackUrl": CALLBACK,
+            "status": "READY",
+        }
+        setup.control.list_tags_for_resource.return_value = {"tags": kwargs["tags"]}
+
+    def update_provider(**kwargs):
+        config = kwargs["oauth2ProviderConfigInput"]["customOauth2ProviderConfig"]
+        assert config["clientSecretSource"] == "EXTERNAL"
+        assert config["clientSecretConfig"] == {"secretId": plan["app_secret_ref"], "jsonKey": "client_secret"}
+        records["provider"]["oauth2ProviderConfigOutput"]["customOauth2ProviderConfig"]["clientId"] = config["clientId"]
+        records["provider"]["clientSecretSource"] = "EXTERNAL"
+        records["provider"]["clientSecretArn"] = plan["app_secret_ref"]
+
+    setup.secret_store.get_secret_value.side_effect = read_secret
+    setup.secret_store.put_secret_value.side_effect = save_secret
+    setup.control.create_oauth2_credential_provider.side_effect = create_provider
+    setup.control.update_oauth2_credential_provider.side_effect = update_provider
+
+    def post(url, *, json, timeout, follow_redirects):
+        assert url == "https://auth.atlassian.com/register"
+        assert json["redirect_uris"] == [CALLBACK]
+        assert json["token_endpoint_auth_method"] == "client_secret_basic"
+        assert timeout.connect == 2 and follow_redirects is False
+        assert store["state"] == "registration_uncertain"
+        assert setup.atlassian_mcp_status(policy_result="allowed")["status"] != "ready"
+        requests.append(json)
+        response = {
+            "client_id": "registered-client",
+            "client_secret": "secret-sentinel",
+            "redirect_uris": [CALLBACK],
+            "token_endpoint_auth_method": "client_secret_basic",
+        }
+        return SimpleNamespace(status_code=201, content=b"valid", json=lambda: response)
+
+    return setup, plan, records, store, requests, events, post
+
+
+def test_dynamic_client_registers_once_and_retains_real_credentials(dynamic_client_setup):
+    setup, plan, records, store, requests, events, post = dynamic_client_setup
+    assert setup.prepare_atlassian_mcp(before_effects=None, registration_post=post) == {"status": "setup_required"}
+    with pytest.raises(HTTPException) as missing_lease:
+        setup.prepare_atlassian_mcp(before_effects=lambda: None, registration_post=post)
+    assert missing_lease.value.detail == {"error": "atlassian_registration_requires_lease"}
+    assert records["provider"] is None and not requests
+    first = setup.prepare_atlassian_mcp(before_effects=lambda: None, registration_lease=lambda: None, registration_post=post)
+    second = setup.prepare_atlassian_mcp(before_effects=None, registration_post=post)
+    assert first == second == {"status": "prepared", "callback_url": CALLBACK, "return_url": plan["return_url"]}
+    assert events == ["registration_uncertain", "registered"]
+    assert len(requests) == 1 and setup.control.create_oauth2_credential_provider.call_count == 1
+    assert setup.control.update_oauth2_credential_provider.call_count == 1
+    import boto3
+    from botocore.validate import validate_parameters
+
+    control_model = boto3.client(
+        "bedrock-agentcore-control", region_name="us-east-1", aws_access_key_id="testing", aws_secret_access_key="testing"
+    ).meta.service_model
+    for operation, request in (
+        ("CreateOauth2CredentialProvider", setup.control.create_oauth2_credential_provider.call_args.kwargs),
+        ("UpdateOauth2CredentialProvider", setup.control.update_oauth2_credential_provider.call_args.kwargs),
+    ):
+        validate_parameters(request, control_model.operation_model(operation).input_shape)
+    assert store["client_id"] == "registered-client"
+    assert "secret-sentinel" not in json.dumps(first) + json.dumps(second)
+    assert setup.atlassian_mcp_status(policy_result="allowed")["status"] == "ready"
+
+
+def test_dynamic_client_lost_reply_never_reposts(dynamic_client_setup):
+    setup, _, records, store, requests, _, post = dynamic_client_setup
+
+    def lost_reply(*args, **kwargs):
+        post(*args, **kwargs)
+        raise TimeoutError("registration response lost")
+
+    with pytest.raises(TimeoutError):
+        setup.prepare_atlassian_mcp(before_effects=lambda: None, registration_lease=lambda: None, registration_post=lost_reply)
+    assert store["state"] == "registration_uncertain"
+    assert records["provider"]["status"] == "READY"
+    with pytest.raises(HTTPException) as uncertain:
+        setup.prepare_atlassian_mcp(before_effects=lambda: None, registration_lease=lambda: None, registration_post=post)
+    assert uncertain.value.detail == {"error": "atlassian_registration_uncertain"}
+    assert len(requests) == 1 and setup.control.update_oauth2_credential_provider.call_count == 0
+    assert setup.atlassian_mcp_status(policy_result="allowed")["status"] == "unavailable"
+
+
+def test_dynamic_client_retries_update_without_new_registration(dynamic_client_setup):
+    setup, plan, _, store, requests, events, post = dynamic_client_setup
+    original_update = setup.control.update_oauth2_credential_provider.side_effect
+    setup.control.update_oauth2_credential_provider.side_effect = RuntimeError("identity update failed")
+    with pytest.raises(RuntimeError, match="identity update failed"):
+        setup.prepare_atlassian_mcp(before_effects=lambda: None, registration_lease=lambda: None, registration_post=post)
+    assert store["state"] == "registered" and events == ["registration_uncertain", "registered"]
+    setup.control.update_oauth2_credential_provider.side_effect = original_update
+    result = setup.prepare_atlassian_mcp(before_effects=lambda: None, registration_lease=lambda: None, registration_post=post)
+    assert result["status"] == "prepared" and result["callback_url"] == CALLBACK
+    assert len(requests) == 1 and setup.control.update_oauth2_credential_provider.call_count == 2
+    assert "secret-sentinel" not in json.dumps(result) and result["return_url"] == plan["return_url"]
+
+
+def test_dynamic_client_fences_registration_after_intent(dynamic_client_setup):
+    setup, _, _, store, requests, events, post = dynamic_client_setup
+    checks = []
+
+    def guard():
+        checks.append(True)
+        if len(checks) == 4:
+            raise RuntimeError("lease lost before registration")
+
+    with pytest.raises(RuntimeError, match="lease lost before registration"):
+        setup.prepare_atlassian_mcp(before_effects=lambda: None, registration_lease=guard, registration_post=post)
+    assert events == ["registration_uncertain"] and store["state"] == "registration_uncertain"
+    assert not requests and setup.control.update_oauth2_credential_provider.call_count == 0
+    with pytest.raises(HTTPException) as blocked:
+        setup.prepare_atlassian_mcp(before_effects=lambda: None, registration_lease=lambda: None, registration_post=post)
+    assert blocked.value.detail == {"error": "atlassian_registration_uncertain"}
+    assert not requests
+
+
+def test_dynamic_client_requires_compatibility_proof_to_report_ready(dynamic_client_setup):
+    setup, _, _, store, requests, _, post = dynamic_client_setup
+    setup.settings.atlassian_identity_compatibility_verified = False
+    result = setup.prepare_atlassian_mcp(before_effects=lambda: None, registration_lease=lambda: None, registration_post=post)
+    assert result == {"status": "setup_required"}
+    assert store["state"] == "registered" and len(requests) == 1
+    assert setup.atlassian_mcp_status(policy_result="allowed")["status"] == "setup_required"
+    setup.settings.atlassian_identity_compatibility_verified = True
+    assert setup.atlassian_mcp_status(policy_result="allowed")["status"] == "ready"
+    assert len(requests) == 1
+
+
+def test_dynamic_client_rejects_callback_substitution_without_replay(dynamic_client_setup):
+    setup, _, _, store, requests, _, post = dynamic_client_setup
+
+    def substituted(url, **kwargs):
+        response = post(url, **kwargs).json()
+        response["redirect_uris"] = ["https://attacker.example.test/callback"]
+        return SimpleNamespace(status_code=201, content=b"malformed-callback", json=lambda: response)
+
+    with pytest.raises(HTTPException) as refused:
+        setup.prepare_atlassian_mcp(before_effects=lambda: None, registration_lease=lambda: None, registration_post=substituted)
+    assert refused.value.detail == {"error": "atlassian_registration_uncertain"}
+    assert store["state"] == "registration_uncertain" and len(requests) == 1
+    setup.control.update_oauth2_credential_provider.assert_not_called()
+    assert setup.atlassian_mcp_status(policy_result="allowed")["status"] == "unavailable"

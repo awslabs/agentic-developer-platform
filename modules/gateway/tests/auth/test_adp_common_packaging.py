@@ -39,6 +39,18 @@ def _pyproject() -> dict:
     return tomllib.loads((_LIB_ROOT / "pyproject.toml").read_text())
 
 
+@pytest.mark.parametrize("layout", ["checkout", "/app/tests/auth/conftest.py", "/tests/auth/conftest.py"])
+def test_auth_fixtures_only_append_libraries_present_in_the_layout(monkeypatch, layout):
+    fixture = Path(__file__).with_name("conftest.py")
+    optional = {str(_LIB_SRC), str(_REPO_ROOT / "modules/domain-apps/superplane/auth")}
+    original = [entry for entry in sys.path if entry not in optional]
+    monkeypatch.setattr(sys, "path", original.copy())
+    location = str(fixture) if layout == "checkout" else layout
+    exec(compile(fixture.read_text(), location, "exec"), {"__file__": location})
+    assert sys.path[: len(original)] == original
+    assert set(sys.path[len(original) :]) == (optional if layout == "checkout" else set())
+
+
 # --- the collision is real, not hypothetical --------------------------------
 
 

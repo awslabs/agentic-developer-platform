@@ -445,6 +445,31 @@ async def test_context_omitting_a_defaulted_input_compares_as_its_default(provid
     assert result is not None and result.run_id == 42
 
 
+@pytest.mark.parametrize("selector,default,selected", [("release_group", "none", "atlassian-foundation"), ("stage", "platform", "tool-adapters")])
+async def test_native_foundation_observation_requires_explicit_selector(provider, selector, default, selected):
+    ctx = provider
+    ctx.definition = replace(ctx.definition, defaults={**ctx.definition.defaults, selector: default})
+    ctx.run.update(event="workflow_dispatch", display_title="ADP deployment native-fixture")
+    ctx.document["correlation"] = "native-fixture"
+    ctx.document["inputs"][selector] = selected
+    arguments = dict(
+        binding=ctx.binding,
+        workflow=ctx.workflow,
+        definition=ctx.definition,
+        target=ctx.target,
+        source_revision=SOURCE,
+        correlation="native-fixture",
+        run_id=42,
+    )
+    with pytest.raises(CycleBlockedError, match="deployment_run_inputs_mismatch"):
+        await ctx.provider.observe(**arguments, inputs={})
+    result, _ = await ctx.provider.observe(**arguments, inputs={selector: selected})
+    assert result is not None and result.run_id == 42
+    ctx.document["inputs"][selector] = default
+    with pytest.raises(CycleBlockedError, match="deployment_run_inputs_mismatch"):
+        await ctx.provider.observe(**arguments, inputs={selector: selected})
+
+
 @pytest.mark.parametrize("case", ["dispatched_input_omitted", "recorded_value_differs"])
 async def test_omitted_or_changed_inputs_still_refuse(provider, case):
     ctx = provider

@@ -106,6 +106,13 @@
   },
   {
     "method": "POST",
+    "path": "/admin/connections/atlassian-mcp/prepare",
+    "module": "src.admin.connections.oauth_apps",
+    "endpoint": "prepare_atlassian_mcp",
+    "classification": "durable-operation"
+  },
+  {
+    "method": "POST",
     "path": "/admin/connections/github/app/disconnect",
     "module": "src.admin.connections.routes",
     "endpoint": "github_app_disconnect",

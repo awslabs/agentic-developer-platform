@@ -11,7 +11,7 @@ def packages(root: Path, base: str | None) -> dict[str, bool]:
     if base and not re.fullmatch(r"[0-9a-f]{40}", base):
         raise ValueError("A full immutable base commit is required")
     result = {}
-    for name in ("facade", "interceptor"):
+    for name in ("facade", "interceptor", "adapters"):
         relative = f"modules/tools/{name}"
         directory = root / relative
         existed = False
@@ -32,8 +32,15 @@ def packages(root: Path, base: str | None) -> dict[str, bool]:
             result[name] = False
             continue
         required = [directory / "pyproject.toml", directory / "tests"]
-        if name == "facade":
+        if name in {"facade", "adapters"}:
             required.append(directory / "Dockerfile")
+        if name == "adapters":
+            required += [
+                directory / "uv.lock",
+                directory / "tool_adapters/server.py",
+                directory / "scripts/image_smoke.py",
+                directory / "scripts/emit_image_evidence.py",
+            ]
         missing = [
             str(path.relative_to(root)) for path in required if not path.exists()
         ]

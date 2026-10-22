@@ -53,6 +53,14 @@ on:
         required: false
         type: string
         default: ''
+      release_group:
+        description: 'Accepted shared foundation release only; ordinary deployments use none.'
+        required: false
+        type: choice
+        options:
+          - none
+          - atlassian-foundation
+        default: 'none'
       product_rollback:
         description: 'Restore an exact protected compatible Product artifact; retain the expanded schema.'
         required: false
@@ -268,6 +276,25 @@ jobs:
           git show "$ADP_WORKFLOW_REVISION:platform/scripts/render-gateway-capacity.py" > "$RUNNER_TEMP/adp-gateway-control/render-capacity.py"
           git show "$ADP_WORKFLOW_REVISION:platform/scripts/gateway-capacity-lock.py" > "$RUNNER_TEMP/adp-gateway-control/capacity-lock.py"
           git show "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/product-profile-recovery.py" > "$RUNNER_TEMP/adp-gateway-control/product-recovery.py"
+          git show "$ADP_WORKFLOW_REVISION:modules/gateway/scripts/guard-foundation-release.py" > "$RUNNER_TEMP/adp-gateway-control/guard-foundation-release.py"
+          git show "$ADP_WORKFLOW_REVISION:modules/tools/adapters/guard_release.py" > "$RUNNER_TEMP/adp-gateway-control/guard_release.py"
+
+      - name: Validate accepted foundation job and shared lease
+        if: inputs.release_group == 'atlassian-foundation'
+        env:
+          ADP_RELEASE_GROUP: ${{ inputs.release_group }}
+          ADP_ENVIRONMENT: ${{ inputs.environment }}
+          ADP_MANUAL_SOURCE: ${{ inputs.manual_source_revision }}
+          ADP_PRODUCT_CASES: ${{ inputs.product_cases }}
+          ADP_PROOF_PHASE: ${{ inputs.proof_phase }}
+          ADP_PRODUCT_ROLLBACK: ${{ inputs.product_rollback }}
+          ADP_CORRELATION: ${{ inputs.adp_correlation }}
+          ADP_SOURCE_REVISION: ${{ inputs.adp_source_revision }}
+          ADP_DEFINITION_REVISION: ${{ github.workflow_sha }}
+          ADP_DEPLOY_ROLE_ARN: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          ADP_FOUNDATION_CONNECTION_ROLE_ARN: ${{ vars.ADP_FOUNDATION_CONNECTION_ROLE_ARN }}
+          ADP_FOUNDATION_GATEWAY_URL: ${{ vars.ADP_FOUNDATION_GATEWAY_URL }}
+        run: python3 "$RUNNER_TEMP/adp-gateway-control/guard-foundation-release.py"
 
       - name: Resolve last successfully deployed revision
         id: deployed
@@ -338,6 +365,7 @@ jobs:
           INPUT_CUSTOMER_USER_ID: ${{ inputs.customer_user_id || '' }}
           INPUT_ENVIRONMENT: ${{ inputs.environment || 'dev' }}
           INPUT_PRODUCT_CASES: ${{ inputs.product_cases || 'none' }}
+          INPUT_RELEASE_GROUP: ${{ inputs.release_group || 'none' }}
           INPUT_PROOF_PHASE: ${{ inputs.proof_phase || 'none' }}
         run: python3 "$RUNNER_TEMP/adp-deployment-evidence/scripts/deployment-workflow-context.py"
       - name: Publish deployment workflow context to S3
@@ -1413,6 +1441,7 @@ jobs:
       always() &&
       github.event_name == 'workflow_dispatch' &&
       !inputs.product_rollback &&
+      (inputs.release_group == '' || inputs.release_group == 'none') &&
       needs.changes.outputs.frontend == 'true' &&
       (needs.deploy-backend.result == 'success' || needs.deploy-backend.result == 'skipped')
       )

@@ -7,6 +7,7 @@ reproducible from deploy-all.sh alone, with no GitHub protected environment invo
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import tempfile
 import unittest
@@ -301,8 +302,11 @@ warn() {{ echo "WARN: $*"; }}
         launcher = (ROOT / "deploy.sh").read_text()
         self.assertIn("--dev-box)", launcher)
         self.assertIn("--dev-box-only)  EXTRA_ARGS+=", launcher)
-        phases = (ROOT / "platform/scripts/deploy-checkpoints.py").read_text()
-        self.assertIn("webhook factory dev-box context finalize", phases)
+        phases = runpy.run_path(str(ROOT / "platform/scripts/deploy-checkpoints.py"))["PHASES"]
+        # Other optional modules may run between these phases; Dev Box must
+        # still follow the factory and precede context/finalization exactly once.
+        required_order = ["webhook", "factory", "dev-box", "context", "finalize"]
+        self.assertEqual([phase for phase in phases if phase in required_order], required_order)
         self.assertIn("${DEV_BOX_MODE:-off}:${DEV_BOX_ONLY:-false}", (ROOT / "platform/scripts/deploy-checkpoints.sh").read_text())
 
     def _dev_box_gate(self):

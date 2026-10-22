@@ -48,6 +48,7 @@ AGENT_FACTORY_ONLY=false
 AGENT_CONTEXT_ONLY=false
 INSIGHTS_ONLY=false
 TOOLS_ONLY=false
+TOOLS_ADAPTERS_ONLY=false
 SKIP_AGENT_CONTEXT=false
 AGENT_CONTEXT_ENABLED="${AGENT_CONTEXT_ENABLED:-false}"
 DESTROY=false
@@ -79,6 +80,7 @@ while [ "$#" -gt 0 ]; do
     --agent-context-only) AGENT_CONTEXT_ONLY=true ;;
     --insights-only) INSIGHTS_ONLY=true ;;
     --tools-only) TOOLS_ONLY=true ;;
+    --tools-adapters-only) TOOLS_ADAPTERS_ONLY=true ;;
     --skip-agent-context) SKIP_AGENT_CONTEXT=true ;;
     --superplane-only|--skip-superplane)
       echo "Superplane is deployed from modules/domain-apps/superplane/; use its deploy.sh or module workflows." >&2
@@ -114,7 +116,7 @@ while [ "$#" -gt 0 ]; do
       echo "  --resume               Resume completed named phases for this source and target"
       echo "  --from PHASE           Rerun PHASE and later phases (requires matching checkpoints)"
       echo "  --allow-known-claude-gap Accept the reviewed pricing gap across accounts"
-      echo "  Phases: bootstrap platform gateway-infra gateway gateway-alb broker admin webhook factory dev-box context finalize frontend verify"
+      echo "  Phases: bootstrap platform gateway-infra gateway gateway-alb broker admin webhook factory tools-adapters dev-box context finalize frontend verify"
       echo "Target: --env <dev|staging|prod> --region <aws-region> (AWS_PROFILE selects account)"
       echo ""
       echo "Scope:"
@@ -124,6 +126,8 @@ while [ "$#" -gt 0 ]; do
       echo "  --dev-box-only         Platform + Dev Box only (add the optional module to an existing environment)"
       echo "  --insights-only        Deploy isolated Insights infrastructure only"
       echo "  --tools-only           Deploy the independently gated tools module"
+      echo "  --tools-adapters-only  Install adapter foundations using ADP_TOOLS_ADAPTERS_CONFIG"
+      echo "                         --ci plans only; runtime deployment remains in the tools workflow"
       echo ""
       echo "Skip:"
       echo "  --skip-frontend        Skip frontend build and deploy"
@@ -246,10 +250,38 @@ if [ "$UPDATE_MODE" = true ] && [ "$CI_MODE" = true ]; then
   fail "--update and --ci are mutually exclusive"
 fi
 _SCOPE_COUNT=0
-for _scope in "$GATEWAY_ONLY" "$AGENT_FACTORY_ONLY" "$AGENT_CONTEXT_ONLY" "$DEV_BOX_ONLY" "$INSIGHTS_ONLY" "$TOOLS_ONLY"; do
+for _scope in "$GATEWAY_ONLY" "$AGENT_FACTORY_ONLY" "$AGENT_CONTEXT_ONLY" "$DEV_BOX_ONLY" "$INSIGHTS_ONLY" "$TOOLS_ONLY" "$TOOLS_ADAPTERS_ONLY"; do
   [ "$_scope" != true ] || _SCOPE_COUNT=$((_SCOPE_COUNT + 1))
 done
 [ "$_SCOPE_COUNT" -le 1 ] || fail "Choose only one scope flag"
+if [ -n "${ADP_TOOLS_ADAPTERS_CONFIG:-}" ] && [ "$DESTROY" = false ] \
+  && { [ "$_SCOPE_COUNT" -eq 0 ] || [ "$TOOLS_ADAPTERS_ONLY" = true ]; }; then
+  ADP_TOOLS_ADAPTERS_CONFIG=$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).expanduser().resolve(strict=True))' "$ADP_TOOLS_ADAPTERS_CONFIG") \
+    || fail "Cannot resolve the private adapter installer configuration"
+  export ADP_TOOLS_ADAPTERS_CONFIG
+  (cd "$ROOT_DIR" && python3 -m modules.tools.adapters.installer validate \
+    --config "$ADP_TOOLS_ADAPTERS_CONFIG" --account "$ADP_ACCOUNT_ID" \
+    --region "$AWS_REGION" --environment "$ENVIRONMENT") || fail "Adapter installer configuration does not match this target"
+fi
+install_tools_adapters() {
+  [ -f "${ADP_TOOLS_ADAPTERS_CONFIG:-}" ] || fail "Set ADP_TOOLS_ADAPTERS_CONFIG to the private installer configuration"
+  local adapter_work adapter_mode
+  adapter_work=$(mktemp -d "${TMPDIR:-/tmp}/adp-tools-adapters-install.XXXXXX")
+  adapter_mode=install
+  [ "$CI_MODE" = false ] || adapter_mode=plan
+  echo "Adapter foundation plans and receipts: $adapter_work"
+  (cd "$ROOT_DIR" && python3 -m modules.tools.adapters.installer "$adapter_mode" \
+    --config "$ADP_TOOLS_ADAPTERS_CONFIG" --work-dir "$adapter_work" \
+    --account "$ADP_ACCOUNT_ID" --region "$AWS_REGION" --environment "$ENVIRONMENT")
+}
+if [ "$TOOLS_ADAPTERS_ONLY" = true ]; then
+  [ "$DESTROY" = false ] && [ "$LOCAL_MODE" = false ] && [ -z "$FROM_PHASE" ] \
+    || fail "--tools-adapters-only cannot combine with destroy, local, or from"
+  # Each invocation replans against both original backends; interrupted installs
+  # converge through a fresh saved plan, never a stale plan or an empty state.
+  install_tools_adapters
+  exit 0
+fi
 if [ "$TOOLS_ONLY" = true ]; then
   [ "$DESTROY" = false ] && [ "$UPDATE_MODE" = false ] && [ "$LOCAL_MODE" = false ] && [ -z "$FROM_PHASE" ] || fail "--tools-only cannot combine with destroy, update, local, or from"
   export ADP_TOOLS_ENVIRONMENT="$ENVIRONMENT" ADP_TOOLS_AWS_REGION="$AWS_REGION" ADP_TOOLS_ACCOUNT_ID="$ADP_ACCOUNT_ID"
@@ -2538,6 +2570,15 @@ fi
 # Deployment, gateway seed, live verification); this block only decides whether to
 # call it and in which mode. Off is a no-op so an environment without the module
 # gets exactly today's platform.
+if deploy_phase_begin tools-adapters; then
+  if [ -n "${ADP_TOOLS_ADAPTERS_CONFIG:-}" ] && [ "$_SCOPE_COUNT" -eq 0 ]; then
+    install_tools_adapters
+  else
+    echo "Adapter foundations not selected for this deployment"
+  fi
+  deploy_phase_complete
+fi
+
 if deploy_phase_begin dev-box; then
 if [ "$DEV_BOX_MODE" = on ]; then
   step "Step 12 (optional): Dev Box (modules/user-services/dev-box)"

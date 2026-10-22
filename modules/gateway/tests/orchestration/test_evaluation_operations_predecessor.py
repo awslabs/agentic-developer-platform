@@ -192,6 +192,72 @@ async def test_operations_predecessor_needs_exactly_one_agreed_deployment(sessio
         await sources_for(session, evaluation, plan, spec)
 
 
+@pytest.mark.parametrize("case", ["foundation", "unrelated", "target", "component", "workflow"])
+async def test_foundation_target_requires_explicit_evaluation_and_verified_adapter_runtime(session, case):
+    from copy import deepcopy
+
+    from tests.orchestration.test_identity_proof_binding import BINDING
+
+    flow, story, evaluation, plan, spec, claim, execution_id = await _story_graph(session)
+    document = deepcopy(plan.plan_document)
+    document["nodes"][0]["operational_release_binding"] = {
+        **BINDING,
+        "repository": REPO,
+        "component": "tool-adapters",
+        "workflows": ["tools-platform-deploy.yml"],
+    }
+    if case == "workflow":
+        document["nodes"][0]["operational_release_binding"]["workflows"] = ["other.yml"]
+    plan.plan_document = document
+    address = spec.predecessors[0].address
+    candidate = spec.model_dump()
+    if case != "unrelated":
+        candidate["workflows"] = [
+            dict(
+                criterion_id="foundation",
+                path=".github/workflows/tools-platform-deploy.yml",
+                source=dict(predecessor=address),
+                definition=dict(revision=REVISION),
+                required_jobs=["adapter-foundation"],
+                artifacts=[
+                    dict(
+                        name="tools-live-evaluation-{run_id}-{run_attempt}",
+                        path="atlassian-stage-summary.json",
+                        bind_workflow_provenance=True,
+                        predicates=[dict(criterion_id="measured", pointer="/runtime_verified", operation="equals", expected=True)],
+                    )
+                ],
+            )
+        ]
+    spec = RepositoryEvaluationSpecification.model_validate(candidate)
+    verification = _verification(flow, story, claim, execution_id)
+    receipt = verification.detail["deployment_receipt"]
+    receipt["targets"] = [dict(account_id="123456789012", region="us-east-1", resource_kind="eks-namespace", resource_id="cluster/ns")]
+    if case == "target":
+        receipt["targets"] = []
+    if case != "component":
+        receipt["components"][0].update(
+            component="tool-adapters",
+            manifests_sha256="d" * 64,
+            adapter_contract_sha256="e" * 64,
+            adapter_probe_path="api_server_proxy",
+            pod_uids=["pod-1", "pod-2"],
+            door_identity_sha256=None,
+            door_probe_path=None,
+        )
+    session.add(verification)
+    await session.flush()
+    if case in {"target", "component", "workflow"}:
+        with pytest.raises(CycleBlockedError):
+            await sources_for(session, evaluation, plan, spec)
+    else:
+        (source,) = await sources_for(session, evaluation, plan, spec)
+        if case == "unrelated":
+            assert "foundation_artifact_target" not in source
+        else:
+            assert source["foundation_artifact_target"] == dict(account_id="123456789012", region="us-east-1", environment="dev")
+
+
 async def test_developer_predecessor_without_binding_is_still_refused(session):
     """The deployment path is for operate-role stories only; a developer story must bind a PR."""
     flow, story, evaluation, plan, spec, claim, execution_id = await _story_graph(session, role="develop")

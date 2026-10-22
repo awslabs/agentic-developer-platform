@@ -136,7 +136,7 @@ locals {
     ], var.tools_inputs_secret_arn == "" ? [] : [
     { Sid = "ToolsInputsOnly", Effect = "Allow", Action = ["secretsmanager:GetSecretValue"], Resource = var.tools_inputs_secret_arn },
   ])
-  tools_actions = distinct(concat(flatten([for statement in local.tools_resource_grants : statement.Action]), local.tools_knowledge_actions, local.tools_gateway_key_actions))
+  tools_actions = distinct(concat(flatten([for statement in local.tools_resource_grants : statement.Action]), local.tools_knowledge_actions, local.tools_gateway_key_actions, local.tools_adapters_actions))
   # Keep the PassRole grant and its explicit resource/service fences in the
   # same atomic inline update, without exceeding the managed ceiling quota.
   tools_gateway_role_denials = [
@@ -180,7 +180,7 @@ resource "aws_iam_role_policy" "tools_deployment" {
   policy = jsonencode({ Version = "2012-10-17", Statement = concat(local.tools_resource_grants, local.tools_environment_denials, local.tools_gateway_role_denials, [
     { Sid = "DenyOtherAPIs", Effect = "Deny", NotAction = local.tools_actions, Resource = "*" }
   ]) })
-  depends_on = [aws_iam_role_policy_attachment.tools_deployment_resource_ceiling, aws_iam_role_policy_attachment.tools_knowledge_creation, aws_iam_role_policy_attachment.tools_gateway_key]
+  depends_on = [aws_iam_role_policy_attachment.tools_deployment_resource_ceiling, aws_iam_role_policy_attachment.tools_knowledge_creation, aws_iam_role_policy_attachment.tools_gateway_key, aws_iam_role_policy_attachment.tools_adapters_publication]
   lifecycle {
     precondition {
       condition     = var.tools_gateway_arn != "" && startswith(var.tools_gateway_arn, "arn:aws:bedrock-agentcore:${var.aws_region}:${local.tools_account}:gateway/")
@@ -208,13 +208,13 @@ locals {
       "ecr:DescribeRepositories", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer",
       "ecr:BatchCheckLayerAvailability", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart",
       "ecr:CompleteLayerUpload", "ecr:PutImage",
-    ], NotResource = local.tools_repository },
-    { Sid = "DenyOtherImageReads", Effect = "Deny", Action = "ecr:DescribeImages", NotResource = [local.tools_repository, local.tools_gateway_repository] },
+    ], NotResource = concat([local.tools_repository], local.tools_adapters_enabled ? [local.tools_adapters_repository] : []) },
+    { Sid = "DenyOtherImageReads", Effect = "Deny", Action = "ecr:DescribeImages", NotResource = concat([local.tools_repository, local.tools_gateway_repository], local.tools_adapters_enabled ? [local.tools_adapters_repository] : []) },
     { Sid = "DenyOtherFunctions", Effect = "Deny", Action = "lambda:*", NotResource = [local.tools_function, "${local.tools_function}:*", local.tools_shared_function, "${local.tools_shared_function}:*"] },
     { Sid = "DenySharedToolsWrites", Effect = "Deny", Action = local.tools_shared_function_writes, Resource = [local.tools_shared_function, "${local.tools_shared_function}:*"] },
     { Sid = "DenyOtherGatewayResources", Effect = "Deny", Action = "bedrock-agentcore:*", NotResource = local.tools_gateway_resources },
     { Sid = "DenyGatewayAndTargetDeletion", Effect = "Deny", Action = ["bedrock-agentcore:DeleteGateway", "bedrock-agentcore:DeleteGatewayTarget", "bedrock-agentcore:DeleteResourcePolicy"], Resource = "*" },
-    { Sid = "DenyOtherStateAndSources", Effect = "Deny", Action = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], NotResource = [local.tools_state_object, local.tools_state_lock, local.tools_build_source, local.tools_evidence_objects] },
+    { Sid = "DenyOtherStateAndSources", Effect = "Deny", Action = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], NotResource = concat([local.tools_state_object, local.tools_state_lock, local.tools_build_source, local.tools_evidence_objects], local.tools_adapters_enabled ? local.tools_adapters_sources : []) },
     { Sid = "DenyEvidenceDeletion", Effect = "Deny", Action = ["s3:DeleteObject", "s3:DeleteObjectVersion"], Resource = local.tools_evidence_objects },
     { Sid = "DenyReleaseStateDeletion", Effect = "Deny", Action = "s3:DeleteObject", Resource = local.tools_state_object },
     { Sid = "DenyOtherBuckets", Effect = "Deny", Action = "s3:ListBucket", NotResource = local.tools_state_bucket },
@@ -225,6 +225,7 @@ locals {
     # copy of the ten release ARNs within the role's aggregate inline quota.
     { Sid = "DenyOtherParameterReads", Effect = "Deny", Action = ["ssm:GetParameter", "ssm:PutParameter"], NotResource = local.tools_ssm_read },
     { Sid = "DenyOtherParameterWrites", Effect = "Deny", Action = "ssm:PutParameter", Resource = local.tools_ssm_read_only },
+    ], local.tools_adapters_enabled ? [] : [
     { Sid = "DenyOtherBuilds", Effect = "Deny", Action = ["codebuild:StartBuild", "codebuild:BatchGetProjects", "codebuild:BatchGetBuilds"], NotResource = [local.tools_build_project, local.tools_build] },
     ], var.tools_inputs_secret_arn == "" ? [] : [
     { Sid = "DenyOtherSecrets", Effect = "Deny", Action = "secretsmanager:GetSecretValue", NotResource = var.tools_inputs_secret_arn },
@@ -235,6 +236,9 @@ resource "aws_iam_policy" "tools_deployment_resource_ceiling" {
   count  = var.enable_tools_deployment ? 1 : 0
   name   = "${var.name_prefix}-tools-release-resource-ceiling"
   policy = jsonencode({ Version = "2012-10-17", Statement = local.tools_resource_denials })
+  # Optional adapter fences must exist before allowing its source/repository
+  # through the shared resource ceiling. They depend only on the role itself.
+  depends_on = [aws_iam_role_policy_attachment.tools_adapters_publication]
   lifecycle {
     precondition {
       condition     = length(jsonencode({ Version = "2012-10-17", Statement = local.tools_resource_denials })) <= 6144

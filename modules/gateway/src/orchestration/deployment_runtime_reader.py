@@ -827,12 +827,39 @@ class PilotRuntimeReader:
                 return verify_agentcore_gateway(scoped, artifact, artifact_hash, evidence_ref)
             require(description.get("Configuration", {}).get("FunctionArn") == artifact.resource_id, "deployment_runtime_target_changed")
             return verify_lambda_version(scoped, artifact, artifact_hash, evidence_ref)
+        resource_id = description["name"] + "/" + namespace
+        resource_ids = {resource_id}
+        if artifact.component == "tools-facade":
+            resource_ids = {resource_id + "/tools-facade"}
+        elif artifact.component == "tool-adapters":
+            resource_ids.add(resource_id + "/tool-adapters")
         require(
-            description["name"] + "/" + namespace + ("/tools-facade" if artifact.component == "tools-facade" else "") == artifact.resource_id
+            artifact.resource_id in resource_ids
             and scoped.region_name == artifact.region
             and description.get("arn") == f"arn:aws:eks:{artifact.region}:{artifact.account_id}:cluster/{description['name']}",
             "deployment_runtime_target_changed",
         )
+        if artifact.component == "tool-adapters":
+            from .deployment_runtime_adapters import verify_tool_adapters
+
+            require(environment == artifact.environment, "deployment_adapter_environment_changed")
+            kube = self.kubernetes(scoped, description, namespace)
+            try:
+                observed = verify_tool_adapters(
+                    kube,
+                    artifact,
+                    artifact_hash,
+                    evidence_ref,
+                    expected_manifest=artifact.adapter_manifest,
+                    expected_contract=artifact.adapter_contract,
+                )
+                return RuntimeComponent(
+                    **observed,
+                    manifests_sha256=artifact.assets["adapter-manifest.json"],
+                    adapter_contract_sha256=artifact.assets["adapter-contract.json"],
+                )
+            finally:
+                kube.close()
         if artifact.component in {"agent-worker", "chat-worker"}:
             from .deployment_runtime_chat import ChatRuntimeReader
 

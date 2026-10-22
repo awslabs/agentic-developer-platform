@@ -1055,12 +1055,23 @@ async def test_operation_evaluation_reads_receipted_run_when_main_advanced(evide
 
 
 @pytest.mark.parametrize("failure", [None, "missing", "digest", "predicate", "source", "attempt", "target", "jobs", "workflow", "rerun"])
-async def test_identity_proof_reads_only_signed_s3_evidence_for_the_bound_runtime(evidence, failure):
+@pytest.mark.parametrize("foundation", [False, True])
+async def test_identity_proof_reads_only_signed_s3_evidence_for_the_bound_runtime(evidence, failure, foundation):
     from src.orchestration.repository_evaluation_contract import WorkflowReceipt
 
     operation_workflow_case(evidence)
     path = ".github/workflows/gateway-deploy.yml"
     definition = b"on:\n  workflow_dispatch:\nenv:\n  ADP_IDENTITY_PROOF_EVIDENCE_STORE: s3-oidc-v1\njobs: {}\n"
+    attempt = 1 if foundation else 2
+    archive_name = "atlassian-foundation" if foundation else "identity-proof"
+    target_field = "foundation_artifact_target" if foundation else "identity_proof_artifact_target"
+    if foundation:
+        path = ".github/workflows/tools-platform-deploy.yml"
+        definition = b"on:\n  workflow_dispatch:\njobs:\n  adapter-foundation:\n    env:\n      ADP_FOUNDATION_EVIDENCE_STORE: s3-oidc-v1\n"
+        evidence.source.update(deployment_receipt_key="operations-runtime:10:1", workflow_operation_keys=["operations-workflow:10:1"])
+        evidence.responses["/repos/o/r/actions/runs/10"]["run_attempt"] = 1
+        evidence.responses["/repos/o/r/actions/runs/10/attempts/1/jobs"] = evidence.responses["/repos/o/r/actions/runs/10/attempts/2/jobs"]
+        evidence.document.update(gateway_revision="c" * 40, run_attempt="1")
     evidence.responses["/repos/o/r/contents/" + path] = dict(
         type="file",
         encoding="base64",
@@ -1070,12 +1081,15 @@ async def test_identity_proof_reads_only_signed_s3_evidence_for_the_bound_runtim
     )
     evidence.responses["/repos/o/r/actions/runs/10"]["path"] = path
     jobs = evidence.responses["/repos/o/r/actions/runs/10/attempts/2/jobs"]["jobs"]
-    jobs[0]["name"], jobs[1]["name"] = "Build and Deploy Backend", "identity-proof"
+    jobs[0]["name"], jobs[1]["name"] = "Build and Deploy Backend", "adapter-foundation" if foundation else "identity-proof"
     workflow = evidence.spec.workflows[0].model_copy(update={"path": path, "required_jobs": [job["name"] for job in jobs]})
-    evidence.source["identity_proof_artifact_target"] = dict(account_id="123456789012", region="us-east-1", environment="dev")
-    evidence.source["components"] = ["gateway-backend"]
+    if foundation:
+        artifact = workflow.artifacts[0].model_copy(update={"name": "tools-live-evaluation-{run_id}-{run_attempt}"})
+        workflow = workflow.model_copy(update={"artifacts": [artifact]})
+    evidence.source[target_field] = dict(account_id="123456789012", region="us-east-1", environment="dev")
+    evidence.source["components"] = ["tool-adapters" if foundation else "gateway-backend"]
     if failure == "target":
-        evidence.source.pop("identity_proof_artifact_target")
+        evidence.source.pop(target_field)
     if failure == "jobs":
         workflow = workflow.model_copy(update={"required_jobs": ["Build and Deploy Backend"]})
     if failure == "workflow":
@@ -1088,7 +1102,7 @@ async def test_identity_proof_reads_only_signed_s3_evidence_for_the_bound_runtim
     if failure == "source":
         evidence.document["source_revision"] = "e" * 40
     if failure == "attempt":
-        evidence.document["run_attempt"] = "1"
+        evidence.document["run_attempt"] = str(attempt + 1)
     atlassian_observer_archive(evidence)
     calls = []
 
@@ -1132,9 +1146,9 @@ async def test_identity_proof_reads_only_signed_s3_evidence_for_the_bound_runtim
                     repository="o/r",
                     repository_id=123,
                     run_id=10,
-                    attempt=2,
+                    attempt=attempt,
                     kind="repository-artifact",
-                    name="identity-proof",
+                    name=archive_name,
                     workflow_path=path,
                     workflow_revision="f" * 40,
                     source_revision="b" * 40,
