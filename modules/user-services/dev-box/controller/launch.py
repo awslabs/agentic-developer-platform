@@ -50,13 +50,31 @@ UNRESOLVED_OBSERVATIONS = frozenset({
 PROVIDER_REFUSAL_CODES = frozenset({
     "UnauthorizedOperation", "InstanceLimitExceeded", "VcpuLimitExceeded",
     "InsufficientInstanceCapacity", "MissingParameter",
+    # #8223 cause 53: the launch subnet has no free address / no free CIDR block. EC2 answers
+    # synchronously and launches nothing; dev 2026-10-22 saw 13 of these in a row read as
+    # `provider_unknown` and the operation end `launch_unconfirmed` with the code thrown away.
+    "InsufficientFreeAddressesInSubnet", "InsufficientCidrBlocks",
 })
 PROVIDER_REFUSAL_PREFIXES = ("InvalidParameter", "Unsupported", "InvalidAMIID")
 # #8423: synchronous refusals that mean "not this (type, zone) right now", so the next admitted
-# size or approved subnet is tried before the operation fails. Both are definite: nothing
+# size or approved subnet is tried before the operation fails. All are definite: nothing
 # launched, so the next attempt may carry a fresh ClientToken without risking a second machine.
-# `Unsupported` is EC2's answer when a type is not offered in the requested zone.
-CAPACITY_REFUSAL_CODES = frozenset({"InsufficientInstanceCapacity", "Unsupported"})
+# `Unsupported` is EC2's answer when a type is not offered in the requested zone; the subnet
+# codes mean this subnet is full, so the next approved subnet in the same zone is tried.
+CAPACITY_REFUSAL_CODES = frozenset({
+    "InsufficientInstanceCapacity", "Unsupported", "InsufficientFreeAddressesInSubnet", "InsufficientCidrBlocks",
+})
+# Synchronous answers that mean EC2 did NOT process the request (throttled or a transient service
+# fault): the same ClientToken is re-sent after a backoff, under a longer bound than a lost response,
+# because nothing is uncertain about them (#8223 cause 52).
+PROVIDER_RETRYABLE_CODES = frozenset({
+    "RequestLimitExceeded", "InternalError", "InternalFailure", "ServiceUnavailable", "Unavailable", "RequestExpired",
+})
+PROVIDER_RETRYABLE_PREFIXES = ("Throttling",)
+DEV_BOX_LAUNCH_THROTTLE_RETRY_BOUND = int(os.environ.get("DEV_BOX_LAUNCH_THROTTLE_RETRY_BOUND", "40"))
+# Seconds the operation's lease is held after a throttled send, so the next claim (and the next
+# RunInstances) waits instead of hammering a rate-limited API on the tick cadence.
+DEV_BOX_LAUNCH_THROTTLE_BACKOFF_SECONDS = int(os.environ.get("DEV_BOX_LAUNCH_THROTTLE_BACKOFF_SECONDS", "45"))
 LAUNCH_REF = re.compile(r"^launch:(?P<token>[0-9a-f]{64})(?:#(?P<attempt>[0-9]+))?$")
 # EC2 StateReason code for a stop the owner asked for; any other reason on a machine that never ran is a launch failure.
 USER_INITIATED_SHUTDOWN = "Client.UserInitiatedShutdown"
@@ -163,10 +181,27 @@ def inventory(ec2, operation, tags):
     return instances[0] if instances else None
 
 
+def provider_error_detail(error):
+    """(code, message) of a provider exception for the operation log: the EC2 error code when there is one,
+    else the exception class. Never request parameters or user-data (#8223 cause 52: these were dropped)."""
+    if isinstance(error, ClientError):
+        payload = error.response.get("Error", {}) if isinstance(error.response, dict) else {}
+        return payload.get("Code") or type(error).__name__, str(payload.get("Message") or error)[:400]
+    return type(error).__name__, str(error)[:400]
+
+
 def provider_refusal(error):
     """Return the EC2 error code when RunInstances definitely refused the launch, else None."""
     code = error.response.get("Error", {}).get("Code") if isinstance(error, ClientError) else None
     if code and (code in PROVIDER_REFUSAL_CODES or code.startswith(PROVIDER_REFUSAL_PREFIXES)):
+        return code
+    return None
+
+
+def provider_retryable(error):
+    """Return the EC2 error code when the request was throttled or the service faulted before processing it."""
+    code = error.response.get("Error", {}).get("Code") if isinstance(error, ClientError) else None
+    if code and (code in PROVIDER_RETRYABLE_CODES or code.startswith(PROVIDER_RETRYABLE_PREFIXES)):
         return code
     return None
 
@@ -195,7 +230,9 @@ def retry_window_open(operation, retries, now):
     same window bounds how long an unresolved provider observation (#8100) is re-read before the operation fails.
     """
     created = operation.created_at.replace(tzinfo=UTC) if operation.created_at.tzinfo is None else operation.created_at
-    return retries <= DEV_BOX_LAUNCH_RETRY_BOUND and now - created < DEV_BOX_LAUNCH_TOKEN_WINDOW
+    # A throttled send never reached the provider, so it is given more claims than a lost response (#8223 cause 52).
+    bound = DEV_BOX_LAUNCH_THROTTLE_RETRY_BOUND if operation.error_class == "provider_throttled" else DEV_BOX_LAUNCH_RETRY_BOUND
+    return retries <= bound and now - created < DEV_BOX_LAUNCH_TOKEN_WINDOW
 
 
 def settle_unresolved(db, operation, error, claimed, now):
@@ -436,6 +473,7 @@ async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_
     refused = None
     plan_exhausted = False
     tried = []
+    provider_error = None
     try:
         observed = await asyncio.to_thread(inventory, ec2, operation, tags)
         if observed is None and (first_attempt or retry_launch) and not attempts:
@@ -458,6 +496,7 @@ async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_
                         )
                 except ClientError as failure:
                     # Only a synchronous RunInstances error is classified: a refused describe says nothing about the launch.
+                    provider_error = provider_error_detail(failure)
                     refused = provider_refusal(failure)
                     if refused is None:
                         raise
@@ -479,8 +518,12 @@ async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_
                     break
     except ValueError:
         error = "ambiguous_inventory"
-    except (OSError, BotoCoreError, ClientError):
-        error = "provider_unknown"
+    except (OSError, BotoCoreError, ClientError) as failure:
+        if provider_error is None:
+            provider_error = provider_error_detail(failure)
+        # A throttled or faulted send was not processed by EC2: re-send the same token after a backoff.
+        # Anything else (lost response, transport error) may have reached the provider and stays `provider_unknown`.
+        error = "provider_throttled" if launched and provider_retryable(failure) else "provider_unknown"
 
     terminated = launch_termination(observed) if observed and not error else None
     detail = None
@@ -561,10 +604,44 @@ async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_
             detail = settle_unresolved(db, current, error or "launch_not_observed", claimed, now)
         current.lease_owner = None
         current.lease_expires_at = None
-        log_outcome(
-            current, launched=launched,
-            provider_code=refused or (terminated and not eligibility and terminated[0]) or None,
-            provider_message=terminated[1] if terminated and not eligibility else detail,
-        )
+        if current.status == "unknown" and error == "provider_throttled":
+            # Hold the lease so the next claim waits out the provider's rate limit (#8223 cause 52).
+            current.lease_expires_at = now + timedelta(seconds=DEV_BOX_LAUNCH_THROTTLE_BACKOFF_SECONDS)
+        if (current.status == "failed" and current.action == "replace" and not eligibility
+                and current_instance is not None and not current_instance.provider_instance_id):
+            await retreat_failed_replace(db, current, current_box, current_instance)
+        provider_code = refused or (terminated and not eligibility and terminated[0]) or None
+        provider_message = terminated[1] if terminated and not eligibility else detail
+        if provider_error is not None:
+            # The provider's own words survive to the log in every outcome (#8223 cause 52).
+            if provider_code is None:
+                provider_code = provider_error[0]
+            provider_message = f"{provider_message}; provider said: {provider_error[1]}" if provider_message else provider_error[1]
+        log_outcome(current, launched=launched, provider_code=provider_code, provider_message=provider_message)
         await db.commit()
+    return True
+
+
+async def retreat_failed_replace(db, operation, box, instance):
+    """Return a box whose Replace launched nothing to the stopped machine it still has (#8223 causes 49, 52, 53).
+
+    The launch was refused, the plan was exhausted, or the send was never confirmed: EC2 holds no machine
+    for this generation. The owner generation counter has moved on regardless, so the box goes back to
+    `stopped` on the latest machine it does have, the never-launched generation row is removed, and the
+    API admits the next Replace (which needs `stopped`/`stopped`/fenced and the retained disk) without
+    anyone editing rows by hand. The failed operation and its events stay as the record of what happened.
+    """
+    previous = await db.scalar(select(DevBoxInstance).where(
+        *previous_machine_filter(box.id, operation.machine_generation)
+    ).order_by(previous_machine_order()).limit(1))
+    if previous is None or previous.observed_state != "stopped":
+        return False
+    await db.delete(instance)
+    box.machine_generation = previous.machine_generation
+    box.status = "stopped"
+    box.observed_state = "stopped"
+    box.desired_state = "stopped"
+    if box.auth_readiness not in ("unknown", "fenced"):
+        box.auth_readiness = "fenced"
+    record_event(db, operation, "replace_retreated")
     return True

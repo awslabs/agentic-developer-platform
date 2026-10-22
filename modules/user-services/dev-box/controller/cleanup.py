@@ -9,6 +9,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy import select
 from src.shared.models.base import new_uuid, utcnow
 from src.shared.models.dev_box import (
+    DevBox,
     DevBoxEvent,
     DevBoxInstance,
     DevBoxOperation,
@@ -330,4 +331,105 @@ async def reconcile_release(session_factory, ec2, operation_id, worker_id, launc
         await emit(db, operation, "release_verified", box.id)
         finish(operation)
         await db.commit()
+    return True
+
+
+# #8223 cause 53: a Replace detaches the workspace disk from the previous machine and leaves that machine
+# `stopped` forever; nothing retired it. Six such machines of one box held six addresses of a /24 that EKS
+# had otherwise exhausted, and the next Replace could not get an address. Once the new generation is
+# verified ready, the superseded machine is terminated with the release path's checks: the recorded
+# provider id must still carry this box's ownership tags for its generation, the request is recorded
+# (`termination_requested`) before it is sent, and the row only reads `terminated` after EC2 says so.
+# Usage accounting (controller/usage.py) marks the instance resource `verified_deleted` on that state.
+# The workspace disk is never touched here; the current generation and other boxes are never selected.
+RETIRE_BATCH = 8
+
+
+async def retire_superseded_instances(session_factory, ec2, deployment_id):
+    """Terminate stopped machines of generations a verified-ready box has replaced. Returns the count acted on."""
+    async with session_factory() as db:
+        rows = (
+            await db.execute(
+                select(DevBoxInstance.id, DevBoxInstance.box_id)
+                .join(DevBox, DevBox.id == DevBoxInstance.box_id)
+                .where(
+                    DevBox.deployment_id == deployment_id,
+                    DevBox.status == "running",
+                    DevBox.observed_state == "running",
+                    DevBox.auth_readiness == "ready",
+                    DevBoxInstance.machine_generation < DevBox.machine_generation,
+                    DevBoxInstance.provider_instance_id.is_not(None),
+                    DevBoxInstance.observed_state.in_(("stopped", "termination_requested")),
+                )
+                .order_by(DevBoxInstance.machine_generation)
+                .limit(RETIRE_BATCH)
+            )
+        ).all()
+    acted = 0
+    for instance_id, box_id in rows:
+        acted += 1 if await retire_superseded_instance(session_factory, ec2, instance_id, box_id) else 0
+    return acted
+
+
+async def retire_superseded_instance(session_factory, ec2, instance_id, box_id):
+    async with session_factory() as db:
+        instance = await db.get(DevBoxInstance, instance_id)
+        box = await db.get(DevBox, box_id)
+        if (instance is None or box is None or instance.box_id != box.id or not instance.provider_instance_id
+                or instance.machine_generation >= box.machine_generation
+                or box.status != "running" or box.auth_readiness != "ready"
+                or instance.observed_state not in ("stopped", "termination_requested")):
+            await db.rollback()
+            return False
+        tags = {"adp:component": "dev-box", "adp:owner-id": box.user_id,
+                "adp:deployment-id": box.deployment_id, "adp:box-id": box.id,
+                "adp:generation": str(instance.machine_generation)}
+        already_requested = instance.observed_state == "termination_requested"
+        provider_id = instance.provider_instance_id
+        generation = instance.machine_generation
+        current_generation = box.machine_generation
+        await db.rollback()
+    recorded_machine = SimpleNamespace(provider_instance_id=provider_id)
+    try:
+        observed = await asyncio.to_thread(provider_instance, ec2, recorded_machine, tags)
+        if observed and observed["State"]["Name"] not in ("terminated", "shutting-down"):
+            if not already_requested:
+                async with session_factory() as db:
+                    recorded = await db.get(DevBoxInstance, instance_id)
+                    if recorded is None or recorded.observed_state != "stopped":
+                        await db.rollback()
+                        return False
+                    recorded.observed_state = "termination_requested"
+                    await db.commit()
+            await asyncio.to_thread(ec2.terminate_instances, InstanceIds=[provider_id])
+            observed = await asyncio.to_thread(provider_instance, ec2, recorded_machine, tags)
+    except ValueError:
+        logger.warning("dev-box superseded machine not retired: box=%s generation=%s instance=%s reason=ownership_mismatch",
+                       box_id, generation, provider_id)
+        return False
+    except (OSError, BotoCoreError, ClientError) as error:
+        logger.warning("dev-box superseded machine not retired: box=%s generation=%s instance=%s reason=%s",
+                       box_id, generation, provider_id, type(error).__name__)
+        return False
+    if observed and observed["State"]["Name"] != "terminated":
+        # Requested; a later tick observes the terminated state and settles the row.
+        return True
+    async with session_factory() as db:
+        recorded = await db.get(DevBoxInstance, instance_id)
+        if recorded is None:
+            await db.rollback()
+            return False
+        recorded.observed_state = "terminated"
+        # The event hangs off the operation that produced the current generation (events need an operation).
+        operation = await db.scalar(
+            select(DevBoxOperation)
+            .where(DevBoxOperation.box_id == box_id, DevBoxOperation.machine_generation == current_generation,
+                   DevBoxOperation.action.in_(("replace", "setup")), DevBoxOperation.status == "succeeded")
+            .order_by(DevBoxOperation.created_at.desc())
+            .limit(1)
+        )
+        if operation is not None:
+            await emit(db, operation, "superseded_machine_retired", recorded.id)
+        await db.commit()
+    logger.info("dev-box superseded machine retired: box=%s generation=%s instance=%s", box_id, generation, provider_id)
     return True

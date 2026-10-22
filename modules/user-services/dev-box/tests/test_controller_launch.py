@@ -196,6 +196,8 @@ async def read_operation(controller_database):
     ("MissingParameter", True),
     ("RequestLimitExceeded", False), ("Throttling", False), ("InternalError", False), ("ServiceUnavailable", False),
     ("IdempotentParameterMismatch", False), ("", False),
+    # #8223 cause 53: a full subnet is EC2's synchronous answer; nothing launched.
+    ("InsufficientFreeAddressesInSubnet", True), ("InsufficientCidrBlocks", True),
 ])
 def test_provider_refusal_table_classifies_only_definite_rejections(code, refused):
     from botocore.exceptions import ClientError
@@ -1008,3 +1010,106 @@ async def test_a_launch_records_the_release_its_generation_was_provisioned_from(
     image_mode = MODULE.release_pins(MODULE.LaunchTemplate("lt-example", "9", "us-east-1", profile_revision="crew-r1",
                                                            source_revision="a" * 40))
     assert (image_mode.source_revision, image_mode.crew_bundle_sha256, image_mode.crew_bootstrap) == ("a" * 40, None, "image")
+
+
+
+@pytest.mark.parametrize("code, retryable", [
+    ("RequestLimitExceeded", True), ("Throttling", True), ("ThrottlingException", True), ("InternalError", True),
+    ("ServiceUnavailable", True), ("RequestExpired", True),
+    ("UnauthorizedOperation", False), ("InsufficientFreeAddressesInSubnet", False), ("IdempotentParameterMismatch", False), ("", False),
+])
+def test_provider_retryable_table_names_throttles_and_service_faults_only(code, retryable):
+    from botocore.exceptions import ClientError
+    error = ClientError({"Error": {"Code": code, "Message": "x"}}, "RunInstances")
+    assert MODULE.provider_retryable(error) == (code if retryable else None)
+    assert MODULE.provider_retryable(ConnectionError("transport")) is None
+    assert MODULE.provider_error_detail(error) == (code or "ClientError", "x")
+    assert MODULE.provider_error_detail(ConnectionError("transport")) == ("ConnectionError", "transport")
+
+
+@pytest.mark.asyncio
+async def test_full_subnet_fails_a_fresh_launch_fast_and_the_log_names_the_code_and_message(controller_database, caplog):
+    """#8223 causes 52/53: InsufficientFreeAddressesInSubnet was read as provider_unknown, retried 13 times with the
+    code and message dropped, and ended launch_unconfirmed. It is a definite refusal: one send, a failed operation
+    naming the code, and the provider's words in the log."""
+    import logging
+    ec2 = RefusingEC2("InsufficientFreeAddressesInSubnet")
+    launch = MODULE.LaunchTemplate("lt-example", "4", "us-east-1", account_id="000000000000")
+    with caplog.at_level(logging.INFO, logger=MODULE.__name__):
+        assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "worker-one", launch)
+    assert len(ec2.calls) == 1
+    operation, box, events = await read_operation(controller_database)
+    assert operation.status == "failed" and operation.error_class == "provider_refused:InsufficientFreeAddressesInSubnet"
+    assert events == ["launch_refused"]
+    # A fresh box (setup) has no previous machine to retreat to; it stays releasable as before.
+    assert box.status == "requested" and box.machine_generation == 1
+    line = next(r.getMessage() for r in caplog.records if "operation_id=operation" in r.getMessage() and "status=failed" in r.getMessage())
+    assert "provider_code=InsufficientFreeAddressesInSubnet" in line and "provider_message='refused'" in line
+
+
+class ThrottlingEC2(FakeEC2):
+    """RunInstances is throttled `throttles` times (never processed), then launches normally."""
+    def __init__(self, throttles):
+        super().__init__()
+        self.throttles = throttles
+        self.lose_response = False
+
+    def run_instances(self, **kwargs):
+        from botocore.exceptions import ClientError
+        if self.throttles > 0:
+            self.throttles -= 1
+            self.calls.append(kwargs)
+            raise ClientError({"Error": {"Code": "RequestLimitExceeded", "Message": "Request limit exceeded."}}, "RunInstances")
+        self.visible = True
+        return super().run_instances(**kwargs)
+
+
+@pytest.mark.asyncio
+async def test_throttled_launch_backs_off_keeps_its_token_and_gets_a_longer_budget(controller_database, caplog, monkeypatch):
+    """#8223 cause 52: a throttled send never reached EC2, so it is re-sent with the same ClientToken after a held
+    lease (backoff) and under the longer throttle bound, with the code in the log; a lost response keeps the
+    shorter #8037 bound."""
+    import logging
+    from datetime import UTC, datetime
+    monkeypatch.setattr(MODULE, "DEV_BOX_LAUNCH_RETRY_BOUND", 2)
+    monkeypatch.setattr(MODULE, "DEV_BOX_LAUNCH_THROTTLE_RETRY_BOUND", 6)
+    ec2 = ThrottlingEC2(throttles=4)
+    launch = MODULE.LaunchTemplate("lt-example", "4", "us-east-1", account_id="000000000000")
+    with caplog.at_level(logging.INFO, logger=MODULE.__name__):
+        assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "worker", launch)
+    operation, _, events = await read_operation(controller_database)
+    assert operation.status == "unknown" and operation.error_class == "provider_throttled" and operation.progress == "launch_intent"
+    assert operation.lease_owner is None
+    held_until = operation.lease_expires_at.replace(tzinfo=UTC) if operation.lease_expires_at else None
+    assert held_until is not None and held_until > datetime.now(UTC), "the lease is held as backoff"
+    line = next(r.getMessage() for r in caplog.records if "operation_id=operation" in r.getMessage())
+    assert "provider_code=RequestLimitExceeded" in line and "Request limit exceeded" in line
+    assert events == []
+    # Past the lost-response bound (2) but inside the throttle bound (6): still re-sent, same token.
+    async with controller_database() as session:
+        operation = await session.get(DevBoxOperation, "operation")
+        operation.lease_expires_at = None
+        await session.commit()
+    for _ in range(4):
+        async with controller_database() as session:
+            op = await session.get(DevBoxOperation, "operation")
+            op.lease_expires_at = None
+            await session.commit()
+        assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "worker", launch)
+    assert len(ec2.calls) == 5 and {call["ClientToken"] for call in ec2.calls} == {"a" * 64}
+    operation, box, _ = await read_operation(controller_database)
+    assert operation.status == "succeeded" and box.observed_state == "running"
+
+
+@pytest.mark.asyncio
+async def test_unknown_provider_answer_stays_unconfirmed_but_is_logged_with_its_code(controller_database, caplog):
+    import logging
+    ec2 = RefusingEC2("IdempotentParameterMismatch")
+    launch = MODULE.LaunchTemplate("lt-example", "4", "us-east-1", account_id="000000000000")
+    with caplog.at_level(logging.INFO, logger=MODULE.__name__):
+        assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "worker", launch)
+    operation, _, _ = await read_operation(controller_database)
+    assert operation.status == "unknown" and operation.error_class == "provider_unknown"
+    assert operation.lease_expires_at is None, "no backoff: this answer is uncertain, not a throttle"
+    line = next(r.getMessage() for r in caplog.records if "operation_id=operation" in r.getMessage())
+    assert "provider_code=IdempotentParameterMismatch" in line and "provider_message='refused'" in line

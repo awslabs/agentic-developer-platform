@@ -294,8 +294,10 @@ async def test_replace_falls_back_through_sizes_but_never_leaves_the_workspace_d
     assert launches == [("run_instances", None, None), ("run_instances", "t3a.small", None)], launches
     operation, box, _, events = await read(controller_database)
     assert operation.status == "failed" and operation.error_class == "provider_refused:InsufficientInstanceCapacity"
-    assert box.status == "requested"
-    assert events == ["launch_capacity_fallback", "launch_refused"]
+    # #8223 causes 49/52/53: nothing launched, so the box retreats to the stopped machine it still has and the
+    # API may admit the next Replace without anyone editing rows; the failed operation stays as the record.
+    assert (box.status, box.observed_state, box.desired_state, box.machine_generation) == ("stopped", "stopped", "stopped", 1)
+    assert events == ["launch_capacity_fallback", "launch_refused", "replace_retreated"]
 
 
 @pytest.mark.asyncio
@@ -308,9 +310,10 @@ async def test_replace_with_no_approved_subnet_in_the_disk_zone_fails_without_a_
     )
     assert await LAUNCH.reconcile_setup(controller_database, ec2, "replace", "worker", elsewhere)
     assert not [call for call in ec2.calls if call[0] == "run_instances"]
-    operation, _, _, events = await read(controller_database)
+    operation, box, replacement, events = await read(controller_database)
     assert operation.status == "failed" and operation.error_class == "workspace_zone_unavailable"
-    assert events == ["launch_refused"]
+    assert events == ["launch_refused", "replace_retreated"]
+    assert box.status == "stopped" and box.machine_generation == 1 and replacement is None
 
 
 @pytest.mark.asyncio
@@ -341,3 +344,144 @@ async def test_replace_finds_the_stopped_machine_across_a_generation_consumed_by
         box = await db.get(DevBox, "box")
     assert operation.status == "succeeded" and box.status == "running"
     assert ec2.volume["Attachments"][0]["InstanceId"] == "i-replacement"
+
+
+# --- #8223 causes 52/53: a full subnet is a definite refusal, a failed launch retreats, superseded machines retire --
+
+def _machine_from_launch(kwargs, instance_id="i-replacement"):
+    tags = kwargs["TagSpecifications"][0]["Tags"]
+    interfaces = kwargs.get("NetworkInterfaces")
+    return {"InstanceId": instance_id, "ClientToken": kwargs["ClientToken"], "State": {"Name": "running"}, "Tags": tags,
+            "PrivateIpAddress": "10.4.0.9", "Placement": {"AvailabilityZone": "us-east-1a"},
+            "SubnetId": interfaces[0]["SubnetId"] if interfaces else "subnet-a"}
+
+
+class ExhaustedSubnetEC2(WorkspaceEC2):
+    """RunInstances answers InsufficientFreeAddressesInSubnet `refusals` times, then launches; terminations are recorded."""
+
+    def __init__(self, refusals, **kwargs):
+        super().__init__(**kwargs)
+        self.refusals = refusals
+        self.terminated = []
+
+    def run_instances(self, **kwargs):
+        from botocore.exceptions import ClientError
+
+        interfaces = kwargs.get("NetworkInterfaces")
+        self.calls.append(("run_instances", kwargs.get("InstanceType"), interfaces[0]["SubnetId"] if interfaces else None))
+        if self.refusals > 0:
+            self.refusals -= 1
+            message = "There are not enough free addresses in subnet 'subnet-a' to satisfy the requested number of instances."
+            raise ClientError({"Error": {"Code": "InsufficientFreeAddressesInSubnet", "Message": message}}, "RunInstances")
+        self.instances["i-replacement"] = _machine_from_launch(kwargs)
+        return {"Instances": [self.instances["i-replacement"]]}
+
+    def terminate_instances(self, **kwargs):
+        self.terminated.extend(kwargs["InstanceIds"])
+        for instance_id in kwargs["InstanceIds"]:
+            self.instances[instance_id]["State"] = {"Name": "terminated"}
+        return {}
+
+
+async def _admit_next_replace(factory, generation):
+    """What the API does when it admits a Replace on a stopped box: new owner generation, box requested."""
+    async with factory() as db:
+        box = await db.get(DevBox, "box")
+        assert (box.status, box.observed_state, box.desired_state) == ("stopped", "stopped", "stopped"), "retreat left the box admissible"
+        box.machine_generation, box.status, box.observed_state, box.desired_state = generation, "requested", "unknown", "running"
+        scope = dict(box_id="box", user_id="example-owner", org_id="example-org", deployment_id="example-deployment")
+        db.add(DevBoxOperation(id=f"replace-{generation}", **scope, machine_generation=generation, action="replace", status="pending",
+                               idempotency_key=f"replace-key-{generation}", request_digest=f"digest-{generation}", actor_user_id="example-owner",
+                               provider_token="c" * 64, progress="admitted", retries=0))
+        await db.commit()
+
+
+@pytest.mark.asyncio
+async def test_full_subnet_is_a_definite_refusal_the_box_retreats_from_and_the_next_replace_succeeds(controller_database, caplog):
+    """#8223 causes 52/53 (dev 2026-10-22): the launch subnet had no free address. EC2 refused every send with
+    InsufficientFreeAddressesInSubnet, the controller read it as `provider_unknown` (code and message dropped),
+    ended `launch_unconfirmed` after the retry bound and left the box `requested` with no machine, which the API
+    then refused to replace again. Now: the code is a capacity refusal (fallback within the disk's zone, then a
+    fast failure that names it), the box retreats to its stopped machine, and the next Replace is admissible and
+    launches when the subnet has an address again."""
+    import logging
+
+    await admit_replace(controller_database, progress="admitted", target_recorded=None)
+    ec2 = ExhaustedSubnetEC2(refusals=5, attached_to=None, replacement_visible=False)
+    with caplog.at_level(logging.INFO, logger=LAUNCH.__name__):
+        assert await LAUNCH.reconcile_setup(controller_database, ec2, "replace", "worker", ZONED_TEMPLATE)
+    launches = [call for call in ec2.calls if call[0] == "run_instances"]
+    assert launches == [("run_instances", None, None), ("run_instances", "t3a.small", None)], "both sizes in the disk's zone, never subnet-b"
+    operation, box, replacement, events = await read(controller_database)
+    assert operation.status == "failed" and operation.error_class == "provider_refused:InsufficientFreeAddressesInSubnet"
+    assert events == ["launch_capacity_fallback", "launch_refused", "replace_retreated"]
+    assert (box.status, box.observed_state, box.desired_state, box.machine_generation) == ("stopped", "stopped", "stopped", 1)
+    assert box.auth_readiness in ("unknown", "fenced"), "the API admits a Replace only in these readiness states"
+    assert replacement is None, "the generation that never launched leaves no machine row"
+    lines = [record.getMessage() for record in caplog.records if "operation_id=replace " in record.getMessage()]
+    line = next(text for text in lines if "status=failed" in text)
+    assert "provider_code=InsufficientFreeAddressesInSubnet" in line and "not enough free addresses" in line
+    assert ec2.refusals == 3
+
+    # The owner generation counter moved on (the API advances it per attempt); the previous machine is at 1.
+    await _admit_next_replace(controller_database, 3)
+    ec2.refusals = 0
+    for _ in range(4):
+        await LAUNCH.reconcile_setup(controller_database, ec2, "replace-3", "worker", ZONED_TEMPLATE)
+    async with controller_database() as db:
+        operation = await db.get(DevBoxOperation, "replace-3")
+        box = await db.get(DevBox, "box")
+        machines = {row.machine_generation: row for row in await db.scalars(select(DevBoxInstance))}
+    assert operation.status == "succeeded" and box.status == "running" and box.machine_generation == 3
+    assert machines[3].provider_instance_id == "i-replacement" and machines[1].observed_state == "stopped"
+    assert ec2.volume["Attachments"][0]["InstanceId"] == "i-replacement"
+
+
+@pytest.mark.asyncio
+async def test_superseded_machine_is_retired_once_the_new_generation_is_verified_ready(controller_database):
+    """#8223 cause 53: the machine a Replace detached the disk from stayed `stopped` forever, holding a subnet
+    address and billing; six of them exhausted the box's subnet. Retirement runs only after readiness, only for
+    generations below the box's, with the release path's ownership checks, and exactly once."""
+    from controller.cleanup import retire_superseded_instances
+
+    await admit_replace(controller_database, progress="attachment_requested", target_recorded=True)
+    ec2 = ExhaustedSubnetEC2(refusals=0, attached_to="i-replacement")
+    assert await reconcile(controller_database, ec2, "worker")
+    operation, box, _, _ = await read(controller_database)
+    assert operation.status == "succeeded" and box.status == "running"
+
+    # Not before the host is verified: readiness is still pending.
+    assert await retire_superseded_instances(controller_database, ec2, "example-deployment") == 0
+    assert ec2.terminated == []
+
+    async with controller_database.begin() as db:
+        (await db.get(DevBox, "box")).auth_readiness = "ready"
+    assert await retire_superseded_instances(controller_database, ec2, "example-deployment") == 1
+    assert ec2.terminated == ["i-previous"], "only the superseded machine, never the current one"
+    async with controller_database() as db:
+        previous = await db.scalar(select(DevBoxInstance).where(DevBoxInstance.machine_generation == 1))
+        current = await db.scalar(select(DevBoxInstance).where(DevBoxInstance.machine_generation == 2))
+        events = list(await db.scalars(select(DevBoxEvent.event_type).order_by(DevBoxEvent.created_at)))
+    assert previous.observed_state == "terminated" and current.observed_state == "running"
+    assert "superseded_machine_retired" in events
+    assert ec2.volume["Attachments"][0]["InstanceId"] == "i-replacement", "the workspace disk is untouched"
+    # Idempotent: a terminated row is no longer a candidate.
+    assert await retire_superseded_instances(controller_database, ec2, "example-deployment") == 0
+    assert ec2.terminated == ["i-previous"]
+
+
+@pytest.mark.asyncio
+async def test_retirement_refuses_a_machine_whose_tags_no_longer_match_the_box(controller_database):
+    await admit_replace(controller_database, progress="attachment_requested", target_recorded=True)
+    ec2 = ExhaustedSubnetEC2(refusals=0, attached_to="i-replacement")
+    assert await reconcile(controller_database, ec2, "worker")
+    async with controller_database.begin() as db:
+        (await db.get(DevBox, "box")).auth_readiness = "ready"
+    ec2.instances["i-previous"]["Tags"] = tags(1, **{"adp:box-id": "another-box"})
+    from controller.cleanup import retire_superseded_instances
+
+    assert await retire_superseded_instances(controller_database, ec2, "example-deployment") == 0
+    assert ec2.terminated == []
+    async with controller_database() as db:
+        previous = await db.scalar(select(DevBoxInstance).where(DevBoxInstance.machine_generation == 1))
+    assert previous.observed_state == "stopped"

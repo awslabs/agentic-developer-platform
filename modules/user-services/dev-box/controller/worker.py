@@ -29,7 +29,7 @@ from src.shared.models.dev_box import (
 )
 from src.shared.models.onboarding import TenantMembership
 
-from controller.cleanup import reconcile_release
+from controller.cleanup import reconcile_release, retire_superseded_instances
 from controller.identity import (
     reconcile_enrollment,
     reconcile_expired_enrollment,
@@ -715,6 +715,9 @@ async def scan_once(
                 instance_id,
                 launch_template=launch_template,
             )
+    # #8223 cause 53: machines a verified-ready box has replaced are retired so they stop holding
+    # subnet addresses and billing; the current generation and the workspace disk are never touched.
+    await retire_superseded_instances(session_factory, ec2, deployment_id)
     return (
         len(operations)
         + len(revoked_box_ids)
