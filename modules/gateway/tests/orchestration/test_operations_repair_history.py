@@ -2,19 +2,117 @@
 
 # ruff: noqa: F811
 import copy
-from datetime import UTC, datetime
+import json
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import select
 
 from src.orchestration import operations_agent_recovery as recovery
+from src.orchestration.continuation import digest
 from src.orchestration.execution_policy import stamp_policy
 from src.orchestration.models import OrchestrationAcceptedPlan, OrchestrationAction, OrchestrationDecision, OrchestrationExecution
 from src.orchestration.operations_repair import repair_revisions
 from src.orchestration.policy_admission import AdmissionInputs
+from src.orchestration.shared_retry import CONTRACT, KIND, apply_retry_limit, effective_shared_retry
 from tests.orchestration.test_operations_agent_recovery import accept, pending  # noqa: F401
 from tests.orchestration.test_operations_continuation import engine, reporting, retained, session, session_factory, work  # noqa: F401
+
+
+@pytest.mark.parametrize("invalid", [None, "receipt", "supplement", "unsettled", "pending", "owner", "current_cycle"])
+async def test_same_plan_retry_increase_preserves_completed_native_repair(session, retained, work, monkeypatch, invalid):
+    ctx = retained
+    draft = ctx.policy.model_copy(deep=True)
+    draft.policy_id = draft.policy_hash = draft.principal_id = None
+    base = stamp_policy(draft, principal_id=ctx.policy.principal_id, org_id=ctx.node.org_id)
+    plan = await session.scalar(select(OrchestrationAcceptedPlan).where(OrchestrationAcceptedPlan.flow_id == ctx.node.flow_id))
+    plan.plan_document = {
+        "execution_policy": base.model_dump(mode="json"),
+        "execution_continuation": {"mode": "shared_worker_role", "contract_version": 1},
+    }
+    plan.plan_hash = digest(plan.plan_document)
+    now = datetime.now(UTC)
+    # Both supplements belong to the same accepted plan. Only the first existed
+    # when the previous native worker recorded its merge.
+    for limit, seconds in ((6, -2), (10, 0)):
+        session.add(
+            OrchestrationDecision(
+                id=f"retry-{limit}",
+                org_id=ctx.node.org_id,
+                flow_id=ctx.node.flow_id,
+                kind=KIND,
+                actor_kind="service" if invalid == "supplement" and limit == 6 else "human",
+                actor_id=base.principal_id,
+                actor_role="platform_admin",
+                created_at=now + timedelta(seconds=seconds),
+                reason=json.dumps(
+                    {
+                        "contract": CONTRACT,
+                        "flow_id": plan.flow_id,
+                        "plan_version": plan.version,
+                        "plan_hash": plan.plan_hash,
+                        "original_policy_hash": base.policy_hash,
+                        "principal_id": base.principal_id,
+                        "max_attempts_per_node": limit,
+                    }
+                ),
+            )
+        )
+    recorded = apply_retry_limit(base, 6, "retry-6")
+    pins = {"source_revision": "a" * 40, "definition_revision": "b" * 40, "default_branch": "main"}
+    session.add(
+        OrchestrationAction(
+            org_id=ctx.node.org_id,
+            execution_id=ctx.row.id,
+            kind="operations_repair_merge",
+            status="succeeded",
+            attempt=3,
+            operation_key="operations-repair:77:" + "c" * 40,
+            receipt_ref="github/aws-e/adp/pull/77",
+            created_at=now - timedelta(seconds=1),
+            detail={
+                "pull_number": 77,
+                "head": "c" * 40,
+                "merge_sha": "d" * 40,
+                "repository": "aws-e/adp",
+                "default_branch": "main",
+                "policy_hash": "f" * 64 if invalid == "receipt" else recorded.policy_hash,
+                "workflows": ["deploy.yml"],
+                "repair_paths": sorted(recorded.repair_paths),
+                "before_source_revision": pins["source_revision"],
+                "before_definition_revision": pins["definition_revision"],
+                "claim_generation": ctx.row.claim_generation,
+                "run_id": ctx.report.run_id,
+            },
+        )
+    )
+    assert not (ctx.row.handoff_receipt_ref or "").startswith("operations-agent-return:")
+    if invalid == "unsettled":
+        ctx.row.status = "runnable"
+    if invalid == "pending":
+        ctx.row.pending_action_key = "unsettled-action"
+    await session.flush()
+    current = await effective_shared_retry(session, plan, base)
+    assert current.limits.max_attempts_per_node == 10
+    if invalid == "owner":
+        current.principal_id = "other"
+    monkeypatch.setattr("src.orchestration.operations_repair.load_in_force_policy", AsyncMock(return_value=AdmissionInputs(current, 1)))
+    result = await repair_revisions(
+        session,
+        node_id=ctx.node.id,
+        org_id=ctx.node.org_id,
+        plan_version=1,
+        cycle=3 if invalid == "current_cycle" else 4,
+        pins=pins,
+        contract=work.contract,
+        require_merged=True,
+    )
+    assert result == (None if invalid else {**pins, "source_revision": "d" * 40, "definition_revision": "d" * 40})
+    assert ctx.node.attempts == 3
+    assert current.limits.max_attempts_per_node == 10
+    assert current.limits.max_spend_usd == base.limits.max_spend_usd
+    assert current.limits.max_concurrent_actions == base.limits.max_concurrent_actions
 
 
 @pytest.mark.parametrize("invalid", [None, "owner", "removed_path", "credential", "workflow", "unaccepted", "unsettled", "receipt"])

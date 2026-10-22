@@ -110,7 +110,6 @@ async def repair_revisions(session, *, node_id, org_id, plan_version, cycle, pin
             if receipt_policy is None:
                 return None
         previous_execution = execution
-        previous_policy = receipt_policy
         detail = row.detail or {}
         policy_matches = detail.get("policy_hash") == receipt_policy.policy_hash
         if not policy_matches and (execution.handoff_receipt_ref or "").startswith("operations-agent-return:"):
@@ -126,6 +125,15 @@ async def repair_revisions(session, *, node_id, org_id, plan_version, cycle, pin
                 and detail.get("policy_hash") == closure["policy"]["policy_hash"]
                 and verified_limits_increased(closure["policy"], receipt_policy)
             )
+        if not policy_matches and execution.accepted_plan_version == plan_version and execution.cycle < cycle:
+            # Limit supplements can change policy identity without a new plan.
+            # A completed native repair retains only the authority verified at
+            # its receipt time; current-cycle effects still need current policy.
+            receipt_policy = await historical_repair_policy(session, node=node, execution=execution, action=row, contract=contract, current=policy)
+            if receipt_policy is None:
+                return None
+            policy_matches = detail.get("policy_hash") == receipt_policy.policy_hash
+        previous_policy = receipt_policy
         sha = detail.get("merge_sha")
         pull = detail.get("pull_number")
         head = detail.get("head")
