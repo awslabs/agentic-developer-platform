@@ -437,7 +437,10 @@ class Writers:
             try:
                 # The complete scan still refuses unknown processes before a
                 # managed ordinary init is allowed to consume the wait budget.
-                managed, pods = self.inspect(snapshot, allow_starting_init=verify_only)
+                # Initial instrumentation can still be running when deployment
+                # begins, before we patch auxiliary images. Wait for it under
+                # the same deadline as rollout; preview remains an immediate read.
+                managed, pods = self.inspect(snapshot, allow_starting_init=not preview)
                 break
             except WriterStartupPendingError:
                 if time.monotonic() >= deadline:
@@ -472,8 +475,6 @@ class Writers:
             for name, deployment in managed.items():
                 if name != PRIMARY:
                     expected_specs[name] = self.patch(deployment)
-        if not verify_only:
-            deadline = time.monotonic() + self.timeout
         while True:
             try:
                 managed, pods = self.inspect(self.snapshot(), allow_starting_init=True)
