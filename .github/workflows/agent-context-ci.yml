@@ -103,7 +103,7 @@ jobs:
           # so the drift was invisible. 1.29.0 is the last release exporting it.
           pip install pytest pytest-asyncio httpx respx pydantic pydantic-settings asgi-lifespan \
             boto3 sqlalchemy fastapi 'mcp<2' requests pyyaml uvicorn defusedxml \
-            psycopg2-binary python-hcl2 neo4j python-ulid \
+            psycopg2-binary pgserver python-hcl2 neo4j python-ulid \
             opentelemetry-sdk opentelemetry-exporter-otlp \
             opentelemetry-sdk-extension-aws opentelemetry-propagator-aws-xray \
             'playwright==1.63.0'

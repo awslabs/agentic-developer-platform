@@ -478,14 +478,17 @@ async def _list_repos(
                         return await _list_repos_s3_fallback(s3_client, bucket)
 
                     # Step 2: fetch capabilities from index_run_stages
-                    # Get the LATEST row per (repo, stage) with status in
-                    # ('verified', 'skipped') — these represent the final state.
+                    # A cache hit preserves the prior verified artifact and its
+                    # metrics; it must not turn an available capability off.
+                    # Disabled/not-applicable skips still determine readiness.
                     cur.execute(
                         """
                         SELECT DISTINCT ON (repo, stage)
                             repo, stage, status, metrics
                         FROM index_run_stages
                         WHERE status IN ('verified', 'skipped')
+                          AND (status != 'skipped'
+                               OR error IS DISTINCT FROM 'already verified at current SHA')
                         ORDER BY repo, stage, completed_at DESC NULLS LAST
                         """
                     )
@@ -1096,6 +1099,8 @@ async def _get_info(
                                 stage, status, metrics
                             FROM index_run_stages
                             WHERE repo = %s AND status IN ('verified', 'skipped')
+                              AND (status != 'skipped'
+                                   OR error IS DISTINCT FROM 'already verified at current SHA')
                             ORDER BY stage, completed_at DESC NULLS LAST
                             """,
                             (repo_name,),

@@ -138,6 +138,9 @@ RUN python /opt/deepwiki-security/install-proxy-client.py
 COPY openai_chat.py /app/api/chat/openai_chat.py
 COPY install-chat-stream.py /opt/deepwiki-security/install-chat-stream.py
 RUN python /opt/deepwiki-security/install-chat-stream.py
+COPY github_clone.py /app/api/github_clone.py
+COPY install-github-clone.py /opt/deepwiki-security/install-github-clone.py
+RUN python /opt/deepwiki-security/install-github-clone.py
 
 # Override default config with our LiteLLM-proxy-aware configs
 # These point the "openai" provider at our LiteLLM proxy which routes to Bedrock
