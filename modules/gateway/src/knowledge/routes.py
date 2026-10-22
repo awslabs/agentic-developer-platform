@@ -63,7 +63,7 @@ from src.shared.identity import resolve_canonical_user_id
 
 logger = logging.getLogger("bedrockgateway.knowledge.routes")
 
-_router = APIRouter(prefix="/api/agent-context/assets", tags=["knowledge-assets"])
+_router = APIRouter(prefix="/agent-context/assets", tags=["knowledge-assets"])
 _cli_router = APIRouter(prefix="/agent-context/assets", tags=["knowledge-assets"])
 
 # ---------------------------------------------------------------------------
@@ -1153,7 +1153,11 @@ def _json_dumps(obj: dict[str, Any]) -> str:
 
 _legacy_router = _router
 _router = APIRouter()
+# The gateway ingress strips its outer /api prefix. Native clients send
+# /api/agent-context/assets; older UI clients send /api/api/agent-context/assets.
+# Mount the same handlers at both paths so authorization and behavior stay equal.
 _router.include_router(_legacy_router)
+_router.include_router(_legacy_router, prefix="/api")
 _router.include_router(_cli_router)
 
 if os.environ.get("AGENT_CONTEXT_ENABLED", "").lower() == "true":

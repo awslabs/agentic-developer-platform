@@ -213,6 +213,21 @@ describe('AssetStatusChips', () => {
     ).toBeInTheDocument();
   });
 
+  it.each(['doc', 'url'])('shows relevant ingestion stages for a %s asset', async (assetType) => {
+    mockGetAssetStatus.mockResolvedValue({
+      ...fullStatusResponse,
+      stages: [
+        { ...fullStatusResponse.stages[0], stage: 'fetch' },
+        { ...fullStatusResponse.stages[0], stage: 's3_upload' },
+      ],
+    });
+    render(<AssetStatusChips assetId="document-001" assetType={assetType} />);
+    expect(await screen.findByTestId('stage-chip-fetch')).toHaveTextContent('Fetch');
+    expect(screen.getByTestId('stage-chip-s3_upload')).toHaveTextContent('Content storage');
+    expect(screen.queryByTestId('stage-chip-clone')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('stage-chip-cgc_structural')).not.toBeInTheDocument();
+  });
+
   it('renders 4-state chips: verified, failed, skipped, not-available', async () => {
     mockGetAssetStatus.mockResolvedValue(fullStatusResponse);
 
@@ -221,18 +236,18 @@ describe('AssetStatusChips', () => {
       expect(screen.getByTestId('asset-status-chips')).toBeInTheDocument();
     });
 
-    // Verified stages render with ✓
+    // Status remains readable to assistive technology alongside decorative icons.
     const cloneChip = screen.getByTestId('stage-chip-clone');
-    expect(cloneChip).toHaveTextContent('✓');
+    expect(cloneChip).toHaveTextContent('verified:');
     expect(cloneChip).toHaveTextContent('Clone');
 
     const codeGraphChip = screen.getByTestId('stage-chip-cgc_structural');
-    expect(codeGraphChip).toHaveTextContent('✓');
+    expect(codeGraphChip).toHaveTextContent('verified:');
     expect(codeGraphChip).toHaveTextContent('Code Graph');
 
-    // Failed stage renders with ✗
+    // Failed stage has an accessible status label.
     const wikiChip = screen.getByTestId('stage-chip-deepwiki');
-    expect(wikiChip).toHaveTextContent('✗');
+    expect(wikiChip).toHaveTextContent('failed:');
     expect(wikiChip).toHaveTextContent('Wiki');
 
     // Skipped stage renders with "skipped" label

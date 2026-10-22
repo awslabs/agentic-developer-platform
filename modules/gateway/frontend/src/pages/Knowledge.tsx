@@ -10,6 +10,7 @@ import { Tabs, TabsList, Tab, TabPanel } from '@/components/ui/Tabs';
 import { AddAssetDialog } from '@/components/knowledge/AddAssetDialog';
 import { BulkUploadDialog } from '@/components/knowledge/BulkUploadDialog';
 import { AssetStatusChips } from '@/components/knowledge/AssetStatusChips';
+import { AssetTypeIcon } from '@/components/knowledge/AssetTypeIcon';
 import { listAssets, getAssetDetail, deleteAsset, reindexAsset } from '@/services/knowledge';
 import { useToast } from '@/contexts/ToastContext';
 import type { KnowledgeAsset, AssetQuotaInfo } from '@/types';
@@ -21,6 +22,8 @@ import type { KnowledgeAsset, AssetQuotaInfo } from '@/types';
 function statusVariant(status: string): 'success' | 'warning' | 'danger' | 'info' | 'default' {
   switch (status) {
     case 'indexed':
+    case 'complete':
+    case 'completed':
       return 'success';
     case 'queued':
     case 'indexing':
@@ -31,19 +34,6 @@ function statusVariant(status: string): 'success' | 'warning' | 'danger' | 'info
       return 'warning';
     default:
       return 'default';
-  }
-}
-
-function assetTypeIcon(type: string): string {
-  switch (type) {
-    case 'repo':
-      return '📦';
-    case 'url':
-      return '🔗';
-    case 'doc':
-      return '📄';
-    default:
-      return '📁';
   }
 }
 
@@ -291,9 +281,7 @@ export default function Knowledge() {
                     }}
                   >
                     <div className="flex items-center gap-2">
-                      <span className="text-base" aria-hidden="true">
-                        {assetTypeIcon(asset.assetType)}
-                      </span>
+                      <AssetTypeIcon type={asset.assetType} />
                       <span className="min-w-0 flex-1 truncate text-sm font-medium text-gray-900 dark:text-white">
                         {asset.displayName || asset.sourceRef}
                       </span>

@@ -123,7 +123,7 @@ RUN pip install --no-cache-dir \
     boto3 \
     gremlinpython \
     opensearch-py \
-    markitdown \
+    "markitdown[pdf,docx,pptx]" \
     PyJWT[crypto] \
     pydantic-settings \
     psycopg2-binary \
@@ -137,7 +137,9 @@ RUN pip install --no-cache-dir \
     opentelemetry-exporter-otlp-proto-grpc>=1.20.0 \
     opentelemetry-sdk-extension-aws>=2.0.0 \
     opentelemetry-propagator-aws-xray>=1.0.0 \
-    && pip check && rm -rf /tmp/upstream /tmp/patched /tmp/patch-codegraph-wheel.py
+    && pip check \
+    && python -c "import pdfminer.high_level, mammoth, pptx" \
+    && rm -rf /tmp/upstream /tmp/patched /tmp/patch-codegraph-wheel.py
 
 # Download Amazon RDS/Neptune CA bundle for TLS verification (#2224)
 RUN curl -fsSL -o /etc/ssl/certs/rds-global-bundle.pem \

@@ -1,7 +1,7 @@
 /**
  * Add Asset Dialog — modal for adding repos, URLs, or docs.
  *
- * Issue #1794 (Story E of E10 #1736): repo picker + URL input + doc placeholder.
+ * Repo picker, public URLs, and documents in authorized S3 locations.
  * Repo picker powered by GET /api/agent-context/github/accessible-repos (PR #1907).
  */
 
@@ -41,7 +41,8 @@ export function AddAssetDialog({ isOpen, onClose, onAssetAdded, scope }: AddAsse
   const [urlInput, setUrlInput] = useState('');
   const [urlDisplayName, setUrlDisplayName] = useState('');
 
-  // Doc input state (placeholder)
+  // Existing S3 document input state
+  const [docSource, setDocSource] = useState('');
   const [docName, setDocName] = useState('');
 
   const searchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -90,6 +91,7 @@ export function AddAssetDialog({ isOpen, onClose, onAssetAdded, scope }: AddAsse
       setUrlInput('');
       setUrlDisplayName('');
       setDocName('');
+      setDocSource('');
       setIsSubmitting(false);
     }
   }, [isOpen]);
@@ -144,15 +146,15 @@ export function AddAssetDialog({ isOpen, onClose, onAssetAdded, scope }: AddAsse
           scope,
         });
       } else if (activeTab === 'doc') {
-        if (!docName.trim()) {
-          setError('Please enter a document name');
+        if (!/^s3:\/\/[^/\s]+\/[^\s]+$/.test(docSource.trim())) {
+          setError('Enter an S3 document URI, e.g. s3://bucket/path/document.pdf');
           setIsSubmitting(false);
           return;
         }
         await createAsset({
           asset_type: 'doc',
-          source_ref: `doc://${docName.trim()}`,
-          display_name: docName.trim(),
+          source_ref: docSource.trim(),
+          display_name: docName.trim() || undefined,
           scope,
         });
       }
@@ -281,18 +283,26 @@ export function AddAssetDialog({ isOpen, onClose, onAssetAdded, scope }: AddAsse
           </div>
         </TabPanel>
 
-        {/* Doc input (placeholder for future file upload) */}
+        {/* Register an existing document; source authorization is enforced by the API. */}
         <TabPanel value="doc">
           <div className="space-y-3">
             <Input
-              placeholder="Document name"
+              id="knowledge-document-source"
+              placeholder="s3://bucket/path/document.pdf"
+              value={docSource}
+              onChange={(e) => setDocSource(e.target.value)}
+              label="S3 document URI"
+            />
+            <Input
+              placeholder="Optional display name"
               value={docName}
+              id="knowledge-document-name"
               onChange={(e) => setDocName(e.target.value)}
-              label="Document Name"
+              label="Display Name"
             />
             <p className="text-xs text-gray-500 dark:text-gray-400">
-              Document upload will be available in a future release. For now, enter a name to
-              register a placeholder.
+              Use a document already stored in your authorized S3 location. To add a web page,
+              use the URL tab. File upload from your device is not yet available.
             </p>
           </div>
         </TabPanel>

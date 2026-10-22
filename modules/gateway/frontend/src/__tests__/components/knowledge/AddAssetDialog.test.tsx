@@ -91,4 +91,29 @@ describe('AddAssetDialog — public repo by URL', () => {
     });
     expect(mockCreateAsset).not.toHaveBeenCalled();
   });
+
+  it('registers an existing S3 document with an optional display name', async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    await user.click(screen.getByRole('tab', { name: 'Document' }));
+    await user.type(screen.getByLabelText('S3 document URI'), 's3://example-documents/manual.pdf');
+    await user.type(screen.getByLabelText('Display Name'), 'Technical manual');
+    await user.click(screen.getByRole('button', { name: /add asset/i }));
+    expect(mockCreateAsset).toHaveBeenCalledWith({
+      asset_type: 'doc', source_ref: 's3://example-documents/manual.pdf',
+      display_name: 'Technical manual', scope: 'tenant',
+    });
+  });
+
+  it.each(['', 'doc://manual', 'https://example.com/manual.pdf', 's3://bucket']) (
+    'rejects an unusable document source: %s', async (source) => {
+      const user = userEvent.setup();
+      renderDialog();
+      await user.click(screen.getByRole('tab', { name: 'Document' }));
+      if (source) await user.type(screen.getByLabelText('S3 document URI'), source);
+      await user.click(screen.getByRole('button', { name: /add asset/i }));
+      expect(screen.getByText(/Enter an S3 document URI/)).toBeInTheDocument();
+      expect(mockCreateAsset).not.toHaveBeenCalled();
+    },
+  );
 });

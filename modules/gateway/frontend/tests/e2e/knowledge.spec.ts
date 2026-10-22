@@ -252,7 +252,7 @@ test.describe('Knowledge page', () => {
     await expect(page.getByText('repo', { exact: true })).toBeVisible();
     await expect(page.getByText('Reindex')).toBeVisible();
     await expect(page.getByText('Remove')).toBeVisible();
-    await expect(page.getByTestId('stage-chip-clone')).toContainText('✓');
+    await expect(page.getByTestId('stage-chip-clone')).toContainText('verified:');
     await expect(page.getByTestId('stage-metrics-clone')).toContainText('150 files');
     await expect(page.getByText('Not yet indexed')).toHaveCount(0);
   });
@@ -297,6 +297,23 @@ test.describe('Knowledge page', () => {
 
     // Dialog should close (submit successful)
     await expect(page.getByRole('dialog')).not.toBeVisible();
+  });
+
+  test('registers an S3 document from the Document tab', async ({ page }) => {
+    await injectAuth(page);
+    await mockAssetsApi(page);
+    await page.goto(`${BASE_URL}/knowledge`);
+    await page.getByRole('button', { name: 'Add Asset', exact: true }).click();
+    await page.getByRole('tab', { name: 'Document', exact: true }).click();
+    await page.getByLabel('S3 document URI').fill('s3://example-documents/manual.pdf');
+    await page.getByLabel('Display Name').fill('Technical manual');
+    const submission = page.waitForRequest((request) =>
+      request.method() === 'POST' && request.url().endsWith('/agent-context/assets'));
+    await page.getByRole('dialog').getByRole('button', { name: 'Add Asset', exact: true }).click();
+    expect((await submission).postDataJSON()).toMatchObject({
+      asset_type: 'doc', source_ref: 's3://example-documents/manual.pdf', display_name: 'Technical manual',
+    });
+    await expect(page.getByRole('dialog')).toBeHidden();
   });
 
   test('shows quota info in left rail', async ({ page }) => {

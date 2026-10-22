@@ -229,7 +229,7 @@ describe('Knowledge Page', () => {
     renderKnowledge();
     await user.click(await screen.findByText('acme/my-service'));
 
-    expect(await screen.findByTestId('stage-chip-clone')).toHaveTextContent('✓');
+    expect(await screen.findByTestId('stage-chip-clone')).toHaveTextContent('verified:');
     expect(screen.getByTestId('stage-metrics-clone')).toHaveTextContent('50 files');
     expect(screen.queryByText('Not yet indexed')).not.toBeInTheDocument();
     expect(screen.queryByTestId('polling-indicator')).not.toBeInTheDocument();

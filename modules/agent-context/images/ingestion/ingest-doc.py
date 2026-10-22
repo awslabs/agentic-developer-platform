@@ -408,6 +408,8 @@ def ingest_document(
         "tags": tags,
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "steps": {},
+        # Fetch/conversion failures return early, before the final status calculation.
+        "status": "failed",
     }
 
     try:
@@ -570,7 +572,9 @@ def main():
 
     print(json.dumps(result, indent=2))
 
-    if result.get("status") == "failed":
+    # The queue worker treats exit zero as complete. Refused, partial, and
+    # incomplete results must not be advertised as successfully ingested.
+    if result.get("status") != "complete":
         sys.exit(1)
 
 

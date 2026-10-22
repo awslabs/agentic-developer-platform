@@ -4,6 +4,7 @@ import { Permission } from '@/types';
 import { useFeatures } from '@/hooks/useFeatures';
 import { GITLAB_PATH, handleGitlabSsoClick } from '@/services/gitlabSso';
 import { handleCrewDashboardClick } from '@/services/crewDashboard';
+import { LineIcon } from '@/components/ui/LineIcon';
 
 interface NavItem {
   to: string;
@@ -38,9 +39,9 @@ const iconPaths: Record<string, string> = {
 
 function NavIcon({ icon }: { icon: string }) {
   return (
-    <svg className="blueprint-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <LineIcon className="blueprint-nav-icon">
       <path d={iconPaths[icon] ?? iconPaths['📊']} />
-    </svg>
+    </LineIcon>
   );
 }
 

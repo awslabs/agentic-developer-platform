@@ -27,6 +27,35 @@ from tests.knowledge.conftest import (
     FakeTokenContext,
 )
 
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("prefix", ["/agent-context/assets", "/api/agent-context/assets"])
+async def test_asset_list_available_to_native_and_legacy_clients(make_client, prefix):
+    db = FakeAsyncSession()
+    db.execute_results = [FakeResult(scalar_val=0), FakeResult(rows=[])]
+    async with make_client(db) as client:
+        response = await client.get(prefix)
+    assert response.status_code == 200
+    assert response.json()["items"] == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("prefix", ["/agent-context/assets", "/api/agent-context/assets"])
+async def test_native_and_legacy_registration_enforce_scope(make_client, fake_user, prefix):
+    db = FakeAsyncSession()
+    async with make_client(db, fake_user) as client:
+        response = await client.post(
+            prefix,
+            json={
+                "asset_type": "repo",
+                "source_ref": "https://github.com/acme/my-service",
+                "scope": "tenant",
+            },
+        )
+    assert response.status_code == 403
+    assert not db.committed
+
+
 # ---------------------------------------------------------------------------
 # POST /api/agent-context/assets — register
 # ---------------------------------------------------------------------------
