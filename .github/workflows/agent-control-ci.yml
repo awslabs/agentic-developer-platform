@@ -152,6 +152,10 @@ on:
       - 'modules/agent-factory/agent/src/control-runtime.integration.ts'
       - 'modules/agent-factory/agent/src/control-runtime-factory.ts'
       - 'modules/agent-factory/agent/src/control-runtime-factory.test.ts'
+      - 'modules/agent-factory/agent/src/operations-story-entry.ts'
+      - 'modules/agent-factory/agent/src/operations-story-entry.test.ts'
+      - 'modules/agent-factory/agent/src/operations-story-control.ts'
+      - 'modules/agent-factory/agent/src/operations-story-control.test.ts'
       - 'modules/agent-factory/agent/src/registered-control-fixture.ts'
       - 'modules/agent-factory/agent/src/registered-control-fixture.test.ts'
       - 'modules/agent-factory/agent/src/harnesses/**'
@@ -877,6 +881,7 @@ jobs:
             src/control-runtime-timeout.assembly.test.ts \
             src/control-runtime-steering-probe.test.ts \
             src/control-runtime-factory.test.ts src/registered-control-fixture.test.ts \
+            src/operations-story-entry.test.ts src/operations-story-control.test.ts \
             --coverage \
             --collectCoverageFrom='src/control-listener.ts' \
             --collectCoverageFrom='src/control-state.ts' \

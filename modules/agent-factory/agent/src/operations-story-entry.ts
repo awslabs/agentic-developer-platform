@@ -1,8 +1,9 @@
-import { query } from '@anthropic-ai/claude-agent-sdk';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { operationsStoryTools } from './operations-story-tools';
 import { spawnSdkWithoutAppKey } from './github-runtime-auth';
+import { operationsQuery } from './operations-story-control';
+import { isControlCancellation } from './control-runtime';
 
 export function storyPrompt(context: { title: string; workflows: string[]; issue: number }): string {
   if (typeof context.title !== 'string' || context.title.length > 300 ||
@@ -27,7 +28,7 @@ export async function main(): Promise<void> {
   let lastAssistantText = '';
   let failure = '';
   try {
-    for await (const message of query({ prompt, options: {
+    for await (const message of operationsQuery({ prompt, options: {
       model: process.env.ANTHROPIC_MODEL,
       cwd: process.env.WORK_DIR,
       tools: [],
@@ -54,8 +55,8 @@ export async function main(): Promise<void> {
   } catch (error) {
     // The SDK can throw instead of yielding an error result (including its
     // turn limit). Always leave a receipt for the engine's next attempt.
-    failure = sdkFailure(error instanceof Error ? error.message : String(error));
-    if (!outcome) outcome = failure === 'turn_limit' ? 'error_max_turns' : 'error_sdk';
+    failure = isControlCancellation(error) ? 'control_cancelled' : sdkFailure(error instanceof Error ? error.message : String(error));
+    if (!outcome) outcome = failure === 'control_cancelled' ? 'error_cancelled' : failure === 'turn_limit' ? 'error_max_turns' : 'error_sdk';
     console.error(`Operations SDK diagnostic: ${failure}`);
   }
   if (outcome !== 'success') {
