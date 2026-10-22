@@ -448,6 +448,7 @@ def ingest_document(
                     ctx.fail(f"Failed to fetch {source}")
                 tracker.finalize()
                 result["run_id"] = tracker.run_id
+                result["stage_results"] = {stage.stage: stage.status for stage in tracker.results}
             return result
         result["steps"]["fetch"] = "ok"
 
@@ -468,6 +469,7 @@ def ingest_document(
                     ctx.fail(f"Failed to convert {local_path}")
                 tracker.finalize()
                 result["run_id"] = tracker.run_id
+                result["stage_results"] = {stage.stage: stage.status for stage in tracker.results}
             return result
         result["steps"]["convert"] = "ok"
         result["markdown_length"] = len(markdown)
@@ -540,6 +542,7 @@ def ingest_document(
         try:
             tracker.finalize()
             result["run_id"] = tracker.run_id
+            result["stage_results"] = {stage.stage: stage.status for stage in tracker.results}
         except Exception as e:
             log.warning("Stage tracker finalize failed (non-fatal): %s", e)
 
@@ -570,10 +573,15 @@ def main():
         registry_asset_id=args.registry_asset_id,
     )
 
+    from ingestion_result import publish, stage_status, summarize
+
+    publish(summarize(
+        {**{k: stage_status(v) for k, v in result.get("steps", {}).items()}, **result.get("stage_results", {})} or {"ingestion": "failed"},
+        status=result.get("status"), run_id=result.get("run_id"),
+    ))
     print(json.dumps(result, indent=2))
 
-    # The queue worker treats exit zero as complete. Refused, partial, and
-    # incomplete results must not be advertised as successfully ingested.
+    # Keep the standalone CLI failure signal; the worker reads the precise result.
     if result.get("status") != "complete":
         sys.exit(1)
 

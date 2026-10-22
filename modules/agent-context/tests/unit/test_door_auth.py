@@ -68,6 +68,7 @@ def client():
             "login": request.headers.get("x-github-login"),
             "teams": request.headers.get("x-github-teams"),
             "owner": request.headers.get("x-owner-sub"),
+            "asset_owner": request.headers.get("x-asset-owner-id"),
             "run_bound": request.headers.get("x-adp-run-service"),
             "body": (await request.body()).decode(),
         }
@@ -93,12 +94,13 @@ def test_verified_claims_replace_all_asserted_identity(client, identity, path):
             "x-github-login": "victim",
             "x-github-teams": "victim/admins",
             "x-owner-sub": "victim",
+            "x-asset-owner-id": "victim",
             "x-adp-run-service": "false",
         },
     )
     assert response.status_code == 200
     assert response.json() == dict(
-        tenant="tenant-a", login="alice", teams=None, owner="", run_bound="true", body="{}"
+        tenant="tenant-a", login="alice", teams=None, owner="", asset_owner="", run_bound="true", body="{}"
     )
 
 
@@ -213,3 +215,24 @@ def test_unsigned_query_is_rejected(client, identity):
         ).status_code
         == 401
     )
+
+
+@pytest.mark.parametrize("path", ["/call", "/mcp/"])
+def test_signed_canonical_owner_does_not_change_memory_identity(client, identity, path):
+    login_subject = "11111111-1111-4111-8111-111111111111"
+    canonical_owner = "22222222-2222-4222-8222-222222222222"
+    response = client.post(path, content=b"{}", headers={
+        "x-adp-door-identity": token(identity, path, owner_sub=login_subject, asset_owner_id=canonical_owner),
+        "x-asset-owner-id": "other-user",
+    })
+    assert response.status_code == 200
+    assert response.json()["owner"] == login_subject
+    assert response.json()["asset_owner"] == canonical_owner
+
+
+@pytest.mark.parametrize("owner", [None, [], "", "../other", "owner/other", "a" * 257])
+def test_invalid_asset_owner_claim_is_refused(client, identity, owner):
+    response = client.post("/call", content=b"{}", headers={
+        "x-adp-door-identity": token(identity, asset_owner_id=owner),
+    })
+    assert response.status_code == 401

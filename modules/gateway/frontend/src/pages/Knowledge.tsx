@@ -30,6 +30,7 @@ function statusVariant(status: string): 'success' | 'warning' | 'danger' | 'info
       return 'info';
     case 'failed':
       return 'danger';
+    case 'partial':
     case 'registered':
       return 'warning';
     default:
@@ -182,7 +183,7 @@ export default function Knowledge() {
   // Determine if the selected asset is in a non-terminal state (should poll)
   const shouldPollDetail = useMemo(() => {
     if (!selectedAsset) return false;
-    const terminalStatuses = new Set(['indexed', 'failed', 'removed']);
+    const terminalStatuses = new Set(['indexed', 'complete', 'partial', 'failed', 'removed']);
     return !terminalStatuses.has(selectedAsset.status);
   }, [selectedAsset]);
 

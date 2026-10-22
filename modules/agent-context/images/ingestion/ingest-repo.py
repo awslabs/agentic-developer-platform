@@ -536,11 +536,18 @@ def deepwiki_generate(org_repo: str) -> str | None:
     Uses /chat/completions/stream — the correct DeepWiki endpoint.
     The old /api/wiki/generate endpoint does not exist (404).
     """
+    from pathlib import Path
+
+    # This pod already minted the asset's installation token. DeepWiki clones in
+    # a separate service and cannot inherit our GIT_ASKPASS environment.
+    token_path = Path("/tmp/github-token")
+    credential = token_path.read_text().strip() if token_path.is_file() else None
     try:
         resp = requests.post(
             f"{DEEPWIKI_URL}/chat/completions/stream",
             json={
                 "repo_url": f"https://github.com/{org_repo}",
+                **({"token": credential} if credential else {}),
                 "messages": [
                     {
                         "role": "user",
@@ -556,6 +563,7 @@ def deepwiki_generate(org_repo: str) -> str | None:
                 "language": "en",
                 "type": "github",
             },
+            allow_redirects=False,  # Never forward the installation credential on redirect.
             timeout=900,  # Wiki generation can take 5-15 minutes
             stream=False,  # Get full response (not SSE chunks)
         )
@@ -577,17 +585,16 @@ def deepwiki_generate(org_repo: str) -> str | None:
             return wiki_text
         else:
             log.warning(
-                "DeepWiki returned HTTP %d for %s: %s",
+                "DeepWiki returned HTTP %d for %s",
                 resp.status_code,
                 org_repo,
-                resp.text[:200],
             )
             return None
     except requests.Timeout:
         log.warning("DeepWiki timed out for %s (15 min limit)", org_repo)
         return None
     except Exception as e:
-        log.warning("DeepWiki failed for %s: %s", org_repo, e)
+        log.warning("DeepWiki failed for %s (%s)", org_repo, type(e).__name__)
         return None
 
 
@@ -2207,6 +2214,21 @@ def _ingest_repo_in_snapshot(
         except Exception:
             pass
 
+    from ingestion_result import stage_status, summarize
+
+    steps = {
+        stage: stage_status(result[key])
+        for key, stage in {
+            "clone": "clone", "zoekt_index": "zoekt_index", "embed_vectors": "embed_vectors",
+            "code_index": "cgc_structural", "s3_upload": "s3_upload", "deepwiki": "deepwiki",
+            "graphrag": "graphrag", "scip_structural": "scip_structural", "sbom_source": "sbom_source",
+        }.items()
+    }
+    if isinstance(result["graphrag"], str) and " entities," in result["graphrag"]:
+        steps["graphrag"] = "verified"
+    if tracker:
+        steps.update({stage.stage: stage.status for stage in tracker.results})
+    result["worker_result"] = summarize(steps, run_id=result.get("run_id"))
     # The outer source_snapshot context owns cleanup on success and every exit.
     return result
 
@@ -2240,7 +2262,13 @@ def main():
     # Update DynamoDB state (replaces repo-state.json)
     update_dynamo_state(args.repo, result, tags=tags)
 
+    from ingestion_result import publish, summarize
+
+    outcome = result.get("worker_result") or summarize({"clone": "failed"})
+    publish(outcome)
     print(json.dumps(result, indent=2))
+    if outcome["status"] == "failed":
+        sys.exit(1)
 
 
 if __name__ == "__main__":

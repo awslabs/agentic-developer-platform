@@ -479,7 +479,7 @@ async def reindex_asset(
         metadata["_cli_reindex_requests"] = [*receipts, receipt]
     # The signed ingestion callback persists its successful terminal state as
     # "complete"; legacy indexed rows remain eligible too.
-    if row.status not in {"indexed", "complete", "failed"}:
+    if row.status not in {"indexed", "complete", "partial", "failed"}:
         raise HTTPException(409, detail={"reason": "indexing_not_terminal"})
     reserved = await db.execute(
         text("""

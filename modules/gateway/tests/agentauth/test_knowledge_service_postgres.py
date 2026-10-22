@@ -70,7 +70,13 @@ async def sessions(pg_url, monkeypatch):  # noqa: F811 - imported pytest fixture
 
 async def test_protected_subject_resolves_only_own_tenant_link(sessions):
     async with service.locked_door_identity(RECORD, GRANT) as headers:
-        assert headers == {"x-github-login": "actual-user", "x-owner-sub": OWNER, "x-tenant-id": "tenant-one", "x-adp-run-service": "true"}
+        assert headers == {
+            "x-github-login": "actual-user",
+            "x-owner-sub": OWNER,
+            "x-asset-owner-id": "human-one",
+            "x-tenant-id": "tenant-one",
+            "x-adp-run-service": "true",
+        }
 
 
 @pytest.mark.parametrize("attack", ["other-human", "other-tenant", "inactive", "shadow", "bot", "service"])

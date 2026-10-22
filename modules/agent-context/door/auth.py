@@ -24,6 +24,7 @@ IDENTITY_HEADERS = frozenset(
         "x-github-teams",
         "x-tenant-id",
         "x-owner-sub",
+        "x-asset-owner-id",
         "x-adp-run-service",
         "x-internal-api-key",
         "x-adp-door-identity",
@@ -95,6 +96,13 @@ def verify_identity(
         r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", payload["owner_sub"]
     ):
         raise ValueError("invalid owner")
+    # Asset ownership uses canonical users.id; memory keeps the login subject.
+    # Older signed gateways omit this claim and retain their previous behavior.
+    if "asset_owner_id" in payload and (
+        not isinstance(payload["asset_owner_id"], str)
+        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._@:-]{0,255}", payload["asset_owner_id"])
+    ):
+        raise ValueError("invalid asset owner")
     return payload
 
 
@@ -209,6 +217,7 @@ async def check_request_auth(request: Request):
             "x-github-login": claims["github_login"],
             "x-tenant-id": claims["tenant_id"],
             "x-owner-sub": claims["owner_sub"],
+            "x-asset-owner-id": claims.get("asset_owner_id", claims["owner_sub"]),
             "x-adp-run-service": "true",
         }.items()
     )

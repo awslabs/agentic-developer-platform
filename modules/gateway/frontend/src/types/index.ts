@@ -641,7 +641,7 @@ export interface IndexRunDetailResponse {
 // ---------------------------------------------------------------------------
 
 /** Asset status values. */
-export type AssetStatus = 'registered' | 'queued' | 'indexing' | 'indexed' | 'failed' | 'removed';
+export type AssetStatus = 'registered' | 'queued' | 'indexing' | 'indexed' | 'complete' | 'partial' | 'failed' | 'removed';
 
 /** A single knowledge asset. */
 export interface KnowledgeAsset {

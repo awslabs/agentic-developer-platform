@@ -466,6 +466,7 @@ async def ingest_url(
         try:
             tracker.finalize()
             result["run_id"] = tracker.run_id
+            result["stage_results"] = {stage.stage: stage.status for stage in tracker.results}
         except Exception as e:
             log.warning("Stage tracker finalize failed (non-fatal): %s", e)
 
@@ -546,6 +547,14 @@ def main():
     # A refused URL is a rejected request, not a crawl outcome: writing state for
     # it would record an asset that does not exist, and update_dynamo_state_url
     # itself issues a HEAD, which is another fetch of the URL we just refused.
+    from ingestion_result import publish, summarize
+
+    uploaded, crawled = result.get("pages_uploaded", 0), result.get("pages_crawled", 0)
+    publish(summarize(
+        {"fetch": "verified" if crawled else "failed", "s3_upload": "verified" if uploaded else "failed", **result.get("stage_results", {})},
+        status="failed" if not uploaded else ("partial" if result.get("errors") else None),
+        run_id=result.get("run_id"),
+    ))
     if result.get("status") == "refused":
         print(json.dumps(result, indent=2))
         sys.exit(2)

@@ -235,6 +235,28 @@ describe('Knowledge Page', () => {
     expect(screen.queryByTestId('polling-indicator')).not.toBeInTheDocument();
   });
 
+  it('allows reindexing a partial asset and preserves its stage failures', async () => {
+    const user = userEvent.setup();
+    mockGetAssetDetail.mockResolvedValue({ ...mockAsset1, status: 'partial' });
+    vi.mocked(getAssetStatus).mockResolvedValue({
+      assetId: 'asset-001', sourceRef: mockAsset1.sourceRef, repoFound: true,
+      runId: 'run-001', runStatus: 'partial', runStartedAt: null,
+      stages: [
+        { stage: 'clone', status: 'verified', artifactRef: null, error: null,
+          startedAt: null, completedAt: null, metrics: null, workerPod: null },
+        { stage: 'deepwiki', status: 'failed', artifactRef: null, error: 'Generation failed',
+          startedAt: null, completedAt: null, metrics: null, workerPod: null },
+      ],
+    });
+    renderKnowledge();
+    await user.click(await screen.findByText('acme/my-service'));
+    expect(await screen.findByTestId('stage-chip-deepwiki')).toHaveTextContent('failed');
+    expect(screen.getByRole('button', { name: /reindex/i })).toBeEnabled();
+    expect(screen.queryByTestId('polling-indicator')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /reindex/i }));
+    expect(mockReindexAsset).toHaveBeenCalledWith('asset-001');
+  });
+
   it('returns to the list and restores focus after viewing details', async () => {
     const user = userEvent.setup();
     renderKnowledge();

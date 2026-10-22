@@ -17,6 +17,7 @@ from src.agentauth.grants import AUTHORITY_SERVICE_POLICY
 from src.agentauth.routes import AgentRuntime, get_agent_runtime, require_agent_transport
 from src.agentauth.run_services import live_context
 from src.shared.database import get_session_factory
+from src.shared.identity.workspaces import login_subject_for_user
 from src.shared.models.onboarding import TenantMembership
 from src.shared.models.organization import User
 from src.shared.models.vault import UserIdentity
@@ -46,7 +47,7 @@ async def locked_door_identity(record, grant):
     async with get_session_factory()() as db, db.begin():
         user = (
             await db.execute(
-                select(User.cognito_sub)
+                select(User)
                 .join(TenantMembership, TenantMembership.user_id == User.id)
                 .where(
                     User.id == grant.authority.human_id,
@@ -59,7 +60,7 @@ async def locked_door_identity(record, grant):
                 )
                 .with_for_update(read=True, of=(User, TenantMembership))
             )
-        ).one_or_none()
+        ).scalar_one_or_none()
         if user is None:
             raise HTTPException(404, "not found")
         linked = (
@@ -73,6 +74,7 @@ async def locked_door_identity(record, grant):
         ).one_or_none()
         headers = {
             "x-tenant-id": record.tenant_id,
+            "x-asset-owner-id": user.id,
             # Forces tenant scoping even when the legacy Door flag is disabled.
             "x-adp-run-service": "true",
         }
@@ -80,10 +82,13 @@ async def locked_door_identity(record, grant):
             if not isinstance(linked.provider_username, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}", linked.provider_username):
                 raise HTTPException(404, "not found")
             headers["x-github-login"] = linked.provider_username.lower()
-        if user.cognito_sub:
-            if not re.fullmatch(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", user.cognito_sub):
-                raise HTTPException(404, "not found")
-            headers["x-owner-sub"] = user.cognito_sub.lower()
+        try:
+            subject = await login_subject_for_user(db, user, lock=True)
+        except ValueError:
+            raise HTTPException(404, "not found") from None
+        if not isinstance(subject, str) or not re.fullmatch(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", subject):
+            raise HTTPException(404, "not found")
+        headers["x-owner-sub"] = subject.lower()
         # Platform teams are not GitHub teams. Do not fabricate GitHub ACL grants.
         yield headers
 

@@ -322,9 +322,10 @@ class TestReindexAsset:
     """Tests for POST /api/agent-context/assets/{id}/reindex."""
 
     @pytest.mark.anyio
-    async def test_reindex_by_owner(self, make_client, fake_user):
+    @pytest.mark.parametrize("status", ["failed", "partial", "complete"])
+    async def test_reindex_by_owner(self, make_client, fake_user, status):
         """Owner can reindex their asset."""
-        asset_row = FakeRow(status="failed", registered_by="user-alice")
+        asset_row = FakeRow(status=status, registered_by="user-alice")
         updated_row = FakeRow(status="registered", registered_by="user-alice")
         db = FakeAsyncSession()
         db.execute_results = [

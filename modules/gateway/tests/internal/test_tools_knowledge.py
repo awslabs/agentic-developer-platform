@@ -119,7 +119,10 @@ async def bridge(deployed, monkeypatch):  # noqa: F811
     @asynccontextmanager
     async def identity(principal):
         identity_reads.append(principal)
-        yield {"x-owner-sub": OWNER, "x-github-login": "fixture-human"}, SimpleNamespace(expire_all=lambda: None)
+        yield (
+            {"x-owner-sub": OWNER, "x-asset-owner-id": PRINCIPAL["user_id"], "x-github-login": "fixture-human"},
+            SimpleNamespace(expire_all=lambda: None),
+        )
 
     monkeypatch.setattr(mediator, "locked_human_identity", identity)
 
@@ -132,6 +135,7 @@ async def bridge(deployed, monkeypatch):  # noqa: F811
         else:
             claims = auth.verify_identity(headers["x-adp-door-identity"], PUBLIC_KEYS, method=method, path="/mcp/", body=body)
             assert claims["owner_sub"] == OWNER and claims["tenant_id"] == PRINCIPAL["tenant_id"]
+            assert claims["asset_owner_id"] == PRINCIPAL["user_id"]
             assert claims["github_login"] == "fixture-human"
             assert "adp_assertion" not in message["params"]["arguments"]
             result = {"content": [{"type": "text", "text": "own-sentinel citation:fixture/repo:7"}]}
@@ -709,7 +713,12 @@ async def test_human_identity_is_derived_from_real_canonical_rows(tmp_path, monk
     try:
         if change is None:
             async with mediator.locked_human_identity(PRINCIPAL) as (identity, db):
-                assert identity == {"x-owner-sub": OWNER, "x-tenant-id": PRINCIPAL["tenant_id"], "x-github-login": "fixture-human"}
+                assert identity == {
+                    "x-owner-sub": OWNER,
+                    "x-asset-owner-id": PRINCIPAL["user_id"],
+                    "x-tenant-id": PRINCIPAL["tenant_id"],
+                    "x-github-login": "fixture-human",
+                }
         else:
             with pytest.raises(HTTPException) as failure:
                 async with mediator.locked_human_identity(PRINCIPAL):

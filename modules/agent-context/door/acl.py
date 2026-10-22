@@ -105,7 +105,7 @@ class CallerPrincipal:
     github_login: str = ""
     github_teams: list[str] = field(default_factory=list)
     tenant_id: str = ""
-    owner_sub: str = ""
+    owner_sub: str = ""  # Canonical asset owner; separate from the memory login subject.
     run_bound: bool = False
 
     @property
@@ -162,11 +162,12 @@ class ACLStore(Protocol):
 def extract_caller_principal(headers: dict[str, str]) -> CallerPrincipal | None:
     """Extract the caller's identity from request headers.
 
-    Reads four headers:
+    Reads signed identity headers:
     - X-GitHub-Login: GitHub username
     - X-GitHub-Teams: comma-separated team slugs
     - X-Tenant-Id: organization/tenant identifier
-    - X-Owner-Sub: individual user identifier (Cognito sub or similar)
+    - X-Asset-Owner-Id: canonical users.id used by ingestion and asset storage
+    - X-Owner-Sub: legacy fallback for gateways without the asset-owner claim
 
     Requires GitHub identity or an owner authenticated by the run boundary.
     The run marker and owner header must be sanitized by ``door/auth.py``.
@@ -182,13 +183,13 @@ def extract_caller_principal(headers: dict[str, str]) -> CallerPrincipal | None:
     if teams_raw:
         teams = [t.strip().lower() for t in teams_raw.split(",") if t.strip()]
 
+    owner_sub = normalized.get("x-asset-owner-id", normalized.get(HEADER_OWNER_SUB, "").lower()).strip()
     run_bound = normalized.get("x-adp-run-service") == "true"
-    if not login and not teams and not (run_bound and normalized.get(HEADER_OWNER_SUB, "").strip()):
+    if not login and not teams and not (run_bound and owner_sub):
         return None
 
     # Tenant isolation headers (optional enrichment)
     tenant_id = normalized.get(HEADER_TENANT_ID, "").strip()
-    owner_sub = normalized.get(HEADER_OWNER_SUB, "").strip().lower()
 
     return CallerPrincipal(
         github_login=login,

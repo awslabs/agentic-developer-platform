@@ -1026,6 +1026,7 @@ async def _handle_understand(
     resolved_target, index_prefix = request
     hits = await understand(
         resolved_target,
+        resolved_repo=resolved_target.split("::", 1)[0],
         s3_client=state.s3_client,
         bucket=config.s3_bucket,
         prefix=index_prefix,
@@ -1075,6 +1076,7 @@ async def _handle_impact(
     resolved_target, index_prefix = request
     hits = await impact(
         resolved_target,
+        resolved_repo=resolved_target.split("::", 1)[0],
         s3_client=state.s3_client,
         bucket=config.s3_bucket,
         prefix=index_prefix,
