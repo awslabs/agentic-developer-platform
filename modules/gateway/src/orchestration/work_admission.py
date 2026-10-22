@@ -86,6 +86,54 @@ async def resolve_repository_id(*, org_id: str, installation_id: int, repo: str)
     return repository_id
 
 
+async def resolve_accepted_repository(session, *, node, contract, repo: str) -> tuple[int, int, str]:
+    """Recheck the accepted story's connection before work can be reserved."""
+    from .dispatch_pass import issue_number_for_dispatch, product_binding_hold, resolve_installation_id
+    from .repository_binding import RepositoryBindingError, resolve_story_repository
+
+    binding_hold = await product_binding_hold(session, org_id=node.org_id, flow_id=node.flow_id)
+    if binding_hold and (contract is None or not contract.node.repository_identity):
+        raise WorkClaimError("repository_unavailable", "An accepted Product story has no verified repository.")
+    if contract is not None and contract.node.repository_identity and (contract.node.repository_connection is not None or binding_hold):
+        binding = contract.node
+        if binding.provider_repository_id is None or binding.repository_connection is None:
+            raise WorkClaimError("repository_unavailable", "An accepted repository has no verified connection.")
+        issue = issue_number_for_dispatch(node.issue_ref)
+        accepted_issue = issue_number_for_dispatch(binding.issue_ref)
+        if issue is None or accepted_issue is None:
+            raise WorkClaimError("repository_invalid", "An accepted story has no valid issue number.")
+        if issue != accepted_issue or node.repository_identity != binding.repository_identity:
+            raise WorkClaimError("repository_binding_changed", "The story's accepted repository or issue changed.")
+        try:
+            verified = await resolve_story_repository(
+                session,
+                tenant_id=node.org_id,
+                name=binding.repository_identity,
+                repository_id=binding.provider_repository_id,
+                installation_id=binding.repository_connection.installation_id,
+                issue=issue,
+                operation="dispatch",
+                permitted_names=tuple(contract.repository_ids) if contract.repository_ids else None,
+            )
+        except RepositoryBindingError as exc:
+            raise WorkClaimError(exc.code, "The accepted repository authority cannot be verified.") from exc
+        if (
+            verified.installation_id != binding.repository_connection.installation_id
+            or node.provider_repository_id != verified.repository_id
+            or node.repository_connection != binding.repository_connection.model_dump(mode="json")
+        ):
+            raise WorkClaimError("repository_binding_changed", "The story's accepted connection changed.")
+        return verified.installation_id, verified.repository_id, verified.full_name
+
+    installation_id = await resolve_installation_id(session, org_id=node.org_id)
+    if installation_id is None:
+        raise WorkClaimError("installation_unresolved", "Ownership requires a tenant installation.")
+    repository_id = await resolve_repository_id(org_id=node.org_id, installation_id=installation_id, repo=repo)
+    if contract is not None and contract.node.provider_repository_id not in (None, repository_id):
+        raise WorkClaimError("repository_binding_changed", "The legacy story's repository identity changed.")
+    return installation_id, repository_id, repo
+
+
 async def admit(session, *, org_id: str, repository_id: int, issue: int, owner: ClaimOwner, invocation_id: str) -> dict:
     """Reserve the lane and expected invocation in the producer's transaction."""
     receipt = await claim_work(session, binding=ClaimBinding(org_id, repository_id, issue), owner=owner, event_id=invocation_id)

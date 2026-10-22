@@ -92,7 +92,7 @@ from src.orchestration.cost import (
 from src.orchestration.dispatch_pass import (
     REPO_ENV,
     RoutingBlocker,
-    product_binding_pending_verification,
+    product_binding_hold,
     resolve_installation_id,
     routing_blocker_for_node,
 )
@@ -319,11 +319,16 @@ async def _dispatch_blocked_causes(
     because it is a property of the org, not of a node.
     """
     causes: list[DispatchBlockedCause] = []
-    if await product_binding_pending_verification(db, org_id=org_id, flow_id=flow_id):
+    binding_hold = await product_binding_hold(db, org_id=org_id, flow_id=flow_id)
+    if binding_hold is not None:
         causes.append(
             DispatchBlockedCause(
-                cause=_CAUSE_REPOSITORY_VERIFICATION_PENDING,
-                detail="Product-bound work awaits repository verification and compatible execution readers before dispatch",
+                cause=binding_hold,
+                detail=(
+                    "Product-bound work awaits repository verification and compatible execution readers before dispatch"
+                    if binding_hold == _CAUSE_REPOSITORY_VERIFICATION_PENDING
+                    else "Verified Product-bound stories await compatible execution readers before dispatch"
+                ),
             )
         )
 

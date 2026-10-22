@@ -23,6 +23,7 @@ the gate-approval route will see.
 """
 
 import json
+from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
@@ -148,7 +149,13 @@ def valid_proposal(*, org_id: str = ORG_A, **overrides) -> LoopProposal:
 
 
 @pytest.mark.asyncio
-async def test_product_and_same_number_in_distinct_repositories_persist(session, approval):
+async def test_product_and_same_number_in_distinct_repositories_persist(session, approval, monkeypatch):
+    from src.orchestration import repository_binding
+
+    async def verified(_session, *, tenant_id, name, repository_id, issue, operation, installation_id, permitted_names):
+        return repository_binding.VerifiedRepository("github", repository_id, name, installation_id, name, issue, operation)
+
+    monkeypatch.setattr(repository_binding, "resolve_story_repository", verified)
     await session.merge(User(id=approval.actor_id, org_id=ORG_A, team_id="team", email="owner@example.test"))
     session.add(
         Product(
@@ -916,3 +923,176 @@ class TestFlowSlugUniqueness:
         compiled = await compile_proposal(session, valid_proposal(), approval)
         assert compiled.flow_id == resolved.id
         assert await count_rows(session, OrchestrationFlow) == 2
+
+
+@pytest.mark.asyncio
+async def test_acceptance_persists_each_verified_connection_with_three_installs(session, approval, monkeypatch):
+    from src.admin.installations.resolver import OwnerState
+    from src.orchestration import repository_binding
+    from src.shared.models.vault import ChannelTenantMap
+
+    async def owner(installation_id, *, db):
+        return SimpleNamespace(tenant_id=ORG_A, github_account_id=str(installation_id + 100)), OwnerState.RESOLVED
+
+    observed_names = {}
+
+    async def read(_tenant, installation_id, name, repository_id, issue):
+        expected_installation = {"acme/a": 11, "acme/b": 22}.get(name)
+        if installation_id != expected_installation:
+            return None
+        return {"id": repository_id, "full_name": observed_names.get(name, name)}, {"account": {"id": installation_id + 100}}
+
+    monkeypatch.setattr(repository_binding, "resolve_installation_owner", owner)
+    monkeypatch.setattr(repository_binding, "_provider_read", read)
+    for installation_id in (11, 22, 33):
+        session.add(
+            ChannelTenantMap(
+                provider="github",
+                provider_scope_id=str(installation_id + 100),
+                org_id="org-alpha",
+                installation_id=str(installation_id),
+                install_metadata={"account_id": str(installation_id + 100)},
+            )
+        )
+    await session.flush()
+    proposal = valid_proposal()
+    proposal.nodes[0].repository_identity = "acme/a"
+    proposal.nodes[0].provider_repository_id = 1001
+    proposal.nodes[0].issue_ref = "42"
+    proposal.nodes[1].repository_identity = "acme/b"
+    proposal.nodes[1].provider_repository_id = 1002
+    proposal.nodes[1].issue_ref = "42"
+    result = await compile_proposal(session, proposal, approval)
+    accepted = await session.scalar(sa.select(OrchestrationAcceptedPlan).where(OrchestrationAcceptedPlan.flow_id == result.flow_id))
+    stories = (
+        await session.scalars(
+            sa.select(OrchestrationNode).where(
+                OrchestrationNode.flow_id == result.flow_id,
+                OrchestrationNode.kind == "story",
+            )
+        )
+    ).all()
+    assert {(story.repository_identity, story.provider_repository_id, story.repository_connection["installation_id"]) for story in stories} == {
+        ("acme/a", 1001, 11),
+        ("acme/b", 1002, 22),
+    }
+    assert {item["repository_connection"]["installation_id"] for item in accepted.plan_document["nodes"] if item["kind"] == "story"} == {11, 22}
+
+    from src.orchestration.accepted_node import accepted_node_contract
+    from src.orchestration.work_admission import resolve_accepted_repository
+
+    admissions = [
+        await resolve_accepted_repository(
+            session,
+            node=story,
+            contract=await accepted_node_contract(session, story),
+            repo="unrelated/default",
+        )
+        for story in stories
+    ]
+    assert set(admissions) == {(11, 1001, "acme/a"), (22, 1002, "acme/b")}
+    observed_names["acme/a"] = "acme/renamed"
+    renamed = await resolve_accepted_repository(
+        session,
+        node=stories[0],
+        contract=await accepted_node_contract(session, stories[0]),
+        repo="unrelated/default",
+    )
+    assert renamed == (11, 1001, "acme/renamed")
+    assert accepted.plan_document["nodes"][0]["repository_identity"] == "acme/a"
+    assert stories[0].repository_identity == "acme/a"
+
+
+@pytest.mark.asyncio
+async def test_unconnected_story_refused_before_acceptance_writes_or_grants(session, approval):
+    from src.orchestration.models import OrchestrationWorkClaim
+
+    proposal = valid_proposal()
+    proposal.nodes[0].repository_identity = "acme/a"
+    proposal.nodes[0].provider_repository_id = 1001
+    with pytest.raises(ProposalRejectedError) as caught:
+        await compile_proposal(session, proposal, approval)
+    assert [item.rule for item in caught.value.violations] == ["repository_unavailable"]
+    assert (await session.scalars(sa.select(OrchestrationAcceptedPlan))).all() == []
+    assert (await session.scalars(sa.select(OrchestrationWorkClaim))).all() == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        ("other_connection", "repository_unavailable"),
+        ("repository_reused", "repository_identity_mismatch"),
+        ("installation_revoked", "connection_revoked"),
+    ],
+)
+async def test_previewed_installation_cannot_fall_back_when_authority_changes(session, approval, monkeypatch, change, expected):
+    from src.admin.installations.resolver import OwnerState
+    from src.orchestration import repository_binding
+    from src.orchestration.planning import PlanningInputs, ResolvedRepository, plan_from_draft
+    from src.shared.models.vault import ChannelTenantMap
+
+    for installation_id in (11, 22):
+        session.add(
+            ChannelTenantMap(
+                provider="github",
+                provider_scope_id=str(installation_id + 100),
+                org_id=ORG_A,
+                installation_id=str(installation_id),
+                install_metadata={"account_id": str(installation_id + 100)},
+            )
+        )
+    await session.flush()
+    authority = {11: 1001, 22: None}
+    revoked = False
+    calls = []
+
+    async def owner(installation_id, *, db):
+        if revoked and installation_id == 11:
+            return None, OwnerState.REVOKED
+        return SimpleNamespace(tenant_id=ORG_A, github_account_id=str(installation_id + 100)), OwnerState.RESOLVED
+
+    async def read(_tenant, installation_id, name, repository_id, issue):
+        calls.append(installation_id)
+        if not authority[installation_id]:
+            return None
+        return {"id": authority[installation_id], "full_name": name}, {"account": {"id": installation_id + 100}}
+
+    monkeypatch.setattr(repository_binding, "resolve_installation_owner", owner)
+    monkeypatch.setattr(repository_binding, "_provider_read", read)
+    preview = await repository_binding.resolve_story_repository(
+        session,
+        tenant_id=ORG_A,
+        name="acme/web",
+        issue=42,
+        operation="preview",
+        installation_id=11,
+    )
+    assert preview.repository_id == 1001
+    proposal = plan_from_draft(
+        PlanningInputs(
+            flow_slug="preview-flow",
+            title="Previewed story",
+            outcomes=("Ship story",),
+            issue_ref="42",
+            intent="Ship story",
+            org_id=ORG_A,
+            repository=ResolvedRepository(preview.full_name, preview.installation_id, True, preview.repository_id),
+            last_activity_epoch=1800000000,
+        )
+    )
+    proposal.proposed_execution_policy = None
+    proposal.product_id = f"product-{ORG_A}"
+    assert proposal.nodes[0].repository_connection.installation_id == 11
+    if change == "other_connection":
+        authority[11], authority[22] = None, 1001
+    elif change == "repository_reused":
+        authority[11] = 2002
+    else:
+        revoked = True
+    calls.clear()
+    with pytest.raises(ProposalRejectedError) as caught:
+        await compile_proposal(session, proposal, approval)
+    assert [item.rule for item in caught.value.violations] == [expected]
+    assert calls == ([] if revoked else [11])
+    assert (await session.scalars(sa.select(OrchestrationAcceptedPlan))).all() == []

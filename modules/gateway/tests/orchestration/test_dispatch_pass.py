@@ -523,6 +523,21 @@ class TestGenesisIsUnforgeable:
 # ---------------------------------------------------------------------------
 
 
+async def test_product_execution_hold_remains_patchable_by_compatibility_reader(session, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    flow, _, _ = await _ready_story(session)
+    hold = AsyncMock(return_value=True)
+    monkeypatch.setattr(dispatch_pass_module, "product_binding_pending_verification", hold)
+
+    report = await run_dispatch_pass(session, _config())
+
+    hold.assert_awaited_once_with(session, org_id=ORG_A, flow_id=flow.id)
+    assert report.dispatched == 0
+    assert report.pending == []
+    assert report.undispatchable == 1
+
+
 @pytest.mark.parametrize("accepted_product,projected_product", [("product-1", None), (None, "product-1")])
 async def test_accepted_product_holds_dispatch_before_continuation_and_preserves_legacy(session, monkeypatch, accepted_product, projected_product):
     from unittest.mock import AsyncMock
@@ -2392,3 +2407,87 @@ async def test_unresolved_required_inputs_are_named_in_the_log_not_just_counted(
     assert await _state_of(session, node.id) == NodeState.READY.value
     (record,) = [r for r in caplog.records if "unresolved required inputs" in r.getMessage()]
     assert node.id in record.getMessage() and "deployment branch (deployment_branch:main)" in record.getMessage()
+
+
+@pytest.mark.parametrize(
+    "refusal_code", ["connection_revoked", "repository_connection_ambiguous", "repository_not_permitted", "repository_binding_changed"]
+)
+async def test_rejected_accepted_connection_records_refusal_without_claim_or_dispatch(session, work_claims_enabled, monkeypatch, refusal_code):
+    from src.admin.installations.resolver import OwnerState
+    from src.orchestration import repository_binding
+    from src.orchestration.models import OrchestrationAcceptedPlan, OrchestrationWorkClaim
+    from src.shared.models.vault import ChannelTenantMap
+
+    flow, node, _ = await _ready_story(session)
+    session.add(
+        ChannelTenantMap(
+            provider="github",
+            provider_scope_id="111",
+            org_id=ORG_A,
+            installation_id="11",
+            install_metadata={"account_id": "111"},
+        )
+    )
+    session.add(
+        OrchestrationAcceptedPlan(
+            org_id=ORG_A,
+            flow_id=flow.id,
+            version=1,
+            plan_hash="reviewed",
+            plan_document={
+                "nodes": [
+                    {
+                        "address": f"{flow.slug}/{node.epic_ref}/{node.wave_ref}/{node.node_ref}",
+                        "kind": "story",
+                        "title": node.title,
+                        "issue_ref": node.issue_ref,
+                        "repository_identity": "acme/a",
+                        "provider_repository_id": 1001,
+                        "repository_connection": {"provider": "github", "installation_id": 11},
+                    }
+                ]
+            },
+        )
+    )
+    node.repository_identity = "acme/a"
+    node.provider_repository_id = 1001
+    node.repository_connection = {"provider": "github", "installation_id": 11}
+    await session.flush()
+
+    async def revoked(installation_id, *, db):
+        assert installation_id == 11
+        return None, OwnerState.REVOKED
+
+    async def forbidden_read(*args):
+        pytest.fail("revoked connection must not request a provider token")
+
+    if refusal_code == "connection_revoked":
+        monkeypatch.setattr(repository_binding, "resolve_installation_owner", revoked)
+        monkeypatch.setattr(repository_binding, "_provider_read", forbidden_read)
+    elif refusal_code == "repository_binding_changed":
+        node.repository_connection = {"provider": "github", "installation_id": 22}
+        await session.flush()
+
+        async def verified(*args, **kwargs):
+            return repository_binding.VerifiedRepository("github", 1001, "acme/a", 11, "acme/a", 4196, "dispatch")
+
+        monkeypatch.setattr(repository_binding, "resolve_story_repository", verified)
+    else:
+
+        async def refused(*args, **kwargs):
+            raise repository_binding.RepositoryBindingError(refusal_code)
+
+        monkeypatch.setattr(repository_binding, "resolve_story_repository", refused)
+    report = await run_dispatch_pass(session, _config())
+    assert report.pending == []
+    assert report.admission_refused == 1
+    assert (await session.scalars(select(OrchestrationWorkClaim))).all() == []
+    assert node.attempts == 0
+    refused = (
+        await session.scalars(
+            select(OrchestrationDecision).where(
+                OrchestrationDecision.kind == DecisionKind.TRANSITION_REJECTED.value,
+            )
+        )
+    ).one()
+    assert json.loads(refused.rejection_reason)["block_code"] == refusal_code

@@ -154,6 +154,13 @@ def valid_proposal(*, org_id: str = ORG_A, **overrides) -> LoopProposal:
 
 
 async def compile_product_flow(session, approval, amender):
+    from unittest.mock import AsyncMock, patch
+
+    from src.orchestration.repository_binding import VerifiedRepository
+
+    async def verified(_session, *, name, repository_id, issue, operation, **_kwargs):
+        return VerifiedRepository("github", repository_id, name, 1, name, issue, operation)
+
     owner = amender.actor_id
     session.add(User(id=owner, org_id=ORG_A, team_id="team", email="owner@example.test"))
     for product_id in ("product-a", "product-b"):
@@ -173,7 +180,9 @@ async def compile_product_flow(session, approval, amender):
     proposal = valid_proposal(product_id="product-a")
     proposal.nodes[0].repository_identity = "example/repo-a"
     proposal.nodes[0].provider_repository_id = 1001
-    compiled = await compile_proposal(session, proposal, replace(approval, actor_id=owner))
+    with patch("src.orchestration.repository_binding.resolve_story_repository", new_callable=AsyncMock, side_effect=verified):
+        compiled = await compile_proposal(session, proposal, replace(approval, actor_id=owner))
+    proposal.nodes[0].repository_connection = RepositoryConnection(provider="github", installation_id=1)
     return compiled, proposal
 
 

@@ -84,6 +84,7 @@ from src.orchestration.intake_session import (
 from src.orchestration.planning import (
     PlanningError,
     PlanningInputs,
+    ResolvedRepository,
     plan_from_draft,
     resolve_issue_ref,
     resolve_repository,
@@ -516,6 +517,7 @@ class PlanFromSessionRequest(BaseModel):
     # the dispatch target, so accepting this string unchecked would let a caller name
     # its own blast radius and only find out at dispatch, after a human approved it.
     repository: str | None = None
+    installation_id: int | None = Field(default=None, gt=0)
     # An existing issue to bind the work to. Validated with the same parse dispatch
     # uses, so a reference this route accepts cannot later be a `malformed_issue_ref`
     # on a plan already written.
@@ -725,12 +727,38 @@ async def plan_from_session(
             raise PlanningError("repository_changed", "This session belongs to another repository. Resume it without changing --repo.")
         if session.requested_issue and request.issue and resolve_issue_ref(request.issue) != session.requested_issue:
             raise PlanningError("issue_changed", "This session belongs to another issue. Resume it without changing --issue.")
-        repository = resolve_repository(session.repository or request.repository, await _available_repositories(current_user, db))
+        if request.installation_id is not None and not (session.repository or request.repository):
+            raise PlanningError("repository_invalid", "A repository name is required with a connection selector.")
+        repository = resolve_repository(
+            session.repository or request.repository,
+            await _available_repositories(current_user, db),
+            installation_id=request.installation_id,
+        )
         # The conversation's own issue wins over the request's. The session's
         # `issue_ref` is what the planning agent actually opened, so preferring a
         # client-supplied number would let a retry with a different argument re-bind a
         # plan to an issue the conversation never touched.
         issue_ref = resolve_issue_ref(session.requested_issue or session.issue_ref or request.issue)
+        if repository is not None and issue_ref is not None:
+            from .repository_binding import RepositoryBindingError, resolve_story_repository
+
+            try:
+                verified = await resolve_story_repository(
+                    db,
+                    tenant_id=current_user.org_id,
+                    name=repository.full_name,
+                    issue=int(issue_ref),
+                    operation="preview",
+                    installation_id=repository.installation_id,
+                )
+            except RepositoryBindingError as exc:
+                raise PlanningError(exc.code, "The selected repository connection could not be verified for this issue.") from exc
+            repository = ResolvedRepository(
+                full_name=verified.full_name,
+                installation_id=verified.installation_id,
+                verified_live=True,
+                repository_id=verified.repository_id,
+            )
         epic_display = None
         if session.draft.get("epicDisplay") is not None:
             try:

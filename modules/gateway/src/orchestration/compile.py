@@ -69,7 +69,7 @@ from src.shared.models.base import utcnow
 from .execution_policy import PolicyRejectedError, stamp_policy
 from .genesis import APPROVAL_DECISION_KINDS
 from .models import DecisionKind, OrchestrationAcceptedPlan, OrchestrationDecision, OrchestrationFlow, OrchestrationNode
-from .proposal import LoopProposal, Violation, split_address, validate_proposal
+from .proposal import LoopProposal, RepositoryConnection, Violation, split_address, validate_proposal
 from .repository import OrchestrationRepository
 from .state import ActorKind, NodeState
 
@@ -526,6 +526,45 @@ async def compile_proposal(
     submitted_proposal = proposal
     proposal = prepare_execution_policy(proposal, decision=decision, decision_kind=decision_kind)
     legacy_document_hash = legacy_naive_policy_plan_hash(submitted_proposal, decision=decision)
+
+    if decision_kind != DecisionKind.PLAN_DRAFTED and proposal.product_id is not None:
+        from .repository_binding import RepositoryBindingError, resolve_story_repository
+
+        verified_nodes = []
+        for node in proposal.nodes:
+            if node.kind != "story" or not (node.repository_identity or node.repository_connection or node.provider_repository_id):
+                verified_nodes.append(node)
+                continue
+            try:
+                issue_number = int(str(node.issue_ref).lstrip("#"))
+                if not node.repository_identity:
+                    raise RepositoryBindingError("repository_invalid")
+                verified = await resolve_story_repository(
+                    session,
+                    tenant_id=decision.org_id,
+                    name=node.repository_identity,
+                    repository_id=node.provider_repository_id,
+                    issue=issue_number,
+                    operation="accept",
+                    installation_id=node.repository_connection.installation_id if node.repository_connection else None,
+                    permitted_names=tuple(proposal.execution_policy.repository_ids) if proposal.execution_policy else None,
+                )
+                if node.repository_connection and verified.installation_id != node.repository_connection.installation_id:
+                    raise RepositoryBindingError("repository_binding_changed")
+            except (RepositoryBindingError, ValueError, TypeError) as exc:
+                code = exc.code if isinstance(exc, RepositoryBindingError) else "repository_invalid"
+                violation = Violation(rule=code, message=f"Story repository could not be verified: {code}", where=node.address)
+                raise ProposalRejectedError(str(violation), violations=[violation]) from exc
+            verified_nodes.append(
+                node.model_copy(
+                    update={
+                        "provider_repository_id": verified.repository_id,
+                        "repository_connection": node.repository_connection
+                        or RepositoryConnection(provider="github", installation_id=verified.installation_id),
+                    }
+                )
+            )
+        proposal = proposal.model_copy(update={"nodes": verified_nodes})
 
     repo = OrchestrationRepository(session)
     document = proposal.model_dump(mode="json")

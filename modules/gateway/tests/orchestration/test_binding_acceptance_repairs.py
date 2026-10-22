@@ -33,8 +33,30 @@ pytestmark = pytest.mark.asyncio
 
 
 @pytest.fixture
-async def products(session):
+async def products(session, monkeypatch):
+    from types import SimpleNamespace
+
+    from src.admin.installations.resolver import OwnerState
+    from src.orchestration import repository_binding
+    from src.shared.models.vault import ChannelTenantMap
+
     await seed_org(session, ORG_A, installation_ids=["12345"])
+    session.add(
+        ChannelTenantMap(provider="github", provider_scope_id="111", org_id=ORG_A, installation_id="12345", install_metadata={"account_id": "111"})
+    )
+
+    async def owner(installation_id, *, db):
+        assert installation_id == 12345
+        return SimpleNamespace(tenant_id=ORG_A, github_account_id="111"), OwnerState.RESOLVED
+
+    async def read(_tenant, installation_id, name, repository_id, issue):
+        expected = {"example/repo-a": 1001, "example/repo-b": 1002, "example/repo-c": 1003}.get(name)
+        if installation_id != 12345 or expected != repository_id:
+            return None
+        return {"id": expected, "full_name": name}, {"account": {"id": 111}}
+
+    monkeypatch.setattr(repository_binding, "resolve_installation_owner", owner)
+    monkeypatch.setattr(repository_binding, "_provider_read", read)
     await session.merge(User(id=USER_ID, org_id=ORG_A, team_id="team", email="owner@example.test"))
     for product_id in ("product-a", "product-b"):
         session.add(

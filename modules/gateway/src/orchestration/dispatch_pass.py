@@ -848,7 +848,18 @@ async def _dispatch_one_unclaimed(
         report.record(org_id, "undispatchable")
         return
 
-    installation_id = await resolve_installation_id(session, org_id=org_id)
+    if node.kind == NodeKind.STORY.value and contract is not None and contract.node.repository_identity:
+        from .work_admission import resolve_accepted_repository
+
+        installation_id, repository_id, observed_name = await resolve_accepted_repository(
+            session,
+            node=node,
+            contract=contract,
+            repo=config.repo,
+        )
+        config = replace(config, repo=observed_name)
+    else:
+        installation_id = await resolve_installation_id(session, org_id=org_id)
     if installation_id is None:
         logger.warning(
             "orchestration dispatch: org %s has no single unambiguous GitHub installation — not dispatching node %s",
@@ -1556,7 +1567,7 @@ class _ExecutionAdmission:
 _NO_POLICY = _ExecutionAdmission(kind=AdmissionKind.NO_POLICY)
 
 
-async def product_binding_pending_verification(session: AsyncSession, *, org_id: str, flow_id: str) -> bool:
+async def product_binding_hold(session: AsyncSession, *, org_id: str, flow_id: str) -> str | None:
     plan_document = await session.scalar(
         select(OrchestrationAcceptedPlan.plan_document).where(
             OrchestrationAcceptedPlan.org_id == org_id,
@@ -1564,7 +1575,29 @@ async def product_binding_pending_verification(session: AsyncSession, *, org_id:
             OrchestrationAcceptedPlan.superseded_at.is_(None),
         )
     )
-    return plan_document is not None and plan_document.get("product_id") is not None
+    if plan_document is None or plan_document.get("product_id") is None:
+        return None
+    nodes = plan_document.get("nodes")
+    if not isinstance(nodes, list) or not nodes or any(not isinstance(node, dict) for node in nodes):
+        return "repository_verification_pending"
+    stories = [node for node in nodes if node.get("kind") == NodeKind.STORY.value]
+    if not stories or any(
+        not isinstance(node.get("repository_identity"), str)
+        or not node["repository_identity"]
+        or type(node.get("provider_repository_id")) is not int
+        or node["provider_repository_id"] <= 0
+        or not isinstance(node.get("repository_connection"), dict)
+        or node["repository_connection"].get("provider") != "github"
+        or type(node["repository_connection"].get("installation_id")) is not int
+        or node["repository_connection"]["installation_id"] <= 0
+        for node in stories
+    ):
+        return "repository_verification_pending"
+    return "repository_execution_withheld"
+
+
+async def product_binding_pending_verification(session: AsyncSession, *, org_id: str, flow_id: str) -> bool:
+    return await product_binding_hold(session, org_id=org_id, flow_id=flow_id) is not None
 
 
 def _admission_refused(code: str, *, owner: str, required_input: str, detail: str) -> _ExecutionAdmission:
@@ -1632,7 +1665,7 @@ async def _shared_continuation(session, node) -> bool:
 async def _dispatch_one_attempt(session, node, *, config, report, scope) -> None:
     from .accepted_node import accepted_node_contract
     from .evaluation_plan import accepted_evaluation, human_evaluation, managed_evaluation
-    from .work_admission import admit, enabled, require_authority, resolve_repository_id
+    from .work_admission import admit, enabled, require_authority
     from .work_claims import ClaimOwner, OwnerKind, WorkClaimError
 
     contract = await accepted_node_contract(session, node)
@@ -1719,10 +1752,10 @@ async def _dispatch_one_attempt(session, node, *, config, report, scope) -> None
     before = len(report.pending)
     if not shared_continuation:
         require_authority()
-    installation = await resolve_installation_id(session, org_id=node.org_id)
-    if installation is None:
-        raise WorkClaimError("installation_unresolved", "Ownership requires a tenant installation.")
-    repository_id = await resolve_repository_id(org_id=node.org_id, installation_id=installation, repo=config.repo)
+    from .work_admission import resolve_accepted_repository
+
+    installation, repository_id, observed_name = await resolve_accepted_repository(session, node=node, contract=contract, repo=config.repo)
+    config = replace(config, repo=observed_name)
     if contract is not None and contract.node.provider_repository_id not in {None, repository_id}:
         raise WorkClaimError("repository_changed", "The accepted immutable repository identity no longer matches the routed repository.")
     issue = int(str(node.issue_ref).lstrip("#"))
