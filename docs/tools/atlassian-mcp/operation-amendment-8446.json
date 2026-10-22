@@ -31,8 +31,26 @@
     "identical_proof_bytes": ["tests/e2e/tools/atlassian_*", "tests/e2e/tools/test_atlassian_*", "docs/tools/atlassian-mcp/", ".github/workflows/gateway-deploy.yml"],
     "advancement": "only a native checked repair merge to main advances these pins; a worker must not edit a pin, supply a reserved dispatch input or change workflow authority"
   },
+  "verifier_repair": {
+    "issue": 8556,
+    "state": "installed and verified; a verifier repair only, not a new provider capability",
+    "effect": "binds the accepted proof_phase to the issued grant, the workflow observer and the recorded dispatch context, so a correlated proof run is no longer dropped from runtime verification when the selector is omitted during input comparison",
+    "comparator": "unchanged and strict: dispatch inputs must equal the accepted binding exactly, reserved selectors stay gateway-supplied, a mismatch fails closed with no receipt",
+    "preserved": ["reviewed gateway-deploy.yml authority", "all tests", "private readback", "signed S3 publication order", "runtime requirements"]
+  },
+  "prior_attempt": {
+    "run_id": 39725050613,
+    "run_attempt": 1,
+    "head_sha": "ba45c9f3c439feef899087ece2d7b651b8b33cd7",
+    "actions_conclusion": "success",
+    "observed": "112 controlled tests, private readback and signed S3 publication all passed; every deployment check passed",
+    "runtime_result": "no receipt: native runtime verification rejected the run because the accepted proof_phase was omitted during input comparison",
+    "handling": "preserved as observed; this green Actions run is not a runtime receipt and must not be cited as one"
+  },
   "verification": {
     "runtime": "from the native gateway-backend deployment receipt, never from a claim in the summary",
+    "green_run_insufficient": "a successful job graph only proves the workflow ran; runtime_verified:gateway-backend requires the native receipt the observer correlates to the issued grant by repository, component, source revision, definition revision, run id, run attempt and the accepted proof_phase",
+    "advancement_precondition": "the installed maintenance counts only once a native checked repair merge advances the selected source pins",
     "cleanup": "generated_only: the generated owned-resource case is verified; remote grant revocation is not",
     "unproven": ["real account consent", "Identity-managed refresh", "revocation", "authenticated catalogue schemas"]
   },
