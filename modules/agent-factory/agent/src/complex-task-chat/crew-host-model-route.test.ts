@@ -4,6 +4,11 @@ const runId = '11111111-2222-3333-4444-555555555555';
 const gatewayUrl = 'https://exampleapi.execute-api.us-east-1.amazonaws.com/dev';
 const body = { anthropic_version: 'bedrock-2023-05-31', max_tokens: 10, messages: [{ role: 'user', content: 'hello' }] };
 const credentials = async () => ({ accessKeyId: 'TESTACCESSKEY', secretAccessKey: 'synthetic-key', sessionToken: 'synthetic-session' });
+/** The idle mark no longer holds the reply (#8223 round 2): wait for it to be sent before asserting on it. */
+async function sentCalls(send: jest.Mock, count: number) {
+  for (let i = 0; i < 200 && send.mock.calls.length < count; i++) await new Promise(resolve => setTimeout(resolve, 2));
+  return send.mock.calls.length;
+}
 
 describe('signed Crew host model forwarding', () => {
   const send = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>();
@@ -16,7 +21,7 @@ describe('signed Crew host model forwarding', () => {
 
   it('signs the approved nonstreaming model path and current run with instance credentials', async () => {
     expect(await invokeCrewHostModel(options(), body)).toEqual({ content: [] });
-    expect(send).toHaveBeenCalledTimes(4);
+    expect(await sentCalls(send, 4)).toBe(4);
     expect(send.mock.calls[0][0]).toBe(`${gatewayUrl}/agent/crew/model-token/refresh`);
     expect((send.mock.calls[0][1]?.headers as Record<string, string>).authorization).toContain('Credential=TESTACCESSKEY/');
     const started = send.mock.calls[1][1];
@@ -48,7 +53,54 @@ describe('signed Crew host model forwarding', () => {
       expect(send.mock.calls[4][1]?.body).toBe(JSON.stringify({ busy: true, consolidation_complete: false }));
       finish(new Response(JSON.stringify({ content: [] }), { status: 200 }));
       expect(await ongoing).toEqual({ content: [] });
+      for (let i = 0; i < 10 && send.mock.calls.length < 6; i++) await jest.advanceTimersByTimeAsync(0);
       expect(send.mock.calls[5][1]?.body).toBe(JSON.stringify({ busy: false, consolidation_complete: false }));
+    } finally { jest.useRealTimers(); }
+  });
+
+  it('skips the refresh while the delivered token is fresh and never holds the reply for the idle mark (#8223 round 2)', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    let idleAnswered = false;
+    send.mockImplementation(async (url, init) => {
+      if (!String(url).includes('/model-token/refresh')) return new Response(JSON.stringify({ content: [] }), { status: 200 });
+      if (init?.body === JSON.stringify({ busy: false, consolidation_complete: false })) {
+        return new Promise<Response>(() => { idleAnswered = true; /* the gateway never answers the idle mark */ });
+      }
+      return new Response(null, { status: 204 });
+    });
+    expect(await invokeCrewHostModel({ ...options(), modelTokenExpiresAt: async () => now + 60 }, body)).toEqual({ content: [] });
+    expect(await sentCalls(send, 3)).toBe(3);
+    expect(send.mock.calls.map(call => String(call[0]))).toEqual([
+      `${gatewayUrl}/agent/crew/model-token/refresh`, `${gatewayUrl}/agent/model/us.anthropic.example-v1%3A0/invoke`,
+      `${gatewayUrl}/agent/crew/model-token/refresh`]);
+    expect(send.mock.calls[0][1]?.body).toBe(JSON.stringify({ busy: true, consolidation_complete: false }));
+    expect(idleAnswered).toBe(true);
+    send.mockClear();
+    // Inside the margin the bare refresh comes back; so does an unreadable expiry.
+    await invokeCrewHostModel({ ...options(), modelTokenExpiresAt: async () => now + TOOLS_TOKEN_REFRESH_MARGIN_SECONDS - 1 }, body);
+    expect(await sentCalls(send, 4)).toBe(4);
+    expect(send.mock.calls[0][1]?.body).toBe('{}');
+    send.mockClear();
+    await invokeCrewHostModel({ ...options(), modelTokenExpiresAt: async () => { throw new Error('no token yet'); } }, body);
+    expect(await sentCalls(send, 4)).toBe(4);
+    expect(send.mock.calls[0][1]?.body).toBe('{}');
+  });
+
+  it('heartbeats with the busy mark alone while the token stays fresh (#8223 round 2)', async () => {
+    jest.useFakeTimers();
+    try {
+      let finish!: (value: Response) => void;
+      send.mockImplementation(async url => String(url).includes('/model-token/refresh')
+        ? new Response(null, { status: 204 }) : new Promise<Response>(resolve => { finish = resolve; }));
+      const now = Math.floor(Date.now() / 1000);
+      const ongoing = invokeCrewHostModel({ ...options(), modelTokenExpiresAt: async () => now + 3_600 }, body);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(send).toHaveBeenCalledTimes(2); // busy, model call
+      await jest.advanceTimersByTimeAsync(30_000);
+      expect(send).toHaveBeenCalledTimes(3);
+      expect(send.mock.calls[2][1]?.body).toBe(JSON.stringify({ busy: true, consolidation_complete: false }));
+      finish(new Response(JSON.stringify({ content: [] }), { status: 200 }));
+      expect(await ongoing).toEqual({ content: [] });
     } finally { jest.useRealTimers(); }
   });
 
@@ -220,7 +272,7 @@ describe('signed Crew host model streaming', () => {
     controller.close();
     expect((await iterator.next()).value.event).toBe('message_stop');
     expect((await iterator.next()).done).toBe(true);
-    expect(send).toHaveBeenCalledTimes(4);
+    expect(await sentCalls(send, 4)).toBe(4);
     expect(send.mock.calls[3][1]?.body).toBe(JSON.stringify({ busy: false, consolidation_complete: false }));
   });
 
@@ -280,7 +332,7 @@ describe('pre-call resilience (#8223 cause 48)', () => {
     });
     expect(await invokeCrewHostModel(options, body)).toEqual({ content: [] });
     // refresh (failed, retried), busy (503, retried), model call, idle
-    expect(send).toHaveBeenCalledTimes(6);
+    expect(await sentCalls(send, 6)).toBe(6);
   });
 
   it('does not retry a refusal of the refresh', async () => {

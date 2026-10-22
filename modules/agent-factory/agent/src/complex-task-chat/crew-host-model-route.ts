@@ -19,11 +19,18 @@ export type CrewHostRouteOptions = {
 };
 
 /**
- * A tools relay skips the token-refresh round trip while the delivered token is still good for this
- * long. Every tool step paid a refresh (~0.6 s through API Gateway) although the gateway pushes a
- * 60 s token on each refresh and the model path renews it every 30 s anyway.
+ * A host call skips the bare token-refresh round trip while the delivered token is still good for
+ * this long. Every tool step and every model call paid a refresh (~0.5 s through API Gateway)
+ * although the gateway pushes a 60 s token on each refresh *and* on each accepted activity mark, so
+ * steady-state model calls only ever needed their busy mark (#8223 Dev Box tool latency).
  */
 export const TOOLS_TOKEN_REFRESH_MARGIN_SECONDS = 20;
+
+/** True while the token the gateway last pushed is good for the margin; an unreadable expiry is not fresh. */
+async function deliveredTokenIsFresh(options: CrewHostRouteOptions): Promise<boolean> {
+  const expiresAt = await options.modelTokenExpiresAt?.().catch(() => undefined);
+  return typeof expiresAt === 'number' && expiresAt - Math.floor(Date.now() / 1000) >= TOOLS_TOKEN_REFRESH_MARGIN_SECONDS;
+}
 
 /** The approved Regional API Gateway stage URL for this run, or a refusal; shared by every host route. */
 function approvedHostRoute(options: CrewHostRouteOptions): URL {
@@ -64,10 +71,7 @@ export async function invokeCrewHostTools(options: CrewHostRouteOptions, method:
   const signer = new SignatureV4({ credentials, region: options.region, service: 'execute-api',
     sha256: Hash.bind(null, 'sha256') });
   const stage = url.pathname.replace(/\/$/, '');
-  const expiresAt = await options.modelTokenExpiresAt?.().catch(() => undefined);
-  const tokenIsFresh = typeof expiresAt === 'number' &&
-    expiresAt - Math.floor(Date.now() / 1000) >= TOOLS_TOKEN_REFRESH_MARGIN_SECONDS;
-  if (!tokenIsFresh) {
+  if (!(await deliveredTokenIsFresh(options))) {
     const refreshPath = `${stage}/agent/crew/model-token/refresh`;
     const refresh = await signer.sign({ method: 'POST', protocol: 'https:', hostname: url.hostname,
       path: refreshPath, body: '{}',
@@ -130,10 +134,12 @@ type HostModelCall = {
 
 /**
  * The prologue every host model call shares: approved route, fresh instance credentials, a token
- * refresh so the gateway has pushed a model token for this run, the busy activity mark, and the
- * signed request. Returns the signed call plus a 30 s heartbeat that renews the token and the busy
- * mark while the call is in flight; a refused renewal aborts the call through `stopped`.
- * `finish(completed)` stops the heartbeat and, when the call completed under the same run, marks idle.
+ * refresh when the delivered token is not fresh (the busy mark below pushes a new one, so a call
+ * within 40 s of the last pays only the mark), the busy activity mark, and the signed request.
+ * Returns the signed call plus a 30 s heartbeat that keeps the token and the busy mark alive while
+ * the call is in flight; a refused renewal aborts the call through `stopped`. `finish(completed)`
+ * stops the heartbeat and, when the call completed under the same run, sends the idle mark without
+ * holding the caller's reply.
  */
 async function beginHostModelCall(options: CrewHostRouteOptions, body: unknown, route: 'invoke' | 'invoke-with-response-stream',
   extraHeaders: Record<string, string> = {}): Promise<HostModelCall> {
@@ -150,13 +156,15 @@ async function beginHostModelCall(options: CrewHostRouteOptions, body: unknown, 
     path: refreshPath, body: refreshBody,
     headers: { host: url.hostname, 'content-type': 'application/json', 'x-agent-runid': options.runId } });
   if (options.currentRun() !== options.runId) throw new Error('Crew host run was fenced');
-  await retryOnce(async () => {
-    const delivered = await (options.send ?? fetch)(`${url.origin}${refreshPath}`, {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000), headers: refresh.headers, body: refreshBody,
+  if (!(await deliveredTokenIsFresh(options))) {
+    await retryOnce(async () => {
+      const delivered = await (options.send ?? fetch)(`${url.origin}${refreshPath}`, {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000), headers: refresh.headers, body: refreshBody,
+      });
+      await delivered.body?.cancel();
+      if (delivered.status !== 204) throw new CrewHostModelRouteError(delivered.status);
     });
-    await delivered.body?.cancel();
-    if (delivered.status !== 204) throw new CrewHostModelRouteError(delivered.status);
-  });
+  }
   if (options.currentRun() !== options.runId) throw new Error('Crew host run was fenced');
   const readToken = async () => {
     const token = await options.modelToken();
@@ -205,17 +213,19 @@ async function beginHostModelCall(options: CrewHostRouteOptions, body: unknown, 
       if (!renewedCredentials.sessionToken || options.currentRun() !== options.runId) {
         throw new Error('Current Crew host identity unavailable');
       }
-      const renewedSigner = new SignatureV4({ credentials: renewedCredentials, region: options.region,
-        service: 'execute-api', sha256: Hash.bind(null, 'sha256') });
-      const refreshAgain = await renewedSigner.sign({ method: 'POST', protocol: 'https:', hostname: url.hostname,
-        path: refreshPath, body: refreshBody,
-        headers: { host: url.hostname, 'content-type': 'application/json', 'x-agent-runid': options.runId } });
-      if (options.currentRun() !== options.runId) throw new Error('Crew host run was fenced');
-      const renewed = await (options.send ?? fetch)(`${url.origin}${refreshPath}`, {
-        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000), headers: refreshAgain.headers, body: refreshBody,
-      });
-      await renewed.body?.cancel();
-      if (renewed.status !== 204) throw new CrewHostModelRouteError(renewed.status);
+      if (!(await deliveredTokenIsFresh(options))) {
+        const renewedSigner = new SignatureV4({ credentials: renewedCredentials, region: options.region,
+          service: 'execute-api', sha256: Hash.bind(null, 'sha256') });
+        const refreshAgain = await renewedSigner.sign({ method: 'POST', protocol: 'https:', hostname: url.hostname,
+          path: refreshPath, body: refreshBody,
+          headers: { host: url.hostname, 'content-type': 'application/json', 'x-agent-runid': options.runId } });
+        if (options.currentRun() !== options.runId) throw new Error('Crew host run was fenced');
+        const renewed = await (options.send ?? fetch)(`${url.origin}${refreshPath}`, {
+          method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000), headers: refreshAgain.headers, body: refreshBody,
+        });
+        await renewed.body?.cancel();
+        if (renewed.status !== 204) throw new CrewHostModelRouteError(renewed.status);
+      }
       await activity(true);
     })().catch(error => { heartbeatFailure = error; stopped.abort(); }).finally(() => { heartbeatInFlight = undefined; });
   }, 30_000);
@@ -229,7 +239,12 @@ async function beginHostModelCall(options: CrewHostRouteOptions, body: unknown, 
       clearInterval(keepAlive);
       await heartbeatInFlight;
       if (heartbeatFailure) throw heartbeatFailure;
-      if (completed && options.currentRun() === options.runId) await activity(false);
+      if (completed && options.currentRun() === options.runId) {
+        // The idle mark is auto-stop bookkeeping, not part of the reply: it held every finished call
+        // for another API Gateway round trip (~0.5 s). A mark that fails or lands late is harmless —
+        // every mark stamps assistant activity, and the next call's busy mark or heartbeat supersedes it.
+        void activity(false).catch(() => undefined);
+      }
     },
   };
 }
