@@ -75,11 +75,16 @@ def execute(config, evidence):
         status == 200 and isinstance(users, dict) and users.get("users") == [],
         "New Product workspace already contains users",
     )
-    # The team collection is served by `/api/admin/organizations/<org>/teams`,
-    # not under the identity prefix that serves this workspace read and its
-    # `users` collection. The identity-prefixed form answered HTTP 404 live (run
-    # 39733378117), so this request keeps its own base.
-    teams_path = "/api/admin/organizations/" + quote(workspace_id, safe="") + "/teams"
+    # The team collection is mounted at `/admin/organizations/<org>/teams`: it is
+    # a route of the admin router (`modules/gateway/src/admin/routes.py`, prefix
+    # `/admin`), which `modules/gateway/src/app.py` includes without any further
+    # prefix. It is NOT under the identity prefix that serves this workspace read
+    # and its `users` collection, and it carries no `/api` segment at all. Both
+    # wrong spellings were observed live: the identity-prefixed form answered HTTP
+    # 404 (run 39733378117) and `/api/admin/organizations/...` answered HTTP 404
+    # (run 39767400131). `tests/e2e/cli_uplift/test_product_workspace.py` pins
+    # this path to the route table derived from the gateway's own sources.
+    teams_path = "/admin/organizations/" + quote(workspace_id, safe="") + "/teams"
     status, listing = common.api(
         config, teams_path + "?page=1&page_size=100", token, expect=(200,)
     )

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.e2e.cli_uplift import bundle, cleanup, live, ports
+from tests.e2e.cli_uplift import bundle, cleanup, contracts, live, ports
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "remote"))
 import common
@@ -18,7 +18,8 @@ import product_workspace
 RUN_ID = "adp-e2e-20261020-113000-abcdef"
 WORKSPACE = RUN_ID + "-product-" + "a" * 24
 URL = "https://gateway.example.invalid"
-TEAMS_PATH = "/api/admin/organizations/" + WORKSPACE + "/teams?page=1&page_size=100"
+TEAMS_ROUTE = "/admin/organizations/{org_id}/teams"
+TEAMS_PATH = "/admin/organizations/" + WORKSPACE + "/teams?page=1&page_size=100"
 
 
 @pytest.fixture
@@ -79,9 +80,13 @@ def gateway(monkeypatch):
             )
         if path == org + "/users":
             return 200, {"users": state["users"]}
-        # The teams collection is NOT served under the identity prefix: matching
-        # it exactly here is what keeps a wrong prefix (which answers HTTP 404
-        # live) failing in this suite instead of passing on a suffix match.
+        # The teams collection is NOT served under the identity prefix, and it
+        # carries no `/api` segment either: matching the complete path exactly
+        # here is what keeps a wrong prefix (which answers HTTP 404 live)
+        # failing in this suite instead of passing on a suffix match. The path
+        # itself is held to the app's real route table by the assertions in
+        # test_canonical_workspace_created_and_read_back, so this double cannot
+        # keep agreeing with a guess.
         if path == TEAMS_PATH:
             return 200, {
                 "page": 1,
@@ -127,6 +132,15 @@ def test_canonical_workspace_created_and_read_back(config, gateway):
         calls[1][1] == calls[3][1] == "/api/admin/identity/organizations/" + WORKSPACE
     )
     assert calls[4][1] == "/api/admin/identity/organizations/" + WORKSPACE + "/users"
+    # Derived from the gateway's own routers rather than restated here: the team
+    # inventory is a route of the `/admin` router, every other admin request
+    # belongs to the `/api/admin/identity` router, and a path no router mounts
+    # is the 404 this suite exists to catch before a deployment finds it.
+    mounted = contracts.admin_routes()
+    assert contracts.mounted_route("GET", TEAMS_PATH, mounted) == TEAMS_ROUTE
+    for method, path, _body in calls:
+        if path.startswith(("/admin/", "/api/admin")):
+            assert contracts.mounted_route(method, path, mounted), path
 
 
 @pytest.mark.parametrize(

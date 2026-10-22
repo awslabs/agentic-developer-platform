@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.e2e.cli_uplift import contracts
+
 sys.path.insert(0, str(Path(__file__).resolve().parent / "remote"))
 import common
 import install_auth
@@ -75,26 +77,48 @@ def test_new_workspace_uses_its_only_verified_team_without_existing_users(onboar
     assert evidence["resources"] == [["adp_user", "owned-org/run-user"]]
 
 
-def test_team_inventory_uses_the_organizations_collection_route(onboard):
-    """The teams collection is not served under the identity base.
+def test_team_inventory_uses_a_route_the_gateway_actually_mounts(onboard):
+    """Every admin path this worker sends is a route of the deployed app.
 
-    The fixture above only matches the `/teams?page=1&page_size=100` suffix, so a
-    wrong prefix passes every other test here while answering HTTP 404 live. This
-    pins the COMPLETE route, and keeps the identity-scoped base on the workspace
-    and users requests that really are served there.
+    The fixture above matches only the `/teams?page=1&page_size=100` suffix, so
+    any prefix passes the rest of this module while the deployment answers 404:
+    `/api/admin/identity/organizations/...` did in run 39733378117 and
+    `/api/admin/organizations/...` did in run 39767400131. Asserting one more
+    literal would only record the next guess, so the expectation is derived from
+    the gateway's own routers — `app.py` mounts each UNIT_MODULES router with no
+    prefix of its own, `src/admin/routes.py` declares prefix `/admin`, and
+    `src/admin/identity/router.py` declares prefix `/api/admin/identity`.
     """
+    mounted = contracts.admin_routes()
     config, evidence, calls = onboard(
         users=[], teams=[{"id": "actual-team", "org_id": "owned-org"}]
     )
     install_auth._onboard(config, evidence, "private-token")
-    assert [path for path, _method, _body in calls if "/teams" in path] == [
-        "/api/admin/organizations/owned-org/teams?page=1&page_size=100"
-    ]
-    assert [path for path, _method, _body in calls if "/teams" not in path] and all(
-        path.startswith("/api/admin/identity/organizations/owned-org")
-        for path, _method, _body in calls
-        if "/teams" not in path
+
+    teams = [path for path, _method, _body in calls if "/teams" in path]
+    assert teams == ["/admin/organizations/owned-org/teams?page=1&page_size=100"]
+    assert (
+        contracts.mounted_route("GET", teams[0], mounted)
+        == "/admin/organizations/{org_id}/teams"
     )
+    for path, method, _body in calls:
+        assert contracts.mounted_route(method, path, mounted), path
+
+    # The identity-scoped reads and the account write stay on the identity
+    # router, which really does serve them.
+    identity_scoped = [path for path, _method, _body in calls if "/teams" not in path]
+    assert identity_scoped
+    assert all(
+        path.startswith("/api/admin/identity/organizations/owned-org")
+        for path in identity_scoped
+    )
+
+    # Both spellings the live deployment refused are not routes at all.
+    for wrong in (
+        "/api/admin/organizations/owned-org/teams?page=1&page_size=100",
+        "/api/admin/identity/organizations/owned-org/teams?page=1&page_size=100",
+    ):
+        assert contracts.mounted_route("GET", wrong, mounted) is None
 
 
 def test_existing_workspace_uses_a_listed_team_from_existing_users(onboard):
