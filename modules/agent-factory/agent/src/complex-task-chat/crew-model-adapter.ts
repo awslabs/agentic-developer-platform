@@ -226,17 +226,20 @@ export async function startCrewModelAdapter(client: ChatDataClient, modelId: str
       const { model: _model, stream, temperature: _temperature, system, messages,
         metadata: _metadata, thinking: _thinking, context_management: _management, output_config: _output, ...data } = parsed.data;
       const reminders = messages.filter(message => message.role === 'system');
-      // A host keeps the system prompt as blocks so Claude Code's cache breakpoints survive; the
-      // sandbox flattens system text and SDK reminders into the one string its contract allows.
+      // A host forwards the system prompt and Claude Code's `system`-role reminders exactly as sent: the
+      // trailing reminder carries the cache breakpoint that caches the whole history, and the gateway
+      // keeps it in conversation order (#8223 cause 51). The sandbox flattens system text and reminders
+      // into the one string its contract allows (and has no cache markers to lose).
       const systemBlocks: SystemBlock[] = [
         ...(system === undefined ? [] : typeof system === 'string' ? [{ type: 'text' as const, text: system }] : system),
-        ...reminders.flatMap(message => typeof message.content === 'string'
-          ? [{ type: 'text' as const, text: message.content }] : message.content),
+        ...(limits.cacheMarkers ? [] : reminders.flatMap(message => typeof message.content === 'string'
+          ? [{ type: 'text' as const, text: message.content }] : message.content)),
       ];
-      const systemForGateway: ChatModelRequest['system'] | undefined = !systemBlocks.length ? undefined
-        : limits.cacheMarkers ? systemBlocks : systemBlocks.map(block => block.text).filter(Boolean).join('\n');
+      const systemForGateway: ChatModelRequest['system'] | undefined = limits.cacheMarkers ? system
+        : !systemBlocks.length ? undefined : systemBlocks.map(block => block.text).filter(Boolean).join('\n');
+      const conversation = limits.cacheMarkers ? messages : messages.filter(message => message.role !== 'system');
       const modelRequest: ChatModelRequest = {
-        ...data, messages: messages.filter(message => message.role !== 'system').map(message => ({
+        ...data, messages: conversation.map(message => message.role === 'system' ? message : ({
           role: message.role, content: typeof message.content === 'string' ? message.content : message.content.map(block =>
             block.type === 'tool_result' && Array.isArray(block.content)
               ? { ...block, content: block.content.map(item => item.text).join('\n') } : block),

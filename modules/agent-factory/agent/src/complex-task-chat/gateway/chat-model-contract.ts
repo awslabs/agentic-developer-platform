@@ -70,14 +70,19 @@ export function buildModelRequestSchema(limits: ModelRequestLimits) {
     cache_control: marker.optional() }).strict()).min(1).max(limits.blocks);
   const system: z.ZodType<string | SystemBlock[]> = limits.cacheMarkers
     ? z.union([z.string().max(limits.systemChars), systemBlocks]) : z.string().max(limits.systemChars);
+  const turn = z.object({
+    role: z.enum(['user', 'assistant']),
+    content: z.union([z.string().min(1).max(limits.contentChars),
+      z.array(z.union([text, toolUse, thinking, toolResult])).min(1).max(limits.blocks)]),
+  }).strict().refine(message => typeof message.content === 'string' || message.content.every(block =>
+    block.type === 'text' || (block.type === 'tool_result' ? message.role === 'user' : message.role === 'assistant')));
+  // A host forwards Claude Code's mid-conversation `system`-role messages in place (#8223 cause 51): the
+  // gateway keeps them in conversation order so the trailing cache breakpoint still caches the history.
+  // The sandbox contract has no such messages.
+  const systemTurn = z.object({ role: z.literal('system'), content: z.union([z.string().max(limits.systemChars), systemBlocks]) }).strict();
+  const message: z.ZodType<ChatModelMessage> = (limits.cacheMarkers ? z.union([turn, systemTurn]) : turn) as unknown as z.ZodType<ChatModelMessage>;
   return z.object({
-    messages: z.array(z.object({
-      role: z.enum(['user', 'assistant']),
-      content: z.union([z.string().min(1).max(limits.contentChars),
-        z.array(z.union([text, toolUse, thinking, toolResult])).min(1).max(limits.blocks)]),
-    }).strict().refine(message => typeof message.content === 'string' || message.content.every(block =>
-      block.type === 'text' || (block.type === 'tool_result' ? message.role === 'user' : message.role === 'assistant'))))
-      .min(1).max(limits.messages),
+    messages: z.array(message).min(1).max(limits.messages),
     system: system.optional(),
     max_tokens: z.number().int().min(1).max(limits.maxTokens),
     tools: z.array(z.object({
@@ -90,4 +95,9 @@ export function buildModelRequestSchema(limits: ModelRequestLimits) {
 
 export const modelRequestSchema = buildModelRequestSchema(DEFAULT_MODEL_REQUEST_LIMITS);
 
-export type ChatModelRequest = z.infer<typeof modelRequestSchema>;
+type ModelTurn = { role: 'user' | 'assistant'; content: string | Array<z.infer<typeof modelOutputBlock> | {
+  type: 'tool_result'; tool_use_id: string; content: string; is_error?: boolean; cache_control?: CacheHint;
+} | (z.infer<typeof modelText> & { cache_control?: CacheHint })> };
+/** A conversation turn; `system`-role turns are admitted by the host contract only (`cacheMarkers`). */
+export type ChatModelMessage = ModelTurn | { role: 'system'; content: string | SystemBlock[] };
+export type ChatModelRequest = Omit<z.infer<typeof modelRequestSchema>, 'messages'> & { messages: ChatModelMessage[] };

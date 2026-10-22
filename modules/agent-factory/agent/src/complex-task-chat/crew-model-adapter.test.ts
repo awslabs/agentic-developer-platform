@@ -311,11 +311,12 @@ describe('Dev Box host envelope (#8223 cause 36)', () => {
     const response = await post({ ...request, stream: false, tools, messages,
       system: [{ type: 'text', text: 'Assist', cache_control: { type: 'ephemeral', ttl: '1h' } }] });
     expect(response.status).toBe(200);
+    // The system-role reminder stays in the conversation (its marker is the history breakpoint, #8223
+    // cause 51); the system prompt is forwarded exactly as sent.
     expect(invokeModel.mock.calls[0][1]).toEqual({
       max_tokens: 512, tools,
-      system: [{ type: 'text', text: 'Assist', cache_control: { type: 'ephemeral', ttl: '1h' } },
-        { type: 'text', text: 'Tool reminder', cache_control: { type: 'ephemeral' } }],
-      messages: messages.slice(0, 3),
+      system: [{ type: 'text', text: 'Assist', cache_control: { type: 'ephemeral', ttl: '1h' } }],
+      messages,
     });
   });
 
@@ -349,6 +350,34 @@ describe('Dev Box host envelope (#8223 cause 36)', () => {
     } finally { await logged.close(); }
     expect(lines.map(line => JSON.parse(line))).toEqual([expect.objectContaining({ event: 'crew_model_adapter_failure', route: 'messages', status: 400,
       message: expect.stringContaining('Unsupported Messages payload') })]);
+  });
+
+  it('forwards Claude Code\'s system-role reminders in place so the trailing cache breakpoint survives (#8223 cause 51)', async () => {
+    // Shape captured on dev 2026-10-22 (gen 31): three system blocks (two marked), a 9 KB environment
+    // reminder as a system-role message mid-conversation, and a final marked system-role reminder that
+    // is Claude Code's "cache the whole history" breakpoint. Hoisting those into `system` moved the
+    // breakpoint out of the conversation, so ~58k tokens were re-billed uncached on every turn.
+    const system = [
+      { type: 'text', text: 'x-anthropic-billing-header: cc_version=2.1.296' },
+      { type: 'text', text: 'You are a Claude agent.', cache_control: { type: 'ephemeral' } },
+      { type: 'text', text: 'Long instructions…', cache_control: { type: 'ephemeral' } },
+    ];
+    const messages = [
+      { role: 'user', content: [{ type: 'text', text: 'first' }, { type: 'text', text: 'context ' + 'c'.repeat(12_000) }] },
+      { role: 'system', content: '<system-reminder># Environment ' + 'e'.repeat(9_000) + '</system-reminder>' },
+      { role: 'assistant', content: [{ type: 'thinking', thinking: '', signature: 'S'.repeat(19_328) }, { type: 'text', text: 'reply' }] },
+      { role: 'user', content: [{ type: 'text', text: 'again' }] },
+      { role: 'system', content: [{ type: 'text', text: '<system-reminder><total_tokens>15000000 tokens left</total_tokens></system-reminder>',
+        cache_control: { type: 'ephemeral' } }] },
+    ];
+    const response = await post({ ...request, stream: false, system, messages, thinking: { type: 'adaptive', display: 'updates' } });
+    expect(response.status).toBe(200);
+    const forwarded = invokeModel.mock.calls[0][1];
+    expect(forwarded.system).toEqual(system);
+    expect(forwarded.messages.map((message: { role: string }) => message.role)).toEqual(['user', 'system', 'assistant', 'user', 'system']);
+    expect(forwarded.messages[1]).toEqual(messages[1]);
+    expect(forwarded.messages[4]).toEqual(messages[4]);
+    expect(JSON.stringify(forwarded).split('cache_control').length - 1).toBe(3);
   });
 
   it('still refuses a request above the 8 MiB host cap with the SDK error shape, before invocation', async () => {
