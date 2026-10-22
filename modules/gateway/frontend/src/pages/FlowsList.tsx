@@ -473,6 +473,7 @@ export function FlowsList() {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h1 className="text-xl font-semibold text-gray-900 dark:text-gray-100">Delivery Flows</h1>
+            <Link className="text-sm text-primary-700 underline dark:text-primary-300" to="/flows/new">Start a Product-bound flow</Link>
             <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">
               Every delivery plan in your organisation — what it is doing, what it is waiting on, and what it
               has cost so far.

@@ -1,0 +1,716 @@
+{
+  "version": 2,
+  "issue": 8402,
+  "updated_at": "2026-10-22T11:01:22.085Z",
+  "node_address": "product-epic-delivery-8394/epic-8394/s02-journey-build/mr-08",
+  "flow_id": "16f14ba1-5fe2-4b3b-9b77-0dd7bf2daf5f",
+  "plan": [
+    {
+      "id": "p1",
+      "title": "Show the Product, planning epic and each story’s own target before dispatch",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "AC-01-t2",
+        "AC-01-c2",
+        "AC-01-t3",
+        "AC-01-c3",
+        "AC-01-t4"
+      ],
+      "completed": 10,
+      "total": 10
+    },
+    {
+      "id": "p2",
+      "title": "Make repository changes and refused amendments clear during review",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "p3",
+      "title": "Expose unresolved prerequisites without claiming a story is ready",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "AC-03-c2",
+        "AC-03-t3"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "p4",
+      "title": "Keep older flows and accessible controls usable",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "SCN-04-c1",
+        "SCN-04-t1",
+        "AC-04-c2",
+        "AC-04-t3"
+      ],
+      "completed": 7,
+      "total": 7
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Project Product, epic and accepted story repository identities in graph responses",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/routes.py"
+      ],
+      "note": "Existing implementation preserved; graph projection tests passed on the combined tree.",
+      "planStep": {
+        "id": "p1",
+        "title": "Show the Product, planning epic and each story’s own target before dispatch"
+      },
+      "commits": [
+        "4e27d5a"
+      ],
+      "started_at": "2026-10-22T09:50:58.472Z",
+      "finished_at": "2026-10-22T09:55:46.288Z",
+      "run_id": "orch:19f76e65-918f-57ff-aef5-4fe6900af489",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; graph projection tests passed on the combined tree."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect Product selection and graph identities to creation and approval views",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved; focused frontend suites passed.",
+      "planStep": {
+        "id": "p1",
+        "title": "Show the Product, planning epic and each story’s own target before dispatch"
+      },
+      "commits": [
+        "b424685"
+      ],
+      "started_at": "2026-10-22T09:55:46.288Z",
+      "finished_at": "2026-10-22T09:59:39.648Z",
+      "run_id": "orch:19f76e65-918f-57ff-aef5-4fe6900af489",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; focused frontend suites passed."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run graph API Product/epic/story target fixture assertions",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Passed in the 334-test gateway selection.",
+      "planStep": {
+        "id": "p1",
+        "title": "Show the Product, planning epic and each story’s own target before dispatch"
+      },
+      "started_at": "2026-10-22T09:55:46.288Z",
+      "finished_at": "2026-10-22T09:55:46.288Z",
+      "run_id": "orch:19f76e65-918f-57ff-aef5-4fe6900af489",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the 334-test gateway selection."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Show accepted and proposed target differences and server refusal in amendment review",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved; amendment component and route suites passed.",
+      "planStep": {
+        "id": "p2",
+        "title": "Make repository changes and refused amendments clear during review"
+      },
+      "commits": [
+        "56926e6"
+      ],
+      "started_at": "2026-10-22T09:59:39.648Z",
+      "finished_at": "2026-10-22T10:01:52.360Z",
+      "run_id": "orch:19f76e65-918f-57ff-aef5-4fe6900af489",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; amendment component and route suites passed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run amendment component/API target-change fixture assertions",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Amendment component and shared amendment route suites passed.",
+      "planStep": {
+        "id": "p2",
+        "title": "Make repository changes and refused amendments clear during review"
+      },
+      "started_at": "2026-10-22T10:01:52.360Z",
+      "finished_at": "2026-10-22T10:01:52.360Z",
+      "run_id": "orch:19f76e65-918f-57ff-aef5-4fe6900af489",
+      "attempt": 1,
+      "checkpoint_note": "Amendment component and shared amendment route suites passed."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run started-node retarget refusal and disabled-approval assertions",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Existing completion retained; refusal-related component and route suites passed.",
+      "planStep": {
+        "id": "p2",
+        "title": "Make repository changes and refused amendments clear during review"
+      },
+      "started_at": "2026-10-22T10:01:52.360Z",
+      "finished_at": "2026-10-22T10:01:52.360Z",
+      "run_id": "orch:19f76e65-918f-57ff-aef5-4fe6900af489",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; refusal-related component and route suites passed."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Render distinct Product, repository and parent-link prerequisites beside existing holds",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved; graph and readiness component tests passed.",
+      "planStep": {
+        "id": "p3",
+        "title": "Expose unresolved prerequisites without claiming a story is ready"
+      },
+      "commits": [
+        "b60bc8c"
+      ],
+      "started_at": "2026-10-22T10:01:52.360Z",
+      "finished_at": "2026-10-22T10:06:45.764Z",
+      "run_id": "orch:19f76e65-918f-57ff-aef5-4fe6900af489",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; graph and readiness component tests passed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run negative-state component fixtures for Product, repository and link status",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Passed in the focused frontend selection.",
+      "planStep": {
+        "id": "p3",
+        "title": "Expose unresolved prerequisites without claiming a story is ready"
+      },
+      "started_at": "2026-10-22T10:06:45.764Z",
+      "finished_at": "2026-10-22T10:06:45.764Z",
+      "run_id": "orch:19f76e65-918f-57ff-aef5-4fe6900af489",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the focused frontend selection."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run denied, stale and issue-created/link-pending non-readiness assertions",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Graph metadata and readiness component suites passed.",
+      "planStep": {
+        "id": "p3",
+        "title": "Expose unresolved prerequisites without claiming a story is ready"
+      },
+      "started_at": "2026-10-22T10:06:45.764Z",
+      "finished_at": "2026-10-22T10:06:45.764Z",
+      "run_id": "orch:19f76e65-918f-57ff-aef5-4fe6900af489",
+      "attempt": 1,
+      "checkpoint_note": "Graph metadata and readiness component suites passed."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Preserve legacy empty Product and accessible loading/error controls",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved; legacy, loading and error fixtures passed.",
+      "planStep": {
+        "id": "p4",
+        "title": "Keep older flows and accessible controls usable"
+      },
+      "commits": [
+        "9a700ed"
+      ],
+      "started_at": "2026-10-22T10:06:45.764Z",
+      "finished_at": "2026-10-22T10:09:10.732Z",
+      "run_id": "orch:19f76e65-918f-57ff-aef5-4fe6900af489",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; legacy, loading and error fixtures passed."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run frontend regression fixtures for legacy and loading/error states",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Passed in the focused frontend selection.",
+      "planStep": {
+        "id": "p4",
+        "title": "Keep older flows and accessible controls usable"
+      },
+      "started_at": "2026-10-22T10:09:10.732Z",
+      "finished_at": "2026-10-22T10:09:10.732Z",
+      "run_id": "orch:19f76e65-918f-57ff-aef5-4fe6900af489",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the focused frontend selection."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run keyboard and accessible-name assertions on selection and review controls",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Selection and review suites passed; no browser end-to-end run performed.",
+      "planStep": {
+        "id": "p4",
+        "title": "Keep older flows and accessible controls usable"
+      },
+      "started_at": "2026-10-22T10:09:10.732Z",
+      "finished_at": "2026-10-22T10:09:10.732Z",
+      "run_id": "orch:19f76e65-918f-57ff-aef5-4fe6900af489",
+      "attempt": 1,
+      "checkpoint_note": "Selection and review suites passed; no browser end-to-end run performed."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire server-qualified story links into rendered story cards",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved; GraphView and NodeChip suites passed.",
+      "planStep": {
+        "id": "p1",
+        "title": "Show the Product, planning epic and each story’s own target before dispatch"
+      },
+      "commits": [
+        "5939824"
+      ],
+      "started_at": "2026-10-22T10:09:10.732Z",
+      "finished_at": "2026-10-22T10:12:21.153Z",
+      "run_id": "orch:19f76e65-918f-57ff-aef5-4fe6900af489",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; GraphView and NodeChip suites passed."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run integrated graph-to-card distinct-repository fixture assertions",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "GraphView and NodeChip suites passed.",
+      "planStep": {
+        "id": "p1",
+        "title": "Show the Product, planning epic and each story’s own target before dispatch"
+      },
+      "started_at": "2026-10-22T10:12:21.153Z",
+      "finished_at": "2026-10-22T10:12:21.153Z",
+      "run_id": "orch:19f76e65-918f-57ff-aef5-4fe6900af489",
+      "attempt": 1,
+      "checkpoint_note": "GraphView and NodeChip suites passed."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Wire proposal identities into rendered amendment scope comparisons",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved; amendment review tests passed.",
+      "planStep": {
+        "id": "p2",
+        "title": "Make repository changes and refused amendments clear during review"
+      },
+      "commits": [
+        "f79aa18"
+      ],
+      "started_at": "2026-10-22T10:12:21.153Z",
+      "finished_at": "2026-10-22T10:15:28.013Z",
+      "run_id": "orch:19f76e65-918f-57ff-aef5-4fe6900af489",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; amendment review tests passed."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run integrated amendment review and refusal fixture assertions",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "AmendmentReviewPanel and GraphView suites passed.",
+      "planStep": {
+        "id": "p2",
+        "title": "Make repository changes and refused amendments clear during review"
+      },
+      "started_at": "2026-10-22T10:15:28.013Z",
+      "finished_at": "2026-10-22T10:15:28.013Z",
+      "run_id": "orch:19f76e65-918f-57ff-aef5-4fe6900af489",
+      "attempt": 1,
+      "checkpoint_note": "AmendmentReviewPanel and GraphView suites passed."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Wire graph publication and binding statuses into approval readiness",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved; publication and readiness tests passed.",
+      "planStep": {
+        "id": "p3",
+        "title": "Expose unresolved prerequisites without claiming a story is ready"
+      },
+      "commits": [
+        "3295757"
+      ],
+      "started_at": "2026-10-22T10:15:28.013Z",
+      "finished_at": "2026-10-22T10:18:00.767Z",
+      "run_id": "orch:19f76e65-918f-57ff-aef5-4fe6900af489",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; publication and readiness tests passed."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run integrated approval-readiness negative fixture assertions",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "GraphView and PlanSummary suites passed.",
+      "planStep": {
+        "id": "p3",
+        "title": "Expose unresolved prerequisites without claiming a story is ready"
+      },
+      "started_at": "2026-10-22T10:18:00.767Z",
+      "finished_at": "2026-10-22T10:18:00.767Z",
+      "run_id": "orch:19f76e65-918f-57ff-aef5-4fe6900af489",
+      "attempt": 1,
+      "checkpoint_note": "GraphView and PlanSummary suites passed."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Keep graph and service consumers compatible with absent additive fields",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved; service and graph regressions passed.",
+      "planStep": {
+        "id": "p4",
+        "title": "Keep older flows and accessible controls usable"
+      },
+      "commits": [
+        "87babf2"
+      ],
+      "started_at": "2026-10-22T10:18:00.767Z",
+      "finished_at": "2026-10-22T10:20:13.737Z",
+      "run_id": "orch:19f76e65-918f-57ff-aef5-4fe6900af489",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; service and graph regressions passed."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run frontend service and graph-view legacy/error fixture assertions",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Orchestration service and GraphView suites passed.",
+      "planStep": {
+        "id": "p4",
+        "title": "Keep older flows and accessible controls usable"
+      },
+      "started_at": "2026-10-22T10:20:13.737Z",
+      "finished_at": "2026-10-22T10:20:13.737Z",
+      "run_id": "orch:19f76e65-918f-57ff-aef5-4fe6900af489",
+      "attempt": 1,
+      "checkpoint_note": "Orchestration service and GraphView suites passed."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run rendered creation and approval Product/epic/story fixture assertions",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "StartFlow, GraphView and PlanSummary suites passed.",
+      "planStep": {
+        "id": "p1",
+        "title": "Show the Product, planning epic and each story’s own target before dispatch"
+      },
+      "started_at": "2026-10-22T09:59:39.648Z",
+      "finished_at": "2026-10-22T09:59:39.648Z",
+      "run_id": "orch:19f76e65-918f-57ff-aef5-4fe6900af489",
+      "attempt": 1,
+      "checkpoint_note": "StartFlow, GraphView and PlanSummary suites passed."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Keep an intake request idempotent across lost responses and give its session a usable continuation",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved; intake page, service and route suites passed.",
+      "planStep": {
+        "id": "p1",
+        "title": "Show the Product, planning epic and each story’s own target before dispatch"
+      },
+      "commits": [
+        "a6edd1a"
+      ],
+      "started_at": "2026-10-22T10:20:13.737Z",
+      "finished_at": "2026-10-22T10:28:03.295Z",
+      "run_id": "orch:19f76e65-918f-57ff-aef5-4fe6900af489",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; intake page, service and route suites passed."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run intake acknowledgement-loss retry and session-continuation assertions",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "StartFlow and orchestration service suites passed.",
+      "planStep": {
+        "id": "p1",
+        "title": "Show the Product, planning epic and each story’s own target before dispatch"
+      },
+      "started_at": "2026-10-22T10:28:03.295Z",
+      "finished_at": "2026-10-22T10:28:03.295Z",
+      "run_id": "orch:19f76e65-918f-57ff-aef5-4fe6900af489",
+      "attempt": 1,
+      "checkpoint_note": "StartFlow and orchestration service suites passed."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Distinguish a direct story’s created issue from a confirmed native epic link",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/routes.py",
+        "modules/gateway/frontend/src/types/orchestration.ts",
+        "modules/gateway/frontend/src/components/orchestration/NodeChip.tsx",
+        "modules/gateway/frontend/src/components/orchestration/PlanSummary.tsx"
+      ],
+      "note": "Existing correction preserved; direct-story publication tests passed.",
+      "planStep": {
+        "id": "p3",
+        "title": "Expose unresolved prerequisites without claiming a story is ready"
+      },
+      "commits": [
+        "6e60916"
+      ],
+      "started_at": "2026-10-22T10:28:03.295Z",
+      "finished_at": "2026-10-22T10:31:37.930Z",
+      "run_id": "orch:19f76e65-918f-57ff-aef5-4fe6900af489",
+      "attempt": 1,
+      "checkpoint_note": "Existing correction preserved; direct-story publication tests passed."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run direct-story no-parent and linked/unconfirmed graph-to-card assertions",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_wave_metadata.py",
+        "modules/gateway/frontend/src/__tests__/pages/GraphView.test.tsx"
+      ],
+      "note": "Both suites passed on the combined tree.",
+      "planStep": {
+        "id": "p3",
+        "title": "Expose unresolved prerequisites without claiming a story is ready"
+      },
+      "started_at": "2026-10-22T10:31:37.930Z",
+      "finished_at": "2026-10-22T10:31:37.930Z",
+      "run_id": "orch:19f76e65-918f-57ff-aef5-4fe6900af489",
+      "attempt": 1,
+      "checkpoint_note": "Both suites passed on the combined tree."
+    },
+    {
+      "id": "AC-01-c3",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Show the viewed intake session’s authoritative Product instead of a saved request’s Product",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/StartFlow.tsx"
+      ],
+      "note": "Existing correction preserved; session identity regressions passed.",
+      "planStep": {
+        "id": "p1",
+        "title": "Show the Product, planning epic and each story’s own target before dispatch"
+      },
+      "commits": [
+        "f594118"
+      ],
+      "started_at": "2026-10-22T10:31:37.930Z",
+      "finished_at": "2026-10-22T10:34:02.469Z",
+      "run_id": "orch:19f76e65-918f-57ff-aef5-4fe6900af489",
+      "attempt": 1,
+      "checkpoint_note": "Existing correction preserved; session identity regressions passed."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run cross-session Product identity regression assertions",
+      "status": "done",
+      "covers": [
+        "AC-01-c3"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/StartFlow.test.tsx"
+      ],
+      "note": "StartFlow suite passed.",
+      "planStep": {
+        "id": "p1",
+        "title": "Show the Product, planning epic and each story’s own target before dispatch"
+      },
+      "started_at": "2026-10-22T10:34:02.469Z",
+      "finished_at": "2026-10-22T10:34:02.469Z",
+      "run_id": "orch:19f76e65-918f-57ff-aef5-4fe6900af489",
+      "attempt": 1,
+      "checkpoint_note": "StartFlow suite passed."
+    },
+    {
+      "id": "AC-04-c2",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Prevent a pending plan-review mutation from stranding a newly opened intake form",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/StartFlow.tsx"
+      ],
+      "note": "Existing correction preserved; pending-review regressions passed.",
+      "planStep": {
+        "id": "p4",
+        "title": "Keep older flows and accessible controls usable"
+      },
+      "commits": [
+        "5ddfc11"
+      ],
+      "started_at": "2026-10-22T10:34:02.469Z",
+      "finished_at": "2026-10-22T10:48:46.552Z",
+      "run_id": "orch:19f76e65-918f-57ff-aef5-4fe6900af489",
+      "attempt": 1,
+      "checkpoint_note": "Existing correction preserved; pending-review regressions passed."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run pending-review and new-request loading-state regression assertions",
+      "status": "done",
+      "covers": [
+        "AC-04-c2"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/StartFlow.test.tsx"
+      ],
+      "note": "StartFlow suite passed on the combined tree.",
+      "planStep": {
+        "id": "p4",
+        "title": "Keep older flows and accessible controls usable"
+      },
+      "started_at": "2026-10-22T10:48:46.552Z",
+      "finished_at": "2026-10-22T10:48:46.552Z",
+      "run_id": "orch:19f76e65-918f-57ff-aef5-4fe6900af489",
+      "attempt": 1,
+      "checkpoint_note": "StartFlow suite passed on the combined tree."
+    }
+  ]
+}

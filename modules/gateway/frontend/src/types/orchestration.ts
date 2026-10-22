@@ -61,6 +61,8 @@ export interface AmendmentImpact {
   flow_id: string;
   base_plan_version?: number | null;
   base_plan_hash?: string | null;
+  product_before?: string | null;
+  product_after?: string | null;
   nodes: Array<{
     address: string;
     change: string;
@@ -224,6 +226,20 @@ export interface DeliveryProgress {
   review_state?: string | null;
 }
 
+export interface PlanningIssueReference {
+  provider: 'github';
+  repository_id: number;
+  repository: string;
+  installation_id: number;
+  issue_number: number;
+}
+
+export interface PlanningEpicReference {
+  scope: 'epic';
+  address: string;
+  issue: PlanningIssueReference;
+}
+
 export interface GraphNode {
   evaluation_waiver?: {
     decision_id: string;
@@ -251,6 +267,13 @@ export interface GraphNode {
    */
   stalled: boolean;
   issue_ref: string | null;
+  repository_identity?: string | null;
+  provider_repository_id?: number | null;
+  repository_connection?: { provider: 'github'; installation_id: number } | null;
+  repository_status?: 'verified' | 'unbound' | 'denied' | 'stale' | null;
+  issue_publication_status?: 'issue_pending' | 'issue_created' | 'issue_created_link_pending' | 'linked' | 'unconfirmed' | null;
+  readiness_hold?: string | null;
+  planning_epic?: PlanningIssueReference | null;
   attempts: number;
   run_id?: string | null;
   /** Current developer/reviewer in this attempt's chain; not a merge verdict. */
@@ -433,6 +456,10 @@ export interface FlowGraph {
   slug: string;
   title: string;
   intent_ref: string | null;
+  product_id?: string | null;
+  product_name?: string | null;
+  product_status?: 'accessible' | 'unavailable' | null;
+  planning_epics?: PlanningEpicReference[];
   state: string;
   nodes: GraphNode[];
   edges: GraphEdge[];

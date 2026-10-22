@@ -60,6 +60,7 @@ const BudgetSpend = lazy(() => import('./pages/BudgetSpend')); // Issue #4402
 const Knowledge = lazy(() => import('./pages/Knowledge')); // Issue #1794
 const Superplane = lazy(() => import('./pages/Superplane')); // Issue #5037
 const NotFound = lazy(() => import('./pages/NotFound'));
+const StartFlow = lazy(() => import('./pages/StartFlow'));
 const ProductsList = lazy(() => import('./pages/products/ProductsList'));
 const ProductCreate = lazy(() => import('./pages/products/ProductCreate'));
 const ProductOverview = lazy(() => import('./pages/products/ProductOverview'));
@@ -169,6 +170,7 @@ function App() {
                   Router v6 ranks routes by specificity rather than declaration
                   order, so `/flows` and `/flows/:flowId` do not compete. */}
               <Route path="/flows" element={<FeatureGate feature="orchestration_engine"><FlowsList /></FeatureGate>} />
+              <Route path="/flows/new" element={<FeatureGate feature="orchestration_engine"><StartFlow /></FeatureGate>} />
               <Route path="/flows/:flowId" element={<FeatureGate feature="orchestration_engine"><GraphView /></FeatureGate>} />
               {/* Issue #5037 (EPIC #4910). `superplane` is fail-CLOSED in
                   ALL_FEATURES_ENABLED, so a pending or failed /features fetch keeps this

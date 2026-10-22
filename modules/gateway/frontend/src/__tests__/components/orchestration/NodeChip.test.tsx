@@ -37,6 +37,47 @@ function journeyStep(stage: string) {
   return screen.getByRole('list', { name: 'Story journey' }).querySelector(`[data-stage="${stage}"]`)! as HTMLElement;
 }
 
+describe('accepted story binding and publication prerequisites', () => {
+  it('shows an unbound story and its execution hold without inventing an issue link', () => {
+    render(card({ ...story, state: 'ready', run_id: null, repository_status: 'unbound',
+      readiness_hold: 'repository_verification_pending', issue_url: null }));
+    const status = screen.getByTestId('node-repository-u1');
+    expect(status).toHaveTextContent('Story target: unbound · provider ID unbound · connection unbound');
+    expect(status).toHaveTextContent('Repository binding: unbound');
+    expect(status).toHaveTextContent('Execution hold: repository verification pending');
+    expect(screen.queryByRole('link', { name: 'View issue and evidence' })).not.toBeInTheDocument();
+  });
+
+  it('shows issue creation while the native parent link is pending, separately from accepted repository status', () => {
+    render(card({ ...story, state: 'ready', run_id: null, issue_ref: '42',
+      repository_identity: 'delivery/api', provider_repository_id: 11,
+      repository_connection: { provider: 'github', installation_id: 3 },
+      repository_status: 'verified', issue_publication_status: 'issue_created_link_pending',
+      readiness_hold: 'amendment_issue_link_unconfirmed', issue_url: 'https://github.com/delivery/api/issues/42' }));
+    const status = screen.getByTestId('node-repository-u1');
+    expect(status).toHaveTextContent('Story target: delivery/api · provider ID 11 · connection 3');
+    expect(status).toHaveTextContent('Repository binding: verified binding');
+    expect(screen.getByRole('link', { name: 'delivery/api#42' })).toHaveAttribute('href', 'https://github.com/delivery/api/issues/42');
+    expect(status).toHaveTextContent('Issue publication: issue created; native epic link pending');
+    expect(status).toHaveTextContent('Execution hold: native epic link unconfirmed');
+    expect(screen.getByRole('link', { name: 'View issue and evidence' })).toHaveAttribute('href', 'https://github.com/delivery/api/issues/42');
+  });
+
+  it.each(['denied', 'stale'] as const)('keeps a %s admission state visible despite populated metadata', (status) => {
+    render(card({ ...story, state: 'ready', run_id: null, repository_identity: 'delivery/api',
+      provider_repository_id: 11, repository_connection: { provider: 'github', installation_id: 3 },
+      repository_status: status, issue_publication_status: 'unconfirmed',
+      delivery_progress: { stage: 'admission', actor: 'flow-owner', detail: 'Admission refused',
+        blocker: 'repository_not_permitted', blockers: ['repository_not_permitted'], automation: 'blocked' },
+    }));
+    const view = screen.getByTestId('node-repository-u1');
+    expect(view).toHaveTextContent(status === 'denied' ? 'denied by admission' : 'stale; review required');
+    expect(view).toHaveTextContent('publication cannot be confirmed');
+    expect(screen.getByText('Admission refused')).toBeVisible();
+    expect(screen.queryByRole('link', { name: 'View issue and evidence' })).not.toBeInTheDocument();
+  });
+});
+
 describe('story delivery stage', () => {
   it('names the accepted operational executor without changing developer stories', () => {
     render(card({ ...story, executor: { role: 'operate', persona: 'agent-codex-operations' } }));

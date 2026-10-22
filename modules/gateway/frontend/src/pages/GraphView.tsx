@@ -27,7 +27,7 @@ import { Alert, Spinner } from '@/components/ui';
 export function GraphView() {
   const { flowId } = useParams<{ flowId: string }>();
   const [expandedWaves, setExpandedWaves] = useState<Record<string, boolean>>({});
-  const { data, isPending, isError, error, dataUpdatedAt, isFetching } = useFlowGraph(flowId);
+  const { data, isPending, isError, error, dataUpdatedAt, isFetching, refetch } = useFlowGraph(flowId);
   const activeGraphNodes = data?.nodes.filter((node) => node.state !== 'superseded') ?? [];
   const epics = data ? groupIntoEpics({ ...data, nodes: activeGraphNodes }) : [];
   const waves = epics.flatMap((epic) => epic.waves.map((wave) => ({ epicRef: epic.epicRef, wave })));
@@ -63,7 +63,7 @@ export function GraphView() {
 
   if (isPending) {
     return (
-      <div className="flex items-center gap-3 p-6" data-testid="graph-loading">
+      <div className="flex items-center gap-3 p-6" data-testid="graph-loading" role="status">
         <Spinner size="sm" />
         <span className="text-sm text-gray-600 dark:text-gray-400">Loading the delivery journey…</span>
       </div>
@@ -82,10 +82,12 @@ export function GraphView() {
           {(error as { message?: string } | null)?.message ||
             'No such flow, or it belongs to another organisation.'}
         </Alert>
+        <button type="button" className="mt-3 rounded border px-3 py-2 focus:ring-2 focus:ring-primary-500" onClick={() => void refetch()}>Retry loading flow</button>
       </div>
     );
   }
 
+  const productContextReported = Boolean(data.product_id || data.product_status);
   const counts = countByDisplayState(data.nodes);
   const segmented = Object.values(counts).reduce((sum, n) => sum + n, 0);
   const activeNodes = activeGraphNodes;
@@ -169,6 +171,9 @@ export function GraphView() {
           gates={activeNodes.filter((node) => node.kind === 'gate').length}
           evaluations={activeNodes.filter((node) => node.kind === 'eval').length}
           policy={data.execution_policy}
+          product={productContextReported ? { id: data.product_id, name: data.product_name, status: data.product_status } : null}
+          planningEpics={productContextReported ? data.planning_epics : undefined}
+          storyTargets={productContextReported ? data.nodes : undefined}
         />
         <RollupBar counts={counts} total={segmented} stories={{
           complete: stories.complete,

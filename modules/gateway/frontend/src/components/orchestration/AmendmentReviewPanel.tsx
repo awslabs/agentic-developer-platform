@@ -42,6 +42,9 @@ function Topology({ label, nodes, edges, impact }: { label: string; nodes: Array
   return <section data-testid={`amendment-graph-${label.toLowerCase()}`} className="space-y-3 rounded border border-gray-200 p-3 dark:border-gray-700">
     <h4 className="font-semibold">{label} graph</h4>
     {groupIntoEpics(graph).flatMap((epic) => epic.waves.map((wave) => <WaveCard key={`${epic.epicRef}/${wave.waveRef}`} epicRef={epic.epicRef} wave={wave} graph={graph} expanded interactive={false} onToggle={() => undefined} />))}
+    <ul aria-label={`${label} story targets`}>{nodes.filter((node) => node.kind === 'story').map((node) => <li key={String(node.address)}>
+      {String(node.title)}: {node.repository_identity === undefined ? 'repository not provided' : repositoryLabel(node)}{storyReference(node) && ` · ${storyReference(node)}`}
+    </li>)}</ul>
     <ul aria-label={`${label} graph edges`}>{edges.map((edge) => <li key={`${edge.from_address}-${edge.to_address}`}>{edge.from_address} → {edge.to_address}</li>)}</ul>
   </section>;
 }
@@ -82,14 +85,52 @@ function EffectiveLimits({ before, after, committed = false }: {
   </section>;
 }
 
-function ImpactPreview({ impact }: { impact: AmendmentImpact }) {
+function repositoryLabel(value: Record<string, unknown> | null | undefined): string {
+  if (!value || typeof value.repository_identity !== 'string' || !value.repository_identity) return 'unbound';
+  const repositoryId = typeof value.provider_repository_id === 'number' ? value.provider_repository_id : 'unverified';
+  const connection = value.repository_connection;
+  const installation = connection && typeof connection === 'object' && 'installation_id' in connection
+    ? connection.installation_id : 'unverified';
+  return `${value.repository_identity} (provider ID ${repositoryId}, installation ${installation})`;
+}
+
+function storyReference(value: Record<string, unknown> | null | undefined): string {
+  if (!value) return '';
+  const issue = typeof value.issue_ref === 'string' && value.issue_ref.trim() ? `issue #${value.issue_ref.replace(/^#/, '')}` : '';
+  const proposal = typeof value.proposal_identity === 'string' && value.proposal_identity.trim() ? `proposal ${value.proposal_identity}` : '';
+  return [issue, proposal].filter(Boolean).join(' · ');
+}
+
+function ImpactPreview({ impact, flow }: { impact: AmendmentImpact; flow: FlowGraph }) {
   return (
     <div className="space-y-3 text-sm" data-testid="amendment-impact">
+      {(impact.product_before !== undefined || impact.product_after !== undefined) && (
+        <section aria-label="Product scope in amendment">
+          <p>Current Product: {impact.product_before
+            ? flow.product_id === impact.product_before && flow.product_status === 'accessible' && flow.product_name
+              ? `${flow.product_name} (${impact.product_before})` : `${impact.product_before} (access not verified)`
+            : 'not selected'}</p>
+          <p>Proposed Product: {impact.product_after
+            ? flow.product_id === impact.product_after && flow.product_status === 'accessible' && flow.product_name
+              ? `${flow.product_name} (${impact.product_after})` : `${impact.product_after} (access not verified)`
+            : 'not selected'}</p>
+        </section>
+      )}
+      {flow.planning_epics?.map((epic) => <p key={epic.address}>Current planning epic: {epic.issue.repository}#{epic.issue.issue_number}</p>)}
       {impact.blocking.length > 0 && (
         <Alert variant="error" title="This revision cannot be accepted">
           <ul>{impact.blocking.map((item) => <li key={`${item.rule}-${item.where}`}>{item.rule}: {item.message}</li>)}</ul>
         </Alert>
       )}
+      {impact.nodes.filter((node) => node.kind === 'story' && node.change === 'modified'
+        && repositoryLabel(node.before) !== repositoryLabel(node.after)).map((node) => (
+        <section key={node.address} aria-label={`Repository scope change for ${node.title}`} className="rounded border border-amber-400 p-3">
+          <h4 className="font-semibold">Story repository scope change: {node.title}</h4>
+          <p>Accepted target: {repositoryLabel(node.before)}{storyReference(node.before) && ` · ${storyReference(node.before)}`}</p>
+          <p>Proposed target: {repositoryLabel(node.after)}{storyReference(node.after) && ` · ${storyReference(node.after)}`}</p>
+          <p>Acceptance requires the server's current review; a started story cannot be retargeted.</p>
+        </section>
+      ))}
       <DroppedReceipts receipts={impact.receipts_dropped ?? []} preview />
       {impact.policy_changed && (
         <section>
@@ -240,7 +281,7 @@ export function AmendmentReviewPanel({ flow }: { flow: FlowGraph }) {
         <input aria-label="Work reference" value={ref} onChange={(event) => setRef(event.target.value)} placeholder="stable-work-ref" />
         <select aria-label="Work kind" value={kind} onChange={(event) => setKind(event.target.value)}><option value="story">Development</option><option value="eval">Validation</option><option value="gate">Human gate</option></select>
         <input aria-label="Existing issue" value={issueRef} onChange={(event) => setIssueRef(event.target.value)} placeholder="Optional; leave blank to publish idempotently" />
-        <input aria-label="Repository identity" value={repositoryIdentity} onChange={(event) => setRepositoryIdentity(event.target.value)} placeholder="immutable provider repository id" />
+        <input aria-label="Story repository (owner/name)" value={repositoryIdentity} onChange={(event) => setRepositoryIdentity(event.target.value)} placeholder="owner/repo" />
         <input aria-label="Execution owner" value={executionOwner} onChange={(event) => setExecutionOwner(event.target.value)} placeholder="owner or assignment" />
         <input aria-label="Execution adapter" value={executionAdapter} onChange={(event) => setExecutionAdapter(event.target.value)} placeholder="adapter" />
         <input aria-label="Criteria" value={criteria} onChange={(event) => setCriteria(event.target.value)} placeholder="comma-separated criterion ids" />
@@ -265,7 +306,7 @@ export function AmendmentReviewPanel({ flow }: { flow: FlowGraph }) {
         <DroppedReceipts receipts={mutation.data.receipts_dropped ?? []} />
         <EffectiveLimits before={mutation.data.effective_limits_before} after={mutation.data.effective_limits_after} committed />
       </section>}
-      {preview.data && <ImpactPreview impact={preview.data} />}
+      {preview.data && <ImpactPreview impact={preview.data} flow={flow} />}
       {current && <>
         {hasUnsavedEdits && <Alert variant="warning" title="Unsaved proposal edits">Save your edits and review the new preview before accepting. The graph shown is the saved revision.</Alert>}
         <textarea aria-label="Proposal document" className="h-48 w-full font-mono text-xs" value={documentText ?? savedDocumentText} disabled={mutation.isPending} onChange={(event) => setDocumentText(event.target.value)} />

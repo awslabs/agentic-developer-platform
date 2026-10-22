@@ -18,7 +18,7 @@ vi.mock('@/services/api', () => ({
   },
 }));
 
-import { listFlows, getFlowGraph, getFlowActivity, getGatePlanPreview, approveGate, rejectGate, acceptAmendment, editAmendment, previewAmendment } from '@/services/orchestration';
+import { startFlowIntake, getIntakeSession, sendIntakeTurn, deriveIntakePlan, listFlows, getFlowGraph, getFlowActivity, getGatePlanPreview, approveGate, rejectGate, acceptAmendment, editAmendment, previewAmendment } from '@/services/orchestration';
 import { apiClient } from '@/services/api';
 
 const mockGet = apiClient.get as ReturnType<typeof vi.fn>;
@@ -26,6 +26,23 @@ const mockGet = apiClient.get as ReturnType<typeof vi.fn>;
 beforeEach(() => {
   vi.clearAllMocks();
   mockGet.mockResolvedValue({ flow_id: 'flow-1', nodes: [], edges: [] });
+});
+
+describe('Product planning session continuation', () => {
+  it('sends the same opening request and token through the server-owned idempotent intake route', async () => {
+    const input = { product_id: 'product-a', repository: 'planning/epics', issue: '21', message: 'Build worker', retry_token: 'attempt-1' };
+    await startFlowIntake(input);
+    expect(apiClient.post).toHaveBeenCalledWith('/orchestration/intake/sessions', input);
+  });
+
+  it('reads the session, sends one tokened reply, and derives a read-only proposal at the scoped endpoints', async () => {
+    await getIntakeSession('sess/1');
+    expect(mockGet).toHaveBeenCalledWith('/orchestration/intake/sessions/sess%2F1');
+    await sendIntakeTurn('sess/1', { message: 'delivery/worker', retry_token: 'answer-1' });
+    expect(apiClient.post).toHaveBeenCalledWith('/orchestration/intake/sessions/sess%2F1/turns', { message: 'delivery/worker', retry_token: 'answer-1' });
+    await deriveIntakePlan('sess/1');
+    expect(apiClient.post).toHaveBeenCalledWith('/orchestration/intake/sessions/sess%2F1/plan', {});
+  });
 });
 
 describe('getFlowGraph', () => {
@@ -42,6 +59,18 @@ describe('getFlowGraph', () => {
     await getFlowGraph('../admin/secrets');
 
     expect(mockGet).toHaveBeenCalledWith('/orchestration/flows/..%2Fadmin%2Fsecrets?include_activity=false', undefined);
+  });
+
+  it.each([
+    { flow_id: 'flow-1', slug: 'legacy', nodes: [{ id: 'story', issue_ref: '42', issue_url: 'https://github.com/legacy/repo/issues/42' }], edges: [] },
+    { flow_id: 'flow-1', slug: 'partial', product_status: 'unavailable', nodes: [{ id: 'story', repository_status: 'unbound' }], edges: [] },
+  ])('passes an older or partially projected graph through without inventing additive fields', async (payload) => {
+    mockGet.mockResolvedValue(payload);
+    const controller = new AbortController();
+    await expect(getFlowGraph('flow-1', controller.signal)).resolves.toBe(payload);
+    expect(mockGet).toHaveBeenCalledWith('/orchestration/flows/flow-1?include_activity=false', controller.signal);
+    expect(payload).not.toHaveProperty('product_id');
+    expect(payload).not.toHaveProperty('planning_epics');
   });
 
   it('returns the payload unchanged', async () => {

@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AmendmentReviewPanel } from '@/components/orchestration/AmendmentReviewPanel';
 import type { AmendmentDraft, AmendmentImpact, FlowGraph } from '@/types/orchestration';
@@ -51,8 +52,8 @@ const reviewedDraft: AmendmentDraft = {
   proposal_document: { flow_slug: 'delivery', nodes: impact.after_nodes, edges: impact.after_edges },
 };
 
-function renderPanel(client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })) {
-  return render(<QueryClientProvider client={client}><AmendmentReviewPanel flow={flow} /></QueryClientProvider>);
+function renderPanel(client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }), currentFlow: FlowGraph = flow) {
+  return render(<QueryClientProvider client={client}><AmendmentReviewPanel flow={currentFlow} /></QueryClientProvider>);
 }
 
 beforeEach(() => {
@@ -244,7 +245,7 @@ describe('AmendmentReviewPanel', () => {
     fireEvent.change(screen.getByLabelText('Work title'), { target: { value: 'New work' } });
     fireEvent.change(screen.getByLabelText('Work reference'), { target: { value: 'new-work' } });
     fireEvent.change(screen.getByLabelText('Existing issue'), { target: { value: '5329' } });
-    fireEvent.change(screen.getByLabelText('Repository identity'), { target: { value: 'aws-e/adp' } });
+    fireEvent.change(screen.getByLabelText('Story repository (owner/name)'), { target: { value: 'aws-e/adp' } });
     fireEvent.change(screen.getByLabelText('Criteria'), { target: { value: 'cleanup-complete' } });
     fireEvent.change(screen.getByLabelText('Required inputs'), { target: { value: 'live-account=environment:prod' } });
     fireEvent.change(screen.getByLabelText('Evidence expectations'), { target: { value: 'trusted-live-observation' } });
@@ -349,6 +350,99 @@ describe('AmendmentReviewPanel', () => {
     expect(screen.getByRole('button', { name: 'Accept exact revision' })).toBeDisabled();
   });
 
+  it('compares accepted and proposed repositories before accepting an untouched story change', async () => {
+    const changed = {
+      ...impact,
+      nodes: [{ address: 'delivery/epic-1/wave-1/story-1', change: 'modified', kind: 'story', title: 'Checkout API', state: 'pending', attempts: 0,
+        before: { repository_identity: 'delivery/api', provider_repository_id: 11, repository_connection: { provider: 'github', installation_id: 3 } },
+        after: { repository_identity: 'delivery/web', provider_repository_id: 12, repository_connection: { provider: 'github', installation_id: 4 } },
+      }],
+    } as AmendmentImpact;
+    vi.mocked(service.listAmendments).mockResolvedValue([reviewedDraft]);
+    vi.mocked(service.getAmendment).mockResolvedValue(reviewedDraft);
+    vi.mocked(service.previewAmendment).mockResolvedValue(changed);
+    renderPanel();
+    fireEvent.change(await screen.findByLabelText('Pending amendment'), { target: { value: 'draft-1' } });
+    const scope = await screen.findByRole('region', { name: 'Repository scope change for Checkout API' });
+    expect(scope).toHaveTextContent('Accepted target: delivery/api (provider ID 11, installation 3)');
+    expect(scope).toHaveTextContent('Proposed target: delivery/web (provider ID 12, installation 4)');
+    expect(screen.getByRole('button', { name: 'Accept exact revision' })).toBeEnabled();
+    expect(screen.getByLabelText('Story repository (owner/name)')).toHaveAttribute('placeholder', 'owner/repo');
+    expect(screen.queryByLabelText('Project')).not.toBeInTheDocument();
+  });
+
+  it.each([false, true])('shows server preview identities separately from Product and epic (started=%s)', async (started) => {
+    const address = 'delivery/epic-1/wave-1/story-1';
+    const before = { address, kind: 'story', title: 'Checkout API', issue_ref: '#42',
+      proposal_identity: 'proposal:accepted', repository_identity: 'delivery/api', provider_repository_id: 11,
+      repository_connection: { provider: 'github', installation_id: 3 } };
+    const after = { ...before, issue_ref: '#81', proposal_identity: 'proposal:proposed',
+      repository_identity: 'delivery/web', provider_repository_id: 12,
+      repository_connection: { provider: 'github', installation_id: 4 } };
+    const added = { address: 'delivery/epic-1/wave-1/new', kind: 'story', title: 'Worker',
+      issue_ref: '#91', proposal_identity: 'proposal:new', repository_identity: 'delivery/worker',
+      provider_repository_id: 13, repository_connection: { provider: 'github', installation_id: 5 } };
+    const preview: AmendmentImpact = { ...impact, product_before: 'product-a', product_after: 'product-b',
+      before_nodes: [before], after_nodes: [after, added], acceptable: !started,
+      blocking: started ? [{ rule: 'amendment_definition_change', message: 'Cannot retarget a started story.', where: address }] : [],
+      nodes: [{ address, change: 'modified', kind: 'story', title: 'Checkout API', state: started ? 'running' : 'pending',
+        attempts: started ? 1 : 0, before, after },
+        { address: added.address, change: 'added', kind: 'story', title: 'Worker', attempts: 0, after: added }],
+    };
+    const draft = { ...reviewedDraft, proposal_document: { flow_slug: 'delivery', nodes: [after, added], edges: [] } };
+    vi.mocked(service.listAmendments).mockResolvedValue([draft]);
+    vi.mocked(service.getAmendment).mockResolvedValue(draft);
+    vi.mocked(service.previewAmendment).mockResolvedValue(preview);
+    renderPanel(undefined, { ...flow, product_id: 'product-a', product_name: 'Checkout', product_status: 'accessible',
+      planning_epics: [{ scope: 'epic', address: 'delivery/epic-1', issue: {
+        provider: 'github', repository_id: 30, repository: 'planning/epics', installation_id: 3, issue_number: 21,
+      } }],
+      nodes: [{ ...flow.nodes[0], repository_identity: 'not/the/accepted/repo' }],
+    });
+    fireEvent.change(await screen.findByLabelText('Pending amendment'), { target: { value: 'draft-1' } });
+    const scope = await screen.findByRole('region', { name: 'Repository scope change for Checkout API' });
+    expect(screen.getByRole('region', { name: 'Product scope in amendment' })).toHaveTextContent('Current Product: Checkout (product-a)');
+    expect(screen.getByRole('region', { name: 'Product scope in amendment' })).toHaveTextContent('Proposed Product: product-b (access not verified)');
+    expect(screen.getByText('Current planning epic: planning/epics#21')).toBeVisible();
+    expect(scope).toHaveTextContent('Accepted target: delivery/api (provider ID 11, installation 3) · issue #42 · proposal proposal:accepted');
+    expect(scope).toHaveTextContent('Proposed target: delivery/web (provider ID 12, installation 4) · issue #81 · proposal proposal:proposed');
+    expect(scope).not.toHaveTextContent('not/the/accepted/repo');
+    expect(within(screen.getByRole('list', { name: 'Before story targets' })).getByText(/Checkout API: delivery\/api.*issue #42/)).toBeVisible();
+    expect(screen.getByRole('list', { name: 'Before story targets' })).not.toHaveTextContent('Worker');
+    expect(within(screen.getByRole('list', { name: 'After story targets' })).getByText(/Worker: delivery\/worker.*issue #91.*proposal proposal:new/)).toBeVisible();
+    expect(screen.getByRole('list', { name: 'After story targets' }).querySelector('a')).toBeNull();
+    expect(service.previewAmendment).toHaveBeenCalledWith(flow.flow_id, draft.draft_id);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Accept exact revision' }))[started ? 'toBeDisabled' : 'toBeEnabled']());
+    if (started) {
+      expect(screen.getByText(/Cannot retarget a started story/)).toBeVisible();
+      fireEvent.click(screen.getByRole('button', { name: 'Accept exact revision' }));
+      expect(service.acceptAmendment).not.toHaveBeenCalled();
+    }
+  });
+
+  it('shows started-node retarget refusal and cannot accept even if target fields are populated', async () => {
+    const blocked = {
+      ...impact, acceptable: false,
+      blocking: [{ rule: 'amendment_definition_change', message: 'Cannot retarget a started story.', where: 'delivery/epic-1/wave-1/story-1' }],
+      nodes: [{ address: 'delivery/epic-1/wave-1/story-1', change: 'modified', kind: 'story', title: 'Started API', state: 'running', attempts: 1,
+        before: { repository_identity: 'delivery/api', provider_repository_id: 11 },
+        after: { repository_identity: 'delivery/web', provider_repository_id: 12 },
+      }],
+    } as AmendmentImpact;
+    vi.mocked(service.listAmendments).mockResolvedValue([reviewedDraft]);
+    vi.mocked(service.getAmendment).mockResolvedValue(reviewedDraft);
+    vi.mocked(service.previewAmendment).mockResolvedValue(blocked);
+    renderPanel();
+    fireEvent.change(await screen.findByLabelText('Pending amendment'), { target: { value: 'draft-1' } });
+    const scope = await screen.findByRole('region', { name: 'Repository scope change for Started API' });
+    expect(scope).toHaveTextContent('Accepted target: delivery/api');
+    expect(scope).toHaveTextContent('Proposed target: delivery/web');
+    expect(screen.getByText(/Cannot retarget a started story/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Accept exact revision' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Accept exact revision' }));
+    expect(service.acceptAmendment).not.toHaveBeenCalled();
+  });
+
   it('names the issues acceptance will create and the repository for each', async () => {
     const publishing = {
       ...impact,
@@ -368,4 +462,18 @@ describe('AmendmentReviewPanel', () => {
     expect(section).toHaveTextContent('delivery/epic-1/wave-1/new → aws-e/adp: creates a new issue');
     expect(section).toHaveTextContent('delivery/epic-1/wave-1/old → aws-e/adp: uses issue #41');
   });
+});
+
+
+it('keeps the repository owner/name input reachable by keyboard without submitting an amendment', async () => {
+  const user = userEvent.setup();
+  renderPanel();
+  const issue = screen.getByLabelText('Existing issue');
+  issue.focus();
+  await user.tab();
+  expect(screen.getByLabelText('Story repository (owner/name)')).toHaveFocus();
+  await user.keyboard('delivery/api');
+  expect(screen.getByLabelText('Story repository (owner/name)')).toHaveValue('delivery/api');
+  expect(service.acceptAmendment).not.toHaveBeenCalled();
+  expect(service.proposeAmendment).not.toHaveBeenCalled();
 });

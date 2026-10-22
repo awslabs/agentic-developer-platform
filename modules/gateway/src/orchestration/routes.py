@@ -68,7 +68,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select, text
+from sqlalchemy import select, text, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.admin.access_control import AccessControl
@@ -92,6 +92,7 @@ from src.orchestration.cost import (
 from src.orchestration.dispatch_pass import (
     REPO_ENV,
     RoutingBlocker,
+    issue_number_for_dispatch,
     product_binding_hold,
     resolve_installation_id,
     routing_blocker_for_node,
@@ -104,7 +105,7 @@ from src.orchestration.execution_policy import PolicySummary, summarize_policy
 from src.orchestration.execution_read import MAX_EXECUTIONS_PER_PAGE, load_flow_execution_view
 from src.orchestration.executor_read import OperationsExecutorSummary, load_operations_executor_summaries
 from src.orchestration.flow_controls import router as flow_controls_router
-from src.orchestration.models import DecisionKind, NodeState, OrchestrationNode
+from src.orchestration.models import DecisionKind, NodeState, OrchestrationAmendmentIssueBinding, OrchestrationNode
 from src.orchestration.node_activity import NodeActivity, StoryExecution, load_bounded_story_execution, load_story_execution
 from src.orchestration.plan_lineage import PlanLineageResolver
 from src.orchestration.policy_admission import load_in_force_policy
@@ -1417,6 +1418,10 @@ class GraphNodeResponse(BaseModel):
     repository_identity: str | None = None
     provider_repository_id: int | None = None
     repository_connection: dict[str, Any] | None = None
+    planning_epic: dict[str, Any] | None = None
+    repository_status: Literal["verified", "unbound", "denied", "stale"] | None = None
+    issue_publication_status: Literal["issue_pending", "issue_created", "issue_created_link_pending", "linked", "unconfirmed"] | None = None
+    readiness_hold: str | None = None
     lineage: NodeLineage | None = None
     labels: dict[str, str] = Field(default_factory=dict)
     attempts: int
@@ -1496,6 +1501,9 @@ class FlowGraphResponse(BaseModel):
     created_at: str
     updated_at: str | None
     product_id: str | None = None
+    product_name: str | None = None
+    product_status: Literal["accessible", "unavailable"] | None = None
+    planning_epics: list[dict[str, Any]] = Field(default_factory=list)
     nodes: list[GraphNodeResponse]
     edges: list[GraphEdgeResponse]
     wave_metadata: list[WaveMetadata] = Field(default_factory=list)
@@ -1717,6 +1725,59 @@ async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow
     if flow is None:
         raise HTTPException(status_code=404, detail=f"no orchestration flow {flow_id!r} in this tenant")
 
+    product_name = None
+    product_status = None
+    if flow.product_id:
+        from src.products.models import Product
+        from src.shared.identity.product_scope import owner_scope, product_member
+
+        member = await product_member(
+            db,
+            user_id=current_user.user_id,
+            org_id=current_user.org_id,
+            username=current_user.cognito_username,
+            account_type=current_user.account_type or "human",
+        )
+        product = (
+            await db.scalar(
+                select(Product).where(owner_scope(member, current_user.org_id), Product.id == flow.product_id, Product.archived_at.is_(None))
+            )
+            if member is not None
+            else None
+        )
+        product_name = product.name if product is not None else None
+        product_status = "accessible" if product is not None else "unavailable"
+
+    planning_epics = [
+        reference
+        for reference in flow.tracker_refs or []
+        if isinstance(reference, dict) and reference.get("scope") == "epic" and isinstance(reference.get("issue"), dict)
+    ]
+    epic_issues = {reference["address"]: reference["issue"] for reference in planning_epics if isinstance(reference.get("address"), str)}
+
+    accepted_plan = await repo.get_accepted_plan(org_id=current_user.org_id, flow_id=flow.id) if flow.product_id else None
+    accepted_document = accepted_plan.plan_document if accepted_plan is not None else {}
+    accepted_nodes = {
+        item["address"]: item for item in accepted_document.get("nodes", []) if isinstance(item, dict) and isinstance(item.get("address"), str)
+    }
+    publication_keys = {
+        (item["provider_repository_id"], item["proposal_identity"])
+        for item in accepted_nodes.values()
+        if type(item.get("provider_repository_id")) is int and isinstance(item.get("proposal_identity"), str)
+    }
+    publications = {}
+    if publication_keys:
+        rows = await db.scalars(
+            select(OrchestrationAmendmentIssueBinding).where(
+                OrchestrationAmendmentIssueBinding.org_id == current_user.org_id,
+                tuple_(OrchestrationAmendmentIssueBinding.provider_repository_id, OrchestrationAmendmentIssueBinding.proposal_identity).in_(
+                    publication_keys
+                ),
+            )
+        )
+        publications = {(row.provider_repository_id, row.proposal_identity): row for row in rows}
+    flow_hold = await product_binding_hold(db, org_id=current_user.org_id, flow_id=flow.id) if flow.product_id else None
+
     nodes = await repo.list_nodes(org_id=current_user.org_id, flow_id=flow.id)
     edges = await repo.list_edges(org_id=current_user.org_id, flow_id=flow.id)
     executors = await load_operations_executor_summaries(db, org_id=current_user.org_id, flow_id=flow.id)
@@ -1887,9 +1948,62 @@ async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow
 
         source_repo = dispatch.get("repo", "")
         source_issue = dispatch.get("issue")
+        accepted_repository = node.repository_identity
+        accepted_issue = issue_number_for_dispatch(node.issue_ref)
+        repository_verified = (
+            node.kind == "story"
+            and bool(accepted_repository and re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", accepted_repository))
+            and type(node.provider_repository_id) is int
+            and node.provider_repository_id > 0
+            and isinstance(node.repository_connection, dict)
+            and node.repository_connection.get("provider") == "github"
+            and type(node.repository_connection.get("installation_id")) is int
+            and node.repository_connection["installation_id"] > 0
+        )
+        accepted_node = accepted_nodes.get(address)
+        repository_status = None
+        if node.kind == "story" and flow.product_id:
+            if (
+                not accepted_node
+                or accepted_document.get("product_id") != flow.product_id
+                or any(
+                    accepted_node.get(field) != getattr(node, field)
+                    for field in ("repository_identity", "provider_repository_id", "repository_connection", "issue_ref")
+                )
+            ):
+                repository_status = "stale"
+            elif repository_verified:
+                repository_status = "verified"
+            else:
+                repository_status = "unbound"
+
+        publication_status = None
+        if node.kind == "story" and accepted_node and accepted_node.get("proposal_identity") and flow.product_id:
+            publication = publications.get((accepted_node.get("provider_repository_id"), accepted_node["proposal_identity"]))
+            if publication is None or publication.issue_number is None:
+                publication_status = "issue_pending"
+            elif (
+                publication.provider_repository_id != node.provider_repository_id
+                or publication.repository.casefold() != (node.repository_identity or "").casefold()
+                or publication.issue_number != accepted_issue
+            ):
+                publication_status = "unconfirmed"
+            elif epic_issues.get(f"{flow.slug}/{node.epic_ref}") and (
+                publication.link_confirmed_at is None
+                or publication.parent_repository_id != epic_issues[f"{flow.slug}/{node.epic_ref}"].get("repository_id")
+                or publication.parent_issue_id is None
+            ):
+                publication_status = "issue_created_link_pending"
+            elif publication.state == "created":
+                publication_status = "linked" if epic_issues.get(f"{flow.slug}/{node.epic_ref}") else "issue_created"
+            else:
+                publication_status = "unconfirmed"
+
         issue_url = (
             f"https://github.com/{source_repo}/issues/{source_issue}"
             if re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", source_repo) and isinstance(source_issue, int) and source_issue > 0
+            else f"https://github.com/{accepted_repository}/issues/{accepted_issue}"
+            if repository_status == "verified" and publication_status not in {"issue_pending", "unconfirmed"} and accepted_issue
             else None
         )
         graph_nodes.append(
@@ -1906,6 +2020,10 @@ async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow
                 repository_identity=node.repository_identity,
                 provider_repository_id=node.provider_repository_id,
                 repository_connection=node.repository_connection,
+                planning_epic=epic_issues.get(f"{flow.slug}/{node.epic_ref}"),
+                repository_status=repository_status,
+                issue_publication_status=publication_status,
+                readiness_hold=flow_hold if node.kind == "story" else None,
                 lineage=node.lineage,
                 labels=node.labels or {},
                 attempts=node.attempts,
@@ -1961,6 +2079,14 @@ async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow
                 updated_at=node.updated_at.isoformat() if node.updated_at else None,
             )
         )
+        if node.kind == "story" and graph_nodes[-1].delivery_progress and graph_nodes[-1].delivery_progress.stage == "admission":
+            refusal = graph_nodes[-1].delivery_progress.blocker
+            if refusal in {"repository_binding_changed", "repository_unavailable", "repository_verification_unavailable", "stale_generation"}:
+                graph_nodes[-1].repository_status = "stale"
+            elif refusal and refusal.startswith(("repository_", "connection_", "installation_")):
+                graph_nodes[-1].repository_status = "denied"
+            if graph_nodes[-1].repository_status in {"stale", "denied"} and not graph_nodes[-1].run_id:
+                graph_nodes[-1].issue_url = None
         if node.kind == "eval" and graph_nodes[-1].delivery_progress:
             if graph_nodes[-1].delivery_progress.stage in {"admission", "evidence_wait"}:
                 graph_nodes[-1].display_state = "stalled"
@@ -1970,6 +2096,9 @@ async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow
     return FlowGraphResponse(
         flow_id=flow.id,
         product_id=flow.product_id,
+        product_name=product_name,
+        product_status=product_status,
+        planning_epics=planning_epics,
         execution_paused=flow.execution_paused,
         archived_at=(flow.archived_at.replace(tzinfo=flow.archived_at.tzinfo or UTC).isoformat() if flow.archived_at else None),
         slug=flow.slug,

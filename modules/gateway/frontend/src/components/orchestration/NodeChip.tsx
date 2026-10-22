@@ -129,14 +129,16 @@ export function NodeChip({ node, blockedBy = [], dependencies, dependencyWaveTit
           )}
           <div className="flex items-start gap-2">
             <span className="min-w-0 break-words font-medium text-gray-900 dark:text-gray-100">{node.title}</span>
-            {/* Pending tasks keep their issue number; a committed dispatch adds
-                the verified repository URL and run link below. */}
             {node.issue_ref && (
               <span
                 className="shrink-0 font-mono text-xs text-gray-500 dark:text-gray-400"
                 data-testid={`node-issue-${node.node_ref}`}
               >
-                #{String(node.issue_ref).replace(/^#/, '')}
+                {node.kind === 'story' && node.repository_status === 'verified' && node.repository_identity
+                  ? node.issue_url
+                    ? <a href={node.issue_url} target="_blank" rel="noreferrer" className="text-blue-600 underline">{node.repository_identity}#{String(node.issue_ref).replace(/^#/, '')}</a>
+                    : `${node.repository_identity}#${String(node.issue_ref).replace(/^#/, '')}`
+                  : `#${String(node.issue_ref).replace(/^#/, '')}`}
               </span>
             )}
           </div>
@@ -163,6 +165,14 @@ export function NodeChip({ node, blockedBy = [], dependencies, dependencyWaveTit
                 <p>{node.evaluation_waiver.reason}</p>
                 <p>Recorded {new Date(node.evaluation_waiver.created_at).toLocaleString()} · Plan v{node.evaluation_waiver.plan_version}</p>
               </>}
+            </div>
+          )}
+          {node.kind === 'story' && node.repository_status && (
+            <div className="mt-1 text-xs" data-testid={`node-repository-${node.node_ref}`}>
+              <p>Story target: {node.repository_identity ?? 'unbound'} · provider ID {node.provider_repository_id ?? 'unbound'} · connection {node.repository_connection?.installation_id ?? 'unbound'}</p>
+              <p>Repository binding: {{ verified: 'verified binding', unbound: 'unbound', denied: 'denied by admission', stale: 'stale; review required' }[node.repository_status]}</p>
+              {node.issue_publication_status && <p>Issue publication: {{ issue_pending: 'not yet confirmed', issue_created: 'issue created; no planning epic', issue_created_link_pending: 'issue created; native epic link pending', linked: 'native epic link confirmed', unconfirmed: 'publication cannot be confirmed' }[node.issue_publication_status]}</p>}
+              {node.readiness_hold && <p>Execution hold: {{ amendment_issue_link_unconfirmed: 'native epic link unconfirmed', repository_verification_pending: 'repository verification pending', repository_execution_withheld: 'compatible execution readers not enabled' }[node.readiness_hold] ?? node.readiness_hold}</p>}
             </div>
           )}
           {node.kind === 'story' && <StoryJourney node={node} execution={execution} />}

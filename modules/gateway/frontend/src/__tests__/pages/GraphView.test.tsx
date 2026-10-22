@@ -11,6 +11,7 @@ vi.mock('@/components/budget/BudgetEnforcementControl', () => ({ BudgetEnforceme
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, within, act, fireEvent } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { readFileSync } from 'node:fs';
@@ -124,6 +125,210 @@ beforeEach(() => {
   // assertion by construction: every test below still passes, which is what
   // "a ledger failure must not blank the plan" means in practice.
   (getFlowExecution as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('no ledger in this suite'));
+});
+
+it('renders Product, planning epic and each accepted story target before dispatch', async () => {
+  mockGetFlowGraph.mockResolvedValue(makeGraph({
+    product_id: 'product-a', product_name: 'Checkout', product_status: 'accessible',
+    planning_epics: [{ scope: 'epic', address: 'delivery-loop/epic-1', issue: {
+      provider: 'github', repository_id: 30, repository: 'planning/epics', installation_id: 3, issue_number: 21,
+    } }],
+    nodes: [
+      makeNode({ id: 'api', title: 'API', issue_ref: '42', repository_identity: 'delivery/api', repository_status: 'verified', issue_url: 'https://github.com/delivery/api/issues/42' }),
+      makeNode({ id: 'web', node_ref: 'story-b', title: 'Web', issue_ref: '43', repository_identity: 'delivery/web', repository_status: 'verified', issue_url: 'https://github.com/delivery/web/issues/43' }),
+    ],
+  }));
+  renderGraph();
+  expect(await screen.findByTestId('plan-product')).toHaveTextContent('Checkout (product-a)');
+  expect(screen.getByText('Planning epic: planning/epics#21')).toBeVisible();
+  expect(within(screen.getByTestId('plan-summary')).getByRole('link', { name: 'delivery/api#42' })).toBeVisible();
+  expect(within(screen.getByTestId('plan-summary')).getByRole('link', { name: 'delivery/web#43' })).toBeVisible();
+});
+
+it('renders distinct server-qualified issue links in story cards without treating a registered draft as approved', async () => {
+  mockGetFlowGraph.mockResolvedValue(makeGraph({
+    state: 'awaiting_gate', product_id: 'product-a', product_name: 'Checkout', product_status: 'accessible',
+    planning_epics: [{ scope: 'epic', address: 'delivery-loop/epic-1', issue: {
+      provider: 'github', repository_id: 30, repository: 'planning/epics', installation_id: 3, issue_number: 21,
+    } }],
+    nodes: [
+      makeNode({ id: 'api', node_ref: 'api', title: 'API', issue_ref: '42', repository_identity: 'delivery/api',
+        repository_status: 'verified', issue_url: 'https://github.com/delivery/api/issues/42' }),
+      makeNode({ id: 'web', node_ref: 'web', title: 'Web', issue_ref: '43', repository_identity: 'delivery/web',
+        repository_status: 'verified', issue_url: 'https://github.com/delivery/web/issues/43' }),
+      makeNode({ id: 'gate', node_ref: 'approval', kind: 'gate', title: 'Accept plan', state: 'awaiting_gate' }),
+    ],
+  }));
+  renderGraph();
+  expect(await screen.findByTestId('plan-product')).toHaveTextContent('Checkout (product-a)');
+  expect(screen.getByText('Planning epic: planning/epics#21')).toBeVisible();
+  for (const [ref, repo, number] of [['api', 'delivery/api', '42'], ['web', 'delivery/web', '43']]) {
+    const card = screen.getByTestId(`node-${ref}`);
+    expect(within(card).getByRole('link', { name: `${repo}#${number}` })).toHaveAttribute('href', `https://github.com/${repo}/issues/${number}`);
+    expect(within(card).getByTestId(`node-repository-${ref}`)).toHaveTextContent('Repository binding: verified binding');
+    expect(card).not.toHaveTextContent('accepted and verified');
+  }
+  expect(screen.getByTestId('node-approval')).toHaveAttribute('data-display-state', 'gate');
+});
+
+it('does not create a story issue link from a verified binding when the server provides no URL', async () => {
+  mockGetFlowGraph.mockResolvedValue(makeGraph({ nodes: [makeNode({
+    issue_ref: '42', repository_identity: 'delivery/api', repository_status: 'verified', issue_url: null,
+  })] }));
+  renderGraph();
+  expect(await screen.findByTestId('node-story-a')).toHaveTextContent('delivery/api#42');
+  expect(within(screen.getByTestId('node-story-a')).queryByRole('link', { name: 'delivery/api#42' })).not.toBeInTheDocument();
+});
+
+it.each([
+  { label: 'direct issue without a planning epic', publication: 'issue_created', epic: false,
+    expected: 'issue created; no planning epic', hold: null, issueUrl: 'https://github.com/delivery/api/issues/42' },
+  { label: 'epic-linked issue still pending its native parent link', publication: 'issue_created_link_pending', epic: true,
+    expected: 'issue created; native epic link pending', hold: 'amendment_issue_link_unconfirmed', issueUrl: 'https://github.com/delivery/api/issues/42' },
+  { label: 'confirmed native parent link', publication: 'linked', epic: true,
+    expected: 'native epic link confirmed', hold: null, issueUrl: 'https://github.com/delivery/api/issues/42' },
+  { label: 'unconfirmed issue publication', publication: 'unconfirmed', epic: true,
+    expected: 'publication cannot be confirmed', hold: null, issueUrl: null },
+] as const)('carries $label from graph into card and approval summary', async ({ publication, epic, expected, hold, issueUrl }) => {
+  mockGetFlowGraph.mockResolvedValue(makeGraph({
+    product_id: 'product-a', product_name: 'Checkout', product_status: 'accessible',
+    planning_epics: epic ? [{ scope: 'epic', address: 'delivery-loop/epic-1', issue: {
+      provider: 'github', repository_id: 30, repository: 'planning/epics', installation_id: 3, issue_number: 21,
+    } }] : [],
+    nodes: [makeNode({ issue_ref: '42', repository_identity: 'delivery/api', provider_repository_id: 11,
+      repository_connection: { provider: 'github', installation_id: 3 }, repository_status: 'verified',
+      issue_publication_status: publication, readiness_hold: hold, issue_url: issueUrl,
+    }), makeNode({ id: 'gate', node_ref: 'accept', kind: 'gate', title: 'Accept plan', state: 'awaiting_gate' })],
+  }));
+  renderGraph();
+  const card = await screen.findByTestId('node-repository-story-a');
+  const summary = screen.getByTestId('plan-story-readiness-id-story-a');
+  expect(card).toHaveTextContent(`Issue publication: ${expected}`);
+  expect(summary).toHaveTextContent(`Issue publication: ${expected}`);
+  expect(screen.getByTestId('node-accept')).toHaveAttribute('data-display-state', 'gate');
+  if (publication !== 'linked') {
+    expect(card).not.toHaveTextContent('native epic link confirmed');
+    expect(summary).not.toHaveTextContent('native epic link confirmed');
+  }
+  if (publication === 'issue_created') {
+    expect(card).not.toHaveTextContent('native epic link unconfirmed');
+    expect(summary).not.toHaveTextContent('native epic link unconfirmed');
+    expect(screen.queryByText('Planning epic: planning/epics#21')).not.toBeInTheDocument();
+  }
+  if (hold) expect(summary).toHaveTextContent('Execution hold: native epic link unconfirmed');
+  if (issueUrl) {
+    expect(within(summary).getByRole('link', { name: 'delivery/api#42' })).toHaveAttribute('href', issueUrl);
+    expect(within(screen.getByTestId('node-story-a')).getByRole('link', { name: 'delivery/api#42' })).toHaveAttribute('href', issueUrl);
+  } else {
+    expect(within(summary).queryByRole('link', { name: 'delivery/api#42' })).not.toBeInTheDocument();
+    expect(within(screen.getByTestId('node-story-a')).queryByRole('link', { name: 'delivery/api#42' })).not.toBeInTheDocument();
+  }
+});
+
+it('carries unavailable Product and pending native-link holds from the graph into the story card', async () => {
+  mockGetFlowGraph.mockResolvedValue(makeGraph({
+    product_id: 'unavailable-id', product_name: null, product_status: 'unavailable',
+    nodes: [makeNode({ issue_ref: '42', repository_identity: 'delivery/api', provider_repository_id: 11,
+      repository_connection: { provider: 'github', installation_id: 3 }, repository_status: 'verified',
+      issue_publication_status: 'issue_created_link_pending', readiness_hold: 'amendment_issue_link_unconfirmed',
+      issue_url: 'https://github.com/delivery/api/issues/42' })],
+  }));
+  renderGraph();
+  expect(await screen.findByTestId('plan-product')).toHaveTextContent('unavailable or inaccessible');
+  const status = await screen.findByTestId('node-repository-story-a');
+  expect(status).toHaveTextContent('issue created; native epic link pending');
+  expect(status).toHaveTextContent('Execution hold: native epic link unconfirmed');
+  expect(status).not.toHaveTextContent('unavailable-id');
+});
+
+it.each([
+  { label: 'link pending', binding: 'verified', publication: 'issue_created_link_pending', hold: 'amendment_issue_link_unconfirmed',
+    expectedBinding: 'verified binding', expectedPublication: 'issue created; native epic link pending', expectedHold: 'native epic link unconfirmed' },
+  { label: 'unbound issue', binding: 'unbound', publication: 'issue_pending', hold: 'repository_verification_pending',
+    expectedBinding: 'unbound', expectedPublication: 'issue not yet confirmed', expectedHold: 'repository verification pending' },
+  { label: 'denied binding', binding: 'denied', publication: 'unconfirmed', hold: 'repository_verification_pending',
+    expectedBinding: 'denied by admission', expectedPublication: 'publication cannot be confirmed', expectedHold: 'repository verification pending' },
+  { label: 'stale binding', binding: 'stale', publication: 'unconfirmed', hold: 'repository_execution_withheld',
+    expectedBinding: 'stale; review required', expectedPublication: 'publication cannot be confirmed', expectedHold: 'compatible execution readers not enabled' },
+] as const)('shows graph-backed approval prerequisites with the open gate: $label', async ({ binding, publication, hold, expectedBinding, expectedPublication, expectedHold }) => {
+  mockGetFlowGraph.mockResolvedValue(makeGraph({
+    product_id: 'hidden-product', product_name: null, product_status: 'unavailable',
+    planning_epics: [{ scope: 'epic', address: 'delivery-loop/epic-1', issue: {
+      provider: 'github', repository_id: 30, repository: 'planning/epics', installation_id: 3, issue_number: 21,
+    } }],
+    nodes: [makeNode({ id: 'api', issue_ref: '42', repository_identity: 'delivery/api', repository_status: binding,
+      issue_publication_status: publication, readiness_hold: hold, issue_url: null,
+      delivery_progress: { stage: 'admission', actor: 'flow-owner', detail: 'Admission is on hold',
+        blocker: 'repository_not_permitted', blockers: ['repository_not_permitted'], automation: 'blocked' },
+    }), makeNode({ id: 'gate', node_ref: 'accept', kind: 'gate', title: 'Accept plan', state: 'awaiting_gate' })],
+  }));
+  renderGraph();
+  expect(await screen.findByTestId('open-gates')).toHaveTextContent('Accept plan');
+  expect(screen.getByTestId('plan-product')).toHaveTextContent('unavailable or inaccessible');
+  expect(screen.getByText('Planning epic: planning/epics#21')).toBeVisible();
+  const summary = screen.getByTestId('plan-story-readiness-api');
+  expect(summary).toHaveTextContent(`Repository binding: ${expectedBinding}`);
+  expect(summary).toHaveTextContent(`Issue publication: ${expectedPublication}`);
+  expect(summary).toHaveTextContent(`Execution hold: ${expectedHold}`);
+  expect(summary).toHaveTextContent('Current admission: Admission is on hold');
+  expect(summary).not.toHaveTextContent('native epic link confirmed');
+  expect(within(summary).queryByRole('link', { name: /delivery\/api#42/ })).not.toBeInTheDocument();
+  expect(screen.getByTestId('node-repository-story-a')).toHaveTextContent(`Execution hold: ${expectedHold}`);
+});
+
+it('preserves a legacy flow without a fabricated Product or target summary', async () => {
+  mockGetFlowGraph.mockResolvedValue(makeGraph({ nodes: [makeNode({
+    issue_ref: '42', repository_identity: 'legacy/repo', issue_url: 'https://github.com/legacy/repo/issues/42',
+  })] }));
+  renderGraph();
+  expect(await screen.findByText('Story A')).toBeVisible();
+  expect(screen.queryByTestId('plan-product')).not.toBeInTheDocument();
+  expect(screen.getByTestId('plan-summary')).not.toHaveTextContent('Story A target: unbound');
+  expect(screen.getByRole('link', { name: 'View issue and evidence' })).toHaveAttribute('href', 'https://github.com/legacy/repo/issues/42');
+});
+
+it('announces graph loading and allows a keyboard-only retry after a read error', async () => {
+  const user = userEvent.setup();
+  mockGetFlowGraph.mockRejectedValueOnce(new Error('temporary read error')).mockResolvedValue(makeGraph());
+  renderGraph();
+  expect(screen.getByTestId('graph-loading')).toHaveAttribute('role', 'status');
+  expect(screen.getByTestId('graph-loading')).toHaveTextContent('Loading the delivery journey');
+  expect(await screen.findByRole('alert')).toHaveTextContent('temporary read error');
+  await user.tab();
+  const retry = screen.getByRole('button', { name: 'Retry loading flow' });
+  expect(retry).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(await screen.findByText('Story A')).toBeVisible();
+  expect(screen.queryByTestId('graph-error')).not.toBeInTheDocument();
+});
+
+it('labels an older Product-bound response with unknown repository verification rather than verified', async () => {
+  mockGetFlowGraph.mockResolvedValue(makeGraph({ product_id: 'product-a', nodes: [makeNode({
+    issue_ref: '42', repository_identity: 'legacy/repo', issue_url: null,
+  })] }));
+  renderGraph();
+  expect(await screen.findByTestId('plan-product')).toHaveTextContent('product-a (status not verified)');
+  expect(screen.getByTestId('plan-summary')).toHaveTextContent('Story A target: verification unavailable');
+  expect(screen.queryByRole('link', { name: 'legacy/repo#42' })).not.toBeInTheDocument();
+});
+
+it.each([
+  { status: 'unavailable', expected: 'unavailable or inaccessible' },
+  { status: 'accessible', expected: 'identity not provided' },
+] as const)('keeps partially projected Product context visible without inventing an ID: $status', async ({ status, expected }) => {
+  mockGetFlowGraph.mockResolvedValue(makeGraph({
+    product_id: null, product_name: 'Unverified name', product_status: status, planning_epics: undefined,
+    nodes: [makeNode({ issue_ref: '42', repository_identity: 'legacy/repo',
+      issue_url: 'https://github.com/legacy/repo/issues/42' })],
+  }));
+  renderGraph();
+  expect(await screen.findByTestId('plan-product')).toHaveTextContent(expected);
+  expect(screen.getByTestId('plan-story-readiness-id-story-a')).toHaveTextContent('Story A target: verification unavailable');
+  expect(screen.getByTestId('plan-story-readiness-id-story-a')).toHaveTextContent('Repository binding: verification unavailable');
+  expect(screen.getByTestId('plan-story-readiness-id-story-a')).toHaveTextContent('Issue publication: status not reported');
+  expect(screen.queryByRole('link', { name: 'legacy/repo#42' })).not.toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'View issue and evidence' })).toHaveAttribute('href', 'https://github.com/legacy/repo/issues/42');
+  expect(screen.queryByTestId('graph-error')).not.toBeInTheDocument();
 });
 
 it('loads execution details only after matching core content is available', async () => {

@@ -25,6 +25,55 @@ import type {
   AmendmentProposalResult,
 } from '@/types/orchestration';
 
+export interface IntakeAcceptance {
+  session_id: string;
+  task_id: string;
+  retry_token: string;
+  enqueued_at: number;
+  thread_id: string;
+}
+
+export interface IntakeSession {
+  session_id: string;
+  working: boolean;
+  awaiting_answer: boolean;
+  open_questions: string[];
+  draft_available: boolean;
+  draft: Record<string, unknown>;
+  issue_ref: string;
+  last_response: string;
+  repository: string;
+  requested_issue: string;
+  product_id: string;
+}
+
+export interface DerivedIntakePlan {
+  session_id: string;
+  prerequisites: string[];
+  proposal: Record<string, unknown>;
+  wrote_nothing: boolean;
+}
+
+export interface IntakeStartRequest {
+  product_id: string;
+  repository: string;
+  issue: string;
+  message: string;
+  retry_token: string;
+}
+
+export const startFlowIntake = (input: IntakeStartRequest) =>
+  apiClient.post<IntakeAcceptance>('/orchestration/intake/sessions', input);
+
+export const getIntakeSession = (sessionId: string) =>
+  apiClient.get<IntakeSession>(`/orchestration/intake/sessions/${encodeURIComponent(sessionId)}`);
+
+export const sendIntakeTurn = (sessionId: string, input: { message: string; retry_token: string }) =>
+  apiClient.post<IntakeAcceptance>(`/orchestration/intake/sessions/${encodeURIComponent(sessionId)}/turns`, input);
+
+export const deriveIntakePlan = (sessionId: string) =>
+  apiClient.post<DerivedIntakePlan>(`/orchestration/intake/sessions/${encodeURIComponent(sessionId)}/plan`, {});
+
 const amendmentBase = (flowId: string) =>
   `/orchestration/flows/${encodeURIComponent(flowId)}/amendments`;
 
