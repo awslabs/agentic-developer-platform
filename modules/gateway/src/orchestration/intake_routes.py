@@ -681,7 +681,7 @@ async def _available_repositories(current_user: TokenContext, db: AsyncSession) 
         return []
 
     return [
-        (item.installation_id, list(item.repositories or ()), bool(item.repositories_live))
+        (item.installation_id, list(item.repositories or ()), bool(item.verification and item.verification.repositories_live))
         for item in (connections.connections or [])
         if item.tenant_id == current_user.org_id
     ]

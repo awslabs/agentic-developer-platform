@@ -3799,18 +3799,33 @@ def test_a_no_op_edit_says_so_rather_than_churning_a_revision(server, tmp_path):
     assert "identical" in result["next_action"]
 
 
-def test_listing_flags_pending_drafts_whose_base_no_longer_holds(server):
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_listing_flags_pending_drafts_whose_base_no_longer_holds(server, wrapped):
     """A pending draft written against a superseded plan cannot be approved as it
     stands, and reading it as merely "pending" would waste a reviewer's time."""
     engine_on(server)
     base = AMENDMENTS.format(flow_id=FLOW_ID)
-    route(server, "GET", f"{base}/drafts", {"drafts": [_draft(base_is_current=False), _draft(draft_id="draft-two", state="accepted")]})
+    drafts = [_draft(base_is_current=False), _draft(draft_id="draft-two", state="accepted")]
+    route(server, "GET", f"{base}/drafts", {"drafts": drafts} if wrapped else drafts)
 
     code, result = run_cli(["amendment", "list", FLOW_ID, "--json"])
 
     assert code == 0
     assert result["detail"]["stale_pending"] == 1
     assert "no longer in force" in result["next_action"]
+
+
+@pytest.mark.parametrize("payload", [[], {"drafts": []}])
+def test_listing_an_empty_amendment_collection(server, payload):
+    engine_on(server)
+    route(server, "GET", f"{AMENDMENTS.format(flow_id=FLOW_ID)}/drafts", payload)
+
+    code, result = run_cli(["amendment", "list", FLOW_ID, "--json"])
+
+    assert code == 0
+    assert result["detail"]["drafts"] == []
+    assert result["detail"]["count"] == result["detail"]["stale_pending"] == 0
+    assert result["next_action"] == "No amendment drafts on this flow."
 
 
 def test_rejecting_records_the_decision_and_changes_no_plan(server):
