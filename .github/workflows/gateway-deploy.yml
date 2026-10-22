@@ -127,6 +127,7 @@ concurrency:
 
 env:
   ADP_DEPLOYMENT_EVIDENCE_STORE: s3-oidc-v1
+  ADP_IDENTITY_PROOF_EVIDENCE_STORE: s3-oidc-v1
   AWS_REGION: us-east-1
   ENVIRONMENT: dev
   NAMESPACE: adp-gateway
@@ -1719,6 +1720,7 @@ jobs:
     timeout-minutes: 25
     permissions:
       contents: read
+      id-token: write
     env:
       SOURCE_REVISION: ${{ inputs.adp_source_revision }}
       DEFINITION_REVISION: ${{ inputs.adp_definition_revision }}
@@ -1734,6 +1736,15 @@ jobs:
           ref: ${{ inputs.adp_definition_revision || github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Verify source belongs to reviewed main history
+        shell: bash
+        env:
+          ADP_SELECTED_SOURCE: ${{ inputs.adp_definition_revision || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$ADP_SELECTED_SOURCE"
+          git fetch --no-tags origin "$GITHUB_SHA"
+          git merge-base --is-ancestor HEAD FETCH_HEAD
       - name: Require bound proof source and workflow definition
         run: |
           set -euo pipefail
@@ -1751,6 +1762,11 @@ jobs:
           test -n "$AWS_ROLE_ARN"
           test -f "$AWS_WEB_IDENTITY_TOKEN_FILE"
           printf 'CI_EVIDENCE_RUNNER_ROLE_ARN=%s\nCI_EVIDENCE_RUNNER_TOKEN_FILE=%s\n' "$AWS_ROLE_ARN" "$AWS_WEB_IDENTITY_TOKEN_FILE" >> "$GITHUB_ENV"
+      - name: Establish trusted identity for signed proof publication
+        uses: ./.github/actions/trusted-deployment
+        with:
+          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -1794,12 +1810,12 @@ jobs:
           CI_EVIDENCE_MANIFEST_URI: ${{ steps.publish-proof.outputs.manifest-uri }}
           CI_EVIDENCE_MANIFEST_VERSION: ${{ steps.publish-proof.outputs.manifest-version }}
         run: python -m tests.e2e.tools.atlassian_evaluator
-      - name: Upload bounded proof summary for native evaluation
-        uses: actions/upload-artifact@v7
-        with:
-          name: atlassian-stage-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/atlassian-stage-summary.json
-          if-no-files-found: error
+      - name: Publish bounded proof summary for native evaluation
+        env:
+          ACCOUNT_ID: ${{ env.EXPECTED_ACCOUNT }}
+          EXPECTED_SOURCE_REVISION: ${{ inputs.adp_source_revision }}
+          ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+        run: python modules/gateway/scripts/publish-deployment-evidence.py repository-artifact identity-proof "$RUNNER_TEMP/atlassian-stage-summary.json"
 
   product-acceptance-guard:
     if: always() && inputs.product_cases != '' && inputs.product_cases != 'none'

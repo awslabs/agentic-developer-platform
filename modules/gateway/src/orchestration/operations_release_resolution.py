@@ -5,6 +5,7 @@ import json
 from dataclasses import dataclass, replace
 from datetime import datetime
 from types import SimpleNamespace
+from urllib.parse import quote
 
 from pydantic import ValidationError
 from sqlalchemy import or_, select
@@ -86,6 +87,43 @@ async def _contains_all(provider, binding, sources, candidate):
             if not task.done():
                 task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def _retry_repair_definition(session, node, contract, provider, binding, workflow, source):
+    """Admit a settled repair worker without approving a changed workflow.
+
+    The worker retains its original deployment pins. Actions dispatch still
+    requires current workflow equality; only a checked native repair merge can
+    advance those pins. Requiring that equality before starting the repair
+    worker deadlocks recovery after a maintainer changes the workflow.
+    """
+    from .execution_policy import Action
+    from .policy_admission import load_in_force_policy
+
+    admission = await load_in_force_policy(session, org_id=node.org_id, flow_id=node.flow_id)
+    policy = admission.policy
+    if (
+        admission.refusal is not None
+        or admission.plan_version != contract.plan_version
+        or policy is None
+        or not policy.repair_paths
+        or not {Action.OPERATE, Action.REPAIR, Action.MERGE} <= set(policy.allowed_actions)
+    ):
+        raise CycleBlockedError("deployment_workflow_revision_mismatch")
+    checked = await provider.definition(binding, workflow, source, for_dispatch=False)
+    repository = (await provider.request(binding, "GET", f"/repos/{binding.repo}")).json()
+    release = contract.node.operational_release_binding
+    if repository.get("id") != binding.provider_repository_id:
+        raise CycleBlockedError("deployment_repository_identity_mismatch")
+    if repository.get("default_branch") != release.default_branch:
+        raise CycleBlockedError("operations_release_branch_changed")
+    branch = (await provider.request(binding, "GET", f"/repos/{binding.repo}/branches/{quote(release.default_branch, safe='')}")).json()
+    head = branch.get("commit", {}).get("sha")
+    if not isinstance(head, str) or len(head) != 40 or any(c not in "0123456789abcdef" for c in head):
+        raise CycleBlockedError("deployment_dispatch_revision_missing")
+    # This return is used only for admission/ancestry checks below. It does not
+    # replace the accepted source or definition in the execution journal.
+    return replace(checked, dispatch_ref=release.default_branch, dispatch_revision=head)
 
 
 async def operational_execution_pins(session, *, node, execution, contract, run_id):
@@ -288,7 +326,12 @@ async def resolve_operations_release(session, node, *, installation_id, reposito
         receipts[release.definition_predecessor].revision if release.definition_predecessor is not None else entry.workflow.definition_revision
     )
     workflow = replace(entry.workflow, definition_revision=definition)
-    checked = await provider.definition(binding, workflow, source)
+    try:
+        checked = await provider.definition(binding, workflow, source)
+    except CycleBlockedError as exc:
+        if previous is None or exc.reason != "deployment_workflow_revision_mismatch":
+            raise
+        checked = await _retry_repair_definition(session, node, contract, provider, binding, workflow, source)
     if checked.approved_revision != definition or checked.source_revision != source:
         raise CycleBlockedError("operations_release_definition_unverified")
     if checked.dispatch_ref != release.default_branch:

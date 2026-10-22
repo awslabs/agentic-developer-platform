@@ -153,8 +153,15 @@ def test_gateway_produces_only_bounded_summary_after_private_readback():
     private = next(step for step in steps if step.get("id") == "publish-proof")
     reader = next(step for step in steps if "atlassian_phase readback" in step.get("run", ""))
     producer = next(step for step in steps if "tests.e2e.tools.atlassian_evaluator" in step.get("run", ""))
-    public = next(step for step in steps if step.get("uses") == "actions/upload-artifact@v7")
-    assert steps.index(private) < steps.index(reader) < steps.index(producer) < steps.index(public)
-    assert public["with"]["path"] == "${{ runner.temp }}/atlassian-stage-summary.json"
-    assert public["with"]["if-no-files-found"] == "error"
+    trusted = next(step for step in steps if step.get("uses") == "./.github/actions/trusted-deployment")
+    publication = next(step for step in steps if "repository-artifact identity-proof" in step.get("run", ""))
+    assert steps.index(trusted) < steps.index(private) < steps.index(reader) < steps.index(producer) < steps.index(publication)
+    preserved = next(step for step in steps if step.get("name") == "Preserve runner identity for private readback")
+    assert steps.index(preserved) < steps.index(trusted)
+    assert '"$RUNNER_TEMP/atlassian-stage-summary.json"' in publication["run"]
+    assert publication["env"]["EXPECTED_SOURCE_REVISION"] == "${{ inputs.adp_source_revision }}"
+    assert publication["env"]["ADP_WORKFLOW_REVISION"] == "${{ github.workflow_sha }}"
+    assert job["permissions"]["id-token"] == "write"
+    assert workflow["env"]["ADP_IDENTITY_PROOF_EVIDENCE_STORE"] == "s3-oidc-v1"
+    assert not any(step.get("uses", "").startswith("actions/upload-artifact@") for step in steps)
     assert all("tools-live-evaluation" not in str(step) for step in steps)

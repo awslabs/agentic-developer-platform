@@ -129,13 +129,18 @@ async def _merged(session, flow, *, node_ref, sha):
     return node, action
 
 
-async def _dispatched_release(session, monkeypatch, *, retry=False, prepare_release=None, expected_dispatched=1):
+async def _dispatched_release(session, monkeypatch, *, retry=False, repair_authority=False, prepare_release=None, expected_dispatched=1):
     monkeypatch.setenv("ADP_ENGINE_OPERATIONS_EXECUTOR", "true")
     monkeypatch.setenv("ADP_SHARED_RUN_REPORTING_ENABLED", "true")
     monkeypatch.setenv("AGENT_RUN_CREDENTIAL_KEY", "test-only-operations-report-key")
     flow, node = await _fixture(
         session,
-        policy=_policy(allowed_actions=["operate", "repair"] if retry else ["operate"], human_gates=[], environment_connection_ids=["conn-1"]),
+        policy=_policy(
+            allowed_actions=["operate", "repair", "merge"] if repair_authority else ["operate", "repair"] if retry else ["operate"],
+            human_gates=[],
+            environment_connection_ids=["conn-1"],
+            **({"schema_version": 3, "repair_paths": ["docs/release.md"]} if repair_authority else {}),
+        ),
     )
     plan = await session.scalar(select(OrchestrationAcceptedPlan).where(OrchestrationAcceptedPlan.flow_id == flow.id))
     approval = await session.scalar(select(OrchestrationDecision).where(OrchestrationDecision.flow_id == flow.id))
@@ -679,6 +684,13 @@ async def test_refused_ancestry_drains_sibling_reads():
         "missing_receipt",
         "changed_plan_hash",
         "preserved_plan",
+        "workflow_drift_repair",
+        "workflow_drift_no_repair",
+        "workflow_drift_foreign_repo",
+        "workflow_drift_branch",
+        "workflow_drift_unrelated",
+        "workflow_drift_missing_head",
+        "workflow_drift_source_changed",
     ],
 )
 async def test_settled_release_retries_with_identical_pins(session, monkeypatch, governed_work_ownership, invalid):  # noqa: F811
@@ -686,7 +698,12 @@ async def test_settled_release_retries_with_identical_pins(session, monkeypatch,
     from src.orchestration.results import observe_results
     from src.orchestration.run_reports import OrchestrationRunReport, record_terminal
 
-    fixture = await _dispatched_release(session, monkeypatch, retry=True)
+    fixture = await _dispatched_release(
+        session,
+        monkeypatch,
+        retry=True,
+        repair_authority=bool(invalid and invalid.startswith("workflow_drift_") and invalid != "workflow_drift_no_repair"),
+    )
     node = fixture.node
     first = fixture.first_pass.pending[0].envelope
     run_id = first["message_id"]
@@ -807,9 +824,50 @@ async def test_settled_release_retries_with_identical_pins(session, monkeypatch,
                 accepted_by_decision_id=amendment.id,
             )
         )
+    elif invalid and invalid.startswith("workflow_drift_"):
+        current_head = "f" * 40
+        reader = WorkflowProvider()
+        original_workflow = b"on:\n  workflow_dispatch:\n    inputs: {}\njobs: {}\n"
+        changed_workflow = original_workflow + b"env:\n  STORAGE: signed-s3\n"
+
+        async def read(_binding, _method, path, **kwargs):
+            if path.endswith("/contents/.github/workflows/gateway-deploy.yml"):
+                revision = kwargs["params"]["ref"]
+                changed = revision == current_head or invalid == "workflow_drift_source_changed" and revision == SOURCE
+                content = changed_workflow if changed else original_workflow
+                return SimpleNamespace(
+                    json=lambda: {
+                        "type": "file",
+                        "encoding": "base64",
+                        "size": len(content),
+                        "content": base64.b64encode(content).decode(),
+                        "sha": hashlib.sha1(b"blob " + str(len(content)).encode() + b"\0" + content, usedforsecurity=False).hexdigest(),
+                    }
+                )
+            if "/branches/" in path:
+                return SimpleNamespace(json=lambda: {"commit": {"sha": None if invalid == "workflow_drift_missing_head" else current_head}})
+            return SimpleNamespace(
+                json=lambda: {
+                    "id": 54321 if invalid == "workflow_drift_foreign_repo" else 12345,
+                    "default_branch": "other" if invalid == "workflow_drift_branch" else "main",
+                }
+            )
+
+        reader.request = AsyncMock(side_effect=read)
+        fixture.provider.request = reader.request
+        fixture.provider.definition.side_effect = reader.definition
+        if invalid == "workflow_drift_unrelated":
+            original_contains = fixture.provider.contains.side_effect
+
+            async def contains(binding, source, actual):
+                if actual == current_head:
+                    raise CycleBlockedError("not_an_ancestor")
+                return await original_contains(binding, source, actual)
+
+            fixture.provider.contains.side_effect = contains
     await session.commit()
     retried = await run_dispatch_pass(session, _config())
-    if invalid and invalid != "preserved_plan":
+    if invalid and invalid not in {"preserved_plan", "workflow_drift_repair"}:
         assert retried.dispatched == 0 and retried.pending == [], retried.per_org
         assert node.state == "ready" and node.attempts == 1
         assert len((await session.scalars(select(OrchestrationExecution).where(OrchestrationExecution.node_id == node.id))).all()) == 1
@@ -828,6 +886,13 @@ async def test_settled_release_retries_with_identical_pins(session, monkeypatch,
     assert second["orchestration"]["operations_recovery"]["previous_run_id"] == run_id
     assert released.detail == first["orchestration"]["release_binding"]
     assert previous.status == "concluded" and previous.cycle == 1
+    if invalid == "workflow_drift_repair":
+        # Admission retained old pins; current-main workflow is still not
+        # dispatchable under them until the native repair merge advances source.
+        binding = SimpleNamespace(repo=REPO, provider_repository_id=12345)
+        with pytest.raises(CycleBlockedError, match="deployment_workflow_revision_mismatch"):
+            await reader.definition(binding, fixture.manifest.entries[0].workflow, SOURCE)
+        assert any(call.kwargs.get("for_dispatch") is False for call in fixture.provider.definition.await_args_list)
     from src.orchestration.accepted_node import accepted_node_contract
     from src.orchestration.operations_release_resolution import operational_execution_pins
 
