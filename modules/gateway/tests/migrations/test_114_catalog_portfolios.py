@@ -23,8 +23,15 @@ def test_catalog_migration_extends_single_head():
     assert scripts.get_revision("114_catalog_portfolios").down_revision == "113_product_scope_guard"
 
 
-@pytest.mark.parametrize("target_revision", ["114_catalog_portfolios", "head"])
-def test_catalog_postgres_upgrade_and_rollback_retention(pg_url, target_revision):
+@pytest.mark.parametrize(
+    "target_revision,barrier",
+    [
+        ("114_catalog_portfolios", "Catalog history and receipts must be retained on rollback"),
+        ("119_metering_binding_fence", "Metering identity and membership fences must survive rollback"),
+        ("head", "Atlassian setup and unresolved recovery evidence must survive rollback"),
+    ],
+)
+def test_catalog_postgres_upgrade_and_rollback_retention(pg_url, target_revision, barrier):
     upgrade(pg_url, "113_product_scope_guard")
     upgrade(pg_url, "114_catalog_portfolios")
     engine = create_engine(pg_url)
@@ -124,20 +131,23 @@ def test_catalog_postgres_upgrade_and_rollback_retention(pg_url, target_revision
         with engine.connect() as connection:
             upgraded_revision = connection.scalar(text("SELECT version_num FROM alembic_version"))
             assert {model.__tablename__: connection.execute(select(model.__table__)).mappings().all() for model in models} == before
-            assert inspect(connection).has_table("product_onboarding_sessions") == (target_revision == "head")
+            assert inspect(connection).has_table("product_onboarding_sessions") == (target_revision != "114_catalog_portfolios")
         refused = run_alembic(pg_url, "downgrade", "113_product_scope_guard")
         assert refused.returncode != 0
-        barrier = (
-            "Metering identity and membership fences must survive rollback"
-            if target_revision == "head"
-            else "Catalog history and receipts must be retained on rollback"
-        )
         assert barrier in refused.stderr
         with engine.connect() as connection:
             assert connection.scalar(text("SELECT version_num FROM alembic_version")) == upgraded_revision
-            assert inspect(connection).has_table("product_onboarding_sessions") == (target_revision == "head")
+            assert inspect(connection).has_table("product_onboarding_sessions") == (target_revision != "114_catalog_portfolios")
             after = {model.__tablename__: connection.execute(select(model.__table__)).mappings().all() for model in models}
             assert after == before
+        upgrade(pg_url, "head")
+        root = Path(__file__).resolve().parents[2]
+        config = Config(str(root / "alembic.ini"))
+        config.set_main_option("script_location", str(root / "alembic"))
+        with engine.connect() as connection:
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == ScriptDirectory.from_config(config).get_current_head()
+            assert inspect(connection).has_table("product_onboarding_sessions")
+            assert {model.__tablename__: connection.execute(select(model.__table__)).mappings().all() for model in models} == before
     finally:
         engine.dispose()
 

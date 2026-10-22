@@ -7,9 +7,11 @@ from pydantic import ValidationError
 from sqlalchemy import select
 
 from .accepted_node import accepted_node_contract, operational_revision_inputs
+from .deployment_manifest import EntryStatus, ManifestError, PhysicalTarget, TargetEvidence, load_packaged_manifest
 from .deployment_runtime_contract import DeploymentReceipt
 from .developer_personas import operations_executor_enabled
-from .models import OrchestrationAction, OrchestrationExecution
+from .environment_leases import LeaseError, foundation_release_scope, shared_release_held
+from .models import OrchestrationAction, OrchestrationExecution, OrchestrationFlow
 from .operations_workflow_evidence import CorrelatedWorkflowReceipt, context_receipt_ref
 from .run_reports import OrchestrationRunReport
 
@@ -50,6 +52,103 @@ async def assignment_version_preserved(session, node, *, fenced, in_force) -> bo
 
     plan = await OrchestrationRepository(session).get_accepted_plan(org_id=node.org_id, flow_id=node.flow_id)
     return plan is not None and await ancestor_plan(session, plan, fenced, node_id=node.id) is not None
+
+
+async def foundation_receipt_held(session, *, node, execution, report, receipt, correlated_action, metadata, pins):
+    flow = await session.get(OrchestrationFlow, node.flow_id)
+    if flow is None or flow.org_id != node.org_id:
+        return False
+    recorded = metadata.get("release_binding") or {}
+    try:
+        entry = load_packaged_manifest().entry(recorded.get("target"))
+    except ManifestError:
+        return False
+    if (
+        entry is None
+        or entry.status is not EntryStatus.ENABLED
+        or entry.docs_only
+        or entry.connection_id != recorded.get("connection_id")
+        or (entry.resource_kind, entry.resource_id) != (recorded.get("resource_kind"), recorded.get("resource_id"))
+        or entry.release_group is None
+        or not entry.mutation_role_arn
+        or entry.mutation_role_arn != recorded.get("mutation_role_arn")
+        or entry.artifact_revision != recorded.get("manifest_artifact_revision")
+        or entry.workflow is None
+        or entry.workflow.definition_revision != recorded.get("manifest_definition_revision")
+        or len(receipt.targets) != 1
+        or len(receipt.components) != 1
+    ):
+        return False
+    raw = receipt.targets[0]
+    try:
+        physical = PhysicalTarget(**{**raw, "evidence": TargetEvidence(**raw["evidence"])})
+        saved = (correlated_action.detail or {})["correlated_workflow_receipt"]
+        correlated = CorrelatedWorkflowReceipt.model_validate(saved)
+        actions = (
+            await session.scalars(
+                select(OrchestrationAction)
+                .where(
+                    OrchestrationAction.org_id == node.org_id,
+                    OrchestrationAction.execution_id == execution.id,
+                    OrchestrationAction.kind == "operations_native_release_dispatch",
+                    OrchestrationAction.detail["correlation"].as_string() == report.run_id,
+                )
+                .limit(2)
+            )
+        ).all()
+        if len(actions) != 1:
+            return False
+        action = actions[0]
+        detail = action.detail or {}
+        release = detail.get("shared_release") or {}
+        reserved = release["target"]
+        reserved_target = PhysicalTarget(**{**reserved, "evidence": TargetEvidence(**reserved["evidence"])})
+        environment = release.get("environment")
+        if environment not in entry.workflow.allowed_inputs.get("environment", ()):
+            return False
+        if receipt.components[0].component == "tool-adapters" and "tool-adapters" not in entry.workflow.allowed_inputs.get("stage", ()):
+            return False
+        shared, owner = foundation_release_scope(
+            node=node,
+            flow=flow,
+            entry=entry,
+            component=receipt.components[0].component,
+            target=physical,
+            environment=environment,
+            source_revision=pins["source_revision"],
+        )
+    except (KeyError, TypeError, ValueError, ValidationError, LeaseError, ManifestError):
+        return False
+    return bool(
+        action.status in {"prepared", "succeeded", "unknown"}
+        and detail.get("dispatch_started") is True
+        and detail.get("repo") == receipt.repo
+        and detail.get("provider_repository_id") == report.provider_repository_id
+        and reserved_target.canonical_key == physical.canonical_key
+        and reserved_target.evidence.source == physical.evidence.source == f"registered-aws-role:{entry.connection_id}"
+        and correlated.head_sha is not None
+        and detail.get("source_revision") == pins["source_revision"]
+        and detail.get("dispatch_revision") == correlated.head_sha
+        and detail.get("workflow") == correlated.workflow
+        and detail.get("release_job") == {"run_id": str(correlated.run_id), "run_attempt": "1"}
+        and correlated.event == "workflow_dispatch"
+        and correlated.run_attempt == 1
+        and release.get("owner") == owner
+        and release.get("target_key") == shared.canonical_key
+        and release.get("manifest_entry_id") == entry.entry_id
+        and release.get("mutation_role_arn") == entry.mutation_role_arn
+        and release.get("generation") == execution.claim_generation
+        and await shared_release_held(
+            session,
+            target=shared,
+            org_id=node.org_id,
+            action_id=owner,
+            release_ref=pins["source_revision"],
+            manifest_entry_id=entry.entry_id,
+            generation=execution.claim_generation,
+            started_at=receipt.components[0].observed_at,
+        )
+    )
 
 
 async def observed_operations_evidence(session, node, dispatch, *, expected=None, observation=None, controller=False):
@@ -231,6 +330,23 @@ async def observed_operations_evidence(session, node, dispatch, *, expected=None
                 or receipt.targets[0].get("resource_kind") != release.get("resource_kind")
                 or receipt.targets[0].get("resource_id") != release.get("resource_id")
                 or {item.component for item in receipt.components} != {release["component"]}
+            ):
+                continue
+        flow = await session.get(OrchestrationFlow, node.flow_id)
+        if node.wave_ref == "w03b-foundation-release":
+            if (
+                flow is None
+                or flow.slug != "atlassian-adapters-8445-parallel"
+                or not await foundation_receipt_held(
+                    session,
+                    node=node,
+                    execution=execution,
+                    report=report,
+                    receipt=receipt,
+                    correlated_action=correlated_action,
+                    metadata=metadata,
+                    pins=pins,
+                )
             ):
                 continue
         observed.update(item.component for item in receipt.components)

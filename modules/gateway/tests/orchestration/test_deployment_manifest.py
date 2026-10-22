@@ -93,6 +93,8 @@ def _enabled_entry(**overrides) -> ManifestEntry:
         "verification_adapter": "gateway-health-verification",
         "artifact_revision": SHA_ARTIFACT,
     }
+    if overrides.get("release_group"):
+        defaults["mutation_role_arn"] = "arn:aws:iam::000000000000:role/adp-dev-trusted-deployment"
     defaults.update(overrides)
     return ManifestEntry(**defaults)
 
@@ -1124,9 +1126,11 @@ class TestShippedManifest:
         manifest = load_packaged_manifest()
         enabled = sorted(e.entry_id for e in manifest.entries if e.status is EntryStatus.ENABLED and not e.docs_only)
         assert enabled == [
+            "adp-dev-atlassian-foundation-gateway",
             "adp-dev-gateway",
             "adp-dev-gateway-frontend",
             "adp-dev-knowledge-door",
+            "adp-dev-tool-adapters",
             "adp-dev-tools-facade",
             "adp-dev-tools-interceptor",
             "adp-dev-tools-platform",
@@ -1136,6 +1140,50 @@ class TestShippedManifest:
         pending = WorkflowRef(path=".github/workflows/tools-platform-deploy.yml", definition_revision=None)
         with pytest.raises(ManifestError, match="workflow.definition_revision"):
             _enabled_entry(workflow=pending)
+
+
+def test_adapter_foundation_paths_resolve_to_the_dedicated_approved_group():
+    manifest = load_packaged_manifest()
+    for path in (
+        "modules/tools/adapters/deploy.py",
+        "modules/tools/adapters/infra/main.tf",
+        "modules/tools/adp_tools/adapter_contracts.py",
+        "codebuild/bs-tools-adapters-build.yml",
+        ".github/workflows/tools-adapters-deploy.yml",
+    ):
+        assert manifest.path_rule(path).component == "tool-adapters"
+    for path in (
+        "modules/tools/adapters/tests/test_runtime_deploy.py",
+        "modules/tools/adapters/infra/README.md",
+        ".github/workflows/tools-adapters-ci.yml",
+    ):
+        assert manifest.path_rule(path).component == "ignore"
+    assert manifest.path_rule("modules/tools/platform/infra/main.tf").component == "tools-platform"
+    entry = manifest.entry("adp-dev-tool-adapters")
+    assert entry.status is EntryStatus.ENABLED
+    assert entry.component_selectors == ("tool-adapters",)
+    assert entry.release_group == "atlassian-foundation"
+    assert entry.connection_id == manifest.entry("adp-dev-gateway").connection_id
+    assert entry.resource_kind == "eks-namespace"
+    assert entry.resource_id == "adp-dev-eks-cluster/adp-tools-adapters"
+    assert entry.workflow.path == ".github/workflows/tools-platform-deploy.yml"
+    assert entry.workflow.allowed_inputs == {"environment": frozenset({"dev"}), "mode": frozenset({"release"}), "stage": frozenset({"tool-adapters"})}
+    assert entry.artifact_revision == entry.workflow.definition_revision == "9a501a1352d7af428ba24994339f74e6906dd067"
+    assert entry.mutation_role_arn.endswith(":role/adp-dev-tools-trusted-deployment")
+    gateway = manifest.entry("adp-dev-atlassian-foundation-gateway")
+    ordinary = manifest.entry("adp-dev-gateway")
+    assert gateway.status is EntryStatus.ENABLED
+    assert gateway.connection_id == entry.connection_id
+    assert gateway.resource_id == ordinary.resource_id
+    assert gateway.component_selectors == ("gateway-backend",)
+    assert gateway.release_group == entry.release_group
+    assert gateway.workflow.path == ordinary.workflow.path
+    assert gateway.workflow.allowed_inputs == {"environment": frozenset({"dev"}), "release_group": frozenset({"atlassian-foundation"})}
+    assert gateway.workflow.definition_revision == gateway.artifact_revision == entry.artifact_revision
+    assert gateway.mutation_role_arn.endswith(":role/adp-dev-gateway-trusted-deployment")
+    assert ordinary.release_group is None
+    assert ordinary.workflow.allowed_inputs == {"environment": frozenset({"dev"})}
+    assert ordinary.artifact_revision == ordinary.workflow.definition_revision == "8ccec3882c6ab9e9f4bf18cf148e5e0855aa0db4"
 
 
 def test_chat_worker_crew_paths_resolve_to_one_blocked_deployment():
@@ -1163,3 +1211,88 @@ def test_chat_worker_crew_paths_resolve_to_one_blocked_deployment():
         resolved_workflow_revision=entry.workflow.definition_revision,
     )
     assert resolution.block.code == TargetBlockCode.TARGET_UNRESOLVED
+
+
+def test_shared_release_group_requires_reviewed_slug_and_runtime_entry():
+    assert _enabled_entry(release_group="tool-connectors").release_group == "tool-connectors"
+    for invalid in ("", "foo/bar", "UPPER", "too-long-" * 10):
+        with pytest.raises(ManifestError, match="reviewed, nonempty slug"):
+            _enabled_entry(release_group=invalid)
+    with pytest.raises(ManifestError, match="reviewed, nonempty slug"):
+        _enabled_entry(release_group="tool-connectors", docs_only=True)
+
+
+def test_enabled_group_requires_reviewed_mutation_role():
+    with pytest.raises(ManifestError, match="mutation_role_arn"):
+        _enabled_entry(release_group="atlassian-foundation", mutation_role_arn=None)
+    for invalid in ("arn:aws:iam::000000000000:role/not-approved", "arn:aws:iam::000000000000:role/adp-dev-trusted-deployment?"):
+        with pytest.raises(ManifestError, match="trusted deployment role"):
+            _enabled_entry(release_group="atlassian-foundation", mutation_role_arn=invalid)
+    entry = _enabled_entry(release_group="atlassian-foundation")
+    assert entry.mutation_role_arn == "arn:aws:iam::000000000000:role/adp-dev-trusted-deployment"
+
+
+def test_foundation_release_scope_is_reviewed_and_excludes_other_deployments():
+    from types import SimpleNamespace
+
+    from src.orchestration.environment_leases import LeaseError, foundation_release_scope
+
+    flow = SimpleNamespace(id="accepted-flow", org_id="tenant", slug="atlassian-adapters-8445-parallel")
+    node = SimpleNamespace(id="stage-one", flow_id=flow.id, org_id=flow.org_id, wave_ref="w03b-foundation-release")
+    backend = _enabled_entry(component_selectors=("gateway-backend",), release_group="atlassian-foundation")
+    adapter = _enabled_entry(component_selectors=("tool-adapters", "tools-platform"), release_group="atlassian-foundation")
+    first, owner = foundation_release_scope(
+        node=node, flow=flow, entry=backend, component="gateway-backend", target=_target(), environment="dev", source_revision="a" * 40
+    )
+    other, second_owner = foundation_release_scope(
+        node=node,
+        flow=flow,
+        entry=adapter,
+        component="tool-adapters",
+        target=_target(resource_kind="agentcore-gateway", resource_id="different"),
+        environment="dev",
+        source_revision="a" * 40,
+    )
+    assert first.canonical_key == other.canonical_key
+    assert owner != second_owner
+    assert (
+        owner
+        != foundation_release_scope(
+            node=node, flow=flow, entry=backend, component="gateway-backend", target=_target(), environment="dev", source_revision="b" * 40
+        )[1]
+    )
+    for wave in ("w04-identity", "w05b-connections", "w05-reads-ui", "w06b-clients", "w06-writes-clients"):
+        scoped, _ = foundation_release_scope(
+            node=SimpleNamespace(id=wave, flow_id=flow.id, org_id=flow.org_id, wave_ref=wave),
+            flow=flow,
+            entry=backend,
+            component="gateway-backend",
+            target=_target(),
+            environment="dev",
+            source_revision="a" * 40,
+        )
+        assert scoped.canonical_key == first.canonical_key
+    assert (
+        foundation_release_scope(
+            node=node, flow=flow, entry=_enabled_entry(), component="gateway-backend", target=_target(), environment="dev", source_revision="a" * 40
+        )
+        is None
+    )
+    with pytest.raises(LeaseError, match="accepted flow and node"):
+        foundation_release_scope(
+            node=SimpleNamespace(flow_id="other", org_id="tenant", wave_ref=node.wave_ref),
+            flow=flow,
+            entry=backend,
+            component="gateway-backend",
+            target=_target(),
+            environment="dev",
+            source_revision="a" * 40,
+        )
+    with pytest.raises(LeaseError, match="reviewed entry does not cover"):
+        foundation_release_scope(
+            node=node, flow=flow, entry=backend, component="tool-adapters", target=_target(), environment="dev", source_revision="a" * 40
+        )
+    with pytest.raises(LeaseError, match="pinned node and source"):
+        foundation_release_scope(
+            node=node, flow=flow, entry=backend, component="gateway-backend", target=_target(), environment="dev", source_revision="invalid"
+        )

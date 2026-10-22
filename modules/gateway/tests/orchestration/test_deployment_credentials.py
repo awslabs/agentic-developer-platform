@@ -65,6 +65,46 @@ async def job(deployment, monkeypatch):  # noqa: F811
     return ctx, broker, body, claims, run
 
 
+@pytest.mark.parametrize("case", ["missing", "foreign", "early", "future", "wrong_attempt", "valid"])
+async def test_grouped_job_lease_requires_exact_preexisting_attempt(job, case):
+    from datetime import UTC, datetime, timedelta
+
+    from src.orchestration.environment_leases import LeaseHolder, acquire_lease, shared_release_target
+
+    ctx, broker, body, claims, run = job
+    entry = replace(ctx.entry, release_group="atlassian-foundation", mutation_role_arn="arn:aws:iam::000000000000:role/adp-dev-trusted-deployment")
+    row = await action(ctx)
+    saved = row.detail
+    shared = shared_release_target(ctx.target, environment=body.inputs["environment"], group=entry.release_group)
+    run["created_at"] = datetime.now(UTC).isoformat()
+    if case != "missing":
+        async with ctx.factory() as db:
+            leased = await acquire_lease(
+                db,
+                target=shared,
+                holder=LeaseHolder(ctx.identity.org_id, "foreign" if case == "foreign" else row.id, ctx.identity.claim_generation),
+                manifest_entry_id=entry.entry_id,
+                release_ref=saved["source_revision"],
+            )
+            assert leased.applied
+            await db.commit()
+        run["created_at"] = (
+            datetime.now(UTC) + timedelta(minutes=1)
+            if case == "future"
+            else datetime.now(UTC) - timedelta(minutes=1)
+            if case == "early"
+            else datetime.now(UTC)
+        ).isoformat()
+    if case == "wrong_attempt":
+        claims["run_attempt"] = "2"
+        run["run_attempt"] = 2
+    if case == "valid":
+        await broker.require_grouped_lease(row, saved, claims, run, entry, body.inputs)
+    else:
+        with pytest.raises(HTTPException, match="deployment_credential_authority_refused"):
+            await broker.require_grouped_lease(row, saved, claims, run, entry, body.inputs)
+
+
 async def test_live_job_binds_exact_run_and_selected_role(job):
     ctx, broker, body, claims, _ = job
     row, saved = await broker.authorize(body, claims)

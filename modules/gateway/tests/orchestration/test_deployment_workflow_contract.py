@@ -18,6 +18,12 @@ context_module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(context_module)
 
 
+def test_context_retains_explicit_foundation_selector(evidence):
+    env, read = evidence
+    env["INPUT_RELEASE_GROUP"] = "atlassian-foundation"
+    assert context_module.context(env, read)["inputs"]["release_group"] == "atlassian-foundation"
+
+
 def workflow(name):
     return yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
 

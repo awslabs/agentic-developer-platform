@@ -4,6 +4,7 @@ import base64
 import os
 import subprocess
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -158,6 +159,283 @@ async def test_unmerged_repair_refuses_dispatch_and_rerun_before_provider_mutati
     assert not any(method == "POST" for method, _, _ in provider.requests)
 
 
+async def test_grouped_operations_dispatch_refuses_without_admission_before_provider_post(broker, monkeypatch):
+    provider, calls = broker
+    provider.execution["persona"] = {"S": "operations"}
+    admission = AsyncMock(side_effect=actions_routes.OperationRefusedError("shared release admission is not installed"))
+    monkeypatch.setattr(actions_routes, "_require_shared_release_admission", admission)
+
+    with pytest.raises(HTTPException) as error:
+        await actions_routes._perform(None, None, workflow="deploy.yml", run_id=None, inputs={})
+
+    assert error.value.status_code == 404
+    admission.assert_awaited_once()
+    assert len(calls) == 2
+    assert not any(method == "POST" for method, _, _ in provider.requests)
+
+
+async def test_operations_dispatch_uses_controller_session_factory_before_provider_post(broker, monkeypatch):
+    provider, calls = broker
+    provider.execution["persona"] = {"S": "operations"}
+    controller_factory = object()
+    admission = AsyncMock(side_effect=actions_routes.OperationRefusedError("shared release admission is not installed"))
+    monkeypatch.setattr(actions_routes, "_require_shared_release_admission", admission)
+
+    with pytest.raises(HTTPException) as error:
+        await actions_routes._perform(None, None, workflow="deploy.yml", run_id=None, inputs={}, factory=controller_factory)
+
+    assert error.value.status_code == 404
+    assert admission.await_args.args[0] == provider.issued
+    assert admission.await_args.args[2:] == ("deploy.yml", controller_factory, provider.execution)
+    assert len(calls) == 2
+    assert not any(method == "POST" for method, _, _ in provider.requests)
+
+
+@pytest.mark.parametrize(
+    "wave,selected,refusal",
+    [
+        ("w03b-foundation-release", "plain", "shared release admission"),
+        ("w05b-connections", "grouped", "shared release admission"),
+        ("w05b-connections", "plain", None),
+        ("w05b-connections", "wrong-workflow", "operations release target changed"),
+    ],
+)
+async def test_shared_release_preflight_uses_accepted_target_not_another_entry(monkeypatch, wave, selected, refusal):
+    from src.orchestration import accepted_node, deployment_manifest
+    from src.orchestration.models import OrchestrationFlow, OrchestrationNode
+
+    node = SimpleNamespace(id="node", flow_id="flow", org_id="org", wave_ref=wave)
+    flow = SimpleNamespace(id="flow", org_id="org", slug="atlassian-adapters-8445-parallel")
+    release = SimpleNamespace(target=selected, repository="owner/repo", component="gateway-backend", workflows=["deploy.yml"])
+    contract = SimpleNamespace(
+        plan_version=1,
+        environment_connection_ids={"approved-connection"},
+        node=SimpleNamespace(evidence_expectations=["runtime_verified:gateway-backend"], operational_release_binding=release),
+    )
+
+    def entry(identifier, *, grouped=False, workflow="deploy.yml"):
+        return SimpleNamespace(
+            entry_id=identifier,
+            status=deployment_manifest.EntryStatus.ENABLED,
+            docs_only=False,
+            release_group="atlassian-foundation" if grouped else None,
+            connection_id="approved-connection",
+            workflow=SimpleNamespace(path=f".github/workflows/{workflow}"),
+            covers=lambda component: component == "gateway-backend",
+        )
+
+    entries = {
+        "grouped": entry("grouped", grouped=True),
+        "plain": entry("plain"),
+        "wrong-workflow": entry("wrong-workflow", workflow="other.yml"),
+    }
+
+    class Session:
+        async def get(self, model, identifier):
+            return {OrchestrationNode: node, OrchestrationFlow: flow}[model]
+
+    @asynccontextmanager
+    async def session_factory():
+        yield Session()
+
+    monkeypatch.setattr(accepted_node, "accepted_node_contract", AsyncMock(return_value=contract))
+    monkeypatch.setattr(deployment_manifest, "load_packaged_manifest", lambda: SimpleNamespace(entry=entries.get))
+    issued = SimpleNamespace(node_id=node.id, plan_version=1)
+    binding = SimpleNamespace(org_id="org", repo="owner/repo")
+    if refusal:
+        with pytest.raises(actions_routes.OperationRefusedError, match=refusal):
+            await actions_routes._require_shared_release_admission(issued, binding, "deploy.yml", session_factory, {})
+    else:
+        assert await actions_routes._require_shared_release_admission(issued, binding, "deploy.yml", session_factory, {}) is None
+
+
+@pytest.mark.parametrize("change", ["ok", "continuation", "missing_report", "wrong_environment", "rerun", "reservation_refused"])
+@pytest.mark.parametrize("component", ["gateway-backend", "tool-adapters"])
+async def test_foundation_dispatch_requires_fresh_authorized_reservation(monkeypatch, change, component):
+    from src.orchestration import accepted_node, deployment_manifest, operations_shared_release, review_cycle_dispatch
+    from src.orchestration.models import OrchestrationExecution, OrchestrationFlow, OrchestrationNode
+    from src.orchestration.review_cycle import CycleBlockedError
+    from src.orchestration.run_reports import OrchestrationRunReport
+
+    correlation = "orch:12345678-1234-1234-1234-123456789abc"
+    node = SimpleNamespace(id="node", org_id="org", flow_id="flow", attempts=1, wave_ref="w03b-foundation-release")
+    flow = SimpleNamespace(id="flow", org_id="org", slug="atlassian-adapters-8445-parallel")
+    row = SimpleNamespace(id="execution", org_id="org", flow_id="flow", claim_id="claim", claim_generation=3, cycle=1, revision=7)
+    report = SimpleNamespace(run_id=correlation, org_id="org", node_id="node", repo="owner/repo", provider_repository_id=123)
+    binding = SimpleNamespace(org_id="org", repo="owner/repo", provider_repository_id=123)
+    entry = SimpleNamespace(
+        entry_id="adapter",
+        release_group="atlassian-foundation",
+        status=deployment_manifest.EntryStatus.ENABLED,
+        docs_only=False,
+        connection_id="connection",
+        workflow=SimpleNamespace(path=".github/workflows/deploy.yml"),
+        covers=lambda candidate: candidate == component,
+    )
+    contract = SimpleNamespace(
+        plan_version=1,
+        environment_connection_ids={"connection"},
+        node=SimpleNamespace(
+            evidence_expectations=[f"runtime_verified:{component}"],
+            operational_release_binding=SimpleNamespace(target="adapter", repository="owner/repo", component=component, workflows=["deploy.yml"]),
+        ),
+    )
+    execution = {"invocation_id": {"S": correlation}, "definition_revision": {"S": "b" * 40}}
+
+    class Session:
+        commit = AsyncMock()
+
+        async def get(self, model, identifier):
+            return {
+                OrchestrationNode: node,
+                OrchestrationFlow: flow,
+                OrchestrationRunReport: None if change == "missing_report" else report,
+            }[model]
+
+        async def scalar(self, statement):
+            assert statement.column_descriptions[0]["entity"] is OrchestrationExecution
+            return row
+
+    session = Session()
+
+    @asynccontextmanager
+    async def factory():
+        yield session
+
+    reserve = AsyncMock(return_value=SimpleNamespace(applied=True))
+    if change == "reservation_refused":
+        reserve.side_effect = CycleBlockedError("operations_shared_release_held")
+    authority = AsyncMock(return_value=(None, None, "policy", "human", None, "authorization"))
+    monkeypatch.setattr(accepted_node, "accepted_node_contract", AsyncMock(return_value=contract))
+    monkeypatch.setattr(deployment_manifest, "load_packaged_manifest", lambda: SimpleNamespace(entry=lambda identifier: entry))
+    monkeypatch.setattr(operations_shared_release, "reserve_native_release", reserve)
+    monkeypatch.setattr(review_cycle_dispatch, "ReviewCycleServices", lambda factory: SimpleNamespace(authority_context=authority))
+    if change not in {"ok", "continuation"}:
+        with pytest.raises(actions_routes.OperationRefusedError):
+            await actions_routes._require_shared_release_admission(
+                SimpleNamespace(node_id=node.id, plan_version=1),
+                binding,
+                "deploy.yml",
+                factory,
+                execution,
+                environment="prod" if change == "wrong_environment" else "dev",
+                initial=change != "rerun",
+                dispatch_revision="c" * 40,
+            )
+        session.commit.assert_not_awaited()
+        if change in {"missing_report", "wrong_environment", "rerun"}:
+            reserve.assert_not_awaited()
+        return
+    controller_context = SimpleNamespace(identity=SimpleNamespace(claim_id="claim", claim_generation=3), execution=row)
+    admitted_component = await actions_routes._require_shared_release_admission(
+        SimpleNamespace(node_id=node.id, plan_version=1),
+        binding,
+        "deploy.yml",
+        factory,
+        execution,
+        environment="dev",
+        initial=change != "continuation",
+        dispatch_revision="c" * 40,
+        continuation_context=(controller_context, object()) if change == "continuation" else None,
+    )
+    assert admitted_component == component
+    authority.assert_awaited_once()
+    assert reserve.await_args.kwargs["initial"] is (change != "continuation")
+    if change == "continuation":
+        assert reserve.await_args.kwargs["context"] is controller_context
+    assert reserve.await_args.kwargs["dispatch_revision"] == "c" * 40
+    assert execution["definition_revision"]["S"] == "b" * 40
+    assert reserve.await_args.kwargs["context"].identity.claim_generation == 3
+    session.commit.assert_awaited_once()
+
+
+async def test_ungrouped_legacy_operation_does_not_require_one_runtime_component(monkeypatch):
+    from src.orchestration import accepted_node
+    from src.orchestration.models import OrchestrationFlow, OrchestrationNode
+
+    node = SimpleNamespace(id="node", flow_id="flow", org_id="org", wave_ref="other")
+    flow = SimpleNamespace(id="flow", org_id="org", slug="unrelated")
+    contract = SimpleNamespace(plan_version=1, node=SimpleNamespace(evidence_expectations=["runtime_verified:first", "runtime_verified:second"]))
+
+    class Session:
+        async def get(self, model, identifier):
+            return {OrchestrationNode: node, OrchestrationFlow: flow}[model]
+
+    @asynccontextmanager
+    async def session_factory():
+        yield Session()
+
+    monkeypatch.setattr(accepted_node, "accepted_node_contract", AsyncMock(return_value=contract))
+    assert (
+        await actions_routes._require_shared_release_admission(
+            SimpleNamespace(node_id="node", plan_version=1), SimpleNamespace(org_id="org"), "deploy.yml", session_factory, {}
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    "target,other,blocked",
+    [
+        ("grouped", None, True),
+        ("plain", None, False),
+        ("plain", "grouped-other-connection", False),
+        ("plain", "grouped-other-revision", False),
+        ("grouped", "plain", True),
+    ],
+)
+async def test_legacy_operations_dispatch_resolves_accepted_pins_before_grouping(broker, monkeypatch, target, other, blocked):
+    from src.orchestration import accepted_node, deployment_manifest
+    from src.orchestration.models import OrchestrationFlow, OrchestrationNode
+
+    provider, _ = broker
+    provider.execution["persona"] = {"S": "operations"}
+    provider.issued.node_id = "legacy-node"
+    provider.issued.plan_version = 1
+    node = SimpleNamespace(id="legacy-node", org_id="org", flow_id="flow", wave_ref="other")
+    flow = SimpleNamespace(id="flow", org_id="org", slug="legacy-maintenance")
+    contract = SimpleNamespace(
+        plan_version=1,
+        environment_connection_ids={"approved"},
+        node=SimpleNamespace(evidence_expectations=["runtime_verified:gateway-backend"], operational_release_binding=None),
+    )
+
+    def entry(name):
+        return SimpleNamespace(
+            status=deployment_manifest.EntryStatus.ENABLED,
+            docs_only=False,
+            connection_id="unapproved" if name == "grouped-other-connection" else "approved",
+            artifact_revision="e" * 40 if name == "grouped-other-revision" else "a" * 40,
+            workflow=SimpleNamespace(path=".github/workflows/deploy.yml", definition_revision="b" * 40),
+            release_group="atlassian-foundation" if name.startswith("grouped") else None,
+            covers=lambda component: component == "gateway-backend",
+        )
+
+    class Session:
+        async def get(self, model, identifier):
+            return {OrchestrationNode: node, OrchestrationFlow: flow}[model]
+
+    @asynccontextmanager
+    async def session_factory():
+        yield Session()
+
+    monkeypatch.setattr(actions_routes, "get_session_factory", lambda: session_factory)
+    monkeypatch.setattr(accepted_node, "accepted_node_contract", AsyncMock(return_value=contract))
+    monkeypatch.setattr(
+        deployment_manifest,
+        "load_packaged_manifest",
+        lambda: SimpleNamespace(entries=[entry(target), *([entry(other)] if other else [])]),
+    )
+    if blocked:
+        with pytest.raises(HTTPException) as error:
+            await actions_routes._perform(None, None, workflow="deploy.yml", run_id=None, inputs={})
+        assert error.value.status_code == 404
+        assert not any(method == "POST" for method, _, _ in provider.requests)
+    else:
+        assert (await actions_routes._perform(None, None, workflow="deploy.yml", run_id=None, inputs={}))["dispatched"] is True
+        assert len([1 for method, _, _ in provider.requests if method == "POST"]) == 1
+
+
 async def test_dispatch_carries_protected_correlation_and_rechecks_authority(broker):
     provider, calls = broker
     result = await actions_routes._perform(None, None, workflow="deploy.yml", run_id=None, inputs={})
@@ -172,6 +450,197 @@ async def test_dispatch_carries_protected_correlation_and_rechecks_authority(bro
         "adp_definition_revision": "b" * 40,
     }
     assert all("test-token" == request[2]["token"] for request in provider.requests)
+
+
+async def test_adapter_stage_requires_accepted_native_reservation_before_post(broker, monkeypatch):
+    provider, _ = broker
+    provider.execution["persona"] = {"S": "operations"}
+    provider.issued.workflow_allowlist.add("tools-platform-deploy.yml")
+    provider.workflow += b"      stage:\n        default: platform\n      environment:\n        default: dev\n"
+    reserve = AsyncMock(side_effect=actions_routes.OperationRefusedError("shared release reservation unavailable"))
+    monkeypatch.setattr(actions_routes, "_require_shared_release_admission", reserve)
+    with pytest.raises(HTTPException):
+        await actions_routes._perform(None, None, workflow="tools-platform-deploy.yml", run_id=None, inputs={})
+    assert not any(method == "POST" for method, _, _ in provider.requests)
+    reserve.side_effect = None
+    reserve.return_value = "tool-adapters"
+    await actions_routes._perform(None, None, workflow="tools-platform-deploy.yml", run_id=None, inputs={})
+    assert provider.requests[-1][2]["json"]["inputs"]["stage"] == "tool-adapters"
+    assert len([method for method, _, _ in provider.requests if method == "POST"]) == 1
+    provider.workflow = provider.workflow.replace(b"default: platform", b"default: other")
+    with pytest.raises(HTTPException):
+        await actions_routes._perform(None, None, workflow="tools-platform-deploy.yml", run_id=None, inputs={})
+    assert len([method for method, _, _ in provider.requests if method == "POST"]) == 1
+
+
+async def test_gateway_foundation_dispatch_requires_reserved_release_and_guarded_workflow(broker, monkeypatch):
+    provider, _ = broker
+    provider.execution["persona"] = {"S": "operations"}
+    provider.issued.workflow_allowlist.add("gateway-deploy.yml")
+    provider.workflow += b"      release_group:\n        default: none\n      environment:\n        default: dev\n"
+    admission = AsyncMock(side_effect=actions_routes.OperationRefusedError("shared release reservation unavailable"))
+    monkeypatch.setattr(actions_routes, "_require_shared_release_admission", admission)
+    with pytest.raises(HTTPException):
+        await actions_routes._perform(None, None, workflow="gateway-deploy.yml", run_id=None, inputs={})
+    assert not any(method == "POST" for method, _, _ in provider.requests)
+    admission.side_effect = None
+    admission.return_value = "gateway-backend"
+    await actions_routes._perform(None, None, workflow="gateway-deploy.yml", run_id=None, inputs={})
+    assert provider.requests[-1][2]["json"]["inputs"]["release_group"] == "atlassian-foundation"
+    provider.workflow = provider.workflow.replace(b"default: none", b"default: unknown")
+    with pytest.raises(HTTPException):
+        await actions_routes._perform(None, None, workflow="gateway-deploy.yml", run_id=None, inputs={})
+    assert len([method for method, _, _ in provider.requests if method == "POST"]) == 1
+
+
+async def test_ordinary_gateway_dispatch_does_not_select_foundation(broker, monkeypatch):
+    provider, _ = broker
+    provider.execution["persona"] = {"S": "operations"}
+    provider.issued.workflow_allowlist.add("gateway-deploy.yml")
+    provider.workflow += b"      release_group:\n        default: none\n      environment:\n        default: dev\n"
+    monkeypatch.setattr(actions_routes, "_require_shared_release_admission", AsyncMock(return_value=None))
+    await actions_routes._perform(None, None, workflow="gateway-deploy.yml", run_id=None, inputs={})
+    assert "release_group" not in provider.requests[-1][2]["json"]["inputs"]
+
+
+def test_gateway_foundation_context_requires_explicit_selected_group():
+    defaults = {"release_group": "none", "environment": "dev"}
+    selected = {"release_group": "atlassian-foundation", "environment": "dev"}
+    assert actions_routes._inputs_match_defaults(selected, defaults, foundation_gateway=True)
+    assert not actions_routes._inputs_match_defaults(selected, defaults)
+    for value in (None, "none", "other"):
+        recorded = {"environment": "dev", **({"release_group": value} if value is not None else {})}
+        assert not actions_routes._inputs_match_defaults(recorded, defaults, foundation_gateway=True)
+    assert not actions_routes._inputs_match_defaults(selected, defaults, foundation_gateway=True, product_cases="other")
+
+
+async def test_native_retry_requires_trusted_reservation_before_post(broker, monkeypatch):
+    from src.orchestration.operations_publication_recovery import ImageAbsence
+    from src.orchestration.operations_release_job import NativeReleaseJob
+
+    provider, _ = broker
+    provider.execution["persona"] = {"S": "operations"}
+    provider.workflow += b"      environment:\n        default: dev\n"
+    context, services, factory = object(), object(), object()
+    recovery = AsyncMock(return_value=None)
+    monkeypatch.setattr(NativeReleaseJob, "recover_terminal_publication", recovery)
+    with pytest.raises(HTTPException) as forbidden:
+        await actions_routes._perform(None, None, workflow="deploy.yml", run_id=None, inputs={}, factory=factory, native_retry=(context, services))
+    assert forbidden.value.status_code == 404
+    recovery.assert_not_awaited()
+    with pytest.raises(HTTPException) as error:
+        await actions_routes._perform(
+            None,
+            None,
+            workflow="deploy.yml",
+            run_id=None,
+            inputs={},
+            authority=lambda: actions_routes._authority(None, None, mutate=True),
+            factory=factory,
+            native_retry=(context, services),
+        )
+    assert error.value.status_code == 404
+    assert not any(method == "POST" for method, _, _ in provider.requests)
+    recovery.return_value = ImageAbsence("000000000000", "us-east-1", "adp-tools-dev-adapters", "a" * 40, "sha256:" + "b" * 64, datetime.now(UTC))
+    assert (
+        await actions_routes._perform(
+            None,
+            None,
+            workflow="deploy.yml",
+            run_id=None,
+            inputs={},
+            authority=lambda: actions_routes._authority(None, None, mutate=True),
+            factory=factory,
+            native_retry=(context, services),
+        )
+    )["dispatched"] is True
+    assert recovery.await_args.kwargs == {
+        "reserve_retry": True,
+        "expected_workflow": "deploy.yml",
+        "expected_dispatch_revision": "b" * 40,
+    }
+    assert len([method for method, _, _ in provider.requests if method == "POST"]) == 1
+
+
+async def test_controller_continuation_reserves_before_dispatch_and_refuses_untrusted_replay(broker, monkeypatch):
+    provider, _ = broker
+    provider.execution["persona"] = {"S": "operations"}
+    provider.workflow += b"      environment:\n        default: dev\n"
+    factory = object()
+    context = (object(), object())
+    reserve = AsyncMock(side_effect=actions_routes.OperationRefusedError("shared release reservation unavailable"))
+    monkeypatch.setattr(actions_routes, "_require_shared_release_admission", reserve)
+    with pytest.raises(HTTPException) as forbidden:
+        await actions_routes._perform(None, None, workflow="deploy.yml", run_id=None, inputs={}, factory=factory, continuation_context=context)
+    assert forbidden.value.status_code == 404
+    reserve.assert_not_awaited()
+    with pytest.raises(HTTPException) as refused:
+        await actions_routes._perform(
+            None,
+            None,
+            workflow="deploy.yml",
+            run_id=None,
+            inputs={},
+            authority=lambda: actions_routes._authority(None, None, mutate=True),
+            factory=factory,
+            continuation_context=context,
+        )
+    assert refused.value.status_code == 404
+    assert reserve.await_args.kwargs["initial"] is False
+    assert reserve.await_args.kwargs["dispatch_revision"] == "b" * 40
+    assert reserve.await_args.kwargs["continuation_context"] is context
+    assert not any(method == "POST" for method, _, _ in provider.requests)
+    reserve.side_effect = None
+    result = await actions_routes._perform(
+        None,
+        None,
+        workflow="deploy.yml",
+        run_id=None,
+        inputs={},
+        authority=lambda: actions_routes._authority(None, None, mutate=True),
+        factory=factory,
+        continuation_context=context,
+    )
+    assert result["dispatched"] is True
+    assert len([method for method, _, _ in provider.requests if method == "POST"]) == 1
+
+
+async def test_adapter_absence_retry_keeps_original_stage_selection(broker, monkeypatch):
+    from src.orchestration.operations_publication_recovery import ImageAbsence
+    from src.orchestration.operations_release_job import NativeReleaseJob
+
+    provider, _ = broker
+    provider.execution["persona"] = {"S": "operations"}
+    provider.issued.workflow_allowlist.add("tools-platform-deploy.yml")
+    provider.workflow += b"      stage:\n        default: platform\n      environment:\n        default: dev\n"
+    recovered = ImageAbsence("000000000000", "us-east-1", "adp-tools-dev-adapters", "a" * 40, "sha256:" + "b" * 64, datetime.now(UTC))
+    reserve = AsyncMock(return_value=recovered)
+    monkeypatch.setattr(NativeReleaseJob, "recover_terminal_publication", reserve)
+    context = (object(), object())
+    await actions_routes._perform(
+        None,
+        None,
+        workflow="tools-platform-deploy.yml",
+        run_id=None,
+        inputs={},
+        authority=lambda: actions_routes._authority(None, None, mutate=True),
+        factory=object(),
+        native_retry=context,
+    )
+    assert provider.requests[-1][2]["json"]["inputs"]["stage"] == "tool-adapters"
+    reserve.return_value = ImageAbsence("000000000000", "us-east-1", "another-repository", "a" * 40, "sha256:" + "b" * 64, datetime.now(UTC))
+    with pytest.raises(HTTPException):
+        await actions_routes._perform(
+            None,
+            None,
+            workflow="tools-platform-deploy.yml",
+            run_id=None,
+            inputs={},
+            authority=lambda: actions_routes._authority(None, None, mutate=True),
+            factory=object(),
+            native_retry=context,
+        )
+    assert len([method for method, _, _ in provider.requests if method == "POST"]) == 1
 
 
 @pytest.mark.parametrize(
@@ -265,13 +734,16 @@ def maintained_gateway_workflow(workflow="gateway-deploy.yml"):
 
 
 @pytest.mark.parametrize("workflow", ["gateway-deploy.yml", "gateway-frontend-deploy.yml"])
-async def test_later_identical_definition_dispatch_passes_real_guard_and_branch_race_fails(broker, workflow):
+async def test_later_identical_definition_dispatch_passes_real_guard_and_branch_race_fails(broker, monkeypatch, workflow):
     provider, calls = broker
     provider.workflow = maintained_gateway_workflow(workflow)
     provider.issued.workflow_allowlist = {workflow}
+    provider.execution["persona"] = {"S": "operations"}
     provider.head = "c" * 40
     provider.history = [provider.head, "b" * 40]
     provider.execution["invocation_id"]["S"] = "orch:11111111-2222-3333-4444-555555555555"
+    admission = AsyncMock()
+    monkeypatch.setattr(actions_routes, "_require_shared_release_admission", admission)
     await actions_routes._perform(None, None, workflow=workflow, run_id=None, inputs={})
 
     payload = provider.requests[-1][2]["json"]
@@ -279,6 +751,8 @@ async def test_later_identical_definition_dispatch_passes_real_guard_and_branch_
     assert payload["inputs"]["adp_source_revision"] == provider.execution["source_revision"]["S"] == "a" * 40
     assert payload["inputs"]["adp_definition_revision"] == provider.head
     assert provider.execution["definition_revision"]["S"] == "b" * 40
+    assert admission.await_args.kwargs["dispatch_revision"] == payload["inputs"]["adp_definition_revision"]
+    assert admission.await_args.kwargs["initial"] is True
     assert len(calls) == 2
     assert [options["params"]["ref"] for _, path, options in provider.requests if "/contents/" in path] == ["b" * 40, provider.head]
 
@@ -303,8 +777,11 @@ async def test_later_identical_definition_dispatch_passes_real_guard_and_branch_
 
 
 @pytest.mark.parametrize("reason", ["unrelated", "changed", "invalid_head"])
-async def test_dispatch_refuses_unverified_branch_before_mutation(broker, reason):
+async def test_dispatch_refuses_unverified_branch_before_mutation(broker, monkeypatch, reason):
     provider, _calls = broker
+    provider.execution["persona"] = {"S": "operations"}
+    admission = AsyncMock()
+    monkeypatch.setattr(actions_routes, "_require_shared_release_admission", admission)
     provider.head = "c" * 40
     provider.history = [provider.head, "b" * 40]
     if reason == "unrelated":
@@ -316,6 +793,7 @@ async def test_dispatch_refuses_unverified_branch_before_mutation(broker, reason
     with pytest.raises(HTTPException) as error:
         await actions_routes._perform(None, None, workflow="deploy.yml", run_id=None, inputs={})
     assert error.value.status_code == 404
+    admission.assert_not_awaited()
     assert not any(method == "POST" and path != "/graphql" for method, path, _options in provider.requests)
 
 
@@ -757,6 +1235,17 @@ async def test_proof_selection_rejects_changed_definition_defaults(broker, defin
     with pytest.raises(HTTPException):
         await actions_routes._perform(None, None, workflow="gateway-deploy.yml", run_id=None, inputs={})
     assert not any(method == "POST" for method, _path, _options in provider.requests)
+
+
+def test_adapter_stage_context_requires_exact_selected_input():
+    defaults = {"stage": "platform", "environment": "dev", "mode": "release"}
+    selected = {"stage": "tool-adapters", "environment": "dev", "mode": "release"}
+    assert actions_routes._inputs_match_defaults(selected, defaults, adapter_stage=True)
+    assert not actions_routes._inputs_match_defaults(selected, defaults)
+    for changed in ("platform", "other", ""):
+        assert not actions_routes._inputs_match_defaults({**selected, "stage": changed}, defaults, adapter_stage=True)
+    assert not actions_routes._inputs_match_defaults({**selected, "mode": "drift"}, defaults, adapter_stage=True)
+    assert not actions_routes._inputs_match_defaults(selected, {**defaults, "stage": "other"}, adapter_stage=True)
 
 
 def test_proof_context_requires_exact_server_bound_phase_and_source_revision():

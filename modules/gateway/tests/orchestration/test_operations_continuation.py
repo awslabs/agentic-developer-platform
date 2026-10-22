@@ -16,11 +16,11 @@ from src.agentauth.run_report_routes import FailureDetails
 from src.orchestration import operations_continuation_authority as authority
 from src.orchestration.dispatch_pass import attempt_run_id
 from src.orchestration.execution_policy import Action, AuthorizationContext, CredentialScope, ExecutionPolicy, PolicyLimits
-from src.orchestration.execution_runner import DecisionKind, RunnerContext
+from src.orchestration.execution_runner import DecisionKind, EffectOutcome, ObservationKind, RunnerContext
 from src.orchestration.execution_state import ExecutionIdentity, OutcomeKind
 from src.orchestration.execution_store import load_execution
 from src.orchestration.models import OrchestrationAction, OrchestrationDecision, OrchestrationExecution, OrchestrationFlow
-from src.orchestration.operations_continuation import DEPLOY, MERGE, OperationsContinuationHandler
+from src.orchestration.operations_continuation import DEPLOY, MERGE, OperationsContinuationHandler, OperationsObservation
 from src.orchestration.operations_evidence import observed_operations_evidence
 from src.orchestration.policy_admission import AdmissionInputs
 from src.orchestration.results import observe_results
@@ -380,6 +380,401 @@ async def test_deploy_cannot_use_unmerged_repair(session, retained):
         await retained.service.authorize(session, context, Action.DEPLOY)
 
 
+async def test_terminal_missing_image_requests_only_fenced_retry(session, retained, monkeypatch):
+    from src.orchestration import operations_repair
+    from src.orchestration.operations_publication_recovery import ImageAbsence
+    from src.orchestration.operations_release_job import NativeReleaseJob
+
+    _, context = await recover(session, retained)
+    await session.commit()
+    async with retained.factory() as db:
+        state = await retained.service.authorize(db, context, Action.MERGE)
+        await operations_repair.record_repair_merge(
+            db,
+            state.authorized.assignment,
+            pull_number=77,
+            head="c" * 40,
+            merged={"merged": True, "sha": "d" * 40},
+            authorized=state.authorized,
+        )
+        db.add(
+            OrchestrationAction(
+                org_id=retained.node.org_id,
+                execution_id=retained.row.id,
+                kind="operations_native_release_dispatch",
+                status="prepared",
+                attempt=1,
+                operation_key="native-release:prior",
+                detail={"workflow": "deploy.yml", "dispatch_started": True},
+            )
+        )
+        await db.commit()
+    absence = ImageAbsence("000000000000", "us-east-1", "adp-tools-dev-adapters", "a" * 40, "sha256:" + "b" * 64, datetime.now(UTC))
+    recovery = AsyncMock(return_value=absence)
+    monkeypatch.setattr(NativeReleaseJob, "recover_terminal_publication", recovery)
+    handler = OperationsContinuationHandler(retained.factory, retained.service)
+    observed = await handler.observe(context)
+    decision = handler.decide(context, observed)
+    assert observed.kind is ObservationKind.READY
+    assert decision.kind is DecisionKind.EFFECT and decision.effect.intent.detail == {"workflow": "deploy.yml", "native_retry": True}
+    perform = AsyncMock(return_value={"dispatched": True})
+    monkeypatch.setattr("src.agentauth.actions_routes._perform", perform)
+    result = await handler.perform(context, decision.effect)
+    assert result.outcome is EffectOutcome.SUCCEEDED
+    assert perform.await_args.kwargs["native_retry"] == (context, retained.service)
+    recovery.assert_awaited_once()
+
+
+@pytest.mark.parametrize("run_status", [None, "in_progress", "failure"])
+async def test_native_dispatch_reservation_is_observed_before_continuation(session, retained, monkeypatch, run_status):
+    from src.orchestration import operations_repair
+    from src.orchestration.operations_release_job import NativeReleaseJob
+
+    _, context = await recover(session, retained)
+    await session.commit()
+    async with retained.factory() as db:
+        state = await retained.service.authorize(db, context, Action.MERGE)
+        await operations_repair.record_repair_merge(
+            db,
+            state.authorized.assignment,
+            pull_number=77,
+            head="c" * 40,
+            merged={"merged": True, "sha": "d" * 40},
+            authorized=state.authorized,
+        )
+        native = OrchestrationAction(
+            org_id=retained.node.org_id,
+            execution_id=retained.row.id,
+            kind="operations_native_release_dispatch",
+            status="prepared",
+            attempt=1,
+            operation_key="native-release:retained",
+            detail={"workflow": "deploy.yml", "dispatch_started": True},
+        )
+        db.add(native)
+        await db.commit()
+    monkeypatch.setattr(NativeReleaseJob, "recover_terminal_publication", AsyncMock(return_value=False))
+    handler = OperationsContinuationHandler(retained.factory, retained.service)
+    listing = AsyncMock(
+        return_value=None
+        if run_status is None
+        else {
+            "id": 42,
+            "status": "completed" if run_status == "failure" else run_status,
+            "conclusion": "failure" if run_status == "failure" else None,
+        }
+    )
+    monkeypatch.setattr(handler, "runs", listing)
+    observed = await handler.observe(context)
+    assert handler.decide(context, observed).effect is None
+    assert observed.kind is (ObservationKind.BLOCKED if run_status == "failure" else ObservationKind.WAITING)
+    listing.assert_awaited_once()
+    assert listing.await_args.args[1].id == native.id
+
+
+async def test_queued_controller_handoff_retries_only_before_reservation(session, retained, monkeypatch):
+    from src.orchestration import deployment_manifest, operations_repair
+    from src.orchestration.operations_release_job import NativeReleaseJob
+
+    _, context = await recover(session, retained)
+    await session.commit()
+    async with retained.factory() as db:
+        state = await retained.service.authorize(db, context, Action.MERGE)
+        await operations_repair.record_repair_merge(
+            db,
+            state.authorized.assignment,
+            pull_number=77,
+            head="c" * 40,
+            merged={"merged": True, "sha": "d" * 40},
+            authorized=state.authorized,
+        )
+        pending = OrchestrationAction(
+            org_id=retained.node.org_id,
+            execution_id=retained.row.id,
+            kind=DEPLOY,
+            status="unknown",
+            attempt=1,
+            operation_key="controller:queued",
+            detail={"workflow": "deploy.yml"},
+        )
+        db.add(pending)
+        row = await db.get(OrchestrationExecution, retained.row.id)
+        row.pending_action_key = pending.operation_key
+        row.status = "awaiting_external"
+        row.revision += 1
+        await db.commit()
+        loaded = await load_execution(db, identity=context.identity)
+        context = RunnerContext(context.identity, loaded.record, datetime.now(UTC))
+    handler = OperationsContinuationHandler(retained.factory, retained.service)
+    state = await handler.state(context)
+    state.node.wave_ref = "w03b-foundation-release"
+    state.contract.node.operational_release_binding = SimpleNamespace(target="foundation")
+    monkeypatch.setattr(handler, "state", AsyncMock(return_value=state))
+    monkeypatch.setattr(
+        deployment_manifest,
+        "load_packaged_manifest",
+        lambda: SimpleNamespace(entry=lambda key: SimpleNamespace(status=deployment_manifest.EntryStatus.ENABLED, release_group="foundation")),
+    )
+    monkeypatch.setattr(NativeReleaseJob, "recover_terminal_publication", AsyncMock(return_value=False))
+    listing = AsyncMock()
+    monkeypatch.setattr(handler, "runs", listing)
+    observed = await handler.observe(context)
+    decision = handler.decide(context, observed)
+    assert observed.kind is ObservationKind.READY
+    assert decision.kind is DecisionKind.EFFECT and decision.effect.intent.operation_key == pending.operation_key
+    assert decision.effect.intent.detail == {"workflow": "deploy.yml"}
+    listing.assert_not_awaited()
+    pending.detail = {**pending.detail, "dispatch_started": True}
+    async with retained.factory() as db:
+        saved = await db.get(OrchestrationAction, pending.id)
+        saved.detail = pending.detail
+        await db.commit()
+    observed = await handler.observe(context)
+    assert observed.kind is ObservationKind.BLOCKED and handler.decide(context, observed).effect is None
+    listing.assert_not_awaited()
+
+
+async def test_lost_controller_dispatch_reply_observes_reserved_action_without_repeat(session, retained, monkeypatch):
+    from src.orchestration import operations_repair
+    from src.orchestration.operations_release_job import NativeReleaseJob
+
+    _, context = await recover(session, retained)
+    await session.commit()
+    async with retained.factory() as db:
+        state = await retained.service.authorize(db, context, Action.MERGE)
+        await operations_repair.record_repair_merge(
+            db,
+            state.authorized.assignment,
+            pull_number=77,
+            head="c" * 40,
+            merged={"merged": True, "sha": "d" * 40},
+            authorized=state.authorized,
+        )
+        native = OrchestrationAction(
+            org_id=retained.node.org_id,
+            execution_id=retained.row.id,
+            kind="operations_native_release_dispatch",
+            status="prepared",
+            attempt=1,
+            operation_key="native-release:controller",
+            detail={"workflow": "deploy.yml", "dispatch_started": True, "controller_dispatch": True},
+        )
+        pending = OrchestrationAction(
+            org_id=retained.node.org_id,
+            execution_id=retained.row.id,
+            kind=DEPLOY,
+            status="unknown",
+            attempt=1,
+            operation_key="controller:pending",
+            detail={"workflow": "deploy.yml"},
+        )
+        db.add_all([pending, native])
+        await db.flush()
+        pending.detail = {**pending.detail, "native_release_action_id": native.id, "dispatch_started": True}
+        row = await db.get(OrchestrationExecution, retained.row.id)
+        row.pending_action_key = pending.operation_key
+        row.status = "awaiting_external"
+        row.revision += 1
+        await db.commit()
+        loaded = await load_execution(db, identity=context.identity)
+        context = RunnerContext(context.identity, loaded.record, datetime.now(UTC))
+    monkeypatch.setattr(NativeReleaseJob, "recover_terminal_publication", AsyncMock(return_value=False))
+    handler = OperationsContinuationHandler(retained.factory, retained.service)
+    listing = AsyncMock(return_value=None)
+    monkeypatch.setattr(handler, "runs", listing)
+    observed = await handler.observe(context)
+    assert observed.kind is ObservationKind.WAITING and handler.decide(context, observed).effect is None
+    assert listing.await_args.args[1].id == native.id
+    listing.return_value = {"id": 42, "status": "in_progress"}
+    observed = await handler.observe(context)
+    assert observed.kind is ObservationKind.SUCCEEDED and observed.operation_key == pending.operation_key
+    assert handler.decide(context, observed).kind is DecisionKind.ADVANCE
+    async with retained.factory() as db:
+        saved = await db.get(OrchestrationAction, pending.id)
+        saved.detail = {**saved.detail, "native_release_action_id": "different-native-action"}
+        await db.commit()
+    listing.reset_mock()
+    observed = await handler.observe(context)
+    assert observed.kind is ObservationKind.BLOCKED and handler.decide(context, observed).effect is None
+    listing.assert_not_awaited()
+
+
+async def test_lost_retry_reply_never_replays_dispatch(session, retained, monkeypatch):
+    from src.orchestration import operations_repair
+    from src.orchestration.operations_release_job import NativeReleaseJob
+
+    _, context = await recover(session, retained)
+    await session.commit()
+    async with retained.factory() as db:
+        state = await retained.service.authorize(db, context, Action.MERGE)
+        await operations_repair.record_repair_merge(
+            db,
+            state.authorized.assignment,
+            pull_number=77,
+            head="c" * 40,
+            merged={"merged": True, "sha": "d" * 40},
+            authorized=state.authorized,
+        )
+        native = OrchestrationAction(
+            org_id=retained.node.org_id,
+            execution_id=retained.row.id,
+            kind="operations_native_release_dispatch",
+            status="prepared",
+            attempt=1,
+            operation_key="native-release:prior",
+            detail={"workflow": "deploy.yml", "dispatch_started": True},
+        )
+        retry = OrchestrationAction(
+            org_id=retained.node.org_id,
+            execution_id=retained.row.id,
+            kind=DEPLOY,
+            status="unknown",
+            attempt=1,
+            operation_key="native-release:retry",
+            detail={"workflow": "deploy.yml", "native_retry": True},
+        )
+        db.add_all([native, retry])
+        await db.commit()
+    monkeypatch.setattr(NativeReleaseJob, "recover_terminal_publication", AsyncMock(return_value=False))
+    handler = OperationsContinuationHandler(retained.factory, retained.service)
+    listing = AsyncMock(return_value=None)
+    monkeypatch.setattr(handler, "runs", listing)
+    observed = await handler.observe(context)
+    assert observed.kind is ObservationKind.WAITING and handler.decide(context, observed).effect is None
+    listing.assert_not_awaited()
+    async with retained.factory() as db:
+        saved = await db.get(OrchestrationAction, native.id)
+        saved.detail = {**saved.detail, "retry_started_at": datetime.now(UTC).isoformat()}
+        await db.commit()
+    observed = await handler.observe(context)
+    assert observed.kind is ObservationKind.WAITING and handler.decide(context, observed).effect is None
+    assert listing.await_args.args[1].id == native.id
+
+
+async def test_pending_retry_cursor_reuses_intent_only_before_reservation(session, retained, monkeypatch):
+    from src.orchestration import operations_repair
+    from src.orchestration.operations_publication_recovery import ImageAbsence
+    from src.orchestration.operations_release_job import NativeReleaseJob
+
+    _, context = await recover(session, retained)
+    await session.commit()
+    async with retained.factory() as db:
+        state = await retained.service.authorize(db, context, Action.MERGE)
+        await operations_repair.record_repair_merge(
+            db,
+            state.authorized.assignment,
+            pull_number=77,
+            head="c" * 40,
+            merged={"merged": True, "sha": "d" * 40},
+            authorized=state.authorized,
+        )
+        native = OrchestrationAction(
+            org_id=retained.node.org_id,
+            execution_id=retained.row.id,
+            kind="operations_native_release_dispatch",
+            status="prepared",
+            attempt=1,
+            operation_key="native-release:prior",
+            detail={"workflow": "deploy.yml", "dispatch_started": True},
+        )
+        retry = OrchestrationAction(
+            org_id=retained.node.org_id,
+            execution_id=retained.row.id,
+            kind=DEPLOY,
+            status="prepared",
+            attempt=1,
+            operation_key="native-release:retry",
+            detail={"workflow": "deploy.yml", "native_retry": True},
+        )
+        db.add_all([native, retry])
+        row = await db.get(OrchestrationExecution, retained.row.id)
+        row.pending_action_key = retry.operation_key
+        row.status = "awaiting_external"
+        row.revision += 1
+        await db.commit()
+        loaded = await load_execution(db, identity=context.identity)
+        context = RunnerContext(context.identity, loaded.record, datetime.now(UTC))
+    absence = ImageAbsence("000000000000", "us-east-1", "adp-tools-dev-adapters", "a" * 40, "sha256:" + "b" * 64, datetime.now(UTC))
+    recovery = AsyncMock(return_value=absence)
+    monkeypatch.setattr(NativeReleaseJob, "recover_terminal_publication", recovery)
+    handler = OperationsContinuationHandler(retained.factory, retained.service)
+    observed = await handler.observe(context)
+    decision = handler.decide(context, observed)
+    assert observed.kind is ObservationKind.READY
+    assert decision.effect.intent.operation_key == retry.operation_key
+    assert decision.effect.intent.detail == {"workflow": "deploy.yml", "native_retry": True}
+    async with retained.factory() as db:
+        saved = await db.get(OrchestrationAction, native.id)
+        saved.detail = {**saved.detail, "retry_started_at": datetime.now(UTC).isoformat()}
+        await db.commit()
+    recovery.return_value = False
+    listing = AsyncMock(return_value=None)
+    monkeypatch.setattr(handler, "runs", listing)
+    observed = await handler.observe(context)
+    assert observed.kind is ObservationKind.WAITING and handler.decide(context, observed).effect is None
+    listing.assert_awaited_once()
+
+
+@pytest.mark.parametrize("lease_applied", [False, True])
+async def test_verified_foundation_settlement_frees_lease_before_completion(session, retained, monkeypatch, lease_applied):
+    from src.orchestration import environment_leases as leases
+    from src.orchestration import operations_evidence, operations_repair
+
+    _, context = await recover(session, retained)
+    await session.commit()
+    async with retained.factory() as db:
+        merge_state = await retained.service.authorize(db, context, Action.MERGE)
+        await operations_repair.record_repair_merge(
+            db,
+            merge_state.authorized.assignment,
+            pull_number=77,
+            head="c" * 40,
+            merged={"merged": True, "sha": "d" * 40},
+            authorized=merge_state.authorized,
+        )
+        await db.commit()
+    state = await OperationsContinuationHandler(retained.factory, retained.service).state(context, Action.DEPLOY)
+    state.node.wave_ref = "w03b-foundation-release"
+    state.contract.node.operational_release_binding = SimpleNamespace(target="foundation")
+    monkeypatch.setattr(operations_evidence, "observed_operations_evidence", AsyncMock(return_value=("verified", "")))
+    release = AsyncMock(return_value=SimpleNamespace(applied=lease_applied))
+    monkeypatch.setattr(leases, "release_lease", release)
+    async with retained.factory() as db:
+        flow = await db.get(OrchestrationFlow, state.node.flow_id)
+        flow.slug = "atlassian-adapters-8445-parallel"
+        db.add(
+            OrchestrationAction(
+                org_id=state.node.org_id,
+                execution_id=state.row.id,
+                kind="operations_native_release_dispatch",
+                status="succeeded",
+                attempt=1,
+                operation_key="native-release:verified",
+                detail={
+                    "correlation": state.report.run_id,
+                    "shared_release": {
+                        "owner": "foundation:owner",
+                        "target_key": "physical-target",
+                        "generation": context.identity.claim_generation,
+                    },
+                },
+            )
+        )
+        await db.flush()
+        handler = OperationsContinuationHandler(retained.factory, SimpleNamespace(authorize=AsyncMock(return_value=state)))
+        observed = OperationsObservation(ObservationKind.READY, stage="settle", data={"runtime_evidence_id": "operations-runtime:verified"})
+        decision = handler.decide(context, observed)
+        if lease_applied:
+            await decision.settlement(db, context)
+            assert state.node.state == "passed"
+            assert release.await_args.kwargs["terminal_evidence"] == "operations-runtime:verified"
+            assert release.await_args.kwargs["holder"].generation == context.identity.claim_generation
+        else:
+            with pytest.raises(CycleBlockedError, match="operations_release_handoff_changed"):
+                await decision.settlement(db, context)
+            assert state.node.state == "running"
+
+
 async def test_scheduled_pass_recovers_once(session, retained, monkeypatch):
     from src.orchestration import operations_continuation
 
@@ -413,10 +808,48 @@ async def test_correlated_run_listing_is_bounded_and_preserves_second_precision(
     monkeypatch.setattr(operations_continuation, "installation_token", AsyncMock(return_value="test-only"))
     monkeypatch.setattr(operations_continuation, "WorkflowProvider", lambda: SimpleNamespace(request=request))
     handler = OperationsContinuationHandler(retained.factory, retained.service)
-    action = SimpleNamespace(created_at=now, detail={"workflow": "deploy.yml"})
+    action = SimpleNamespace(kind=DEPLOY, created_at=now, detail={"workflow": "deploy.yml"})
     assert await handler.runs(state, action) == raw
     raw["created_at"] = (now - timedelta(minutes=1)).isoformat()
     assert await handler.runs(state, action) is None
+
+
+async def test_native_run_listing_requires_pinned_writer_and_revision(retained, monkeypatch):
+    from src.orchestration import operations_continuation
+
+    state = SimpleNamespace(
+        binding=SimpleNamespace(org_id=retained.node.org_id, installation_id=42, repo="aws-e/adp", provider_repository_id=123),
+        report=retained.report,
+    )
+    raw = {
+        "id": 42,
+        "run_attempt": 1,
+        "head_sha": "d" * 40,
+        "created_at": datetime.now(UTC).isoformat(),
+        "repository": {"id": 123},
+        "path": ".github/workflows/deploy.yml",
+        "event": "workflow_dispatch",
+        "display_title": "ADP deployment " + retained.report.run_id,
+    }
+    request = AsyncMock(return_value=SimpleNamespace(json=lambda: {"workflow_runs": [raw]}))
+    monkeypatch.setattr(operations_continuation, "installation_token", AsyncMock(return_value="test-only"))
+    monkeypatch.setattr(operations_continuation, "WorkflowProvider", lambda: SimpleNamespace(request=request))
+    handler = OperationsContinuationHandler(retained.factory, retained.service)
+    action = SimpleNamespace(
+        kind="operations_native_release_dispatch",
+        created_at=datetime.now(UTC) - timedelta(minutes=1),
+        detail={"workflow": "deploy.yml", "dispatch_revision": "d" * 40, "release_job": {"run_id": "42", "run_attempt": "1"}},
+    )
+    assert await handler.runs(state, action) == raw
+    for changes in ({"id": 43}, {"head_sha": "e" * 40}, {"run_attempt": 2}):
+        changed = {**raw, **changes}
+        request.return_value = SimpleNamespace(json=lambda: {"workflow_runs": [changed]})
+        assert await handler.runs(state, action) is None
+    action.detail.pop("release_job")
+    action.detail["retry_started_at"] = (datetime.now(UTC) - timedelta(seconds=30)).isoformat()
+    previous = {**raw, "id": 41, "created_at": (datetime.now(UTC) - timedelta(minutes=1)).isoformat()}
+    request.return_value = SimpleNamespace(json=lambda: {"workflow_runs": [raw, previous]})
+    assert await handler.runs(state, action) == raw
 
 
 async def test_runner_restart_continues_to_signed_runtime_without_repeating_dispatch(session, retained, monkeypatch):
@@ -424,6 +857,7 @@ async def test_runner_restart_continues_to_signed_runtime_without_repeating_disp
     from src.orchestration.deployment_workflow_provider import WorkflowContext
     from src.orchestration.execution_runner import RunnerConfig, run_execution_runner
     from src.orchestration.execution_state import ExecutionPhase
+    from src.orchestration.operations_release_job import NativeReleaseJob
     from src.orchestration.operations_workflow_evidence import record_correlated_workflow
     from src.orchestration.stage_attempts import stage_counts
     from src.orchestration.stall import _continuation_clock
@@ -433,6 +867,14 @@ async def test_runner_restart_continues_to_signed_runtime_without_repeating_disp
     assert await _continuation_clock(session, candidate) == (True, None)
     await session.commit()
     ready, published, dispatches = False, False, []
+    recoveries = []
+    recover_publication = NativeReleaseJob.recover_terminal_publication
+
+    async def observe_publication(job, current, services):
+        recoveries.append(current.execution.id)
+        return await recover_publication(job, current, services)
+
+    monkeypatch.setattr(NativeReleaseJob, "recover_terminal_publication", observe_publication)
     moment = datetime.now(UTC)
     monkeypatch.setattr(execution_runner, "load_in_force_policy", AsyncMock(return_value=AdmissionInputs(retained.policy, 1)))
     monkeypatch.setattr("src.agentauth.actions_routes.get_session_factory", lambda: retained.factory)
@@ -583,6 +1025,7 @@ async def test_runner_restart_continues_to_signed_runtime_without_repeating_disp
     assert (await tick()).effects_uncertain == 1  # dispatch accepted, response lost
     assert (await tick()).reserved == 0  # eventual provider listing is still empty
     assert len(dispatches) == 1
+    assert recoveries and set(recoveries) == {retained.row.id}
     published = True
     assert (await tick()).reserved == 0  # reconcile the one dispatch
     assert (await tick()).advanced == 1  # verify and settle

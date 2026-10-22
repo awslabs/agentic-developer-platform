@@ -1,0 +1,1089 @@
+{
+  "version": 2,
+  "issue": 8447,
+  "updated_at": "2026-10-22T18:27:42.425Z",
+  "node_address": "atlassian-adapters-8445-parallel/epic-8445/w03-foundation/story-8447",
+  "flow_id": "902b4409-f0a6-4b16-82ce-bd878cc45ad3",
+  "plan": [
+    {
+      "id": "setup",
+      "title": "Prepare one reusable deployment client without disturbing existing connections",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-t2",
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "AC-01-c2",
+        "AC-01-t3"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "readiness",
+      "title": "Show truthful readiness and the correct administrator action",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "recovery",
+      "title": "Recover uncertain setup safely after crashes and competing work",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "AC-03-c3",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4",
+        "REVIEW-8447-release-pins",
+        "REVIEW-8447-release-pins-tests"
+      ],
+      "completed": 12,
+      "total": 12
+    },
+    {
+      "id": "adapter",
+      "title": "Ship an isolated adapter foundation that can be verified independently",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c2",
+        "AC-04-t1",
+        "SCN-04-c1",
+        "SCN-04-t1",
+        "AC-04-c3",
+        "AC-04-t2",
+        "AC-04-t3",
+        "REVIEW-8447-foundation-activation",
+        "REVIEW-8447-foundation-job",
+        "REVIEW-8447-foundation-job-tests",
+        "REVIEW-8447-ordinary-selection",
+        "REVIEW-8447-ordinary-selection-tests"
+      ],
+      "completed": 12,
+      "total": 13
+    },
+    {
+      "id": "ci-repair",
+      "title": "Restore required CI without weakening its checks",
+      "status": "done",
+      "taskIds": [
+        "CI-8447-inventory",
+        "CI-8447-parity",
+        "CI-8447-format",
+        "CI-8447-hardening-scan",
+        "CI-8447-moto-concurrency",
+        "CI-8447-rollback-retention",
+        "CI-8447-lineage-timeout"
+      ],
+      "completed": 7,
+      "total": 7
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Prepare a retained deployment client and separate Identity provider",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completed implementation preserved; unchanged in this CI repair.",
+      "planStep": {
+        "id": "setup",
+        "title": "Prepare one reusable deployment client without disturbing existing connections"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed implementation preserved; unchanged in this CI repair."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run initial preparation and same-config rerun unit tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior completed validation preserved; not rerun in this batch.",
+      "planStep": {
+        "id": "setup",
+        "title": "Prepare one reusable deployment client without disturbing existing connections"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed validation preserved; not rerun in this batch."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run changed-config rejection test",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior completed validation preserved; not rerun in this batch.",
+      "planStep": {
+        "id": "setup",
+        "title": "Prepare one reusable deployment client without disturbing existing connections"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed validation preserved; not rerun in this batch."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Supply isolated setup fixtures and registration ledger",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation preserved without changes.",
+      "planStep": {
+        "id": "setup",
+        "title": "Prepare one reusable deployment client without disturbing existing connections"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved without changes."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run twice-initialized registration fixture",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Prior validation preserved; registration evidence was not regenerated.",
+      "planStep": {
+        "id": "setup",
+        "title": "Prepare one reusable deployment client without disturbing existing connections"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Prior validation preserved; registration evidence was not regenerated."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Automatically obtain and retain a deployment client",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation preserved; authenticated live-provider compatibility remains unverified.",
+      "planStep": {
+        "id": "setup",
+        "title": "Prepare one reusable deployment client without disturbing existing connections"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved; authenticated live-provider compatibility remains unverified."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run automatic registration and uncertain-reply recovery tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/auth/test_oauth_app_setup.py",
+        "modules/gateway/tests/migrations/test_atlassian_packaged_restart.py"
+      ],
+      "note": "Prior controlled and PostgreSQL validation preserved; these suites were not rerun.",
+      "planStep": {
+        "id": "setup",
+        "title": "Prepare one reusable deployment client without disturbing existing connections"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Prior controlled and PostgreSQL validation preserved; these suites were not rerun."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Expose administrator preparation and secret-free readiness",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation preserved; live policy observation remains unverified.",
+      "planStep": {
+        "id": "readiness",
+        "title": "Show truthful readiness and the correct administrator action"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved; live policy observation remains unverified."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Wire authenticated readiness and preparation routes",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation and audited mutation inventory preserved.",
+      "planStep": {
+        "id": "readiness",
+        "title": "Show truthful readiness and the correct administrator action"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and audited mutation inventory preserved."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway role and readiness route tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior controlled validation preserved; readiness tests were not rerun.",
+      "planStep": {
+        "id": "readiness",
+        "title": "Show truthful readiness and the correct administrator action"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Prior controlled validation preserved; readiness tests were not rerun."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run policy-refusal readiness regression",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior controlled validation preserved; no live policy result claimed.",
+      "planStep": {
+        "id": "readiness",
+        "title": "Show truthful readiness and the correct administrator action"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Prior controlled validation preserved; no live policy result claimed."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Prepare isolated role and provider-policy fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing fixtures preserved without changes.",
+      "planStep": {
+        "id": "readiness",
+        "title": "Show truthful readiness and the correct administrator action"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Existing fixtures preserved without changes."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run HTTP role-matrix and forged-callback checks",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Prior completed validation preserved; not rerun in this batch.",
+      "planStep": {
+        "id": "readiness",
+        "title": "Show truthful readiness and the correct administrator action"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed validation preserved; not rerun in this batch."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Persist setup intent and leased recovery jobs",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation preserved. Production migration and retention barriers are unchanged.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover uncertain setup safely after crashes and competing work"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved. Production migration and retention barriers are unchanged."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Package the setup reconciliation worker",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation preserved; unchanged in this batch.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover uncertain setup safely after crashes and competing work"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved; unchanged in this batch."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Connect the setup producer to SQL recovery",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation preserved; deployed recovery remains unverified.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover uncertain setup safely after crashes and competing work"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved; deployed recovery remains unverified."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run migrated PostgreSQL producer and worker tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completed validation preserved; the full producer/worker matrix was not rerun.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover uncertain setup safely after crashes and competing work"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed validation preserved; the full producer/worker matrix was not rerun."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Supply restart fixtures and independent registration ledger",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing restart fixtures preserved without changes.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover uncertain setup safely after crashes and competing work"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Existing restart fixtures preserved without changes."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run packaged SQL consumer restart and repair integration",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Prior PostgreSQL validation preserved; packaged setup restart was not rerun.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover uncertain setup safely after crashes and competing work"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Prior PostgreSQL validation preserved; packaged setup restart was not rerun."
+    },
+    {
+      "id": "AC-03-c3",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Fence shared deployment and evidence work with a durable lease",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior lease implementation and foundation job integration preserved. Shared-release admission is unchanged.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover uncertain setup safely after crashes and competing work"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Prior lease implementation and foundation job integration preserved. Shared-release admission is unchanged."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run competing-release, owner-loss and fixture-isolation tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c3"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_environment_leases_postgres.py",
+        "modules/tools/adapters/tests/test_foundation.py"
+      ],
+      "note": "Prior completed validation preserved; the original lease/qualifier matrix was not rerun.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover uncertain setup safely after crashes and competing work"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed validation preserved; the original lease/qualifier matrix was not rerun."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run migrated setup-intent and lease-fencing tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior completed validation preserved. The setup-recovery migration suite passed again within the 48-test PostgreSQL run.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover uncertain setup safely after crashes and competing work"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed validation preserved. The setup-recovery migration suite passed again within the 48-test PostgreSQL run."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run worker lost-reply and downgrade-safety tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Prior completed validation preserved; worker lost-reply tests were not rerun.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover uncertain setup safely after crashes and competing work"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed validation preserved; worker lost-reply tests were not rerun."
+    },
+    {
+      "id": "REVIEW-8447-release-pins",
+      "kind": "code",
+      "criterion": "AC-03 / AC-04",
+      "title": "Permit verified descendant releases without loosening release authority",
+      "status": "done",
+      "covers": [
+        "AC-03-c3",
+        "AC-04-c3"
+      ],
+      "files": [
+        "modules/gateway/src/orchestration/operations_shared_release.py",
+        "modules/gateway/src/orchestration/operations_release_job.py"
+      ],
+      "note": "Published repair at 6b3d6a840 preserved. Exact trusted-ledger binding remains unchanged.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover uncertain setup safely after crashes and competing work"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Published repair at 6b3d6a840 preserved. Exact trusted-ledger binding remains unchanged."
+    },
+    {
+      "id": "REVIEW-8447-release-pins-tests",
+      "kind": "test",
+      "criterion": "AC-03 / AC-04",
+      "title": "Verify descendant admission and reject substituted release authority",
+      "status": "done",
+      "covers": [
+        "REVIEW-8447-release-pins"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_operations_shared_release.py",
+        "modules/gateway/tests/orchestration/test_operations_release_job.py",
+        "modules/gateway/tests/orchestration/test_operations_release_job_postgres.py",
+        "modules/gateway/tests/orchestration/test_operations_release_resolution.py"
+      ],
+      "note": "Prior authority, release-resolution and PostgreSQL ledger results preserved; not rerun in this CI-only batch.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover uncertain setup safely after crashes and competing work"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Prior authority, release-resolution and PostgreSQL ledger results preserved; not rerun in this CI-only batch."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Build an isolated protected adapter package",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior package implementation preserved.",
+      "planStep": {
+        "id": "adapter",
+        "title": "Ship an isolated adapter foundation that can be verified independently"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Prior package implementation preserved."
+    },
+    {
+      "id": "AC-04-c2",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Add adapter wire types, image and service foundation",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation preserved; image and service definitions are unchanged.",
+      "planStep": {
+        "id": "adapter",
+        "title": "Ship an isolated adapter foundation that can be verified independently"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved; image and service definitions are unchanged."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run adapter unit and built-image dependency checks",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c2"
+      ],
+      "files": [
+        "modules/tools/adapters/tests/test_foundation.py"
+      ],
+      "note": "Prior reported validation preserved; package and image checks were not rerun locally.",
+      "planStep": {
+        "id": "adapter",
+        "title": "Ship an isolated adapter foundation that can be verified independently"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Prior reported validation preserved; package and image checks were not rerun locally."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Provide pinned isolated image-boot fixture",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/adapters/foundation_runtime.py",
+        "modules/gateway/tests/auth/conftest.py"
+      ],
+      "note": "Prior implementation preserved without changes.",
+      "planStep": {
+        "id": "adapter",
+        "title": "Ship an isolated adapter foundation that can be verified independently"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved without changes."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run standalone image-boot and unauthorized-route probes",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Prior operator-reported status preserved; image boot was not executed in this batch.",
+      "planStep": {
+        "id": "adapter",
+        "title": "Ship an isolated adapter foundation that can be verified independently"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Prior operator-reported status preserved; image boot was not executed in this batch."
+    },
+    {
+      "id": "AC-04-c3",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Integrate foundation artifact, runtime evidence and stage dispatch",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior integration and ordinary-versus-foundation target selection preserved without changes.",
+      "planStep": {
+        "id": "adapter",
+        "title": "Ship an isolated adapter foundation that can be verified independently"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Prior integration and ordinary-versus-foundation target selection preserved without changes."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run foundation-stage and independent runtime-evidence checks",
+      "status": "done",
+      "covers": [
+        "AC-04-c3"
+      ],
+      "files": [
+        "modules/tools/platform/tests/test_adapter_foundation_stage.py",
+        "modules/gateway/tests/orchestration/test_operations_evidence.py",
+        "modules/gateway/tests/orchestration/test_deployment_workflow_provider.py"
+      ],
+      "note": "Prior validation preserved; these suites were not rerun. Protected-stage execution and deployed acceptance remain unverified.",
+      "planStep": {
+        "id": "adapter",
+        "title": "Ship an isolated adapter foundation that can be verified independently"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Prior validation preserved; these suites were not rerun. Protected-stage execution and deployed acceptance remain unverified."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Verify deployed foundation runtime and recovery handoff",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c3"
+      ],
+      "files": [],
+      "note": "Deferred status preserved. The root/w03b operations owner retains protected-stage execution, runtime readback, cleanup and recovery handoff after reviewed merge. No deployed acceptance is claimed.",
+      "planStep": {
+        "id": "adapter",
+        "title": "Ship an isolated adapter foundation that can be verified independently"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred status preserved. The root/w03b operations owner retains protected-stage execution, runtime readback, cleanup and recovery handoff after reviewed merge. No deployed acceptance is claimed."
+    },
+    {
+      "id": "REVIEW-8447-foundation-activation",
+      "kind": "code",
+      "criterion": "Operator-directed foundation activation",
+      "title": "Activate dedicated foundation targets without changing ordinary gateway releases",
+      "status": "done",
+      "covers": [
+        "AC-04-c3"
+      ],
+      "files": [
+        "modules/gateway/src/orchestration/manifests/orchestration-deployments.yaml",
+        "modules/gateway/tests/orchestration/test_deployment_manifest.py",
+        "docs/tools/atlassian-mcp/foundation-activation-8447.md"
+      ],
+      "note": "Activation at 59baaa288 and subsequent selector repair preserved. No manifest or deployment changes in this batch.",
+      "planStep": {
+        "id": "adapter",
+        "title": "Ship an isolated adapter foundation that can be verified independently"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Activation at 59baaa288 and subsequent selector repair preserved. No manifest or deployment changes in this batch."
+    },
+    {
+      "id": "CI-8447-inventory",
+      "kind": "test",
+      "criterion": "Required CI",
+      "title": "Keep the audited mutation inventory aligned with the preparation route",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/admin/admin_mutation_inventory.json"
+      ],
+      "note": "Prior completed repair preserved; inventory tests were not rerun.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required CI without weakening its checks"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed repair preserved; inventory tests were not rerun."
+    },
+    {
+      "id": "CI-8447-parity",
+      "kind": "test",
+      "criterion": "Required CI",
+      "title": "Compare current lease models with the complete migrated PostgreSQL schema",
+      "status": "done",
+      "covers": [
+        "AC-03-c3"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_055_orchestration_environment_leases.py"
+      ],
+      "note": "Prior PostgreSQL parity validation preserved; this suite was not rerun.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required CI without weakening its checks"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Prior PostgreSQL parity validation preserved; this suite was not rerun."
+    },
+    {
+      "id": "CI-8447-format",
+      "kind": "test",
+      "criterion": "Required CI",
+      "title": "Repair pinned Ruff formatting without changing behavior or weakening gates",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-02-c1",
+        "AC-03-c3",
+        "AC-04-c3"
+      ],
+      "files": [],
+      "note": "Prior full-gateway result preserved. Ruff 0.9.6 lint and formatting checks pass for all five files changed in this batch; diff check also passes.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required CI without weakening its checks"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Prior full-gateway result preserved. Ruff 0.9.6 lint and formatting checks pass for all five files changed in this batch; diff check also passes."
+    },
+    {
+      "id": "REVIEW-8447-foundation-job",
+      "kind": "code",
+      "criterion": "AC-03 / AC-04",
+      "title": "Validate foundation gateway jobs before deployment effects",
+      "status": "done",
+      "covers": [
+        "AC-03-c3",
+        "AC-04-c3"
+      ],
+      "files": [
+        ".github/workflows/gateway-deploy.yml",
+        "modules/gateway/scripts/guard-foundation-release.py",
+        "modules/gateway/scripts/deployment-workflow-context.py",
+        "modules/gateway/src/agentauth/actions_routes.py",
+        "modules/gateway/src/orchestration/operations_workflow_evidence.py",
+        "modules/gateway/src/orchestration/operations_runtime_evidence.py",
+        "modules/tools/adapters/guard_release.py"
+      ],
+      "note": "Published integration preserved. Signed-job and shared-lease enforcement are unchanged.",
+      "planStep": {
+        "id": "adapter",
+        "title": "Ship an isolated adapter foundation that can be verified independently"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Published integration preserved. Signed-job and shared-lease enforcement are unchanged."
+    },
+    {
+      "id": "REVIEW-8447-foundation-job-tests",
+      "kind": "test",
+      "criterion": "AC-03 / AC-04",
+      "title": "Verify foundation job authority and ordinary deployment compatibility",
+      "status": "done",
+      "covers": [
+        "REVIEW-8447-foundation-job",
+        "REVIEW-8447-foundation-activation"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_foundation_release_guard.py",
+        "modules/gateway/tests/agentauth/test_actions_routes.py",
+        "modules/gateway/tests/orchestration/test_deployment_workflow_contract.py",
+        "modules/gateway/tests/orchestration/test_deployment_workflow_provider.py",
+        "modules/gateway/tests/orchestration/test_operations_evidence.py",
+        "modules/tools/adapters/tests/test_guard_release.py"
+      ],
+      "note": "Prior validation history preserved; these suites were not rerun in this batch.",
+      "planStep": {
+        "id": "adapter",
+        "title": "Ship an isolated adapter foundation that can be verified independently"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Prior validation history preserved; these suites were not rerun in this batch."
+    },
+    {
+      "id": "CI-8447-hardening-scan",
+      "kind": "infra",
+      "criterion": "Required CI",
+      "title": "Bound the hardening scan without weakening protected rules",
+      "status": "done",
+      "covers": [
+        "REVIEW-8447-foundation-activation"
+      ],
+      "files": [
+        "modules/gateway/tests/infra/test_checkov_suppression_scope.py"
+      ],
+      "note": "Prior CI harness repair and negative-rule validation preserved. Scanner was not rerun in this batch.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required CI without weakening its checks"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Prior CI harness repair and negative-rule validation preserved. Scanner was not rerun in this batch."
+    },
+    {
+      "id": "CI-8447-moto-concurrency",
+      "kind": "infra",
+      "criterion": "Required CI",
+      "title": "Make mock database calls atomic while retaining concurrent deadline workers",
+      "status": "done",
+      "covers": [
+        "REVIEW-8447-foundation-activation"
+      ],
+      "files": [
+        "modules/tools/facade/tests/test_executions.py"
+      ],
+      "note": "Prior mock-harness repair, 339-test validation and 20 deadline-worker reruns preserved. Production store behavior remains unchanged.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required CI without weakening its checks"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Prior mock-harness repair, 339-test validation and 20 deadline-worker reruns preserved. Production store behavior remains unchanged."
+    },
+    {
+      "id": "REVIEW-8447-ordinary-selection",
+      "kind": "code",
+      "criterion": "Ordinary deployment compatibility",
+      "title": "Exclude grouped foundation targets from ordinary deployment discovery",
+      "status": "done",
+      "covers": [
+        "REVIEW-8447-foundation-activation"
+      ],
+      "files": [
+        "modules/gateway/src/orchestration/deployment_workflows.py"
+      ],
+      "note": "Published selector repair at 3dd0bbd preserved. Generic pins, named-target resolution and shared-release admission are unchanged.",
+      "planStep": {
+        "id": "adapter",
+        "title": "Ship an isolated adapter foundation that can be verified independently"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Published selector repair at 3dd0bbd preserved. Generic pins, named-target resolution and shared-release admission are unchanged."
+    },
+    {
+      "id": "REVIEW-8447-ordinary-selection-tests",
+      "kind": "test",
+      "criterion": "Ordinary deployment compatibility",
+      "title": "Verify ordinary discovery and explicit foundation selection remain separate",
+      "status": "done",
+      "covers": [
+        "REVIEW-8447-ordinary-selection",
+        "REVIEW-8447-foundation-activation"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_deployment_component_paths.py",
+        "modules/gateway/tests/orchestration/test_deployment_workflows.py"
+      ],
+      "note": "Prior 76-test discovery/controller and 450-test authority results preserved; not rerun in this CI-only batch.",
+      "planStep": {
+        "id": "adapter",
+        "title": "Ship an isolated adapter foundation that can be verified independently"
+      },
+      "started_at": "2026-10-22T17:47:58.032Z",
+      "finished_at": "2026-10-22T17:47:58.032Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Prior 76-test discovery/controller and 450-test authority results preserved; not rerun in this CI-only batch."
+    },
+    {
+      "id": "CI-8447-rollback-retention",
+      "kind": "test",
+      "criterion": "Required CI / AC-03 rollback compatibility",
+      "title": "Preserve historical rollback coverage and current-head data retention",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_074_budget_settlement_receipts.py",
+        "modules/gateway/tests/migrations/test_114_catalog_portfolios.py",
+        "modules/gateway/tests/migrations/test_126_tracker_publication_outbox.py",
+        "modules/gateway/tests/migrations/test_metering_rollback_preservation.py"
+      ],
+      "note": "Reproduced the four reported failures on real PostgreSQL. Historical receipt, catalog and metering barriers remain explicitly exercised; tracker rollback cycles use revisions 124 and 126. Separate current-head checks verify Atlassian refusal, unchanged schema revision, retained records and successful re-upgrade. All affected tests and adjacent setup/publication retention suites pass within the 48-",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required CI without weakening its checks"
+      },
+      "started_at": "2026-10-22T18:27:42.425Z",
+      "finished_at": "2026-10-22T18:27:42.425Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the four reported failures on real PostgreSQL. Historical receipt, catalog and metering barriers remain explicitly exercised; tracker rollback cycles use revisions 124 and 126. Separate current-head checks verify Atlassian refusal, unchanged schema revision, retained records and successful re-upgrade. All affected tests and adjacent setup/publication retention suites pass within the 48-"
+    },
+    {
+      "id": "CI-8447-lineage-timeout",
+      "kind": "infra",
+      "criterion": "Required CI",
+      "title": "Bound the full lineage integration case without reducing its assertions",
+      "status": "done",
+      "covers": [
+        "REVIEW-8447-foundation-activation"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_shared_amendment_postgres.py"
+      ],
+      "note": "The unchanged case passes locally at the original 60-second threshold: 22.51-second isolated call and 24.06 seconds in the four-worker focused suite. Supplied full-shard CI exceeded 60 seconds; the operator independently measured 29.59 seconds in isolation. Added only a 120-second case-specific timeout. All 100 amendment generations, boundary, receipt, budget/retry and replay assertions remain int",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required CI without weakening its checks"
+      },
+      "started_at": "2026-10-22T18:27:42.425Z",
+      "finished_at": "2026-10-22T18:27:42.425Z",
+      "run_id": "49320d9c-976e-5363-9f89-7eb13eebfbda",
+      "attempt": 1,
+      "checkpoint_note": "The unchanged case passes locally at the original 60-second threshold: 22.51-second isolated call and 24.06 seconds in the four-worker focused suite. Supplied full-shard CI exceeded 60 seconds; the operator independently measured 29.59 seconds in isolation. Added only a 120-second case-specific timeout. All 100 amendment generations, boundary, receipt, budget/retry and replay assertions remain int"
+    }
+  ]
+}

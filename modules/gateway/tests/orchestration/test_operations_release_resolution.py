@@ -16,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 import tests.orchestration.test_policy_admission as policy_fixtures
+from src.orchestration.accepted_node import accepted_node_contract
 from src.orchestration.deployment_manifest import DeploymentManifest, EntryStatus, ManifestEntry, WorkflowRef
 from src.orchestration.deployment_workflow_provider import WorkflowProvider
 from src.orchestration.dispatch_pass import publish_pending, run_dispatch_pass
@@ -29,6 +30,7 @@ from src.orchestration.models import (
     OrchestrationNode,
     OrchestrationWorkClaim,
 )
+from src.orchestration.operations_shared_release import accepted_release_pins
 from src.orchestration.review_cycle import CycleBlockedError
 from src.orchestration.state import NodeState
 from src.orchestration.tick import run_tick
@@ -220,6 +222,81 @@ async def _dispatched_release(session, monkeypatch, *, retry=False, repair_autho
         for item in (await session.scalars(select(OrchestrationDecision).where(OrchestrationDecision.kind == "transition_rejected"))).all()
     ]
     return SimpleNamespace(flow=flow, node=node, plan=plan, provider=provider, manifest=manifest, first_pass=first_pass)
+
+
+async def test_grouped_release_records_reviewed_mutation_role_before_dispatch(session, engine, monkeypatch, governed_work_ownership):  # noqa: F811
+    role = "arn:aws:iam::000000000000:role/adp-dev-trusted-deployment"
+
+    async def group(_flow, _node, _plan, manifest, _provider):
+        return replace(manifest, entries=(replace(manifest.entries[0], release_group="atlassian-foundation", mutation_role_arn=role),))
+
+    fixture = await _dispatched_release(session, monkeypatch, prepare_release=group)
+    recorded = fixture.first_pass.pending[0].envelope["orchestration"]["release_binding"]
+    assert recorded["mutation_role_arn"] == role
+    row = await session.scalar(select(OrchestrationAction).where(OrchestrationAction.kind == "operations_release_binding"))
+    assert row.detail == recorded
+
+
+@pytest.mark.parametrize("invalid", [None, "missing_ledger", "source", "definition", "metadata", "workflow", "unmerged_repair"])
+async def test_activated_gateway_uses_verified_descendant_release_ledger(session, monkeypatch, governed_work_ownership, invalid):
+    async def activate(_flow, _node, plan, manifest, provider):
+        document = copy.deepcopy(plan.plan_document)
+        release = document["nodes"][-1]["operational_release_binding"]
+        release["definition_predecessor"] = release["predecessors"][-1]["address"]
+        plan.plan_document = document
+        provider.definition.return_value.approved_revision = SOURCE
+        return replace(
+            manifest,
+            entries=(
+                replace(
+                    manifest.entries[0],
+                    release_group="atlassian-foundation",
+                    mutation_role_arn="arn:aws:iam::000000000000:role/adp-dev-trusted-deployment",
+                ),
+            ),
+        )
+
+    fixture = await _dispatched_release(session, monkeypatch, prepare_release=activate)
+    metadata = copy.deepcopy(fixture.first_pass.pending[0].envelope)
+    ledger = await session.scalar(select(OrchestrationAction).where(OrchestrationAction.kind == "operations_release_binding"))
+    execution = await session.get(OrchestrationExecution, ledger.execution_id)
+    contract = await accepted_node_contract(session, fixture.node)
+    expected = {"source_revision": SOURCE, "definition_revision": SOURCE, "default_branch": "main"}
+    assert metadata["orchestration"]["deployment_revisions"] == expected
+    assert ledger.detail["manifest_artifact_revision"] == BASELINE != SOURCE
+    assert ledger.detail["manifest_definition_revision"] == DEFINITION != SOURCE
+    assert (BASELINE, SOURCE) in [call.args[1:] for call in fixture.provider.contains.await_args_list]
+    assert fixture.provider.definition.await_args.args[1].definition_revision == SOURCE
+    assert len(ledger.detail["receipts"]) == 2
+    if invalid == "missing_ledger":
+        await session.delete(ledger)
+    elif invalid in {"source", "definition"}:
+        detail = copy.deepcopy(ledger.detail)
+        detail["pins"][f"{invalid}_revision"] = "f" * 40
+        ledger.detail = detail
+    elif invalid == "metadata":
+        metadata["orchestration"]["deployment_revisions"]["source_revision"] = "f" * 40
+    elif invalid == "workflow":
+        ledger.detail = {**ledger.detail, "workflow": ".github/workflows/unsupported.yml"}
+        metadata["orchestration"]["release_binding"] = copy.deepcopy(ledger.detail)
+    elif invalid == "unmerged_repair":
+        session.add(
+            OrchestrationAction(
+                org_id=fixture.node.org_id,
+                execution_id=execution.id,
+                operation_key="repair-pr",
+                kind="operations_repair_pr",
+                status="succeeded",
+                attempt=1,
+                receipt_ref="repair-pr:1",
+                detail={"head": "f" * 40},
+            )
+        )
+    await session.flush()
+    pins = await accepted_release_pins(
+        session, node=fixture.node, execution=execution, contract=contract, report=SimpleNamespace(dispatch_metadata=metadata)
+    )
+    assert pins == (expected if invalid is None else None)
 
 
 @pytest.mark.parametrize("invalid", [None, "missing_action", "changed_target", "changed_claim", "advanced_claim"])

@@ -474,6 +474,16 @@ async def test_receipt_backed_result_records_ids_after_authenticated_report(sess
     assert await record_correlated_workflow(session, **arguments) == workflow_evidence_id
     assert (
         await record_correlated_workflow(
+            session, **{**arguments, "context": context.model_copy(update={"inputs": {"release_group": "atlassian-foundation"}})}
+        )
+        is None
+    )
+    assert (
+        await record_correlated_workflow(session, **{**arguments, "context": context.model_copy(update={"inputs": {"stage": "tool-adapters"}})})
+        is None
+    )
+    assert (
+        await record_correlated_workflow(
             session, **{**arguments, "binding": SimpleNamespace(repo="other/repo", org_id=ORG, provider_repository_id=123)}
         )
         is None
@@ -805,7 +815,7 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
     context_transport,
 ):
     import hashlib
-    from dataclasses import is_dataclass
+    from dataclasses import asdict, is_dataclass
     from dataclasses import replace as dataclass_replace
 
     from src.orchestration.deployment_manifest import EntryStatus, ManifestEntry, PhysicalTarget, TargetEvidence, WorkflowRef
@@ -949,6 +959,8 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
     monkeypatch.setattr("src.orchestration.operations_runtime_evidence.accepted_node_contract", AsyncMock(return_value=contract))
     monkeypatch.setattr("src.orchestration.operations_evidence.accepted_node_contract", AsyncMock(return_value=contract))
     raw_run = {"id": 42, "run_attempt": 1, "path": f".github/workflows/{workflow_name}", "event": "push" if repaired_push else "workflow_dispatch"}
+    if bound_release and product_selected is True and not proof_selected and context_transport == "github":
+        raw_run["head_sha"] = revisions["definition_revision"]
     context = WorkflowContext(
         schema_version=1,
         repository_id=123,
@@ -1109,6 +1121,28 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
             evidence_transport="s3-oidc-v1" if context_transport == "s3" else "github-artifact",
         )
         provider.observe.side_effect = observer.observe
+    foundation_case = bound_release and product_selected is True and not proof_selected and context_transport == "github"
+    if foundation_case:
+        from src.orchestration.models import OrchestrationFlow
+
+        context.inputs["release_group"] = "atlassian-foundation"
+        stage_flow = await session.get(OrchestrationFlow, node.flow_id)
+        stage_flow.slug = "atlassian-adapters-8445-parallel"
+        node.wave_ref = "w03b-foundation-release"
+        entry = dataclass_replace(
+            entry,
+            release_group="atlassian-foundation",
+            mutation_role_arn="arn:aws:iam::000000000000:role/adp-dev-trusted-deployment",
+            workflow=dataclass_replace(entry.workflow, allowed_inputs={"environment": frozenset({"dev"})}),
+        )
+        release = {**release, "mutation_role_arn": entry.mutation_role_arn}
+        release_action = await session.scalar(
+            select(OrchestrationAction).where(OrchestrationAction.execution_id == row.id, OrchestrationAction.operation_key == "operations-release:1")
+        )
+        release_action.detail = copy.deepcopy(release)
+        metadata["orchestration"]["release_binding"] = copy.deepcopy(release)
+        report.dispatch_metadata = copy.deepcopy(metadata)
+        monkeypatch.setattr("src.orchestration.operations_evidence.load_packaged_manifest", lambda: SimpleNamespace(entry=lambda _: entry))
     await session.commit()
     if proof_selected:
         for changed in ("issued", "accepted", "unknown", "product"):
@@ -1243,6 +1277,142 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
             ]
             authority.reset_mock()
         run.status, run.conclusion = "completed", "success"
+    if foundation_case:
+        from src.orchestration.environment_leases import LeaseHolder, acquire_lease, shared_release_target
+
+        targets.resolve.side_effect = [
+            SimpleNamespace(physical=physical),
+            SimpleNamespace(physical=physical, observation=runtime_component),
+        ]
+        with pytest.raises(CycleBlockedError, match="operations_shared_release_lease_missing"):
+            await verify_operations_runtime(
+                session_factory,
+                binding=binding,
+                issued=issued,
+                execution=execution,
+                raw_run=raw_run,
+                context_action_id=context_id,
+                reauthorize=AsyncMock(),
+                provider=provider,
+                targets=targets,
+                runtime=SimpleNamespace(inspect=lambda *_args, **_kwargs: runtime_component),
+                manifest_loader=lambda: SimpleNamespace(entries=[entry]),
+            )
+        authority.reset_mock()
+        targets.resolve.reset_mock()
+        latest_head.reset_mock()
+        for method in (provider.definition, provider.observe, provider.release):
+            method.reset_mock()
+        targets.resolve.side_effect = [
+            SimpleNamespace(physical=physical),
+            SimpleNamespace(physical=physical, observation=runtime_component),
+        ]
+        group = shared_release_target(physical, environment="dev", group="atlassian-foundation")
+        async with session_factory() as lease_session:
+            acquired = await acquire_lease(
+                lease_session,
+                target=group,
+                holder=LeaseHolder(ORG, f"foundation:{node.id}:gateway-backend:{revisions['source_revision']}", 1),
+                manifest_entry_id=entry.entry_id,
+                release_ref=revisions["source_revision"],
+            )
+            assert acquired.applied
+            await lease_session.commit()
+        raw_run["created_at"] = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
+        with pytest.raises(CycleBlockedError, match="operations_shared_release_lease_missing"):
+            await verify_operations_runtime(
+                session_factory,
+                binding=binding,
+                issued=issued,
+                execution=execution,
+                raw_run=raw_run,
+                context_action_id=context_id,
+                reauthorize=AsyncMock(),
+                provider=provider,
+                targets=targets,
+                runtime=SimpleNamespace(inspect=lambda *_args, **_kwargs: runtime_component),
+                manifest_loader=lambda: SimpleNamespace(entries=[entry]),
+            )
+        authority.reset_mock()
+        targets.resolve.reset_mock()
+        targets.resolve.side_effect = [
+            SimpleNamespace(physical=physical),
+            SimpleNamespace(physical=physical, observation=runtime_component),
+        ]
+        raw_run["created_at"] = datetime.now(UTC).isoformat()
+        runtime_component = runtime_component.model_copy(update={"observed_at": datetime.now(UTC)})
+        with pytest.raises(CycleBlockedError, match="operations_shared_release_run_unpinned"):
+            await verify_operations_runtime(
+                session_factory,
+                binding=binding,
+                issued=issued,
+                execution=execution,
+                raw_run=raw_run,
+                context_action_id=context_id,
+                reauthorize=AsyncMock(),
+                provider=provider,
+                targets=targets,
+                runtime=SimpleNamespace(inspect=lambda *_args, **_kwargs: runtime_component),
+                manifest_loader=lambda: SimpleNamespace(entries=[entry]),
+            )
+        targets.resolve.reset_mock()
+        targets.resolve.side_effect = [
+            SimpleNamespace(physical=physical),
+            SimpleNamespace(physical=physical, observation=runtime_component),
+        ]
+        reserved_target = asdict(physical)
+        reserved_target["evidence"]["verified_at"] = (datetime.now(UTC) - timedelta(seconds=30)).isoformat()
+        native = OrchestrationAction(
+            org_id=ORG,
+            execution_id=row.id,
+            operation_key="operations-native-release:fixture",
+            kind="operations_native_release_dispatch",
+            status="prepared",
+            attempt=1,
+            detail={
+                "correlation": run_id,
+                "repo": binding.repo,
+                "provider_repository_id": binding.provider_repository_id,
+                "workflow": workflow_name,
+                "source_revision": revisions["source_revision"],
+                "dispatch_revision": raw_run["head_sha"],
+                "dispatch_started": True,
+                "release_job": {"run_id": "43", "run_attempt": "1"},
+                "shared_release": {
+                    "owner": f"foundation:{node.id}:{component}:{revisions['source_revision']}",
+                    "target_key": group.canonical_key,
+                    "target": reserved_target,
+                    "manifest_entry_id": entry.entry_id,
+                    "mutation_role_arn": entry.mutation_role_arn,
+                    "generation": 1,
+                    "environment": "dev",
+                },
+            },
+        )
+        session.add(native)
+        await session.commit()
+        with pytest.raises(CycleBlockedError, match="operations_shared_release_run_unpinned"):
+            await verify_operations_runtime(
+                session_factory,
+                binding=binding,
+                issued=issued,
+                execution=execution,
+                raw_run=raw_run,
+                context_action_id=context_id,
+                reauthorize=AsyncMock(),
+                provider=provider,
+                targets=targets,
+                runtime=SimpleNamespace(inspect=lambda *_args, **_kwargs: runtime_component),
+                manifest_loader=lambda: SimpleNamespace(entries=[entry]),
+            )
+        native.detail = {**native.detail, "release_job": {"run_id": str(raw_run["id"]), "run_attempt": "1"}}
+        await session.commit()
+        authority.reset_mock()
+        targets.resolve.reset_mock()
+        targets.resolve.side_effect = [
+            SimpleNamespace(physical=physical),
+            SimpleNamespace(physical=physical, observation=runtime_component),
+        ]
     receipt_id = await verify_operations_runtime(
         session_factory,
         binding=binding,
@@ -1258,7 +1428,10 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
     )
     assert receipt_id is not None
     if product_selected:
-        assert provider.observe.await_args.kwargs["inputs"] == {"product_cases": selected_cases}
+        assert provider.observe.await_args.kwargs["inputs"] == {
+            "product_cases": selected_cases,
+            **({"release_group": "atlassian-foundation"} if foundation_case else {}),
+        }
     if proof_selected:
         assert provider.observe.await_args.kwargs["inputs"] == {"proof_phase": proof_phase}
     targets.resolve.side_effect = [
@@ -1282,6 +1455,56 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
         == receipt_id
     )
     await session.rollback()
+    if foundation_case:
+        native = await session.scalar(
+            select(OrchestrationAction).where(
+                OrchestrationAction.execution_id == row.id,
+                OrchestrationAction.kind == "operations_native_release_dispatch",
+            )
+        )
+        original_job = native.detail["release_job"]
+        native.detail = {**native.detail, "release_job": {"run_id": "43", "run_attempt": "1"}}
+        await session.commit()
+        assert await observed_operations_evidence(session, node, dispatch) == (None, "evidence_missing")
+        native.detail = {**native.detail, "release_job": original_job}
+        await session.commit()
+        assert await observed_operations_evidence(session, node, dispatch) == (run_id, "")
+        drifted = dataclass_replace(entry, mutation_role_arn="arn:aws:iam::000000000000:role/adp-other-trusted-deployment")
+        monkeypatch.setattr("src.orchestration.operations_evidence.load_packaged_manifest", lambda: SimpleNamespace(entry=lambda _: drifted))
+        assert await observed_operations_evidence(session, node, dispatch) == (None, "evidence_missing")
+        monkeypatch.setattr("src.orchestration.operations_evidence.load_packaged_manifest", lambda: SimpleNamespace(entry=lambda _: entry))
+        native.detail = {**native.detail, "shared_release": {**native.detail["shared_release"], "mutation_role_arn": None}}
+        await session.commit()
+        assert await observed_operations_evidence(session, node, dispatch) == (None, "evidence_missing")
+        native.detail = {**native.detail, "shared_release": {**native.detail["shared_release"], "mutation_role_arn": entry.mutation_role_arn}}
+        await session.commit()
+        original_release = native.detail["shared_release"]
+        native.detail = {
+            **native.detail,
+            "shared_release": {
+                **original_release,
+                "target": {**reserved_target, "resource_id": "fictional-cluster/other"},
+            },
+        }
+        await session.commit()
+        assert await observed_operations_evidence(session, node, dispatch) == (None, "evidence_missing")
+        native.detail = {**native.detail, "shared_release": original_release}
+        await session.commit()
+        lease = await session.scalar(
+            select(OrchestrationEnvironmentLease).where(OrchestrationEnvironmentLease.canonical_target_key == group.canonical_key)
+        )
+        generation = lease.owner_generation
+        lease.owner_generation = generation + 1
+        await session.commit()
+        assert await observed_operations_evidence(session, node, dispatch) == (None, "evidence_missing")
+        lease.owner_generation = generation
+        await session.commit()
+        expiry = lease.lease_expires_at
+        lease.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        await session.commit()
+        assert await observed_operations_evidence(session, node, dispatch) == (None, "evidence_missing")
+        lease.lease_expires_at = expiry
+        await session.commit()
     observation = {}
     source = SimpleNamespace(merged_story=AsyncMock(side_effect=AssertionError("merge cannot prove runtime")))
     assert await _story_evidence(

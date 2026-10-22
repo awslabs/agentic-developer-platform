@@ -19,8 +19,10 @@ from src.internal.credential_binding import BindingResult
 from src.knowledge.github_app_service import _mint_app_jwt, resolve_tenant_app_credentials
 from src.shared.database import get_session_factory
 
+from .deployment_manifest import EntryStatus, PhysicalTarget, TargetEvidence
 from .deployment_workflow_provider import TRANSPORT_INPUTS
 from .deployment_workflows import WORKFLOW_KIND, WorkflowServices
+from .environment_leases import LeaseError, shared_release_held, shared_release_target
 from .execution_runner import RunnerContext, _identity
 from .execution_state import OutcomeKind
 from .execution_store import load_execution
@@ -141,6 +143,32 @@ class DeploymentCredentials:
         require(run.get("display_title") == "ADP deployment " + saved["correlation"])
         require(str(run.get("actor", {}).get("id")) == claims["actor_id"])
         require(str(run.get("triggering_actor", {}).get("id")) == claims["actor_id"])
+        return run
+
+    async def require_grouped_lease(self, action, saved, claims, run, entry, inputs):
+        try:
+            raw_target = saved["target"]
+            physical = PhysicalTarget(**{**raw_target, "evidence": TargetEvidence(**raw_target["evidence"])})
+            shared = shared_release_target(physical, environment=inputs["environment"], group=entry.release_group)
+            started_at = datetime.fromisoformat(run["created_at"].replace("Z", "+00:00"))
+        except (KeyError, TypeError, ValueError, LeaseError):
+            require(False)
+        async with self.factory() as db:
+            execution = await db.get(OrchestrationExecution, action.execution_id)
+            require(execution is not None and execution.org_id == action.org_id)
+            require(
+                await shared_release_held(
+                    db,
+                    target=shared,
+                    org_id=action.org_id,
+                    action_id=action.id,
+                    release_ref=saved["source_revision"],
+                    manifest_entry_id=entry.entry_id,
+                    generation=execution.claim_generation,
+                    started_at=started_at,
+                )
+            )
+            require(claims["run_attempt"] == "1" and str(run["run_attempt"]) == claims["run_attempt"])
 
     async def bind_run(self, action, claims):
         identity = {"run_id": claims["run_id"], "run_attempt": claims["run_attempt"]}
@@ -161,7 +189,11 @@ class DeploymentCredentials:
 
     async def authorize(self, body, claims):
         action, saved, binding = await self.authority(body, claims)
-        await self.verify_run(claims, saved, binding)
+        run = await self.verify_run(claims, saved, binding)
+        entry = self.services.manifest_loader().entry(saved["manifest_entry_id"])
+        require(entry is not None and entry.status is EntryStatus.ENABLED and not entry.docs_only)
+        if entry.release_group is not None:
+            await self.require_grouped_lease(action, saved, claims, run, entry, body.inputs)
         await self.bind_run(action, claims)
         return action, saved
 

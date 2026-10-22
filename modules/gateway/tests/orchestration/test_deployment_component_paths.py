@@ -1,9 +1,21 @@
 """Code-owned component selection for tools deployment."""
 
+import hashlib
+from dataclasses import asdict, replace
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
 import pytest
 
-from src.orchestration.deployment_manifest import EntryStatus, load_packaged_manifest
-from src.orchestration.deployment_workflows import components_for_paths, select_deployment_entries
+from src.orchestration.deployment_manifest import EntryStatus, PhysicalTarget, TargetEvidence, load_packaged_manifest, resolve_manifest_entry
+from src.orchestration.deployment_workflows import (
+    WorkflowServices,
+    _require_ungrouped_release,
+    canonical,
+    components_for_paths,
+    select_deployment_entries,
+)
 from src.orchestration.review_cycle import CycleBlockedError
 
 
@@ -78,6 +90,75 @@ def test_facade_change_routes_to_its_own_enabled_manifest():
     # A policy without the dev connection sees no approved manifest, never another entry.
     with pytest.raises(CycleBlockedError, match="deployment_component_has_no_approved_manifest"):
         select_deployment_entries(manifest, components, frozenset())
+
+
+def test_ordinary_gateway_discovery_excludes_foundation_targets():
+    manifest = load_packaged_manifest()
+    ordinary = manifest.entry("adp-dev-gateway")
+    entries = select_deployment_entries(manifest, ("gateway-backend",), {ordinary.connection_id})
+    assert set(entries) == {"adp-dev-gateway", "adp-dev-embark1-gateway"}
+    assert entries[ordinary.entry_id] == ordinary
+
+
+@pytest.mark.parametrize("component", ["gateway-backend", "tool-adapters"])
+def test_grouped_only_coverage_is_not_an_ordinary_deployment(component):
+    manifest = load_packaged_manifest()
+    grouped = replace(manifest, entries=tuple(entry for entry in manifest.entries if entry.release_group is not None))
+    connections = {entry.connection_id for entry in grouped.entries}
+    with pytest.raises(CycleBlockedError, match="deployment_component_has_no_approved_manifest"):
+        select_deployment_entries(grouped, (component,), connections)
+
+
+@pytest.mark.parametrize("include_foundation", [False, True])
+async def test_packaged_gateway_snapshot_reaches_ordinary_workflow(monkeypatch, include_foundation):
+    manifest = load_packaged_manifest()
+    ordinary = manifest.entry("adp-dev-gateway")
+    if not include_foundation:
+        manifest = replace(manifest, entries=tuple(entry for entry in manifest.entries if entry.release_group is None))
+    now = datetime.now(UTC)
+    node = SimpleNamespace(org_id="tenant", flow_id="flow")
+    binding = SimpleNamespace(repo="example/repo")
+    policy = SimpleNamespace(
+        environment_connection_ids={ordinary.connection_id},
+        expires_at=now + timedelta(hours=1),
+        limits=SimpleNamespace(max_wall_clock_seconds=3600),
+    )
+    authority = SimpleNamespace(authority_context=AsyncMock(return_value=(None, None, SimpleNamespace(policy=policy), "owner", None)))
+    provider = SimpleNamespace(
+        changed_files=AsyncMock(return_value=("modules/gateway/src/example.py",)),
+        definition=AsyncMock(side_effect=RuntimeError("ordinary workflow reached")),
+    )
+    services = WorkflowServices(Mock(return_value=AsyncMock()), authority=authority, provider=provider, manifest_loader=lambda: manifest)
+    services.state = AsyncMock(return_value=(node, binding, SimpleNamespace(merge_sha=ordinary.artifact_revision), "run", None))
+    services.actions = AsyncMock(return_value=[SimpleNamespace(detail={"manifest_entry_id": "adp-dev-embark1-gateway", "runtime_verified": True})])
+    monkeypatch.setattr("src.orchestration.runtime_policy.flow_started_at", AsyncMock(return_value=now))
+    with pytest.raises(RuntimeError, match="ordinary workflow reached"):
+        await services.snapshot(SimpleNamespace())
+    provider.definition.assert_awaited_once_with(binding, ordinary.workflow, ordinary.artifact_revision, for_dispatch=True)
+
+
+@pytest.mark.parametrize("entry_id", ["adp-dev-atlassian-foundation-gateway", "adp-dev-tool-adapters"])
+def test_foundation_named_targets_still_resolve_but_require_shared_admission(entry_id):
+    manifest = load_packaged_manifest()
+    entry = manifest.entry(entry_id)
+    target = PhysicalTarget(
+        "aws", "000000000000", "us-east-1", entry.resource_kind, entry.resource_id, TargetEvidence("fixture", "2026-10-22T00:00:00Z")
+    )
+    resolution = resolve_manifest_entry(
+        manifest,
+        entry_id=entry_id,
+        component=entry.component_selectors[0],
+        policy_connection_ids=frozenset({entry.connection_id}),
+        target_lookup=lambda _: target,
+        requested_inputs={name: next(iter(values)) for name, values in entry.workflow.allowed_inputs.items()},
+        resolved_workflow_revision=entry.workflow.definition_revision,
+    )
+    assert resolution.resolved and resolution.entry == entry
+    with pytest.raises(CycleBlockedError, match="deployment_shared_release_admission_unavailable"):
+        _require_ungrouped_release(
+            manifest,
+            {"manifest_entry_id": entry_id, "manifest_digest": hashlib.sha256(canonical(asdict(entry)).encode()).hexdigest()},
+        )
 
 
 @pytest.mark.parametrize("path", [".github/workflows/tools-ci.yml", "codebuild/bs-tools-facade-smoke.yml"])

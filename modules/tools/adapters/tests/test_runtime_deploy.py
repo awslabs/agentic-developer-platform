@@ -1,0 +1,573 @@
+"""Deployment boundaries: no successful apply can stand in for live observation."""
+
+import base64
+import copy
+import hashlib
+import importlib.util
+import json
+import os
+import stat
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).parents[1]
+
+
+@pytest.fixture
+def deploy_module(monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT))
+    spec = importlib.util.spec_from_file_location("adapter_runtime_deployment", ROOT / "deploy.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture
+def environment(tmp_path, configuration):
+    config = tmp_path / "config.json"
+    config.write_text(configuration.model_dump_json())
+    return {
+        "ADP_TOOLS_ACCOUNT_ID": "123456789012",
+        "ADP_TOOLS_AWS_REGION": "us-east-1",
+        "ADP_TOOLS_ENVIRONMENT": "dev",
+        "ADP_SOURCE_REVISION": "a" * 40,
+        "ADP_TOOLS_DEPLOY_ROLE_ARN": "arn:aws:iam::123456789012:role/adp-dev-trusted-deployment",
+        "ADP_TOOLS_ADAPTER_CONNECTION_ROLE_ARN": "arn:aws:iam::123456789012:role/ADP-Agent-dev-platform",
+        "ADP_TOOLS_STATE_BUCKET": "example-state-bucket",
+        "ADP_TOOLS_ADAPTER_NAMESPACE": "adp-tools",
+        "ADP_TOOLS_EKS_CLUSTER_NAME": "example-cluster",
+        "ADP_TOOLS_ADAPTER_ROLE_ARN": "arn:aws:iam::123456789012:role/adp-dev-tool-adapters",
+        "ADP_TOOLS_ADAPTER_CONFIG_FILE": str(config),
+        "ADP_TOOLS_ADAPTER_PUBLICATION_FILE": str(tmp_path / "publication.json"),
+        "ADP_TOOLS_ADAPTER_EVIDENCE_FILE": str(tmp_path / "observation.json"),
+        "GITHUB_ACTIONS": "true",
+        "GITHUB_REF": "refs/heads/main",
+        "GITHUB_EVENT_NAME": "workflow_dispatch",
+        "GITHUB_RUN_ATTEMPT": "1",
+        "KUBECONFIG": "/do-not-use/ambient-kubeconfig",
+    }
+
+
+@pytest.fixture
+def backend(deploy_module, environment, monkeypatch, tmp_path):
+    deployment = deploy_module.Deployment(environment)
+    reference = {
+        "schema_version": "1.0",
+        "source_revision": "a" * 40,
+        "build_id": deployment.project + ":00000000-0000-0000-0000-000000000001",
+        "source_key": f"codebuild/src/{deployment.project}/{'a' * 40}-{'0' * 32}.zip",
+        "source_version": "version-1",
+        "source_archive_sha256": hashlib.sha256(b"archive").hexdigest(),
+        "image_digest": "sha256:" + "b" * 64,
+        "artifact_key": f"codebuild/artifacts/{deployment.project}/{'a' * 40}-00000000-0000-0000-0000-000000000001.tar",
+        "artifact_version": "image-version-1",
+        "artifact_sha256": hashlib.sha256(b"image-archive").hexdigest(),
+        "config_digest": "sha256:" + "c" * 64,
+    }
+    record = {
+        "schema_version": "1.0",
+        "source_revision": reference["source_revision"],
+        "repository": deployment.repository,
+        "image_digest": reference["image_digest"],
+        "reused": False,
+        "selfcheck_passed": True,
+        "qualified_only": True,
+        "artifact_key": reference["artifact_key"],
+        "artifact_version": reference["artifact_version"],
+        "artifact_sha256": reference["artifact_sha256"],
+        "config_digest": reference["config_digest"],
+    }
+    record["image_digest"] = None
+    build = {
+        "id": reference["build_id"],
+        "projectName": deployment.project,
+        "buildStatus": "SUCCEEDED",
+        "sourceVersion": "version-1",
+        "serviceRole": f"arn:aws:iam::123456789012:role/{deployment.project}",
+        "source": {
+            "type": "S3",
+            "location": deployment.bucket + "/" + reference["source_key"],
+            "buildspec": deploy_module.BUILDSPEC,
+        },
+        "environment": {
+            "environmentVariables": [
+                {"name": name, "value": value, "type": "PLAINTEXT"}
+                for name, value in {
+                    "ADP_SOURCE_SHA": "a" * 40,
+                    "ACCOUNT_ID": "123456789012",
+                    "ADP_TOOLS_ENVIRONMENT": "dev",
+                    "ADP_ADAPTER_QUALIFY_ONLY": "true",
+                    "ADP_ADAPTER_ARTIFACT_BUCKET": deployment.bucket,
+                }.items()
+            ]
+        },
+        "logs": {"groupName": "/aws/codebuild/" + deployment.project, "streamName": "example-build-stream"},
+    }
+    state = SimpleNamespace(
+        deployment=deployment,
+        reference=reference,
+        record=record,
+        build=build,
+        calls=[],
+        account="123456789012",
+        arn="arn:aws:sts::123456789012:assumed-role/adp-dev-trusted-deployment/run",
+        checksum=base64.b64encode(bytes.fromhex(reference["source_archive_sha256"])).decode(),
+        artifact_checksum=base64.b64encode(bytes.fromhex(reference["artifact_sha256"])).decode(),
+        artifact_length=len(b"image-archive"),
+        source="a" * 40,
+        dirty=False,
+        immutable=True,
+        records=1,
+        version="version-1",
+        wrong_cluster=False,
+        fail_observation=False,
+        observed=False,
+        failed=False,
+    )
+    Path(environment["ADP_TOOLS_ADAPTER_PUBLICATION_FILE"]).write_text(json.dumps(reference))
+
+    def aws(*args, **_kwargs):
+        state.calls.append(args)
+        if args[:2] == ("sts", "get-caller-identity"):
+            return {"Account": state.account, "Arn": state.arn}
+        if args[:2] == ("codebuild", "batch-get-builds"):
+            return {"builds": [copy.deepcopy(build)]}
+        if args[:2] == ("logs", "filter-log-events"):
+            return {"events": [{"message": deploy_module.MARKER + json.dumps(record)}] * state.records}
+        if args[:2] == ("ecr", "describe-images"):
+            return {"imageDetails": [{"imageDigest": "sha256:" + "b" * 64}]}
+        if args[:2] == ("ecr", "describe-repositories"):
+            return {"repositories": [{"imageTagMutability": "IMMUTABLE" if state.immutable else "MUTABLE"}]}
+        if args[:2] == ("s3api", "head-object"):
+            if args[args.index("--key") + 1] == reference["artifact_key"]:
+                return {
+                    "VersionId": reference["artifact_version"],
+                    "ChecksumSHA256": state.artifact_checksum,
+                    "ContentLength": state.artifact_length,
+                }
+            return {"VersionId": state.version, "ChecksumSHA256": state.checksum}
+        if args[:2] == ("s3api", "put-object"):
+            reference["source_key"] = args[args.index("--key") + 1]
+            build["source"]["location"] = deployment.bucket + "/" + reference["source_key"]
+            return {"VersionId": state.version}
+        if args[:2] == ("s3api", "get-object"):
+            Path(args[-1]).write_bytes(b"image-archive")
+            return {
+                "VersionId": reference["artifact_version"],
+                "ChecksumSHA256": state.artifact_checksum,
+                "ContentLength": state.artifact_length,
+            }
+        if args[:2] == ("codebuild", "start-build"):
+            return {"build": {"id": reference["build_id"]}}
+        if args[:2] == ("codebuild", "stop-build"):
+            return {}
+        if args[:2] == ("eks", "describe-cluster"):
+            name = "other-cluster" if state.wrong_cluster else "example-cluster"
+            return {"cluster": {"arn": f"arn:aws:eks:us-east-1:123456789012:cluster/{name}", "status": "ACTIVE"}}
+        raise AssertionError(args)
+
+    def run(args, **kwargs):
+        state.calls.append(args)
+        if args[:3] == ["git", "rev-parse", "HEAD"]:
+            return state.source
+        if args[:2] == ["git", "status"]:
+            return " M source.py" if state.dirty else ""
+        if args[:2] == ["git", "archive"]:
+            Path(args[args.index("-o") + 1]).write_bytes(b"archive")
+        if args[0] == "kubectl":
+            assert args[args.index("--kubeconfig") + 1] != environment["KUBECONFIG"]
+            assert deployment.env["KUBECONFIG"] == str(tmp_path / "kubeconfig")
+            if "apply" in args:
+                manifest = json.loads(kwargs["input"])
+                assert {item["kind"] for item in manifest["items"]} == {
+                    "Deployment",
+                    "ServiceAccount",
+                    "ConfigMap",
+                    "Service",
+                    "PodDisruptionBudget",
+                }
+                assert len(manifest["items"]) == 5
+                assert "--force-conflicts" not in args and "--prune" not in args
+        return ""
+
+    def observe(get, expected, metadata):
+        state.observed = True
+        assert expected["items"][1]["data"]["config.json"]
+        if state.fail_observation:
+            raise deploy_module.ObservationError("adapter_readiness_probe_failed")
+        return {"observation_kind": "adapter_foundation", "execution_enabled": False}
+
+    monkeypatch.setattr(deployment, "aws", aws)
+    monkeypatch.setattr(deployment, "run", run)
+    monkeypatch.setattr(deployment, "guard", lambda: None)
+    monkeypatch.setattr(deploy_module, "observe", observe)
+    monkeypatch.setattr(deploy_module.time, "sleep", lambda seconds: None)
+    return state
+
+
+@pytest.mark.parametrize(
+    "field,value,reason",
+    [
+        ("account", "999999999999", "account_mismatch"),
+        ("arn", "arn:aws:sts::123456789012:assumed-role/other/run", "deployment_role_mismatch"),
+        ("source", "f" * 40, "source_mismatch"),
+        ("dirty", True, "source_dirty"),
+    ],
+)
+def test_preflight_fails_before_any_mutation(backend, deploy_module, field, value, reason):
+    setattr(backend, field, value)
+    with pytest.raises(deploy_module.DeploymentError, match=reason):
+        backend.deployment.preflight("apply")
+    assert not any(any(part in call for part in ("start-build", "put-object", "apply")) for call in backend.calls)
+
+
+def test_preflight_refuses_native_owner_loss(backend, deploy_module, monkeypatch):
+    def refused(_environment):
+        raise deploy_module.guard_release.GuardRefused("native_release_guard_refused")
+
+    monkeypatch.setattr(deploy_module.guard_release, "authorize", refused)
+    monkeypatch.setattr(backend.deployment, "guard", deploy_module.Deployment.guard.__get__(backend.deployment))
+    with pytest.raises(deploy_module.DeploymentError, match="native_release_guard_refused"):
+        backend.deployment.preflight("apply")
+    assert not any(any(part in call for part in ("start-build", "put-object", "apply")) for call in backend.calls)
+
+
+def test_connection_role_must_share_selected_deployment_account(deploy_module, environment, monkeypatch):
+    environment["ADP_TOOLS_ADAPTER_CONNECTION_ROLE_ARN"] = "arn:aws:iam::000000000000:role/other"
+    deployment = deploy_module.Deployment(environment)
+    calls = []
+
+    def run(args, **kwargs):
+        calls.append(args)
+        assert kwargs["env"]["AWS_MAX_ATTEMPTS"] == "1"
+        assert kwargs["timeout"] == 90
+        return "{}"
+
+    monkeypatch.setattr(deploy_module, "command", run)
+    with pytest.raises(deploy_module.DeploymentError, match="native_release_guard_refused"):
+        deployment.aws("s3api", "put-object")
+    assert not calls
+
+
+def test_each_mutation_rechecks_native_owner_before_provider_call(deploy_module, environment, monkeypatch):
+    deployment = deploy_module.Deployment(environment)
+    calls = []
+    authorized = []
+
+    def guard(current):
+        assert current is deployment.env
+        authorized.append(True)
+        if len(authorized) >= 2:
+            raise deploy_module.guard_release.GuardRefused("native_release_guard_refused")
+
+    def run(args, **_kwargs):
+        calls.append(args)
+        return "{}"
+
+    monkeypatch.setattr(deploy_module.guard_release, "authorize", guard)
+    monkeypatch.setattr(deploy_module, "command", run)
+    assert deployment.aws("s3api", "put-object") == {}
+    with pytest.raises(deploy_module.DeploymentError, match="native_release_guard_refused"):
+        deployment.aws("codebuild", "start-build")
+    assert len(calls) == 1
+    assert calls[0][:3] == ["aws", "s3api", "put-object"]
+    with pytest.raises(deploy_module.DeploymentError, match="native_release_guard_refused"):
+        deployment.run(["kubectl", "apply", "-f", "-"])
+    assert len(calls) == 1
+    assert deployment.aws("codebuild", "stop-build") == {}
+    assert calls[-1][:3] == ["aws", "codebuild", "stop-build"]
+
+
+def test_source_upload_and_build_start_have_no_implicit_retry(deploy_module, environment, monkeypatch):
+    deployment = deploy_module.Deployment(environment)
+    calls = []
+
+    def run(args, **kwargs):
+        calls.append((args, kwargs["env"]["AWS_MAX_ATTEMPTS"]))
+        return "{}"
+
+    monkeypatch.setattr(deployment, "run", run)
+    monkeypatch.setattr(deployment, "guard", lambda: None)
+    deployment.aws("s3api", "put-object")
+    deployment.aws("codebuild", "start-build")
+    deployment.aws("s3api", "head-object")
+    assert [(args[1:3], attempts) for args, attempts in calls] == [
+        (["s3api", "put-object"], "1"),
+        (["codebuild", "start-build"], "1"),
+        (["s3api", "head-object"], "2"),
+    ]
+
+
+def test_daemonless_registry_cli_bounds_binary_request_and_rechecks_owner(deploy_module, environment, monkeypatch):
+    deployment = deploy_module.Deployment(environment)
+    calls, paths, authorizations = [], [], []
+
+    def run(args, **_kwargs):
+        calls.append(args)
+        assert args[:3] == ["aws", "ecr", "upload-layer-part"]
+        payload = json.loads(args[args.index("--cli-input-json") + 1])
+        assert payload == {"registryId": deployment.account, "repositoryName": deployment.repository}
+        path = Path(args[args.index("--layer-part-blob") + 1].removeprefix("fileb://"))
+        paths.append(path)
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        assert path.read_bytes() == b"private-layer-fragment"
+        assert authorizations == [True]
+        return '{"lastByteReceived":21}'
+
+    monkeypatch.setattr(deployment, "run", run)
+    monkeypatch.setattr(deployment, "guard", lambda: authorizations.append(True))
+    assert deployment.ecr(
+        "upload_layer_part",
+        registryId=deployment.account,
+        repositoryName=deployment.repository,
+        layerPartBlob=b"private-layer-fragment",
+    ) == {"lastByteReceived": 21}
+    assert len(calls) == 1 and all(not path.exists() for path in paths)
+
+
+def test_daemonless_registry_cli_refuses_owner_loss_or_wrong_account(deploy_module, environment, monkeypatch):
+    deployment = deploy_module.Deployment(environment)
+    calls = []
+    monkeypatch.setattr(deployment, "run", lambda args, **kwargs: calls.append(args))
+
+    def deny():
+        raise deploy_module.DeploymentError("adapter_native_release_guard_refused")
+
+    monkeypatch.setattr(deployment, "guard", deny)
+    with pytest.raises(deploy_module.DeploymentError, match="native_release_guard_refused"):
+        deployment.ecr("put_image", registryId=deployment.account, repositoryName=deployment.repository)
+    with pytest.raises(deploy_module.DeploymentError, match="registry_request_invalid"):
+        deployment.ecr("put_image", registryId="000000000000", repositoryName=deployment.repository)
+    with pytest.raises(deploy_module.DeploymentError, match="registry_request_invalid"):
+        deployment.ecr("batch_delete_image", registryId=deployment.account, repositoryName=deployment.repository)
+    assert not calls
+
+
+def test_evidence_write_refuses_native_owner_loss(deploy_module, environment, monkeypatch, tmp_path):
+    output = tmp_path / "evidence.json"
+    environment["ADP_TOOLS_ADAPTER_EVIDENCE_FILE"] = str(output)
+    deployment = deploy_module.Deployment(environment)
+    monkeypatch.setattr(deploy_module, "Deployment", lambda _env: deployment)
+    monkeypatch.setattr(deployment, "preflight", lambda _action: None)
+    monkeypatch.setattr(deployment, "runtime", lambda _work, *, apply: {"observed": True})
+
+    def refuse():
+        raise deploy_module.DeploymentError("adapter_native_release_guard_refused")
+
+    monkeypatch.setattr(deployment, "guard", refuse)
+    monkeypatch.setattr(sys, "argv", ["deploy.py", "verify"])
+    with pytest.raises(SystemExit) as error:
+        deploy_module.main()
+    assert error.value.code == 1
+    assert not output.exists()
+
+
+def test_publication_uses_versioned_qualification_then_daemonless_upload(backend, deploy_module, monkeypatch, tmp_path):
+    invoked = []
+
+    def publish(archive, **kwargs):
+        invoked.append((archive, kwargs))
+        assert archive.read_bytes() == b"image-archive"
+        assert kwargs["archive_sha256"] == backend.reference["artifact_sha256"]
+        assert kwargs["config_digest"] == backend.reference["config_digest"]
+        assert kwargs["source_revision"] == backend.deployment.source
+        assert kwargs["account_id"] == backend.deployment.account
+        assert kwargs["ecr"] == backend.deployment.ecr
+        kwargs["guard"]()
+        return {
+            "source_revision": backend.deployment.source,
+            "repository": backend.deployment.repository,
+            "archive_sha256": backend.reference["artifact_sha256"],
+            "config_digest": backend.reference["config_digest"],
+            "image_digest": backend.reference["image_digest"],
+        }
+
+    monkeypatch.setattr(deploy_module.registry_upload, "publish_archive", publish)
+    result = backend.deployment.publish(tmp_path)
+    assert len(invoked) == 1 and result["image_digest"] == backend.reference["image_digest"]
+    assert result["artifact_version"] == backend.reference["artifact_version"]
+    start = next(call for call in backend.calls if call[:2] == ("codebuild", "start-build"))
+    assert start[start.index("--source-version") + 1] == backend.reference["source_version"]
+    assert any(call[:2] == ("s3api", "get-object") for call in backend.calls)
+
+
+def test_unversioned_source_never_starts_qualification(backend, deploy_module, tmp_path):
+    backend.version = "null"
+    with pytest.raises(deploy_module.DeploymentError, match="source_versioning_required"):
+        backend.deployment.publish(tmp_path)
+    assert not any(call[:2] == ("codebuild", "start-build") for call in backend.calls)
+
+
+def test_failed_qualification_is_stopped_before_download(backend, deploy_module, tmp_path):
+    backend.build["buildStatus"] = "FAILED"
+    with pytest.raises(deploy_module.DeploymentError, match="qualification_build_failed"):
+        backend.deployment.publish(tmp_path)
+    assert ("codebuild", "stop-build", "--id", backend.reference["build_id"]) in backend.calls
+    assert not any(call[:2] == ("s3api", "get-object") for call in backend.calls)
+
+
+def test_owner_loss_after_qualification_refuses_download_and_publication(backend, deploy_module, monkeypatch, tmp_path):
+    original = backend.deployment.publication
+
+    def qualify(reference):
+        result = original(reference)
+
+        def deny():
+            raise deploy_module.DeploymentError("adapter_native_release_guard_refused")
+
+        monkeypatch.setattr(backend.deployment, "guard", deny)
+        return result
+
+    monkeypatch.setattr(backend.deployment, "publication", qualify)
+    with pytest.raises(deploy_module.DeploymentError, match="native_release_guard_refused"):
+        backend.deployment.publish(tmp_path)
+    assert not any(call[:2] == ("s3api", "get-object") for call in backend.calls)
+
+
+def test_mismatched_download_refuses_registry_before_helper(backend, deploy_module, monkeypatch, tmp_path):
+    original = backend.deployment.publication
+
+    def qualify(reference):
+        result = original(reference)
+        backend.artifact_checksum = "different-checksum"
+        return result
+
+    monkeypatch.setattr(backend.deployment, "publication", qualify)
+    invoked = []
+    monkeypatch.setattr(deploy_module.registry_upload, "publish_archive", lambda *args, **kwargs: invoked.append(args))
+    with pytest.raises(deploy_module.DeploymentError, match="publication_archive_mismatch"):
+        backend.deployment.publish(tmp_path)
+    assert not invoked
+
+
+def test_uncertain_registry_reply_never_retries_or_writes_receipt(backend, deploy_module, monkeypatch, tmp_path):
+    invoked = []
+
+    def uncertain(*args, **kwargs):
+        invoked.append(args)
+        raise deploy_module.registry_upload.RegistryUploadError(
+            "request_failed", publication_uncertain=True, expected_image_digest=backend.reference["image_digest"]
+        )
+
+    monkeypatch.setattr(deploy_module.registry_upload, "publish_archive", uncertain)
+    with pytest.raises(deploy_module.DeploymentError, match="registry_publication_uncertain"):
+        backend.deployment.publish(tmp_path)
+    assert len(invoked) == 1
+    assert not any(call[:2] == ("ecr", "describe-images") for call in backend.calls)
+
+
+def test_unpinned_qualification_reads_exact_archive_version_and_checksum(backend):
+    reference = {
+        key: value
+        for key, value in backend.reference.items()
+        if not key.startswith("artifact_") and key != "config_digest"
+    }
+    reference["image_digest"] = None
+    observed = backend.deployment.publication(reference)
+    assert observed["artifact_key"] == backend.record["artifact_key"]
+    assert observed["artifact_version"] == backend.record["artifact_version"]
+    assert observed["artifact_sha256"] == backend.record["artifact_sha256"]
+    assert observed["config_digest"] == backend.record["config_digest"]
+    assert not any(call[:2] == ("ecr", "describe-images") for call in backend.calls)
+    assert any(call[:2] == ("s3api", "head-object") and observed["artifact_key"] in call for call in backend.calls)
+
+
+@pytest.mark.parametrize(
+    "fault,reason",
+    [
+        ("no_record", "publication_record_missing"),
+        ("duplicate_record", "publication_record_missing"),
+        ("no_selfcheck", "publication_record_mismatch"),
+        ("wrong_digest", "publication_digest_mismatch"),
+        ("wrong_source", "build_environment_mismatch"),
+        ("build_can_publish", "build_environment_mismatch"),
+        ("record_can_publish", "publication_record_mismatch"),
+        ("wrong_version", "build_binding_mismatch"),
+        ("wrong_buildspec", "build_binding_mismatch"),
+        ("wrong_archive", "source_archive_mismatch"),
+        ("wrong_artifact_key", "publication_archive_mismatch"),
+        ("wrong_artifact_checksum", "publication_archive_mismatch"),
+        ("wrong_artifact_version", "publication_archive_mismatch"),
+        ("wrong_config_digest", "publication_archive_mismatch"),
+        ("oversized_artifact", "publication_archive_mismatch"),
+        ("mutable", "immutable_repository_required"),
+    ],
+)
+def test_publication_evidence_must_bind_actual_success(backend, deploy_module, fault, reason):
+    if fault == "no_record":
+        backend.records = 0
+    elif fault == "duplicate_record":
+        backend.records = 2
+    elif fault == "no_selfcheck":
+        backend.record["selfcheck_passed"] = False
+    elif fault == "wrong_digest":
+        backend.reference["image_digest"] = "sha256:" + "c" * 64
+    elif fault == "wrong_source":
+        backend.build["environment"]["environmentVariables"][0]["value"] = "f" * 40
+    elif fault == "build_can_publish":
+        backend.build["environment"]["environmentVariables"][-1]["value"] = "false"
+    elif fault == "record_can_publish":
+        backend.record["qualified_only"] = False
+    elif fault == "wrong_version":
+        backend.build["sourceVersion"] = "different-version"
+    elif fault == "wrong_buildspec":
+        backend.build["source"]["buildspec"] = "foreign-buildspec"
+    elif fault == "wrong_archive":
+        backend.checksum = "different-checksum"
+    elif fault == "wrong_artifact_key":
+        backend.record["artifact_key"] = "other-object.tar"
+    elif fault == "wrong_artifact_checksum":
+        backend.artifact_checksum = "different-checksum"
+    elif fault == "wrong_artifact_version":
+        backend.record["artifact_version"] = "different-version"
+    elif fault == "wrong_config_digest":
+        backend.record["config_digest"] = "sha256:" + "d" * 64
+    elif fault == "oversized_artifact":
+        backend.artifact_length = 1_073_741_825
+    elif fault == "mutable":
+        backend.immutable = False
+    with pytest.raises(deploy_module.DeploymentError, match=reason):
+        backend.deployment.publication(backend.reference)
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_runtime_applies_only_requested_resources_and_observes(backend, tmp_path, apply):
+    evidence = backend.deployment.runtime(tmp_path, apply=apply)
+    mutations = [call for call in backend.calls if call[0] == "kubectl" and "apply" in call]
+    assert len(mutations) == int(apply)
+    assert backend.observed and evidence["execution_enabled"] is False
+    assert evidence["publication"]["image_digest"] == backend.reference["image_digest"]
+
+
+def test_successful_rollout_does_not_hide_failed_observation(backend, deploy_module, tmp_path):
+    backend.fail_observation = True
+    with pytest.raises(deploy_module.ObservationError, match="readiness_probe_failed"):
+        backend.deployment.runtime(tmp_path, apply=True)
+    assert backend.observed
+
+
+def test_different_cluster_is_refused_before_kubeconfig_or_apply(backend, deploy_module, tmp_path):
+    backend.wrong_cluster = True
+    with pytest.raises(deploy_module.DeploymentError, match="cluster_mismatch"):
+        backend.deployment.runtime(tmp_path, apply=True)
+    assert not any(call[0] == "kubectl" or "update-kubeconfig" in call for call in backend.calls)
+
+
+def test_private_artifacts_do_not_overwrite_existing_evidence(deploy_module, tmp_path):
+    path = tmp_path / "evidence.json"
+    deploy_module.write_private(path, {"source": "first"})
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    with pytest.raises(FileExistsError):
+        deploy_module.write_private(path, {"source": "replacement"})
+    assert json.loads(path.read_text()) == {"source": "first"}
+
+
+def test_provider_failure_never_echoes_private_output(deploy_module, capsys):
+    with pytest.raises(deploy_module.DeploymentError, match="command_failed"):
+        deploy_module.command(
+            [sys.executable, "-c", "import sys; print('private-provider-value'); sys.exit(1)"], env=os.environ
+        )
+    assert "private-provider-value" not in repr(capsys.readouterr())

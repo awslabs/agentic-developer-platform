@@ -136,13 +136,21 @@ def select_deployment_entries(manifest, components, connection_ids):
         entry.entry_id: entry
         for component in components
         for entry in manifest.entries
-        if entry.covers(component) and (entry.connection_id in connection_ids or entry.connection_id is None)
+        if entry.release_group is None and entry.covers(component) and (entry.connection_id in connection_ids or entry.connection_id is None)
     }
     if len(entries) > 32:
         raise CycleBlockedError("deployment_manifest_selection_limit", BlockCode.HUMAN_INPUT_REQUIRED)
     if any(not any(entry.covers(component) for entry in entries.values()) for component in components):
         raise CycleBlockedError("deployment_component_has_no_approved_manifest", BlockCode.HUMAN_INPUT_REQUIRED)
     return entries
+
+
+def _require_ungrouped_release(manifest, snapshot):
+    entry = manifest.entry(snapshot["manifest_entry_id"])
+    if entry is None or hashlib.sha256(canonical(asdict(entry)).encode()).hexdigest() != snapshot["manifest_digest"]:
+        raise CycleBlockedError("deployment_manifest_changed")
+    if entry.release_group is not None:
+        raise CycleBlockedError("deployment_shared_release_admission_unavailable")
 
 
 @dataclass(frozen=True)
@@ -380,6 +388,7 @@ class WorkflowServices:
                 snapshot["accepted_scope"],
             ):
                 raise CycleBlockedError("deployment_scope_changed")
+            _require_ungrouped_release(self.manifest_loader(), snapshot)
             action = await session.scalar(
                 select(OrchestrationAction)
                 .where(

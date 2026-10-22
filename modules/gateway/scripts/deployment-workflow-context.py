@@ -30,6 +30,8 @@ def context(env, read):
     names = ["account_id", "customer_account_id", "customer_aws_label", "customer_user_id", "environment"]
     if workflow.endswith("gateway-deploy.yml"):
         names.extend(("product_cases", "proof_phase"))
+        if "INPUT_RELEASE_GROUP" in env:
+            names.append("release_group")
     if workflow.endswith("gateway-frontend-deploy.yml"):
         names = ["environment", "adp_approved_revision", "product_cases"]
     if workflow.endswith("run-gateway-migrations.yml"):

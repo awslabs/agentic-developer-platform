@@ -201,7 +201,14 @@ _PROOF_WORKFLOW = "gateway-deploy.yml"
 
 
 def _inputs_match_defaults(
-    recorded: dict[str, str], defaults: dict[str, str], *, product_cases: str = "none", proof_phase: str = "none", source_revision: str | None = None
+    recorded: dict[str, str],
+    defaults: dict[str, str],
+    *,
+    product_cases: str = "none",
+    proof_phase: str = "none",
+    source_revision: str | None = None,
+    adapter_stage: bool = False,
+    foundation_gateway: bool = False,
 ) -> bool:
     """The run used exactly the reviewed defaults for every non-transport input.
 
@@ -230,17 +237,53 @@ def _inputs_match_defaults(
         ):
             return False
         expected["proof_phase"] = proof_phase
+    if adapter_stage:
+        if defaults.get("stage") != "platform" or recorded.get("stage") != "tool-adapters" or product_cases != "none" or proof_phase != "none":
+            return False
+        expected["stage"] = "tool-adapters"
+    if foundation_gateway:
+        if (
+            adapter_stage
+            or defaults.get("release_group") != "none"
+            or recorded.get("release_group") != "atlassian-foundation"
+            or defaults.get("environment") != "dev"
+            or product_cases != "none"
+            or proof_phase != "none"
+        ):
+            return False
+        expected["release_group"] = "atlassian-foundation"
     actual = {name: value for name, value in recorded.items() if name not in _TRANSPORT_INPUTS}
     return {**expected, **actual} == expected
 
 
-async def _perform(request: Request, runtime: AgentRuntime, *, workflow: str | None, run_id: int | None, inputs: dict[str, str], authority=None):
+async def _perform(
+    request: Request,
+    runtime: AgentRuntime,
+    *,
+    workflow: str | None,
+    run_id: int | None,
+    inputs: dict[str, str],
+    authority=None,
+    factory=None,
+    native_retry=None,
+    continuation_context=None,
+):
     # The internal controller supplies its own service authority. HTTP routes
     # never accept an authority callback or controller identity from the caller.
     async def authorize():
         return await authority() if authority is not None else await _authority(request, runtime, mutate=True)
 
     try:
+        if (native_retry is not None or continuation_context is not None) and (
+            authority is None
+            or runtime is not None
+            or factory is None
+            or run_id is not None
+            or (native_retry is not None and continuation_context is not None)
+        ):
+            raise OperationRefusedError("native release retry requires a trusted controller")
+        if continuation_context is not None and (not isinstance(continuation_context, tuple) or len(continuation_context) != 2):
+            raise OperationRefusedError("native release continuation requires a trusted controller")
         issued, binding, execution = await authorize()
         source = execution.get("source_revision", {}).get("S", "")
         definition = execution.get("definition_revision", {}).get("S", "")
@@ -338,6 +381,55 @@ async def _perform(request: Request, runtime: AgentRuntime, *, workflow: str | N
         current, current_binding, current_execution = await authorize()
         if current != issued or current_binding != binding or current_execution != execution:
             raise OperationRefusedError("operations authority changed")
+        admitted_component = None
+        if execution.get("persona", {}).get("S") in {"operations", "agent-codex-operations"}:
+            if native_retry is None:
+                admitted_component = await _require_shared_release_admission(
+                    issued,
+                    binding,
+                    workflow,
+                    factory or get_session_factory(),
+                    execution,
+                    environment=defaults.get("environment"),
+                    initial=run_id is None and continuation_context is None,
+                    dispatch_revision=dispatch_head if run_id is None else None,
+                    continuation_context=continuation_context,
+                )
+            else:
+                from src.orchestration.operations_publication_recovery import ImageAbsence
+                from src.orchestration.operations_release_job import NativeReleaseJob
+
+                if not (
+                    isinstance(native_retry, tuple)
+                    and len(native_retry) == 2
+                    and defaults.get("environment") == "dev"
+                    and workflow in issued.workflow_allowlist
+                ):
+                    raise OperationRefusedError("native release retry scope changed")
+                recovered = await NativeReleaseJob(factory).recover_terminal_publication(
+                    native_retry[0],
+                    native_retry[1],
+                    reserve_retry=True,
+                    expected_workflow=workflow,
+                    expected_dispatch_revision=dispatch_head,
+                )
+                if not isinstance(recovered, ImageAbsence) or recovered.repository != "adp-tools-dev-adapters":
+                    raise OperationRefusedError("native release retry scope changed")
+                admitted_component = "tool-adapters" if workflow == "tools-platform-deploy.yml" else None
+        elif native_retry is not None or continuation_context is not None:
+            raise OperationRefusedError("native release retry scope changed")
+        adapter_stage = admitted_component == "tool-adapters"
+        foundation_gateway = admitted_component == "gateway-backend"
+        if adapter_stage and (workflow != "tools-platform-deploy.yml" or defaults.get("stage") != "platform"):
+            raise OperationRefusedError("adapter release stage is unavailable")
+        if foundation_gateway and (
+            workflow != "gateway-deploy.yml"
+            or defaults.get("release_group") != "none"
+            or defaults.get("environment") != "dev"
+            or product_cases != "none"
+            or proof_phase != "none"
+        ):
+            raise OperationRefusedError("gateway foundation release is unavailable")
         if run_id is None:
             await provider.request(
                 binding,
@@ -350,6 +442,8 @@ async def _perform(request: Request, runtime: AgentRuntime, *, workflow: str | N
                         "adp_correlation": correlation,
                         "adp_source_revision": source,
                         "adp_definition_revision": dispatch_head,
+                        **({"stage": "tool-adapters"} if adapter_stage is True else {}),
+                        **({"release_group": "atlassian-foundation"} if foundation_gateway else {}),
                         **({"product_cases": product_cases} if product_cases != "none" else {}),
                         **({"proof_phase": proof_phase} if proof_phase != "none" else {}),
                     },
@@ -370,6 +464,130 @@ async def _perform(request: Request, runtime: AgentRuntime, *, workflow: str | N
         if str(exc) == "operations_repair_merge_required":
             raise HTTPException(409, "operations_repair_merge_required") from None
         raise HTTPException(404, "actions operation is not authorized") from None
+
+
+async def _require_shared_release_admission(
+    issued, binding, workflow, factory, execution, *, environment=None, initial=False, dispatch_revision=None, continuation_context=None
+):
+    from src.orchestration.accepted_node import accepted_node_contract
+    from src.orchestration.deployment_manifest import EntryStatus, load_packaged_manifest
+    from src.orchestration.models import OrchestrationFlow, OrchestrationNode
+
+    async with factory() as session:
+        node = await session.get(OrchestrationNode, issued.node_id)
+        flow = await session.get(OrchestrationFlow, node.flow_id) if node is not None else None
+        contract = await accepted_node_contract(session, node) if node is not None else None
+        if (
+            node is None
+            or flow is None
+            or contract is None
+            or node.org_id != binding.org_id
+            or flow.org_id != binding.org_id
+            or contract.plan_version != issued.plan_version
+        ):
+            raise OperationRefusedError("operations release authority changed")
+        foundation = flow.slug == "atlassian-adapters-8445-parallel" and node.wave_ref == "w03b-foundation-release"
+        release = getattr(contract.node, "operational_release_binding", None)
+        if release is None:
+            components = [
+                expectation.removeprefix("runtime_verified:")
+                for expectation in contract.node.evidence_expectations
+                if expectation.startswith("runtime_verified:")
+            ]
+            candidate_entries = [
+                entry
+                for entry in load_packaged_manifest().entries
+                if entry.status is EntryStatus.ENABLED
+                and not entry.docs_only
+                and any(entry.covers(component) for component in components)
+                and entry.connection_id in getattr(contract, "environment_connection_ids", ())
+                and entry.workflow is not None
+                and entry.workflow.path == f".github/workflows/{workflow}"
+            ]
+            source = execution.get("source_revision", {}).get("S")
+            definition = execution.get("definition_revision", {}).get("S")
+            matching = [
+                entry for entry in candidate_entries if entry.artifact_revision == source and entry.workflow.definition_revision == definition
+            ]
+            if len(matching) > 1:
+                raise OperationRefusedError("operations release target ambiguous")
+            if foundation or (matching and matching[0].release_group is not None):
+                raise OperationRefusedError("shared release admission is not installed")
+            if candidate_entries and not matching:
+                raise OperationRefusedError("operations release target changed")
+            return
+        entry = load_packaged_manifest().entry(release.target)
+        if (
+            contract.node.evidence_expectations != [f"runtime_verified:{release.component}"]
+            or release.repository != binding.repo
+            or workflow not in release.workflows
+            or entry is None
+            or entry.status is not EntryStatus.ENABLED
+            or entry.docs_only
+            or not entry.covers(release.component)
+            or entry.connection_id not in contract.environment_connection_ids
+            or entry.workflow is None
+            or entry.workflow.path != f".github/workflows/{workflow}"
+        ):
+            raise OperationRefusedError("operations release target changed")
+        if foundation and entry.release_group is not None and environment == "dev" and (initial or continuation_context is not None):
+            if not isinstance(dispatch_revision, str) or not re.fullmatch(r"[0-9a-f]{40}", dispatch_revision):
+                raise OperationRefusedError("shared release dispatch revision unavailable")
+            from sqlalchemy import select
+
+            from src.orchestration.environment_leases import LeaseError
+            from src.orchestration.execution_policy import Action
+            from src.orchestration.execution_state import ExecutionIdentity
+            from src.orchestration.models import OrchestrationExecution
+            from src.orchestration.operations_shared_release import reserve_native_release
+            from src.orchestration.review_cycle_dispatch import ReviewCycleServices
+            from src.orchestration.run_reports import OrchestrationRunReport
+
+            correlation = execution.get("invocation_id", {}).get("S")
+            row = await session.scalar(
+                select(OrchestrationExecution).where(
+                    OrchestrationExecution.org_id == node.org_id,
+                    OrchestrationExecution.node_id == node.id,
+                    OrchestrationExecution.cycle == node.attempts,
+                    OrchestrationExecution.accepted_plan_version == contract.plan_version,
+                )
+            )
+            report = await session.get(OrchestrationRunReport, correlation) if isinstance(correlation, str) else None
+            if (
+                row is None
+                or report is None
+                or report.org_id != node.org_id
+                or report.node_id != node.id
+                or report.run_id != correlation
+                or report.repo != binding.repo
+                or report.provider_repository_id != binding.provider_repository_id
+                or row.org_id != node.org_id
+                or row.flow_id != flow.id
+                or row.claim_id is None
+                or row.claim_generation is None
+            ):
+                raise OperationRefusedError("shared release reservation unavailable")
+            identity = ExecutionIdentity(node.org_id, node.id, row.cycle, contract.plan_version, row.claim_id, row.claim_generation)
+            source = SimpleNamespace(identity=identity, execution=row)
+            state = SimpleNamespace(node=node, row=row, report=report, contract=contract, binding=binding, execution=execution, values=None)
+            context = SimpleNamespace(identity=identity, execution=SimpleNamespace(id=row.id, revision=row.revision))
+            try:
+                state.values = await ReviewCycleServices(factory).authority_context(session, source, node, binding, correlation, Action.DEPLOY)
+                await reserve_native_release(
+                    session,
+                    context=continuation_context[0] if continuation_context is not None else context,
+                    state=state,
+                    workflow=workflow,
+                    environment="dev",
+                    initial=continuation_context is None,
+                    dispatch_revision=dispatch_revision,
+                )
+            except (KeyError, LeaseError, CycleBlockedError):
+                raise OperationRefusedError("shared release reservation unavailable") from None
+            await session.commit()
+            return release.component
+        if foundation or entry.release_group is not None:
+            raise OperationRefusedError("shared release admission is not installed")
 
 
 @router.post("/dispatch")
@@ -635,6 +853,18 @@ async def _capture_correlated_run(request, runtime, *, execution, binding, raw, 
             product_cases=getattr(issued, "product_cases", "none"),
             proof_phase=getattr(issued, "proof_phase", "none"),
             source_revision=pins["source_revision"],
+            adapter_stage=(
+                raw.get("event") == "workflow_dispatch"
+                and workflow == "tools-platform-deploy.yml"
+                and execution.get("persona", {}).get("S") in {"operations", "agent-codex-operations"}
+                and context.inputs.get("stage") == "tool-adapters"
+            ),
+            foundation_gateway=(
+                raw.get("event") == "workflow_dispatch"
+                and workflow == "gateway-deploy.yml"
+                and execution.get("persona", {}).get("S") in {"operations", "agent-codex-operations"}
+                and context.inputs.get("release_group") == "atlassian-foundation"
+            ),
         )
     ):
         raise OperationRefusedError("correlated context identity is unavailable")

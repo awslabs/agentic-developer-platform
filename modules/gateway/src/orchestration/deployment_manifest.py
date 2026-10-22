@@ -512,10 +512,21 @@ class ManifestEntry:
     rollback_adapter: str | None = None
     unresolved_reason: str | None = None
     docs_only: bool = False
+    release_group: str | None = None
+    mutation_role_arn: str | None = None
 
     def __post_init__(self) -> None:
+        if self.release_group is not None and (
+            not isinstance(self.release_group, str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,63}", self.release_group) or self.docs_only
+        ):
+            raise ManifestError("invalid_release_group", "A runtime release group must be a reviewed, nonempty slug.")
         if not str(self.entry_id or "").strip():
             raise ManifestError("invalid_manifest_entry", "A manifest entry must have an entry_id.")
+        if self.mutation_role_arn is not None and not re.fullmatch(
+            r"arn:aws:iam::[0-9]{12}:role/adp-[a-z0-9-]+-trusted-deployment", self.mutation_role_arn
+        ):
+            raise ManifestError("invalid_mutation_role", "The shared release needs a reviewed trusted deployment role.")
+
         if self.artifact_revision is not None and not _ARTIFACT_SHA.match(str(self.artifact_revision)):
             # Refuses "latest", "main", a tag, or an abbreviation. Every one of
             # those is resolved at *use* time by something other than the
@@ -546,6 +557,8 @@ class ManifestEntry:
                 # build SHA from them would force a reviewer to invent one — the
                 # exact failure this check exists to prevent.
                 required.append("artifact_revision")
+            if self.release_group is not None:
+                required.append("mutation_role_arn")
             missing = [name for name in required if not getattr(self, name)]
             if self.workflow is not None and self.workflow.definition_revision is None:
                 missing.append("workflow.definition_revision")
@@ -968,6 +981,8 @@ _ENTRY_KEYS = frozenset(
         "rollback_adapter",
         "unresolved_reason",
         "docs_only",
+        "release_group",
+        "mutation_role_arn",
     }
 )
 
@@ -1013,6 +1028,8 @@ def _parse_entry(raw: object) -> ManifestEntry:
         rollback_adapter=raw.get("rollback_adapter") or None,
         unresolved_reason=raw.get("unresolved_reason") or None,
         docs_only=docs_only,
+        release_group=raw.get("release_group"),
+        mutation_role_arn=raw.get("mutation_role_arn"),
     )
 
 

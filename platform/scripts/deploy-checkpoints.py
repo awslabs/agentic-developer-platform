@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import subprocess
 
-PHASES = 'bootstrap platform gateway-infra gateway gateway-alb broker admin webhook factory dev-box context finalize frontend verify'.split()
+PHASES = 'bootstrap platform gateway-infra gateway gateway-alb broker admin webhook factory tools-adapters dev-box context finalize frontend verify'.split()
 
 
 def fingerprint(root, environment):
@@ -21,7 +21,7 @@ def fingerprint(root, environment):
     digest = hashlib.sha256(diff)
     files = list((root / 'environments' / environment).rglob('*.tfvars'))
     files += [root / 'config/deployment.yml', root / 'modules/agent-context/config.local.env']
-    for key in ('ADP_GATEWAY_UPDATE_TFVARS', 'ADP_PLATFORM_UPDATE_TFVARS'):
+    for key in ('ADP_GATEWAY_UPDATE_TFVARS', 'ADP_PLATFORM_UPDATE_TFVARS', 'ADP_TOOLS_ADAPTERS_CONFIG'):
         if os.environ.get(key):
             files.append(Path(os.environ[key]).resolve())
     for path in sorted(set(files)):
@@ -81,7 +81,7 @@ def main():
             binding['inputs'] = fingerprint(args.root, args.environment)
             # Hash operator overrides, never persist their potentially secret values.
             overrides = {k: v for k, v in os.environ.items() if k.startswith(('TF_VAR_', 'TF_CLI_ARGS', 'ADP_RELEASE_'))
-                         or k in ('ADP_GITHUB_ORG', 'ADP_GATEWAY_UPDATE_TFVARS', 'ADP_PLATFORM_UPDATE_TFVARS')}
+                         or k in ('ADP_GITHUB_ORG', 'ADP_GATEWAY_UPDATE_TFVARS', 'ADP_PLATFORM_UPDATE_TFVARS', 'ADP_TOOLS_ADAPTERS_CONFIG')}
             binding['overrides'] = hashlib.sha256(json.dumps(overrides, sort_keys=True).encode()).hexdigest()
             initialize(args.file, binding, args.resume, args.start)
             return

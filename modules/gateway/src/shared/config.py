@@ -55,6 +55,10 @@ class Settings(BaseSettings):
     aws_region: str = "us-east-1"
     oauth_workload_name: str = ""
     oauth_return_url: str = ""
+    atlassian_config_ref: str = ""
+    atlassian_contract_revision: str = ""
+    atlassian_metadata_sha256: str = ""
+    atlassian_identity_compatibility_verified: bool = False
     github_pat_grace_days: int = Field(default=30, ge=0)
     # Tenant -> workspace -> AWS EC2 read-only validation profile. Empty grants
     # no validation capability; deployment supplies actual placement identifiers.

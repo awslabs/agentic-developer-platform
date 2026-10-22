@@ -1183,6 +1183,7 @@ class OrchestrationEnvironmentLease(Base):
     # The release/artifact revision being deployed. A reference for operators and
     # for #5152's verification; nothing here validates it.
     release_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    publication_pending_digest: Mapped[str | None] = mapped_column(String(71), nullable=True)
 
     # --- The compare-and-set fence against a concurrent writer. Advanced by
     # exactly one per applied write, never reset. Distinct from owner_generation:

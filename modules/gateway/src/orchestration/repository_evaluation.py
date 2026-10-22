@@ -301,6 +301,24 @@ async def deployment_source(session, *, node, parent, plan, spec, expected):
         artifact_target["identity_proof_artifact_target"] = IdentityProofArtifactTarget(
             account_id=target.get("account_id"), region=target.get("region"), environment="dev"
         ).model_dump()
+    if any(
+        workflow.source.predecessor == expected.address
+        and workflow.path == ".github/workflows/tools-platform-deploy.yml"
+        and any(artifact.name == "tools-live-evaluation-{run_id}-{run_attempt}" for artifact in workflow.artifacts)
+        for workflow in spec.workflows
+    ):
+        require(
+            release is not None
+            and release.component == "tool-adapters"
+            and release.workflows == ["tools-platform-deploy.yml"]
+            and len(receipt.targets) == 1
+            and {item.component for item in receipt.components} == {"tool-adapters"},
+            "foundation_artifact_target_changed",
+        )
+        target = receipt.targets[0]
+        artifact_target["foundation_artifact_target"] = IdentityProofArtifactTarget(
+            account_id=target.get("account_id"), region=target.get("region"), environment="dev"
+        ).model_dump()
     return dict(
         **artifact_target,
         **({"issue_number": int(parent.issue_ref)} if getattr(spec, "qualification", None) is not None and str(parent.issue_ref).isdigit() else {}),

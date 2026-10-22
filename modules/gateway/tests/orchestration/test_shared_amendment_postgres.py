@@ -269,6 +269,7 @@ async def test_accepted_receipts_reach_readers_after_content_amendment(session, 
     )
 
 
+@pytest.mark.timeout(120)
 async def test_receipt_dispositions_at_lineage_boundary(session, approval, monkeypatch):  # noqa: F811
     monkeypatch.setattr(
         "src.orchestration.shared_policy.reconcile_flow_meter",

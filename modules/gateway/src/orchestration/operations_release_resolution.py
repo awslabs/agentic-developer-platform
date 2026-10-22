@@ -357,6 +357,8 @@ async def resolve_operations_release(session, node, *, installation_id, reposito
         "accepted_plan_hash": plan.plan_hash,
         "receipts": [receipt.provenance for _, receipt in sorted(receipts.items())],
     }
+    if entry.release_group is not None:
+        evidence["mutation_role_arn"] = entry.mutation_role_arn
     if previous is not None:
         # A preserved-node amendment can advance plan identity, never the release,
         # target, workflow or scoped predecessor receipts for a started node.

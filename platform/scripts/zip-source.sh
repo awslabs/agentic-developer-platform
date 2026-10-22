@@ -33,13 +33,13 @@ INCLUDE_DIRS=(platform/ modules/ environments/ libs/)
 ROOT_CONFIGS=()
 [ -f .grype.yaml ] && ROOT_CONFIGS+=(.grype.yaml)
 
-# Keep package-lock.json files — `npm ci` needs them for reproducible
-# Docker builds (e.g. the TS agent image in modules/agent-factory/agent).
+# Keep package-lock.json and uv.lock files: npm ci and uv sync --frozen need
+# their committed dependency locks for reproducible Docker builds.
 zip -r "$OUTPUT" \
   "${INCLUDE_DIRS[@]}" \
   "${ROOT_CONFIGS[@]}" \
   -x '*/node_modules/*' '*/.terraform/*' '*/coverage/*' '*/__pycache__/*' \
-  '*.pyc' '*.tfstate*' '*/dist/*' '*/uv.lock' \
+  '*.pyc' '*.tfstate*' '*/dist/*' \
   > /dev/null 2>&1
 
 echo "$OUTPUT"

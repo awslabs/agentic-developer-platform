@@ -511,8 +511,21 @@ def test_dispatch_rechecks_deadline_even_if_reconciler_has_not_run():
 def test_concurrent_deadline_workers_do_not_widen_cleanup_or_invent_a_handle():
     store = ExecutionStore(clock=lambda: 1000)
     _, operation, _ = store.claim(None, REQUEST, TOOL, ARGUMENTS, decision())
+    client = boto3.client("dynamodb", region_name="us-east-1")
+    call_lock = Lock()
+
+    class AtomicMotoClient:
+        def query(self, **kwargs):
+            with call_lock:
+                return client.query(**kwargs)
+
+        def update_item(self, **kwargs):
+            with call_lock:
+                return client.update_item(**kwargs)
+
+    atomic_client = AtomicMotoClient()
     with ThreadPoolExecutor(max_workers=3) as workers:
-        list(workers.map(lambda _: ExecutionStore(clock=lambda: 1900).fence_due(), range(3)))
+        list(workers.map(lambda _: ExecutionStore(client=atomic_client, clock=lambda: 1900).fence_due(), range(3)))
     identifier = operation["operation_execution_id"]["S"]
     row = boto3.client("dynamodb", region_name="us-east-1").get_item(
         TableName="adp-tools-dev-executions", Key={"execution_id": {"S": identifier}}, ConsistentRead=True,

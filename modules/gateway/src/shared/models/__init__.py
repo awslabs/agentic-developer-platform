@@ -36,6 +36,7 @@ from src.shared.models.metering import (
     MeteringScopeGate,
 )
 from src.shared.models.native_credentials import NativeCredentialRequest
+from src.shared.models.oauth_setup import OAuthRecoveryJob, OAuthSetupState
 from src.shared.models.onboarding import TenantMembership
 from src.shared.models.organization import (
     Department,
@@ -99,6 +100,8 @@ __all__ = [
     "ServiceAccount",
     "Team",
     "TenantMembership",
+    "OAuthRecoveryJob",
+    "OAuthSetupState",
     "User",
     "BedrockPoolAccount",
     "ModelAlias",

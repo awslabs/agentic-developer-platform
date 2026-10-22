@@ -80,7 +80,7 @@ def test_platform_release_requires_original_direct_dispatch_and_native_inputs_be
     release = workflow["jobs"]["release"]
     assert release["if"] == (
         "github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' "
-        "&& github.run_attempt == 1 && inputs.mode != 'drift'"
+        "&& github.run_attempt == 1 && inputs.mode != 'drift' && inputs.stage != 'tool-adapters'"
     )
     steps = release["steps"]
     inputs = next(index for index, step in enumerate(steps)
