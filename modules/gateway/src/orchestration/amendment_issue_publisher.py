@@ -638,9 +638,12 @@ class AmendmentIssuePublisher(EvaluationIssueProvider):
         response = await self.request(binding, "GET", f"/repos/{binding.repo}/issues/{number}", token=token)
         return await self.validated(binding, response.json(), app_id, token=token, number=number)
 
-    async def read_native_parent(self, binding, number: int) -> dict | None:
-        token, _ = await self.credentials(binding)
+    async def read_native_parent(self, binding, number: int, *, parent_binding) -> dict | None:
+        # A private parent outside the token's repository scope looks absent to
+        # GitHub. Both already-verified relationship endpoints must be readable.
+        token, _ = await self.credentials(binding, related_binding=parent_binding)
         await self.repository(binding, token)
+        await self.repository(parent_binding, token)
         try:
             response = await self.request(binding, "GET", f"/repos/{binding.repo}/issues/{number}/parent", token=token)
         except httpx.HTTPStatusError as error:
@@ -655,14 +658,15 @@ class AmendmentIssuePublisher(EvaluationIssueProvider):
         return parent
 
     async def confirm_native_parent(self, binding, parent_binding, issue: PublishedAmendmentIssue) -> None:
-        actual = await self.read_native_parent(binding, issue.number)
+        actual = await self.read_native_parent(binding, issue.number, parent_binding=parent_binding)
         expected_url = f"https://api.github.com/repos/{parent_binding.repo}"
         if actual is None:
             child = issue if issue.issue_id is not None else await self.read_issue(binding, issue.number)
             if type(child.issue_id) is not int or child.issue_id <= 0:
                 raise CycleBlockedError("amendment_issue_identity_missing")
-            token, _ = await self.credentials(parent_binding, write=True)
+            token, _ = await self.credentials(parent_binding, write=True, related_binding=binding)
             await self.repository(parent_binding, token)
+            await self.repository(binding, token)
             try:
                 await self.request(
                     parent_binding,
@@ -673,7 +677,7 @@ class AmendmentIssuePublisher(EvaluationIssueProvider):
                 )
             except httpx.HTTPError:
                 raise CycleBlockedError("amendment_issue_link_unconfirmed") from None
-            actual = await self.read_native_parent(binding, issue.number)
+            actual = await self.read_native_parent(binding, issue.number, parent_binding=parent_binding)
         if actual is None:
             raise CycleBlockedError("amendment_issue_link_unconfirmed")
         if actual["id"] != parent_binding.issue_id or actual["repository_url"].casefold() != expected_url.casefold():

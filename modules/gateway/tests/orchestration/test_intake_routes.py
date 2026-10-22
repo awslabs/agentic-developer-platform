@@ -1047,6 +1047,7 @@ class TestDerivingAPlanFromARefinedIntent:
 
         async def children(_provider, **kwargs):
             assert kwargs["repo"] == "acme/planning" and kwargs["repository_id"] == 100
+            assert kwargs["readable_repositories"] == ["acme/connected", "acme/planning"]
             return [
                 {"repository_url": "https://api.github.com/repos/acme/api", "number": 13, "id": 901},
                 {"repository_url": "https://api.github.com/repos/acme/web", "number": 17, "id": 902},
@@ -1059,10 +1060,13 @@ class TestDerivingAPlanFromARefinedIntent:
             monkeypatch,
             rows=[a_live_row(intake_repository="acme/planning", intake_issue="42", intake_product_id="product-1")],
             drafts=self._draft(),
-            installations=[(11, ["acme/planning"], True)],
+            installations=[(11, ["acme/planning", "acme/connected"], True), (99, ["other/private"], True)],
         )
+        monkeypatch.delenv("BG_ORCH_DISPATCH_QUEUE_URL", raising=False)
+        monkeypatch.setenv("BG_ORCH_DISPATCH_REPO", "legacy/unrelated")
         response = http.post(f"{SESSIONS}/{SESSION}/plan", json={})
         assert response.status_code == 200, response.text
+        assert response.json()["prerequisites"] == []
         proposal = response.json()["proposal"]
         from src.orchestration.proposal import LoopProposal, validate_proposal
 
@@ -1076,6 +1080,80 @@ class TestDerivingAPlanFromARefinedIntent:
         ]
         assert proposal["proposed_execution_policy"]["repository_ids"] == ["acme/api", "acme/web"]
         assert response.json()["story_repositories"] == ["acme/api", "acme/web"]
+
+    @pytest.mark.parametrize("children_accessible", [True, False])
+    def test_real_native_discovery_preserves_child_bindings_or_refuses_hidden_children(self, monkeypatch, children_accessible):
+        from unittest.mock import AsyncMock
+
+        import httpx
+
+        from src.orchestration import intake_routes, repository_binding
+
+        monkeypatch.setattr(intake_routes, "_check_product", AsyncMock())
+        monkeypatch.setattr("src.knowledge.github_app_service.resolve_tenant_app_credentials", AsyncMock(return_value=("app", "key")))
+        minted_scopes = []
+
+        async def mint(_app, _key, installation, **kwargs):
+            assert installation == 11
+            assert kwargs["permissions"] == {"issues": "read", "metadata": "read"}
+            minted_scopes.append(kwargs["repositories"])
+            return "test-token", "expiry"
+
+        monkeypatch.setattr("src.knowledge.github_app_service.mint_installation_token_with_expiry", mint)
+
+        async def verify(_db, *, tenant_id, name, issue, operation, installation_id=None):
+            assert tenant_id == ORG and operation == "preview"
+            repo_id, issue_id = {"acme/planning": (100, 900), "acme/api": (101, 901), "acme/web": (102, 902)}[name]
+            return repository_binding.VerifiedRepository("github", repo_id, name, 11, name, issue, operation, issue_id)
+
+        monkeypatch.setattr(repository_binding, "resolve_story_repository", verify)
+
+        def respond(request):
+            if request.url.path == "/repos/acme/planning":
+                return httpx.Response(200, json={"id": 100, "full_name": "acme/planning"})
+            if request.url.path == "/repos/acme/planning/issues/42":
+                return httpx.Response(200, json={"sub_issues_summary": {"total": 2}})
+            assert request.url.path == "/repos/acme/planning/issues/42/sub_issues"
+            children = [
+                {"repository_url": "https://api.github.com/repos/acme/api", "number": 13, "id": 901},
+                {"repository_url": "https://api.github.com/repos/acme/web", "number": 17, "id": 902},
+            ]
+            return httpx.Response(200, json=[c for c in children if c["repository_url"].rsplit("/", 1)[-1] in minted_scopes[-1]])
+
+        real_client = httpx.AsyncClient
+        monkeypatch.setattr(
+            "src.orchestration.tracker_provider.httpx.AsyncClient",
+            lambda **kwargs: real_client(
+                transport=httpx.MockTransport(respond),
+                **kwargs,
+            ),
+        )
+        repos = ["acme/planning", "acme/api", "acme/web"] if children_accessible else ["acme/planning"]
+        http, ingest = self._client(
+            monkeypatch,
+            rows=[a_live_row(intake_repository="acme/planning", intake_issue="42", intake_product_id="product-1")],
+            drafts=self._draft(),
+            installations=[(11, repos, True), (99, ["foreign/secret"], True)],
+        )
+        monkeypatch.delenv("BG_ORCH_DISPATCH_QUEUE_URL", raising=False)
+        monkeypatch.delenv("BG_ORCH_DISPATCH_REPO", raising=False)
+        response = http.post(f"{SESSIONS}/{SESSION}/plan", json={})
+        assert ingest.calls == []
+        if children_accessible:
+            assert response.status_code == 200, response.text
+            data = response.json()
+            assert data["prerequisites"] == []
+            assert data["proposal"]["product_id"] == "product-1"
+            assert data["proposal"]["tracker_refs"][0]["issue"]["repository"] == "acme/planning"
+            assert [(n["repository_identity"], n["issue_ref"]) for n in data["proposal"]["nodes"] if n["kind"] == "story"] == [
+                ("acme/api", "13"),
+                ("acme/web", "17"),
+            ]
+            assert minted_scopes == [["api", "planning", "web"]]
+        else:
+            assert response.status_code == 422, response.text
+            assert response.json()["detail"]["error"] == "epic_children_unavailable"
+            assert "proposal" not in response.json()
 
     def test_product_direct_story_uses_its_issue_repository(self, monkeypatch):
         from src.orchestration import intake_routes, repository_binding
@@ -1103,6 +1181,7 @@ class TestDerivingAPlanFromARefinedIntent:
         )
         response = http.post(f"{SESSIONS}/{SESSION}/plan", json={})
         assert response.status_code == 200, response.text
+        assert response.json()["prerequisites"] == []
         proposal = response.json()["proposal"]
         assert proposal.get("origin_ref") is None
         assert {(node["repository_identity"], node["issue_ref"]) for node in proposal["nodes"] if node["kind"] == "story"} == {("acme/api", "13")}

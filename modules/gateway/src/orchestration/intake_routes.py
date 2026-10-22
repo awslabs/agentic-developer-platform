@@ -764,9 +764,10 @@ async def plan_from_session(
             raise PlanningError("issue_changed", "This session belongs to another issue. Resume it without changing --issue.")
         if request.installation_id is not None and not (session.repository or request.repository):
             raise PlanningError("repository_invalid", "A repository name is required with a connection selector.")
+        available_repositories = await _available_repositories(current_user, db)
         repository = resolve_repository(
             session.repository or request.repository,
-            await _available_repositories(current_user, db),
+            available_repositories,
             installation_id=request.installation_id,
         )
         # The conversation's own issue wins over the request's. The session's
@@ -806,6 +807,14 @@ async def plan_from_session(
                         repo=repository.full_name,
                         issue_number=int(issue_ref),
                         repository_id=verified.repository_id,
+                        readable_repositories=sorted(
+                            {
+                                name
+                                for installation, names, _live in available_repositories
+                                if installation == repository.installation_id
+                                for name in names
+                            }
+                        ),
                     )
                 except TrackerProviderError as exc:
                     raise PlanningError(
@@ -902,23 +911,17 @@ async def plan_from_session(
         bool(issue_ref),
     )
 
-    from src.orchestration.dispatch_pass import DispatchPassConfig
-
-    config = DispatchPassConfig.from_env()
+    # Planning runs on the HTTP gateway; dispatch runs on a separate engine.
+    # A document's verified story bindings do not depend on the gateway having
+    # the engine's queue configuration or a legacy fixed repository setting.
+    # Execution readiness and authority remain enforced at acceptance/dispatch.
     prerequisites = []
     if not repository:
         prerequisites.append("Select a connected repository with --repo OWNER/NAME.")
-    elif not planning_issue and config.repo != repository.full_name:
-        prerequisites.append(
-            f"The engine dispatch target is {config.repo or 'not configured'}, not {repository.full_name}. "
-            "An operator must configure the matching target."
-        )
     if not issue_ref:
         prerequisites.append(
             "Bind an existing implementation issue with --issue NUMBER. Automatic issue materialization is not provided by this intake planner."
         )
-    if not config.queue_url:
-        prerequisites.append("The engine dispatch queue is not configured.")
 
     return PlanFromSessionResponse(
         session_id=session_id,

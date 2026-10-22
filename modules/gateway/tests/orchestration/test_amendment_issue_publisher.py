@@ -95,6 +95,8 @@ class FakeGitHub(httpx.AsyncBaseTransport):
         self.read_status = None
         self.app_receipt = {"id": APP_ID}
         self.author = {"id": 1900, "login": "fixture-app[bot]", "type": "Bot"}
+        self.tokens = {}
+        self.mints = []
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -104,6 +106,9 @@ class FakeGitHub(httpx.AsyncBaseTransport):
             return httpx.Response(200, json={"id": 1900, "login": "fixture-app[bot]", "type": "Bot"})
         repositories = {REPO: 99, "acme/api": 101, "acme/service": 101, "acme/web": 102, "acme/planning": 100}
         repo = next((name for name in repositories if path == f"/repos/{name}" or path.startswith(f"/repos/{name}/issues")), None)
+        scope = self.tokens[request.headers["Authorization"].removeprefix("Bearer ")]["repositories"]
+        if repo is not None and repo.split("/")[1] not in scope:
+            return httpx.Response(404, json={"message": "Repository outside token scope"})
         if request.method in {"POST", "PATCH"} and self.write_status is not None:
             return httpx.Response(self.write_status, json={"message": "Issue write refused"})
         if request.method == "GET" and repo is not None and path.startswith(f"/repos/{repo}/issues") and self.read_status is not None:
@@ -113,6 +118,8 @@ class FakeGitHub(httpx.AsyncBaseTransport):
         if repo is not None and path.endswith("/parent") and request.method == "GET":
             number = int(path.split("/")[-2])
             parent = self.parents.get((repo, number))
+            if parent and parent["repository_url"].rsplit("/", 1)[-1] not in scope:
+                return httpx.Response(404, json={"message": "Private parent outside token scope"})
             return httpx.Response(200, json=parent) if parent else httpx.Response(404, json={"message": "No native parent"})
         if repo == "acme/planning" and path.endswith("/sub_issues") and request.method == "POST":
             assert path == "/repos/acme/planning/issues/42/sub_issues"
@@ -122,6 +129,8 @@ class FakeGitHub(httpx.AsyncBaseTransport):
             child_id = json.loads(request.content)["sub_issue_id"]
             child = next(issue for issue in self.issues if issue["id"] == child_id)
             child_repo = child["html_url"].removeprefix("https://github.com/").split("/issues/")[0]
+            if child_repo.split("/")[1] not in scope:
+                return httpx.Response(422, json={"message": "Child outside token scope"})
             self.parents[(child_repo, child["number"])] = {
                 "id": 8000,
                 "repository_url": "https://api.github.com/repos/acme/planning",
@@ -204,10 +213,14 @@ async def github(monkeypatch):
     monkeypatch.setattr("src.orchestration.dispatch_pass.resolve_installation_id", AsyncMock(return_value=55))
     monkeypatch.setattr("src.orchestration.work_admission.resolve_repository_id", AsyncMock(return_value=99))
     monkeypatch.setattr("src.orchestration.evaluation_issue_provider.resolve_tenant_app_credentials", AsyncMock(return_value=(str(APP_ID), "key")))
-    monkeypatch.setattr(
-        "src.orchestration.evaluation_issue_provider.mint_installation_token_with_expiry",
-        AsyncMock(return_value=("scoped-token", (datetime.now(UTC) + timedelta(minutes=10)).isoformat())),
-    )
+
+    async def mint(_app, _key, installation, **kwargs):
+        token = f"scoped-token-{len(fake.mints)}"
+        fake.mints.append({"installation": installation, **kwargs})
+        fake.tokens[token] = kwargs
+        return token, (datetime.now(UTC) + timedelta(minutes=10)).isoformat()
+
+    monkeypatch.setattr("src.orchestration.evaluation_issue_provider.mint_installation_token_with_expiry", AsyncMock(side_effect=mint))
     async with httpx.AsyncClient(transport=fake) as client:
         fake.provider = AmendmentIssuePublisher(client=client)
         yield fake
@@ -397,6 +410,8 @@ async def test_product_epic_issues_link_to_verified_parent_before_becoming_usabl
         ("acme/web", "acme/planning", 42),
     ]
     assert (github.posts, github.link_posts) == (2, 2)
+    assert {tuple(m["repositories"]) for m in github.mints} == {("api",), ("web",), ("api", "planning"), ("planning", "web")}
+    assert all(m["permissions"] in ({"issues": "read", "metadata": "read"}, {"issues": "write", "metadata": "read"}) for m in github.mints)
     assert github.parents == {
         ("acme/api", 7000): {"id": 8000, "repository_url": "https://api.github.com/repos/acme/planning"},
         ("acme/web", 7001): {"id": 8000, "repository_url": "https://api.github.com/repos/acme/planning"},
