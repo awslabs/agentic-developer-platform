@@ -426,6 +426,16 @@ class RepositoryEvidenceProvider(WorkflowProvider):
             require(expected.path in files, "artifact_file_missing")
             data = files[expected.path]
             payload = parse_document(data)
+            if expected.bind_workflow_provenance:
+                require(
+                    isinstance(payload, dict)
+                    and payload.get("source_revision") == source
+                    and payload.get("definition_revision") == definition
+                    and payload.get("gateway_revision") == source
+                    and payload.get("run_id") == str(run_id)
+                    and payload.get("run_attempt") == str(attempt),
+                    "artifact_workflow_provenance_mismatch",
+                )
             if qualification is not None:
                 archives[(expected.name, expected.path)] = payload, files
             if (

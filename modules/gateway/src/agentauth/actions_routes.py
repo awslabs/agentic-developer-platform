@@ -196,9 +196,13 @@ async def _definition(
 
 
 _TRANSPORT_INPUTS = frozenset({"adp_correlation", "adp_source_revision", "adp_definition_revision"})
+_PROOF_PHASE = "stage.identity-proof"
+_PROOF_WORKFLOW = "gateway-deploy.yml"
 
 
-def _inputs_match_defaults(recorded: dict[str, str], defaults: dict[str, str], *, product_cases: str = "none") -> bool:
+def _inputs_match_defaults(
+    recorded: dict[str, str], defaults: dict[str, str], *, product_cases: str = "none", proof_phase: str = "none", source_revision: str | None = None
+) -> bool:
     """The run used exactly the reviewed defaults for every non-transport input.
 
     The engine dispatches only the transport inputs, so a correlated run must have
@@ -213,6 +217,19 @@ def _inputs_match_defaults(recorded: dict[str, str], defaults: dict[str, str], *
         if defaults.get("product_cases") != "none" or recorded.get("product_cases") != product_cases:
             return False
         expected["product_cases"] = product_cases
+    if proof_phase != "none":
+        if (
+            proof_phase != _PROOF_PHASE
+            or product_cases != "none"
+            or defaults.get("environment") != "dev"
+            or defaults.get("product_cases") != "none"
+            or defaults.get("proof_phase") != "none"
+            or not isinstance(source_revision, str)
+            or not re.fullmatch(r"[0-9a-f]{40}", source_revision)
+            or recorded.get("proof_phase") != proof_phase
+        ):
+            return False
+        expected["proof_phase"] = proof_phase
     actual = {name: value for name, value in recorded.items() if name not in _TRANSPORT_INPUTS}
     return {**expected, **actual} == expected
 
@@ -305,6 +322,17 @@ async def _perform(request: Request, runtime: AgentRuntime, *, workflow: str | N
             or defaults.get("product_cases") != "none"
         ):
             raise OperationRefusedError("reviewed Product workflow selection is unavailable")
+        proof_phase = getattr(issued, "proof_phase", "none")
+        if proof_phase != "none" and (
+            proof_phase != _PROOF_PHASE
+            or product_cases != "none"
+            or run_id is not None
+            or workflow != _PROOF_WORKFLOW
+            or defaults.get("environment") != "dev"
+            or defaults.get("product_cases") != "none"
+            or defaults.get("proof_phase") != "none"
+        ):
+            raise OperationRefusedError("reviewed Identity proof workflow selection is unavailable")
         if inputs:
             raise OperationRefusedError("custom workflow inputs are not admitted")
         current, current_binding, current_execution = await authorize()
@@ -323,6 +351,7 @@ async def _perform(request: Request, runtime: AgentRuntime, *, workflow: str | N
                         "adp_source_revision": source,
                         "adp_definition_revision": dispatch_head,
                         **({"product_cases": product_cases} if product_cases != "none" else {}),
+                        **({"proof_phase": proof_phase} if proof_phase != "none" else {}),
                     },
                 },
             )
@@ -596,8 +625,17 @@ async def _capture_correlated_run(request, runtime, *, execution, binding, raw, 
         or (raw.get("event") == "push" and (context.correlation == execution["invocation_id"]["S"] or context.inputs.get("adp_correlation")))
         or context.source_revision != pins["source_revision"]
         or context.workflow_revision != head
-        or (getattr(issued, "product_cases", "none") != "none" and raw.get("event") != "workflow_dispatch")
-        or not _inputs_match_defaults(context.inputs, defaults, product_cases=getattr(issued, "product_cases", "none"))
+        or (
+            (getattr(issued, "product_cases", "none") != "none" or getattr(issued, "proof_phase", "none") != "none")
+            and raw.get("event") != "workflow_dispatch"
+        )
+        or not _inputs_match_defaults(
+            context.inputs,
+            defaults,
+            product_cases=getattr(issued, "product_cases", "none"),
+            proof_phase=getattr(issued, "proof_phase", "none"),
+            source_revision=pins["source_revision"],
+        )
     ):
         raise OperationRefusedError("correlated context identity is unavailable")
     from src.orchestration.operations_workflow_evidence import record_correlated_workflow

@@ -687,3 +687,94 @@ async def test_manual_rerun_rejects_approval_input_even_for_own_failed_run(broke
     assert error.value.status_code == 403
     assert error.value.detail == "human_approval_input"
     assert not any(method == "POST" for method, _path, _options in provider.requests)
+
+
+def proof_workflow():
+    return (
+        b"on:\n  workflow_dispatch:\n    inputs:\n      adp_correlation: {}\n"
+        b"      adp_source_revision: {}\n      adp_definition_revision: {}\n"
+        b"      environment:\n        default: dev\n      product_cases:\n        default: none\n"
+        b"      proof_phase:\n        default: none\n"
+    )
+
+
+async def test_identity_proof_phase_dispatch_binds_revisions_and_selection(broker):
+    provider, calls = broker
+    provider.workflow = proof_workflow()
+    provider.issued.workflow_allowlist = {"gateway-deploy.yml"}
+    provider.issued.proof_phase = "stage.identity-proof"
+    result = await actions_routes._perform(None, None, workflow="gateway-deploy.yml", run_id=None, inputs={})
+    assert result == {"dispatched": True, "workflow": "gateway-deploy.yml", "correlation": "run-1"}
+    assert len(calls) == 2
+    assert provider.requests[-1][2]["json"]["inputs"] == {
+        "adp_correlation": "run-1",
+        "adp_source_revision": "a" * 40,
+        "adp_definition_revision": "b" * 40,
+        "proof_phase": "stage.identity-proof",
+    }
+
+
+async def test_existing_gateway_deploy_without_accepted_proof_never_selects_proof(broker):
+    provider, _calls = broker
+    provider.workflow = proof_workflow()
+    provider.issued.workflow_allowlist = {"gateway-deploy.yml"}
+    await actions_routes._perform(None, None, workflow="gateway-deploy.yml", run_id=None, inputs={})
+    assert "proof_phase" not in provider.requests[-1][2]["json"]["inputs"]
+
+
+@pytest.mark.parametrize(
+    "phase,workflow,custom",
+    [
+        ("stage.identity-proof", "gateway-deploy.yml", {"gateway_revision": "f" * 40}),
+        ("stage.identity-proof", "tools-live-evaluation.yml", {}),
+        ("unreviewed", "gateway-deploy.yml", {}),
+    ],
+)
+async def test_proof_selection_rejects_caller_inputs_and_wrong_reviewed_workflow(broker, phase, workflow, custom):
+    provider, _calls = broker
+    provider.workflow = proof_workflow()
+    provider.issued.workflow_allowlist = {workflow}
+    provider.issued.proof_phase = phase
+    with pytest.raises(HTTPException) as error:
+        await actions_routes._perform(None, None, workflow=workflow, run_id=None, inputs=custom)
+    assert error.value.status_code == 404
+    assert not any(method == "POST" for method, _path, _options in provider.requests)
+
+
+@pytest.mark.parametrize(
+    "definition",
+    [
+        proof_workflow().replace(b"default: none\n", b"default: stage.identity-proof\n"),
+        proof_workflow().replace(b"default: dev", b"default: staging"),
+        proof_workflow().replace(b"      proof_phase:\n        default: none\n", b""),
+    ],
+)
+async def test_proof_selection_rejects_changed_definition_defaults(broker, definition):
+    provider, _calls = broker
+    provider.workflow = definition
+    provider.issued.workflow_allowlist = {"gateway-deploy.yml"}
+    provider.issued.proof_phase = "stage.identity-proof"
+    with pytest.raises(HTTPException):
+        await actions_routes._perform(None, None, workflow="gateway-deploy.yml", run_id=None, inputs={})
+    assert not any(method == "POST" for method, _path, _options in provider.requests)
+
+
+def test_proof_context_requires_exact_server_bound_phase_and_source_revision():
+    defaults = {"environment": "dev", "product_cases": "none", "proof_phase": "none"}
+    recorded = {"environment": "dev", "product_cases": "none", "proof_phase": "stage.identity-proof"}
+
+    def matches(inputs, definitions=defaults):
+        return actions_routes._inputs_match_defaults(inputs, definitions, proof_phase="stage.identity-proof", source_revision="a" * 40)
+
+    assert matches(recorded)
+    for changes in (
+        {"proof_phase": "none"},
+        {"environment": "staging"},
+        {"product_cases": "api_product_lifecycle,api_denial_oracle,api_recovery_cleanup"},
+        {"manual_source_revision": "a" * 40},
+    ):
+        assert not matches({**recorded, **changes})
+    assert matches({"proof_phase": "stage.identity-proof"})
+    assert not matches({"environment": "dev"})
+    assert not matches(recorded, {**defaults, "proof_phase": "stage.identity-proof"})
+    assert not actions_routes._inputs_match_defaults(recorded, defaults, proof_phase="stage.identity-proof", source_revision="unbound")

@@ -1,6 +1,7 @@
 """Keep the tools PR lane independent of gateway CI."""
 
 import os
+import json
 import shlex
 import subprocess
 import textwrap
@@ -68,11 +69,11 @@ def test_tools_ci_runs_real_checks_without_publishing():
     assert "configure-aws-credentials" not in source
     assert 'python .github/scripts/tools_ci_packages.py --base "$BASE_SHA"' in source
     assert "fetch-depth: 0" in source
-    assert "-e modules/gateway -e modules/tools -e modules/tools/facade" in source
+    assert "-e 'modules/gateway[dev]' -e modules/tools -e modules/tools/facade" in source
     assert "-e modules/tools -e 'modules/tools/facade[dev]'" in source
 
 
-def test_tools_ci_installs_check_tools_without_package_extras():
+def test_tools_ci_installs_check_tools_with_gateway_dev_extra():
     workflow = yaml.load(
         (WORKFLOWS / "tools-ci.yml").read_text(), Loader=yaml.BaseLoader
     )
@@ -82,7 +83,7 @@ def test_tools_ci_installs_check_tools_without_package_extras():
         for step in steps
         if step.get("name") == "Install workflow test dependencies"
     )
-    assert {"pytest==9.0.3", "PyYAML==6.0.3", "ruff==0.9.6"} <= set(
+    assert {"pytest==9.0.3", "pytest-asyncio==1.4.0", "PyYAML==6.0.3", "ruff==0.9.6"} <= set(
         shlex.split(dependencies)
     )
     interceptor = next(
@@ -215,3 +216,23 @@ def test_gateway_source_still_runs_gateway_but_not_tools_ci():
     changed_file = "modules/gateway/src/internal/tools_authorize.py"
     assert _selected(_pull_request_paths("gateway-ci.yml"), changed_file)
     assert not _selected(_pull_request_paths("tools-ci.yml"), changed_file)
+
+
+def test_identity_proof_repair_scope_selects_real_tools_checks():
+    root = WORKFLOWS.parents[1]
+    candidate = json.loads((root / "docs/tools/atlassian-mcp/repair-scope-8446.json").read_text())
+    paths = candidate["repair_paths"]
+    assert candidate["status"].startswith("candidate-only")
+    assert candidate["workflow_allowlist"] == ["gateway-deploy.yml"]
+    assert paths == sorted(set(paths))
+    for path in paths:
+        assert (root / path).is_file(), path
+        assert _selected(_pull_request_paths("tools-ci.yml"), path), path
+    source = (WORKFLOWS / "tools-ci.yml").read_text()
+    assert "python -m pytest -q tests/e2e/tools" in source
+    for path in (
+        "modules/gateway/tests/agentauth/test_operations_repair.py",
+        "modules/gateway/tests/orchestration/test_deployment_workflow_contract.py",
+        "modules/gateway/tests/internal/test_tools_effective_policy.py",
+    ):
+        assert path in source

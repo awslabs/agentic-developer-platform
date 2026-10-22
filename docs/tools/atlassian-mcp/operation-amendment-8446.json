@@ -1,0 +1,17 @@
+{
+  "issue": 8446,
+  "status": "candidate-only; requires approved plan amendment and a new eligible deployment attempt",
+  "operational_release_binding_patch": {"proof_phase": "stage.identity-proof"},
+  "preserve": {
+    "repository": "aws-e/adp",
+    "component": "gateway-backend",
+    "default_branch": "main",
+    "workflows": ["gateway-deploy.yml"],
+    "target": "existing-private-accepted-value",
+    "predecessors": "existing-verified-merge-predecessors",
+    "build_prerequisites": "existing-reviewed-values",
+    "required_input": "deployment_workflow:gateway-deploy.yml",
+    "runtime_expectation": "runtime_verified:gateway-backend"
+  },
+  "run": {"event": "workflow_dispatch", "environment": "dev", "product_cases": "none"}
+}

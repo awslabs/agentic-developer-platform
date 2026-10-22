@@ -72,6 +72,14 @@ on:
         required: false
         type: string
         default: ''
+      proof_phase:
+        description: 'Reviewed generated-only Identity proof after Gateway backend release; requires a matching accepted operations plan.'
+        required: false
+        type: choice
+        options:
+          - none
+          - stage.identity-proof
+        default: 'none'
       product_cases:
         description: 'Reviewed Product API/CLI and compatible recovery inventory; only accepted operations plan dispatch may select it.'
         required: false
@@ -328,6 +336,7 @@ jobs:
           INPUT_CUSTOMER_USER_ID: ${{ inputs.customer_user_id || '' }}
           INPUT_ENVIRONMENT: ${{ inputs.environment || 'dev' }}
           INPUT_PRODUCT_CASES: ${{ inputs.product_cases || 'none' }}
+          INPUT_PROOF_PHASE: ${{ inputs.proof_phase || 'none' }}
         run: python3 "$RUNNER_TEMP/adp-deployment-evidence/scripts/deployment-workflow-context.py"
       - name: Publish deployment workflow context to S3
         env:
@@ -1490,6 +1499,7 @@ jobs:
           INPUT_CUSTOMER_USER_ID: ${{ inputs.customer_user_id || '' }}
           INPUT_ENVIRONMENT: ${{ inputs.environment || 'dev' }}
           INPUT_PRODUCT_CASES: ${{ inputs.product_cases || 'none' }}
+          INPUT_PROOF_PHASE: ${{ inputs.proof_phase || 'none' }}
         run: python3 "$RUNNER_TEMP/adp-deployment-evidence/scripts/deployment-workflow-context.py"
       - name: Publish deployment workflow context to S3
         if: needs.deploy-backend.result == 'skipped'
@@ -1696,6 +1706,99 @@ jobs:
       customer_account_id: ${{ inputs.customer_account_id || '' }}
       customer_aws_label: ${{ inputs.customer_aws_label || '' }}
       customer_user_id: ${{ inputs.customer_user_id || '' }}
+
+  identity-proof:
+    if: >-
+      github.ref == 'refs/heads/main' && inputs.proof_phase == 'stage.identity-proof' &&
+      inputs.environment == 'dev' && inputs.product_cases == 'none' &&
+      needs.deploy-backend.result == 'success'
+    needs: [deploy-backend]
+    runs-on: arc-runner-deploy
+    environment: adp-gateway-deploy-dev
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      SOURCE_REVISION: ${{ inputs.adp_source_revision }}
+      DEFINITION_REVISION: ${{ inputs.adp_definition_revision }}
+      GATEWAY_REVISION: ${{ inputs.adp_source_revision }}
+      PROOF_PHASE: ${{ inputs.proof_phase }}
+      EXPECTED_ROLE: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+      WORKFLOW_REVISION: ${{ github.workflow_sha }}
+      ADP_CORRELATION: ${{ inputs.adp_correlation }}
+      MANUAL_SOURCE: ${{ inputs.manual_source_revision }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.adp_definition_revision || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require bound proof source and workflow definition
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_REVISION" =~ ^[0-9a-f]{40}$ && "$DEFINITION_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$ADP_CORRELATION" =~ ^([0-9a-f]{64}|orch:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$ && -z "$MANUAL_SOURCE" ]]
+          [[ "$SOURCE_REVISION" == "$GATEWAY_REVISION" ]]
+          [[ "$GITHUB_SHA" == "$DEFINITION_REVISION" && "$WORKFLOW_REVISION" == "$DEFINITION_REVISION" && "$(git rev-parse HEAD)" == "$DEFINITION_REVISION" ]]
+          git merge-base --is-ancestor "$SOURCE_REVISION" HEAD
+          git diff --quiet "$SOURCE_REVISION" HEAD -- tests/e2e/tools/atlassian_* tests/e2e/tools/test_atlassian_* docs/tools/atlassian-mcp/ .github/workflows/gateway-deploy.yml
+          [[ "$EXPECTED_ROLE" =~ ^arn:aws:iam::([0-9]{12}):role/adp-[a-z0-9-]+-trusted-deployment$ ]]
+          echo "EXPECTED_ACCOUNT=${BASH_REMATCH[1]}" >> "$GITHUB_ENV"
+      - name: Preserve runner identity for private readback
+        run: |
+          set -euo pipefail
+          test -n "$AWS_ROLE_ARN"
+          test -f "$AWS_WEB_IDENTITY_TOKEN_FILE"
+          printf 'CI_EVIDENCE_RUNNER_ROLE_ARN=%s\nCI_EVIDENCE_RUNNER_TOKEN_FILE=%s\n' "$AWS_ROLE_ARN" "$AWS_WEB_IDENTITY_TOKEN_FILE" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install generated-fixture test dependencies
+        run: |
+          python -m pip install pytest==9.0.3 pytest-asyncio==1.4.0 PyYAML==6.0.3 ruff==0.9.6
+          python -m pip install -e 'modules/gateway[dev]' -e modules/tools -e modules/tools/facade moto==5.0.27 'aiosqlite>=0.20.0'
+      - name: Exercise the three controlled procedures and safety regressions
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/atlassian-identity-proof"
+          python -m pytest -q -o junit_family=xunit1 --junitxml="$RUNNER_TEMP/atlassian-identity-proof/junit.xml" \
+            tests/e2e/tools/test_atlassian_provider_setup.py \
+            tests/e2e/tools/test_atlassian_handoff_procedure.py \
+            tests/e2e/tools/test_atlassian_capability_procedure.py \
+            tests/e2e/tools/test_atlassian_lifecycle_procedure.py \
+            tests/e2e/tools/test_atlassian_catalogue.py \
+            tests/e2e/tools/test_atlassian_contract.py \
+            tests/e2e/tools/test_atlassian_handoff.py \
+            tests/e2e/tools/test_atlassian_oauth_probe.py \
+            tests/e2e/tools/test_atlassian_listener.py \
+            tests/e2e/tools/test_atlassian_probe_ledger.py
+          python -m tests.e2e.tools.atlassian_phase report --output "$RUNNER_TEMP/atlassian-identity-proof"
+      - name: Retain controlled proof report privately
+        id: publish-proof
+        if: always()
+        uses: ./.github/actions/upload-ci-evidence-s3
+        with:
+          name: atlassian-identity-proof-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/atlassian-identity-proof/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Independently read back the bound controlled report
+        if: always()
+        env:
+          CI_EVIDENCE_MANIFEST_URI: ${{ steps.publish-proof.outputs.manifest-uri }}
+          CI_EVIDENCE_MANIFEST_VERSION: ${{ steps.publish-proof.outputs.manifest-version }}
+        run: python -m tests.e2e.tools.atlassian_phase readback
+      - name: Stage bounded proof summary after private readback
+        env:
+          CI_EVIDENCE_MANIFEST_URI: ${{ steps.publish-proof.outputs.manifest-uri }}
+          CI_EVIDENCE_MANIFEST_VERSION: ${{ steps.publish-proof.outputs.manifest-version }}
+        run: python -m tests.e2e.tools.atlassian_evaluator
+      - name: Upload bounded proof summary for native evaluation
+        uses: actions/upload-artifact@v7
+        with:
+          name: atlassian-stage-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/atlassian-stage-summary.json
+          if-no-files-found: error
 
   product-acceptance-guard:
     if: always() && inputs.product_cases != '' && inputs.product_cases != 'none'

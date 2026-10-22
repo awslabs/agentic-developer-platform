@@ -462,6 +462,34 @@ def test_workflow_repairs_stay_in_operations_allowlist_without_global_deploy():
         check_paths([".github/workflows/deploy.yml"], allowed)
 
 
+def test_identity_proof_candidate_paths_require_exact_accepted_repair_scope():
+    import json
+    from pathlib import Path
+
+    from src.agentauth.operations_repair import check_paths
+    from src.orchestration.execution_policy import Action
+
+    root = Path(__file__).resolve().parents[4]
+    candidate = json.loads((root / "docs/tools/atlassian-mcp/repair-scope-8446.json").read_text())
+    paths = candidate["repair_paths"]
+    allowed = authorization()
+    allowed.policy.repair_paths = paths
+    allowed.workflow_allowlist = set(candidate["workflow_allowlist"])
+    allowed.policy.permits = lambda action: action in {Action.OPERATE, Action.REPAIR, Action.MERGE}
+    check_paths(paths, allowed)
+    for refused in (
+        "tests/e2e/tools/",
+        "tests/e2e/tools/unreviewed.py",
+        ".github/workflows/tools-ci.yml",
+        ".adp/tasks/8446.json",
+    ):
+        with pytest.raises(OperationRefusedError):
+            check_paths([refused], allowed)
+    allowed.policy.permits = lambda action: action in {Action.OPERATE, Action.REPAIR}
+    with pytest.raises(OperationRefusedError):
+        check_paths([".github/workflows/gateway-deploy.yml"], allowed)
+
+
 @pytest.mark.parametrize(
     "path",
     [

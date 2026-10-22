@@ -348,7 +348,8 @@ def gateway_fixture(monkeypatch):
             await connection.run_sync(Base.metadata.create_all)
         async with sessions() as db:
             db.add(Organization(id=tenant, name="Isolated scenario", aws_accounts=[], role_mappings={},
-                                settings={}, github_installation_ids=[], cognito_client_ids=[]))
+                                settings={"tools": {"consent_default": "explicit"}},
+                                github_installation_ids=[], cognito_client_ids=[]))
             db.add(Department(id="dept-one", org_id=tenant, name="Local"))
             db.add(Team(id=team, org_id=tenant, department_id="dept-one", name="Local"))
             db.add_all([User(id=owner, org_id=tenant, team_id=team, cognito_sub=subject, email="fresh@example.invalid"),

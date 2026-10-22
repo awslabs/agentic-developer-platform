@@ -1,0 +1,987 @@
+{
+  "version": 2,
+  "issue": 8446,
+  "updated_at": "2026-10-21T23:28:39.780Z",
+  "node_address": "atlassian-adapters-8445-parallel/epic-8445/w01-proof/story-8446",
+  "flow_id": "902b4409-f0a6-4b16-82ce-bd878cc45ad3",
+  "plan": [
+    {
+      "id": "identity",
+      "title": "Prove that Identity, not ADP, manages the connection",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "AC-01-c2",
+        "AC-01-t4",
+        "AC-01-c6",
+        "AC-01-t8",
+        "AC-01-c8",
+        "AC-01-t10",
+        "AC-01-c9",
+        "AC-01-t11"
+      ],
+      "completed": 12,
+      "total": 13
+    },
+    {
+      "id": "contract",
+      "title": "Make the Jira and Confluence tool contract explicit",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "handoff",
+      "title": "Hand off evidence without claiming unproven readiness",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "scenarios",
+      "title": "Run three independently auditable proof procedures",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "delivery",
+      "title": "Make the controlled proof executable and independently checkable",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c3",
+        "AC-01-t5",
+        "AC-01-c4",
+        "AC-01-t6",
+        "AC-01-c5",
+        "AC-01-t7",
+        "AC-01-c7",
+        "AC-01-t9",
+        "AC-01-c10",
+        "AC-01-t12",
+        "AC-01-c11",
+        "AC-01-t13"
+      ],
+      "completed": 12,
+      "total": 12
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Build isolated AgentCore Identity setup and lifecycle probe without ADP token storage",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing completion retained; live consent remains unproven.",
+      "planStep": {
+        "id": "identity",
+        "title": "Prove that Identity, not ADP, manages the connection"
+      },
+      "commits": [
+        "c68cf0a"
+      ],
+      "started_at": "2026-10-21T21:29:11.420Z",
+      "finished_at": "2026-10-21T21:31:13.499Z",
+      "run_id": "orch:9882bbb0-f476-5c8b-a1a1-a858bc871779",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; live consent remains unproven."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire separate setup and adapter authorities through a resumable probe ledger",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing completion retained. The ledger tenant check is unchanged by this repair.",
+      "planStep": {
+        "id": "identity",
+        "title": "Prove that Identity, not ADP, manages the connection"
+      },
+      "commits": [
+        "6782818"
+      ],
+      "started_at": "2026-10-21T21:31:13.499Z",
+      "finished_at": "2026-10-21T21:32:29.092Z",
+      "run_id": "orch:9882bbb0-f476-5c8b-a1a1-a858bc871779",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained. The ledger tenant check is unchanged by this repair."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run generated-fixture unit tests for Identity lifecycle and cleanup",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Generated lifecycle and ledger tests passed in the 199-test selection; remote cleanup remains unproven.",
+      "planStep": {
+        "id": "identity",
+        "title": "Prove that Identity, not ADP, manages the connection"
+      },
+      "started_at": "2026-10-21T21:32:29.092Z",
+      "finished_at": "2026-10-21T21:32:29.092Z",
+      "run_id": "orch:9882bbb0-f476-5c8b-a1a1-a858bc871779",
+      "attempt": 1,
+      "checkpoint_note": "Generated lifecycle and ledger tests passed in the 199-test selection; remote cleanup remains unproven."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject legacy OAuth or direct token exchange in generated-fixture tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Generated negative tests passed.",
+      "planStep": {
+        "id": "identity",
+        "title": "Prove that Identity, not ADP, manages the connection"
+      },
+      "started_at": "2026-10-21T21:31:13.499Z",
+      "finished_at": "2026-10-21T21:31:13.499Z",
+      "run_id": "orch:9882bbb0-f476-5c8b-a1a1-a858bc871779",
+      "attempt": 1,
+      "checkpoint_note": "Generated negative tests passed."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run live separate-role consent, expiry, revocation and cleanup proof",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Downstream live proof remains incomplete under the proof owner and integration lead. Authorized isolated roles, return host and consenting fixture are required; no live operation was attempted.",
+      "planStep": {
+        "id": "identity",
+        "title": "Prove that Identity, not ADP, manages the connection"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Downstream live proof remains incomplete under the proof owner and integration lead. Authorized isolated roles, return host and consenting fixture are required; no live operation was attempted."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Pin operation schemas, site and scope rules, error ownership and bounded retries",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing completion retained; schemas remain provisional pending authenticated comparison.",
+      "planStep": {
+        "id": "contract",
+        "title": "Make the Jira and Confluence tool contract explicit"
+      },
+      "commits": [
+        "2360ac3"
+      ],
+      "started_at": "2026-10-21T21:32:29.092Z",
+      "finished_at": "2026-10-21T21:33:55.221Z",
+      "run_id": "orch:9882bbb0-f476-5c8b-a1a1-a858bc871779",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; schemas remain provisional pending authenticated comparison."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Compare the pinned contract with paginated Identity-authorized MCP discovery",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/atlassian_catalogue.py"
+      ],
+      "note": "F1 repaired locally: discover forwards the supplied tenant into ledger.observe without changing authorization semantics.",
+      "planStep": {
+        "id": "contract",
+        "title": "Make the Jira and Confluence tool contract explicit"
+      },
+      "commits": [
+        "c4372e6",
+        "fb21ad7"
+      ],
+      "started_at": "2026-10-21T21:33:55.221Z",
+      "finished_at": "2026-10-21T21:36:14.564Z",
+      "run_id": "orch:9882bbb0-f476-5c8b-a1a1-a858bc871779",
+      "attempt": 1,
+      "checkpoint_note": "F1 repaired locally: discover forwards the supplied tenant into ledger.observe without changing authorization semantics."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run generated-catalogue schema and scope comparison tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "tests/e2e/tools/test_atlassian_listener.py"
+      ],
+      "note": "New regression failed before repair and passes afterward: authenticated consent leads to same-tenant catalogue discovery; missing and foreign tenants cause no adapter/provider calls. Existing catalogue tests also pass.",
+      "planStep": {
+        "id": "contract",
+        "title": "Make the Jira and Confluence tool contract explicit"
+      },
+      "started_at": "2026-10-21T21:36:14.564Z",
+      "finished_at": "2026-10-21T21:36:14.564Z",
+      "run_id": "orch:9882bbb0-f476-5c8b-a1a1-a858bc871779",
+      "attempt": 1,
+      "checkpoint_note": "New regression failed before repair and passes afterward: authenticated consent leads to same-tenant catalogue discovery; missing and foreign tenants cause no adapter/provider calls. Existing catalogue tests also pass."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject missing pages, legacy-only operations and unbounded retries in catalogue tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Generated negative catalogue tests passed.",
+      "planStep": {
+        "id": "contract",
+        "title": "Make the Jira and Confluence tool contract explicit"
+      },
+      "started_at": "2026-10-21T21:36:14.564Z",
+      "finished_at": "2026-10-21T21:36:14.564Z",
+      "run_id": "orch:9882bbb0-f476-5c8b-a1a1-a858bc871779",
+      "attempt": 1,
+      "checkpoint_note": "Generated negative catalogue tests passed."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Compare live authenticated catalogue with pinned schemas and provider documentation",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Downstream authenticated catalogue proof remains incomplete under the proof owner and integration lead. It is not a blocker for this code-only merge.",
+      "planStep": {
+        "id": "contract",
+        "title": "Make the Jira and Confluence tool contract explicit"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Downstream authenticated catalogue proof remains incomplete under the proof owner and integration lead. It is not a blocker for this code-only merge."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Publish readiness mapping, fixture ownership and forward-only dependencies",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing completion retained; no documentation changed or was published in this repair.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Hand off evidence without claiming unproven readiness"
+      },
+      "commits": [
+        "e22e48b"
+      ],
+      "started_at": "2026-10-21T21:36:14.564Z",
+      "finished_at": "2026-10-21T21:39:26.360Z",
+      "run_id": "orch:9882bbb0-f476-5c8b-a1a1-a858bc871779",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; no documentation changed or was published in this repair."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run generated-report handoff assertions against pinned dependency matrix",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Generated handoff assertions passed.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Hand off evidence without claiming unproven readiness"
+      },
+      "started_at": "2026-10-21T21:39:26.360Z",
+      "finished_at": "2026-10-21T21:39:26.360Z",
+      "run_id": "orch:9882bbb0-f476-5c8b-a1a1-a858bc871779",
+      "attempt": 1,
+      "checkpoint_note": "Generated handoff assertions passed."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Expose a distinct reproducible Identity lifecycle proof procedure",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing generated-only implementation completion retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Run three independently auditable proof procedures"
+      },
+      "commits": [
+        "4a22565"
+      ],
+      "started_at": "2026-10-21T21:39:26.360Z",
+      "finished_at": "2026-10-21T21:40:51.206Z",
+      "run_id": "orch:9882bbb0-f476-5c8b-a1a1-a858bc871779",
+      "attempt": 1,
+      "checkpoint_note": "Existing generated-only implementation completion retained."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run generated-case lifecycle procedure with denial and SDK fault controls",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Generated lifecycle procedure passed.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Run three independently auditable proof procedures"
+      },
+      "started_at": "2026-10-21T21:40:51.206Z",
+      "finished_at": "2026-10-21T21:40:51.206Z",
+      "run_id": "orch:9882bbb0-f476-5c8b-a1a1-a858bc871779",
+      "attempt": 1,
+      "checkpoint_note": "Generated lifecycle procedure passed."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Expose a digest-pinned paginated capability procedure",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/atlassian_oauth_probe.py"
+      ],
+      "note": "F1 repaired locally: proof_capability_contract accepts and forwards the tenant to discover. Existing positional arguments remain compatible.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Run three independently auditable proof procedures"
+      },
+      "commits": [
+        "fb593eb"
+      ],
+      "started_at": "2026-10-21T21:40:51.206Z",
+      "finished_at": "2026-10-21T21:42:17.080Z",
+      "run_id": "orch:9882bbb0-f476-5c8b-a1a1-a858bc871779",
+      "attempt": 1,
+      "checkpoint_note": "F1 repaired locally: proof_capability_contract accepts and forwards the tenant to discover. Existing positional arguments remain compatible."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run generated-case catalogue procedure with legacy and pagination controls",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Capability procedure and tenant-forwarding integration tests passed.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Run three independently auditable proof procedures"
+      },
+      "started_at": "2026-10-21T21:42:17.080Z",
+      "finished_at": "2026-10-21T21:42:17.080Z",
+      "run_id": "orch:9882bbb0-f476-5c8b-a1a1-a858bc871779",
+      "attempt": 1,
+      "checkpoint_note": "Capability procedure and tenant-forwarding integration tests passed."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Expose a revision-pinned handoff review procedure",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing completion retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Run three independently auditable proof procedures"
+      },
+      "commits": [
+        "7a6445b"
+      ],
+      "started_at": "2026-10-21T21:42:17.080Z",
+      "finished_at": "2026-10-21T21:43:38.970Z",
+      "run_id": "orch:9882bbb0-f476-5c8b-a1a1-a858bc871779",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run generated-case handoff review and unproven-result assertions",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Generated handoff procedure passed; live-result promotion remains rejected.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Run three independently auditable proof procedures"
+      },
+      "started_at": "2026-10-21T21:43:38.970Z",
+      "finished_at": "2026-10-21T21:43:38.970Z",
+      "run_id": "orch:9882bbb0-f476-5c8b-a1a1-a858bc871779",
+      "attempt": 1,
+      "checkpoint_note": "Generated handoff procedure passed; live-result promotion remains rejected."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Prepare and reconcile an isolated Identity MCP provider without replacing legacy setup",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing completion retained; live compatibility remains unproven.",
+      "planStep": {
+        "id": "identity",
+        "title": "Prove that Identity, not ADP, manages the connection"
+      },
+      "commits": [
+        "8c5507a"
+      ],
+      "started_at": "2026-10-21T21:43:38.970Z",
+      "finished_at": "2026-10-21T21:46:10.862Z",
+      "run_id": "orch:9882bbb0-f476-5c8b-a1a1-a858bc871779",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; live compatibility remains unproven."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run generated-fixture provider preparation and reconciliation tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Generated provider tests passed without provisioning resources.",
+      "planStep": {
+        "id": "identity",
+        "title": "Prove that Identity, not ADP, manages the connection"
+      },
+      "started_at": "2026-10-21T21:46:10.862Z",
+      "finished_at": "2026-10-21T21:46:10.862Z",
+      "run_id": "orch:9882bbb0-f476-5c8b-a1a1-a858bc871779",
+      "attempt": 1,
+      "checkpoint_note": "Generated provider tests passed without provisioning resources."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run generated contract-rule fixture tests before catalogue integration",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Generated contract-rule tests passed.",
+      "planStep": {
+        "id": "contract",
+        "title": "Make the Jira and Confluence tool contract explicit"
+      },
+      "started_at": "2026-10-21T21:33:55.221Z",
+      "finished_at": "2026-10-21T21:33:55.221Z",
+      "run_id": "orch:9882bbb0-f476-5c8b-a1a1-a858bc871779",
+      "attempt": 1,
+      "checkpoint_note": "Generated contract-rule tests passed."
+    },
+    {
+      "id": "AC-01-c3",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Bind protected proof workflow dispatch to server-selected source, definition, gateway revision and phase",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing completion retained; accepted amendment activation remains downstream.",
+      "planStep": {
+        "id": "delivery",
+        "title": "Make the controlled proof executable and independently checkable"
+      },
+      "commits": [
+        "3b39119"
+      ],
+      "started_at": "2026-10-21T21:46:10.862Z",
+      "finished_at": "2026-10-21T21:52:10.338Z",
+      "run_id": "orch:9882bbb0-f476-5c8b-a1a1-a858bc871779",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; accepted amendment activation remains downstream."
+    },
+    {
+      "id": "AC-01-t5",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway authorization tests for bound proof dispatch and rejected caller-controlled revisions",
+      "status": "done",
+      "covers": [
+        "AC-01-c3"
+      ],
+      "files": [],
+      "note": "Prior Gateway validation retained for unchanged code; not rerun in this tenant-forwarding repair.",
+      "planStep": {
+        "id": "delivery",
+        "title": "Make the controlled proof executable and independently checkable"
+      },
+      "started_at": "2026-10-21T21:52:10.338Z",
+      "finished_at": "2026-10-21T21:52:10.338Z",
+      "run_id": "orch:9882bbb0-f476-5c8b-a1a1-a858bc871779",
+      "attempt": 1,
+      "checkpoint_note": "Prior Gateway validation retained for unchanged code; not rerun in this tenant-forwarding repair."
+    },
+    {
+      "id": "AC-01-c4",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Produce and independently read back the controlled identity-proof phase report",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing completion retained; no deployed readback was performed.",
+      "planStep": {
+        "id": "delivery",
+        "title": "Make the controlled proof executable and independently checkable"
+      },
+      "commits": [
+        "976ae4f"
+      ],
+      "started_at": "2026-10-21T21:52:10.338Z",
+      "finished_at": "2026-10-21T22:01:37.068Z",
+      "run_id": "orch:9882bbb0-f476-5c8b-a1a1-a858bc871779",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; no deployed readback was performed."
+    },
+    {
+      "id": "AC-01-t6",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run phase-report provenance, mismatch, missing-evidence and unproven-live checks",
+      "status": "done",
+      "covers": [
+        "AC-01-c4"
+      ],
+      "files": [],
+      "note": "Phase-report regressions passed. Actual local JUnit from 112 tests was parsed using explicitly synthetic provenance pins.",
+      "planStep": {
+        "id": "delivery",
+        "title": "Make the controlled proof executable and independently checkable"
+      },
+      "started_at": "2026-10-21T22:01:37.068Z",
+      "finished_at": "2026-10-21T22:01:37.068Z",
+      "run_id": "orch:9882bbb0-f476-5c8b-a1a1-a858bc871779",
+      "attempt": 1,
+      "checkpoint_note": "Phase-report regressions passed. Actual local JUnit from 112 tests was parsed using explicitly synthetic provenance pins."
+    },
+    {
+      "id": "AC-01-c5",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Cover probe support files with existing repair scope and Tools CI trigger",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing completion retained.",
+      "planStep": {
+        "id": "delivery",
+        "title": "Make the controlled proof executable and independently checkable"
+      },
+      "commits": [
+        "296eb1a"
+      ],
+      "started_at": "2026-10-21T22:01:37.068Z",
+      "finished_at": "2026-10-21T22:09:17.728Z",
+      "run_id": "orch:9882bbb0-f476-5c8b-a1a1-a858bc871779",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained."
+    },
+    {
+      "id": "AC-01-t7",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run repair-path admission and actual Tools CI trigger coverage tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c5"
+      ],
+      "files": [],
+      "note": "Tools CI contract tests passed. Prior repair-path admission validation retained for unchanged code; required remote CI remains controller-owned.",
+      "planStep": {
+        "id": "delivery",
+        "title": "Make the controlled proof executable and independently checkable"
+      },
+      "started_at": "2026-10-21T22:09:17.728Z",
+      "finished_at": "2026-10-21T22:09:17.728Z",
+      "run_id": "orch:9882bbb0-f476-5c8b-a1a1-a858bc871779",
+      "attempt": 1,
+      "checkpoint_note": "Tools CI contract tests passed. Prior repair-path admission validation retained for unchanged code; required remote CI remains controller-owned."
+    },
+    {
+      "id": "AC-01-c6",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Distinguish shared v2 identity and managed-refresh scopes from legacy Jira OAuth",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing completion retained.",
+      "planStep": {
+        "id": "identity",
+        "title": "Prove that Identity, not ADP, manages the connection"
+      },
+      "commits": [
+        "7e1660e"
+      ],
+      "started_at": "2026-10-21T21:39:26.360Z",
+      "finished_at": "2026-10-21T21:39:26.360Z",
+      "run_id": "orch:9882bbb0-f476-5c8b-a1a1-a858bc871779",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained."
+    },
+    {
+      "id": "AC-01-t8",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run v2 metadata, identity/refresh scope and legacy-only regression fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c6"
+      ],
+      "files": [],
+      "note": "Generated scope regressions passed; live grants were not checked.",
+      "planStep": {
+        "id": "identity",
+        "title": "Prove that Identity, not ADP, manages the connection"
+      },
+      "started_at": "2026-10-21T21:39:26.360Z",
+      "finished_at": "2026-10-21T21:39:26.360Z",
+      "run_id": "orch:9882bbb0-f476-5c8b-a1a1-a858bc871779",
+      "attempt": 1,
+      "checkpoint_note": "Generated scope regressions passed; live grants were not checked."
+    },
+    {
+      "id": "AC-01-c7",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Bind a supported private observer transport to the native evaluator contract",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing completion retained.",
+      "planStep": {
+        "id": "delivery",
+        "title": "Make the controlled proof executable and independently checkable"
+      },
+      "commits": [
+        "5f9d48b"
+      ],
+      "started_at": "2026-10-21T22:31:03.459Z",
+      "finished_at": "2026-10-21T22:38:44.187Z",
+      "run_id": "orch:4616f286-80e5-55e8-9ad4-a1bfc588f1bc",
+      "attempt": 2,
+      "checkpoint_note": "Existing completion retained."
+    },
+    {
+      "id": "AC-01-t9",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run evaluator producer, provenance and missing-evidence contract tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c7"
+      ],
+      "files": [],
+      "note": "Generated Atlassian evaluator tests passed; prior Gateway observer validation retained for unchanged code. No live evaluation was performed.",
+      "planStep": {
+        "id": "delivery",
+        "title": "Make the controlled proof executable and independently checkable"
+      },
+      "commits": [
+        "15205a0"
+      ],
+      "started_at": "2026-10-21T22:38:44.187Z",
+      "finished_at": "2026-10-21T22:38:44.187Z",
+      "run_id": "orch:4616f286-80e5-55e8-9ad4-a1bfc588f1bc",
+      "attempt": 1,
+      "checkpoint_note": "Generated Atlassian evaluator tests passed; prior Gateway observer validation retained for unchanged code. No live evaluation was performed."
+    },
+    {
+      "id": "AC-01-c8",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Complete Identity consent through an authenticated owner-bound return listener",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing completion retained; live consent remains unproven.",
+      "planStep": {
+        "id": "identity",
+        "title": "Prove that Identity, not ADP, manages the connection"
+      },
+      "commits": [
+        "574609b"
+      ],
+      "started_at": "2026-10-21T22:38:44.187Z",
+      "finished_at": "2026-10-21T22:44:53.845Z",
+      "run_id": "orch:4616f286-80e5-55e8-9ad4-a1bfc588f1bc",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; live consent remains unproven."
+    },
+    {
+      "id": "AC-01-t10",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run generated callback authentication, foreign-owner denial and replay tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c8"
+      ],
+      "files": [
+        "tests/e2e/tools/test_atlassian_listener.py"
+      ],
+      "note": "Existing listener regressions pass. Added passing consent-to-catalogue integration coverage for authorized and denied tenants.",
+      "planStep": {
+        "id": "identity",
+        "title": "Prove that Identity, not ADP, manages the connection"
+      },
+      "commits": [
+        "996be44"
+      ],
+      "started_at": "2026-10-21T22:44:53.845Z",
+      "finished_at": "2026-10-21T22:44:53.845Z",
+      "run_id": "orch:4616f286-80e5-55e8-9ad4-a1bfc588f1bc",
+      "attempt": 1,
+      "checkpoint_note": "Existing listener regressions pass. Added passing consent-to-catalogue integration coverage for authorized and denied tenants."
+    },
+    {
+      "id": "AC-01-c9",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Clean up only attempt-owned Identity setup resources with lost-reply reconciliation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/atlassian_provider_setup.py"
+      ],
+      "note": "Existing completion retained; setup-resource cleanup does not establish grant revocation.",
+      "planStep": {
+        "id": "identity",
+        "title": "Prove that Identity, not ADP, manages the connection"
+      },
+      "commits": [
+        "c459b4d",
+        "687a1f7"
+      ],
+      "started_at": "2026-10-21T22:57:00.385Z",
+      "finished_at": "2026-10-21T23:00:29.627Z",
+      "run_id": "orch:4616f286-80e5-55e8-9ad4-a1bfc588f1bc",
+      "attempt": 2,
+      "checkpoint_note": "Existing completion retained; setup-resource cleanup does not establish grant revocation."
+    },
+    {
+      "id": "AC-01-t11",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run generated owned-resource cleanup, foreign-resource refusal and reconciliation tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c9"
+      ],
+      "files": [
+        "tests/e2e/tools/test_atlassian_provider_setup.py"
+      ],
+      "note": "Generated cleanup regressions passed; actual test JUnit recorded verified resource absence and no uncertainty.",
+      "planStep": {
+        "id": "identity",
+        "title": "Prove that Identity, not ADP, manages the connection"
+      },
+      "commits": [
+        "c5786f4",
+        "92c5731"
+      ],
+      "started_at": "2026-10-21T23:00:29.627Z",
+      "finished_at": "2026-10-21T23:00:29.627Z",
+      "run_id": "orch:4616f286-80e5-55e8-9ad4-a1bfc588f1bc",
+      "attempt": 2,
+      "checkpoint_note": "Generated cleanup regressions passed; actual test JUnit recorded verified resource absence and no uncertainty."
+    },
+    {
+      "id": "AC-01-c10",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Bind the native proof summary to the observer-selected release and run",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/repository_evaluation_contract.py",
+        "modules/gateway/src/orchestration/repository_evaluation_provider.py",
+        "tests/e2e/tools/atlassian_evaluator.py",
+        "docs/tools/atlassian-mcp/evaluator-amendment-8446.json"
+      ],
+      "note": "Existing completion retained.",
+      "planStep": {
+        "id": "delivery",
+        "title": "Make the controlled proof executable and independently checkable"
+      },
+      "commits": [
+        "a557335",
+        "4d09067"
+      ],
+      "started_at": "2026-10-21T23:00:29.627Z",
+      "finished_at": "2026-10-21T23:08:19.788Z",
+      "run_id": "orch:4616f286-80e5-55e8-9ad4-a1bfc588f1bc",
+      "attempt": 2,
+      "checkpoint_note": "Existing completion retained."
+    },
+    {
+      "id": "AC-01-t12",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject mismatched proof summary revisions and run in native observer tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c10"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_repository_evaluation_provider.py",
+        "tests/e2e/tools/test_atlassian_evaluator.py"
+      ],
+      "note": "Atlassian evaluator regressions passed; prior native observer and serialization validation retained for unchanged code.",
+      "planStep": {
+        "id": "delivery",
+        "title": "Make the controlled proof executable and independently checkable"
+      },
+      "commits": [
+        "a2ae9a4",
+        "65c333e"
+      ],
+      "started_at": "2026-10-21T23:08:19.788Z",
+      "finished_at": "2026-10-21T23:08:19.788Z",
+      "run_id": "orch:4616f286-80e5-55e8-9ad4-a1bfc588f1bc",
+      "attempt": 2,
+      "checkpoint_note": "Atlassian evaluator regressions passed; prior native observer and serialization validation retained for unchanged code."
+    },
+    {
+      "id": "AC-01-c11",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Require completed generated cleanup while keeping live provider revocation unproven",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/atlassian_phase.py",
+        "tests/e2e/tools/atlassian_evaluator.py",
+        ".github/workflows/gateway-deploy.yml",
+        "docs/tools/atlassian-mcp/evaluator-amendment-8446.json",
+        "docs/tools/atlassian-mcp/readiness-8446.md"
+      ],
+      "note": "Existing completion retained; local proof output preserved the generated-only boundary.",
+      "planStep": {
+        "id": "delivery",
+        "title": "Make the controlled proof executable and independently checkable"
+      },
+      "commits": [
+        "67db486"
+      ],
+      "started_at": "2026-10-21T23:08:19.788Z",
+      "finished_at": "2026-10-21T23:08:19.788Z",
+      "run_id": "orch:4616f286-80e5-55e8-9ad4-a1bfc588f1bc",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; local proof output preserved the generated-only boundary."
+    },
+    {
+      "id": "AC-01-t13",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject missing controlled cleanup and false runtime claims in evaluator tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c11"
+      ],
+      "files": [
+        "tests/e2e/tools/test_atlassian_phase.py",
+        "tests/e2e/tools/test_atlassian_evaluator.py"
+      ],
+      "note": "Cleanup and false-promotion regressions passed. Exact workflow selection now includes 112 passing tests; JUnit parsing confirmed generated cleanup verified and live status unproven.",
+      "planStep": {
+        "id": "delivery",
+        "title": "Make the controlled proof executable and independently checkable"
+      },
+      "commits": [
+        "c08ef96"
+      ],
+      "started_at": "2026-10-21T23:08:19.788Z",
+      "finished_at": "2026-10-21T23:08:19.788Z",
+      "run_id": "orch:4616f286-80e5-55e8-9ad4-a1bfc588f1bc",
+      "attempt": 1,
+      "checkpoint_note": "Cleanup and false-promotion regressions passed. Exact workflow selection now includes 112 passing tests; JUnit parsing confirmed generated cleanup verified and live status unproven."
+    }
+  ]
+}

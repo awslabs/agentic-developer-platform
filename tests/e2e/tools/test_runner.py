@@ -556,7 +556,7 @@ def test_pr_ci_runs_tag_lint_before_unit_fixtures():
     source = "\n".join(step.get("run", "") for step in workflow["jobs"]["verify"]["steps"])
     assert "python -m tests.e2e.tools.runner --lint" in source
     assert "python -m pytest -q tests/e2e/tools" in source
-    assert ("python -m pip install -e modules/gateway -e modules/tools -e modules/tools/facade "
+    assert ("python -m pip install -e 'modules/gateway[dev]' -e modules/tools -e modules/tools/facade "
             "moto==5.0.27 'aiosqlite>=0.20.0'") in source
 
 
@@ -1807,3 +1807,16 @@ def test_broker_ac04_missing_protected_fixture_blocks_without_provider_calls(tmp
     assert len(rows) == len(runner.CLIENTS)
     assert all(row["status"] == "blocked" and row["evidence_scope"] == "deployed-target" and
                "protected broker deployment" in row["reason"] for row in rows)
+
+
+def test_tools_ci_installs_gateway_dev_extra_for_proof_guards():
+    import yaml
+
+    workflow = yaml.load(
+        (Path(__file__).resolve().parents[3] / ".github/workflows/tools-ci.yml").read_text(),
+        Loader=yaml.BaseLoader,
+    )
+    dependencies = next(step["run"] for step in workflow["jobs"]["verify"]["steps"]
+                        if step.get("name") == "Install workflow test dependencies")
+    assert "-e 'modules/gateway[dev]'" in dependencies
+    assert "test_identity_proof_binding.py" in str(workflow["jobs"]["verify"]["steps"])

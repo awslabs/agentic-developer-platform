@@ -19,10 +19,10 @@ from src.orchestration.repository_evaluation_provider import RepositoryEvidenceP
 from src.orchestration.review_cycle import CycleBlockedError
 
 
-def archive_for(data):
+def archive_for(data, path="evidence.json"):
     stream = io.BytesIO()
     with zipfile.ZipFile(stream, "w") as archive:
-        archive.writestr("evidence.json", data)
+        archive.writestr(path, data)
     return stream.getvalue()
 
 
@@ -172,6 +172,78 @@ async def test_real_provider_observation_binds_checks_workflow_attempt_and_diges
     assert workflow["run_id"] == 10 and workflow["run_attempt"] == 2 and workflow["source_revision"] == "b" * 40
     assert workflow["artifacts"][0]["digest"] == hashlib.sha256(evidence.binary).hexdigest()
     assert {item["criterion_id"] for item in workflow["criteria"]} == {"coverage", "inventory"}
+
+
+def test_existing_evaluator_spec_hash_is_unchanged_and_explicit_binding_changes_it(evidence):
+    from src.orchestration.evaluation_acceptance import digest
+    from src.orchestration.repository_evaluation_contract import canonical, native_specification
+
+    legacy = evidence.spec.model_dump(mode="json")
+    artifact = legacy["workflows"][0]["artifacts"][0]
+    assert "bind_workflow_provenance" not in artifact
+    assert digest(legacy) == "b50e22263fc9994fe641f89790548f43a0337aecb463fadb8969d5aebb87c2f4"
+    assert canonical(native_specification(legacy).model_dump(mode="json")) == canonical(legacy)
+    artifact["bind_workflow_provenance"] = False
+    assert native_specification(legacy).model_dump(mode="json") == evidence.spec.model_dump(mode="json")
+    artifact["bind_workflow_provenance"] = True
+    bound = native_specification(legacy)
+    assert bound.workflows[0].artifacts[0].bind_workflow_provenance is True
+    assert bound.model_dump(mode="json")["workflows"][0]["artifacts"][0]["bind_workflow_provenance"] is True
+    assert digest(bound.model_dump(mode="json")) != digest(evidence.spec.model_dump(mode="json"))
+
+
+def atlassian_observer_case(evidence):
+    candidate = evidence.spec.model_dump()
+    workflow = candidate["workflows"][0]
+    workflow["definition"] = {"revision": "f" * 40}
+    artifact = workflow["artifacts"][0]
+    artifact.update(name="atlassian-stage-{run_id}-{run_attempt}", path="atlassian-stage-summary.json", bind_workflow_provenance=True)
+    evidence.spec = RepositoryEvaluationSpecification.model_validate(candidate)
+    evidence.document.update(source_revision="b" * 40, definition_revision="f" * 40, gateway_revision="b" * 40, run_id="10", run_attempt="2")
+    return evidence
+
+
+def atlassian_observer_archive(evidence):
+    evidence.binary = archive_for(json.dumps(evidence.document).encode(), path="atlassian-stage-summary.json")
+    artifact = evidence.responses["/repos/o/r/actions/runs/10/artifacts"]["artifacts"][0]
+    artifact.update(name="atlassian-stage-10-2", size_in_bytes=len(evidence.binary), digest="sha256:" + hashlib.sha256(evidence.binary).hexdigest())
+
+
+async def test_atlassian_provenance_matches_observer_selected_release_and_attempt(evidence):
+    atlassian_observer_archive(atlassian_observer_case(evidence))
+    receipt = await observe(evidence)
+    assert receipt["mandatory_passed"] is True
+    workflow = receipt["workflows"][0]
+    assert workflow["source_revision"] == "b" * 40
+    assert workflow["definition_revision"] == "f" * 40
+    assert (workflow["run_id"], workflow["run_attempt"]) == (10, 2)
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("source_revision", "c" * 40),
+        ("definition_revision", "c" * 40),
+        ("gateway_revision", "c" * 40),
+        ("run_id", "11"),
+        ("run_attempt", "3"),
+        ("run_id", 10),
+        ("run_attempt", 2),
+    ],
+)
+async def test_atlassian_provenance_rejects_mismatched_selected_fact(evidence, field, value):
+    atlassian_observer_case(evidence).document[field] = value
+    atlassian_observer_archive(evidence)
+    with pytest.raises(CycleBlockedError, match="artifact_workflow_provenance_mismatch"):
+        await observe(evidence)
+
+
+@pytest.mark.parametrize("field", ["source_revision", "definition_revision", "gateway_revision", "run_id", "run_attempt"])
+async def test_atlassian_provenance_rejects_missing_selected_fact(evidence, field):
+    atlassian_observer_case(evidence).document.pop(field)
+    atlassian_observer_archive(evidence)
+    with pytest.raises(CycleBlockedError, match="artifact_workflow_provenance_mismatch"):
+        await observe(evidence)
 
 
 @pytest.mark.parametrize("case", ["review", "check"])

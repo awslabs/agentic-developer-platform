@@ -146,6 +146,7 @@ class OperationalReleaseBinding(BaseModel):
     component: str = Field(min_length=1, max_length=128)
     workflows: list[str] = Field(min_length=1, max_length=16)
     product_cases: ProductCases = "none"
+    proof_phase: Literal["none", "stage.identity-proof"] = "none"
     definition_predecessor: str | None = None
     default_branch: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 
@@ -167,6 +168,8 @@ class OperationalReleaseBinding(BaseModel):
             component, workflow = PRODUCT_CASE_BINDINGS[self.product_cases]
             if self.component != component or self.workflows != [workflow]:
                 raise ValueError("Product acceptance needs its maintained Gateway deployment binding")
+        if self.proof_phase != "none" and (self.product_cases != "none" or self.workflows != ["gateway-deploy.yml"]):
+            raise ValueError("Identity proof requires its reviewed Gateway deployment workflow without Product cases")
         return self
 
     @model_serializer(mode="wrap")
@@ -174,6 +177,8 @@ class OperationalReleaseBinding(BaseModel):
         document = handler(self)
         if self.product_cases == "none":
             document.pop("product_cases", None)
+        if self.proof_phase == "none":
+            document.pop("proof_phase", None)
         return document
 
 
