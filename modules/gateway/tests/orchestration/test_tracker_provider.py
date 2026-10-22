@@ -51,7 +51,13 @@ def provider(monkeypatch):
                 return httpx.Response(state["status"], json=state["sub_issues"])
             if str(request.url).endswith(f"/repos/{REPO}"):
                 return httpx.Response(state["status"], json={"id": state["repository_id"], "full_name": REPO})
-            return httpx.Response(state["status"], json={"body": state["body"]})
+            return httpx.Response(
+                state["status"],
+                json={
+                    "body": state["body"],
+                    "sub_issues_summary": {"total": state.get("child_count", len(state["sub_issues"]))},
+                },
+            )
         return httpx.Response(state["status"], json={})
 
     real = httpx.AsyncClient
@@ -73,8 +79,63 @@ async def test_native_children_are_read_through_the_parent_with_bounded_identity
     state["sub_issues"] = [{"id": 17, "number": 11, "repository_url": "https://api.github.com/repos/acme/child"}]
     children = await subject.read_sub_issues(org_id=ORG, installation_id=INSTALLATION, repo=REPO, issue_number=ISSUE, repository_id=3003)
     assert children == state["sub_issues"]
-    assert [request.url.path for request in requests] == [f"/repos/{REPO}", f"/repos/{REPO}/issues/{ISSUE}/sub_issues"]
+    assert [request.url.path for request in requests] == [
+        f"/repos/{REPO}",
+        f"/repos/{REPO}/issues/{ISSUE}",
+        f"/repos/{REPO}/issues/{ISSUE}/sub_issues",
+    ]
     assert token.await_args.kwargs == {"repositories": ["adp"], "permissions": {"issues": "read", "metadata": "read"}}
+
+
+async def test_native_child_token_includes_only_explicit_readable_repositories(provider):
+    subject, state, _, _, token = provider
+    state["sub_issues"] = [{"id": 17, "number": 11, "repository_url": "https://api.github.com/repos/aws-e/private-child"}]
+    await subject.read_sub_issues(
+        org_id=ORG,
+        installation_id=INSTALLATION,
+        repo=REPO,
+        issue_number=ISSUE,
+        repository_id=3003,
+        readable_repositories=[REPO, "aws-e/private-child", REPO],
+    )
+    assert token.await_args.kwargs == {
+        "repositories": ["adp", "private-child"],
+        "permissions": {"issues": "read", "metadata": "read"},
+    }
+    await subject.write_issue_body(org_id=ORG, installation_id=INSTALLATION, repo=REPO, issue_number=ISSUE, body="updated")
+    assert token.await_args.kwargs == {"repositories": ["adp"], "permissions": {"issues": "write", "metadata": "read"}}
+
+
+@pytest.mark.parametrize("children,total", [([], 2), ([{"id": 1}], 2), ([{"id": 1}, {"id": 1}], 2), ([{"id": "1"}], 1)])
+async def test_hidden_or_duplicate_children_refuse_instead_of_becoming_a_parent_story(provider, children, total):
+    subject, state, *_ = provider
+    state.update(sub_issues=children, child_count=total)
+    with pytest.raises(TrackerProviderError, match="incomplete"):
+        await subject.read_sub_issues(org_id=ORG, installation_id=INSTALLATION, repo=REPO, issue_number=ISSUE, repository_id=3003)
+
+
+@pytest.mark.parametrize("total", [None, "2", -1, True])
+async def test_unknown_parent_child_count_refuses(provider, total):
+    subject, state, *_ = provider
+    state["child_count"] = total
+    with pytest.raises(TrackerProviderError, match="count"):
+        await subject.read_sub_issues(org_id=ORG, installation_id=INSTALLATION, repo=REPO, issue_number=ISSUE, repository_id=3003)
+
+
+@pytest.mark.parametrize("scope", [["other/adp"], ["aws-e/.."], [f"aws-e/repo-{i}" for i in range(501)]])
+async def test_invalid_discovery_scope_refuses_before_token_mint(provider, scope):
+    subject, _, requests, _, token = provider
+    with pytest.raises(TrackerProviderError):
+        await subject.read_sub_issues(
+            org_id=ORG,
+            installation_id=INSTALLATION,
+            repo=REPO,
+            issue_number=ISSUE,
+            repository_id=3003,
+            readable_repositories=scope,
+        )
+    token.assert_not_awaited()
+    assert requests == []
 
 
 async def test_incomplete_or_oversized_native_children_are_never_returned(provider):
