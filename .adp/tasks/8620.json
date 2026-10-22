@@ -313,7 +313,7 @@
     },
     {
       "id": "CI-01-t1",
-      "kind": "test",
+      "kind": "infra",
       "criterion": "Required CI: Test shard 8",
       "title": "Make the provider-timeout refusal test independent of SQLite timing",
       "status": "done",
