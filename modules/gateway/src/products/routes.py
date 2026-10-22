@@ -504,8 +504,11 @@ async def update_product(
         changed_paths=[f"/product/{field}" for field in changed],
         snapshot={**result, **await scoped_snapshots(db, product)},
     )
-    db.add_all([operation, change])
+    db.add(operation)
     try:
+        # The audit row references this receipt through an immediate foreign key.
+        await db.flush()
+        db.add(change)
         await db.commit()
     except IntegrityError:
         await db.rollback()
@@ -647,8 +650,11 @@ async def change_lifecycle(
         changed_paths=["/product/archived_at"],
         snapshot={**snapshot, **await scoped_snapshots(db, product)},
     )
-    db.add_all([operation, change])
+    db.add(operation)
     try:
+        # Keep receipt and audit insertion ordered within the same transaction.
+        await db.flush()
+        db.add(change)
         await db.commit()
     except IntegrityError:
         await db.rollback()
