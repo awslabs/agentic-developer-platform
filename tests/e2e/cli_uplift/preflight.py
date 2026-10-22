@@ -111,6 +111,23 @@ DISCOVERY_POPULATED = ("user_pool_id", "client_id", "cli_client_id", "region")
 UNFETCHED = object()
 
 
+def transport_refusal(exc):
+    """The injected transport's refusal, in words this module can publish.
+
+    Both `fetch` call sites below are driven in production by the run's own HTTP
+    transport (`ports.HttpPort.get_bytes` / `.get_json`), which raises its own
+    `ports.PortError` rather than `PreflightError`. Neither call site used to
+    account for that, so a refused gateway read left the stage reporting nothing
+    but an exception class name — `stage_failure: "PortError"` — with no way to
+    tell which read was refused. Importing ports here to catch it by type would
+    defeat the point of the injection, so the type name is carried as text.
+
+    The transport's sentences are already sanitised (a URL and a status code), so
+    this adds no provider detail that was not already safe to publish.
+    """
+    return f"{type(exc).__name__}: {exc}"
+
+
 def check_unauthenticated_discovery(cfg, record, *, discovery=UNFETCHED):
     """E01's precondition: discovery is reachable, correct, and needs no token.
 
@@ -243,7 +260,21 @@ def check_served_cli_hashes(cfg, expected_hashes, record, *, fetch=None):
     served = {}
     for name in sorted(expected_hashes):
         url = f"{cfg['gateway_url'].rstrip('/')}/cli/{name}"
-        payload = read(url)
+        try:
+            payload = read(url)
+        except PreflightError:
+            raise
+        except Exception as exc:
+            # A release the gateway will not serve still aborts — it invalidates
+            # every case — but it aborts by NAME. #8242 put a file on this route
+            # whose serving contract is new, and "the release under test is not
+            # being served" is only actionable if the report says which file and
+            # what the route answered.
+            raise PreflightError(
+                f"{url} could not be read through the run's own transport "
+                f"({transport_refusal(exc)}); the gateway is not serving {name} "
+                "from the release under test"
+            ) from None
         mismatch = release.artifact_mismatch(name, payload)
         if mismatch:
             # Raised rather than require()d: the sentence only exists for a
@@ -460,7 +491,11 @@ def check_deployment_bindings(cfg, record, *, fetch=None):
 
     `fetch` is injectable for the same reason `check_served_cli_hashes` takes one:
     the production stage reads through the run's own HTTP transport, which refuses
-    redirects before anything is sent, instead of a second urllib path here.
+    redirects before anything is sent, instead of a second urllib path here. That
+    transport's refusal is its own type, so it is caught here as well — catching
+    only `PreflightError` made this function keep its documented behaviour under
+    the offline double and lose it in production, where one unreachable binding
+    aborted the entire preflight instead of blocking the two cases that need it.
     """
     read = fetch or (lambda url: http_json(url, expect=200))
     bindings = cfg.get("deployments") or []
@@ -479,6 +514,9 @@ def check_deployment_bindings(cfg, record, *, fetch=None):
             discovery = read(url + DISCOVERY_PATH)
         except PreflightError as exc:
             problems[name] = str(exc)
+            continue
+        except Exception as exc:
+            problems[name] = transport_refusal(exc)
             continue
         if not isinstance(discovery, dict) or [
             key for key in DISCOVERY_POPULATED if not str(discovery.get(key) or "")
