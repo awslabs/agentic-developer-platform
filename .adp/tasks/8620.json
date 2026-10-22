@@ -1,0 +1,339 @@
+{
+  "version": 2,
+  "issue": 8620,
+  "updated_at": "2026-10-22T21:29:01.831Z",
+  "node_address": "atlassian-adapters-8445-parallel/epic-8445/w03a-foundation-pin-repair/story-8620",
+  "flow_id": "902b4409-f0a6-4b16-82ce-bd878cc45ad3",
+  "plan": [
+    {
+      "id": "foundation-baselines",
+      "title": "Make both foundation releases use the reviewed merge",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "preserve-guards",
+      "title": "Preserve ordinary releases and scoped release checks",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "explain-handoff",
+      "title": "Hand off the corrected release baseline safely",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "deterministic-release-timeout",
+      "title": "Test provider timeouts without depending on database speed",
+      "status": "done",
+      "taskIds": [
+        "CI-01-t1"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Bind both foundation targets’ artifact and workflow baselines to the reviewed merge",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/manifests/orchestration-deployments.yaml"
+      ],
+      "note": "The prepared merge retains all four corrected baseline fields.",
+      "planStep": {
+        "id": "foundation-baselines",
+        "title": "Make both foundation releases use the reviewed merge"
+      },
+      "commits": [
+        "c07418e"
+      ],
+      "started_at": "2026-10-22T19:41:55.646Z",
+      "finished_at": "2026-10-22T19:53:28.442Z",
+      "run_id": "orch:f0458cd4-f551-5aa1-89d3-b90a8e2eb692",
+      "attempt": 1,
+      "checkpoint_note": "The prepared merge retains all four corrected baseline fields."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Retain the existing manifest-to-release-ancestry wiring",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/operations_release_resolution.py"
+      ],
+      "note": "Prior inspection retained; this repair changes no production resolver or authority code.",
+      "planStep": {
+        "id": "foundation-baselines",
+        "title": "Make both foundation releases use the reviewed merge"
+      },
+      "started_at": "2026-10-22T19:53:28.442Z",
+      "finished_at": "2026-10-22T19:53:28.442Z",
+      "run_id": "orch:f0458cd4-f551-5aa1-89d3-b90a8e2eb692",
+      "attempt": 1,
+      "checkpoint_note": "Prior inspection retained; this repair changes no production resolver or authority code."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run packaged-manifest contract tests for both target revisions",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_deployment_manifest.py"
+      ],
+      "note": "Passed within the post-repair 381-test run.",
+      "planStep": {
+        "id": "foundation-baselines",
+        "title": "Make both foundation releases use the reviewed merge"
+      },
+      "started_at": "2026-10-22T19:53:28.442Z",
+      "finished_at": "2026-10-22T19:53:28.442Z",
+      "run_id": "orch:f0458cd4-f551-5aa1-89d3-b90a8e2eb692",
+      "attempt": 1,
+      "checkpoint_note": "Passed within the post-repair 381-test run."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Check actual Git ancestry rejects the old branch baseline and accepts the merge",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_operations_release_resolution.py"
+      ],
+      "note": "Prior completion retained. Corrected-baseline ancestry was verified for both merge parents; historical old-branch rejection was not repeated.",
+      "planStep": {
+        "id": "foundation-baselines",
+        "title": "Make both foundation releases use the reviewed merge"
+      },
+      "started_at": "2026-10-22T19:53:28.442Z",
+      "finished_at": "2026-10-22T19:53:28.442Z",
+      "run_id": "orch:f0458cd4-f551-5aa1-89d3-b90a8e2eb692",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Corrected-baseline ancestry was verified for both merge parents; historical old-branch rejection was not repeated."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Keep all other deployment identities and restrictions unchanged",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/manifests/orchestration-deployments.yaml"
+      ],
+      "note": "Parsed comparison against the new base confirms exactly four revision-field changes and no other manifest differences.",
+      "planStep": {
+        "id": "preserve-guards",
+        "title": "Preserve ordinary releases and scoped release checks"
+      },
+      "started_at": "2026-10-22T19:53:28.442Z",
+      "finished_at": "2026-10-22T19:53:28.442Z",
+      "run_id": "orch:f0458cd4-f551-5aa1-89d3-b90a8e2eb692",
+      "attempt": 1,
+      "checkpoint_note": "Parsed comparison against the new base confirms exactly four revision-field changes and no other manifest differences."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Compare parsed manifests and run manifest and component-selection suites",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_deployment_manifest.py",
+        "modules/gateway/tests/orchestration/test_deployment_component_paths.py"
+      ],
+      "note": "Semantic comparison and local suites passed. Fresh required CI remains pending with the controller.",
+      "planStep": {
+        "id": "preserve-guards",
+        "title": "Preserve ordinary releases and scoped release checks"
+      },
+      "started_at": "2026-10-22T19:53:28.442Z",
+      "finished_at": "2026-10-22T20:25:11.427Z",
+      "run_id": "orch:f0458cd4-f551-5aa1-89d3-b90a8e2eb692",
+      "attempt": 1,
+      "checkpoint_note": "Semantic comparison and local suites passed. Fresh required CI remains pending with the controller."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run release-resolution and workflow-contract refusal suites",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_operations_release_resolution.py",
+        "modules/gateway/tests/orchestration/test_deployment_workflow_contract.py"
+      ],
+      "note": "Both suites passed after repair; existing refusal assertions remain intact.",
+      "planStep": {
+        "id": "preserve-guards",
+        "title": "Preserve ordinary releases and scoped release checks"
+      },
+      "started_at": "2026-10-22T19:53:28.442Z",
+      "finished_at": "2026-10-22T19:53:28.442Z",
+      "run_id": "orch:f0458cd4-f551-5aa1-89d3-b90a8e2eb692",
+      "attempt": 1,
+      "checkpoint_note": "Both suites passed after repair; existing refusal assertions remain intact."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Document why squash-merge ancestry governs foundation activation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/tools/atlassian-mcp/foundation-activation-8447.md"
+      ],
+      "note": "Prior reviewed handoff remains unchanged. Post-merge deployment verification stays with the root operator.",
+      "planStep": {
+        "id": "explain-handoff",
+        "title": "Hand off the corrected release baseline safely"
+      },
+      "commits": [
+        "c2e02c5"
+      ],
+      "started_at": "2026-10-22T19:53:28.442Z",
+      "finished_at": "2026-10-22T19:53:28.442Z",
+      "run_id": "orch:f0458cd4-f551-5aa1-89d3-b90a8e2eb692",
+      "attempt": 1,
+      "checkpoint_note": "Prior reviewed handoff remains unchanged. Post-merge deployment verification stays with the root operator."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Verify merge-versus-branch ancestry and public-documentation checks",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "scripts/check-public-docs.py"
+      ],
+      "note": "Prior documentation-check completion retained for unchanged documentation. Corrected-baseline ancestry was reconfirmed; historical old-branch rejection was not repeated.",
+      "planStep": {
+        "id": "explain-handoff",
+        "title": "Hand off the corrected release baseline safely"
+      },
+      "started_at": "2026-10-22T19:53:28.442Z",
+      "finished_at": "2026-10-22T19:53:28.442Z",
+      "run_id": "orch:f0458cd4-f551-5aa1-89d3-b90a8e2eb692",
+      "attempt": 1,
+      "checkpoint_note": "Prior documentation-check completion retained for unchanged documentation. Corrected-baseline ancestry was reconfirmed; historical old-branch rejection was not repeated."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Keep ordinary entries and existing release refusal configuration intact",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/manifests/orchestration-deployments.yaml"
+      ],
+      "note": "Ordinary entries, production refusal configuration and incoming base changes are preserved.",
+      "planStep": {
+        "id": "preserve-guards",
+        "title": "Preserve ordinary releases and scoped release checks"
+      },
+      "started_at": "2026-10-22T19:53:28.442Z",
+      "finished_at": "2026-10-22T19:53:28.442Z",
+      "run_id": "orch:f0458cd4-f551-5aa1-89d3-b90a8e2eb692",
+      "attempt": 1,
+      "checkpoint_note": "Ordinary entries, production refusal configuration and incoming base changes are preserved."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Verify unchanged ordinary entries and run all four gateway contract suites",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_deployment_manifest.py",
+        "modules/gateway/tests/orchestration/test_deployment_component_paths.py",
+        "modules/gateway/tests/orchestration/test_operations_release_resolution.py",
+        "modules/gateway/tests/orchestration/test_deployment_workflow_contract.py"
+      ],
+      "note": "Post-repair run passed all 381 tests in 106.96 seconds using Python 3.12 and frozen dependencies.",
+      "planStep": {
+        "id": "preserve-guards",
+        "title": "Preserve ordinary releases and scoped release checks"
+      },
+      "started_at": "2026-10-22T19:53:28.442Z",
+      "finished_at": "2026-10-22T19:53:28.442Z",
+      "run_id": "orch:f0458cd4-f551-5aa1-89d3-b90a8e2eb692",
+      "attempt": 1,
+      "checkpoint_note": "Post-repair run passed all 381 tests in 106.96 seconds using Python 3.12 and frozen dependencies."
+    },
+    {
+      "id": "CI-01-t1",
+      "kind": "test",
+      "criterion": "Required CI: Test shard 8",
+      "title": "Make the provider-timeout refusal test independent of SQLite timing",
+      "status": "done",
+      "covers": [
+        "AC-02-t2",
+        "SCN-02-t1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_operations_release_resolution.py"
+      ],
+      "note": "Mechanical test-only repair verified by controlled before/after reproduction, real cancellation/draining assertions, Ruff and 381 passing contract tests. Patch identity matches the operator’s independent review. Fresh full-shard CI remains pending.",
+      "planStep": {
+        "id": "deterministic-release-timeout",
+        "title": "Test provider timeouts without depending on database speed"
+      },
+      "started_at": "2026-10-22T21:29:01.831Z",
+      "finished_at": "2026-10-22T21:29:01.831Z",
+      "run_id": "d15aba93-25d0-5b1d-bfca-728dccec824e",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical test-only repair verified by controlled before/after reproduction, real cancellation/draining assertions, Ruff and 381 passing contract tests. Patch identity matches the operator’s independent review. Fresh full-shard CI remains pending."
+    }
+  ]
+}

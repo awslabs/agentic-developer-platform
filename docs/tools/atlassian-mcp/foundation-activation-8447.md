@@ -22,6 +22,13 @@ merged source and workflow only through the existing accepted release ledger.
 Reservation, signed-job admission and final observation must agree with that
 ledger and the exact target; a branch name or workflow input alone grants nothing.
 
+Both foundation baselines now name the reviewed merge of #8577,
+`166dfa700e2b10fcfa419ffafa6a1461d8c519a7`. The earlier PR-branch baseline was
+not an ancestor of this squash merge, so release admission correctly refused it.
+After a squash merge, activation must pin the actual merge commit on the default
+branch. Successful builds or matching infrastructure files do not establish Git
+ancestry. Updating these pins retains the existing ancestry and release checks.
+
 The gateway workflow's `release_group` input defaults to `none`. Only an accepted
 foundation reservation selects `atlassian-foundation`. Before obtaining mutation
 credentials, the backend job uses GitHub's signed job identity to check the current
@@ -47,6 +54,9 @@ Never put those deployment values, credentials or private readback documents in
 this public handoff. The operator has confirmed these settings; they are not an
 outstanding approval request.
 
+The root operator must bind the reviewed merge of this baseline repair as a
+predecessor of both foundation operations, so a later core stage cannot restore
+the superseded manifest. Preserve the other predecessors and evaluation checks.
 After the reviewed merge, the root operator owns setting the adapter's expected
 gateway revision, amending the accepted evaluation to the final source/workflow
 revisions, and executing the protected foundation stages. Runtime readback,

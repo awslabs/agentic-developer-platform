@@ -178,7 +178,7 @@ entries:
     resource_id: adp-dev-eks-cluster/adp-tools-adapters
     workflow:
       path: .github/workflows/tools-platform-deploy.yml
-      definition_revision: 9a501a1352d7af428ba24994339f74e6906dd067
+      definition_revision: 166dfa700e2b10fcfa419ffafa6a1461d8c519a7
       correlation_input: adp_correlation
       allowed_inputs:
         environment:
@@ -187,7 +187,7 @@ entries:
           - release
         stage:
           - tool-adapters
-    artifact_revision: 9a501a1352d7af428ba24994339f74e6906dd067
+    artifact_revision: 166dfa700e2b10fcfa419ffafa6a1461d8c519a7
     verification_adapter: tool-adapters-runtime-verification
     rollback_adapter: ~
     release_group: atlassian-foundation
@@ -203,14 +203,14 @@ entries:
     resource_id: adp-dev-eks-cluster/adp-gateway
     workflow:
       path: .github/workflows/gateway-deploy.yml
-      definition_revision: 9a501a1352d7af428ba24994339f74e6906dd067
+      definition_revision: 166dfa700e2b10fcfa419ffafa6a1461d8c519a7
       correlation_input: adp_correlation
       allowed_inputs:
         environment:
           - dev
         release_group:
           - atlassian-foundation
-    artifact_revision: 9a501a1352d7af428ba24994339f74e6906dd067
+    artifact_revision: 166dfa700e2b10fcfa419ffafa6a1461d8c519a7
     verification_adapter: gateway-health-verification
     rollback_adapter: gateway-revision-rollback
     release_group: atlassian-foundation

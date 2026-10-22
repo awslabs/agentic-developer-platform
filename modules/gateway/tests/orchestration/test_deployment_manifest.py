@@ -1168,7 +1168,7 @@ def test_adapter_foundation_paths_resolve_to_the_dedicated_approved_group():
     assert entry.resource_id == "adp-dev-eks-cluster/adp-tools-adapters"
     assert entry.workflow.path == ".github/workflows/tools-platform-deploy.yml"
     assert entry.workflow.allowed_inputs == {"environment": frozenset({"dev"}), "mode": frozenset({"release"}), "stage": frozenset({"tool-adapters"})}
-    assert entry.artifact_revision == entry.workflow.definition_revision == "9a501a1352d7af428ba24994339f74e6906dd067"
+    assert entry.artifact_revision == entry.workflow.definition_revision == "166dfa700e2b10fcfa419ffafa6a1461d8c519a7"
     assert entry.mutation_role_arn.endswith(":role/adp-dev-tools-trusted-deployment")
     gateway = manifest.entry("adp-dev-atlassian-foundation-gateway")
     ordinary = manifest.entry("adp-dev-gateway")

@@ -519,11 +519,19 @@ async def test_future_release_dispatch(session, monkeypatch, governed_work_owner
 
         provider.contains.side_effect = missing_baseline
     elif invalid == "release_timeout":
+        release_timeout = asyncio.timeout(None)
+        cancelled_reads = []
 
         async def never_returns(*_args, **_kwargs):
-            await asyncio.Event().wait()
+            if release_timeout.when() is None:
+                release_timeout.reschedule(asyncio.get_running_loop().time())
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                cancelled_reads.append(asyncio.current_task())
+                raise
 
-        monkeypatch.setattr("src.orchestration.dispatch_pass.OPERATIONS_RELEASE_TIMEOUT_SECONDS", 0.02, raising=False)
+        monkeypatch.setattr("src.orchestration.dispatch_pass.asyncio", SimpleNamespace(timeout=lambda _seconds: release_timeout))
         provider.contains.side_effect = never_returns
     elif invalid == "missing_ancestry":
 
@@ -643,6 +651,9 @@ async def test_future_release_dispatch(session, monkeypatch, governed_work_owner
             assert provider.contains.await_count == 0
             assert provider.definition.await_count == 0
         if invalid == "release_timeout":
+            assert release_timeout.expired()
+            assert len(cancelled_reads) == provider.contains.await_count > 0
+            assert all(task.done() for task in cancelled_reads)
             assert json.loads(refusals[0].rejection_reason)["detail"] == "operations_release_verification_timed_out"
         if invalid == "missing_ancestry":
             assert any(call.args[1:] == (FIRST, SOURCE) for call in provider.contains.await_args_list)
