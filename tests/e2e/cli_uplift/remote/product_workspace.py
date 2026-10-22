@@ -75,8 +75,13 @@ def execute(config, evidence):
         status == 200 and isinstance(users, dict) and users.get("users") == [],
         "New Product workspace already contains users",
     )
+    # The team collection is served by `/api/admin/organizations/<org>/teams`,
+    # not under the identity prefix that serves this workspace read and its
+    # `users` collection. The identity-prefixed form answered HTTP 404 live (run
+    # 39733378117), so this request keeps its own base.
+    teams_path = "/api/admin/organizations/" + quote(workspace_id, safe="") + "/teams"
     status, listing = common.api(
-        config, path + "/teams?page=1&page_size=100", token, expect=(200,)
+        config, teams_path + "?page=1&page_size=100", token, expect=(200,)
     )
     common.require(
         status == 200

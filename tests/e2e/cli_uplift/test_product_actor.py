@@ -526,3 +526,107 @@ def test_protected_denial_actor_refuses_missing_ownership_or_receipt(
         runner("owned-instance", "product_actor", payload, manifest=ctx["manifest"])
     if wrong in {"intent", "cognito", "actor_name", "selection"}:
         assert calls == []
+
+
+def test_failed_install_auth_reports_its_own_error_before_session_retention():
+    """A failed setup must not be reported as a missing session.
+
+    Retaining the product session first asked `product_sessions.binding` for an
+    ownership record that a FAILED install/auth never created, so the stage
+    aborted with "Product recovery session has no original actor ownership" and
+    the worker's real error was lost. The recorded case evidence must keep the
+    worker's error, and retention must not run for a setup that did not complete.
+    """
+    from types import SimpleNamespace
+
+    from tests.e2e.cli_uplift import cases as cases_module, stages
+
+    recorded = []
+    retained = []
+    failure = {
+        "success": False,
+        "stage": "onboard",
+        "error": "The organization's complete team inventory is unavailable: HTTP 404",
+        "transcript": ["adp admin login"],
+        "install": {"success": True, "hashes_match": True, "executable": True},
+        "login": {"authenticated": True},
+    }
+    cfg = {
+        "cognito_user_pool_id": "us-east-1_example",
+        "platform_account": ACCOUNT,
+        "region": REGION,
+    }
+    ctx = {
+        "evaluation_id": RUN_ID,
+        "document": {"instance_id": "i-0123456789abcdef0"},
+        "preflight": {"expected_release": {"files": {"install.sh": "a" * 64}}},
+        "matrix": {
+            "C01": {"status": cases_module.NOT_RUN},
+            "PR03-C01": {"status": cases_module.NOT_RUN},
+        },
+        "transcript": [],
+        "manifest": SimpleNamespace(record=lambda *_args, **_kwargs: None),
+        "record": lambda case_id, status, detail=None: recorded.append(
+            (case_id, status, detail)
+        ),
+    }
+    stage_ports = {
+        "admin_fixtures": lambda _ctx: {},
+        "worker_config": lambda *_args: {},
+        "run_worker": lambda *_args, **_kwargs: failure,
+        "retain_product_session": lambda _ctx: retained.append("retained"),
+    }
+    with pytest.raises(stages.StageError, match="HTTP 404"):
+        stages.install_auth_stage(cfg, stage_ports)(ctx)
+    assert retained == []
+    assert ("C01", cases_module.FAILED) in [
+        (case_id, status) for case_id, status, _detail in recorded
+    ]
+    assert any(
+        (detail or {}).get("error") == failure["error"]
+        for _case_id, _status, detail in recorded
+    )
+
+
+def test_successful_install_auth_still_retains_the_product_session():
+    from types import SimpleNamespace
+
+    from tests.e2e.cli_uplift import cases as cases_module, stages
+
+    retained = []
+    evidence = {
+        "success": True,
+        "install": {"success": True, "hashes_match": True, "executable": True},
+        "login": {
+            "authenticated": True,
+            "bad_credentials_rejected": True,
+            "refresh_succeeded": True,
+            "user_id": "owned-sub",
+        },
+        "resources": [["adp_user", "owned-org/owned-user"]],
+    }
+    cfg = {
+        "cognito_user_pool_id": "us-east-1_example",
+        "platform_account": ACCOUNT,
+        "region": REGION,
+    }
+    ctx = {
+        "evaluation_id": RUN_ID,
+        "document": {"instance_id": "i-0123456789abcdef0"},
+        "preflight": {"expected_release": {"files": {"install.sh": "a" * 64}}},
+        "matrix": {
+            "C01": {"status": cases_module.NOT_RUN},
+            "PR03-C01": {"status": cases_module.NOT_RUN},
+        },
+        "transcript": [],
+        "manifest": SimpleNamespace(record=lambda *_args, **_kwargs: None),
+        "record": lambda *_args, **_kwargs: None,
+    }
+    stage_ports = {
+        "admin_fixtures": lambda _ctx: {},
+        "worker_config": lambda *_args: {},
+        "run_worker": lambda *_args, **_kwargs: evidence,
+        "retain_product_session": lambda _ctx: retained.append("retained"),
+    }
+    stages.install_auth_stage(cfg, stage_ports)(ctx)
+    assert retained == ["retained"]

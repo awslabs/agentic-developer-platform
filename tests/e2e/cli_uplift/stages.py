@@ -694,8 +694,6 @@ def install_auth_stage(cfg, ports):
         # immediately on return, which is the earliest moment it is knowable.
         for kind, identifier in evidence.get("resources") or []:
             ctx["manifest"].record(kind, identifier, detail={"case": "E02"})
-        if product_owner and ports.get("retain_product_session"):
-            ports["retain_product_session"](ctx)
 
         # E01: discovery/download unauthenticated, executable install, hashes match.
         install = evidence.get("install") or {}
@@ -780,6 +778,30 @@ def install_auth_stage(cfg, ports):
                 "duplicates": setup.get("duplicates"),
             },
         )
+
+        # Retention comes LAST, and only for a setup that actually completed.
+        #
+        # `retain_product_session` -> `product_sessions.binding` refuses a run
+        # whose owned actor session does not exist, which is exactly the state a
+        # FAILED install/auth leaves behind. Running it before the records above
+        # aborted this stage with "Product recovery session has no original actor
+        # ownership" on run 39733378117 and discarded the worker's real error --
+        # the organization team collection answering HTTP 404 -- so the evidence
+        # named a secondary ownership problem instead of the route defect.
+        # Preserve the failed-stage evidence, report the actual failure, and only
+        # then retain a session a successful setup produced. This weakens no
+        # ownership or tenant check: retention and its binding are unchanged for
+        # a successful setup.
+        if product_owner:
+            require(
+                evidence.get("success"),
+                "install/auth did not complete on the instance, so no Product "
+                "actor session exists to retain: "
+                + (evidence.get("error") or "the worker reported no error")
+                + f" (worker stage: {evidence.get('stage') or 'unknown'})",
+            )
+            if ports.get("retain_product_session"):
+                ports["retain_product_session"](ctx)
 
     return run
 
