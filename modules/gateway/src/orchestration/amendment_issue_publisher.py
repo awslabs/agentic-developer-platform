@@ -553,14 +553,14 @@ def apply_publications(proposal: LoopProposal, plans: list[PlannedPublication]) 
 class AmendmentIssuePublisher(EvaluationIssueProvider):
     """The provider HTTP layer. Holds no publication state; the binding table does."""
 
-    def validated(self, binding, data, app_id, *, number=None) -> PublishedAmendmentIssue:
+    async def validated(self, binding, data, app_id, *, token, number=None) -> PublishedAmendmentIssue:
         found = data.get("number") if isinstance(data, dict) else None
         if (
             type(found) is not int
             or found <= 0
             or (number is not None and found != number)
             or data.get("pull_request") is not None
-            or (data.get("performed_via_github_app") or {}).get("id") != app_id
+            or not await self.app_owns_issue(binding, data, app_id, token=token)
             or data.get("html_url") != f"https://github.com/{binding.repo}/issues/{found}"
         ):
             raise CycleBlockedError("amendment_issue_mismatch")
@@ -595,8 +595,8 @@ class AmendmentIssuePublisher(EvaluationIssueProvider):
                 raise CycleBlockedError("amendment_issue_listing_invalid")
             for row in rows:
                 # Another actor can paste the marker; only this app's issues count.
-                if content["marker"] in str(row.get("body") or "") and (row.get("performed_via_github_app") or {}).get("id") == app_id:
-                    issue = self.validated(binding, row, app_id)
+                if content["marker"] in str(row.get("body") or "") and await self.app_owns_issue(binding, row, app_id, token=token):
+                    issue = await self.validated(binding, row, app_id, token=token)
                     found[issue.number] = issue
             if len(found) > 1:
                 raise CycleBlockedError("amendment_issue_ambiguous")
@@ -627,7 +627,7 @@ class AmendmentIssuePublisher(EvaluationIssueProvider):
             if error.response.status_code in ISSUE_WRITE_REJECTIONS:
                 await binding.reject_write()
             raise
-        issue = self.validated(binding, response.json(), app_id, number=number)
+        issue = await self.validated(binding, response.json(), app_id, token=token, number=number)
         if issue.write_id != binding.write_id or issue.content_hash != content_hash(content):
             raise CycleBlockedError("amendment_issue_write_uncertain")
         return issue
@@ -636,7 +636,7 @@ class AmendmentIssuePublisher(EvaluationIssueProvider):
         token, app_id = await self.credentials(binding)
         await self.repository(binding, token)
         response = await self.request(binding, "GET", f"/repos/{binding.repo}/issues/{number}", token=token)
-        return self.validated(binding, response.json(), app_id, number=number)
+        return await self.validated(binding, response.json(), app_id, token=token, number=number)
 
     async def read_native_parent(self, binding, number: int) -> dict | None:
         token, _ = await self.credentials(binding)
