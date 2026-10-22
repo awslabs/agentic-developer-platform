@@ -21,6 +21,7 @@ from src.orchestration.models import (
     OrchestrationDecision,
     OrchestrationExecution,
     OrchestrationPullRequestBinding,
+    OrchestrationWorkClaim,
 )
 from src.orchestration.protected_developer_recovery import KIND, reservation_id
 from src.orchestration.protected_review_recovery import request_recovery
@@ -361,6 +362,37 @@ async def test_single_review_allowance_can_prepare_and_replay(cycle, monkeypatch
     result = await tick(cycle)
     assert result.effects_succeeded == 1, (result, (await state(cycle))[0].block_detail)
     assert cycle.calls[0]["review_cycle_input"]["remaining_attempts"] == 1
+
+
+@pytest.mark.parametrize("change", ["budget", "revoked_parent", "claim", "binding"])
+async def test_unprovisioned_recovery_replay_rechecks_current_authority(cycle, monkeypatch, change):
+    _, raw, _ = await accept(cycle)
+    original = cycle.service.provision
+    monkeypatch.setattr(cycle.service, "provision", lambda *args: (_ for _ in ()).throw(RuntimeError("not provisioned")))
+    await tick(cycle)
+    before = await state(cycle)
+    assert len(before[3]) == 1 and not cycle.calls
+    assert await cycle.service.protected(ORG, before[1].active_run_id) is None
+    if change == "budget":
+        cycle.spend = Decimal(100)
+    elif change == "revoked_parent":
+        raw["status"] = {"S": "revoked"}
+        cycle.store.client.put_item(TableName=cycle.store.table, Item=raw)
+    else:
+        async with cycle.factory() as db:
+            if change == "claim":
+                claim = await db.get(OrchestrationWorkClaim, before[1].id)
+                claim.generation += 1
+            else:
+                binding = await db.get(OrchestrationPullRequestBinding, cycle.binding.id)
+                binding.revision += 1
+            await db.commit()
+    monkeypatch.setattr(cycle.service, "provision", original)
+    result = await tick(cycle)
+    after = await state(cycle)
+    assert result.effects_succeeded == 0 and not cycle.calls
+    assert len(after[3]) == 1 and after[3][0].operation_key == before[3][0].operation_key
+    assert after[2].attempts == before[2].attempts
 
 
 async def test_changed_request_cannot_replay_accepted_snapshot(cycle):

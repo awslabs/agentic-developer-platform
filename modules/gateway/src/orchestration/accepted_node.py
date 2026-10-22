@@ -49,6 +49,21 @@ async def accepted_node_contract(session: AsyncSession, node: OrchestrationNode)
     )
 
 
+async def requires_verified_repository_connection(session: AsyncSession, node: OrchestrationNode) -> bool:
+    if node.repository_connection is not None:
+        return True
+    repo = OrchestrationRepository(session)
+    flow = await repo.get_flow(org_id=node.org_id, flow_id=node.flow_id)
+    plan = await repo.get_accepted_plan(org_id=node.org_id, flow_id=node.flow_id)
+    document = plan.plan_document or {} if plan is not None else {}
+    if (flow is not None and flow.product_id is not None) or document.get("product_id") is not None:
+        return True
+    return flow is not None and any(
+        isinstance(item, dict) and item.get("address") == address_of(flow.slug, node) and item.get("repository_connection") is not None
+        for item in document.get("nodes", [])
+    )
+
+
 def operational_revision_inputs(contract: AcceptedNodeContract) -> dict[str, str] | None:
     sources = {
         "source_revision": ("deployment_source_revision:", r"[0-9a-f]{40}"),

@@ -1,5 +1,6 @@
 """Real SQL K2 lifecycle using shared-worker assignments, no protected grants."""
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -123,6 +124,16 @@ async def test_shared_transport_refuses_protected_developer_recovery_receipt(sha
     assert not shared.calls
 
 
+async def test_shared_review_uses_bound_repository_after_global_change(shared):
+    shared.service.config = replace(shared.service.config, repo="fictional/global-a")
+    result = await protocol.tick(shared)
+    assert result.effects_succeeded == 1, result
+    envelope = shared.calls[-1]
+    assert envelope["source_ref"]["repo"] == shared.binding.repo
+    assert envelope["source_ref"]["installation_id"] == shared.binding.installation_id
+    assert envelope["review_expect"]["flow_id"] == shared.flow.id
+
+
 @pytest.mark.parametrize(
     "case",
     [
@@ -133,6 +144,10 @@ async def test_shared_transport_refuses_protected_developer_recovery_receipt(sha
 )
 async def test_shared_transport_preserves_delivery_protocol(shared, case):
     await getattr(protocol, case)(shared)
+
+
+async def test_shared_committed_receipt_cannot_replay_after_budget_exhaustion(shared):
+    await protocol.test_committed_dispatch_receipt_cannot_replay_after_budget_exhaustion(shared)
 
 
 @pytest.mark.parametrize("flow_state", ["running", "pending"])

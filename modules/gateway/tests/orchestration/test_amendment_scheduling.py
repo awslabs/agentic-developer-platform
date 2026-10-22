@@ -273,7 +273,8 @@ async def test_adopted_checker_and_read_only_validation_survive_acceptance_and_s
 
     async with session_factory() as recovered:
         await run_tick(recovered)
-        assert (await run_dispatch_pass(recovered, dispatch_fixture._config())).dispatched == 0
+        replay_report = await run_dispatch_pass(recovered, dispatch_fixture._config())
+        assert replay_report.dispatched == 0 and replay_report.publish_failed == 0
         nodes = {node.node_ref: node for node in await recovered.scalars(select(OrchestrationNode).where(OrchestrationNode.flow_id == flow_id))}
         assert (nodes["cleanup-checker"].state, nodes["cleanup-checker"].attempts) == ("running", 1)
         assert (nodes["cleanup-validation"].state, nodes["cleanup-validation"].attempts) == ("pending", 0)

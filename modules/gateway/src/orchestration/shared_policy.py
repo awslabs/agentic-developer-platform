@@ -290,13 +290,20 @@ async def _active_count(session, *, org_id, flow_id, exclude_run_id=None, initia
     return count + (legacy or 0)
 
 
-async def authorize_shared_action(session, context, node, binding, run_id, action, *, reserve=False, observation=False):
+async def authorize_shared_action(session, context, node, binding, run_id, action, *, reserve=False, observation=False, provisional_checkpoint=False):
     """Recheck membership, scope, claim, revision, clock, spend, and shared limits."""
     inputs, marker = await shared_inputs(session, org_id=node.org_id, flow_id=node.flow_id, lock=reserve)
     if action not in CODE_ACTIONS or node.kind != "story" or (action is Action.OPERATE and not operations_executor_enabled()):
         _refuse("shared_continuation_code_delivery_only", BlockCode.HUMAN_GATE_REQUIRED)
     if node.state not in {"running", "awaiting_merge"}:
         _refuse("continued_story_not_active")
+    from .pr_bindings import continuation_binding_hold
+
+    if provisional_checkpoint and (reserve or not observation):
+        _refuse("recovery_binding_changed")
+    hold = await continuation_binding_hold(session, node, binding, provisional_checkpoint=provisional_checkpoint)
+    if hold:
+        _refuse(hold, BlockCode.AUTHORITY_UNVERIFIABLE if hold == "repository_connection_unavailable" else BlockCode.HUMAN_INPUT_REQUIRED)
     identity = context.identity
     from .plan_lineage import execution_plan_matches
 

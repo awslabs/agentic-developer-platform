@@ -238,6 +238,7 @@ class RegistrationTarget:
     issue: int
     installation_id: int
     accepted_scope: str | None = None
+    provider_repository_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -313,6 +314,61 @@ def binding_scope_matches(binding: OrchestrationPullRequestBinding, node: Orches
         return False
     scope = json.loads(binding.accepted_scope)
     return scope.get("node") == {"kind": node.kind, "issue_ref": node.issue_ref, "title": node.title}
+
+
+async def continuation_binding_hold(
+    session: AsyncSession, node: OrchestrationNode, binding: OrchestrationPullRequestBinding, *, provisional_checkpoint: bool = False
+) -> str | None:
+    current = await active_binding_for_node(session, org_id=node.org_id, node_id=node.id, attempt=node.attempts)
+    if (
+        provisional_checkpoint
+        and current is None
+        and binding.id.startswith("checkpoint:")
+        and binding.pr_number is None
+        and binding.provider_pr_node_id is None
+    ):
+        previous = await session.scalar(
+            select(OrchestrationPullRequestBinding.id).where(
+                OrchestrationPullRequestBinding.org_id == node.org_id,
+                OrchestrationPullRequestBinding.node_id == node.id,
+                OrchestrationPullRequestBinding.attempt == node.attempts,
+            )
+        )
+        if previous is None:
+            current = binding
+    if (
+        current is None
+        or current.id != binding.id
+        or current.revision != binding.revision
+        or current.org_id != node.org_id
+        or current.node_id != node.id
+        or not binding_scope_matches(current, node)
+    ):
+        return "bound_pr_or_scope_changed"
+    from .accepted_node import accepted_node_contract, requires_verified_repository_connection
+
+    requires_connection = await requires_verified_repository_connection(session, node)
+    if not node.repository_identity and not requires_connection:
+        return None
+
+    from src.admin.installations.resolver import OwnerState, resolve_installation_owner
+
+    contract = await accepted_node_contract(session, node)
+    if (
+        contract is None
+        or contract.node.repository_identity != node.repository_identity
+        or contract.node.provider_repository_id != node.provider_repository_id
+        or (requires_connection and contract.node.repository_connection is None)
+        or (contract.node.repository_connection.model_dump(mode="json") if contract.node.repository_connection else None)
+        != node.repository_connection
+        or node.provider_repository_id != current.provider_repository_id
+        or (requires_connection and (node.repository_connection or {}).get("installation_id") != current.installation_id)
+    ):
+        return "bound_pr_or_scope_changed"
+    owner, state = await resolve_installation_owner(current.installation_id, db=session)
+    if state is not OwnerState.RESOLVED or owner is None or owner.tenant_id != node.org_id:
+        return "repository_connection_unavailable"
+    return None
 
 
 async def _accepted_scope(session: AsyncSession, node: OrchestrationNode, decision: OrchestrationDecision | None = None) -> str:
@@ -469,12 +525,28 @@ async def resolve_registration_target(
                 f"Run {asserted} belongs to a {node.kind} node; only story nodes carry implementation pull requests.",
             )
 
-        # The dispatch record carries `repo` and `issue` but not the installation, so
-        # it is resolved from the tenant's own record through the shared fail-closed
-        # resolver `results.py` and `dispatch_pass.py` already use. Reused rather than
-        # re-derived for the reason its own docstring gives: a second implementation
-        # of a fail-closed check drifts, and it drifts invisibly.
-        installation_id = await resolve_installation_id(session, org_id=node.org_id)
+        # Accepted story dispatches freeze the installation and immutable repository
+        # identity. Legacy dispatches retain the single-installation resolver.
+        from .accepted_node import requires_verified_repository_connection
+
+        requires_connection = await requires_verified_repository_connection(session, node)
+        if node.repository_identity or requires_connection:
+            assignment = dispatch.get("assignment") or {}
+            if (
+                assignment.get("repo") != dispatch.get("repo")
+                or assignment.get("issue") != dispatch.get("issue")
+                or assignment.get("flow_id") != node.flow_id
+                or assignment.get("provider_repository_id") != node.provider_repository_id
+                or dispatch.get("provider_repository_id") != node.provider_repository_id
+                or str(node.issue_ref).lstrip("#") != str(dispatch.get("issue"))
+                or not assignment.get("installation_id")
+                or assignment.get("installation_id") != dispatch.get("installation_id")
+                or (requires_connection and assignment.get("installation_id") != (node.repository_connection or {}).get("installation_id"))
+            ):
+                raise BindingError(BindingRefusal.REPOSITORY_MISMATCH, "The accepted story repository assignment changed.")
+            installation_id = assignment["installation_id"]
+        else:
+            installation_id = await resolve_installation_id(session, org_id=node.org_id)
         return RegistrationTarget(
             org_id=node.org_id,
             flow_id=node.flow_id,
@@ -488,6 +560,7 @@ async def resolve_registration_target(
             # so such a story holds with a stated reason instead of passing.
             installation_id=int(installation_id or 0),
             accepted_scope=await _accepted_scope(session, node, decision),
+            provider_repository_id=dispatch.get("provider_repository_id"),
         )
 
     raise BindingError(
@@ -670,6 +743,17 @@ async def register_binding(
     ).scalar_one_or_none()
     if node is None or node.attempts != target.attempt or node.flow_id != target.flow_id:
         raise BindingError(BindingRefusal.STALE_RUN, "The story attempt changed while registering its pull request.")
+    if target.provider_repository_id is not None and pr.provider_repository_id != target.provider_repository_id:
+        raise BindingError(BindingRefusal.REPOSITORY_MISMATCH, "The PR is not in the dispatched repository.")
+    from .accepted_node import requires_verified_repository_connection
+
+    requires_connection = await requires_verified_repository_connection(session, node)
+    if (node.repository_identity or requires_connection) and (
+        node.provider_repository_id != pr.provider_repository_id
+        or (requires_connection and (node.repository_connection or {}).get("installation_id") != target.installation_id)
+        or str(node.issue_ref).lstrip("#") != str(target.issue)
+    ):
+        raise BindingError(BindingRefusal.REPOSITORY_MISMATCH, "The PR does not match the accepted story repository assignment.")
     if replaces_reason and actor_kind != ActorKind.HUMAN:
         raise BindingError(BindingRefusal.AMBIGUOUS_CANDIDATE, "Replacing an implementation pull request requires explicit human authority.")
     scope = target.accepted_scope or await _accepted_scope(session, node)
@@ -946,6 +1030,15 @@ async def recover_binding(
     dispatch = json.loads(decision.reason or "{}") if decision else {}
     if dispatch.get("attempt") != node.attempts or dispatch.get("run_id") != attempt_run_id(node.id, node.attempts):
         raise BindingError(BindingRefusal.STALE_RUN, "Recovery requires the story's current dispatched attempt.")
+    from .accepted_node import requires_verified_repository_connection
+
+    requires_connection = await requires_verified_repository_connection(session, node)
+    if (node.repository_identity or requires_connection) and (
+        dispatch.get("provider_repository_id") != node.provider_repository_id
+        or (requires_connection and dispatch.get("installation_id") != (node.repository_connection or {}).get("installation_id"))
+        or installation_id != dispatch.get("installation_id")
+    ):
+        raise BindingError(BindingRefusal.REPOSITORY_MISMATCH, "Recovery requires the original story installation and repository.")
     scope = json.loads(await _accepted_scope(session, node))
     scope.update(dispatch_decision_id=decision.id, root_decision_id=dispatch.get("root_decision_id"))
     target = RegistrationTarget(
@@ -958,6 +1051,7 @@ async def recover_binding(
         issue=int(dispatch.get("issue") or 0),
         installation_id=installation_id,
         accepted_scope=json.dumps(scope, sort_keys=True),
+        provider_repository_id=dispatch.get("provider_repository_id"),
     )
     binding, _ = await register_binding(
         session,

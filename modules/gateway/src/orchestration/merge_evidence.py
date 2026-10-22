@@ -1182,6 +1182,14 @@ async def observe_merge_eligibility(
         binding = await active_binding_for_node(session, org_id=identity.org_id, node_id=identity.node_id, attempt=node.attempts)
         if completion_candidate(binding) is not None or not binding_scope_matches(binding, node):
             _refuse(EligibilityReason.SCOPE_CHANGED)
+        from .accepted_node import requires_verified_repository_connection
+
+        requires_connection = await requires_verified_repository_connection(session, node)
+        if (node.repository_identity or requires_connection) and (
+            node.provider_repository_id != binding.provider_repository_id
+            or (requires_connection and (node.repository_connection or {}).get("installation_id") != binding.installation_id)
+        ):
+            _refuse(EligibilityReason.SCOPE_CHANGED)
         inputs = await load_in_force_policy(session, org_id=identity.org_id, flow_id=execution.flow_id)
         if inputs.refusal or inputs.policy is None or inputs.plan_version != identity.accepted_plan_version:
             _refuse(EligibilityReason.AUTHORITY_UNAVAILABLE)
@@ -1217,7 +1225,9 @@ async def observe_merge_eligibility(
             or result.authority.claim_generation != identity.claim_generation
             or result.authority.accepted_plan_version != identity.accepted_plan_version
             or result.repository.provider_repository_id != binding.provider_repository_id
+            or result.repository.repo.casefold() != binding.repo.casefold()
             or result.subject.provider_pr_node_id != binding.provider_pr_node_id
+            or result.subject.pr_number != binding.pr_number
             or review.repo != binding.repo
             or review.pr_number != binding.pr_number
         ):
@@ -1229,9 +1239,40 @@ async def observe_merge_eligibility(
         decision = await authorized(execution, node, flow, binding, inputs)
         if not decision.permitted:
             return blocked(EligibilityReason.AUTHORITY_DENIED, decision.reason.value)
-        installation = await resolve_installation_id(session, org_id=identity.org_id)
-        if not installation or binding.installation_id != installation:
-            _refuse(EligibilityReason.SCOPE_CHANGED)
+        from .accepted_node import accepted_node_contract, requires_verified_repository_connection
+
+        if await requires_verified_repository_connection(session, node):
+            from .repository_binding import RepositoryBindingError, resolve_story_repository
+
+            contract = await accepted_node_contract(session, node)
+            if (
+                contract is None
+                or contract.node.repository_identity != node.repository_identity
+                or contract.node.provider_repository_id != binding.provider_repository_id
+                or contract.node.repository_connection is None
+                or contract.node.repository_connection.model_dump(mode="json") != node.repository_connection
+            ):
+                _refuse(EligibilityReason.SCOPE_CHANGED)
+            try:
+                verified = await resolve_story_repository(
+                    session,
+                    tenant_id=identity.org_id,
+                    name=contract.node.repository_identity,
+                    repository_id=binding.provider_repository_id,
+                    installation_id=binding.installation_id,
+                    issue=int(str(node.issue_ref).lstrip("#")),
+                    operation="merge",
+                    permitted_names=tuple(contract.repository_ids) if contract.repository_ids else None,
+                )
+            except RepositoryBindingError:
+                _refuse(EligibilityReason.AUTHORITY_UNAVAILABLE)
+            if verified.full_name.casefold() != binding.repo.casefold() or verified.repository_id != binding.provider_repository_id:
+                _refuse(EligibilityReason.SCOPE_CHANGED)
+            installation = verified.installation_id
+        else:
+            installation = await resolve_installation_id(session, org_id=identity.org_id)
+            if not installation or binding.installation_id != installation:
+                _refuse(EligibilityReason.SCOPE_CHANGED)
         try:
             app_id, key = await resolve_tenant_app_credentials(identity.org_id)
             token, expires_at = await mint_installation_token_with_expiry(

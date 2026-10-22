@@ -167,7 +167,10 @@ async def recover_one(session, *, node, dispatch, envelope, config, store):
                 and (
                     original_nodes[0].get("provider_repository_id") != source.get("provider_repository_id")
                     or original_nodes[0].get("issue_ref", "").lstrip("#") != str(source.get("issue"))
-                    or (original_nodes[0].get("repository_connection") or {}).get("installation_id") != source.get("installation_id")
+                    or (
+                        (product_id is not None or original_nodes[0].get("repository_connection") is not None)
+                        and (original_nodes[0].get("repository_connection") or {}).get("installation_id") != source.get("installation_id")
+                    )
                 )
             ):
                 raise ValueError("protected_dispatch_plan_changed")

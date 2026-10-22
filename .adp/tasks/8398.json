@@ -1,0 +1,689 @@
+{
+  "version": 2,
+  "issue": 8398,
+  "updated_at": "2026-10-22T07:47:34.146Z",
+  "node_address": "product-epic-delivery-8394/epic-8394/s02-journey-build/mr-04",
+  "flow_id": "16f14ba1-5fe2-4b3b-9b77-0dd7bf2daf5f",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Keep review and repaired work with the story and its Product",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P2",
+      "title": "Prevent evidence from another repository advancing a merge",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P3",
+      "title": "Resume interrupted work on its original repository exactly once",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P4",
+      "title": "Preserve authority and finite limits while refusing stale work",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "SCN-04-c1",
+        "SCN-04-t1"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P5",
+      "title": "Restore required formatting and preserve the prepared base merge",
+      "status": "done",
+      "taskIds": [
+        "repair-format-c1",
+        "repair-format-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P6",
+      "title": "Preserve legacy repository continuations and stabilize timeout verification",
+      "status": "done",
+      "taskIds": [
+        "repair-legacy-c1",
+        "repair-legacy-t1",
+        "repair-jira-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P7",
+      "title": "Resume authorized work interrupted before worker credentials exist",
+      "status": "done",
+      "taskIds": [
+        "repair-recovery-c1",
+        "repair-recovery-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Keep review and repair on the accepted story repository and flow",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/review_cycle_dispatch.py",
+        "modules/gateway/src/orchestration/shared_cycle.py"
+      ],
+      "note": "Existing completion retained; interrupted recovery compatibility repaired without changing repository routing.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep review and repaired work with the story and its Product"
+      },
+      "commits": [
+        "641a509"
+      ],
+      "started_at": "2026-10-22T06:19:13.666Z",
+      "finished_at": "2026-10-22T06:26:13.770Z",
+      "run_id": "orch:1d6ba603-c153-5037-85de-c17cb3efef1f",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; interrupted recovery compatibility repaired without changing repository routing."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire accepted assignment through PR binding, replacement and adoption",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/pr_bindings.py",
+        "modules/gateway/src/orchestration/delivery_adoption.py"
+      ],
+      "note": "Existing completion retained; supported legacy assignments now remain compatible with registration, recovery and adoption.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep review and repaired work with the story and its Product"
+      },
+      "started_at": "2026-10-22T06:26:13.770Z",
+      "finished_at": "2026-10-22T06:26:13.770Z",
+      "run_id": "orch:1d6ba603-c153-5037-85de-c17cb3efef1f",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; supported legacy assignments now remain compatible with registration, recovery and adoption."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway review and repair integration tests with Product-bound cross-repository fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_review_cycle.py",
+        "modules/gateway/tests/orchestration/test_shared_cycle.py",
+        "modules/gateway/tests/orchestration/test_pr_bindings.py",
+        "modules/gateway/tests/orchestration/test_delivery_adoption.py"
+      ],
+      "note": "All four suites passed in the final combined run.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep review and repaired work with the story and its Product"
+      },
+      "started_at": "2026-10-22T06:26:13.770Z",
+      "finished_at": "2026-10-22T06:26:13.770Z",
+      "run_id": "orch:1d6ba603-c153-5037-85de-c17cb3efef1f",
+      "attempt": 1,
+      "checkpoint_note": "All four suites passed in the final combined run."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Connect repaired-head verification to merge eligibility on the story target",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/merge_evidence.py"
+      ],
+      "note": "Existing completion retained; legacy connection compatibility preserves repository-ID and exact-head checks.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep review and repaired work with the story and its Product"
+      },
+      "commits": [
+        "2d26cfc"
+      ],
+      "started_at": "2026-10-22T06:26:13.770Z",
+      "finished_at": "2026-10-22T06:28:43.748Z",
+      "run_id": "orch:1d6ba603-c153-5037-85de-c17cb3efef1f",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; legacy connection compatibility preserves repository-ID and exact-head checks."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run gateway integration scenario for B review, repair and exact-head merge readiness",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_merge_evidence.py"
+      ],
+      "note": "Merge-evidence suite passed, including legacy and Product-bound repaired-head cases.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep review and repaired work with the story and its Product"
+      },
+      "started_at": "2026-10-22T06:28:43.748Z",
+      "finished_at": "2026-10-22T06:28:43.748Z",
+      "run_id": "orch:1d6ba603-c153-5037-85de-c17cb3efef1f",
+      "attempt": 1,
+      "checkpoint_note": "Merge-evidence suite passed, including legacy and Product-bound repaired-head cases."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reject reports and review evidence from another repository with the same PR number",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/report_dispatch.py",
+        "modules/gateway/src/orchestration/merge_evidence.py"
+      ],
+      "note": "Existing completion retained; cross-repository evidence checks remain intact.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent evidence from another repository advancing a merge"
+      },
+      "commits": [
+        "a85e5f7"
+      ],
+      "started_at": "2026-10-22T06:28:43.748Z",
+      "finished_at": "2026-10-22T06:30:22.187Z",
+      "run_id": "orch:1d6ba603-c153-5037-85de-c17cb3efef1f",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; cross-repository evidence checks remain intact."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway cross-repository equal-number evidence rejection tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_report_dispatch.py",
+        "modules/gateway/tests/orchestration/test_merge_evidence.py"
+      ],
+      "note": "Both suites passed in the final combined run.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent evidence from another repository advancing a merge"
+      },
+      "started_at": "2026-10-22T06:30:22.187Z",
+      "finished_at": "2026-10-22T06:30:22.187Z",
+      "run_id": "orch:1d6ba603-c153-5037-85de-c17cb3efef1f",
+      "attempt": 1,
+      "checkpoint_note": "Both suites passed in the final combined run."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Fence the live registration and review path by repository ID and PR node ID",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/pr_bindings.py",
+        "modules/gateway/src/orchestration/shared_cycle.py",
+        "modules/gateway/src/orchestration/review_ingest.py"
+      ],
+      "note": "Existing completion retained; compatibility repairs preserve immutable identity checks.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent evidence from another repository advancing a merge"
+      },
+      "commits": [
+        "680d944"
+      ],
+      "started_at": "2026-10-22T06:30:22.187Z",
+      "finished_at": "2026-10-22T06:32:36.532Z",
+      "run_id": "orch:1d6ba603-c153-5037-85de-c17cb3efef1f",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; compatibility repairs preserve immutable identity checks."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run gateway integration scenario for A/B PR collision without state changes",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_pr_bindings.py",
+        "modules/gateway/tests/orchestration/test_review_ingest_postgres.py"
+      ],
+      "note": "Binding and PostgreSQL review-ingestion suites passed without skips.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent evidence from another repository advancing a merge"
+      },
+      "started_at": "2026-10-22T06:32:36.532Z",
+      "finished_at": "2026-10-22T06:32:36.532Z",
+      "run_id": "orch:1d6ba603-c153-5037-85de-c17cb3efef1f",
+      "attempt": 1,
+      "checkpoint_note": "Binding and PostgreSQL review-ingestion suites passed without skips."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Resume saved repair and report attempt after global repository changes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/review_recovery.py",
+        "modules/gateway/src/orchestration/report_dispatch.py"
+      ],
+      "note": "Existing completion retained; saved-attempt recovery regressions passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Resume interrupted work on its original repository exactly once"
+      },
+      "commits": [
+        "1a9928a"
+      ],
+      "started_at": "2026-10-22T06:32:36.532Z",
+      "finished_at": "2026-10-22T06:35:19.226Z",
+      "run_id": "orch:1d6ba603-c153-5037-85de-c17cb3efef1f",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; saved-attempt recovery regressions passed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run gateway recovery fault matrix for pending repair and report attempts",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_shared_lifecycle_recovery.py",
+        "modules/gateway/tests/orchestration/test_report_dispatch.py",
+        "modules/gateway/tests/orchestration/test_shared_review_recovery.py"
+      ],
+      "note": "All three suites passed in the final combined run.",
+      "planStep": {
+        "id": "P3",
+        "title": "Resume interrupted work on its original repository exactly once"
+      },
+      "started_at": "2026-10-22T06:35:19.226Z",
+      "finished_at": "2026-10-22T06:35:19.226Z",
+      "run_id": "orch:1d6ba603-c153-5037-85de-c17cb3efef1f",
+      "attempt": 1,
+      "checkpoint_note": "All three suites passed in the final combined run."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Resume stalled diagnosis and reconcile provider effects on saved assignment",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/diagnose.py"
+      ],
+      "note": "Existing completion retained; legacy connection compatibility repaired. Scheduled provider publication remains untested.",
+      "planStep": {
+        "id": "P3",
+        "title": "Resume interrupted work on its original repository exactly once"
+      },
+      "commits": [
+        "6975b83"
+      ],
+      "started_at": "2026-10-22T06:35:19.226Z",
+      "finished_at": "2026-10-22T06:37:50.945Z",
+      "run_id": "orch:1d6ba603-c153-5037-85de-c17cb3efef1f",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; legacy connection compatibility repaired. Scheduled provider publication remains untested."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run gateway diagnosis restart integration scenario with mutated global setting",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_diagnose.py"
+      ],
+      "note": "Diagnosis suite passed, including legacy and Product-bound restart cases; no live publication claim.",
+      "planStep": {
+        "id": "P3",
+        "title": "Resume interrupted work on its original repository exactly once"
+      },
+      "started_at": "2026-10-22T06:37:50.945Z",
+      "finished_at": "2026-10-22T06:37:50.945Z",
+      "run_id": "orch:1d6ba603-c153-5037-85de-c17cb3efef1f",
+      "attempt": 1,
+      "checkpoint_note": "Diagnosis suite passed, including legacy and Product-bound restart cases; no live publication claim."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Retain access, supersession and repair-budget holds during continuation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/pr_bindings.py",
+        "modules/gateway/src/orchestration/review_cycle_dispatch.py",
+        "modules/gateway/src/orchestration/shared_policy.py",
+        "modules/gateway/src/orchestration/shared_cycle.py"
+      ],
+      "note": "Existing completion retained; recovery before child provisioning still rechecks current authority and finite limits.",
+      "planStep": {
+        "id": "P4",
+        "title": "Preserve authority and finite limits while refusing stale work"
+      },
+      "commits": [
+        "02c78eb"
+      ],
+      "started_at": "2026-10-22T06:37:50.945Z",
+      "finished_at": "2026-10-22T06:43:54.556Z",
+      "run_id": "orch:1d6ba603-c153-5037-85de-c17cb3efef1f",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; recovery before child provisioning still rechecks current authority and finite limits."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run gateway authority and repair-budget regression tests",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_review_cycle.py",
+        "modules/gateway/tests/orchestration/test_shared_cycle.py"
+      ],
+      "note": "Both suites passed in the final combined run.",
+      "planStep": {
+        "id": "P4",
+        "title": "Preserve authority and finite limits while refusing stale work"
+      },
+      "started_at": "2026-10-22T06:43:54.556Z",
+      "finished_at": "2026-10-22T06:43:54.556Z",
+      "run_id": "orch:1d6ba603-c153-5037-85de-c17cb3efef1f",
+      "attempt": 1,
+      "checkpoint_note": "Both suites passed in the final combined run."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Connect typed holds to report and diagnosis continuation entry points",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/report_dispatch.py",
+        "modules/gateway/src/orchestration/diagnose.py",
+        "modules/gateway/src/orchestration/pr_bindings.py",
+        "modules/gateway/src/orchestration/shared_policy.py",
+        "modules/gateway/src/orchestration/recovery_checkpoint.py"
+      ],
+      "note": "Existing completion retained; typed refusal regressions passed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Preserve authority and finite limits while refusing stale work"
+      },
+      "commits": [
+        "cea5ca9"
+      ],
+      "started_at": "2026-10-22T06:43:54.556Z",
+      "finished_at": "2026-10-22T06:55:46.797Z",
+      "run_id": "orch:1d6ba603-c153-5037-85de-c17cb3efef1f",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; typed refusal regressions passed."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run gateway integration scenario for superseded, revoked and exhausted continuation",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_diagnose.py",
+        "modules/gateway/tests/orchestration/test_shared_lifecycle_recovery.py",
+        "modules/gateway/tests/orchestration/test_shared_review_recovery.py"
+      ],
+      "note": "All three suites passed in the final combined run without skips.",
+      "planStep": {
+        "id": "P4",
+        "title": "Preserve authority and finite limits while refusing stale work"
+      },
+      "started_at": "2026-10-22T06:55:46.797Z",
+      "finished_at": "2026-10-22T06:55:46.797Z",
+      "run_id": "orch:1d6ba603-c153-5037-85de-c17cb3efef1f",
+      "attempt": 1,
+      "checkpoint_note": "All three suites passed in the final combined run without skips."
+    },
+    {
+      "id": "repair-format-c1",
+      "kind": "code",
+      "criterion": "Required Gateway CI formatting",
+      "title": "Correct pinned Ruff formatting without changing behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/delivery_adoption.py",
+        "modules/gateway/tests/orchestration/test_pr_bindings.py",
+        "modules/gateway/tests/orchestration/test_review_cycle.py"
+      ],
+      "note": "Prior formatting repair retained; final full gateway Ruff checks passed.",
+      "planStep": {
+        "id": "P5",
+        "title": "Restore required formatting and preserve the prepared base merge"
+      },
+      "started_at": "2026-10-22T07:10:53.509Z",
+      "finished_at": "2026-10-22T07:10:53.509Z",
+      "run_id": "f3834fae-b277-5101-b539-dcca47862848",
+      "attempt": 1,
+      "checkpoint_note": "Prior formatting repair retained; final full gateway Ruff checks passed."
+    },
+    {
+      "id": "repair-format-t1",
+      "kind": "test",
+      "criterion": "Required Gateway CI formatting and merge compatibility",
+      "title": "Verify formatting repairs and preserved story and base behavior",
+      "status": "done",
+      "covers": [
+        "repair-format-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_delivery_adoption.py",
+        "modules/gateway/tests/orchestration/test_pr_bindings.py",
+        "modules/gateway/tests/orchestration/test_review_cycle.py",
+        "modules/gateway/tests/proxy/test_format_translator.py"
+      ],
+      "note": "Prior 619-test verification retained. The new prepared merge preserves 22 story files and 45 incoming base files without overlap or unresolved conflicts.",
+      "planStep": {
+        "id": "P5",
+        "title": "Restore required formatting and preserve the prepared base merge"
+      },
+      "started_at": "2026-10-22T07:10:53.509Z",
+      "finished_at": "2026-10-22T07:10:53.509Z",
+      "run_id": "f3834fae-b277-5101-b539-dcca47862848",
+      "attempt": 1,
+      "checkpoint_note": "Prior 619-test verification retained. The new prepared merge preserves 22 story files and 45 incoming base files without overlap or unresolved conflicts."
+    },
+    {
+      "id": "repair-legacy-c1",
+      "kind": "code",
+      "criterion": "AC-01, AC-03, AC-04; amendment scheduling CI failure",
+      "title": "Preserve supported legacy repository assignments without weakening verified connections",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/accepted_node.py",
+        "modules/gateway/src/orchestration/pr_bindings.py",
+        "modules/gateway/src/orchestration/protected_dispatch_recovery.py",
+        "modules/gateway/src/orchestration/delivery_adoption.py",
+        "modules/gateway/src/orchestration/merge_evidence.py",
+        "modules/gateway/src/orchestration/diagnose.py"
+      ],
+      "note": "Distinguishes legacy null-connection plans from Product-bound or connection-bound assignments. Keeps recorded installation, repository, issue and attempt checks; missing required connections remain refusals.",
+      "planStep": {
+        "id": "P6",
+        "title": "Preserve legacy repository continuations and stabilize timeout verification"
+      },
+      "started_at": "2026-10-22T07:47:34.146Z",
+      "finished_at": "2026-10-22T07:47:34.146Z",
+      "run_id": "f3834fae-b277-5101-b539-dcca47862848",
+      "attempt": 1,
+      "checkpoint_note": "Distinguishes legacy null-connection plans from Product-bound or connection-bound assignments. Keeps recorded installation, repository, issue and attempt checks; missing required connections remain refusals."
+    },
+    {
+      "id": "repair-legacy-t1",
+      "kind": "test",
+      "criterion": "AC-01, AC-03, AC-04; amendment scheduling CI failure",
+      "title": "Verify legacy continuation and refusal of changed or incomplete assignments",
+      "status": "done",
+      "covers": [
+        "repair-legacy-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_amendment_scheduling.py",
+        "modules/gateway/tests/orchestration/test_pr_bindings.py",
+        "modules/gateway/tests/orchestration/test_delivery_adoption.py",
+        "modules/gateway/tests/orchestration/test_merge_evidence.py",
+        "modules/gateway/tests/orchestration/test_diagnose.py"
+      ],
+      "note": "Reproduced the amendment failure before repair. Added legacy success and identity/connection/Product refusal cases; all passed in the final combined run.",
+      "planStep": {
+        "id": "P6",
+        "title": "Preserve legacy repository continuations and stabilize timeout verification"
+      },
+      "started_at": "2026-10-22T07:47:34.146Z",
+      "finished_at": "2026-10-22T07:47:34.146Z",
+      "run_id": "f3834fae-b277-5101-b539-dcca47862848",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the amendment failure before repair. Added legacy success and identity/connection/Product refusal cases; all passed in the final combined run."
+    },
+    {
+      "id": "repair-jira-t1",
+      "kind": "test",
+      "criterion": "Required Gateway CI timeout test",
+      "title": "Verify stalled-response timeout and cleanup without a startup timing race",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/internal/test_jira_provider.py"
+      ],
+      "note": "Reproduced premature expiry with a 20 ms setup delay. The revised test expires a real asyncio timeout after streaming begins and retains expiry, one-read, one-request and closed-stream assertions. Production timeout is unchanged.",
+      "planStep": {
+        "id": "P6",
+        "title": "Preserve legacy repository continuations and stabilize timeout verification"
+      },
+      "started_at": "2026-10-22T07:47:34.146Z",
+      "finished_at": "2026-10-22T07:47:34.146Z",
+      "run_id": "f3834fae-b277-5101-b539-dcca47862848",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced premature expiry with a 20 ms setup delay. The revised test expires a real asyncio timeout after streaming begins and retains expiry, one-read, one-request and closed-stream assertions. Production timeout is unchanged."
+    },
+    {
+      "id": "repair-recovery-c1",
+      "kind": "code",
+      "criterion": "AC-03, AC-04; protected and retained recovery CI failures",
+      "title": "Revalidate saved recovery before child credentials have been provisioned",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/review_cycle_dispatch.py"
+      ],
+      "note": "Uses the existing verified recovery protocol when the saved child has no protected execution yet. Binding, parent authority, claim generation, policy and limits remain checked; provisioned children retain direct authority validation.",
+      "planStep": {
+        "id": "P7",
+        "title": "Resume authorized work interrupted before worker credentials exist"
+      },
+      "started_at": "2026-10-22T07:47:34.146Z",
+      "finished_at": "2026-10-22T07:47:34.146Z",
+      "run_id": "f3834fae-b277-5101-b539-dcca47862848",
+      "attempt": 1,
+      "checkpoint_note": "Uses the existing verified recovery protocol when the saved child has no protected execution yet. Binding, parent authority, claim generation, policy and limits remain checked; provisioned children retain direct authority validation."
+    },
+    {
+      "id": "repair-recovery-t1",
+      "kind": "test",
+      "criterion": "AC-03, AC-04; recovery and concurrency CI failures",
+      "title": "Verify single-attempt replay, authority refusals and persisted-binding concurrency",
+      "status": "done",
+      "covers": [
+        "repair-recovery-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_protected_developer_recovery.py",
+        "modules/gateway/tests/orchestration/test_retained_work_recovery.py",
+        "modules/gateway/tests/orchestration/test_shared_policy.py",
+        "modules/gateway/tests/orchestration/test_released_reviewer_recovery.py"
+      ],
+      "note": "All four newly reported failures reproduced and passed after repair. Added refusal checks for budget exhaustion, parent revocation, claim-generation change and binding-revision change before provisioning. Corrected the concurrency fixture to persist its PR binding. All suites passed in the final 1,160-test run.",
+      "planStep": {
+        "id": "P7",
+        "title": "Resume authorized work interrupted before worker credentials exist"
+      },
+      "started_at": "2026-10-22T07:47:34.146Z",
+      "finished_at": "2026-10-22T07:47:34.146Z",
+      "run_id": "f3834fae-b277-5101-b539-dcca47862848",
+      "attempt": 1,
+      "checkpoint_note": "All four newly reported failures reproduced and passed after repair. Added refusal checks for budget exhaustion, parent revocation, claim-generation change and binding-revision change before provisioning. Corrected the concurrency fixture to persist its PR binding. All suites passed in the final 1,160-test run."
+    }
+  ]
+}

@@ -29,6 +29,8 @@ a real server; SQLite proves semantics only, for the reasons
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import event, select
@@ -43,6 +45,7 @@ from src.orchestration.models import (
     DecisionKind,
     NodeKind,
     NodeState,
+    OrchestrationAcceptedPlan,
     OrchestrationDecision,
     OrchestrationFlow,
     OrchestrationNode,
@@ -57,6 +60,7 @@ from src.orchestration.pr_bindings import (
     active_bindings_for_flow,
     binding_summary,
     completion_candidate,
+    continuation_binding_hold,
     evidence_for_binding,
     hold_explanation,
     recover_binding,
@@ -133,6 +137,8 @@ async def _story(
     issue: int = ISSUE,
     dispatch_attempt: int | None = None,
     run_id: str | None = None,
+    accepted: bool = False,
+    dispatch_repository_id: int | None = None,
 ) -> tuple[OrchestrationNode, str]:
     """A dispatched story: flow + node + its `NODE_DISPATCHED` decision.
 
@@ -153,6 +159,9 @@ async def _story(
         state=NodeState.AWAITING_MERGE.value,
         title="Implement the thing",
         issue_ref=str(issue),
+        repository_identity=repo if accepted else None,
+        provider_repository_id=OTHER_REPO_ID if accepted else None,
+        repository_connection={"installation_id": 7777} if accepted else None,
         attempts=attempts,
     )
     session.add(node)
@@ -174,6 +183,22 @@ async def _story(
                     "repo": repo,
                     "issue": issue,
                     "pr_binding_required": True,
+                    **(
+                        {
+                            "provider_repository_id": OTHER_REPO_ID,
+                            "installation_id": 7777,
+                            "assignment": {
+                                "repo": repo,
+                                "issue": issue,
+                                "flow_id": flow.id,
+                                "provider_repository_id": OTHER_REPO_ID,
+                                "installation_id": 7777,
+                            },
+                        }
+                        if accepted
+                        else {}
+                    ),
+                    **({"provider_repository_id": dispatch_repository_id} if dispatch_repository_id is not None else {}),
                 }
             ),
         )
@@ -340,6 +365,113 @@ async def test_pr_from_another_repository_is_refused(session):
     with pytest.raises(BindingError) as exc:
         await _bind(session, story, pr=_pr(repo=OTHER_REPO, repo_id=OTHER_REPO_ID))
     assert exc.value.code is BindingRefusal.REPOSITORY_MISMATCH
+
+
+async def test_accepted_story_uses_frozen_installation_and_repository_id(session):
+    _, run_id = await _story(session, repo=OTHER_REPO, accepted=True)
+    target = await resolve_registration_target(session, run_id=run_id)
+    assert target.installation_id == 7777
+    with pytest.raises(BindingError) as wrong:
+        await register_binding(session, target=target, pr=_pr(repo=OTHER_REPO), actor_id=SERVICE, actor_kind=ActorKind.SERVICE)
+    assert wrong.value.code is BindingRefusal.REPOSITORY_MISMATCH
+    binding, created = await register_binding(
+        session, target=target, pr=_pr(repo=OTHER_REPO, repo_id=OTHER_REPO_ID), actor_id=SERVICE, actor_kind=ActorKind.SERVICE
+    )
+    assert created and binding.installation_id == 7777 and binding.provider_repository_id == OTHER_REPO_ID
+
+
+@pytest.mark.parametrize("operation", ["register", "recover"])
+async def test_legacy_named_repository_retains_dispatched_installation(session, operation):
+    node, run_id = await _story(session, repo=OTHER_REPO, accepted=True)
+    node.repository_connection = None
+    await session.flush()
+    pr = _pr(repo=OTHER_REPO, repo_id=OTHER_REPO_ID)
+    if operation == "register":
+        target = await resolve_registration_target(session, run_id=run_id)
+        assert target.installation_id == 7777
+        binding, _ = await register_binding(session, target=target, pr=pr, actor_id=SERVICE, actor_kind=ActorKind.SERVICE)
+    else:
+        with pytest.raises(BindingError) as wrong:
+            await recover_binding(session, org_id=ORG_A, node_id=node.id, pr=pr, installation_id=4242, actor_id="operator", reason="recover")
+        assert wrong.value.code is BindingRefusal.REPOSITORY_MISMATCH
+        binding = await recover_binding(session, org_id=ORG_A, node_id=node.id, pr=pr, installation_id=7777, actor_id="operator", reason="recover")
+    assert (binding.repo, binding.provider_repository_id, binding.installation_id) == (OTHER_REPO, OTHER_REPO_ID, 7777)
+    assert json.loads(binding.accepted_scope)["node"]["issue_ref"] == str(ISSUE)
+
+
+@pytest.mark.parametrize("change", ["repository", "issue", "connection", "product", "product_plan", "accepted_connection"])
+async def test_legacy_repository_compatibility_does_not_bypass_assignment_guards(session, change):
+    node, run_id = await _story(session, repo=OTHER_REPO, accepted=True)
+    target = await resolve_registration_target(session, run_id=run_id)
+    node.repository_connection = None
+    if change == "repository":
+        node.provider_repository_id = REPO_ID
+    elif change == "issue":
+        node.issue_ref = str(ISSUE + 1)
+    elif change == "connection":
+        node.repository_connection = {"installation_id": 4242}
+    elif change == "product":
+        (await session.get(OrchestrationFlow, node.flow_id)).product_id = "fictional-product"
+    else:
+        flow = await session.get(OrchestrationFlow, node.flow_id)
+        session.add(
+            OrchestrationAcceptedPlan(
+                org_id=ORG_A,
+                flow_id=flow.id,
+                version=1,
+                plan_hash="a" * 64,
+                plan_document={
+                    "product_id": "fictional-product" if change == "product_plan" else None,
+                    "nodes": [
+                        {
+                            "address": f"{flow.slug}/{node.epic_ref}/{node.wave_ref}/{node.node_ref}",
+                            "repository_connection": None if change == "product_plan" else {"installation_id": 7777},
+                        }
+                    ],
+                },
+            )
+        )
+    await session.flush()
+    with pytest.raises(BindingError) as resolved:
+        await resolve_registration_target(session, run_id=run_id)
+    assert resolved.value.code is BindingRefusal.REPOSITORY_MISMATCH
+    with pytest.raises(BindingError) as registered:
+        await register_binding(session, target=target, pr=_pr(repo=OTHER_REPO, repo_id=OTHER_REPO_ID), actor_id=SERVICE, actor_kind=ActorKind.SERVICE)
+    assert registered.value.code is BindingRefusal.REPOSITORY_MISMATCH
+    assert await session.scalar(select(OrchestrationPullRequestBinding)) is None
+
+
+@pytest.mark.parametrize("revoked", [False, True])
+async def test_legacy_named_repository_continuation_checks_saved_identity_and_owner(session, monkeypatch, revoked):
+    from src.admin.installations.resolver import OwnerState
+
+    node, run_id = await _story(session, repo=OTHER_REPO, accepted=True)
+    node.repository_connection = None
+    await session.flush()
+    binding, _ = await _bind(session, (node, run_id), pr=_pr(repo=OTHER_REPO, repo_id=OTHER_REPO_ID))
+    contract = SimpleNamespace(
+        node=SimpleNamespace(repository_identity=OTHER_REPO, provider_repository_id=OTHER_REPO_ID, repository_connection=None, issue_ref=str(ISSUE))
+    )
+    monkeypatch.setattr("src.orchestration.accepted_node.accepted_node_contract", AsyncMock(return_value=contract))
+    owner = AsyncMock(return_value=(None if revoked else SimpleNamespace(tenant_id=ORG_A), OwnerState.RESOLVED))
+    monkeypatch.setattr("src.admin.installations.resolver.resolve_installation_owner", owner)
+    assert await continuation_binding_hold(session, node, binding) == ("repository_connection_unavailable" if revoked else None)
+    assert owner.await_args.args == (7777,)
+
+
+async def test_colliding_pr_numbers_bind_only_to_their_dispatched_repository(session):
+    story_a = await _story(session, dispatch_repository_id=REPO_ID)
+    story_b = await _story(session, issue=ISSUE + 1, repo=OTHER_REPO, accepted=True)
+    bound_b, created = await _bind(session, story_b, pr=_pr(repo=OTHER_REPO, repo_id=OTHER_REPO_ID, node_id="PR_story_b"))
+    assert created and bound_b.pr_number == PR_NUMBER
+    with pytest.raises(BindingError) as wrong:
+        await _bind(session, story_a, pr=_pr(repo=REPO, repo_id=OTHER_REPO_ID, node_id="PR_story_b"))
+    assert wrong.value.code is BindingRefusal.REPOSITORY_MISMATCH
+    assert story_a[0].state == NodeState.AWAITING_MERGE.value
+    rows = (await session.scalars(select(OrchestrationPullRequestBinding))).all()
+    assert len(rows) == 1 and rows[0].id == bound_b.id
+    bound_a, created = await _bind(session, story_a, pr=_pr(repo_id=REPO_ID, node_id="PR_story_a"))
+    assert created and bound_a.pr_number == bound_b.pr_number and bound_a.provider_repository_id != bound_b.provider_repository_id
 
 
 async def test_one_pr_cannot_implement_two_stories(session):

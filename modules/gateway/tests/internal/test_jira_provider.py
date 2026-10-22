@@ -432,23 +432,30 @@ async def test_transport_exceptions_never_expose_tokens_or_retry(wire, problem):
 
 
 async def test_total_timeout_bounds_a_response_that_never_finishes(wire, monkeypatch):
+    deadline = None
+
     class Stalled(Chunks):
         async def __aiter__(self):
             self.reads += 1
+            assert deadline is not None
+            deadline.reschedule(asyncio.get_running_loop().time())
             await asyncio.Event().wait()
             yield b"never reached"
 
     timeout = asyncio.timeout
 
     def bounded_timeout(seconds):
+        nonlocal deadline
         assert seconds == 15
-        return timeout(0.01)
+        deadline = timeout(None)
+        return deadline
 
     monkeypatch.setattr(jira.asyncio, "timeout", bounded_timeout)
     stream = Stalled([])
     with pytest.raises(HTTPException) as error:
         await read(wire, httpx.Response(200, stream=stream))
     assert_error(error, "jira_transport_unavailable", 503)
+    assert deadline.expired()
     assert stream.reads == 1 and stream.closed
     assert len(wire.requests) == 1
 

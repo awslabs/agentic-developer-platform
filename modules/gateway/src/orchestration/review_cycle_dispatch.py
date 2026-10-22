@@ -32,7 +32,7 @@ from .execution_store import load_execution
 from .genesis import resolve_engine_genesis
 from .models import OrchestrationAction, OrchestrationDecision, OrchestrationFlow, OrchestrationNode, OrchestrationWorkClaim
 from .policy_admission import SpendObservation, authorize_node_dispatch, load_in_force_policy, resolve_authorization_context
-from .pr_bindings import active_binding_for_node, binding_scope_matches
+from .pr_bindings import active_binding_for_node, binding_scope_matches, continuation_binding_hold
 from .review_cycle import DISPATCH_KIND, CycleBlockedError, CycleObservation, block
 from .run_store import EngineRunStore
 from .stage_attempts import stage_attempts
@@ -340,6 +340,11 @@ class ReviewCycleServices:
         return raw, grant, inputs, principal, meter, auth
 
     async def authorize(self, session, context, node, binding, run_id, action, *, reserve=False, recovery_decision_id=None):
+        hold = await continuation_binding_hold(session, node, binding)
+        if hold:
+            raise CycleBlockedError(
+                hold, BlockCode.AUTHORITY_UNVERIFIABLE if hold == "repository_connection_unavailable" else BlockCode.HUMAN_INPUT_REQUIRED
+            )
         recovery = {"recovery_decision_id": recovery_decision_id} if recovery_decision_id else {}
         raw, grant, inputs, principal, meter, auth = await self.authority_context(session, context, node, binding, run_id, action, **recovery)
         flow = await session.get(OrchestrationFlow, node.flow_id)
@@ -680,7 +685,7 @@ class ReviewCycleServices:
     async def prepare(self, context, effect):
         cfg = self.config or DispatchPassConfig.from_env()
         detail = effect.intent.detail
-        if not cfg.configured or cfg.repo != detail["repo"]:
+        if not cfg.configured:
             raise CycleBlockedError("dispatch_configuration_unavailable", BlockCode.CREDENTIAL_UNAVAILABLE)
         run_id = continuation_run_id(effect.intent.operation_key)
         async with self.factory() as session:
@@ -717,11 +722,31 @@ class ReviewCycleServices:
                 or binding.id != detail["binding_id"]
                 or binding.accepted_scope != detail["accepted_scope"]
                 or binding.revision != detail["binding_revision"]
+                or binding.repo != detail["repo"]
             ):
                 raise CycleBlockedError("bound_pr_or_scope_changed", BlockCode.HUMAN_INPUT_REQUIRED)
             old = await session.get(OrchestrationDecision, receipt_id(action.operation_key))
             recovery_id = detail.get("developer_recovery_decision_id")
             if old is not None:
+                claim = await session.get(OrchestrationWorkClaim, context.identity.claim_id, populate_existing=True)
+                if claim is None or claim.active_run_id not in {detail["active_run_id"], run_id}:
+                    raise CycleBlockedError("active_claim_changed", BlockCode.OWNERSHIP_LOST)
+                if recovery_id and await self.protected(node.org_id, claim.active_run_id) is None:
+                    hold = await continuation_binding_hold(session, node, binding)
+                    if hold:
+                        raise CycleBlockedError(
+                            hold, BlockCode.AUTHORITY_UNVERIFIABLE if hold == "repository_connection_unavailable" else BlockCode.HUMAN_INPUT_REQUIRED
+                        )
+                else:
+                    await self.authorize(
+                        session,
+                        context,
+                        node,
+                        binding,
+                        claim.active_run_id,
+                        effect.action,
+                        recovery_decision_id=recovery_id if claim.active_run_id == detail["active_run_id"] else None,
+                    )
                 saved = json.loads(old.reason)
                 # Only this trusted producer may replay this action's receipt.
                 if old.org_id != node.org_id or old.actor_id != ACTOR or saved.get("run_id") != run_id:
@@ -846,7 +871,7 @@ class ReviewCycleServices:
                 graph_address=graph_address(node, flow_slug=flow.slug),
                 installation_id=binding.installation_id,
                 issue=int(str(node.issue_ref).lstrip("#")),
-                config=replace(cfg, persona=persona),
+                config=replace(cfg, repo=binding.repo, persona=persona),
                 user_id=principal,
                 cognito_sub=cognito_sub,
             )

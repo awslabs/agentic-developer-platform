@@ -115,6 +115,12 @@ async def prepare_recovery(session, *, org_id, node_id, actor_id, actor_role, re
     binding = await active_binding_for_node(session, org_id=org_id, node_id=node_id, attempt=node.attempts)
     if binding is None or not binding_scope_matches(binding, node):
         raise CycleBlockedError("bound_delivery_missing")
+    if (
+        report.repo != binding.repo
+        or report.installation_id != binding.installation_id
+        or report.provider_repository_id != binding.provider_repository_id
+    ):
+        raise CycleBlockedError("report_assignment_changed")
     # Evaluate the proposed restoration in preview without writing graph state.
     proposed = SimpleNamespace(**{k: v for k, v in node.__dict__.items() if not k.startswith("_")})
     proposed.state = "running"
@@ -128,6 +134,7 @@ async def prepare_recovery(session, *, org_id, node_id, actor_id, actor_role, re
         remote.head_sha != request.expected_head_sha
         or remote.provider_repository_id != binding.provider_repository_id
         or remote.provider_pr_node_id != binding.provider_pr_node_id
+        or remote.repo.casefold() != binding.repo.casefold()
     ):
         raise CycleBlockedError("current_pr_changed")
     checkpoint_key = str(uuid5(NAMESPACE_URL, f"stalled-pr:{org_id}:{node.id}:{report.run_id}"))

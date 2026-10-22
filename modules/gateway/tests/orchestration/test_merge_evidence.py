@@ -27,7 +27,13 @@ from src.orchestration.merge_evidence import (
     evaluate_observation,
     evaluate_required_checks,
 )
-from src.orchestration.models import OrchestrationAcceptedPlan, OrchestrationNode, OrchestrationPullRequestBinding, OrchestrationWorkClaim
+from src.orchestration.models import (
+    OrchestrationAcceptedPlan,
+    OrchestrationFlow,
+    OrchestrationNode,
+    OrchestrationPullRequestBinding,
+    OrchestrationWorkClaim,
+)
 from src.orchestration.results import GitHubEvidenceSource
 from src.orchestration.review_evidence import require_verified_state, validate_review_result
 from tests.orchestration.test_review_evidence import _all_refs
@@ -778,6 +784,28 @@ async def test_public_adapter_reloads_r1_claim_policy_and_mints_only_scoped_read
     assert len(merge_subject.calls) == 11
 
 
+@pytest.mark.parametrize("foreign", ["repository_name", "repository_id", "pr_node_id", "pr_number"])
+async def test_equal_number_foreign_review_cannot_make_story_merge_ready(sessions, merge_subject, foreign):
+    result = merge_subject.evidence.result
+    if foreign == "repository_name":
+        result = result.model_copy(update={"repository": result.repository.model_copy(update={"repo": "fictional/story-b"})})
+    elif foreign == "repository_id":
+        result = result.model_copy(update={"repository": result.repository.model_copy(update={"provider_repository_id": 987})})
+    elif foreign == "pr_node_id":
+        result = result.model_copy(update={"subject": result.subject.model_copy(update={"provider_pr_node_id": "PR_foreign"})})
+    else:
+        result = result.model_copy(update={"subject": result.subject.model_copy(update={"pr_number": 13})})
+    foreign_review = replace(merge_subject.evidence, result=result)
+    eligibility = await invoke_subject(sessions, merge_subject, review=foreign_review)
+    assert eligibility.reasons == (EligibilityReason.SCOPE_CHANGED,)
+    merge_subject.mint.assert_not_called()
+    async with sessions() as session:
+        binding = (await session.scalars(select(OrchestrationPullRequestBinding))).one()
+        node = (await session.scalars(select(OrchestrationNode))).one()
+        assert binding.id == merge_subject.row.id and binding.head_sha == merge_subject.row.head_sha
+        assert node.state == "running"
+
+
 async def test_public_adapter_accepts_verified_reviewer_run_without_formal_github_approval(sessions, merge_subject):
     data = merge_subject.data
     data["reviews"] = []
@@ -785,6 +813,76 @@ async def test_public_adapter_accepts_verified_reviewer_run_without_formal_githu
     data["graphql"]["data"]["repository"]["pullRequest"]["reviewDecision"] = None
     result = await invoke_subject(sessions, merge_subject)
     assert result.eligible, result
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_product_story_repair_requires_fresh_review_on_accepted_repository(sessions, merge_subject, monkeypatch, legacy):
+    row = merge_subject.row
+    connection = SimpleNamespace(installation_id=INSTALLATION, model_dump=lambda **kwargs: {"installation_id": INSTALLATION})
+    contract = SimpleNamespace(
+        node=SimpleNamespace(
+            repository_identity=row.repo,
+            provider_repository_id=row.provider_repository_id,
+            repository_connection=connection,
+        ),
+        repository_ids={row.repo},
+    )
+    monkeypatch.setattr("src.orchestration.accepted_node.accepted_node_contract", AsyncMock(return_value=contract))
+    verifier = AsyncMock(return_value=SimpleNamespace(full_name=row.repo, repository_id=row.provider_repository_id, installation_id=INSTALLATION))
+    monkeypatch.setattr("src.orchestration.repository_binding.resolve_story_repository", verifier)
+    monkeypatch.setattr(
+        "src.orchestration.dispatch_pass.resolve_installation_id", AsyncMock(return_value=INSTALLATION if legacy else INSTALLATION + 1)
+    )
+    repaired_head = "c" * 40
+    async with sessions() as session:
+        flow = (await session.scalars(select(OrchestrationFlow))).one()
+        flow.product_id = None if legacy else "fictional-product"
+        node = (await session.scalars(select(OrchestrationNode))).one()
+        node.repository_identity = row.repo
+        node.provider_repository_id = row.provider_repository_id
+        node.repository_connection = None if legacy else connection.model_dump()
+        node.issue_ref = "5290"
+        row = (await session.scalars(select(OrchestrationPullRequestBinding))).one()
+        row.head_sha = repaired_head
+        row.accepted_scope = json.dumps({"node": {"kind": node.kind, "issue_ref": node.issue_ref, "title": node.title}})
+        await session.commit()
+    stale = await invoke_subject(sessions, merge_subject)
+    assert stale.reasons == (EligibilityReason.HEAD_CHANGED,)
+    merge_subject.mint.assert_not_called()
+
+    doc = deepcopy(APPROVE)
+    doc["scope"].update(
+        flow_id=merge_subject.story["flow_id"], node_id=merge_subject.story["node_id"], execution_id=merge_subject.story["execution_id"]
+    )
+    doc["lineage"]["author_run_id"] = merge_subject.story["author_run"]
+    doc["subject"]["reviewed_head_sha"] = repaired_head
+    doc["publication"]["published_head_sha"] = repaired_head
+    async with sessions() as session:
+        row = (await session.scalars(select(OrchestrationPullRequestBinding))).one()
+        fresh = validate_review_result(
+            doc,
+            identity=merge_subject.story["identity"],
+            binding=row,
+            flow_id=merge_subject.story["flow_id"],
+            author_run_id=merge_subject.story["author_run"],
+            reviewer_run_id=doc["lineage"]["reviewer_run_id"],
+            execution_id=merge_subject.story["execution_id"],
+            actual_head_sha=repaired_head,
+            trusted_artifact_refs=_all_refs(doc),
+        )
+        require_verified_state(fresh)
+    merge_subject.data["pr"]["head"]["sha"] = repaired_head
+    merge_subject.data["checks"]["check_runs"][0]["head_sha"] = repaired_head
+    merge_subject.data["reviews"][0]["commit_id"] = repaired_head
+    merge_subject.data["graphql"]["data"]["repository"]["pullRequest"]["headRefOid"] = repaired_head
+    result = await invoke_subject(sessions, merge_subject, review=fresh)
+    assert result.eligible, result
+    if legacy:
+        verifier.assert_not_awaited()
+    else:
+        assert verifier.await_args.kwargs["repository_id"] == row.provider_repository_id
+        assert verifier.await_args.kwargs["installation_id"] == INSTALLATION
+    assert merge_subject.mint.await_args.args[2] == INSTALLATION
 
 
 @pytest.mark.parametrize("change", ["revoked", "missing_context", "stale_context", "human_gate", "unknown_spend", "unknown_scope", "wrong_tenant"])

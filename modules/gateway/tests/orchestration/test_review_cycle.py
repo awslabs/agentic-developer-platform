@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -75,6 +75,7 @@ async def cycle(pg_url, store, monkeypatch, request):  # noqa: F811
     plan_version = getattr(request, "param", {}).get("plan_version", 1)
     claim_generation = getattr(request, "param", {}).get("claim_generation", 5)
     node_attempt = getattr(request, "param", {}).get("node_attempt", 1)
+    story_repo = getattr(request, "param", {}).get("repo", REPO)
     policy = ExecutionPolicy(
         schema_version=2 if delivery else 1,
         user_credentials={
@@ -90,7 +91,7 @@ async def cycle(pg_url, store, monkeypatch, request):  # noqa: F811
         principal_id="human",
         policy_id="policy",
         policy_hash="b" * 64,
-        repository_ids=[REPO],
+        repository_ids=[story_repo],
         allowed_actions=[Action.DEVELOP, Action.REVIEW, Action.REPAIR, Action.MERGE] + ([Action.DEPLOY] if delivery else []),
         environment_connection_ids=["delivery-connection"] if delivery else [],
         expires_at=now + timedelta(days=1),
@@ -144,7 +145,7 @@ async def cycle(pg_url, store, monkeypatch, request):  # noqa: F811
             run_id=root,
             provider_repository_id=123,
             provider_pr_node_id="PR_cycle",
-            repo=REPO,
+            repo=story_repo,
             pr_number=77,
             installation_id=42,
             head_sha=HEAD,
@@ -170,7 +171,7 @@ async def cycle(pg_url, store, monkeypatch, request):  # noqa: F811
         KeySchema=[{"AttributeName": "event_id", "KeyType": "HASH"}, {"AttributeName": "arrived_at", "KeyType": "RANGE"}],
         AttributeDefinitions=[{"AttributeName": "event_id", "AttributeType": "S"}, {"AttributeName": "arrived_at", "AttributeType": "S"}],
     )
-    config = DispatchPassConfig(queue_url="https://sqs.test/cycle.fifo", repo=REPO)
+    config = DispatchPassConfig(queue_url="https://sqs.test/cycle.fifo", repo=story_repo)
     envelope = _build_envelope(
         node=node, genesis=genesis, graph_address="cycle/E1/W1/N1", installation_id=42, issue=43, config=config, user_id="human", cognito_sub="sub"
     )
@@ -242,7 +243,7 @@ async def cycle(pg_url, store, monkeypatch, request):  # noqa: F811
     ctx.reserve = reserve
 
     async def provider(**kwargs):
-        return PullRequestIdentity(123, "PR_cycle", REPO, 77, ctx.head)
+        return PullRequestIdentity(123, "PR_cycle", story_repo, 77, ctx.head)
 
     monkeypatch.setattr("src.orchestration.pr_identity.resolve_pr_identity", provider)
 
@@ -354,6 +355,27 @@ async def legacy_delivery(ctx):
                     .execution_options(synchronize_session=False)
                 )
         await db.commit()
+
+
+@pytest.mark.parametrize("cycle", [{"repo": "fictional/story-b"}], indirect=True)
+async def test_repair_review_keeps_story_repository_after_global_change(cycle):
+    ctx = cycle
+    ctx.service.config = replace(ctx.service.config, repo="fictional/platform-a")
+    result = await tick(ctx)
+    assert result.effects_succeeded == 1, result
+    first = ctx.calls[-1]
+    assert first["source_ref"]["repo"] == ctx.binding.repo
+    assert first["source_ref"]["installation_id"] == ctx.binding.installation_id
+    assert first["review_expect"]["flow_id"] == ctx.flow.id
+    await legacy_delivery(ctx)
+    await review(ctx, findings=[{"finding_id": "F1", "summary": "Repair", "evidence_refs": []}])
+    result = await tick(ctx)
+    assert result.effects_succeeded == 1, (result, (await state(ctx))[0].block_detail)
+    repair = ctx.calls[-1]
+    assert repair["source_ref"]["repo"] == ctx.binding.repo
+    assert repair["source_ref"]["provider_repository_id"] == ctx.binding.provider_repository_id
+    assert repair["source_ref"]["installation_id"] == ctx.binding.installation_id
+    assert repair["orchestration"]["flow_id"] == ctx.flow.id
 
 
 async def test_legacy_develop_review_repair_fresh_review_merge_ready(cycle):
@@ -670,6 +692,66 @@ async def test_revocation_after_intent_is_a_typed_block_without_publication(cycl
     assert execution.block_code == "authority_unverifiable"
     assert claim.active_run_id == cycle.root and claim.generation == 5
     assert len(actions) == 1 and node.attempts == 1
+
+
+@pytest.mark.parametrize("failure", ["revoked_connection", "superseded_repository"])
+async def test_accepted_repository_authority_is_rechecked_before_review(cycle, monkeypatch, failure):
+    from src.admin.installations.resolver import OwnerState
+
+    connection = {"provider": "github", "installation_id": 42}
+    async with cycle.factory() as db:
+        node = await db.get(OrchestrationNode, cycle.node.id)
+        node.repository_identity = cycle.binding.repo
+        node.provider_repository_id = 123 if failure == "revoked_connection" else 999
+        node.repository_connection = connection
+        await db.commit()
+    monkeypatch.setattr(
+        "src.orchestration.accepted_node.accepted_node_contract",
+        AsyncMock(
+            return_value=SimpleNamespace(
+                node=SimpleNamespace(
+                    repository_identity=cycle.binding.repo,
+                    provider_repository_id=123,
+                    repository_connection=SimpleNamespace(model_dump=lambda **kwargs: connection),
+                )
+            )
+        ),
+    )
+    owner = AsyncMock(return_value=(None, OwnerState.REVOKED))
+    monkeypatch.setattr("src.admin.installations.resolver.resolve_installation_owner", owner)
+    result = await tick(cycle)
+    execution, claim, node, actions = await state(cycle)
+    assert result.blocked == 1
+    assert execution.block_code == ("authority_unverifiable" if failure == "revoked_connection" else "human_input_required")
+    assert execution.block_detail == ("repository_connection_unavailable" if failure == "revoked_connection" else "bound_pr_or_scope_changed")
+    assert not cycle.calls and not actions and node.attempts == 1 and claim.generation == 5
+    assert owner.await_count == (1 if failure == "revoked_connection" else 0)
+
+
+async def test_committed_dispatch_receipt_cannot_replay_after_budget_exhaustion(cycle):
+    from src.orchestration.execution_runner import ObservationKind, RunnerContext
+    from src.orchestration.review_cycle import CycleBlockedError, CycleObservation
+
+    async def crash(name, context):
+        if name == "after_effect":
+            raise RuntimeError("lost receipt acknowledgement")
+
+    assert (await tick(cycle, checkpoint=crash)).errors == 1
+    execution, claim, node, actions = await state(cycle)
+    assert len(actions) == 1 and len(cycle.calls) == 1
+    context = RunnerContext(cycle.identity, execution, datetime.now(UTC))
+    effect = (
+        ReviewCycleHandler(cycle.factory, cycle.service)
+        .decide(
+            context, CycleObservation(ObservationKind.READY, operation_key=actions[0].operation_key, snapshot={"replay": dict(actions[0].detail)})
+        )
+        .effect
+    )
+    cycle.spend = Decimal(25)
+    with pytest.raises(CycleBlockedError) as refused:
+        await cycle.service.prepare(context, effect)
+    assert refused.value.code.value == "budget_exhausted"
+    assert len(cycle.calls) == 1 and (await state(cycle))[1].generation == claim.generation
 
 
 async def test_timed_out_send_republishes_same_envelope_without_duplicate_admission(cycle):

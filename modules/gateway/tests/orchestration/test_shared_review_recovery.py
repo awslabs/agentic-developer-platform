@@ -32,6 +32,7 @@ async def recovery(shared, monkeypatch):  # noqa: F811
         AsyncMock(
             side_effect=lambda **kw: SimpleNamespace(
                 head_sha=shared.head,
+                repo=shared.binding.repo,
                 provider_repository_id=shared.binding.provider_repository_id,
                 provider_pr_node_id=shared.binding.provider_pr_node_id,
             )
