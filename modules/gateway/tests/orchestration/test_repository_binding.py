@@ -1,11 +1,14 @@
 """Repository selection must not depend on connection ordering or stored lists."""
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 
 from src.admin.installations.resolver import OwnerState
 from src.orchestration import repository_binding
+from src.orchestration.repository_binding import _provider_read as real_provider_read
 
 
 class Connections:
@@ -29,7 +32,7 @@ def provider(monkeypatch):
         if installation_id != expected_installation:
             return None
         repo_id = 1001 if name == "acme/a" else 1002
-        return {"id": repo_id, "full_name": name}, {"account": {"id": installation_id + 100}}
+        return {"id": repo_id, "full_name": name}, {"account": {"id": installation_id + 100}}, {"id": 42, "node_id": f"I_{repo_id}_{issue}"}
 
     monkeypatch.setattr(repository_binding, "resolve_installation_owner", owner)
     monkeypatch.setattr(repository_binding, "_provider_read", read)
@@ -53,6 +56,58 @@ async def test_two_stories_keep_separate_installations_with_unrelated_connection
     with_third = await check(Connections(33, 22, 11))
     assert [(item.repository_id, item.installation_id, item.issue_number) for item in baseline] == [(1001, 11, 42), (1002, 22, 42)]
     assert with_third == baseline
+
+
+@pytest.mark.asyncio
+async def test_link_parent_id_comes_from_verified_provider_issue_readback(provider, monkeypatch):
+    async def issue_response(request):
+        if request.url.path == "/repositories/1001":
+            return httpx.Response(200, json={"id": 1001, "full_name": "acme/a"})
+        if request.url.path == "/repos/acme/a/issues/42":
+            return httpx.Response(
+                200,
+                json={
+                    "id": 32042,
+                    "node_id": "I_ACME_PARENT",
+                    "number": 42,
+                    "repository_url": "https://api.github.com/repos/acme/a",
+                    "html_url": "https://github.com/acme/a/issues/42",
+                },
+            )
+        raise AssertionError(f"unexpected read: {request.url.path}")
+
+    async def mint(*_args, **_kwargs):
+        return "fixture-token", None
+
+    async def installation(_installation_id):
+        return {"account": {"id": 111}}
+
+    calls = []
+    original_client = httpx.AsyncClient
+    transport = httpx.MockTransport(issue_response)
+
+    def client(**kwargs):
+        calls.append(kwargs)
+        return original_client(transport=transport, **kwargs)
+
+    monkeypatch.setattr(repository_binding, "_provider_read", real_provider_read)
+    monkeypatch.setattr(repository_binding, "resolve_tenant_app_credentials", AsyncMock(return_value=(123, "fixture-key")))
+    monkeypatch.setattr(repository_binding, "mint_installation_token_with_expiry", mint)
+    monkeypatch.setattr(repository_binding, "GitHubAppClient", lambda *_args, **_kwargs: SimpleNamespace(get_installation=installation))
+    monkeypatch.setattr(httpx, "AsyncClient", client)
+    parent = await repository_binding.resolve_story_repository(
+        Connections(11),
+        tenant_id="tenant-a",
+        name="acme/a",
+        repository_id=1001,
+        installation_id=11,
+        issue=42,
+        operation="link",
+    )
+    assert (parent.repository_id, parent.installation_id, parent.issue_number) == (1001, 11, 42)
+    assert (parent.issue_id, parent.issue_node_id) == (32042, "I_ACME_PARENT")
+    assert len(calls) == 1
+    assert calls[0]["trust_env"] is False
 
 
 @pytest.mark.asyncio
@@ -120,7 +175,7 @@ async def test_no_connection_and_foreign_selector_expose_no_inventory():
 @pytest.mark.asyncio
 async def test_two_usable_connections_require_reviewed_selection(monkeypatch, provider):
     async def read(_tenant, installation_id, name, repository_id, issue):
-        return {"id": 1001, "full_name": name}, {"account": {"id": installation_id + 100}}
+        return {"id": 1001, "full_name": name}, {"account": {"id": installation_id + 100}}, {"id": 42, "node_id": f"I_1001_{issue}"}
 
     monkeypatch.setattr(repository_binding, "_provider_read", read)
     with pytest.raises(repository_binding.RepositoryBindingError) as caught:

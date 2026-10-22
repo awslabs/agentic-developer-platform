@@ -75,6 +75,7 @@ from .compile import (
     require_unexpired_execution_policy,
     upsert_edges,
     upsert_nodes,
+    verify_planning_references,
 )
 from .models import (
     DecisionKind,
@@ -243,8 +244,12 @@ async def binding_reservations(
 
 def projection_mismatches(flow: OrchestrationFlow, document: dict, nodes: list[OrchestrationNode]) -> list[str]:
     if "product_id" not in document:
-        return ["flow product_id"] if flow.product_id is not None else []
-    mismatches = ["flow product_id"] if flow.product_id != document["product_id"] else []
+        mismatches = ["flow product_id"] if flow.product_id is not None else []
+    else:
+        mismatches = ["flow product_id"] if flow.product_id != document["product_id"] else []
+    for projection in ("origin_ref", "tracker_refs"):
+        if getattr(flow, projection) != document.get(projection):
+            mismatches.append(f"flow {projection}")
     previous = {node["address"]: node for node in document.get("nodes", [])}
     for node in nodes:
         accepted = previous.get(address_of(flow.slug, node))
@@ -451,7 +456,9 @@ async def amend_plan(
     proposal = prepare_execution_policy(proposal, decision=approval, decision_kind=DecisionKind.PLAN_AMENDED)
     legacy_document_hash = legacy_naive_policy_plan_hash(submitted_proposal, decision=approval)
 
+    await verify_planning_references(session, org_id=actor.org_id, proposal=proposal)
     document = proposal.model_dump(mode="json")
+
     document_hash = plan_hash(proposal)
 
     # One savepoint for the whole amendment: the new plan row, the superseded
@@ -592,6 +599,8 @@ async def amend_plan(
         await session.flush()
         flow.title = proposal.title
         flow.product_id = proposal.product_id
+        flow.origin_ref = proposal.origin_ref.model_dump(mode="json") if proposal.origin_ref else None
+        flow.tracker_refs = [ref.model_dump(mode="json") for ref in proposal.tracker_refs] if proposal.tracker_refs is not None else None
         edges_created = await upsert_edges(
             repo,
             proposal=proposal,

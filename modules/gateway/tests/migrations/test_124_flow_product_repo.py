@@ -25,13 +25,13 @@ def load_migration():
     return migration
 
 
-def test_revision_fits_postgres_version_column_and_follows_current_head():
+def test_revision_fits_postgres_version_column_and_remains_in_chain():
     migration = load_migration()
     config = Config(str(GATEWAY / "alembic.ini"))
     config.set_main_option("script_location", str(GATEWAY / "alembic"))
     scripts = ScriptDirectory.from_config(config)
 
-    assert scripts.get_heads() == [migration.revision]
+    assert scripts.get_revision(migration.revision) is not None
     assert migration.down_revision == "123_dev_box_release_pins"
     assert len(migration.revision) <= 32
 

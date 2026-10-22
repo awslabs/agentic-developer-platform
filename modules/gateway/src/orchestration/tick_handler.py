@@ -50,6 +50,7 @@ from src.orchestration.engine_commands import EngineCommandReport, flush_engine_
 from src.orchestration.execution_runner import RunnerReport, run_execution_runner
 from src.orchestration.stall import StallConfig, StallReport, detect_stalls
 from src.orchestration.tick import TickReport, run_tick
+from src.orchestration.tracker_outbox import stage_tracker_publications
 from src.orchestration.tracker_projection import TrackerProjectionReport, flush_tracker_projections, run_tracker_projection_pass
 from src.shared.database import get_session_factory, reset_engine
 
@@ -595,6 +596,8 @@ async def _run_locked(factory) -> TickReport:
             # engine's durability never depends on a display feature being correct.
             try:
                 projection_report = await run_tracker_projection_pass(session)
+                async with session.begin_nested():
+                    await stage_tracker_publications(session, projection_report)
             except Exception:
                 logger.exception("orchestration tracker projection: pass failed; engine state and dispatch are unaffected")
                 projection_report = TrackerProjectionReport()
@@ -642,8 +645,8 @@ async def _run_locked(factory) -> TickReport:
         # engine actually decided. Like the flushes above it mutates its report in
         # place and never raises, so a GitHub outage cannot fail the tick, change a
         # node's state, bypass a gate or dispatch an agent (#5284 AC3). The region is
-        # re-rendered from current state on the next tick, so a failure converges
-        # rather than being lost.
+        # stored in the outbox before commit and recovered on the next tick;
+        # a failed write is never retargeted from a later render.
         await flush_tracker_projections(projection_report, session_factory=factory)
 
         # Independent-session outbox pass. Each claim is committed before SNS
@@ -897,14 +900,14 @@ def handler(event: dict | None = None, context: object | None = None) -> dict:
     if projection_report is not None and not projection_report.success:
         # States the consequence and the recovery, because neither is obvious: no
         # engine state is affected (the flush runs after the transition commit and
-        # its lock session touches no engine rows), and the region is re-rendered
-        # from current state next wake, so a transient outage self-heals. What a
+        # its lock session touches no engine rows), and the queued operation is
+        # retried on the next wake without moving its approved target. What a
         # reader must know is that until then the EPIC issue understates progress —
         # the exact condition #5284 was filed for.
         logger.error(
             "orchestration tracker projection completed with %d error(s) and %d undelivered update(s) — "
             "no node state, gate or dispatch is affected; the affected EPIC tracker regions remain stale "
-            "and are re-rendered from current engine state on the next tick",
+            "and are retried against their original approved target on the next tick",
             projection_report.errors,
             projection_report.projections_failed,
         )

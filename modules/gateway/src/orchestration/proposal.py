@@ -210,6 +210,24 @@ class RepositoryConnection(BaseModel):
     installation_id: int = Field(gt=0)
 
 
+class PlanningIssueReference(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    provider: Literal["github"]
+    repository_id: int = Field(gt=0)
+    repository: str = Field(min_length=3, max_length=255)
+    installation_id: int = Field(gt=0)
+    issue_number: int = Field(gt=0)
+
+
+class TrackerReference(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    scope: Literal["flow", "epic"]
+    address: str = Field(min_length=1, max_length=256)
+    issue: PlanningIssueReference
+
+
 class ProposedNode(BaseModel):
     """One executable node in a proposed plan.
 
@@ -455,6 +473,8 @@ class LoopProposal(BaseModel):
     # The tenant the author believes this plan belongs to. Checked, not trusted.
     org_id: str = Field(min_length=1)
     product_id: str | None = Field(default=None, min_length=1, max_length=36)
+    origin_ref: PlanningIssueReference | None = None
+    tracker_refs: list[TrackerReference] | None = Field(default=None, max_length=32)
     # The spec revision this proposal was authored against (rule 5). Without it,
     # a plan authored against an older contract is indistinguishable from one
     # authored against the current spec.
@@ -548,7 +568,23 @@ class LoopProposal(BaseModel):
         document = handler(self)
         if self.product_id is None:
             document.pop("product_id", None)
+        if self.origin_ref is None:
+            document.pop("origin_ref", None)
+        if self.tracker_refs is None:
+            document.pop("tracker_refs", None)
         return document
+
+    @model_validator(mode="after")
+    def _tracker_addresses(self):
+        addresses = set()
+        epic_addresses = {"/".join(node.address.split("/")[:2]) for node in self.nodes}
+        for tracker in self.tracker_refs or []:
+            if tracker.address in addresses:
+                raise ValueError("tracker addresses must be unique")
+            addresses.add(tracker.address)
+            if tracker.scope == "flow" and tracker.address != self.flow_slug or tracker.scope == "epic" and tracker.address not in epic_addresses:
+                raise ValueError("tracker address does not name its declared scope")
+        return self
 
     @model_validator(mode="after")
     def _one_policy_field_at_most(self) -> "LoopProposal":

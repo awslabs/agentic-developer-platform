@@ -94,7 +94,7 @@ def test_parent_upgrade_and_refused_rollback_preserve_both_histories(pg_url, sta
     assert snapshot(existing_tables) == before_upgrade
     with psycopg2.connect(pg_url) as connection, connection.cursor() as cursor:
         cursor.execute("SELECT version_num FROM alembic_version")
-        assert cursor.fetchall() == [("124_flow_product_repo",)]
+        assert cursor.fetchall() == [("127_authoring_assignment",)]
         cursor.execute("SELECT to_regclass('product_onboarding_sessions'), to_regclass('metering_reconciliation_events')")
         assert cursor.fetchone() == ("product_onboarding_sessions", "metering_reconciliation_events")
         cursor.execute("SELECT to_regclass('product_source_bindings')")
@@ -111,7 +111,7 @@ def test_parent_upgrade_and_refused_rollback_preserve_both_histories(pg_url, sta
     assert "Metering identity and membership fences must survive rollback" in refused.stderr
     with psycopg2.connect(pg_url) as connection, connection.cursor() as cursor:
         cursor.execute("SELECT version_num FROM alembic_version")
-        assert cursor.fetchall() == [("124_flow_product_repo",)]
+        assert cursor.fetchall() == [("127_authoring_assignment",)]
     assert snapshot(METERING_TABLES + CATALOG_TABLES) == before_rollback
     upgrade(pg_url, "head")
     assert snapshot(METERING_TABLES + CATALOG_TABLES) == before_rollback

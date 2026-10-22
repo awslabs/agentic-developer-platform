@@ -244,6 +244,7 @@ class AmendmentRequest:
     author_run_id: str | None
     created_at: datetime
     created: bool = False
+    authoring_assignment: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -371,6 +372,7 @@ def _snapshot(row: OrchestrationAmendmentRequest, *, created: bool) -> Amendment
         base_plan_hash=row.base_plan_hash,
         state=row.state,
         author_run_id=row.author_run_id,
+        authoring_assignment=row.authoring_assignment,
         created_at=row.created_at.replace(tzinfo=UTC) if row.created_at.tzinfo is None else row.created_at.astimezone(UTC),
         created=created,
     )
@@ -560,7 +562,7 @@ async def record_replan_request(
     return _snapshot(request, created=True)
 
 
-async def assign_author_run(session: AsyncSession, *, org_id: str, request_id: str, author_run_id: str) -> None:
+async def assign_author_run(session: AsyncSession, *, org_id: str, request_id: str, author_run_id: str, assignment: dict | None = None) -> None:
     """Bind an authoring run id to a request, in the DB pass, before publishing.
 
     This write is what `resolve_authoring_request` later checks, so it is the whole
@@ -580,7 +582,7 @@ async def assign_author_run(session: AsyncSession, *, org_id: str, request_id: s
             OrchestrationAmendmentRequest.id == request_id,
             OrchestrationAmendmentRequest.author_run_id.is_(None),
         )
-        .values(author_run_id=author_run_id)
+        .values(author_run_id=author_run_id, authoring_assignment=assignment)
     )
 
 
@@ -650,9 +652,9 @@ async def owed_authoring_requests(
     cannot indefinitely starve one request behind newer arrivals.
 
     Returns:
-        `(org_id, request_snapshot, flow_intent_ref)` per owed request. The flow's
-        `intent_ref` is joined in because a rebuilt envelope has to be *addressed* — the
-        request row carries no issue number, and the recovery pass must not invent one.
+        `(org_id, request_snapshot, flow_intent_ref)` per owed request. The flow join
+        retains the existing read contract, but its mutable `intent_ref` does not
+        authorize publication; the request's saved authoring assignment does.
     """
     rows = (
         await session.execute(

@@ -940,7 +940,11 @@ async def test_acceptance_persists_each_verified_connection_with_three_installs(
         expected_installation = {"acme/a": 11, "acme/b": 22}.get(name)
         if installation_id != expected_installation:
             return None
-        return {"id": repository_id, "full_name": observed_names.get(name, name)}, {"account": {"id": installation_id + 100}}
+        return (
+            {"id": repository_id, "full_name": observed_names.get(name, name)},
+            {"account": {"id": installation_id + 100}},
+            {"id": issue + 10000, "node_id": f"I_{issue}"},
+        )
 
     monkeypatch.setattr(repository_binding, "resolve_installation_owner", owner)
     monkeypatch.setattr(repository_binding, "_provider_read", read)
@@ -1004,6 +1008,25 @@ async def test_acceptance_persists_each_verified_connection_with_three_installs(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("decision_kind", [DecisionKind.PLAN_DRAFTED, DecisionKind.PLAN_ACCEPTED])
+async def test_planning_connection_revocation_refuses_compile_before_decision(session, approval, monkeypatch, decision_kind):
+    from src.orchestration import repository_binding
+
+    reference = dict(provider="github", repository_id=3003, repository="acme/planning", installation_id=303, issue_number=99)
+    proposal = valid_proposal(origin_ref=reference, tracker_refs=[dict(scope="epic", address=f"{FLOW}/epic-1", issue=reference)])
+
+    async def revoked(_session, **kwargs):
+        raise repository_binding.RepositoryBindingError("connection_revoked")
+
+    monkeypatch.setattr(repository_binding, "resolve_story_repository", revoked)
+    with pytest.raises(ProposalRejectedError) as caught:
+        await compile_proposal(session, proposal, approval, decision_kind=decision_kind)
+    assert [violation.rule for violation in caught.value.violations] == ["connection_revoked"]
+    assert (await session.scalars(sa.select(OrchestrationDecision))).all() == []
+    assert (await session.scalars(sa.select(OrchestrationAcceptedPlan))).all() == []
+
+
+@pytest.mark.asyncio
 async def test_unconnected_story_refused_before_acceptance_writes_or_grants(session, approval):
     from src.orchestration.models import OrchestrationWorkClaim
 
@@ -1056,7 +1079,11 @@ async def test_previewed_installation_cannot_fall_back_when_authority_changes(se
         calls.append(installation_id)
         if not authority[installation_id]:
             return None
-        return {"id": authority[installation_id], "full_name": name}, {"account": {"id": installation_id + 100}}
+        return (
+            {"id": authority[installation_id], "full_name": name},
+            {"account": {"id": installation_id + 100}},
+            {"id": issue + 10000, "node_id": f"I_{issue}"},
+        )
 
     monkeypatch.setattr(repository_binding, "resolve_installation_owner", owner)
     monkeypatch.setattr(repository_binding, "_provider_read", read)

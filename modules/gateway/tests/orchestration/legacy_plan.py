@@ -36,6 +36,9 @@ async def persist_legacy_plan(session, proposal, approval):
             lineage=proposed.lineage.model_dump(mode="json") if proposed.lineage else None,
             labels=proposed.labels,
         )
+        node.repository_identity = proposed.repository_identity
+        node.provider_repository_id = proposed.provider_repository_id
+        node.repository_connection = proposed.repository_connection.model_dump(mode="json") if proposed.repository_connection else None
         node_ids[proposed.address] = node.id
     await upsert_edges(repository, proposal=proposal, org_id=approval.org_id, flow_id=flow.id, node_ids=node_ids)
     decision = await repository.append_decision(

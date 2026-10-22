@@ -79,6 +79,7 @@ __all__ = [
     "NodeKind",
     "NodeState",
     "OrchestrationAcceptedPlan",
+    "OrchestrationTrackerPublication",
     "OrchestrationAction",
     "OrchestrationDecision",
     "OrchestrationEdge",
@@ -311,6 +312,8 @@ class OrchestrationFlow(Base, TenantMixin):
     # before its intent issue exists, and hand-run flows have none.
     intent_ref: Mapped[str | None] = mapped_column(String(64), nullable=True)
     product_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    origin_ref: Mapped[dict | None] = mapped_column(JSON_DOC, nullable=True)
+    tracker_refs: Mapped[list | None] = mapped_column(JSON_DOC, nullable=True)
 
     # --- The design loop's story (#4885) -----------------------------------
     # Both captured once at registration, and both NULLABLE with NULL meaning
@@ -1208,6 +1211,25 @@ class OrchestrationEnvironmentLease(Base):
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, onupdate=utcnow)
 
 
+class OrchestrationTrackerPublication(Base, TenantMixin):
+    __tablename__ = "orchestration_tracker_publications"
+    __table_args__ = (Index("ix_orchestration_tracker_publications_owed", "completed_at", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    flow_id: Mapped[str] = mapped_column(String(36), ForeignKey("orchestration_flows.id", ondelete="CASCADE"), nullable=False)
+    repository_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    epic_ref: Mapped[str] = mapped_column(String(255), nullable=False)
+    repo: Mapped[str] = mapped_column(String(255), nullable=False)
+    installation_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    issue_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    body_region: Mapped[str] = mapped_column(Text, nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    watermark: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_attempted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class OrchestrationAmendmentRequest(Base, TenantMixin):
     """One human `replan:` request, and the single authoring job it owes (#4529).
 
@@ -1304,6 +1326,7 @@ class OrchestrationAmendmentRequest(Base, TenantMixin):
     # That is what binds the draft write to this assignment rather than to whoever
     # holds the route's permission. NULL until the envelope is built.
     author_run_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    authoring_assignment: Mapped[dict | None] = mapped_column(JSON_DOC, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     # When the envelope reached the queue. NULL while the request is still owed.

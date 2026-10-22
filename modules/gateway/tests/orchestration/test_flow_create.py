@@ -716,7 +716,7 @@ class TestHappyPath:
             if case == "provider_unavailable":
                 raise TimeoutError("provider metadata unavailable")
             assert (name, repository_id, issue) == ("demo/repo-a", 1001, 42)
-            return {"id": 1001, "full_name": name}, {"account": {"id": installation_id + 100}}
+            return {"id": 1001, "full_name": name}, {"account": {"id": installation_id + 100}}, {"id": issue + 10000, "node_id": f"I_{issue}"}
 
         monkeypatch.setattr(repository_binding, "resolve_installation_owner", owner)
         monkeypatch.setattr(repository_binding, "_provider_read", read)
@@ -784,7 +784,7 @@ class TestHappyPath:
         async def read(_tenant, installation_id, name, repository_id, issue):
             if state["case"] == "provider_unavailable":
                 raise TimeoutError("provider metadata unavailable")
-            return {"id": 1001, "full_name": name}, {"account": {"id": 111}}
+            return {"id": 1001, "full_name": name}, {"account": {"id": 111}}, {"id": issue + 10000, "node_id": f"I_{issue}"}
 
         monkeypatch.setattr(repository_binding, "resolve_installation_owner", owner)
         monkeypatch.setattr(repository_binding, "_provider_read", read)
@@ -955,7 +955,11 @@ class TestHappyPath:
             reads.append(installation_id)
             if not authority[installation_id]:
                 return None
-            return {"id": authority[installation_id], "full_name": name}, {"account": {"id": installation_id + 100}}
+            return (
+                {"id": authority[installation_id], "full_name": name},
+                {"account": {"id": installation_id + 100}},
+                {"id": issue + 10000, "node_id": f"I_{issue}"},
+            )
 
         monkeypatch.setattr(repository_binding, "resolve_installation_owner", owner)
         monkeypatch.setattr(repository_binding, "_provider_read", read)

@@ -81,6 +81,7 @@ MIGRATIONS_AFTER_029 = [
     _load_migration("086_orchestration_node_metadata.py"),
     _load_migration("096_flow_archive.py"),
     _load_migration("124_flow_product_repo.py"),
+    _load_migration("125_flow_planning_references.py"),
 ]
 
 

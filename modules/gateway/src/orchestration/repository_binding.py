@@ -32,6 +32,8 @@ class VerifiedRepository:
     accepted_name: str
     issue_number: int
     operation: str
+    issue_id: int | None = None
+    issue_node_id: str | None = None
 
 
 async def _provider_read(tenant_id: str, installation_id: int, name: str, repository_id: int | None, issue: int):
@@ -96,7 +98,7 @@ async def _provider_read(tenant_id: str, installation_id: int, name: str, reposi
             or "pull_request" in issue_metadata
         ):
             raise RepositoryBindingError("repository_identity_mismatch")
-        return repository, await github.get_installation(installation_id)
+        return repository, await github.get_installation(installation_id), issue_metadata
 
 
 async def resolve_story_repository(
@@ -161,7 +163,7 @@ async def resolve_story_repository(
             raise RepositoryBindingError("repository_verification_unavailable") from exc
         if metadata is None:
             continue
-        repository, installation = metadata
+        repository, installation, issue_metadata = metadata
         actual_id, actual_name = repository.get("id"), repository.get("full_name")
         if type(actual_id) is not int or actual_id <= 0 or not isinstance(actual_name, str):
             raise RepositoryBindingError("repository_verification_unavailable")
@@ -171,7 +173,11 @@ async def resolve_story_repository(
             raise RepositoryBindingError("connection_not_owned")
         if permitted_names is not None and name not in permitted_names and actual_name not in permitted_names:
             raise RepositoryBindingError("repository_not_permitted")
-        found.append(VerifiedRepository("github", actual_id, actual_name, selected_installation, name, issue, operation))
+        found.append(
+            VerifiedRepository(
+                "github", actual_id, actual_name, selected_installation, name, issue, operation, issue_metadata["id"], issue_metadata["node_id"]
+            )
+        )
 
     if not found:
         raise RepositoryBindingError("connection_revoked" if revoked else "repository_unavailable")

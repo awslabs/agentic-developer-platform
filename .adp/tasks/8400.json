@@ -1,0 +1,774 @@
+{
+  "version": 2,
+  "issue": 8400,
+  "updated_at": "2026-10-22T06:49:45.886Z",
+  "node_address": "product-epic-delivery-8394/epic-8394/s02-journey-build/mr-06",
+  "flow_id": "16f14ba1-5fe2-4b3b-9b77-0dd7bf2daf5f",
+  "plan": [
+    {
+      "id": "select",
+      "title": "Address only the epic named by the verified event",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-t2",
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "planning",
+      "title": "Keep the planning epic separate from story execution",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "AC-02-t0",
+        "CI-parity-t1",
+        "CI-head-t1"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "authority",
+      "title": "Refuse forged events and unauthorized planning writes",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-03-c2",
+        "SCN-03-t2"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "recovery",
+      "title": "Resume the same authorized publication after failures",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "SCN-04-c1",
+        "SCN-04-t1",
+        "AC-04-t3",
+        "SCN-04-c2",
+        "SCN-04-t2",
+        "CI-amendment-parity-t1",
+        "CI-replan-fixture-t1"
+      ],
+      "completed": 10,
+      "total": 10
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Select commands by verified repository-qualified issue identity",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/engine_commands.py"
+      ],
+      "note": "Prior completion retained; unchanged by this repair.",
+      "planStep": {
+        "id": "select",
+        "title": "Address only the epic named by the verified event"
+      },
+      "commits": [
+        "2745b97"
+      ],
+      "started_at": "2026-10-22T04:46:15.586Z",
+      "finished_at": "2026-10-22T04:50:48.846Z",
+      "run_id": "orch:b9119106-6a9c-5988-9771-ad8f08b6461b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged by this repair."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run signed-event command integration with colliding repository issue numbers",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior result retained; not rerun in this batch.",
+      "planStep": {
+        "id": "select",
+        "title": "Address only the epic named by the verified event"
+      },
+      "started_at": "2026-10-22T04:50:48.846Z",
+      "finished_at": "2026-10-22T04:50:48.846Z",
+      "run_id": "orch:b9119106-6a9c-5988-9771-ad8f08b6461b",
+      "attempt": 1,
+      "checkpoint_note": "Prior result retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject unknown and ambiguous event targets in command integration tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior result retained; not rerun in this batch.",
+      "planStep": {
+        "id": "select",
+        "title": "Address only the epic named by the verified event"
+      },
+      "started_at": "2026-10-22T04:50:48.846Z",
+      "finished_at": "2026-10-22T04:50:48.846Z",
+      "run_id": "orch:b9119106-6a9c-5988-9771-ad8f08b6461b",
+      "attempt": 1,
+      "checkpoint_note": "Prior result retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Persist separately verified planning epic and tracker references without changing story targets",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; production implementation unchanged.",
+      "planStep": {
+        "id": "planning",
+        "title": "Keep the planning epic separate from story execution"
+      },
+      "commits": [
+        "b843eae"
+      ],
+      "started_at": "2026-10-22T04:50:48.846Z",
+      "finished_at": "2026-10-22T04:57:12.089Z",
+      "run_id": "orch:b9119106-6a9c-5988-9771-ad8f08b6461b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; production implementation unchanged."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Wire parent resolution and tracker publication to the planning reference",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; unchanged by this repair.",
+      "planStep": {
+        "id": "planning",
+        "title": "Keep the planning epic separate from story execution"
+      },
+      "commits": [
+        "74a2feb"
+      ],
+      "started_at": "2026-10-22T04:57:12.089Z",
+      "finished_at": "2026-10-22T05:01:42.943Z",
+      "run_id": "orch:b9119106-6a9c-5988-9771-ad8f08b6461b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged by this repair."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run parent-reference readback and provider write-capture integration for C epic and A/B stories",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior result retained; provider fixtures are not live acceptance.",
+      "planStep": {
+        "id": "planning",
+        "title": "Keep the planning epic separate from story execution"
+      },
+      "started_at": "2026-10-22T05:01:42.943Z",
+      "finished_at": "2026-10-22T05:01:42.943Z",
+      "run_id": "orch:b9119106-6a9c-5988-9771-ad8f08b6461b",
+      "attempt": 1,
+      "checkpoint_note": "Prior result retained; provider fixtures are not live acceptance."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Enforce tracker-specific authority before commands, replan, and publication",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; production authority checks unchanged.",
+      "planStep": {
+        "id": "authority",
+        "title": "Refuse forged events and unauthorized planning writes"
+      },
+      "commits": [
+        "542be12"
+      ],
+      "started_at": "2026-10-22T05:01:42.943Z",
+      "finished_at": "2026-10-22T05:09:46.503Z",
+      "run_id": "orch:b9119106-6a9c-5988-9771-ad8f08b6461b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; production authority checks unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run authorization integration for approved tracker access",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior result retained; not rerun in this batch.",
+      "planStep": {
+        "id": "authority",
+        "title": "Refuse forged events and unauthorized planning writes"
+      },
+      "started_at": "2026-10-22T05:09:46.503Z",
+      "finished_at": "2026-10-22T05:09:46.503Z",
+      "run_id": "orch:b9119106-6a9c-5988-9771-ad8f08b6461b",
+      "attempt": 1,
+      "checkpoint_note": "Prior result retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject revoked tracker access before command, replan, or publication mutation",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior result retained; not rerun in this batch.",
+      "planStep": {
+        "id": "authority",
+        "title": "Refuse forged events and unauthorized planning writes"
+      },
+      "started_at": "2026-10-22T05:09:46.503Z",
+      "finished_at": "2026-10-22T05:09:46.503Z",
+      "run_id": "orch:b9119106-6a9c-5988-9771-ad8f08b6461b",
+      "attempt": 1,
+      "checkpoint_note": "Prior result retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject forged repository or installation and execution-only tracker writes",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior result retained; not rerun in this batch.",
+      "planStep": {
+        "id": "authority",
+        "title": "Refuse forged events and unauthorized planning writes"
+      },
+      "started_at": "2026-10-22T05:09:46.503Z",
+      "finished_at": "2026-10-22T05:09:46.503Z",
+      "run_id": "orch:b9119106-6a9c-5988-9771-ad8f08b6461b",
+      "attempt": 1,
+      "checkpoint_note": "Prior result retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Persist publication target, content, and operation identity for restart-safe recovery",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; production implementation unchanged.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Resume the same authorized publication after failures"
+      },
+      "commits": [
+        "f08ac65",
+        "2c31f27"
+      ],
+      "started_at": "2026-10-22T05:09:46.503Z",
+      "finished_at": "2026-10-22T05:20:04.458Z",
+      "run_id": "orch:b9119106-6a9c-5988-9771-ad8f08b6461b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; production implementation unchanged."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run restart and acknowledgment-loss recovery with provider write capture",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Prior result retained; not rerun in this batch.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Resume the same authorized publication after failures"
+      },
+      "started_at": "2026-10-22T05:20:04.458Z",
+      "finished_at": "2026-10-22T05:20:04.458Z",
+      "run_id": "orch:b9119106-6a9c-5988-9771-ad8f08b6461b",
+      "attempt": 1,
+      "checkpoint_note": "Prior result retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Keep old hashes readable and refuse unresolved legacy publication writes",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Prior result retained; not rerun in this batch.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Resume the same authorized publication after failures"
+      },
+      "started_at": "2026-10-22T05:20:04.458Z",
+      "finished_at": "2026-10-22T05:20:04.458Z",
+      "run_id": "orch:b9119106-6a9c-5988-9771-ad8f08b6461b",
+      "attempt": 1,
+      "checkpoint_note": "Prior result retained; not rerun in this batch."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Connect verified event ingestion to repository-qualified command selection",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; unchanged by this repair.",
+      "planStep": {
+        "id": "select",
+        "title": "Address only the epic named by the verified event"
+      },
+      "commits": [
+        "3d6fe61"
+      ],
+      "started_at": "2026-10-22T05:20:04.458Z",
+      "finished_at": "2026-10-22T05:29:31.919Z",
+      "run_id": "orch:b9119106-6a9c-5988-9771-ad8f08b6461b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged by this repair."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run signed-event-to-command integration through the production entry point",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Prior result retained; not rerun in this batch.",
+      "planStep": {
+        "id": "select",
+        "title": "Address only the epic named by the verified event"
+      },
+      "started_at": "2026-10-22T05:29:31.919Z",
+      "finished_at": "2026-10-22T05:29:31.919Z",
+      "run_id": "orch:b9119106-6a9c-5988-9771-ad8f08b6461b",
+      "attempt": 1,
+      "checkpoint_note": "Prior result retained; not rerun in this batch."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Connect independent planning parent identity to native child-link and status paths",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained. MR-07 owns native-link mutation.",
+      "planStep": {
+        "id": "planning",
+        "title": "Keep the planning epic separate from story execution"
+      },
+      "commits": [
+        "db2066f"
+      ],
+      "started_at": "2026-10-22T05:29:31.919Z",
+      "finished_at": "2026-10-22T05:39:25.914Z",
+      "run_id": "orch:b9119106-6a9c-5988-9771-ad8f08b6461b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. MR-07 owns native-link mutation."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run C-parent A/B-child linking and tracker write-capture integration",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Prior result retained; MR-07 native-link mutation was not exercised.",
+      "planStep": {
+        "id": "planning",
+        "title": "Keep the planning epic separate from story execution"
+      },
+      "started_at": "2026-10-22T05:39:25.914Z",
+      "finished_at": "2026-10-22T05:39:25.914Z",
+      "run_id": "orch:b9119106-6a9c-5988-9771-ad8f08b6461b",
+      "attempt": 1,
+      "checkpoint_note": "Prior result retained; MR-07 native-link mutation was not exercised."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Carry verified target authority across real command and publication entry points",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; unchanged by this repair.",
+      "planStep": {
+        "id": "authority",
+        "title": "Refuse forged events and unauthorized planning writes"
+      },
+      "commits": [
+        "70ebb75"
+      ],
+      "started_at": "2026-10-22T05:39:25.914Z",
+      "finished_at": "2026-10-22T05:43:44.456Z",
+      "run_id": "orch:b9119106-6a9c-5988-9771-ad8f08b6461b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged by this repair."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run revoked and forged event authorization integration",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Prior result retained; not rerun in this batch.",
+      "planStep": {
+        "id": "authority",
+        "title": "Refuse forged events and unauthorized planning writes"
+      },
+      "started_at": "2026-10-22T05:43:44.456Z",
+      "finished_at": "2026-10-22T05:43:44.456Z",
+      "run_id": "orch:b9119106-6a9c-5988-9771-ad8f08b6461b",
+      "attempt": 1,
+      "checkpoint_note": "Prior result retained; not rerun in this batch."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Connect persisted operation identity to scheduled authoring and tracker recovery",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/authoring_dispatch.py",
+        "modules/gateway/src/orchestration/pending_amendments.py",
+        "modules/gateway/src/orchestration/models.py",
+        "modules/gateway/alembic/versions/127_authoring_assignment.py"
+      ],
+      "note": "Prior completion retained; production implementation unchanged. Related parity and concurrency fixture repairs are verified separately below.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Resume the same authorized publication after failures"
+      },
+      "commits": [
+        "aa68c0a"
+      ],
+      "started_at": "2026-10-22T05:43:44.456Z",
+      "finished_at": "2026-10-22T05:54:41.654Z",
+      "run_id": "orch:b9119106-6a9c-5988-9771-ad8f08b6461b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; production implementation unchanged. Related parity and concurrency fixture repairs are verified separately below."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run failed-publication restart recovery through scheduled entry point",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_authoring_recovery.py",
+        "modules/gateway/tests/migrations/test_127_authoring_assignment.py"
+      ],
+      "note": "Prior result retained; these complete modules were not rerun in this batch.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Resume the same authorized publication after failures"
+      },
+      "started_at": "2026-10-22T05:54:41.654Z",
+      "finished_at": "2026-10-22T05:54:41.654Z",
+      "run_id": "orch:b9119106-6a9c-5988-9771-ad8f08b6461b",
+      "attempt": 1,
+      "checkpoint_note": "Prior result retained; these complete modules were not rerun in this batch."
+    },
+    {
+      "id": "AC-02-t0",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run acceptance, amendment, legacy-hash and additive-migration tests for planning references",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained. This batch's migration-fixture verification is recorded in the new repair tasks; the full prior acceptance/hash suite was not rerun.",
+      "planStep": {
+        "id": "planning",
+        "title": "Keep the planning epic separate from story execution"
+      },
+      "started_at": "2026-10-22T04:57:12.089Z",
+      "finished_at": "2026-10-22T04:57:12.089Z",
+      "run_id": "orch:b9119106-6a9c-5988-9771-ad8f08b6461b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. This batch's migration-fixture verification is recorded in the new repair tasks; the full prior acceptance/hash suite was not rerun."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run PostgreSQL migration-cycle and failed-insert transaction regression on an existing runner",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Supplied operator completion retained: 45 tests passed with zero skips at aa68c0ae4. That exact migration-cycle/outbox-isolation suite was not rerun in this batch; current local PostgreSQL checks are recorded in the new repair tasks.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Resume the same authorized publication after failures"
+      },
+      "started_at": "2026-10-22T05:39:25.914Z",
+      "finished_at": "2026-10-22T05:39:25.914Z",
+      "run_id": "orch:b9119106-6a9c-5988-9771-ad8f08b6461b",
+      "attempt": 1,
+      "checkpoint_note": "Supplied operator completion retained: 45 tests passed with zero skips at aa68c0ae4. That exact migration-cycle/outbox-isolation suite was not rerun in this batch; current local PostgreSQL checks are recorded in the new repair tasks."
+    },
+    {
+      "id": "SCN-03-c2",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Bind command acknowledgment transport to the verified repository ID",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/admin/connections/github_client.py",
+        "modules/gateway/src/orchestration/engine_commands.py"
+      ],
+      "note": "Prior completion retained; unchanged by this repair.",
+      "planStep": {
+        "id": "authority",
+        "title": "Refuse forged events and unauthorized planning writes"
+      },
+      "commits": [
+        "9722b9e"
+      ],
+      "started_at": "2026-10-22T05:54:41.654Z",
+      "finished_at": "2026-10-22T06:04:36.908Z",
+      "run_id": "orch:b9119106-6a9c-5988-9771-ad8f08b6461b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged by this repair."
+    },
+    {
+      "id": "SCN-03-t2",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run provider-transport name-reuse race regression for command replies",
+      "status": "done",
+      "covers": [
+        "SCN-03-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_engine_commands.py"
+      ],
+      "note": "Prior result retained; not rerun in this batch.",
+      "planStep": {
+        "id": "authority",
+        "title": "Refuse forged events and unauthorized planning writes"
+      },
+      "started_at": "2026-10-22T06:04:36.908Z",
+      "finished_at": "2026-10-22T06:04:36.908Z",
+      "run_id": "orch:b9119106-6a9c-5988-9771-ad8f08b6461b",
+      "attempt": 1,
+      "checkpoint_note": "Prior result retained; not rerun in this batch."
+    },
+    {
+      "id": "SCN-04-c2",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Revalidate the original requester before recovering or publishing its sealed assignment",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/authoring_dispatch.py"
+      ],
+      "note": "Prior completion retained; unchanged by this repair.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Resume the same authorized publication after failures"
+      },
+      "commits": [
+        "aee55f5"
+      ],
+      "started_at": "2026-10-22T06:04:36.908Z",
+      "finished_at": "2026-10-22T06:04:36.908Z",
+      "run_id": "orch:b9119106-6a9c-5988-9771-ad8f08b6461b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged by this repair."
+    },
+    {
+      "id": "SCN-04-t2",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Reject deleted or changed requester during recovery and after staging",
+      "status": "done",
+      "covers": [
+        "SCN-04-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_authoring_recovery.py"
+      ],
+      "note": "Prior result retained; not rerun in this batch.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Resume the same authorized publication after failures"
+      },
+      "started_at": "2026-10-22T06:04:36.908Z",
+      "finished_at": "2026-10-22T06:04:36.908Z",
+      "run_id": "orch:b9119106-6a9c-5988-9771-ad8f08b6461b",
+      "attempt": 1,
+      "checkpoint_note": "Prior result retained; not rerun in this batch."
+    },
+    {
+      "id": "CI-parity-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Align current-model parity fixtures with the planning-reference migration",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_029_orchestration_graph.py",
+        "modules/gateway/tests/migrations/test_039_flow_design_capture.py"
+      ],
+      "note": "Previous repair retained at c08bc6358: real migration 125 added without weakening assertions; 44 migration tests and 366 integration tests passed in that batch. These files are unchanged and were not rerun here.",
+      "planStep": {
+        "id": "planning",
+        "title": "Keep the planning epic separate from story execution"
+      },
+      "started_at": "2026-10-22T06:40:18.147Z",
+      "finished_at": "2026-10-22T06:40:18.147Z",
+      "run_id": "9ed02748-f361-5b5d-804c-a8cde9ffef81",
+      "attempt": 1,
+      "checkpoint_note": "Previous repair retained at c08bc6358: real migration 125 added without weakening assertions; 44 migration tests and 366 integration tests passed in that batch. These files are unchanged and were not rerun here."
+    },
+    {
+      "id": "CI-amendment-parity-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Include the authoring-assignment migration in current-model parity tests",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_060_orchestration_pending_amendments.py"
+      ],
+      "note": "Mechanical repair resolving CI-MIGRATION-PARITY. Reproduced all three parity failures, applied real migration 127 only in the current-model fixture, and passed the complete module within the 74-test verification. Historical migration-060 assertions remain unchanged.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Resume the same authorized publication after failures"
+      },
+      "started_at": "2026-10-22T06:49:45.886Z",
+      "finished_at": "2026-10-22T06:49:45.886Z",
+      "run_id": "9ed02748-f361-5b5d-804c-a8cde9ffef81",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair resolving CI-MIGRATION-PARITY. Reproduced all three parity failures, applied real migration 127 only in the current-model fixture, and passed the complete module within the 74-test verification. Historical migration-060 assertions remain unchanged."
+    },
+    {
+      "id": "CI-head-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Keep current-head migration assertions aligned with revision 127",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "SCN-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_113_metering_authority.py",
+        "modules/gateway/tests/migrations/test_120_merge_metering_initiatives.py",
+        "modules/gateway/tests/migrations/test_116_catalog_initiatives.py",
+        "modules/gateway/tests/migrations/test_i08_migration_chain.py",
+        "modules/gateway/tests/migrations/test_116_metering_admin_result.py"
+      ],
+      "note": "Mechanical repair resolving CI-MIGRATION-HEAD. Reproduced 13 failing cases and updated only latest-head expectations. All five complete modules passed with local PostgreSQL 16.2, including unchanged topology, rollback-refusal, and data-retention assertions.",
+      "planStep": {
+        "id": "planning",
+        "title": "Keep the planning epic separate from story execution"
+      },
+      "started_at": "2026-10-22T06:49:45.886Z",
+      "finished_at": "2026-10-22T06:49:45.886Z",
+      "run_id": "9ed02748-f361-5b5d-804c-a8cde9ffef81",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair resolving CI-MIGRATION-HEAD. Reproduced 13 failing cases and updated only latest-head expectations. All five complete modules passed with local PostgreSQL 16.2, including unchanged topology, rollback-refusal, and data-retention assertions."
+    },
+    {
+      "id": "CI-replan-fixture-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Exercise PostgreSQL replan locking with verified repository setup",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_replan_command_postgres.py"
+      ],
+      "note": "Mechanical repair resolving CI-REPLAN-PROVIDER-FIXTURE. Reproduced both refusals, registered the existing verified_recovery_repository fixture, and passed both PostgreSQL concurrency cases. Lock blocking, single-author, and deduplication assertions remain unchanged; production repository verification is untouched.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Resume the same authorized publication after failures"
+      },
+      "started_at": "2026-10-22T06:49:45.886Z",
+      "finished_at": "2026-10-22T06:49:45.886Z",
+      "run_id": "9ed02748-f361-5b5d-804c-a8cde9ffef81",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair resolving CI-REPLAN-PROVIDER-FIXTURE. Reproduced both refusals, registered the existing verified_recovery_repository fixture, and passed both PostgreSQL concurrency cases. Lock blocking, single-author, and deduplication assertions remain unchanged; production repository verification is untouched."
+    }
+  ]
+}

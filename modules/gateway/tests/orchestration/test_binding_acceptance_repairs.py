@@ -53,7 +53,7 @@ async def products(session, monkeypatch):
         expected = {"example/repo-a": 1001, "example/repo-b": 1002, "example/repo-c": 1003}.get(name)
         if installation_id != 12345 or expected != repository_id:
             return None
-        return {"id": expected, "full_name": name}, {"account": {"id": 111}}
+        return {"id": expected, "full_name": name}, {"account": {"id": 111}}, {"id": issue + 10000, "node_id": f"I_{issue}"}
 
     monkeypatch.setattr(repository_binding, "resolve_installation_owner", owner)
     monkeypatch.setattr(repository_binding, "_provider_read", read)

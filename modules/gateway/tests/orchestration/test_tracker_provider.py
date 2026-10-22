@@ -41,12 +41,14 @@ def provider(monkeypatch):
     monkeypatch.setattr("src.knowledge.github_app_service.resolve_tenant_app_credentials", credentials)
     monkeypatch.setattr("src.knowledge.github_app_service.mint_installation_token_with_expiry", token)
 
-    state = {"body": "## Intent\n\nbody text", "status": 200}
+    state = {"body": "## Intent\n\nbody text", "status": 200, "repository_id": 3003}
     requests: list[httpx.Request] = []
 
     def respond(request):
         requests.append(request)
         if request.method == "GET":
+            if str(request.url).endswith(f"/repos/{REPO}"):
+                return httpx.Response(state["status"], json={"id": state["repository_id"], "full_name": REPO})
             return httpx.Response(state["status"], json={"body": state["body"]})
         return httpx.Response(state["status"], json={})
 
@@ -62,6 +64,31 @@ def provider(monkeypatch):
 
     monkeypatch.setattr("src.orchestration.tracker_provider.httpx.AsyncClient", client)
     return GitHubTrackerProvider(), state, requests, credentials, token
+
+
+async def test_repository_name_reuse_refuses_provider_read_and_write(provider):
+    subject, state, requests, *_ = provider
+    state["repository_id"] = 9999
+    with pytest.raises(TrackerProviderError, match="identity changed"):
+        await subject.read_issue_body(org_id=ORG, installation_id=INSTALLATION, repo=REPO, issue_number=ISSUE, repository_id=3003)
+    with pytest.raises(TrackerProviderError, match="identity changed"):
+        await subject.write_issue_body(org_id=ORG, installation_id=INSTALLATION, repo=REPO, issue_number=ISSUE, repository_id=3003, body="new body")
+    assert [request.method for request in requests] == ["GET", "GET"]
+
+
+async def test_repository_id_is_rechecked_on_both_provider_calls(provider):
+    subject, state, requests, *_ = provider
+    await subject.read_issue_body(org_id=ORG, installation_id=INSTALLATION, repo=REPO, issue_number=ISSUE, repository_id=state["repository_id"])
+    await subject.write_issue_body(
+        org_id=ORG, installation_id=INSTALLATION, repo=REPO, issue_number=ISSUE, repository_id=state["repository_id"], body="new body"
+    )
+    assert [request.method for request in requests] == ["GET", "GET", "GET", "PATCH"]
+    assert [request.url.path for request in requests] == [
+        f"/repos/{REPO}",
+        f"/repos/{REPO}/issues/{ISSUE}",
+        f"/repos/{REPO}",
+        f"/repos/{REPO}/issues/{ISSUE}",
+    ]
 
 
 async def test_read_fetches_the_issue_body(provider):

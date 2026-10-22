@@ -66,7 +66,7 @@ class GitHubTrackerProvider:
     works around (`reset_engine()`).
     """
 
-    async def read_issue_body(self, *, org_id: str, installation_id: int, repo: str, issue_number: int) -> str:
+    async def read_issue_body(self, *, org_id: str, installation_id: int, repo: str, issue_number: int, repository_id: int | None = None) -> str:
         """The issue's current body text.
 
         Read immediately before the splice, because preserving the user's text
@@ -78,6 +78,8 @@ class GitHubTrackerProvider:
         token = await self._token(org_id=org_id, installation_id=installation_id, repository=name, write=False)
         try:
             async with httpx.AsyncClient(base_url="https://api.github.com", timeout=10, trust_env=False, follow_redirects=False) as client:
+                if repository_id is not None:
+                    await self._verify_repository(client, repo, repository_id, self._headers(token))
                 response = await client.get(
                     f"/repos/{repo}/issues/{issue_number}",
                     headers=self._headers(token),
@@ -96,7 +98,16 @@ class GitHubTrackerProvider:
         # operation has a string.
         return body if isinstance(body, str) else ""
 
-    async def write_issue_body(self, *, org_id: str, installation_id: int, repo: str, issue_number: int, body: str) -> None:
+    async def write_issue_body(
+        self,
+        *,
+        org_id: str,
+        installation_id: int,
+        repo: str,
+        issue_number: int,
+        body: str,
+        repository_id: int | None = None,
+    ) -> None:
         """Replace the issue body with `body`.
 
         The caller has already spliced the region into the body it read, so this is
@@ -116,6 +127,8 @@ class GitHubTrackerProvider:
         token = await self._token(org_id=org_id, installation_id=installation_id, repository=name, write=True)
         try:
             async with httpx.AsyncClient(base_url="https://api.github.com", timeout=10, trust_env=False, follow_redirects=False) as client:
+                if repository_id is not None:
+                    await self._verify_repository(client, repo, repository_id, self._headers(token))
                 response = await client.patch(
                     f"/repos/{repo}/issues/{issue_number}",
                     headers=self._headers(token),
@@ -126,6 +139,16 @@ class GitHubTrackerProvider:
             raise
         except Exception:
             raise TrackerProviderError("The tracker issue could not be updated.") from None
+
+    @staticmethod
+    async def _verify_repository(client: httpx.AsyncClient, repo: str, repository_id: int, headers: dict[str, str]) -> None:
+        if type(repository_id) is not int or repository_id < 1:
+            raise TrackerProviderError("Tracker repository identity is invalid.")
+        response = await client.get(f"/repos/{repo}", headers=headers)
+        response.raise_for_status()
+        actual = response.json()
+        if actual.get("id") != repository_id or str(actual.get("full_name", "")).casefold() != repo.casefold():
+            raise TrackerProviderError("Tracker repository identity changed.")
 
     @staticmethod
     def _headers(token: str) -> dict[str, str]:

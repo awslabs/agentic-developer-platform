@@ -232,7 +232,7 @@ HASH_EXCLUDED_FIELDS = frozenset({"description", "design_history", "wave_metadat
 # reconstruct "what the older code hashed" from this list instead of hardcoding one
 # key — a hardcoded key is how such a test starts failing the moment a second
 # omitted field is added, reporting a regression where the property still holds.
-HASH_OMITTED_WHEN_ABSENT = frozenset({"execution_policy", "proposed_execution_policy", "product_id"})
+HASH_OMITTED_WHEN_ABSENT = frozenset({"execution_policy", "proposed_execution_policy", "product_id", "origin_ref", "tracker_refs"})
 
 
 def plan_hash(proposal: LoopProposal) -> str:
@@ -444,6 +444,39 @@ async def is_legacy_acceptance(session: AsyncSession, in_force: OrchestrationAcc
     return approval_id is not None
 
 
+async def verify_planning_references(session: AsyncSession, *, org_id: str, proposal: LoopProposal) -> None:
+    if not proposal.origin_ref and not proposal.tracker_refs:
+        return
+    from .repository_binding import RepositoryBindingError, resolve_story_repository
+
+    async def verify_planning(reference):
+        try:
+            verified = await resolve_story_repository(
+                session,
+                tenant_id=org_id,
+                name=reference.repository,
+                repository_id=reference.repository_id,
+                issue=reference.issue_number,
+                operation="accept",
+                installation_id=reference.installation_id,
+            )
+        except RepositoryBindingError as exc:
+            violation = Violation(rule=exc.code, message="Planning reference could not be verified", where="flow")
+            raise ProposalRejectedError(str(violation), violations=[violation]) from exc
+        if (
+            verified.repository_id != reference.repository_id
+            or verified.full_name.casefold() != reference.repository.casefold()
+            or verified.installation_id != reference.installation_id
+        ):
+            violation = Violation(rule="repository_binding_changed", message="Planning reference identity changed", where="flow")
+            raise ProposalRejectedError(str(violation), violations=[violation])
+
+    if proposal.origin_ref is not None:
+        await verify_planning(proposal.origin_ref)
+    for tracker in proposal.tracker_refs or []:
+        await verify_planning(tracker.issue)
+
+
 async def compile_proposal(
     session: AsyncSession,
     proposal: LoopProposal,
@@ -565,6 +598,8 @@ async def compile_proposal(
                 )
             )
         proposal = proposal.model_copy(update={"nodes": verified_nodes})
+
+    await verify_planning_references(session, org_id=decision.org_id, proposal=proposal)
 
     repo = OrchestrationRepository(session)
     document = proposal.model_dump(mode="json")
@@ -689,6 +724,8 @@ async def compile_proposal(
         if flow.product_id is not None and proposal.product_id != flow.product_id:
             raise ProposalRejectedError("Product binding cannot be changed through flow creation")
         flow.product_id = proposal.product_id
+        flow.origin_ref = proposal.origin_ref.model_dump(mode="json") if proposal.origin_ref else None
+        flow.tracker_refs = [ref.model_dump(mode="json") for ref in proposal.tracker_refs] if proposal.tracker_refs is not None else None
 
         # Consult the clock only after the locked replay check. A request that
         # committed before expiry but lost its response must return that result;

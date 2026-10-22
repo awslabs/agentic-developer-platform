@@ -285,9 +285,12 @@ implicitly. An epic in planning repo C is a normal tracker/origin for stories in
 A/B, but a flow need not have an epic. Product identity is stored separately as
 section 3 specifies; the epic reference never becomes the Product ID.
 
-MR-06 defines the verified parent reference used by MR-07. For an epic-based
-intake, MR-07 reads bounded native GitHub sub-issues, resolving each child's own
-repository and provider issue identity. An issue-body checklist is not proof of
+MR-06 defines the verified parent reference used by MR-07. For native links,
+this includes the provider-verified parent issue/node IDs alongside C's repository
+ID, name, installation and issue number; missing issue identity refuses link lookup.
+MR-07 performs the separate native link write and verifies child parentage. For an
+epic-based intake, MR-07 reads bounded native GitHub sub-issues, resolving each
+child's own repository and provider issue identity. An issue-body checklist is not proof of
 parentage. Subsequent GitHub hierarchy edits do not automatically change an
 accepted engine graph; normal amendment review still applies.
 
@@ -304,6 +307,21 @@ retry/reconciliation. Persist target identity and operation/content revision so
 an acknowledgement loss, restart or rename cannot move the write. Unresolved
 legacy tracker references stay readable, but writes are held until explicitly
 bound. Do not copy tracker text back into engine authority.
+
+Tracker status belongs to a flow-level outbox: execution action rows require an
+execution and cannot hold an epic-wide status write without inventing execution
+scope or linking it to an unrelated child. Stage an immutable repository ID,
+installation, issue, body region and operation key before commit; recheck the
+accepted planning binding and repository identity before provider calls. Retain
+unresolved or revoked operations for explicit reconciliation, but queue at most
+one outstanding operation per flow and target. Cap each pass at 20 writes, reserve
+half its capacity for new work while recovery rotates by last attempt, and delete
+at most 20 completed operations older than 30 days per pass. This prevents stale
+unresolved work from permanently monopolizing the pass or growing on each tick.
+Apply the additive schema before enabling the new tick; an application rollback
+keeps expanded columns and pending operations. A deliberate database downgrade
+unwinds the new outbox and both planning columns and therefore is not a safe way
+to preserve pending publication work in production.
 
 ## 7. Intake, CLI and UI contracts (MR-07/MR-08)
 
