@@ -27,6 +27,15 @@ SERVICE_POLICIES = {
     "aws_iam_role_policy.service[0]",
     "aws_iam_role_policy.websearch_gateway[0]",
 }
+# Roles whose aggregate ``inline_policy`` snapshot may lag their separately managed
+# policies: role address -> (configuration address, the exact owned policy addresses).
+# The browser service role was added after dev run 39747910838 (2026-10-22) refused a
+# release whose only role drift was that snapshot catching up with
+# aws_iam_role_policy.browser_service (ConditionCheckItem, already in state).
+COMPUTED_ROLES = {
+    "aws_iam_role.service[0]": ("aws_iam_role.service", SERVICE_POLICIES),
+    "aws_iam_role.browser_service[0]": ("aws_iam_role.browser_service", {"aws_iam_role_policy.browser_service[0]"}),
+}
 
 
 def canonical(value):
@@ -83,7 +92,8 @@ def inline_policies(value):
     return result
 
 
-def verify_computed_role_refresh(plan, before, after):
+def verify_computed_role_refresh(plan, before, after, address="aws_iam_role.service[0]"):
+    configuration_address, owned_policies = COMPUTED_ROLES[address]
     if (canonical({key: value for key, value in before.items() if key != "inline_policy"})
             != canonical({key: value for key, value in after.items() if key != "inline_policy"})
             or not isinstance(after.get("name"), str) or not after["name"] or after.get("id") != after["name"]):
@@ -92,23 +102,23 @@ def verify_computed_role_refresh(plan, before, after):
     if old.keys() != refreshed.keys():
         raise ValueError("Coordinator: computed IAM refresh cannot add or remove inline policies")
     # inline_policy is also a configurable attribute. This exception applies only
-    # to the provider's aggregate snapshot of the three separately owned policies.
+    # to the provider's aggregate snapshot of the separately owned policies.
     configuration = one_resource(plan.get("configuration", {}).get("root_module", {}).get("resources", []),
-                                 "aws_iam_role.service")
+                                 configuration_address)
     if "inline_policy" in configuration.get("expressions", {}):
         raise ValueError("Coordinator: role inline policies must remain separately managed")
-    bound_refresh(plan, "aws_iam_role.service[0]", after, noop=True)
+    bound_refresh(plan, address, after, noop=True)
     resources = plan["prior_state"]["values"]["root_module"]["resources"]
     owned = [entry for entry in resources if isinstance(entry, dict)
              and str(entry.get("address", "")).startswith("aws_iam_role_policy.")
              and entry.get("values", {}).get("role") == after["name"]]
-    if len(owned) != len(SERVICE_POLICIES) or {entry.get("address") for entry in owned} != SERVICE_POLICIES:
+    if len(owned) != len(owned_policies) or {entry.get("address") for entry in owned} != owned_policies:
         raise ValueError("Coordinator: computed IAM refresh requires the exact known policy owners")
     planned = [entry for entry in plan.get("resource_changes", []) if isinstance(entry, dict)
                and str(entry.get("address", "")).startswith("aws_iam_role_policy.")
                and any(isinstance(entry.get("change", {}).get(side), dict)
                        and entry["change"][side].get("role") == after["name"] for side in ("before", "after"))]
-    if len(planned) != len(SERVICE_POLICIES) or {entry.get("address") for entry in planned} != SERVICE_POLICIES:
+    if len(planned) != len(owned_policies) or {entry.get("address") for entry in planned} != owned_policies:
         raise ValueError("Coordinator: computed IAM refresh cannot accompany new or unowned policies")
     managed = {}
     for entry in owned:
@@ -125,7 +135,7 @@ def verify_computed_role_refresh(plan, before, after):
 
 def retirement_drift(plan, drift):
     """Exclude only fully bound computed refreshes from API retirement checks."""
-    computed = {"aws_iam_role.service[0]", "kubernetes_deployment.browser[0]"}
+    computed = set(COMPUTED_ROLES) | {"kubernetes_deployment.browser[0]"}
     remaining, seen = [], set()
     for entry in drift:
         address = entry.get("address")
@@ -138,8 +148,8 @@ def retirement_drift(plan, drift):
                 or not isinstance(before, dict) or not isinstance(after, dict)):
             raise ValueError("Coordinator: computed refresh must be one complete known update")
         seen.add(address)
-        if address == "aws_iam_role.service[0]":
-            verify_computed_role_refresh(plan, before, after)
+        if address in COMPUTED_ROLES:
+            verify_computed_role_refresh(plan, before, after, address)
             continue
         old, refreshed = before.get("metadata"), after.get("metadata")
         if (not isinstance(old, list) or not isinstance(refreshed, list) or len(old) != 1 or len(refreshed) != 1

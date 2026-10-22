@@ -444,3 +444,116 @@ def test_retained_drift_fails_subprocess_while_unrelated_drift_does_not():
     result = subprocess.run([sys.executable, str(script), "/dev/stdin"], input=json.dumps(fixture),
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+
+
+BROWSER_ROLE = "fictional-browser-service"
+
+
+def browser_role_refresh_snapshot():
+    """Dev run 39747910838 (2026-10-22): the browser service role's aggregate snapshot
+    lagged its separately managed ``browser-operations`` policy (ConditionCheckItem already
+    in state, policy no-op), alongside the service role and Browser version refreshes."""
+    fixture = computed_refresh_snapshot()
+    resources = fixture["prior_state"]["values"]["root_module"]["resources"]
+    changes = fixture["resource_changes"]
+    actions = ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:UpdateItem",
+               "dynamodb:DeleteItem", "dynamodb:ConditionCheckItem"]
+    policy = json.dumps({"Version": "2012-10-17", "Statement": [
+        {"Effect": "Allow", "Action": "execute-api:Invoke", "Resource": ["arn:aws:fictional:authority"]},
+        {"Effect": "Allow", "Action": actions, "Resource": "arn:aws:fictional:browser-operations"}]})
+    values = {"id": BROWSER_ROLE + ":browser-operations", "name": "browser-operations", "name_prefix": "",
+              "role": BROWSER_ROLE, "policy": policy}
+    resources.append({"address": "aws_iam_role_policy.browser_service[0]", "values": copy.deepcopy(values)})
+    changes.append({"address": "aws_iam_role_policy.browser_service[0]", "change": {
+        "actions": ["no-op"], "before": copy.deepcopy(values), "after": copy.deepcopy(values), "after_unknown": {}}})
+    after = {"id": BROWSER_ROLE, "name": BROWSER_ROLE, "arn": "arn:aws:iam::123456789012:role/" + BROWSER_ROLE,
+             "assume_role_policy": json.dumps({"Statement": [{"Effect": "Allow", "Action": "sts:AssumeRoleWithWebIdentity",
+                                                              "Principal": {"Federated": "arn:aws:fictional:oidc"}}]}),
+             "permissions_boundary": "", "managed_policy_arns": [],
+             "inline_policy": [{"name": "browser-operations", "policy": policy}]}
+    before = copy.deepcopy(after)
+    stale = json.loads(before["inline_policy"][0]["policy"])
+    stale["Statement"][1]["Action"].remove("dynamodb:ConditionCheckItem")
+    before["inline_policy"][0]["policy"] = json.dumps(stale)
+    resources.append({"address": "aws_iam_role.browser_service[0]", "values": copy.deepcopy(after)})
+    changes.append({"address": "aws_iam_role.browser_service[0]", "change": {
+        "actions": ["no-op"], "before": copy.deepcopy(after), "after": copy.deepcopy(after), "after_unknown": {}}})
+    fixture["resource_drift"].append({"address": "aws_iam_role.browser_service[0]", "change": {
+        "actions": ["update"], "before": before, "after": copy.deepcopy(after), "after_unknown": {}}})
+    fixture["configuration"]["root_module"]["resources"].append(
+        {"address": "aws_iam_role.browser_service", "expressions": {"name": {}, "assume_role_policy": {}}})
+    return fixture
+
+
+def browser_drift(fixture):
+    return next(entry["change"] for entry in fixture["resource_drift"]
+                if entry["address"] == "aws_iam_role.browser_service[0]")
+
+
+def set_live_browser_role_policy(fixture, policy):
+    """The live aggregate snapshot (drift after, prior state, planned no-op) all say ``policy``."""
+    browser_drift(fixture)["after"]["inline_policy"][0]["policy"] = policy
+    for entry in fixture["prior_state"]["values"]["root_module"]["resources"]:
+        if entry["address"] == "aws_iam_role.browser_service[0]":
+            entry["values"]["inline_policy"][0]["policy"] = policy
+    change = resource_change(fixture, "aws_iam_role.browser_service[0]")
+    for side in ("before", "after"):
+        change[side]["inline_policy"][0]["policy"] = policy
+
+
+def test_browser_service_role_snapshot_refresh_releases_the_image_updates():
+    fixture = browser_role_refresh_snapshot()
+    for address in ("aws_lambda_function.browser[0]",):
+        resource_change(fixture, address).update(actions=["update"])
+    browser = resource_change(fixture, "kubernetes_deployment.browser[0]")
+    browser["actions"] = ["update"]
+    browser["after"]["spec"][0]["template"][0]["spec"][0]["container"][0]["image"] = "new@sha256:456"
+    original = copy.deepcopy(fixture)
+    verify(fixture)
+    assert fixture == original
+    # Without the computed exception the same drift is "unrelated" to the nine-route retirement.
+    fixture["resource_drift"].extend(retired_snapshot()["resource_drift"])
+    verify(fixture)
+
+
+@pytest.mark.parametrize("corruption,message", [
+    pytest.param(lambda f: set_live_browser_role_policy(
+        f, '{"Statement":[{"Effect":"Allow","Action":"*","Resource":"*"}]}'),
+        "snapshot differs from the unchanged managed policies", id="widened-live-policy"),
+    pytest.param(lambda f: browser_drift(f)["after"]["inline_policy"][0].update(
+        policy='{"Statement":[{"Effect":"Allow","Action":"*","Resource":"*"}]}'),
+        "differs from the bound current resource", id="drift-after-unbound-from-state"),
+    pytest.param(lambda f: browser_drift(f)["after"]["inline_policy"].append(
+        {"name": "extra", "policy": '{"Statement":[]}'}), "add or remove inline policies", id="added-inline-policy"),
+    pytest.param(lambda f: browser_drift(f)["before"]["inline_policy"].pop(), "complete inline-policy set",
+                 id="removed-inline-policy"),
+    pytest.param(lambda f: browser_drift(f)["before"].update(name="foreign-role"),
+                 "identity, trust or permissions drift", id="identity-drift"),
+    pytest.param(lambda f: browser_drift(f)["before"].update(assume_role_policy='{"Statement":[]}'),
+                 "identity, trust or permissions drift", id="trust-drift"),
+    pytest.param(lambda f: resource_change(f, "aws_iam_role_policy.browser_service[0]").update(actions=["update"]),
+                 "unchanged independently managed policies", id="planned-policy-update"),
+    pytest.param(lambda f: f["prior_state"]["values"]["root_module"]["resources"].append(
+        {"address": "aws_iam_role_policy.foreign[0]", "values": {"role": BROWSER_ROLE}}),
+        "exact known policy owners", id="extra-policy-owner"),
+    pytest.param(lambda f: browser_drift(f).update(after_unknown={"inline_policy": True}),
+                 "one complete known update", id="unknown-refresh"),
+    pytest.param(lambda f: resource_change(f, "aws_iam_role_policy.browser_service[0]")["before"].update(
+        policy='{"Statement":[]}'), "differs from the bound current resource", id="managed-policy-mismatch"),
+    pytest.param(lambda f: f["configuration"]["root_module"]["resources"][-1]["expressions"].update(inline_policy={}),
+                 "remain separately managed", id="inline-policy-configured"),
+])
+def test_browser_service_role_refresh_keeps_every_strict_check(corruption, message):
+    fixture = browser_role_refresh_snapshot()
+    corruption(fixture)
+    with pytest.raises(ValueError, match=message):
+        verify(fixture)
+
+
+def test_browser_service_role_live_policy_must_equal_the_managed_policy():
+    fixture = browser_role_refresh_snapshot()
+    live = json.loads(browser_drift(fixture)["after"]["inline_policy"][0]["policy"])
+    live["Statement"][1]["Resource"] = "arn:aws:fictional:another-table"
+    set_live_browser_role_policy(fixture, json.dumps(live))
+    with pytest.raises(ValueError, match="snapshot differs from the unchanged managed policies"):
+        verify(fixture)
