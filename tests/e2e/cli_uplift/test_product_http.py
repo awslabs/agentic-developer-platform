@@ -42,7 +42,10 @@ def session_config(tmp_path):
         "session_ref": bootstrap["session_ref"],
         "product_actor_session_ref": actor["session_ref"],
         "evaluation_id": run_id,
-        "gateway_url": "https://gateway.example.invalid",
+        # The reviewed run config publishes a gateway BASE URL carrying the
+        # external `/api` prefix CloudFront strips, so the on-instance client
+        # built by `local_owner` has to accept and keep that base.
+        "gateway_url": "https://gateway.example.invalid/api",
     }
 
 
@@ -328,8 +331,12 @@ def test_product_client_keeps_bearer_local_and_forwards_keys(monkeypatch):
     monkeypatch.setattr(
         product_http.urllib.request, "build_opener", lambda *_args: Opener()
     )
+    # The reviewed base URL the run config publishes: it already carries the
+    # external `/api` prefix CloudFront strips, so the mounted app paths below
+    # are appended to it unchanged and the transmitted URLs asserted here are
+    # the ones the gateway actually serves.
     client = product_http.ProductClient(
-        "https://gateway.example.invalid", "private-session"
+        "https://gateway.example.invalid/api", "private-session"
     )
     result = client.post(
         "/v1/products",
@@ -380,7 +387,7 @@ def test_product_client_does_not_follow_bearer_redirects(monkeypatch, status):
         lambda *handlers: build_opener(*handlers, RedirectingHTTPS()),
     )
     client = product_http.ProductClient(
-        "https://gateway.example.invalid", "private-session"
+        "https://gateway.example.invalid/api", "private-session"
     )
     result = client.get("/v1/products")
     assert result.status_code == status
@@ -421,11 +428,31 @@ def test_product_http_refuses_requests_outside_lifecycle_scope(
         )
 
 
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "http://gateway.example.invalid/api",
+        "https://user:pw@gateway.example.invalid/api",
+        "https://gateway.example.invalid/api?probe=1",
+        "https://gateway.example.invalid/api#fragment",
+        "https://gateway.example.invalid/api/../admin",
+        "https://gateway.example.invalid//api",
+        "https://gateway.example.invalid/api%2f..%2fadmin",
+        "https:///api",
+    ],
+)
+def test_product_client_refuses_origins_outside_the_reviewed_contract(origin):
+    # The reviewed base path is honoured (the URL assertions above transmit it),
+    # but only a reviewed one: a plaintext scheme, embedded credentials, a query,
+    # a fragment, traversal, an empty segment, a percent-encoded separator and a
+    # missing host must never become the Product API origin.
+    with pytest.raises(common.RemoteError, match="HTTPS Gateway origin"):
+        product_http.ProductClient(origin, "private-session")
+
+
 def test_product_http_refuses_wrong_origin_path_or_unobserved_response(monkeypatch):
-    with pytest.raises(common.RemoteError, match="HTTPS"):
-        product_http.ProductClient("http://gateway.example.invalid", "private-session")
     client = product_http.ProductClient(
-        "https://gateway.example.invalid", "private-session"
+        "https://gateway.example.invalid/api", "private-session"
     )
     with pytest.raises(common.RemoteError, match="outside"):
         client.get("/v1/admin/identity")

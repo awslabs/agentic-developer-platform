@@ -121,7 +121,9 @@ def build(cfg, aws, http, ctx, store):
             store.save(ctx["evaluation_id"], ctx["document"], ctx["manifest"].read())
             status, receipt = product_sessions.request(
                 cfg,
-                "/api/v1/products",
+                # Mounted app path: the reviewed base already carries the
+                # external `/api` prefix CloudFront strips.
+                "/v1/products",
                 token=owner["access_token"],
                 body=create_body(identifier),
                 idempotency_key=intent["idempotency_key"],
@@ -176,9 +178,12 @@ def build(cfg, aws, http, ctx, store):
             )
         ):
             raise ports.PortError("Protected Product retirement did not verify removal")
-        path = (
-            f"/api/v1/products/{receipt['product_id']}/projects/{receipt['project_id']}"
-        )
+        # Mounted app paths appended to the reviewed base, which already carries
+        # the external `/api` prefix CloudFront strips. product_onboarding is
+        # mounted at `/v1/products/...`, so the extra `/api` spelled here read
+        # the retired routes back from `<base>/api/api/v1/products/...`: a 404
+        # that nothing served, which would have "proved" removal of anything.
+        path = f"/v1/products/{receipt['product_id']}/projects/{receipt['project_id']}"
         for suffix in ("", "/changes", "/revisions/1"):
             status, _ = http.get(
                 cfg["gateway_url"].rstrip("/") + path + suffix,
@@ -190,7 +195,7 @@ def build(cfg, aws, http, ctx, store):
                     "Retired Product current or historical route remains visible"
                 )
         status, listing = http.get(
-            cfg["gateway_url"].rstrip("/") + "/api/v1/products?limit=100",
+            cfg["gateway_url"].rstrip("/") + "/v1/products?limit=100",
             token=owner["access_token"],
             expect=None,
         )

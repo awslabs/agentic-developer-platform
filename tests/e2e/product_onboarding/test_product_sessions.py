@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 from types import SimpleNamespace
+import urllib.request
 
 import pytest
 
@@ -17,7 +18,11 @@ from tests.e2e.product_onboarding import product_execution, product_sessions
 def recovery_session(tmp_path, monkeypatch):
     evaluation_id = "adp-e2e-20261020-113000-abcdef"
     cfg = {
-        "gateway_url": "https://gateway.example.invalid",
+        # The reviewed base URL shape the run config publishes: a gateway origin
+        # that carries the external `/api` prefix CloudFront strips. A fixture
+        # using a bare host could not observe the base-path refusal that failed
+        # install_auth in run adp-e2e-20261022-200315-8f1eb8.
+        "gateway_url": "https://gateway.example.invalid/api",
         "platform_account": "000000000000",
         "region": "us-east-1",
         "expected_revision": "a" * 40,
@@ -78,6 +83,140 @@ def recovery_session(tmp_path, monkeypatch):
 
     monkeypatch.setattr(product_sessions, "request", request)
     return cfg, ctx, store, ssm, objects, writes, private
+
+
+class _Response:
+    """A minimal observed response: the helper reads `status` and a bounded body."""
+
+    def __init__(self, status=200, body=b"{}"):
+        self.status = status
+        self._body = body
+
+    def read(self, limit=None):
+        return self._body[:limit] if limit else self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return False
+
+
+def _opener(sent, response):
+    class Opener:
+        def __init__(self, handlers):
+            self.handlers = handlers
+
+        def open(self, outgoing, timeout=None):
+            sent.append((outgoing, timeout, self.handlers))
+            return response
+
+    return lambda *handlers: Opener(handlers)
+
+
+@pytest.mark.parametrize(
+    "gateway_url,expected",
+    [
+        (
+            "https://gateway.example.invalid/api",
+            "https://gateway.example.invalid/api/auth/cli/admin-session",
+        ),
+        (
+            "https://gateway.example.invalid/api/",
+            "https://gateway.example.invalid/api/auth/cli/admin-session",
+        ),
+        (
+            "https://gateway.example.invalid/api/v2",
+            "https://gateway.example.invalid/api/v2/auth/cli/admin-session",
+        ),
+        (
+            "https://gateway.example.invalid",
+            "https://gateway.example.invalid/auth/cli/admin-session",
+        ),
+    ],
+)
+def test_request_sends_mounted_paths_under_the_reviewed_base(
+    monkeypatch, gateway_url, expected
+):
+    # The reviewed CLI configuration contract publishes a gateway BASE URL that
+    # may carry a path (`config.example.json` and the private pre-production
+    # bindings both publish `https://<host>/api`, which CloudFront strips), and
+    # every consumer composes `base + <mounted app path>`. These assertions pin
+    # the URL actually transmitted, so neither refusing the reviewed base path
+    # (which failed install_auth in adp-e2e-20261022-200315-8f1eb8) nor silently
+    # discarding it can pass again.
+    sent = []
+    monkeypatch.setattr(
+        urllib.request,
+        "build_opener",
+        _opener(sent, _Response(body=b'{"verified": true}')),
+    )
+    status, document = product_sessions.request(
+        {"gateway_url": gateway_url},
+        "/auth/cli/admin-session",
+        token="private-access",
+    )
+    assert (status, document) == (200, {"verified": True})
+    assert len(sent) == 1
+    outgoing, timeout, handlers = sent[0]
+    assert outgoing.full_url == expected
+    assert outgoing.get_header("Authorization") == "Bearer private-access"
+    assert timeout == 30
+    # Retained transport scope: no proxy may interpose on the bearer token and a
+    # redirect is never followed to another origin.
+    proxies = [h for h in handlers if isinstance(h, urllib.request.ProxyHandler)]
+    redirects = [
+        h for h in handlers if isinstance(h, urllib.request.HTTPRedirectHandler)
+    ]
+    assert len(proxies) == 1 and proxies[0].proxies == {}
+    assert len(redirects) == 1
+    assert (
+        redirects[0].redirect_request(
+            outgoing,
+            _Response(status=302),
+            302,
+            "Found",
+            Message(),
+            "https://elsewhere.invalid/auth/cli/admin-session",
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    "gateway_url",
+    [
+        "http://gateway.example.invalid/api",
+        "https://user:pw@gateway.example.invalid/api",
+        "https://gateway.example.invalid/api?probe=1",
+        "https://gateway.example.invalid/api#fragment",
+        "https://gateway.example.invalid/api/../admin",
+        "https://gateway.example.invalid//api",
+        "https://gateway.example.invalid/api%2f..%2fadmin",
+        "https://gateway.example.invalid/api admin",
+        "https:///api",
+        "",
+    ],
+)
+def test_request_refuses_origins_outside_the_reviewed_contract(
+    monkeypatch, gateway_url
+):
+    # Honouring the reviewed base path is not the same as accepting any origin:
+    # a plaintext scheme, embedded credentials, a query, a fragment, traversal,
+    # an empty segment, a percent-encoded separator, whitespace and a missing
+    # host must still never carry a private session token, and the refusal has
+    # to happen before any request is opened.
+    monkeypatch.setattr(
+        urllib.request,
+        "build_opener",
+        lambda *_handlers: pytest.fail("A refused Gateway origin reached the network"),
+    )
+    with pytest.raises(ports.PortError, match="reviewed Gateway origin"):
+        product_sessions.request(
+            {"gateway_url": gateway_url},
+            "/auth/cli/admin-session",
+            token="private-access",
+        )
 
 
 def test_private_session_survives_instance_loss_without_entering_report(

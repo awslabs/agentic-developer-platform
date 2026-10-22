@@ -66,21 +66,57 @@ def key(evaluation_id, *, owner=False):
     )
 
 
-def request(
-    cfg, path, *, token=None, body=None, idempotency_key=None, expected_status=200
-):
-    origin = cfg["gateway_url"].rstrip("/")
-    parsed = urllib.parse.urlsplit(origin)
+# The reviewed CLI configuration contract is a gateway BASE URL that MAY carry a
+# path. `tests/e2e/cli_uplift/config.example.json` and the private
+# pre-production bindings both publish `https://<host>/api`, CloudFront removes
+# that external `/api` prefix, and every other consumer composes
+# `base + <mounted app path>`: preflight reads
+# `base + "/.well-known/cognito-config"` and `remote/common.api` sends
+# `base + "/api/admin/identity/organizations/<org>"`, both observed answering
+# 200 against the live target.
+#
+# This guard refused ANY path, so run adp-e2e-20261022-200315-8f1eb8 could not
+# retain its recovery session at all: install_auth failed with "requires the
+# reviewed Gateway origin" against a correctly configured deployment, PR03-C03
+# failed and PR03-C01/C02 never ran. Discarding the base path instead would
+# send `/auth/cli/admin-session` to a host root the gateway does not serve it
+# from, so the reviewed base path is honoured here rather than dropped.
+#
+# Bounded, not merely permitted: every segment must begin with an alphanumeric,
+# which still refuses `.`/`..` traversal, empty segments (`//`), percent-encoded
+# separators, whitespace and control characters. The scheme, embedded
+# credentials, a query and a fragment are refused exactly as before, and the
+# redirect and proxy refusals below are unchanged.
+BASE_PATH = re.compile(r"(?:/[A-Za-z0-9][A-Za-z0-9._~-]*)*")
+
+
+def base_origin(cfg):
+    """The reviewed HTTPS gateway base URL, its reviewed base path included."""
+    reviewed = str(cfg.get("gateway_url") or "").rstrip("/")
+    try:
+        parsed = urllib.parse.urlsplit(reviewed)
+        credentials = bool(parsed.username or parsed.password)
+    except ValueError:
+        raise ports.PortError(
+            "Product recovery requires the reviewed Gateway origin"
+        ) from None
     if (
         parsed.scheme != "https"
         or not parsed.netloc
-        or parsed.username
-        or parsed.password
-        or parsed.path
+        or credentials
         or parsed.query
         or parsed.fragment
+        or not BASE_PATH.fullmatch(parsed.path)
+        or any(character.isspace() or ord(character) < 32 for character in reviewed)
     ):
         raise ports.PortError("Product recovery requires the reviewed Gateway origin")
+    return reviewed
+
+
+def request(
+    cfg, path, *, token=None, body=None, idempotency_key=None, expected_status=200
+):
+    origin = base_origin(cfg)
 
     class NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, request, response, code, message, headers, new_url):
