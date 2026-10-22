@@ -11,7 +11,7 @@ import { main, storyPrompt, operationsMaxTurns, sdkFailure } from './operations-
 import { operationsStoryTools, invokeOperationsStoryTool } from './operations-story-tools';
 import { sanitizedSdkEnv } from './github-runtime-auth';
 
-it('disables all SDK built-ins and exposes brokered Actions and repair tools in the actual query', async () => {
+it('exposes the shared task list while restricting repository and deployment work to brokered tools', async () => {
   const previousEnv = process.env;
   const directory = mkdtempSync(join(tmpdir(), 'operations-story-'));
   const reportPath = join(directory, 'report.json');
@@ -34,8 +34,10 @@ it('disables all SDK built-ins and exposes brokered Actions and repair tools in 
     await main();
     expect(mockQuery).toHaveBeenCalledTimes(1);
     const { options } = mockQuery.mock.calls[0][0];
-    expect(options.tools).toEqual([]);
+    expect(options.tools).toEqual(['TodoWrite']);
+    expect(options.includePartialMessages).toBe(true);
     expect(options.allowedTools).toEqual([
+      'TodoWrite',
       'mcp__pipeline-actions__actions_runs', 'mcp__pipeline-actions__actions_run', 'mcp__pipeline-actions__actions_wait',
       'mcp__pipeline-actions__actions_logs', 'mcp__pipeline-actions__actions_dispatch',
       'mcp__pipeline-actions__actions_rerun',
@@ -71,6 +73,7 @@ it('projects the dedicated no-AWS operations story instructions and repair tools
   try {
     const prompt = storyPrompt({ title: 'Run the approved wave', issue: 12, workflows: ['deploy.yml'] });
     expect(prompt).toContain('never raw AWS or GitHub credentials');
+    expect(prompt).toContain('Start by recording the assigned work in TodoWrite');
     expect(prompt).toContain('deploy.yml');
     expect(operationsStoryTools().allowedTools).toEqual([
       'mcp__pipeline-actions__actions_runs', 'mcp__pipeline-actions__actions_run', 'mcp__pipeline-actions__actions_wait',

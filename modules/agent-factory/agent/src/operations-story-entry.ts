@@ -12,7 +12,7 @@ export function storyPrompt(context: { title: string; workflows: string[]; issue
     throw new Error('Invalid operations story context');
   }
   const instructions = readFileSync(join(process.env.ADP_RULES_DIR || '/app/codex-harness/rules', 'personas', 'operations-story.md'), 'utf8');
-  return `${instructions}\n\nUse actions_wait with a run ID for queued or running deployments, and repair_wait with a PR number for pending checks. Leave their default five-minute bound: each tool reads through the gateway every 30 seconds and returns when status changes or the bound expires, without extra model turns between unchanged observations.\n\nAssigned story: ${context.title} (#${context.issue}). Allowed workflows: ${context.workflows.join(', ') || 'none'}. Use the repair and Actions tools to fix, test, merge and retry until runtime verification passes. Return a short report of observed runs and remaining unverified evidence.`;
+  return `${instructions}\n\nStart by recording the assigned work in TodoWrite, then keep that checklist current as you diagnose, repair, deploy and verify. Mark a task complete only when its result is observed; a successful tool request is not proof of a successful merge, deployment or verification. Publish concise progress explanations when the stage changes or a blocker is found. TodoWrite records progress only; all repository and deployment actions still use the brokered tools.\n\nUse actions_wait with a run ID for queued or running deployments, and repair_wait with a PR number for pending checks. Leave their default five-minute bound: each tool reads through the gateway every 30 seconds and returns when status changes or the bound expires, without extra model turns between unchanged observations.\n\nAssigned story: ${context.title} (#${context.issue}). Allowed workflows: ${context.workflows.join(', ') || 'none'}. Use the repair and Actions tools to fix, test, merge and retry until runtime verification passes. Return a short report of observed runs and remaining unverified evidence.`;
 }
 
 export async function main(): Promise<void> {
@@ -31,8 +31,9 @@ export async function main(): Promise<void> {
     for await (const message of operationsQuery({ prompt, options: {
       model: process.env.ANTHROPIC_MODEL,
       cwd: process.env.WORK_DIR,
-      tools: [],
-      allowedTools: tools.allowedTools,
+      includePartialMessages: true,
+      tools: ['TodoWrite'],
+      allowedTools: ['TodoWrite', ...tools.allowedTools],
       mcpServers: tools.mcpServers,
       spawnClaudeCodeProcess: spawnSdkWithoutAppKey,
       permissionMode: 'bypassPermissions',

@@ -1,6 +1,7 @@
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import { startControlRuntime, type ControlRuntimeStartResult } from './control-runtime-factory';
 import { resilientQuery } from './utils/resilientQuery';
+import { ClaudeProgress } from './claude-progress';
 
 /** Attach the registered operations worker to the same controls as ordinary runs. */
 export async function* operationsQuery(params: Parameters<typeof query>[0]) {
@@ -18,11 +19,8 @@ export async function* operationsQuery(params: Parameters<typeof query>[0]) {
       console.error('Operations control setup failed; continuing without controls');
     }
     const runtime = control?.runtime;
-    if (!runtime) {
-      yield* query(params);
-      return;
-    }
-    yield* resilientQuery({
+    const progress = control?.events ? new ClaudeProgress(control.events) : undefined;
+    const messages = runtime ? resilientQuery({
       queryParams: params,
       // Transport wiring must not add retries or reset the story's turn budget.
       maxRetries: 0,
@@ -39,8 +37,13 @@ export async function* operationsQuery(params: Parameters<typeof query>[0]) {
       cancellation: runtime.adapter.cancellationSource(),
       beforeOutput: () => runtime.gate.waitForOutput(),
       idleSuspended: () => runtime.gate.isPauseActive(),
-    });
+    }) : query(params);
+    for await (const message of messages) {
+      progress?.observe(message);
+      yield message;
+    }
   } finally {
+    control?.events?.finish();
     control?.runtime?.steerQueue.dispose();
     try {
       await control?.listener?.stop();

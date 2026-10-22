@@ -18,6 +18,7 @@ import { main } from './operations-story-entry';
 import { ENVELOPE_HEADER } from './control-listener';
 import { ENVELOPE_AUDIENCE, ENVELOPE_ISSUER, ENVELOPE_VERSION } from './control-envelope';
 import * as revalidation from './control-revalidation';
+import { ClaudeProgress } from './claude-progress';
 
 const TOKEN = 'operations-control-test-token';
 
@@ -44,8 +45,8 @@ async function fixture() {
     FEATURE_AGENT_CONTROL_ENABLED: 'true', ADP_CONTROL_BIND_ADDRESS: '127.0.0.1',
     ADP_CONTROL_PORT: String(port), ADP_CONTROL_TOKEN: TOKEN, ADP_CONTROL_GENERATION: '1',
     ADP_CONTROL_RUN_ID: 'operations-fixture',
-    ADP_CONTROL_TOKEN_EXPIRES_AT: new Date(Date.now() + 60_000).toISOString(),
-    ADP_POD_DEADLINE_AT: new Date(Date.now() + 60_000).toISOString(),
+    ADP_CONTROL_TOKEN_EXPIRES_AT: new Date(Date.now() + 600_000).toISOString(),
+    ADP_POD_DEADLINE_AT: new Date(Date.now() + 600_000).toISOString(),
     ADP_CONTROL_ENVELOPE_KEYS: JSON.stringify({ fixture: keys.publicKey.export({ type: 'spki', format: 'pem' }) }),
   };
   return {
@@ -85,6 +86,118 @@ function signedEnvelope(body: string, action: string, commandId: string, private
 
 afterEach(() => { (query as jest.Mock).mockReset(); jest.restoreAllMocks(); });
 
+it.each(['true', 'false'])('streams the shared checklist and public SDK activity with controls enabled=%s', async enabled => {
+  const test = await fixture();
+  process.env.FEATURE_AGENT_EXPLANATIONS_ENABLED = 'true';
+  process.env.FEATURE_AGENT_CONTROL_ENABLED = enabled;
+  const ready = deferred();
+  const finish = deferred();
+  (query as jest.Mock).mockImplementation(({ prompt }) => Object.assign((async function* () {
+    if (typeof prompt !== 'string') await prompt[Symbol.asyncIterator]().next();
+    yield { type: 'stream_event', event: { type: 'message_start', message: { id: 'progress' } } };
+    yield { type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } } };
+    yield { type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Checking the deployment. More detail follows' } } };
+    yield { type: 'assistant', message: { id: 'progress', content: [
+      { type: 'thinking', thinking: 'PRIVATE_REASONING' },
+      { type: 'tool_use', id: 'plan', name: 'TodoWrite', input: { todos: [
+        { content: 'Diagnose the failed verification', status: 'completed' },
+        { content: 'Verify the deployed release', status: 'in_progress' },
+      ] } },
+      { type: 'tool_use', id: 'actions', name: 'mcp__pipeline-actions__actions_run', input: { private: 'PRIVATE_TOOL_INPUT' } },
+    ] } };
+    yield { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'actions', content: 'PRIVATE_TOOL_RESULT' }] } };
+    ready.resolve();
+    await finish.promise;
+    yield { type: 'result', subtype: 'success', result: 'Published the observed evidence.' };
+  })(), { close: jest.fn() }));
+  const running = main();
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  try {
+    await Promise.race([ready.promise, running.then(() => { throw new Error('Query ended before streaming'); })]);
+    const response = await fetch(`http://127.0.0.1:${test.port}/agent/events`, { signal: AbortSignal.timeout(5000), headers: {
+      Authorization: `Bearer ${TOKEN}`, 'x-adp-control-generation': '1',
+    } });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toContain('text/event-stream');
+    reader = response.body!.getReader();
+    let text = '';
+    while (!text.includes('mcp__pipeline-actions__actions_run completed')) {
+      const chunk = await reader.read();
+      if (chunk.done) throw new Error('Feed ended before the live activity arrived');
+      text += new TextDecoder().decode(chunk.value);
+    }
+    expect(text).toContain('Checking the deployment.');
+    expect(text).toContain('1 of 2 tasks complete');
+    expect(text).toContain('Verify the deployed release');
+    expect(text).toContain('"category":"plan"');
+    expect(text).not.toMatch(/PRIVATE_REASONING|PRIVATE_TOOL_INPUT|PRIVATE_TOOL_RESULT/);
+    finish.resolve();
+    await running;
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      text += new TextDecoder().decode(chunk.value);
+    }
+    expect(text).toContain('event: terminal');
+    expect(query).toHaveBeenCalledTimes(1);
+  } finally {
+    finish.resolve();
+    await reader?.cancel().catch(() => {});
+    await running.catch(() => {});
+    test.restore();
+  }
+}, 10000);
+
+it('pauses and resumes the operations output through signed shared controls', async () => {
+  const test = await fixture();
+  process.env.FEATURE_AGENT_EXPLANATIONS_ENABLED = 'true';
+  const ready = deferred(), produce = deferred(), produced = deferred(), delivered = deferred(), finish = deferred();
+  const observed = jest.spyOn(ClaudeProgress.prototype, 'observe');
+  jest.spyOn(revalidation, 'revalidateQueuedCommand').mockResolvedValue({ allowed: true });
+  (query as jest.Mock).mockImplementation(({ prompt }) => Object.assign((async function* () {
+    await prompt[Symbol.asyncIterator]().next();
+    yield { type: 'assistant', message: { id: 'before', content: [{ type: 'text', text: 'Before pause.' }] } };
+    ready.resolve();
+    await produce.promise;
+    produced.resolve();
+    yield { type: 'assistant', message: { id: 'after', content: [{ type: 'text', text: 'After resume.' }] } };
+    delivered.resolve();
+    await finish.promise;
+    yield { type: 'result', subtype: 'success', result: 'Resumed the same operation.' };
+  })(), { close: () => finish.resolve() }));
+  const running = main();
+  async function command(action: string) {
+    const id = randomUUID(), body = JSON.stringify({ command_id: id });
+    return request(test.port, `/agent/${action}`, body, signedEnvelope(body, action, id, test.keys.privateKey));
+  }
+  try {
+    await Promise.race([ready.promise, running.then(() => { throw new Error('Query ended before pause'); })]);
+    expect([200, 202]).toContain((await command('pause')).status);
+    let state;
+    for (let n = 0; n < 100; n++) {
+      state = (await request(test.port, '/agent/state')).body;
+      if (state.state === 'paused') break;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    expect(state).toMatchObject({ state: 'paused' });
+    produce.resolve();
+    await produced.promise;
+    await new Promise(resolve => setImmediate(resolve));
+    expect(JSON.stringify(observed.mock.calls)).not.toContain('After resume.');
+    expect([200, 202]).toContain((await command('resume')).status);
+    await delivered.promise;
+    expect(JSON.stringify(observed.mock.calls)).toContain('After resume.');
+    finish.resolve();
+    await running;
+    expect(query).toHaveBeenCalledTimes(1);
+  } finally {
+    produce.resolve(); finish.resolve();
+    await command('resume').catch(() => {});
+    await running.catch(() => {});
+    test.restore();
+  }
+}, 10000);
+
 it('delivers signed steering through the actual operations entry point and closes its listener', async () => {
   const test = await fixture();
   const ready = deferred();
@@ -119,8 +232,8 @@ it('delivers signed steering through the actual operations entry point and close
     expect((await request(test.port, '/agent/state', undefined, undefined, 'wrong')).status).toBe(401);
     expect((await request(test.port, '/agent/state')).body.capabilities.steer).toBe(true);
     const options = (query as jest.Mock).mock.calls[0][0].options;
-    expect(options.tools).toEqual([]);
-    expect(options.allowedTools.every((name: string) => name.startsWith('mcp__pipeline-actions__'))).toBe(true);
+    expect(options.tools).toEqual(['TodoWrite']);
+    expect(options.allowedTools.every((name: string) => name === 'TodoWrite' || name.startsWith('mcp__pipeline-actions__'))).toBe(true);
     expect(options.hooks.PreToolUse).toBeDefined();
     const commandId = randomUUID();
     const body = JSON.stringify({ command_id: commandId, instruction: 'Use the retained failure evidence.' });
