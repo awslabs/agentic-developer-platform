@@ -48,6 +48,11 @@ halted; the engine becomes the thing that breaks the loop" is one of this story'
 own listed bug classes, and a conservative threshold is how that is avoided — a
 6 h pod that is legitimately working for 3 h must not be declared stalled.
 
+Elapsed time alone is not a stall for an acknowledged, current worker with a
+renewed work lease. Its identity-bound heartbeat and live execution record take
+precedence over this legacy clock. Kubernetes and the model/policy budgets still
+bound its runtime; when contact stops, the existing expired-lease fence applies.
+
 --------------------------------------------------------------------------------
 The cycle bound must sit strictly BELOW MAX_CHAIN_DEPTH
 --------------------------------------------------------------------------------
@@ -821,6 +826,7 @@ async def _propose(
     detected_counter: str,
     notify_config: NotifyConfig | None,
     fence: dict | None = None,
+    now: datetime | None = None,
 ) -> None:
     """Propose one transition, record it, and notify exactly once if it took.
 
@@ -855,10 +861,10 @@ async def _propose(
             # new clock invalidates the earlier timeout observation.
             report.record(candidate.org_id, "lost_races")
             return
-        managed, worker_since = await _continuation_clock(session, candidate)
+        managed, worker_since = await _continuation_clock(session, candidate, now=max(now or datetime.now(UTC), datetime.now(UTC)))
         if managed and worker_since is None:
-            # Recheck under the flow lock: the completed assignment may have
-            # entered its merge wait after the earlier clock read.
+            # Recheck under the flow lock: the assignment may have completed or
+            # renewed its live lease after the earlier clock read.
             return
 
     rows, allowed = await apply_guarded_transition(
@@ -1009,10 +1015,10 @@ async def _examine(
     managed = False
     worker_since = None
     if state is NodeState.RUNNING:
-        managed, worker_since = await _continuation_clock(session, candidate)
+        managed, worker_since = await _continuation_clock(session, candidate, now=now if elapsed > config.stall_threshold_seconds else None)
         if managed:
-            # The execution runner owns a completed worker's next phase. Applying
-            # the initial developer's pod deadline here kills review/merge work.
+            # The runner owns completed phases; a verified live worker owns its
+            # lease clock. Neither should expire on the legacy pod-start clock.
             if worker_since is None:
                 return
             elapsed = int((now - max(since, worker_since)).total_seconds())
@@ -1125,11 +1131,59 @@ async def _examine(
             detected_counter="stalls_detected",
             notify_config=notify_config,
             fence=fence,
+            now=now,
         )
 
 
-async def _continuation_clock(session, candidate):
-    """Measure the current assigned worker, never a previous worker's start."""
+async def _assigned_worker_clock(claim, candidate, since, *, now, report=None):
+    """Use the legacy clock unless this exact assignment proves it is still live.
+
+    Called only after the execution, claim generation, plan lineage, and current
+    dispatch/report have been matched by ``_continuation_clock``. A held claim or
+    an unexpired admission lease alone is not a worker acknowledgement.
+    """
+    from .work_claims import DEFAULT_LEASE_SECONDS
+
+    since = since.replace(tzinfo=UTC) if since.tzinfo is None else since
+    fallback = (True, since)
+    if now is None or claim.claim_event_id != claim.active_run_id or not claim.active_run_id:
+        return fallback
+    heartbeat, expiry = claim.heartbeat_at, claim.lease_expires_at
+    if heartbeat is None or expiry is None:
+        return fallback
+    heartbeat = heartbeat.replace(tzinfo=UTC) if heartbeat.tzinfo is None else heartbeat
+    expiry = expiry.replace(tzinfo=UTC) if expiry.tzinfo is None else expiry
+    if not since <= heartbeat <= now < expiry or not 0 < (expiry - heartbeat).total_seconds() <= DEFAULT_LEASE_SECONDS:
+        return fallback
+    if os.environ.get("AGENT_AUTHORITY_ENABLED", "false").lower() == "true":
+        from src.agentauth.engine import get_engine_authority_writer
+
+        store = get_engine_authority_writer().store
+        raw = await asyncio.to_thread(store._read, f"TENANT#{candidate.org_id}", f"EXEC#{claim.active_run_id}")
+        expected = {
+            "tenant_id": {"S": candidate.org_id},
+            "invocation_id": {"S": claim.active_run_id},
+            "flow_id": {"S": candidate.flow_id},
+            "orchestration_node_id": {"S": candidate.node_id},
+            "orchestration_node_attempt": {"N": str(candidate.attempts)},
+            "status": {"S": "active"},
+        }
+        if (
+            not raw
+            or any(raw.get(key) != value for key, value in expected.items())
+            or not raw.get("workload_binding", {}).get("S")
+            or any(key in raw for key in ("terminal_outcome", "work_claim_cancellation", "bootstrap_failure_reason"))
+        ):
+            return fallback
+    elif report is None or not report.worker_receipt or report.terminal_receipt:
+        return fallback
+    # No legacy timeout is due while the exact acknowledged worker renews its
+    # lease. This does not extend any pod deadline, credential, or policy budget.
+    return True, None
+
+
+async def _continuation_clock(session, candidate, *, now=None):
+    """Measure the current assignment, or defer to its live lease/runner phase."""
     from .models import OrchestrationAcceptedPlan, OrchestrationAction, OrchestrationExecution, OrchestrationWorkClaim
     from .run_reports import OrchestrationRunReport
 
@@ -1214,7 +1268,30 @@ async def _continuation_clock(session, candidate):
     if row is None:
         # Protected workers have no SQL run report. Their committed dispatch
         # starts the current pod's clock, not the original developer's clock.
+        from .dispatch_pass import attempt_run_id
         from .review_cycle_dispatch import continuation_run_id
+
+        if claim.active_run_id == attempt_run_id(candidate.node_id, candidate.attempts):
+            dispatch = await session.scalar(
+                select(OrchestrationDecision)
+                .where(
+                    OrchestrationDecision.org_id == candidate.org_id,
+                    OrchestrationDecision.flow_id == candidate.flow_id,
+                    OrchestrationDecision.node_id == candidate.node_id,
+                    OrchestrationDecision.kind == "node_dispatched",
+                    OrchestrationDecision.actor_id == "system:orchestration-dispatch",
+                    OrchestrationDecision.actor_kind == "service",
+                )
+                .order_by(OrchestrationDecision.created_at.desc(), OrchestrationDecision.id.desc())
+                .limit(1)
+            )
+            try:
+                assignment = json.loads(dispatch.reason or "{}") if dispatch is not None else {}
+            except (TypeError, ValueError):
+                return False, None
+            if not isinstance(assignment, dict) or assignment.get("run_id") != claim.active_run_id or assignment.get("attempt") != candidate.attempts:
+                return False, None
+            return await _assigned_worker_clock(claim, candidate, dispatch.created_at, now=now)
 
         dispatch = await session.scalar(
             select(OrchestrationAction)
@@ -1230,7 +1307,7 @@ async def _continuation_clock(session, candidate):
         if dispatch is None or continuation_run_id(dispatch.operation_key) != claim.active_run_id:
             return False, None
         since = dispatch.created_at
-        return True, since.replace(tzinfo=UTC) if since.tzinfo is None else since
+        return await _assigned_worker_clock(claim, candidate, since, now=now)
     if (row.org_id, row.flow_id, row.node_id, row.attempt) != (candidate.org_id, candidate.flow_id, candidate.node_id, candidate.attempts):
         return False, None
     if (row.terminal_receipt or {}).get("outcome") in {"complete", "failed"}:
@@ -1249,7 +1326,7 @@ async def _continuation_clock(session, candidate):
             return False, None
     if since.tzinfo is None:
         since = since.replace(tzinfo=UTC)
-    return True, since
+    return await _assigned_worker_clock(claim, candidate, since, now=now, report=row)
 
 
 async def detect_stalls(
