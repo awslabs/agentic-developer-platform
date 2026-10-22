@@ -151,8 +151,15 @@ async def test_human_acceptance_preserves_product_targets_and_native_parent(dual
         assert len(bindings) == 2
         assert all(binding.parent_repository_id == 100 and binding.parent_issue_id == 8000 and binding.link_confirmed_at for binding in bindings)
         for binding in bindings:
+            token = next(
+                token
+                for token, grant in github.tokens.items()
+                if set(grant["repositories"]) == {binding.repository.split("/")[1], "planning"}
+                and grant["permissions"] == {"issues": "read", "metadata": "read"}
+            )
             response = await github.provider.client.get(
                 f"https://api.github.com/repos/{binding.repository}/issues/{binding.issue_number}/parent",
+                headers={"Authorization": f"Bearer {token}"},
             )
             assert response.status_code == 200
             assert response.json() == {"id": 8000, "repository_url": "https://api.github.com/repos/acme/planning"}
