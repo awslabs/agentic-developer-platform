@@ -664,12 +664,16 @@ async def test_refused_ancestry_drains_sibling_reads():
     assert not active
 
 
+@pytest.mark.parametrize("recovery_mode", ["automatic", "resume"])
 @pytest.mark.parametrize(
     "invalid",
     [
         None,
         "missing_recovery",
         "stale_recovery",
+        "wrong_recovery_actor",
+        "foreign_recovery",
+        "later_halt",
         "live_execution",
         "uncertain_effect",
         "missing_report",
@@ -693,7 +697,7 @@ async def test_refused_ancestry_drains_sibling_reads():
         "workflow_drift_source_changed",
     ],
 )
-async def test_settled_release_retries_with_identical_pins(session, monkeypatch, governed_work_ownership, invalid):  # noqa: F811
+async def test_settled_release_retries_with_identical_pins(session, monkeypatch, governed_work_ownership, invalid, recovery_mode):  # noqa: F811
     from src.orchestration.developer_recovery import recover_developer, recovery_id
     from src.orchestration.results import observe_results
     from src.orchestration.run_reports import OrchestrationRunReport, record_terminal
@@ -727,21 +731,68 @@ async def test_settled_release_retries_with_identical_pins(session, monkeypatch,
     observed = await observe_results(session)
     assert observed.advanced == 1, observed
     assert node.state == "failed"
-    assert await recover_developer(session, node, now=datetime.now(UTC) + timedelta(minutes=5)) == "scheduled"
+    if recovery_mode == "automatic":
+        assert await recover_developer(session, node, now=datetime.now(UTC) + timedelta(minutes=5)) == "scheduled"
+    else:
+        from src.orchestration.controls import ResumeRequest, resume_node
+
+        # Exercise the actual Resume route, with only its authenticated caller
+        # and permission service supplied by the test. No retry receipt exists.
+        resumed = await resume_node(
+            node.id,
+            ResumeRequest(reason="Retry after the operations tools were repaired."),
+            SimpleNamespace(org_id=node.org_id, user_id=policy_fixtures.APPROVER),
+            SimpleNamespace(check_permission=AsyncMock(), get_user_role=AsyncMock(return_value=[SimpleNamespace(value="org_admin")])),
+            session,
+            None,
+        )
+        assert resumed.state == "ready"
     await session.commit()
     previous = await session.get(OrchestrationExecution, first["handoff_expect"]["execution_id"])
     released = await session.scalar(
         select(OrchestrationAction).where(OrchestrationAction.execution_id == previous.id, OrchestrationAction.kind == "operations_release_binding")
     )
-    recovery = await session.get(OrchestrationDecision, recovery_id(node.id, 1, operations=True))
+    recovery = await session.get(
+        OrchestrationDecision, recovery_id(node.id, 1, operations=True) if recovery_mode == "automatic" else resumed.decision_id
+    )
     if invalid == "missing_recovery":
         await session.delete(recovery)
+    elif invalid in {"wrong_recovery_actor", "foreign_recovery"}:
+        values = {"actor_kind": "service" if recovery_mode == "resume" else "human"} if invalid == "wrong_recovery_actor" else {"org_id": "other-org"}
+        await (await session.connection()).execute(
+            OrchestrationDecision.__table__.update().where(OrchestrationDecision.id == recovery.id).values(**values)
+        )
+        await session.refresh(recovery)
+    elif invalid == "later_halt":
+        node.state = "halted"
+        session.add(
+            OrchestrationDecision(
+                org_id=node.org_id,
+                flow_id=node.flow_id,
+                node_id=node.id,
+                kind="node_halted",
+                actor_id=policy_fixtures.APPROVER,
+                actor_kind="human",
+                actor_role="org_admin",
+                from_state="ready",
+                to_state="halted",
+                reason="Hold the recovery.",
+            )
+        )
     elif invalid == "stale_recovery":
         # Corrupt the SQLite fixture below the append-only ORM boundary.
+        if recovery_mode == "resume":
+            recovery = await session.scalar(
+                select(OrchestrationDecision).where(
+                    OrchestrationDecision.node_id == node.id,
+                    OrchestrationDecision.kind == "result_observed",
+                    OrchestrationDecision.to_state == "failed",
+                )
+            )
         await (await session.connection()).execute(
             OrchestrationDecision.__table__.update()
             .where(OrchestrationDecision.id == recovery.id)
-            .values(reason=json.dumps({**json.loads(recovery.reason), "previous_attempt": 2}))
+            .values(reason=json.dumps({**json.loads(recovery.reason), "previous_attempt" if recovery_mode == "automatic" else "attempt": 2}))
         )
         await session.refresh(recovery)
     elif invalid == "live_execution":
@@ -869,7 +920,7 @@ async def test_settled_release_retries_with_identical_pins(session, monkeypatch,
     retried = await run_dispatch_pass(session, _config())
     if invalid and invalid not in {"preserved_plan", "workflow_drift_repair"}:
         assert retried.dispatched == 0 and retried.pending == [], retried.per_org
-        assert node.state == "ready" and node.attempts == 1
+        assert node.state == ("halted" if invalid == "later_halt" else "ready") and node.attempts == 1
         assert len((await session.scalars(select(OrchestrationExecution).where(OrchestrationExecution.node_id == node.id))).all()) == 1
         return
     assert retried.dispatched == 1, retried.per_org
