@@ -93,9 +93,15 @@ class FakeGitHub(httpx.AsyncBaseTransport):
         self.timeout_after_patch = False
         self.write_status = None
         self.read_status = None
+        self.app_receipt = {"id": APP_ID}
+        self.author = {"id": 1900, "login": "fixture-app[bot]", "type": "Bot"}
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
+        if path == "/apps/fixture-app":
+            return httpx.Response(200, json={"id": APP_ID, "slug": "fixture-app"})
+        if path == "/users/fixture-app[bot]":
+            return httpx.Response(200, json={"id": 1900, "login": "fixture-app[bot]", "type": "Bot"})
         repositories = {REPO: 99, "acme/api": 101, "acme/service": 101, "acme/web": 102, "acme/planning": 100}
         repo = next((name for name in repositories if path == f"/repos/{name}" or path.startswith(f"/repos/{name}/issues")), None)
         if request.method in {"POST", "PATCH"} and self.write_status is not None:
@@ -146,7 +152,8 @@ class FakeGitHub(httpx.AsyncBaseTransport):
                 "body": payload["body"],
                 "state": "open",
                 "html_url": f"https://github.com/{repo}/issues/{number}",
-                "performed_via_github_app": {"id": APP_ID},
+                "performed_via_github_app": self.app_receipt,
+                "user": self.author.copy(),
                 "updated_at": datetime.now(UTC).isoformat(),
             }
             self.issues.append(row)
@@ -233,6 +240,26 @@ async def test_publication_records_a_binding_and_retries_reuse_it(factory, githu
     assert [(row.state, row.issue_number, row.provider_repository_id) for row in rows] == [("created", 7000, 99)]
     assert rows[0].claim_token not in github.issues[0]["body"]
     assert publisher_module.observed_content(github.issues[0])[1] == publisher_module.write_identity(rows[0].claim_token)
+
+
+async def test_null_app_receipt_publishes_and_recovers_same_native_child(factory, github, monkeypatch):
+    authorize_product_epic(monkeypatch)
+    github.app_receipt = None
+    github.crash_after_post = True
+    document = product_epic_proposal()
+    permitted = frozenset({"acme/api", "acme/web"})
+    with pytest.raises(Crash):
+        await publish(factory, github, document, permitted=permitted)
+    assert (github.posts, github.link_posts) == (1, 0)
+    assert (await binding_rows(factory))[0].state == "writing"
+    github.crash_after_post = False
+    recovered_at = publisher_module._now() + publisher_module.CLAIM_LEASE + timedelta(seconds=1)
+    monkeypatch.setattr(publisher_module, "_now", lambda: recovered_at)
+    recovered = await publish(factory, github, document, permitted=permitted)
+    repeated = await publish(factory, github, document, permitted=permitted)
+    assert [plan.issue_number for plan in recovered] == [plan.issue_number for plan in repeated] == [7000, 7001]
+    assert (github.posts, github.patches, github.link_posts) == (2, 0, 2)
+    assert all(row.state == "created" and row.link_confirmed_at for row in await binding_rows(factory))
 
 
 async def test_product_stories_publish_to_their_own_verified_connections(factory, github, monkeypatch):

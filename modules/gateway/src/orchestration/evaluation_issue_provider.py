@@ -90,7 +90,46 @@ class EvaluationIssueProvider(WorkflowProvider):
         if data.get("id") != binding.provider_repository_id or data.get("full_name") != binding.repo:
             raise CycleBlockedError("evaluation_correction_repository_changed")
 
-    def validate(self, binding, data, content, app_id):
+    async def app_owns_issue(self, binding, data, app_id, *, token):
+        """GitHub may omit the app receipt for installation-token issue writes.
+
+        In that case verify the provider's bot author against both the registered
+        app ID and its numeric user ID. A marker or a bot-looking name alone is
+        never ownership, and an explicit conflicting receipt cannot fall back.
+        """
+        if not isinstance(data, dict):
+            return False
+        receipt = data.get("performed_via_github_app")
+        if receipt is not None:
+            return isinstance(receipt, dict) and type(receipt.get("id")) is int and receipt["id"] == app_id
+        author = data.get("user")
+        if not isinstance(author, dict) or author.get("type") != "Bot" or type(author.get("id")) is not int or author["id"] <= 0:
+            return False
+        login = author.get("login")
+        match = re.fullmatch(r"([A-Za-z0-9-]{1,100})\[bot\]", login) if isinstance(login, str) else None
+        if match is None:
+            return False
+        slug = match[1]
+        app = (await self.request(binding, "GET", f"/apps/{slug}", token=token)).json()
+        if (
+            not isinstance(app, dict)
+            or type(app.get("id")) is not int
+            or app["id"] != app_id
+            or not isinstance(app.get("slug"), str)
+            or app["slug"].casefold() != slug.casefold()
+        ):
+            return False
+        bot = (await self.request(binding, "GET", f"/users/{login}", token=token)).json()
+        return (
+            isinstance(bot, dict)
+            and bot.get("type") == "Bot"
+            and type(bot.get("id")) is int
+            and bot["id"] == author["id"]
+            and isinstance(bot.get("login"), str)
+            and bot["login"].casefold() == login.casefold()
+        )
+
+    async def validate(self, binding, data, content, app_id, *, token):
         number = data.get("number")
         if (
             type(number) is not int
@@ -98,7 +137,7 @@ class EvaluationIssueProvider(WorkflowProvider):
             or not isinstance(data.get("node_id"), str)
             or not data["node_id"]
             or data.get("pull_request") is not None
-            or (data.get("performed_via_github_app") or {}).get("id") != app_id
+            or not await self.app_owns_issue(binding, data, app_id, token=token)
             or data.get("title") != content["title"]
             or data.get("body") != content["body"]
             or data.get("state") not in {"open", "closed"}
@@ -114,7 +153,7 @@ class EvaluationIssueProvider(WorkflowProvider):
             if type(issue_number) is not int or issue_number <= 0:
                 raise CycleBlockedError("evaluation_correction_issue_number_invalid")
             data = (await self.request(binding, "GET", f"/repos/{binding.repo}/issues/{issue_number}", token=token)).json()
-            return self.validate(binding, data, content, app_id)
+            return await self.validate(binding, data, content, app_id, token=token)
         if since.tzinfo is None:
             raise CycleBlockedError("evaluation_correction_start_time_invalid")
         marker = f"<!-- adp-evaluation-correction:v1:{content['correlation']} -->"
@@ -133,7 +172,7 @@ class EvaluationIssueProvider(WorkflowProvider):
                 raise CycleBlockedError("evaluation_correction_issue_listing_invalid")
             for row in rows:
                 if marker in (row.get("body") or ""):
-                    found.append(self.validate(binding, row, content, app_id))
+                    found.append(await self.validate(binding, row, content, app_id, token=token))
             if len(found) > 1:
                 raise CycleBlockedError("evaluation_correction_issue_ambiguous")
             if len(rows) < 100:
@@ -149,4 +188,4 @@ class EvaluationIssueProvider(WorkflowProvider):
         response = await self.request(
             binding, "POST", f"/repos/{binding.repo}/issues", token=token, json={"title": content["title"], "body": content["body"]}
         )
-        return self.validate(binding, response.json(), content, app_id)
+        return await self.validate(binding, response.json(), content, app_id, token=token)

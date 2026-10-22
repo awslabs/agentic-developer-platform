@@ -13,7 +13,10 @@ from src.orchestration.review_cycle import CycleBlockedError
 
 @pytest.fixture
 async def issues(monkeypatch):
-    ctx = SimpleNamespace(rows=[], posts=0, lose_response=False, authorized=False)
+    ctx = SimpleNamespace(rows=[], posts=0, lose_response=False, authorized=False, app_receipt={"id": 900})
+    ctx.author = {"id": 1900, "login": "fixture-app[bot]", "type": "Bot"}
+    ctx.app = {"id": 900, "slug": "fixture-app"}
+    ctx.bot = dict(ctx.author)
     ctx.binding = SimpleNamespace(org_id="org-a", repo="org/repo", provider_repository_id=123, installation_id=42)
     ctx.content = issue_content(
         operation_key="operation",
@@ -31,6 +34,10 @@ async def issues(monkeypatch):
 
     def response(request):
         assert request.headers["Authorization"] == "Bearer scoped-token"
+        if request.url.path == "/apps/fixture-app":
+            return httpx.Response(200, json=ctx.app)
+        if request.url.path == "/users/fixture-app[bot]":
+            return httpx.Response(200, json=ctx.bot)
         if request.url.path == "/repos/org/repo":
             return httpx.Response(200, json={"id": 123, "full_name": "org/repo"})
         if request.method == "POST":
@@ -43,7 +50,8 @@ async def issues(monkeypatch):
                 body=ctx.content["body"],
                 state="open",
                 html_url="https://github.com/org/repo/issues/71",
-                performed_via_github_app={"id": 900},
+                performed_via_github_app=ctx.app_receipt,
+                user=dict(ctx.author),
             )
             ctx.rows.append(row)
             if ctx.lose_response:
@@ -82,6 +90,36 @@ async def test_lost_creation_response_is_observed_by_exact_correlation(issues):
     found = await ctx.provider.find(ctx.binding, ctx.content, since=datetime.now(UTC))
     assert found.number == 71 and ctx.posts == 1
     assert ctx.mint.await_args.kwargs["permissions"] == {"issues": "read", "metadata": "read"}
+
+
+async def test_null_app_receipt_uses_verified_bot_ownership_for_create_and_recovery(issues):
+    issues.app_receipt = None
+    issue = await issues.provider.create(issues.binding, issues.content, reauthorize=issues.authorize)
+    recovered = await issues.provider.find(issues.binding, issues.content, since=datetime.now(UTC))
+    read = await issues.provider.find(issues.binding, issues.content, since=datetime.now(UTC), issue_number=71)
+    assert issue == recovered == read
+    assert issues.posts == 1
+
+
+@pytest.mark.parametrize("fault", ["foreign_app", "wrong_slug", "wrong_user_id", "human", "invalid_login", "explicit_foreign_app", "malformed_app"])
+async def test_null_app_receipt_cannot_adopt_unverified_authors(issues, fault):
+    issues.app_receipt = None
+    if fault == "foreign_app":
+        issues.app["id"] = 901
+    elif fault == "wrong_slug":
+        issues.app["slug"] = "another-app"
+    elif fault == "wrong_user_id":
+        issues.author["id"] = 1901
+    elif fault == "human":
+        issues.author["type"] = "User"
+    elif fault == "invalid_login":
+        issues.author["login"] = "../fixture-app[bot]"
+    elif fault == "explicit_foreign_app":
+        issues.app_receipt = {"id": 901}
+    else:
+        issues.app_receipt = {"slug": "fixture-app"}
+    with pytest.raises(CycleBlockedError):
+        await issues.provider.create(issues.binding, issues.content, reauthorize=issues.authorize)
 
 
 @pytest.mark.parametrize("fault", ["app", "body", "title", "number", "url", "pr", "duplicate"])
