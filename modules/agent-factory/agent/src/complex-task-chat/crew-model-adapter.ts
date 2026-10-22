@@ -289,7 +289,9 @@ export async function startCrewModelAdapter(client: ChatDataClient, modelId: str
     } catch (error) {
       if (current === scope && error instanceof ChatDataError) gatewayError = error;
       const failure = sdkFailure(error, phase);
-      if (phase === 'invoke' || error instanceof ChatDataError) logFailure('messages', error, failure, startedAt, report);
+      // Request-shape refusals are logged too: a silent 400 here made Claude Code retry each turn with a
+      // different, larger body and nobody could see why (#8223 cause 50).
+      logFailure('messages', error, failure, startedAt, report);
       if (response.headersSent) response.destroy(error as Error);
       else respond(response, failure.status, failure.message, failure.type, failure.headers);
     }

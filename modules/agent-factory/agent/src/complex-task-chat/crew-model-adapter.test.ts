@@ -326,6 +326,31 @@ describe('Dev Box host envelope (#8223 cause 36)', () => {
     expect(invokeModel).not.toHaveBeenCalled();
   });
 
+  it('accepts a cleared thinking block with a long Bedrock signature and reports request-shape refusals (#8223 cause 50)', async () => {
+    // Captured dev 2026-10-22: a thinking block with no text and a 19,328-char signature. The old 16_000 cap
+    // refused it in 3 ms and Claude Code retried with a different, far larger body on every turn.
+    const signature = 'S'.repeat(19_328);
+    const response = await post({ ...request, stream: false, messages: [
+      { role: 'user', content: [{ type: 'text', text: 'first' }] },
+      { role: 'assistant', content: [{ type: 'thinking', thinking: '', signature }, { type: 'text', text: 'reply' }] },
+      { role: 'user', content: [{ type: 'text', text: 'again' }] },
+    ] });
+    expect(response.status).toBe(200);
+    expect(invokeModel).toHaveBeenCalledTimes(1);
+    expect(invokeModel.mock.calls[0][1].messages[1].content[0]).toEqual({ type: 'thinking', thinking: '', signature });
+    const lines: string[] = [];
+    const logged = await startCrewModelAdapter({ invokeModel } as unknown as ChatDataClient, model, undefined, true,
+      HOST_MODEL_REQUEST_LIMITS, line => lines.push(line));
+    try {
+      const refused = await fetch(`${logged.baseUrl}/v1/messages`, { method: 'POST', headers: {
+        'content-type': 'application/json', 'x-api-key': logged.secret,
+      }, body: JSON.stringify({ ...request, messages: [{ role: 'user', content: [{ type: 'bogus' }] }] }) });
+      expect(refused.status).toBe(400);
+    } finally { await logged.close(); }
+    expect(lines.map(line => JSON.parse(line))).toEqual([expect.objectContaining({ event: 'crew_model_adapter_failure', route: 'messages', status: 400,
+      message: expect.stringContaining('Unsupported Messages payload') })]);
+  });
+
   it('still refuses a request above the 8 MiB host cap with the SDK error shape, before invocation', async () => {
     const response = await post({ ...request, messages: [{ role: 'user', content: 'x'.repeat(HOST_MODEL_REQUEST_LIMITS.bodyBytes) }] });
     expect(response.status).toBe(400);
@@ -506,13 +531,15 @@ describe('SDK-facing failure statuses (#8223 cause 48)', () => {
     expect(lines[0]).not.toContain('Assist the user');
   });
 
-  it('keeps 401 for a wrong loopback secret and 400 for a malformed request, without a failure log line', async () => {
+  it('keeps 401 for a wrong loopback secret (unlogged) and 400 for a malformed request (logged, #8223 cause 50)', async () => {
     expect((await post(request, 'wrong')).status).toBe(401);
     const malformed = await post({ ...request, messages: [] });
     expect(malformed.status).toBe(400);
     expect(await malformed.json()).toMatchObject({ error: { type: 'invalid_request_error' } });
     expect(invokeModel).not.toHaveBeenCalled();
-    expect(lines).toHaveLength(0);
+    // The wrong-secret 401 stays silent; the malformed 400 is reported so a request-shape refusal
+    // that makes Claude Code retry with a different body is visible in the host journal.
+    expect(lines.map(line => JSON.parse(line))).toEqual([expect.objectContaining({ route: 'messages', status: 400 })]);
   });
 
   it('maps tools relay failures the same way and logs them', async () => {

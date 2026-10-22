@@ -7,7 +7,10 @@ export const modelToolUse = z.object({
   type: z.literal('tool_use'), id: toolIdentifier, name: toolName, input: z.record(z.string(), z.json()),
 }).strict();
 const modelThinking = z.object({
-  type: z.literal('thinking'), thinking: z.string().max(32_000), signature: z.string().min(1).max(16_000),
+  // Bedrock's thinking signatures run past 16 KB (dev 2026-10-22: 19,328 chars on an ordinary Dev Box turn),
+  // and a cleared thinking block keeps its signature. A 16_000 cap made the loopback adapter refuse every
+  // turn's first attempt, and Claude Code's retry sent a different, far larger body (#8223 cause 50).
+  type: z.literal('thinking'), thinking: z.string().max(262_144), signature: z.string().min(1).max(65_536),
 }).strict();
 const modelToolResult = z.object({
   type: z.literal('tool_result'), tool_use_id: toolIdentifier,
