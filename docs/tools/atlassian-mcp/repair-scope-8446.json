@@ -4,14 +4,6 @@
   "workflow_allowlist": [
     "gateway-deploy.yml"
   ],
-  "diagnosed_engine_paths": {
-    "note": "Repaired under accepted plan v12: reserve_native_release(initial=True) refused the admitted external wait the engine persists before the first native actions_dispatch. tools-ci.yml does not select these engine paths, and repair_paths below must stay consistent with that workflow's pull_request filter, so the diagnosed paths are documented here instead.",
-    "paths": [
-      "modules/gateway/src/orchestration/operations_shared_release.py",
-      "modules/gateway/tests/orchestration/test_operations_release_job_postgres.py",
-      "modules/gateway/tests/orchestration/test_operations_shared_release.py"
-    ]
-  },
   "repair_paths": [
     ".github/workflows/gateway-deploy.yml",
     "docs/tools/atlassian-mcp/evaluator-amendment-8446.json",
@@ -24,11 +16,14 @@
     "modules/gateway/src/agentauth/actions_routes.py",
     "modules/gateway/src/agentauth/github_operation_service.py",
     "modules/gateway/src/orchestration/operations_continuation_authority.py",
+    "modules/gateway/src/orchestration/operations_shared_release.py",
     "modules/gateway/src/orchestration/proposal.py",
     "modules/gateway/tests/agentauth/test_actions_routes.py",
     "modules/gateway/tests/agentauth/test_github_operation_service.py",
     "modules/gateway/tests/orchestration/test_deployment_workflow_contract.py",
     "modules/gateway/tests/orchestration/test_identity_proof_binding.py",
+    "modules/gateway/tests/orchestration/test_operations_release_job_postgres.py",
+    "modules/gateway/tests/orchestration/test_operations_shared_release.py",
     "tests/e2e/tools/atlassian_catalogue.py",
     "tests/e2e/tools/atlassian_contract.py",
     "tests/e2e/tools/atlassian_evaluator.py",
