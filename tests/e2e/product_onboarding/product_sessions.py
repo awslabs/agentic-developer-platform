@@ -25,11 +25,19 @@ def binding(cfg, ctx, *, owner=False):
         or session.get("session_ref") != directory + "/session.json"
         or not all(
             isinstance(session.get(field), str) and session[field]
-            for field in ("user_id", "org_id")
+            for field in ("user_id", "adp_user_id", "org_id")
         )
+        # The owned resource is the ADP `users` ROW, so ownership is matched on
+        # the row id. `install_auth._onboard` records it as `<org>/<row id>`
+        # because that is what the org-scoped identity route the sweep deletes
+        # through accepts, while `session["user_id"]` is the Cognito SUBJECT the
+        # gateway attributes the session to. Matching the subject against the
+        # row-id manifest is what made run 39773345088 refuse a session that did
+        # own its actor, and would also have accepted a session whose row id
+        # belonged to somebody else.
         or not any(
             entry["kind"] == "adp_user"
-            and entry["id"] == session["org_id"] + "/" + session["user_id"]
+            and entry["id"] == session["org_id"] + "/" + session["adp_user_id"]
             and entry["prefix"] == evaluation_id
             for entry in ctx["manifest"].outstanding()
         )
@@ -41,7 +49,11 @@ def binding(cfg, ctx, *, owner=False):
         "evaluation_id": evaluation_id,
         "instance_id": instance_id,
         "config_fingerprint": runner.fingerprint(cfg),
+        # Both identities travel with the binding, each for exactly one purpose:
+        # the subject is checked against the authenticated session, the row id is
+        # what the run owns and cleans up.
         "user_id": session["user_id"],
+        "adp_user_id": session["adp_user_id"],
         "org_id": session["org_id"],
         "created_username": session["created_username"],
     }
@@ -113,6 +125,12 @@ def verify(cfg, expected, token):
         not isinstance(identity, dict)
         or identity.get("verified") is not True
         or identity.get("role") != "platform_admin"
+        # `/auth/cli/admin-session` answers with `TokenContext.user_id`, which is
+        # derived from the Cognito subject, so the SUBJECT is the only identifier
+        # this route can confirm. The ADP row id is deliberately not asserted
+        # here: the route never returns it, and comparing it against this answer
+        # would either always fail or force a consumer to overwrite one id with
+        # the other.
         or any(
             identity.get(field) != expected[field] for field in ("user_id", "org_id")
         )
@@ -152,7 +170,10 @@ def retain(cfg, ctx, store, ssm, *, owner=False):
         or not isinstance(session, dict)
         or any(
             session.get(field) != expected[field]
-            for field in ("user_id", "org_id", "created_username")
+            # The on-instance session document must carry BOTH identities and
+            # agree with the binding on each. A document that published only one
+            # of them cannot be told apart from one that published the wrong one.
+            for field in ("user_id", "adp_user_id", "org_id", "created_username")
         )
         or not all(
             isinstance(session.get(field), str) and session[field]

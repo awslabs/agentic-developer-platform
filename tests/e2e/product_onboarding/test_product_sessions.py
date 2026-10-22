@@ -22,14 +22,20 @@ def recovery_session(tmp_path, monkeypatch):
         "region": "us-east-1",
         "expected_revision": "a" * 40,
     }
+    # Two identity namespaces that are never interchangeable: the Cognito
+    # SUBJECT the gateway attributes the session to (`/auth/cli/admin-session`
+    # answers with it) and the ADP `users` ROW the run created and therefore
+    # owns and cleans up. Fixtures that reuse one string for both cannot see the
+    # ownership defect that failed adp-e2e-20261022-122136-174d4b.
     session = {
-        "user_id": "bootstrap-user",
+        "user_id": "bootstrap-subject",
+        "adp_user_id": "bootstrap-row",
         "org_id": "bootstrap-tenant",
         "created_username": evaluation_id + "-admin@adp-eval.example",
         "session_ref": bundle.REMOTE_DIR + "/session.json",
     }
     manifest = cleanup.Manifest(tmp_path / "manifest.json", evaluation_id)
-    manifest.record("adp_user", "bootstrap-tenant/bootstrap-user")
+    manifest.record("adp_user", "bootstrap-tenant/bootstrap-row")
     ctx = {
         "evaluation_id": evaluation_id,
         "manifest": manifest,
@@ -83,6 +89,13 @@ def test_private_session_survives_instance_loss_without_entering_report(
     product_sessions.retain(cfg, ctx, store, ssm)
     restored = product_sessions.restore(cfg, ctx, store)
     assert restored["access_token"] == private["access_token"]
+    retained = store._get(product_sessions.key(ctx["evaluation_id"]))["binding"]
+    # Both identifiers are retained, and the ownership key is the database row.
+    assert retained["user_id"] == "bootstrap-subject"
+    assert retained["adp_user_id"] == "bootstrap-row"
+    assert retained["org_id"] + "/" + retained["adp_user_id"] == (
+        "bootstrap-tenant/bootstrap-row"
+    )
     assert ctx["document"] == before
     assert private["access_token"] not in json.dumps(ctx["document"])
     assert writes == [product_sessions.key(ctx["evaluation_id"])]
@@ -114,7 +127,7 @@ def test_expired_session_is_renewed_and_verified_before_cleanup(
         return 200, {
             "verified": True,
             "role": "platform_admin",
-            "user_id": "bootstrap-user",
+            "user_id": "bootstrap-subject",
             "org_id": "bootstrap-tenant",
         }
 
@@ -132,13 +145,14 @@ def test_product_owner_backup_is_separate_from_bootstrap(recovery_session, monke
     product_sessions.retain(cfg, ctx, store, ssm)
     bootstrap = store._get(product_sessions.key(ctx["evaluation_id"]))
     owner = {
-        "user_id": "owned-actor",
+        "user_id": "owned-subject",
+        "adp_user_id": "owned-row",
         "org_id": "owned-workspace",
         "created_username": ctx["evaluation_id"] + "-product-admin@adp-eval.example",
         "session_ref": bundle.REMOTE_DIR + "/product-actor/session.json",
     }
     ctx["document"]["product_actor_session"] = owner
-    ctx["manifest"].record("adp_user", "owned-workspace/owned-actor")
+    ctx["manifest"].record("adp_user", "owned-workspace/owned-row")
     private = {
         **owner,
         "access_token": "owner-private-access",
@@ -162,14 +176,32 @@ def test_product_owner_backup_is_separate_from_bootstrap(recovery_session, monke
     )
     product_sessions.retain(cfg, ctx, store, ssm, owner=True)
     restored = product_sessions.restore(cfg, ctx, store, owner=True)
-    assert restored["user_id"] == "owned-actor"
+    assert restored["user_id"] == "owned-subject"
+    assert restored["adp_user_id"] == "owned-row"
     assert restored["access_token"] == private["access_token"]
+    owner_binding = store._get(product_sessions.key(ctx["evaluation_id"], owner=True))[
+        "binding"
+    ]
+    assert owner_binding["user_id"] == "owned-subject"
+    assert owner_binding["adp_user_id"] == "owned-row"
+    assert owner_binding["adp_user_id"] != bootstrap["binding"]["adp_user_id"]
     assert store._get(product_sessions.key(ctx["evaluation_id"])) == bootstrap
     assert "owner-private" not in json.dumps(ctx["document"])
 
 
 @pytest.mark.parametrize(
-    "change", ["instance", "actor", "source", "missing", "write_lost"]
+    "change",
+    [
+        "instance",
+        "actor",
+        "source",
+        "missing",
+        "write_lost",
+        "wrong_row",
+        "wrong_org",
+        "missing_row",
+        "subject_as_row",
+    ],
 )
 def test_wrong_or_unretained_session_refuses(recovery_session, monkeypatch, change):
     cfg, ctx, store, ssm, objects, _writes, _private = recovery_session
@@ -179,12 +211,25 @@ def test_wrong_or_unretained_session_refuses(recovery_session, monkeypatch, chan
             product_sessions.retain(cfg, ctx, store, ssm)
         return
     product_sessions.retain(cfg, ctx, store, ssm)
+    session = ctx["document"]["session"]
     if change == "instance":
         ctx["document"]["instance_id"] = "i-00000002"
     elif change == "actor":
-        ctx["document"]["session"]["user_id"] = "another-user"
+        session["user_id"] = "another-subject"
     elif change == "source":
         cfg["expected_revision"] = "b" * 40
+    elif change == "wrong_row":
+        # A row this run never created: claiming somebody else's account is
+        # worse than claiming none, so refuse before any credential is used.
+        session["adp_user_id"] = "another-row"
+    elif change == "wrong_org":
+        session["org_id"] = "another-tenant"
+    elif change == "missing_row":
+        del session["adp_user_id"]
+    elif change == "subject_as_row":
+        # The original defect: the Cognito subject published where the ADP row
+        # id belongs. It must refuse instead of silently claiming ownership.
+        session["adp_user_id"] = session["user_id"]
     else:
         objects.clear()
     monkeypatch.setattr(
@@ -194,6 +239,53 @@ def test_wrong_or_unretained_session_refuses(recovery_session, monkeypatch, chan
     )
     with pytest.raises(ports.PortError, match="ownership|matching private session"):
         product_sessions.restore(cfg, ctx, store)
+
+
+@pytest.mark.parametrize("attributed", ["bootstrap-row", "another-subject"])
+def test_retention_refuses_session_attributed_to_another_subject(
+    recovery_session, monkeypatch, attributed
+):
+    cfg, ctx, store, ssm, _objects, _writes, _private = recovery_session
+    # `/auth/cli/admin-session` answers with TokenContext.user_id, the Cognito
+    # subject. An answer carrying the ADP row id is not the owner either: the
+    # subject check has to stay a subject check instead of accepting whichever
+    # identifier happens to be echoed back.
+    monkeypatch.setattr(
+        product_sessions,
+        "request",
+        lambda *_args, **_kwargs: (
+            200,
+            {
+                "verified": True,
+                "role": "platform_admin",
+                "user_id": attributed,
+                "org_id": "bootstrap-tenant",
+            },
+        ),
+    )
+    with pytest.raises(ports.PortError, match="attribution differs"):
+        product_sessions.retain(cfg, ctx, store, ssm)
+
+
+@pytest.mark.parametrize("change", ["missing_row", "missing_subject", "swapped"])
+def test_retention_refuses_instance_document_that_loses_an_identifier(
+    recovery_session, change
+):
+    cfg, ctx, store, ssm, _objects, _writes, private = recovery_session
+    # The on-instance vault is the only place that holds both identities, so a
+    # document that drops or interchanges them cannot be retained for recovery.
+    if change == "missing_row":
+        del private["adp_user_id"]
+    elif change == "missing_subject":
+        del private["user_id"]
+    else:
+        private["user_id"], private["adp_user_id"] = (
+            private["adp_user_id"],
+            private["user_id"],
+        )
+    with pytest.raises(ports.PortError, match="could not be verified"):
+        product_sessions.retain(cfg, ctx, store, ssm)
+    assert store._get(product_sessions.key(ctx["evaluation_id"])) is None
 
 
 def test_missing_recovery_store_keeps_write_guard():
@@ -265,7 +357,7 @@ def test_cancellation_stops_worker_then_retires_and_cleans_owned_resources(
     for kind, identifier in [
         ("ec2_instance", "i-00000001"),
         ("adp_org", workspace),
-        ("adp_user", workspace + "/owned-actor"),
+        ("adp_user", workspace + "/owned-row"),
         ("cognito_user", "owned-pool/owned-user"),
         ("secret", "owned-secret"),
     ]:
@@ -276,7 +368,7 @@ def test_cancellation_stops_worker_then_retires_and_cleans_owned_resources(
         workflow_id,
         detail={
             "tenant_id": workspace,
-            "actor_id": "owned-actor",
+            "actor_id": "owned-subject",
             "instance_id": "i-00000001",
             "source_revision": cfg["expected_revision"],
             "idempotency_key": "product-create-"
@@ -379,9 +471,15 @@ def test_cancellation_stops_worker_then_retires_and_cleans_owned_resources(
     else:
         assert mapping["cleanup"](ctx) is (failure is None)
         if failure == "archive_failed":
-            assert "bootstrap-tenant/bootstrap-user" not in actions
+            assert "bootstrap-tenant/bootstrap-row" not in actions
             assert "owned-pool/owned-user" not in actions
             assert "owned-secret" not in actions
         else:
+            # Owned ADP rows are retired by their database-row identifier; a
+            # sweep keyed on the Cognito subject would report a clean run while
+            # leaving the real row behind.
+            assert workspace + "/owned-row" in actions
+            assert "bootstrap-tenant/bootstrap-row" in actions
+            assert not [entry for entry in actions if "subject" in entry]
             assert manifest.outstanding() == []
             assert store._get(product_sessions.key(evaluation_id)) == {"retired": True}

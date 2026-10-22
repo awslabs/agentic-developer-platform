@@ -762,6 +762,18 @@ def _run_worker(ssm, cfg, install):
                 or not isinstance(session.get("user_id"), str)
                 or not session["user_id"]
                 or login.get("user_id") != session["user_id"]
+                # The session publishes TWO identifiers and they are different
+                # namespaces: `user_id` is the Cognito subject the gateway
+                # attributed the login to, `adp_user_id` is the `users` row the
+                # journey registered through the product's own onboarding route.
+                # Both must be present, they must not be the same value, and the
+                # row id must be exactly the one `onboard` reported creating —
+                # otherwise the orchestrator can neither record ownership of that
+                # row nor check the session against its subject.
+                or not isinstance(session.get("adp_user_id"), str)
+                or not session["adp_user_id"]
+                or session["adp_user_id"] == session["user_id"]
+                or onboard.get("user_id") != session["adp_user_id"]
                 or login.get("org_id") != workspace_id
                 or login.get("role") != "platform_admin"
                 or onboard.get("org_id") != workspace_id
@@ -775,7 +787,13 @@ def _run_worker(ssm, cfg, install):
                         or document["denial_actor"].get("username") != ordinary_username
                         or not isinstance(document["denial_actor"].get("user_id"), str)
                         or not document["denial_actor"]["user_id"]
-                        or document["denial_actor"]["user_id"] == session.get("user_id")
+                        # The denial actor's `user_id` is its own ADP `users`
+                        # row, so it must differ from the owner's row — and it
+                        # must not be the owner's subject either, which would
+                        # mean one of the two producers published the wrong
+                        # namespace.
+                        or document["denial_actor"]["user_id"]
+                        in {session.get("user_id"), session.get("adp_user_id")}
                         or document["denial_actor"].get("cognito_sub_bound") is not True
                     )
                 )
@@ -1372,6 +1390,11 @@ def _product_profile_owner(cfg, worker, aws, ssm, store):
             )
             or bootstrap.get("session_ref") != bundle.REMOTE_DIR + "/session.json"
             or not bootstrap.get("user_id")
+            # The bootstrap actor's ADP `users` row, which is the identifier its
+            # own `adp_user` manifest entry is recorded under and the one the
+            # recovery binding matches ownership on. Its Cognito subject above is
+            # a different namespace and cannot stand in for it.
+            or not bootstrap.get("adp_user_id")
             or not bootstrap.get("org_id")
             or bootstrap.get("created_username") != foreign_name
             or not any(
@@ -1446,14 +1469,27 @@ def _product_profile_owner(cfg, worker, aws, ssm, store):
             or owner.get("org_id") != workspace_id
             or not owner.get("user_id")
             or owner.get("user_id") == bootstrap["user_id"]
+            # The Product owner registers its OWN ADP account inside its own
+            # workspace, so it has a row of its own. Reusing the bootstrap row
+            # would mean the owner journey never onboarded, and every later owned
+            # mutation would in fact be attributed to the foreign actor.
+            or not owner.get("adp_user_id")
+            or owner.get("adp_user_id") == bootstrap["adp_user_id"]
             or not owner.get("cli_path")
         ):
             raise ports_module.PortError(
                 "Product CLI actor did not match its owned workspace"
             )
+        # Recorded under the ADP `users` ROW id, never the Cognito subject: this
+        # is the identifier `_deleters`' `delete_adp_user` resolves against
+        # `GET /api/admin/identity/organizations/<org>/users` before issuing the
+        # DELETE. A subject recorded here matches no row, so that deleter reads
+        # the absence as "already gone" and the sweep reports a clean run over an
+        # account it never removed — and `product_sessions.binding` could not
+        # prove the session owned its actor either.
         manifest.record(
             "adp_user",
-            workspace_id + "/" + owner["user_id"],
+            workspace_id + "/" + owner["adp_user_id"],
             account=str(cfg["platform_account"]),
             region=cfg["region"],
         )

@@ -286,16 +286,22 @@ def actor_receipt(payload):
             "created_username": payload["created_username"],
             "session_ref": "/home/ec2-user/adp-eval/product-actor/session.json",
             "org_id": WORKSPACE,
-            "user_id": "new-actor",
+            # The authenticated Cognito subject and the ADP `users` row this run
+            # registered are two different identifiers. The receipt publishes
+            # both so ownership can be keyed on the row while attribution stays
+            # keyed on the subject.
+            "user_id": "new-actor-subject",
+            "adp_user_id": "new-actor-row",
         },
         "login": {
             "org_id": WORKSPACE,
-            "user_id": "new-actor",
+            "user_id": "new-actor-subject",
             "role": "platform_admin",
         },
         "onboard": {
             "org_id": WORKSPACE,
             "team_id": "owned-team",
+            "user_id": "new-actor-row",
             "cognito_sub_bound": True,
         },
     }
@@ -415,7 +421,19 @@ def test_protected_actor_dispatch_refuses_unowned_or_mismatched_payload_before_s
     assert touched == []
 
 
-@pytest.mark.parametrize("bad", ["wrong_org", "wrong_team", "wrong_actor", "failed"])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "wrong_org",
+        "wrong_team",
+        "wrong_actor",
+        "failed",
+        "missing_row",
+        "row_is_subject",
+        "unmapped_row",
+        "foreign_row",
+    ],
+)
 def test_protected_actor_dispatch_refuses_unverified_instance_receipt(dispatch, bad):
     _aws, cfg, ctx, payload = dispatch
     receipt = actor_receipt(payload)
@@ -425,6 +443,17 @@ def test_protected_actor_dispatch_refuses_unverified_instance_receipt(dispatch, 
         receipt["onboard"]["team_id"] = "foreign"
     elif bad == "wrong_actor":
         receipt["login"]["user_id"] = "foreign"
+    elif bad == "missing_row":
+        # Without the row id nothing the actor owns can be cleaned up later.
+        del receipt["session"]["adp_user_id"]
+    elif bad == "row_is_subject":
+        # The repaired defect: the subject published as the row identifier.
+        receipt["session"]["adp_user_id"] = receipt["session"]["user_id"]
+    elif bad == "unmapped_row":
+        # A row id the registration step never confirmed belongs to this login.
+        receipt["onboard"]["user_id"] = "another-row"
+    elif bad == "foreign_row":
+        receipt["session"]["adp_user_id"] = "another-row"
     else:
         receipt["success"] = False
 
@@ -474,6 +503,7 @@ def test_protected_denial_actor_dispatch_requires_owned_intent_and_verified_rece
         "wrong_org",
         "wrong_name",
         "same_actor",
+        "same_row",
         "wrong_sub",
     ],
 )
@@ -512,6 +542,10 @@ def test_protected_denial_actor_refuses_missing_ownership_or_receipt(
         receipt["denial_actor"]["username"] = "foreign-user@adp-eval.example"
     elif wrong == "same_actor":
         receipt["denial_actor"]["user_id"] = receipt["session"]["user_id"]
+    elif wrong == "same_row":
+        # The denial oracle needs a genuinely separate account: reusing the
+        # admin actor's database row is as useless as reusing its subject.
+        receipt["denial_actor"]["user_id"] = receipt["session"]["adp_user_id"]
     else:
         receipt["denial_actor"]["cognito_sub_bound"] = False
     calls = []

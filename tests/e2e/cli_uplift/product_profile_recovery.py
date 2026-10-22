@@ -39,7 +39,16 @@ def validate(cfg, ctx, entry):
         or detail.get("instance_id") != document.get("instance_id")
         or detail.get("idempotency_key") != "create_" + evaluation_id
         or detail.get("tenant_id") != owner.get("org_id")
+        # The create was performed by the authenticated owner session, so the
+        # recorded actor is its Cognito SUBJECT.
         or detail.get("actor_id") != owner.get("user_id")
+        # Its ADP `users` row is a separate identifier, and the one the owned
+        # resources below are recorded under. It must exist and must not be the
+        # bootstrap actor's row, or the retirement would be reconciled against an
+        # account this evaluation's Product owner never held.
+        or not isinstance(owner.get("adp_user_id"), str)
+        or not owner["adp_user_id"]
+        or owner["adp_user_id"] == bootstrap.get("adp_user_id")
         or detail.get("actor_secret_id")
         != f"adp/cli-uplift-eval/{evaluation_id}-product-fixtures"
         or detail.get("actor_cognito_id")
@@ -56,7 +65,11 @@ def validate(cfg, ctx, entry):
     for kind, identifier in (
         ("ec2_instance", document["instance_id"]),
         ("adp_org", owner["org_id"]),
-        ("adp_user", owner["org_id"] + "/" + owner["user_id"]),
+        # The owned actor is the ADP `users` ROW the owner journey registered.
+        # `owner["user_id"]` is that session's Cognito subject and names no
+        # resource, so recording or checking it here would look for an owned
+        # account that cannot exist.
+        ("adp_user", owner["org_id"] + "/" + owner["adp_user_id"]),
     ):
         if not any(
             item["kind"] == kind
