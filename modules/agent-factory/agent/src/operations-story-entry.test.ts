@@ -7,6 +7,8 @@ import { query } from '@anthropic-ai/claude-agent-sdk';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { main, storyPrompt, operationsMaxTurns, sdkFailure } from './operations-story-entry';
 import { operationsStoryTools, invokeOperationsStoryTool } from './operations-story-tools';
 import { sanitizedSdkEnv } from './github-runtime-auth';
@@ -49,13 +51,27 @@ it('exposes the shared task list while restricting repository and deployment wor
       'actions_runs', 'actions_run', 'actions_wait', 'actions_logs', 'actions_dispatch', 'actions_rerun',
     ]);
     expect(options.settingSources).toEqual([]);
+    expect(options.env.ADP_ENGINE_OPERATIONS_STORY).toBe('true');
+    expect(options.env.PATH).toBe(process.env.PATH);
+    // Mocking query alone cannot detect the SDK silently disabling TodoWrite.
+    // Start the real pinned SDK against a loopback-only endpoint and inspect
+    // its advertised tools before any model response or tool execution.
+    const { stdout } = await promisify(execFile)(process.execPath, [
+      join(__dirname, '..', 'tests', 'operations-checklist-sdk-probe.mjs'),
+      require.resolve('@anthropic-ai/claude-agent-sdk'),
+      JSON.stringify({ tools: options.tools, allowedTools: options.allowedTools, env: {
+        CLAUDE_CODE_ENABLE_TASKS: options.env.CLAUDE_CODE_ENABLE_TASKS,
+        CLAUDE_CODE_ENABLE_TODO_TOOLS: options.env.CLAUDE_CODE_ENABLE_TODO_TOOLS,
+      } }),
+    ], { timeout: 20000, env: { PATH: process.env.PATH } });
+    expect(JSON.parse(stdout)).toEqual(['TodoWrite']);
     expect(JSON.parse(readFileSync(reportPath, 'utf8'))).toEqual({ report: 'Runtime evidence remains unverified.' });
   } finally {
     process.env = previousEnv;
     mockQuery.mockReset();
     rmSync(directory, { recursive: true, force: true });
   }
-});
+}, 30000);
 
 it.each([
   ['Reached maximum number of turns (150)', 'turn_limit'],

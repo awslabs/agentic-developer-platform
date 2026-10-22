@@ -34,6 +34,10 @@ export async function main(): Promise<void> {
       includePartialMessages: true,
       tools: ['TodoWrite'],
       allowedTools: ['TodoWrite', ...tools.allowedTools],
+      // The pinned SDK defaults to TaskCreate/TaskUpdate, which disables
+      // TodoWrite even when explicitly requested. Keep the shared checklist
+      // protocol used by ClaudeProgress available for this bounded worker.
+      env: { ...process.env, CLAUDE_CODE_ENABLE_TASKS: 'false', CLAUDE_CODE_ENABLE_TODO_TOOLS: 'true' },
       mcpServers: tools.mcpServers,
       spawnClaudeCodeProcess: spawnSdkWithoutAppKey,
       permissionMode: 'bypassPermissions',
