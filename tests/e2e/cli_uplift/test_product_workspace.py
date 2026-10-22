@@ -123,8 +123,8 @@ def test_canonical_workspace_created_and_read_back(config, gateway):
     # The complete routes, prefix included: the workspace and its users are
     # identity-scoped, the team inventory is not.
     assert [path for _method, path, _body in calls if "/teams" in path] == [TEAMS_PATH]
-    assert calls[1][1] == calls[3][1] == (
-        "/api/admin/identity/organizations/" + WORKSPACE
+    assert (
+        calls[1][1] == calls[3][1] == "/api/admin/identity/organizations/" + WORKSPACE
     )
     assert calls[4][1] == "/api/admin/identity/organizations/" + WORKSPACE + "/users"
 
