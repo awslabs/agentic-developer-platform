@@ -92,6 +92,8 @@ async def resolve_accepted_repository(session, *, node, contract, repo: str) -> 
     from .repository_binding import RepositoryBindingError, resolve_story_repository
 
     binding_hold = await product_binding_hold(session, org_id=node.org_id, flow_id=node.flow_id)
+    if binding_hold == "amendment_issue_link_unconfirmed":
+        raise WorkClaimError(binding_hold, "The accepted story has no confirmed native epic link.")
     if binding_hold and (contract is None or not contract.node.repository_identity):
         raise WorkClaimError("repository_unavailable", "An accepted Product story has no verified repository.")
     if contract is not None and contract.node.repository_identity and (contract.node.repository_connection is not None or binding_hold):

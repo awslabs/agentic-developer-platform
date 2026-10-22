@@ -1407,7 +1407,7 @@ async def publish_for_acceptance(
         actor_kind=ActorKind.HUMAN,
         actor_id=actor.actor_id,
     )
-    if impact.blocking or all(plan.action == "reuse" for plan in impact.issue_publications):
+    if impact.blocking or all(plan.action == "reuse" and plan.parent_repository is None for plan in impact.issue_publications):
         return []
     repo = OrchestrationRepository(session)
     flow = await repo.get_flow(org_id=actor.org_id, flow_id=flow_id)

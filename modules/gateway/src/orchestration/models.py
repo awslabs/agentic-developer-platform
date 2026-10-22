@@ -60,7 +60,7 @@ forfeit JSONB; the migration declares the identical variant so the two agree.
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import JSON, BigInteger, Boolean, DateTime, ForeignKey, ForeignKeyConstraint, Index, Integer, String, Text, event, true
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, ForeignKey, ForeignKeyConstraint, Index, Integer, String, Text, event, text, true
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
@@ -1465,7 +1465,18 @@ class OrchestrationAmendmentIssueBinding(Base, TenantMixin):
     """
 
     __tablename__ = "orchestration_amendment_issue_bindings"
-    __table_args__ = (Index("uq_orchestration_amendment_issue_bindings_identity", "org_id", "repository", "proposal_identity", unique=True),)
+    __table_args__ = (
+        Index("uq_orchestration_amendment_issue_bindings_identity", "org_id", "repository", "proposal_identity", unique=True),
+        Index(
+            "uq_orchestration_amendment_issue_bindings_repo_id",
+            "org_id",
+            "provider_repository_id",
+            "proposal_identity",
+            unique=True,
+            postgresql_where=text("provider_repository_id IS NOT NULL"),
+            sqlite_where=text("provider_repository_id IS NOT NULL"),
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
     #: Repository full name, lower-cased (`owner/name`). GitHub names are
@@ -1473,6 +1484,9 @@ class OrchestrationAmendmentIssueBinding(Base, TenantMixin):
     repository: Mapped[str] = mapped_column(String(255), nullable=False)
     proposal_identity: Mapped[str] = mapped_column(String(255), nullable=False)
     provider_repository_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    parent_repository_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    parent_issue_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    link_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     state: Mapped[str] = mapped_column(String(16), nullable=False, default=AmendmentIssueBindingState.PENDING.value)
     #: Who owns the publication attempt, and since when. Only a pending reservation can
     #: be replaced on expiry; writing requires observation of that exact attempt.

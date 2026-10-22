@@ -541,6 +541,19 @@ async def amend_plan(
             raise ProposalRejectedError("new execution acceptance requires an accessible Product")
         if proposal.product_id is not None:
             await require_accessible_product(session, product_id=proposal.product_id, decision=approval)
+        from .amendment_issue_publisher import verify_adopted_story_issues
+
+        issue_violations = await verify_adopted_story_issues(
+            session,
+            org_id=actor.org_id,
+            proposal=proposal,
+            base_document=in_force.plan_document if in_force is not None else None,
+        )
+        if issue_violations:
+            raise ProposalRejectedError(
+                "adopted story issue validation failed: " + "; ".join(item.rule for item in issue_violations),
+                violations=issue_violations,
+            )
 
         # A response-lost retry is identified under the flow lock before time is
         # consulted. Only a genuinely new version must still have live bounds.

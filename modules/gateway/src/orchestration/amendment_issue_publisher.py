@@ -47,10 +47,12 @@ import httpx
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
+from src.admin.installations.resolver import OwnerState, resolve_installation_owner
+
 from .evaluation_issue_provider import EvaluationIssueProvider
 from .execution_policy import ExecutionPolicy
 from .models import AmendmentIssueBindingState, NodeKind, OrchestrationAmendmentIssueBinding
-from .proposal import LoopProposal, ProposedNode, Violation
+from .proposal import LoopProposal, PlanningIssueReference, ProposedNode, Violation
 from .review_cycle import CycleBlockedError
 
 #: Upper bound on issues one request may create. Small and explicit: an amendment that
@@ -78,6 +80,7 @@ class PublishedAmendmentIssue:
     node_id: str | None = None
     content_hash: str | None = None
     write_id: str | None = None
+    issue_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -96,6 +99,8 @@ class PlannedPublication:
     issue_number: int | None = None
     provider_repository_id: int | None = None
     url: str | None = None
+    parent_repository: str | None = None
+    parent_issue_number: int | None = None
 
     @property
     def creates_issue(self) -> bool:
@@ -177,19 +182,199 @@ def unbound_new_work(proposal: LoopProposal, existing_addresses: set[str]) -> li
     return [node for node in proposal.nodes if node.address not in existing_addresses and node.kind in PUBLISHED_KINDS and not node.issue_ref]
 
 
+def native_parent(proposal: LoopProposal, node: ProposedNode) -> PlanningIssueReference | None:
+    epic_address = "/".join(node.address.split("/")[:2])
+    for reference in proposal.tracker_refs or []:
+        if reference.scope == "epic" and reference.address == epic_address:
+            return reference.issue
+    return None
+
+
+async def verified_parent_issue_id(session, *, org_id: str, parent: PlanningIssueReference) -> int:
+    from .repository_binding import RepositoryBindingError, resolve_story_repository
+
+    resolved = await resolve_story_repository(
+        session,
+        tenant_id=org_id,
+        name=parent.repository,
+        repository_id=parent.repository_id,
+        issue=parent.issue_number,
+        installation_id=parent.installation_id,
+        operation="preview",
+    )
+    if (
+        resolved.repository_id != parent.repository_id
+        or resolved.installation_id != parent.installation_id
+        or resolved.issue_number != parent.issue_number
+        or type(resolved.issue_id) is not int
+        or resolved.issue_id <= 0
+    ):
+        raise RepositoryBindingError("amendment_issue_parent_unverifiable")
+    return resolved.issue_id
+
+
+async def verify_adopted_story_issues(session, *, org_id: str, proposal: LoopProposal, base_document: dict | None) -> list[Violation]:
+    """Refuse unverified adopted story issues before any publication or acceptance."""
+    if proposal.product_id is None or proposal.origin_ref is None or not proposal.tracker_refs:
+        return []
+    from .repository_binding import RepositoryBindingError, resolve_story_repository
+
+    previous = {node.get("address"): node for node in (base_document or {}).get("nodes", []) if isinstance(node, dict)}
+    violations: list[Violation] = []
+    checked: set[tuple[str, int, int]] = set()
+    for node in proposal.nodes:
+        if node.kind != "story" or not node.issue_ref:
+            continue
+        before = previous.get(node.address) or {}
+        identity = (
+            node.issue_ref,
+            node.repository_identity,
+            node.provider_repository_id,
+            node.repository_connection.model_dump(mode="json") if node.repository_connection else None,
+        )
+        if (
+            identity
+            == tuple(
+                before.get(key)
+                for key in (
+                    "issue_ref",
+                    "repository_identity",
+                    "provider_repository_id",
+                    "repository_connection",
+                )
+            )
+            and (base_document or {}).get("origin_ref") == proposal.origin_ref.model_dump(mode="json")
+            and (base_document or {}).get("tracker_refs") == [ref.model_dump(mode="json") for ref in proposal.tracker_refs]
+        ):
+            continue
+        if not node.repository_identity or not node.provider_repository_id or not node.repository_connection:
+            violations.append(
+                Violation(
+                    rule="story_issue_target_unverified",
+                    message="Adopted story issues require a verified repository and connection.",
+                    where=node.address,
+                )
+            )
+            continue
+        try:
+            number = int(node.issue_ref.lstrip("#"))
+            if number <= 0:
+                raise ValueError
+        except ValueError:
+            violations.append(Violation(rule="story_issue_invalid", message="Story issue number is invalid.", where=node.address))
+            continue
+        if node.proposal_identity:
+            row = await _binding_row(session, org_id=org_id, repository=node.repository_identity, proposal_identity=node.proposal_identity)
+            if row is not None:
+                if (row.provider_repository_id, row.issue_number, row.state) != (
+                    node.provider_repository_id,
+                    number,
+                    AmendmentIssueBindingState.CREATED.value,
+                ):
+                    violations.append(
+                        Violation(
+                            rule="amendment_issue_binding_changed",
+                            message="The saved publication does not match the adopted issue.",
+                            where=node.address,
+                        )
+                    )
+                    continue
+                parent = native_parent(proposal, node)
+                if parent is not None:
+                    if row.parent_repository_id != parent.repository_id or row.link_confirmed_at is None:
+                        violations.append(
+                            Violation(
+                                rule="amendment_issue_link_unconfirmed",
+                                message="The saved issue has no confirmed native epic link.",
+                                where=node.address,
+                            )
+                        )
+                    else:
+                        try:
+                            parent_issue_id = await verified_parent_issue_id(session, org_id=org_id, parent=parent)
+                        except RepositoryBindingError:
+                            violations.append(
+                                Violation(
+                                    rule="amendment_issue_parent_unavailable",
+                                    message="The native epic could not be verified.",
+                                    where=node.address,
+                                )
+                            )
+                        else:
+                            if row.parent_issue_id != parent_issue_id:
+                                violations.append(
+                                    Violation(
+                                        rule="amendment_issue_parent_changed",
+                                        message="The saved issue is linked to another epic.",
+                                        where=node.address,
+                                    )
+                                )
+                continue
+        key = (node.repository_identity, node.repository_connection.installation_id, number)
+        if key in checked:
+            continue
+        if len(checked) >= MAX_ISSUES_PER_REQUEST:
+            violations.append(
+                Violation(
+                    rule="story_issue_verification_limit",
+                    message="Verify fewer adopted issues per amendment.",
+                    where=node.address,
+                )
+            )
+            continue
+        checked.add(key)
+        try:
+            verified = await resolve_story_repository(
+                session,
+                tenant_id=org_id,
+                name=node.repository_identity,
+                repository_id=node.provider_repository_id,
+                issue=number,
+                installation_id=node.repository_connection.installation_id,
+                operation="preview",
+            )
+        except RepositoryBindingError as error:
+            violations.append(Violation(rule=error.code, message="Adopted story issue could not be verified.", where=node.address))
+            continue
+        if (verified.repository_id, verified.installation_id, verified.issue_number) != (
+            node.provider_repository_id,
+            node.repository_connection.installation_id,
+            number,
+        ):
+            violations.append(
+                Violation(
+                    rule="story_issue_target_mismatch",
+                    message="The issue belongs to a different repository or connection.",
+                    where=node.address,
+                )
+            )
+    return violations
+
+
 async def _binding_row(
-    session, *, org_id: str, repository: str, proposal_identity: str, lock: bool = False
+    session,
+    *,
+    org_id: str,
+    repository: str,
+    proposal_identity: str,
+    provider_repository_id: int | None = None,
+    lock: bool = False,
 ) -> OrchestrationAmendmentIssueBinding | None:
     query = (
         select(OrchestrationAmendmentIssueBinding)
         .where(
             OrchestrationAmendmentIssueBinding.org_id == org_id,
-            OrchestrationAmendmentIssueBinding.repository == repository_key(repository),
             OrchestrationAmendmentIssueBinding.proposal_identity == proposal_identity,
         )
         .execution_options(populate_existing=True)
     )
-    return await session.scalar(query.with_for_update() if lock else query)
+    if provider_repository_id is not None:
+        by_id = query.where(OrchestrationAmendmentIssueBinding.provider_repository_id == provider_repository_id)
+        row = await session.scalar(by_id.with_for_update() if lock else by_id)
+        if row is not None:
+            return row
+    by_name = query.where(OrchestrationAmendmentIssueBinding.repository == repository_key(repository))
+    return await session.scalar(by_name.with_for_update() if lock else by_name)
 
 
 async def plan_publications(
@@ -202,10 +387,14 @@ async def plan_publications(
     lock: bool = False,
 ) -> tuple[list[PlannedPublication], list[Violation]]:
     """What acceptance would publish, and every reason it could not. Reads only."""
+    from .repository_binding import RepositoryBindingError
+
     plans: list[PlannedPublication] = []
     violations: list[Violation] = []
+    verified_parents: dict[PlanningIssueReference, int | None] = {}
     for node in unbound_new_work(proposal, existing_addresses):
         repository = node.repository_identity or ""
+        parent = native_parent(proposal, node)
         if not node.proposal_identity or not publishable_repository(repository):
             violations.append(
                 Violation(
@@ -232,11 +421,86 @@ async def plan_publications(
                 )
             )
             # Still listed: the reviewer must see where this work wanted to go.
-        row = await _binding_row(session, org_id=org_id, repository=repository, proposal_identity=node.proposal_identity, lock=lock)
+        row = await _binding_row(
+            session,
+            org_id=org_id,
+            repository=repository,
+            proposal_identity=node.proposal_identity,
+            provider_repository_id=node.provider_repository_id,
+            lock=lock,
+        )
+        if row is not None and row.repository != repository_key(repository) and row.issue_number is not None:
+            from .repository_binding import resolve_story_repository
+
+            try:
+                verified = await resolve_story_repository(
+                    session,
+                    tenant_id=org_id,
+                    name=repository,
+                    issue=row.issue_number,
+                    repository_id=row.provider_repository_id,
+                    installation_id=node.repository_connection.installation_id if node.repository_connection else None,
+                    operation="preview",
+                )
+            except RepositoryBindingError:
+                verified = None
+            if verified is None or verified.repository_id != node.provider_repository_id or verified.issue_number != row.issue_number:
+                violations.append(
+                    Violation(
+                        rule="amendment_issue_repository_changed",
+                        message="The saved issue cannot be verified in the renamed target repository. Review the target before publication.",
+                        where=node.address,
+                    )
+                )
+        if (
+            row is not None
+            and row.provider_repository_id is not None
+            and node.provider_repository_id is not None
+            and row.provider_repository_id != node.provider_repository_id
+        ):
+            violations.append(
+                Violation(
+                    rule="amendment_issue_repository_changed",
+                    message="The saved issue belongs to a different provider repository. Review the target before publication.",
+                    where=node.address,
+                )
+            )
+        if row is not None and row.parent_repository_id != (parent.repository_id if parent else None):
+            violations.append(
+                Violation(
+                    rule="amendment_issue_parent_changed",
+                    message="The saved publication has a different planning parent. Review the requested change before continuing.",
+                    where=node.address,
+                )
+            )
+        if row is not None and parent is not None and row.parent_repository_id == parent.repository_id:
+            if parent not in verified_parents:
+                try:
+                    verified_parents[parent] = await verified_parent_issue_id(session, org_id=org_id, parent=parent)
+                except RepositoryBindingError:
+                    verified_parents[parent] = None
+            if verified_parents[parent] is None:
+                violations.append(
+                    Violation(
+                        rule="amendment_issue_parent_unavailable",
+                        message="The native epic could not be verified.",
+                        where=node.address,
+                    )
+                )
+            elif row.parent_issue_id != verified_parents[parent]:
+                violations.append(
+                    Violation(
+                        rule="amendment_issue_parent_changed",
+                        message="The saved issue is linked to another epic.",
+                        where=node.address,
+                    )
+                )
         if row is None:
             action = "create"
         elif row.state != AmendmentIssueBindingState.CREATED.value or row.issue_number is None:
             action = "pending"
+        elif parent is not None and row.link_confirmed_at is None:
+            action = "pending_link"
         else:
             action = "reuse" if row.content_hash == content_hash(issue_content(node)) else "update"
         plans.append(
@@ -245,9 +509,11 @@ async def plan_publications(
                 proposal_identity=node.proposal_identity,
                 repository=repository,
                 action=action,
-                issue_number=row.issue_number if row is not None and action in {"reuse", "update"} else None,
-                provider_repository_id=row.provider_repository_id if row is not None else None,
-                url=row.issue_url if row is not None and action in {"reuse", "update"} else None,
+                issue_number=row.issue_number if row is not None and action in {"reuse", "update", "pending_link"} else None,
+                provider_repository_id=row.provider_repository_id if row is not None else node.provider_repository_id,
+                url=row.issue_url if row is not None and action in {"reuse", "update", "pending_link"} else None,
+                parent_repository=parent.repository if parent else None,
+                parent_issue_number=parent.issue_number if parent else None,
             )
         )
     creating = [plan for plan in plans if plan.creates_issue]
@@ -267,7 +533,7 @@ async def plan_publications(
 
 def apply_publications(proposal: LoopProposal, plans: list[PlannedPublication]) -> LoopProposal:
     """Bind recorded issues onto their nodes. Deterministic: same rows, same document."""
-    recorded = {plan.address: plan for plan in plans if plan.issue_number is not None}
+    recorded = {plan.address: plan for plan in plans if plan.issue_number is not None and plan.action != "pending_link"}
     if not recorded:
         return proposal
     nodes = [
@@ -307,6 +573,7 @@ class AmendmentIssuePublisher(EvaluationIssueProvider):
             node_id=node_id,
             content_hash=content_hash(content),
             write_id=write_id,
+            issue_id=data.get("id") if type(data.get("id")) is int and data["id"] > 0 else None,
         )
 
     async def find_issue(self, binding, content, *, since: datetime) -> PublishedAmendmentIssue | None:
@@ -371,6 +638,47 @@ class AmendmentIssuePublisher(EvaluationIssueProvider):
         response = await self.request(binding, "GET", f"/repos/{binding.repo}/issues/{number}", token=token)
         return self.validated(binding, response.json(), app_id, number=number)
 
+    async def read_native_parent(self, binding, number: int) -> dict | None:
+        token, _ = await self.credentials(binding)
+        await self.repository(binding, token)
+        try:
+            response = await self.request(binding, "GET", f"/repos/{binding.repo}/issues/{number}/parent", token=token)
+        except httpx.HTTPStatusError as error:
+            if error.response.status_code == 404:
+                return None
+            raise CycleBlockedError("amendment_issue_link_unavailable") from None
+        except httpx.HTTPError:
+            raise CycleBlockedError("amendment_issue_link_unavailable") from None
+        parent = response.json()
+        if not isinstance(parent, dict) or type(parent.get("id")) is not int or not isinstance(parent.get("repository_url"), str):
+            raise CycleBlockedError("amendment_issue_parent_unverifiable")
+        return parent
+
+    async def confirm_native_parent(self, binding, parent_binding, issue: PublishedAmendmentIssue) -> None:
+        actual = await self.read_native_parent(binding, issue.number)
+        expected_url = f"https://api.github.com/repos/{parent_binding.repo}"
+        if actual is None:
+            child = issue if issue.issue_id is not None else await self.read_issue(binding, issue.number)
+            if type(child.issue_id) is not int or child.issue_id <= 0:
+                raise CycleBlockedError("amendment_issue_identity_missing")
+            token, _ = await self.credentials(parent_binding, write=True)
+            await self.repository(parent_binding, token)
+            try:
+                await self.request(
+                    parent_binding,
+                    "POST",
+                    f"/repos/{parent_binding.repo}/issues/{parent_binding.issue_number}/sub_issues",
+                    token=token,
+                    json={"sub_issue_id": child.issue_id},
+                )
+            except httpx.HTTPError:
+                raise CycleBlockedError("amendment_issue_link_unconfirmed") from None
+            actual = await self.read_native_parent(binding, issue.number)
+        if actual is None:
+            raise CycleBlockedError("amendment_issue_link_unconfirmed")
+        if actual["id"] != parent_binding.issue_id or actual["repository_url"].casefold() != expected_url.casefold():
+            raise CycleBlockedError("amendment_issue_parent_conflict")
+
 
 async def _release_claim(session, row_id: str, token: str) -> None:
     """Permit an earlier retry; a writing intent still requires observed completion."""
@@ -414,17 +722,33 @@ async def _record_write(session, row_id: str, token: str, issue: PublishedAmendm
 
 
 async def _publish_one(
-    session, provider, binding, node: ProposedNode, *, before_claim: Callable[[], Awaitable[None]] | None = None
+    session,
+    provider,
+    binding,
+    node: ProposedNode,
+    *,
+    before_claim: Callable[[], Awaitable[None]] | None = None,
+    parent_repository_id: int | None = None,
+    parent_issue_id: int | None = None,
 ) -> PublishedAmendmentIssue:
     content = issue_content(node)
     digest = content_hash(content)
-    identity = {"org_id": binding.org_id, "repository": binding.repo, "proposal_identity": node.proposal_identity}
+    identity = {
+        "org_id": binding.org_id,
+        "repository": binding.repo,
+        "proposal_identity": node.proposal_identity,
+        "provider_repository_id": binding.provider_repository_id,
+    }
 
     token = str(uuid4())
     fresh = False
     if before_claim is not None:
         await before_claim()
     row = await _binding_row(session, **identity)
+    if row is not None and (row.parent_repository_id, row.parent_issue_id) != (parent_repository_id, parent_issue_id):
+        raise CycleBlockedError("amendment_issue_parent_changed")
+    if row is not None and row.provider_repository_id is not None and row.provider_repository_id != binding.provider_repository_id:
+        raise CycleBlockedError("amendment_issue_repository_changed")
     if row is None:
         session.add(
             OrchestrationAmendmentIssueBinding(
@@ -432,6 +756,8 @@ async def _publish_one(
                 repository=repository_key(binding.repo),
                 proposal_identity=node.proposal_identity,
                 provider_repository_id=binding.provider_repository_id,
+                parent_repository_id=parent_repository_id,
+                parent_issue_id=parent_issue_id,
                 state=AmendmentIssueBindingState.PENDING.value,
                 claim_token=token,
                 claimed_at=_now(),
@@ -469,7 +795,15 @@ async def _publish_one(
         if issue is None:
             raise CycleBlockedError("amendment_issue_write_uncertain")
         await _record_write(session, row_id, prior_token, issue)
-        return await _publish_one(session, provider, binding, node, before_claim=before_claim)
+        return await _publish_one(
+            session,
+            provider,
+            binding,
+            node,
+            before_claim=before_claim,
+            parent_repository_id=parent_repository_id,
+            parent_issue_id=parent_issue_id,
+        )
 
     if row.state == AmendmentIssueBindingState.CREATED.value and row.issue_number is not None and row.content_hash == digest:
         recorded_issue = PublishedAmendmentIssue(
@@ -587,22 +921,96 @@ async def publish_unbound_work(
     if not plans:
         return []
     provider = publisher or AmendmentIssuePublisher()
-    installation_id = await resolve_installation_id(session, org_id=org_id)
-    if installation_id is None:
-        raise CycleBlockedError("amendment_issue_installation_unavailable")
     nodes = {node.address: node for node in proposal.nodes}
-    repository_ids: dict[str, int] = {}
+    verified: dict[tuple[str, int], int] = {}
+    parents: dict[PlanningIssueReference, SimpleNamespace] = {}
     published: list[PlannedPublication] = []
     for plan in plans:
-        if plan.repository not in repository_ids:
+        node = nodes[plan.address]
+        parent = native_parent(proposal, node)
+        if parent is not None and parent not in parents:
+            from .repository_binding import RepositoryBindingError, resolve_story_repository
+
+            try:
+                resolved = await resolve_story_repository(
+                    session,
+                    tenant_id=org_id,
+                    name=parent.repository,
+                    issue=parent.issue_number,
+                    repository_id=parent.repository_id,
+                    installation_id=parent.installation_id,
+                    operation="preview",
+                )
+            except RepositoryBindingError as error:
+                raise CycleBlockedError("amendment_issue_parent_unavailable") from error
+            if type(resolved.issue_id) is not int or resolved.issue_id <= 0:
+                raise CycleBlockedError("amendment_issue_parent_unverifiable")
+            parents[parent] = SimpleNamespace(
+                org_id=org_id,
+                repo=resolved.full_name,
+                provider_repository_id=resolved.repository_id,
+                installation_id=resolved.installation_id,
+                issue_number=parent.issue_number,
+                issue_id=resolved.issue_id,
+            )
+        if proposal.product_id is not None:
+            connection = node.repository_connection
+            if connection is None or type(node.provider_repository_id) is not int or node.provider_repository_id <= 0:
+                raise CycleBlockedError("amendment_issue_binding_incomplete")
+            installation_id = connection.installation_id
+            owner, state = await resolve_installation_owner(installation_id, db=session)
+            if state is not OwnerState.RESOLVED or owner is None or owner.tenant_id != org_id:
+                raise CycleBlockedError("amendment_issue_connection_unavailable")
+        else:
+            installation_id = await resolve_installation_id(session, org_id=org_id)
+            if installation_id is None:
+                raise CycleBlockedError("amendment_issue_installation_unavailable")
+        key = (plan.repository, installation_id)
+        if key not in verified:
             repository_id = await resolve_repository_id(org_id=org_id, installation_id=installation_id, repo=plan.repository)
             if type(repository_id) is not int or repository_id <= 0:
                 raise CycleBlockedError("amendment_issue_binding_incomplete")
-            repository_ids[plan.repository] = repository_id
-        binding = SimpleNamespace(
-            org_id=org_id, repo=plan.repository, provider_repository_id=repository_ids[plan.repository], installation_id=installation_id
+            verified[key] = repository_id
+        if node.provider_repository_id is not None and verified[key] != node.provider_repository_id:
+            raise CycleBlockedError("amendment_issue_repository_changed")
+        binding = SimpleNamespace(org_id=org_id, repo=plan.repository, provider_repository_id=verified[key], installation_id=installation_id)
+        parent_binding = parents.get(parent)
+        issue = await _publish_one(
+            session,
+            provider,
+            binding,
+            node,
+            before_claim=before_claim,
+            parent_repository_id=parent.repository_id if parent else None,
+            parent_issue_id=parent_binding.issue_id if parent_binding else None,
         )
-        issue = await _publish_one(session, provider, binding, nodes[plan.address], before_claim=before_claim)
+        if parent_binding is not None:
+            if before_claim is not None:
+                await before_claim()
+                await session.commit()
+            await provider.confirm_native_parent(binding, parent_binding, issue)
+            row = await _binding_row(
+                session,
+                org_id=org_id,
+                repository=plan.repository,
+                proposal_identity=plan.proposal_identity,
+                provider_repository_id=binding.provider_repository_id,
+            )
+            confirmed = await session.execute(
+                update(OrchestrationAmendmentIssueBinding)
+                .where(
+                    OrchestrationAmendmentIssueBinding.id == row.id,
+                    OrchestrationAmendmentIssueBinding.state == AmendmentIssueBindingState.CREATED.value,
+                    OrchestrationAmendmentIssueBinding.issue_number == issue.number,
+                    OrchestrationAmendmentIssueBinding.parent_repository_id == parent.repository_id,
+                    OrchestrationAmendmentIssueBinding.parent_issue_id == parent_binding.issue_id,
+                )
+                .values(link_confirmed_at=_now())
+            )
+            if confirmed.rowcount != 1:
+                await session.rollback()
+                raise CycleBlockedError("amendment_issue_link_conflict")
+            await session.commit()
         published.append(
             replace(plan, action="reuse", issue_number=issue.number, provider_repository_id=binding.provider_repository_id, url=issue.url)
         )

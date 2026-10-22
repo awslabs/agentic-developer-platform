@@ -64,6 +64,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.admin.access_control import AccessControl
@@ -84,14 +85,17 @@ from src.orchestration.intake_session import (
 from src.orchestration.planning import (
     PlanningError,
     PlanningInputs,
+    ResolvedChild,
     ResolvedRepository,
     plan_from_draft,
     resolve_issue_ref,
     resolve_repository,
     slugify,
 )
-from src.orchestration.proposal import EpicDisplay, LoopProposal, WaveDisplay
+from src.orchestration.proposal import EpicDisplay, LoopProposal, PlanningIssueReference, WaveDisplay
+from src.products.models import Product
 from src.shared.database import get_db
+from src.shared.identity.product_scope import owner_scope, product_member
 from src.shared.schemas.auth import TokenContext
 
 logger = logging.getLogger("bedrockgateway.orchestration.intake")
@@ -162,6 +166,7 @@ class IntakeSessionResponse(BaseModel):
     last_response_task_id: str = ""
     repository: str = ""
     requested_issue: str = ""
+    product_id: str = ""
 
 
 class StartSessionRequest(BaseModel):
@@ -174,6 +179,7 @@ class StartSessionRequest(BaseModel):
     message: str = ""
     repository: str | None = None
     issue: str | None = None
+    product_id: str | None = Field(default=None, min_length=1, max_length=36)
     retry_token: str | None = Field(default=None, min_length=1, max_length=128, pattern=r"\S")
 
 
@@ -229,7 +235,24 @@ def _to_response(session: IntakeSession) -> IntakeSessionResponse:
         last_response_task_id=session.last_response_task_id,
         repository=session.repository,
         requested_issue=session.requested_issue,
+        product_id=session.product_id,
     )
+
+
+async def _check_product(db: AsyncSession, current_user: TokenContext, product_id: str) -> None:
+    member = await product_member(
+        db,
+        user_id=current_user.user_id,
+        org_id=current_user.org_id,
+        account_type=current_user.account_type or "human",
+    )
+    product = (
+        await db.scalar(select(Product).where(owner_scope(member, current_user.org_id), Product.id == product_id, Product.archived_at.is_(None)))
+        if member is not None
+        else None
+    )
+    if product is None:
+        raise PlanningError("product_unavailable", "The selected Product is unavailable to this caller. Select an accessible Product.")
 
 
 def _turn_in_progress(message: str) -> HTTPException:
@@ -292,6 +315,8 @@ async def start_intake_session(
         issue = resolve_issue_ref(body.issue)
         if issue and repository is None:
             raise PlanningError("repository_required", "Choose --repo OWNER/NAME before using an issue number.")
+        if body.product_id:
+            await _check_product(db, current_user, body.product_id)
     except PlanningError as exc:
         raise _planning_refusal(exc) from exc
     session_id = new_session_id()
@@ -331,6 +356,7 @@ async def start_intake_session(
             department_id=current_user.department_id or "",
             repository=repository.full_name if repository else "",
             issue=issue or "",
+            product_id=body.product_id or "",
         )
     except IntakeBusyError as exc:
         # Reachable even on a start, because the caller may be resuming an id the
@@ -517,6 +543,8 @@ class PlanFromSessionRequest(BaseModel):
     # the dispatch target, so accepting this string unchecked would let a caller name
     # its own blast radius and only find out at dispatch, after a human approved it.
     repository: str | None = None
+    product_id: str | None = Field(default=None, min_length=1, max_length=36)
+    epic: bool = False
     installation_id: int | None = Field(default=None, gt=0)
     # An existing issue to bind the work to. Validated with the same parse dispatch
     # uses, so a reference this route accepts cannot later be a `malformed_issue_ref`
@@ -552,6 +580,8 @@ class PlanFromSessionResponse(BaseModel):
     # failure: a plan with no repository binding cannot dispatch, and that is reported
     # rather than papered over with a guessed default.
     repository: str = ""
+    planning_epic: PlanningIssueReference | None = None
+    story_repositories: list[str] = Field(default_factory=list)
     # False when the repository matched a stored snapshot rather than a live GitHub
     # read. Weaker evidence, and an operator is entitled to know which they got.
     repository_verified_live: bool = False
@@ -723,6 +753,11 @@ async def plan_from_session(
     title = (intent.splitlines()[0].strip() if intent else "") or f"Plan from intake session {session_id}"
 
     try:
+        if request.product_id and request.product_id != session.product_id:
+            raise PlanningError("product_changed", "Product selection is fixed when the session opens. Start a new session to change --product.")
+        product_id = session.product_id or None
+        if product_id:
+            await _check_product(db, current_user, product_id)
         if session.repository and request.repository and session.repository.casefold() != request.repository.strip().casefold():
             raise PlanningError("repository_changed", "This session belongs to another repository. Resume it without changing --repo.")
         if session.requested_issue and request.issue and resolve_issue_ref(request.issue) != session.requested_issue:
@@ -739,6 +774,8 @@ async def plan_from_session(
         # client-supplied number would let a retry with a different argument re-bind a
         # plan to an issue the conversation never touched.
         issue_ref = resolve_issue_ref(session.requested_issue or session.issue_ref or request.issue)
+        planning_issue = None
+        children = ()
         if repository is not None and issue_ref is not None:
             from .repository_binding import RepositoryBindingError, resolve_story_repository
 
@@ -759,6 +796,55 @@ async def plan_from_session(
                 verified_live=True,
                 repository_id=verified.repository_id,
             )
+            if product_id:
+                from src.orchestration.tracker_provider import GitHubTrackerProvider, TrackerProviderError
+
+                try:
+                    native_children = await GitHubTrackerProvider().read_sub_issues(
+                        org_id=current_user.org_id,
+                        installation_id=repository.installation_id,
+                        repo=repository.full_name,
+                        issue_number=int(issue_ref),
+                        repository_id=verified.repository_id,
+                    )
+                except TrackerProviderError as exc:
+                    raise PlanningError(
+                        "epic_children_unavailable", "Native children could not be listed completely. Check epic access and retry."
+                    ) from exc
+                if native_children or request.epic:
+                    from .repository_binding import RepositoryBindingError, resolve_story_repository
+
+                    resolved_children = []
+                    for child in native_children:
+                        url = child.get("repository_url", "")
+                        child_repo = url.removeprefix("https://api.github.com/repos/") if isinstance(url, str) else ""
+                        child_number = child.get("number")
+                        if (
+                            not isinstance(url, str)
+                            or not url.startswith("https://api.github.com/repos/")
+                            or type(child_number) is not int
+                            or child_number < 1
+                        ):
+                            raise PlanningError("epic_child_invalid", "Native child identity is incomplete. Verify the epic before planning.")
+                        try:
+                            bound = await resolve_story_repository(
+                                db, tenant_id=current_user.org_id, name=child_repo, issue=child_number, operation="preview"
+                            )
+                        except RepositoryBindingError as exc:
+                            raise PlanningError(exc.code, "A native child repository or issue could not be verified for this caller.") from exc
+                        if bound.issue_id != child.get("id"):
+                            raise PlanningError("epic_child_mismatch", "A native child issue changed identity during verification.")
+                        resolved_children.append(
+                            ResolvedChild(ResolvedRepository(bound.full_name, bound.installation_id, True, bound.repository_id), child_number)
+                        )
+                    children = tuple(resolved_children)
+                    planning_issue = PlanningIssueReference(
+                        provider="github",
+                        repository_id=verified.repository_id,
+                        repository=repository.full_name,
+                        installation_id=verified.installation_id,
+                        issue_number=int(issue_ref),
+                    )
         epic_display = None
         if session.draft.get("epicDisplay") is not None:
             try:
@@ -793,6 +879,9 @@ async def plan_from_session(
                 # checks this against server-resolved context, and sourcing it from
                 # the caller's identity means the two cannot disagree.
                 org_id=current_user.org_id,
+                product_id=product_id,
+                planning_issue=planning_issue,
+                children=children,
             )
         )
     except PlanningError as exc:
@@ -819,7 +908,7 @@ async def plan_from_session(
     prerequisites = []
     if not repository:
         prerequisites.append("Select a connected repository with --repo OWNER/NAME.")
-    elif config.repo != repository.full_name:
+    elif not planning_issue and config.repo != repository.full_name:
         prerequisites.append(
             f"The engine dispatch target is {config.repo or 'not configured'}, not {repository.full_name}. "
             "An operator must configure the matching target."
@@ -837,6 +926,10 @@ async def plan_from_session(
         proposal=proposal,
         derived_from_outcomes=list(outcomes),
         repository=repository.full_name if repository else "",
+        planning_epic=planning_issue,
+        story_repositories=(
+            list(dict.fromkeys(child.repository.full_name for child in children)) if children else ([repository.full_name] if repository else [])
+        ),
         repository_verified_live=bool(repository and repository.verified_live),
         issue_ref=issue_ref or "",
         execution_is_unbounded=proposal.proposed_execution_policy is None,

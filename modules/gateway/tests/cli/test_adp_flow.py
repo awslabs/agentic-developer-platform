@@ -582,6 +582,16 @@ def test_repo_and_issue_become_context_in_the_conversation(server):
     assert "4120" in message
 
 
+def test_product_selection_is_sent_to_intake_and_plan(server):
+    _intake_started(server)
+    route(server, "GET", f"/api/orchestration/intake/sessions/{SESSION_ID}", _session(updated_at=200, last_response="Got it."))
+
+    run_cli(["start", "Improve checkout", "--product", "product-1", "--json"])
+
+    started = [body for method, path, body in server.received if method == "POST" and path.endswith("/intake/sessions")]
+    assert started[0]["product_id"] == "product-1"
+
+
 def test_an_open_question_is_reported_not_answered_without_a_terminal(server):
     """The story's non-interactive requirement, and the failure it rules out.
 
@@ -2153,6 +2163,193 @@ def test_start_plan_sends_the_repository_to_be_resolved_not_as_prose_to_an_agent
     assert code == 0
     plan_request = next(entry[2] for entry in server.received if entry[0] == "POST" and entry[1].endswith("/plan"))
     assert plan_request["repository"] == "acme/web"
+
+
+def test_product_epic_cli_preview_keeps_child_targets_separate(monkeypatch, server):
+    engine_on(server)
+    _conversation_done(server, repository="acme/planning", requested_issue="42", product_id="product-1")
+    plan = _planned(server)
+    epic = {"provider": "github", "repository_id": 100, "repository": "acme/planning", "installation_id": 11, "issue_number": 42}
+    plan["proposal"]["product_id"] = "product-1"
+    plan["proposal"]["origin_ref"] = epic
+    plan["proposal"]["tracker_refs"] = [{"scope": "epic", "address": "rate-limiting/epic-1", "issue": epic}]
+    plan["proposal"]["proposed_execution_policy"]["repository_ids"] = ["acme/api", "acme/web"]
+    plan["proposal"]["nodes"] = [
+        {"address": "rate-limiting/epic-1/wave-1/01-api", "kind": "story", "title": "API", "issue_ref": "13", "repository_identity": "acme/api"},
+        {"address": "rate-limiting/epic-1/wave-1/02-web", "kind": "story", "title": "Web", "issue_ref": "17", "repository_identity": "acme/web"},
+    ]
+    plan.update(planning_epic=epic, story_repositories=["acme/api", "acme/web"], repository="acme/planning")
+    _preview_ok(server)
+    _draft_flow(server)
+    _execution(server, executions=[_execution_row()])
+    printed = []
+    monkeypatch.setattr(cli, "progress", printed.append)
+
+    code, result = run_cli(
+        [
+            "start",
+            "Improve checkout",
+            "--repo",
+            "acme/planning",
+            "--issue",
+            "42",
+            "--product",
+            "product-1",
+            "--plan",
+            "--yes",
+            "--expect-plan-hash",
+            CURRENT_HASH,
+            "--json",
+        ]
+    )
+
+    assert code == 0, result
+    started = next(body for method, path, body in server.received if method == "POST" and path.endswith("/intake/sessions"))
+    derived = next(body for method, path, body in server.received if method == "POST" and path.endswith("/plan"))
+    assert started["product_id"] == derived["product_id"] == "product-1"
+    assert derived["repository"] == "acme/planning"
+    assert "should land in the repository acme/planning" not in started["message"]
+    assert any("acme/planning#42" in line for line in printed)
+    assert any("acme/api#13" in line for line in printed)
+    assert any("acme/web#17" in line for line in printed)
+    assert result["detail"]["derived"]["story_repositories"] == ["acme/api", "acme/web"]
+
+
+def test_product_selection_is_restored_on_resume_and_cannot_be_changed(server):
+    engine_on(server)
+    route(server, "GET", f"/api/orchestration/intake/sessions/{SESSION_ID}", _session(product_id="product-1"))
+    _planned(server)
+    _draft_flow(server)
+
+    code, result = run_cli(["start", "--resume", SESSION_ID, "--product", "product-2", "--plan", "--json"])
+    assert code == 1 and result["error"]["code"] == "product_changed"
+    assert not any(method == "POST" for method, _, _ in server.received)
+
+    code, result = run_cli(["start", "--resume", SESSION_ID, "--plan", "--json"])
+    assert code == 4, result
+    derived = next(body for method, path, body in server.received if method == "POST" and path.endswith("/plan"))
+    assert derived["product_id"] == "product-1"
+
+
+@pytest.mark.parametrize(
+    ("selector", "value", "expected"),
+    [("--product", "product-2", "product_changed"), ("--repo", "acme/web", "repository_changed")],
+)
+def test_product_epic_resume_refuses_conflicting_selectors_before_planning(server, selector, value, expected):
+    engine_on(server)
+    route(
+        server,
+        "GET",
+        f"/api/orchestration/intake/sessions/{SESSION_ID}",
+        _session(
+            product_id="product-1",
+            repository="acme/planning",
+            requested_issue="42",
+        ),
+    )
+    _planned(server)
+    _draft_flow(server)
+
+    code, result = run_cli(["start", "--resume", SESSION_ID, selector, value, "--plan", "--json"])
+    assert code == 1 and result["error"]["code"] == expected
+    assert not any(method == "POST" for method, _, _ in server.received)
+
+
+def test_lost_start_ack_renamed_child_and_conflicting_resume_keep_cli_exit_contract(server, monkeypatch):
+    engine_on(server)
+    _conversation_done(server, repository="acme/planning", requested_issue="42", product_id="product-1")
+    derived = _planned(server)
+    epic = {"provider": "github", "repository_id": 100, "repository": "acme/planning", "installation_id": 11, "issue_number": 42}
+    derived["proposal"].update(
+        product_id="product-1",
+        origin_ref=epic,
+        tracker_refs=[{"scope": "epic", "address": "rate-limiting/epic-1", "issue": epic}],
+    )
+    derived["proposal"]["proposed_execution_policy"]["repository_ids"] = ["acme/service", "acme/web"]
+    derived["proposal"]["nodes"] = [
+        {
+            "address": "rate-limiting/epic-1/wave-1/01-api",
+            "kind": "story",
+            "title": "API",
+            "issue_ref": "13",
+            "repository_identity": "acme/service",
+            "provider_repository_id": 101,
+        },
+        {
+            "address": "rate-limiting/epic-1/wave-1/02-web",
+            "kind": "story",
+            "title": "Web",
+            "issue_ref": "17",
+            "repository_identity": "acme/web",
+            "provider_repository_id": 102,
+        },
+    ]
+    derived.update(repository="acme/planning", planning_epic=epic, story_repositories=["acme/service", "acme/web"])
+    _preview_ok(server)
+    _draft_flow(server)
+
+    original_respond = server._respond
+    lost = set()
+
+    def lose_first_ack(handler):
+        if handler.command == "POST" and handler.path == "/api/orchestration/intake/sessions" and not lost:
+            lost.add("start")
+            handler.close_connection = True
+            return
+        original_respond(handler)
+
+    monkeypatch.setattr(server, "_respond", lose_first_ack)
+    args = [
+        "start",
+        "Improve checkout",
+        "--repo",
+        "acme/planning",
+        "--issue",
+        "42",
+        "--product",
+        "product-1",
+        "--request-id",
+        "request-8401",
+        "--json",
+    ]
+    code, result = run_cli(args)
+    assert code == 4 and result["error"]["code"] == "unknown_mutation_outcome"
+    assert "do not retry blindly" in result["error"]["message"]
+    first = [body for method, path, body in server.received if method == "POST" and path == "/api/orchestration/intake/sessions"]
+    assert len(first) == 1 and first[0]["retry_token"] == "request-8401"
+    assert (first[0]["repository"], first[0]["issue"], first[0]["product_id"]) == ("acme/planning", "42", "product-1")
+
+    derived["proposal"]["nodes"][0]["repository_identity"] = "acme/backend"
+    derived["proposal"]["proposed_execution_policy"]["repository_ids"][0] = "acme/backend"
+    derived["story_repositories"][0] = "acme/backend"
+
+    code, retry = run_cli(args)
+    assert code == 0 and retry["detail"]["session_id"] == SESSION_ID
+    starts = [body for method, path, body in server.received if method == "POST" and path == "/api/orchestration/intake/sessions"]
+    assert len(starts) == 2 and starts[0] == starts[1]
+    assert retry["detail"]["request_id"] == "request-8401"
+
+    for selector, value, expected in (
+        ("--product", "product-2", "product_changed"),
+        ("--repo", "acme/other", "repository_changed"),
+        ("--issue", "43", "issue_changed"),
+    ):
+        before = len([entry for entry in server.received if entry[0] == "POST"])
+        code, conflict = run_cli(["start", "--resume", SESSION_ID, selector, value, "--plan", "--json"])
+        assert code == 1 and conflict["error"]["code"] == expected
+        assert len([entry for entry in server.received if entry[0] == "POST"]) == before
+
+    code, preview = run_cli(["start", "--resume", SESSION_ID, "--plan", "--json"])
+    assert code == 4 and preview["detail"]["derived"]["story_repositories"] == ["acme/backend", "acme/web"]
+    assert derived["proposal"]["nodes"][0]["provider_repository_id"] == 101
+    plan_requests = [body for method, path, body in server.received if method == "POST" and path.endswith("/plan")]
+    assert len(plan_requests) == 1
+    assert (plan_requests[0]["product_id"], plan_requests[0]["repository"], plan_requests[0]["issue"]) == (
+        "product-1",
+        "acme/planning",
+        "42",
+    )
+    assert not any(method == "POST" and (path.endswith("/register") or path.endswith("/accept")) for method, path, _ in server.received)
 
 
 def test_start_plan_refuses_a_repository_the_server_will_not_resolve(server):

@@ -278,7 +278,7 @@ class Api:
                 status_code=exc.code,
                 server_message=served,
             ) from None
-        except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+        except (urllib.error.URLError, TimeoutError, ValueError, ConnectionError) as exc:
             if method.upper() in {"POST", "PUT", "PATCH", "DELETE"}:
                 raise CliError(
                     "ADP did not confirm whether the change completed. Read the current state and reconcile the "

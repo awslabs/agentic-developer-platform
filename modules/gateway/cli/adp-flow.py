@@ -1780,7 +1780,7 @@ def start_flow(args, api):
         if unavailable:
             return unavailable
     resuming = args.resume is not None
-    detail = {"session_id": None, "resumed": resuming, "repo": args.repo, "issue": args.issue, "planned": bool(args.plan)}
+    detail = {"session_id": None, "resumed": resuming, "repo": args.repo, "issue": args.issue, "product_id": args.product, "planned": bool(args.plan)}
 
     if resuming:
         # `--resume` with no value resolves the caller's newest conversation. An
@@ -1803,7 +1803,10 @@ def start_flow(args, api):
             if args.issue and str(args.issue) != state["requested_issue"]:
                 raise CliError("This session belongs to another issue. Resume without changing --issue.", "issue_changed", 1)
             args.issue = int(state["requested_issue"])
-        detail.update(session_id=session_id, repo=args.repo, issue=args.issue)
+        if args.product and args.product != (state.get("product_id") or None):
+            raise CliError("Product selection is fixed when the session opens. Start a new session to change --product.", "product_changed", 1)
+        args.product = state.get("product_id") or None
+        detail.update(session_id=session_id, repo=args.repo, issue=args.issue, product_id=args.product)
         progress(f"Resumed planning session {session_id}.")
         if state.get("working"):
             # The agent still holds the turn. Waiting is right; sending would
@@ -1834,7 +1837,10 @@ def start_flow(args, api):
             )
         opening = outcome
         if args.repo:
-            opening += f"\n\nThis should land in the repository {args.repo}."
+            opening += (
+                f"\n\nUse the issue in repository {args.repo} as planning context; verify each story's target separately."
+                if args.product and args.issue else f"\n\nThis should land in the repository {args.repo}."
+            )
         if args.issue:
             opening += f"\n\nStart from issue #{args.issue} in that repository."
 
@@ -1846,7 +1852,10 @@ def start_flow(args, api):
         started = api.request(
             "POST",
             INTAKE,
-            {"message": opening, "repository": args.repo, "issue": str(args.issue) if args.issue else None, "retry_token": request_id},
+            {
+                "message": opening, "repository": args.repo, "issue": str(args.issue) if args.issue else None,
+                "product_id": args.product, "retry_token": request_id,
+            },
         )
         session_id = started["session_id"]
         detail["session_id"] = session_id
@@ -1903,7 +1912,7 @@ def start_flow(args, api):
         # agent to interpret. A repository name decides where autonomous work
         # lands, so it is checked, and an unconnected one is refused here rather
         # than at dispatch on a plan a human already approved.
-        {"repository": args.repo or None, "issue": str(args.issue) if args.issue else None, "flow_slug": None},
+        {"repository": args.repo or None, "issue": str(args.issue) if args.issue else None, "product_id": args.product, "flow_slug": None},
     )
     document = derived.get("proposal") or {}
     if derived.get("prerequisites"):
@@ -1918,10 +1927,19 @@ def start_flow(args, api):
         "repository": derived.get("repository"),
         "repository_verified_live": derived.get("repository_verified_live"),
         "issue_ref": derived.get("issue_ref"),
+        "product_id": document.get("product_id"),
+        "planning_epic": derived.get("planning_epic"),
+        "story_repositories": derived.get("story_repositories"),
         # The server's own statement that deriving wrote nothing. Echoed rather
         # than assumed, so a deployment that changed that would show up here.
         "wrote_nothing": derived.get("wrote_nothing"),
     }
+    if derived.get("planning_epic"):
+        planning_epic = derived["planning_epic"]
+        progress(f"Planning epic: {planning_epic['repository']}#{planning_epic['issue_number']} (Product {document.get('product_id')}).")
+        for node in document.get("nodes", []):
+            if node.get("kind") == "story":
+                progress(f"  {node.get('address')}: {node.get('repository_identity')}#{node.get('issue_ref')} (verified target)")
     if not document.get("nodes"):
         raise CliError(
             "ADP derived a plan with no work in it, so there is nothing to register or approve. Keep refining the "
@@ -2923,8 +2941,9 @@ def parser():
         metavar="OUTCOME",
         help='What you want, in your own words: "Add per-tenant rate limiting to the public API"',
     )
-    start.add_argument("--repo", metavar="OWNER/NAME", help="The repository the flow delivers into")
+    start.add_argument("--repo", metavar="OWNER/NAME", help="Repository containing --issue; story targets are verified separately for an epic")
     start.add_argument("--issue", type=int, metavar="NUMBER", help="Use an existing issue in that repository as context")
+    start.add_argument("--product", metavar="PRODUCT_ID", help="Select an accessible Product for this planning session")
     start.add_argument("--answer", help="Send an answer to a resumed planning session, including from a script")
     start.add_argument("--request-id", help="Stable idempotency token for retrying the same opening message or --answer")
     start.add_argument(

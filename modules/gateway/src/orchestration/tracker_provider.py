@@ -58,13 +58,35 @@ def _validated(repo: str, issue_number: int) -> str:
 
 
 class GitHubTrackerProvider:
-    """Reads and writes one issue body under the tenant's own installation.
+    """Read planning issue bodies and native children under tenant-scoped tokens."""
 
-    Stateless: a token is minted per call rather than cached on the instance. The
-    tick is a short-lived Lambda invocation, so a cached token buys nothing and a
-    cached one outliving its usefulness is a real failure mode the handler already
-    works around (`reset_engine()`).
-    """
+    async def read_sub_issues(self, *, org_id: str, installation_id: int, repo: str, issue_number: int, repository_id: int) -> list[dict]:
+        name = _validated(repo, issue_number)
+        token = await self._token(org_id=org_id, installation_id=installation_id, repository=name, write=False)
+        try:
+            async with httpx.AsyncClient(base_url="https://api.github.com", timeout=10, trust_env=False, follow_redirects=False) as client:
+                await self._verify_repository(client, repo, repository_id, self._headers(token))
+                children = []
+                for page in range(1, 3):
+                    response = await client.get(
+                        f"/repos/{repo}/issues/{issue_number}/sub_issues",
+                        headers=self._headers(token),
+                        params={"per_page": 100, "page": page},
+                    )
+                    response.raise_for_status()
+                    batch = response.json()
+                    if not isinstance(batch, list) or len(batch) > 100 or any(not isinstance(child, dict) for child in batch):
+                        raise TrackerProviderError("Native child listing is invalid.")
+                    children.extend(batch)
+                    if len(children) > 40:
+                        raise TrackerProviderError("Native child listing exceeds the planner limit.")
+                    if len(batch) < 100:
+                        return children
+                raise TrackerProviderError("Native child listing is incomplete.")
+        except TrackerProviderError:
+            raise
+        except Exception:
+            raise TrackerProviderError("Native child listing could not be verified.") from None
 
     async def read_issue_body(self, *, org_id: str, installation_id: int, repo: str, issue_number: int, repository_id: int | None = None) -> str:
         """The issue's current body text.

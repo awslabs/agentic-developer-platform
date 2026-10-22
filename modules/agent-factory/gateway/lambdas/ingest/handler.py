@@ -1770,6 +1770,7 @@ def get_or_create_session(session_id, connection_id, message, now):
     if message.platform_data.get("ingress") == "gateway-api":
         item["intake_repository"] = str(message.platform_data.get("intake_repository") or "")
         item["intake_issue"] = str(message.platform_data.get("intake_issue") or "")
+        item["intake_product_id"] = str(message.platform_data.get("intake_product_id") or "")
     try:
         sessions_table.put_item(
             Item=item,

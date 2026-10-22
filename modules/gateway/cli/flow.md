@@ -382,25 +382,32 @@ refinement and continues to a proposed plan. `--refine-only` stops after the
 conversation. Scripts provide the outcome as text, use `--plan` to request a
 preview and receive unresolved questions as `pending` with exit 4.
 
+`--product PRODUCT_ID` selects an accessible Product for the session; selection
+does not authorize publication or execution. For epic intake, `--repo` and
+`--issue` locate the epic, while native children retain their own verified
+repositories. Direct-story intake targets that issue's repository. The preview
+keeps the Product, planning epic and qualified story targets distinct.
+
 The request id is printed before sending and the session id before polling.
-Retry an interrupted opening request with the same text, repository, issue and
-`--request-id`. A resumed answer can also use `--request-id`. The ingest service
-claims the turn before dispatch; retries return the original acknowledgement.
+Retry an interrupted opening request with the same text, Product, repository,
+issue and `--request-id`. A resumed answer can also use `--request-id`. The ingest
+service claims the turn before dispatch; retries return the original acknowledgement.
 A claim with an uncertain outcome is reported for inspection instead of being
 sent a second time. Retry records are retained for seven days. Session storage
 uses the existing chat service's 24-hour inactivity expiry; this is not permanent
 conversation archival. Registered plans and decisions remain in the engine.
 
-`--resume` restores the selected repository and issue. Changing them on a resumed
-session is refused. Repository access is resolved within the active tenant;
-`--issue` reads that issue's current body through the tenant's GitHub installation.
+`--resume` restores the selected Product, repository and issue. Changing them on
+a resumed session is refused. Repository access is resolved within the active
+tenant; `--issue` reads that issue's current body through the tenant's GitHub installation.
 A missing issue or mismatched engine dispatch target is a named prerequisite.
 
-The current generator proposes one story per declared outcome, a single wave and
-a human evaluation. Stories sharing an issue are serialized. Its proposed policy
-permits development, review, repair and evaluation in the selected repository,
-with a $5 total ceiling, one-hour runtime ceiling, two attempts per node, one
-concurrent action and expiry 24 hours after the conversation's last activity. It
+Without native epic children, the generator proposes one story per declared
+outcome, a single wave and a human evaluation. Stories sharing an issue are
+serialized. Its proposed policy permits development, review, repair and evaluation
+in the selected story repositories, with a $5 total ceiling, one-hour runtime
+ceiling, two attempts per node, one concurrent action and expiry 24 hours after
+the conversation's last activity. It
 grants no merge or deployment authority. These are proposed bounds, visible before
 acceptance; use a prepared plan with `create --file` for different bounds or
 execution inputs.

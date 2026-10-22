@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
@@ -359,7 +360,7 @@ async def test_f05_receipt_wins_unknown_containment_race(metering_db, journal, c
         await engine.dispose()
 
 
-async def recover_file_attempt(pg_url, root):
+async def recover_file_attempt(pg_url, root, *, scan_barrier=None):
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
     from sqlalchemy.pool import NullPool
 
@@ -370,8 +371,21 @@ async def recover_file_attempt(pg_url, root):
 
     engine = create_async_engine(to_async_url(pg_url), poolclass=NullPool)
     try:
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        scan_pending = True
+
+        @asynccontextmanager
+        async def recovery_session():
+            nonlocal scan_pending
+            is_scan = scan_pending
+            scan_pending = False
+            async with sessions() as session:
+                yield session
+            if is_scan and scan_barrier is not None:
+                await asyncio.wait_for(scan_barrier.wait(), 10)
+
         return await scan_metering_attempts(
-            async_sessionmaker(engine, expire_on_commit=False),
+            recovery_session,
             ImmutableMeteringJournal(BUCKET, region="us-east-1", client=FileBackedS3(root)),
             now=datetime.now(UTC) + timedelta(hours=2),
         )
@@ -459,7 +473,8 @@ async def test_f06_conflicting_final_evidence_quarantines_without_charging_or_re
     assert finance(metering_db) == (quarantined, scopes, receipts, usages)
 
 
-async def test_f07_late_receipt_settles_unknown_before_new_spend(metering_db, journal, context, monkeypatch, tmp_path):
+@pytest.mark.parametrize("second_scan_delay", [0, 6])
+async def test_f07_late_receipt_settles_unknown_before_new_spend(metering_db, journal, context, monkeypatch, tmp_path, second_scan_delay):
     kill_worker(metering_db, tmp_path, "after")
     initial, scope_count, usage_count, receipt_count = read_attempt(metering_db, "killed-after")
     assert initial[0] == "dispatch_armed" and initial[6] is None
@@ -488,24 +503,13 @@ async def test_f07_late_receipt_settles_unknown_before_new_spend(metering_db, jo
                 assert denied.status_code == 503 and denied.json()["error"] == "accounting_unresolved"
                 assert calls == [] and finance(metering_db) == (unknown, held_scopes, receipts, usages)
                 hidden_object.rename(final_object)
-                from src.usage.metering_journal import ImmutableMeteringJournal
+                scan_barrier = asyncio.Barrier(2)
 
-                original_discover = ImmutableMeteringJournal.discover_final
-                both_readers = asyncio.Event()
-                readers = 0
+                async def delayed_recovery():
+                    await asyncio.sleep(second_scan_delay)
+                    return await recover_file_attempt(metering_db, tmp_path, scan_barrier=scan_barrier)
 
-                async def race_receipt_discovery(self, *args, **kwargs):
-                    nonlocal readers
-                    readers += 1
-                    if readers == 2:
-                        both_readers.set()
-                    await asyncio.wait_for(both_readers.wait(), 5)
-                    return await original_discover(self, *args, **kwargs)
-
-                with monkeypatch.context() as racing:
-                    racing.setattr(ImmutableMeteringJournal, "discover_final", race_receipt_discovery)
-                    recoveries = await asyncio.gather(recover_file_attempt(metering_db, tmp_path), recover_file_attempt(metering_db, tmp_path))
-                assert readers == 2
+                recoveries = await asyncio.gather(recover_file_attempt(metering_db, tmp_path, scan_barrier=scan_barrier), delayed_recovery())
                 assert sorted(result for result, _ in recoveries) == [["settled"], ["stale"]]
                 assert (await recover_file_attempt(metering_db, tmp_path))[0] == []
                 settled, retained_scopes, recorded, usage_rows = finance(metering_db)

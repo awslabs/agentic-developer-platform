@@ -4,7 +4,6 @@ import pytest
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.exc import IntegrityError
 
-from src.orchestration.models import OrchestrationAmendmentIssueBinding
 from tests.migrations.conftest_postgres import downgrade, upgrade
 
 
@@ -28,7 +27,22 @@ def test_publication_binding_upgrade_identity_and_downgrade(pg_url):
         upgrade(pg_url, "085_amendment_issue_bindings")
         with engine.begin() as connection:
             columns = {column["name"] for column in inspect(connection).get_columns(table)}
-            assert columns == set(OrchestrationAmendmentIssueBinding.__table__.columns.keys())
+            assert columns == {
+                "id",
+                "org_id",
+                "repository",
+                "proposal_identity",
+                "provider_repository_id",
+                "state",
+                "claim_token",
+                "claimed_at",
+                "content_hash",
+                "issue_number",
+                "issue_node_id",
+                "issue_url",
+                "created_at",
+                "completed_at",
+            }
             connection.execute(insert, {"id": "binding-1", "org": "org-alpha", "hash": "a" * 64})
         with pytest.raises(IntegrityError):
             with engine.begin() as connection:

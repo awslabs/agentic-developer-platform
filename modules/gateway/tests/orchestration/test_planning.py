@@ -218,6 +218,12 @@ class TestTheDerivedDocumentPassesTheServersOwnRules:
         assert proposal.org_id == "org-alpha"
         assert proposal.spec_revision == PLANNER_SPEC_REVISION
 
+    def test_selected_product_is_part_of_the_derived_proposal(self):
+        proposal = plan_from_draft(_inputs(product_id="product-1"))
+
+        assert proposal.product_id == "product-1"
+        assert proposal.model_validate(proposal.model_dump()).product_id == "product-1"
+
 
 class TestNothingIsInventedThatThePoseDoesNotContain:
     """The derivation's omissions are the load-bearing part."""

@@ -9,6 +9,7 @@ file-backed SQLite and PostgreSQL databases, so two sessions genuinely race.
 import asyncio
 import json
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import httpx
@@ -28,7 +29,7 @@ from src.orchestration.amendment_issue_publisher import (
     publish_unbound_work,
 )
 from src.orchestration.models import OrchestrationAmendmentIssueBinding
-from src.orchestration.proposal import LoopProposal, ProposedNode
+from src.orchestration.proposal import LoopProposal, PlanningIssueReference, ProposedNode, RepositoryConnection, TrackerReference
 from src.orchestration.review_cycle import CycleBlockedError
 from src.shared.models.base import Base
 from tests.migrations import conftest_postgres as postgres
@@ -81,6 +82,10 @@ class FakeGitHub(httpx.AsyncBaseTransport):
         self.issues: list[dict] = []
         self.posts = 0
         self.patches = 0
+        self.link_posts = 0
+        self.link_status = None
+        self.timeout_after_link_post = False
+        self.parents: dict[tuple[str, int], dict] = {}
         self.listings = 0
         self.post_delay = 0.0
         self.crash_after_post = False
@@ -91,30 +96,56 @@ class FakeGitHub(httpx.AsyncBaseTransport):
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
+        repositories = {REPO: 99, "acme/api": 101, "acme/service": 101, "acme/web": 102, "acme/planning": 100}
+        repo = next((name for name in repositories if path == f"/repos/{name}" or path.startswith(f"/repos/{name}/issues")), None)
         if request.method in {"POST", "PATCH"} and self.write_status is not None:
             return httpx.Response(self.write_status, json={"message": "Issue write refused"})
-        if request.method == "GET" and path.startswith(f"/repos/{REPO}/issues") and self.read_status is not None:
+        if request.method == "GET" and repo is not None and path.startswith(f"/repos/{repo}/issues") and self.read_status is not None:
             return httpx.Response(self.read_status, json={"message": "Issue read refused"})
-        if path == f"/repos/{REPO}":
-            return httpx.Response(200, json={"id": 99, "full_name": REPO})
-        if path == f"/repos/{REPO}/issues" and request.method == "GET":
+        if path == f"/repos/{repo}" and repo is not None:
+            return httpx.Response(200, json={"id": repositories[repo], "full_name": repo})
+        if repo is not None and path.endswith("/parent") and request.method == "GET":
+            number = int(path.split("/")[-2])
+            parent = self.parents.get((repo, number))
+            return httpx.Response(200, json=parent) if parent else httpx.Response(404, json={"message": "No native parent"})
+        if repo == "acme/planning" and path.endswith("/sub_issues") and request.method == "POST":
+            assert path == "/repos/acme/planning/issues/42/sub_issues"
+            self.link_posts += 1
+            if self.link_status is not None:
+                return httpx.Response(self.link_status, json={"message": "Link denied"})
+            child_id = json.loads(request.content)["sub_issue_id"]
+            child = next(issue for issue in self.issues if issue["id"] == child_id)
+            child_repo = child["html_url"].removeprefix("https://github.com/").split("/issues/")[0]
+            self.parents[(child_repo, child["number"])] = {
+                "id": 8000,
+                "repository_url": "https://api.github.com/repos/acme/planning",
+            }
+            if self.timeout_after_link_post:
+                raise httpx.ReadTimeout("provider linked the child but its response was lost", request=request)
+            return httpx.Response(201, json=child)
+        if path == f"/repos/{repo}/issues" and request.method == "GET" and repo is not None:
             self.listings += 1
             since = datetime.fromisoformat(request.url.params["since"])
             page = int(request.url.params["page"])
-            rows = [row for row in self.issues if datetime.fromisoformat(row["updated_at"]) >= since]
+            rows = [
+                row
+                for row in self.issues
+                if row["html_url"].startswith(f"https://github.com/{repo}/issues/") and datetime.fromisoformat(row["updated_at"]) >= since
+            ]
             return httpx.Response(200, json=rows[(page - 1) * 100 : page * 100])
-        if path == f"/repos/{REPO}/issues" and request.method == "POST":
+        if path == f"/repos/{repo}/issues" and request.method == "POST" and repo is not None:
             await asyncio.sleep(self.post_delay)
             self.posts += 1
             payload = json.loads(request.content)
             number = 7000 + len(self.issues)
             row = {
                 "number": number,
+                "id": 17000 + len(self.issues),
                 "node_id": f"I_{number}",
                 "title": payload["title"],
                 "body": payload["body"],
                 "state": "open",
-                "html_url": f"https://github.com/{REPO}/issues/{number}",
+                "html_url": f"https://github.com/{repo}/issues/{number}",
                 "performed_via_github_app": {"id": APP_ID},
                 "updated_at": datetime.now(UTC).isoformat(),
             }
@@ -124,10 +155,10 @@ class FakeGitHub(httpx.AsyncBaseTransport):
             if self.posts == self.timeout_after_post:
                 raise httpx.ReadTimeout("provider created the issue but its response was lost", request=request)
             return httpx.Response(201, json=row)
-        if request.method == "GET" and path.startswith(f"/repos/{REPO}/issues/"):
+        if request.method == "GET" and repo is not None and path.startswith(f"/repos/{repo}/issues/"):
             number = int(path.rsplit("/", 1)[1])
             return httpx.Response(200, json=next(row for row in self.issues if row["number"] == number))
-        if request.method == "PATCH":
+        if request.method == "PATCH" and repo is not None:
             self.patches += 1
             number = int(path.rsplit("/", 1)[1])
             row = next(row for row in self.issues if row["number"] == number)
@@ -202,6 +233,367 @@ async def test_publication_records_a_binding_and_retries_reuse_it(factory, githu
     assert [(row.state, row.issue_number, row.provider_repository_id) for row in rows] == [("created", 7000, 99)]
     assert rows[0].claim_token not in github.issues[0]["body"]
     assert publisher_module.observed_content(github.issues[0])[1] == publisher_module.write_identity(rows[0].claim_token)
+
+
+async def test_product_stories_publish_to_their_own_verified_connections(factory, github, monkeypatch):
+    from src.admin.installations.resolver import OwnerState
+
+    async def owner(installation_id, *, db):
+        assert installation_id in {22, 33} and db is not None
+        return SimpleNamespace(tenant_id=ORG), OwnerState.RESOLVED
+
+    monkeypatch.setattr(publisher_module, "resolve_installation_owner", owner)
+    from src.orchestration import work_admission
+
+    monkeypatch.setattr(
+        work_admission,
+        "resolve_repository_id",
+        AsyncMock(
+            side_effect=lambda *, org_id, installation_id, repo: {
+                ("acme/api", 22): 101,
+                ("acme/web", 33): 102,
+            }[(repo, installation_id)]
+        ),
+    )
+    document = proposal().model_copy(
+        update={
+            "product_id": "product-1",
+            "nodes": [
+                ProposedNode(
+                    address=f"delivery/epic/wave/{name}",
+                    kind="story",
+                    title=f"Build {name}",
+                    proposal_identity=f"delivery:{name}",
+                    repository_identity=f"acme/{name}",
+                    provider_repository_id=repo_id,
+                    repository_connection=RepositoryConnection(provider="github", installation_id=installation),
+                )
+                for name, repo_id, installation in [("api", 101, 22), ("web", 102, 33)]
+            ],
+        }
+    )
+
+    first = await publish(factory, github, document, permitted=frozenset({"acme/api", "acme/web"}))
+    second = await publish(factory, github, document, permitted=frozenset({"acme/api", "acme/web"}))
+
+    assert [(item.repository, item.provider_repository_id, item.issue_number) for item in first] == [("acme/api", 101, 7000), ("acme/web", 102, 7001)]
+    assert [(item.repository, item.issue_number) for item in second] == [("acme/api", 7000), ("acme/web", 7001)]
+    assert [issue["html_url"] for issue in github.issues] == ["https://github.com/acme/api/issues/7000", "https://github.com/acme/web/issues/7001"]
+    assert [(row.repository, row.provider_repository_id) for row in await binding_rows(factory)] == [("acme/api", 101), ("acme/web", 102)]
+    assert document.product_id == LoopProposal.model_validate(document.model_dump()).product_id == "product-1"
+
+
+async def test_product_target_identity_mismatch_refuses_before_issue_create(factory, github, monkeypatch):
+    from src.admin.installations.resolver import OwnerState
+
+    monkeypatch.setattr(publisher_module, "resolve_installation_owner", AsyncMock(return_value=(SimpleNamespace(tenant_id=ORG), OwnerState.RESOLVED)))
+    document = proposal().model_copy(
+        update={
+            "product_id": "product-1",
+            "nodes": [
+                ProposedNode(
+                    address="delivery/epic/wave/checker",
+                    kind="story",
+                    title="Checker",
+                    proposal_identity="delivery:cleanup-checker",
+                    repository_identity=REPO,
+                    provider_repository_id=123,
+                    repository_connection=RepositoryConnection(provider="github", installation_id=55),
+                )
+            ],
+        }
+    )
+
+    with pytest.raises(CycleBlockedError, match="amendment_issue_repository_changed"):
+        await publish(factory, github, document)
+    assert github.posts == 0
+    assert await binding_rows(factory) == []
+
+
+def product_epic_proposal() -> LoopProposal:
+    epic = PlanningIssueReference(provider="github", repository_id=100, repository="acme/planning", installation_id=11, issue_number=42)
+    return proposal().model_copy(
+        update={
+            "product_id": "product-1",
+            "origin_ref": epic,
+            "tracker_refs": [TrackerReference(scope="epic", address="delivery/epic", issue=epic)],
+            "nodes": [
+                ProposedNode(
+                    address=f"delivery/epic/wave/{name}",
+                    kind="story",
+                    title=f"Build {name}",
+                    proposal_identity=f"delivery:{name}",
+                    repository_identity=f"acme/{name}",
+                    provider_repository_id=repo_id,
+                    repository_connection=RepositoryConnection(provider="github", installation_id=installation),
+                )
+                for name, repo_id, installation in [("api", 101, 22), ("web", 102, 33)]
+            ],
+        }
+    )
+
+
+def authorize_product_epic(monkeypatch):
+    from src.admin.installations.resolver import OwnerState
+    from src.orchestration import repository_binding, work_admission
+
+    async def owner(_installation_id, *, db):
+        assert db is not None
+        return SimpleNamespace(tenant_id=ORG), OwnerState.RESOLVED
+
+    async def epic(_session, *, tenant_id, name, issue, repository_id, installation_id, operation):
+        assert (tenant_id, name, issue, repository_id, installation_id) == (ORG, "acme/planning", 42, 100, 11)
+        return repository_binding.VerifiedRepository("github", 100, name, 11, name, 42, operation, 8000)
+
+    monkeypatch.setattr(publisher_module, "resolve_installation_owner", owner)
+    monkeypatch.setattr(repository_binding, "resolve_story_repository", epic)
+    monkeypatch.setattr(
+        work_admission,
+        "resolve_repository_id",
+        AsyncMock(
+            side_effect=lambda *, org_id, installation_id, repo: {
+                ("acme/api", 22): 101,
+                ("acme/web", 33): 102,
+            }[(repo, installation_id)]
+        ),
+    )
+
+
+async def test_product_epic_issues_link_to_verified_parent_before_becoming_usable(factory, github, monkeypatch):
+    authorize_product_epic(monkeypatch)
+    document = product_epic_proposal()
+    permitted = frozenset({"acme/api", "acme/web"})
+
+    first = await publish(factory, github, document, permitted=permitted)
+    assert [(plan.repository, plan.parent_repository, plan.parent_issue_number) for plan in first] == [
+        ("acme/api", "acme/planning", 42),
+        ("acme/web", "acme/planning", 42),
+    ]
+    assert (github.posts, github.link_posts) == (2, 2)
+    assert github.parents == {
+        ("acme/api", 7000): {"id": 8000, "repository_url": "https://api.github.com/repos/acme/planning"},
+        ("acme/web", 7001): {"id": 8000, "repository_url": "https://api.github.com/repos/acme/planning"},
+    }
+    rows = await binding_rows(factory)
+    assert all(row.parent_repository_id == 100 and row.parent_issue_id == 8000 and row.link_confirmed_at is not None for row in rows)
+    async with factory() as session:
+        plans, violations = await plan_publications(
+            session,
+            org_id=ORG,
+            proposal=document,
+            existing_addresses=EXISTING,
+            permitted=permitted,
+        )
+    assert not violations and [plan.action for plan in plans] == ["reuse", "reuse"]
+    assert [(node.repository_identity, node.issue_ref) for node in apply_publications(document, plans).nodes] == [
+        ("acme/api", "7000"),
+        ("acme/web", "7001"),
+    ]
+    assert [plan.issue_number for plan in await publish(factory, github, document, permitted=permitted)] == [7000, 7001]
+    assert (github.posts, github.link_posts) == (2, 2)
+    assert document.product_id == LoopProposal.model_validate(document.model_dump()).product_id
+
+
+@pytest.mark.parametrize("link_pending", [False, True])
+async def test_verified_repository_rename_reuses_saved_issue_and_parent_progress(factory, github, monkeypatch, link_pending):
+    authorize_product_epic(monkeypatch)
+    document = product_epic_proposal()
+    permitted = frozenset({"acme/api", "acme/web"})
+    if link_pending:
+        github.link_status = 403
+        with pytest.raises(CycleBlockedError, match="amendment_issue_link_unconfirmed"):
+            await publish(factory, github, document, permitted=permitted)
+        github.link_status = None
+    else:
+        await publish(factory, github, document, permitted=permitted)
+
+    original = next(row for row in await binding_rows(factory) if row.proposal_identity == "delivery:api")
+    saved_identity = (original.id, original.provider_repository_id, original.issue_number, original.repository)
+    assert saved_identity[1:] == (101, 7000, "acme/api")
+
+    node = document.nodes[0].model_copy(update={"repository_identity": "acme/service"})
+    renamed = document.model_copy(update={"nodes": [node, *document.nodes[1:]]})
+    github.issues[0]["html_url"] = "https://github.com/acme/service/issues/7000"
+    if not link_pending:
+        github.parents[("acme/service", 7000)] = github.parents.pop(("acme/api", 7000))
+    from src.orchestration import repository_binding, work_admission
+
+    original_resolver = repository_binding.resolve_story_repository
+
+    async def verified_rename(session, *, tenant_id, name, issue, repository_id, installation_id, operation):
+        if name == "acme/planning":
+            return await original_resolver(
+                session,
+                tenant_id=tenant_id,
+                name=name,
+                issue=issue,
+                repository_id=repository_id,
+                installation_id=installation_id,
+                operation=operation,
+            )
+        assert (tenant_id, name, issue, repository_id, installation_id) == (ORG, "acme/service", 7000, 101, 22)
+        return repository_binding.VerifiedRepository("github", 101, name, 22, name, issue, operation, 17000)
+
+    monkeypatch.setattr(repository_binding, "resolve_story_repository", verified_rename)
+    monkeypatch.setattr(
+        work_admission,
+        "resolve_repository_id",
+        AsyncMock(
+            side_effect=lambda *, org_id, installation_id, repo: {
+                ("acme/service", 22): 101,
+                ("acme/web", 33): 102,
+            }[(repo, installation_id)]
+        ),
+    )
+    permitted = frozenset({"acme/service", "acme/web"})
+    async with factory() as session:
+        plans, violations = await plan_publications(
+            session,
+            org_id=ORG,
+            proposal=renamed,
+            existing_addresses=EXISTING,
+            permitted=permitted,
+        )
+    assert not violations
+    assert [(plan.action, plan.provider_repository_id, plan.issue_number) for plan in plans] == [
+        ("pending_link" if link_pending else "reuse", 101, 7000),
+        ("create" if link_pending else "reuse", 102, None if link_pending else 7001),
+    ]
+    published = await publish(factory, github, renamed, permitted=permitted)
+    assert [(plan.repository, plan.issue_number) for plan in published] == [
+        ("acme/service", 7000),
+        ("acme/web", 7001),
+    ]
+    assert (github.posts, github.link_posts) == (2, 2 if not link_pending else 3)
+    rows = await binding_rows(factory)
+    assert len(rows) == 2
+    assert all(row.parent_issue_id == 8000 and row.link_confirmed_at is not None for row in rows)
+    saved = {row.proposal_identity: row for row in rows}
+    api = saved["delivery:api"]
+    assert (api.id, api.provider_repository_id, api.issue_number, api.repository) == saved_identity
+    assert (saved["delivery:web"].provider_repository_id, saved["delivery:web"].issue_number) == (102, 7001)
+
+    async with factory() as session:
+        recovered, violations = await plan_publications(
+            session,
+            org_id=ORG,
+            proposal=renamed,
+            existing_addresses=EXISTING,
+            permitted=permitted,
+        )
+    assert not violations
+    assert [(plan.action, plan.repository, plan.provider_repository_id, plan.issue_number) for plan in recovered] == [
+        ("reuse", "acme/service", 101, 7000),
+        ("reuse", "acme/web", 102, 7001),
+    ]
+    bound = apply_publications(renamed, recovered)
+    assert [(node.repository_identity, node.provider_repository_id, node.issue_ref) for node in bound.nodes] == [
+        ("acme/service", 101, "7000"),
+        ("acme/web", 102, "7001"),
+    ]
+    again = await publish(factory, github, renamed, permitted=permitted)
+    assert [(plan.repository, plan.issue_number) for plan in again] == [("acme/service", 7000), ("acme/web", 7001)]
+    assert (github.posts, github.link_posts) == (2, 2 if not link_pending else 3)
+
+
+async def test_pending_native_link_never_binds_an_unconfirmed_issue(factory, github, monkeypatch):
+    authorize_product_epic(monkeypatch)
+    document = product_epic_proposal()
+    github.link_status = 403
+    with pytest.raises(CycleBlockedError):
+        await publish(factory, github, document, permitted=frozenset({"acme/api", "acme/web"}))
+    assert (github.posts, github.link_posts) == (1, 1)
+    async with factory() as session:
+        plans, violations = await plan_publications(
+            session,
+            org_id=ORG,
+            proposal=document,
+            existing_addresses=EXISTING,
+            permitted=frozenset({"acme/api", "acme/web"}),
+        )
+    assert not violations
+    assert plans[0].action == "pending_link" and plans[0].issue_number == 7000
+    assert all(node.issue_ref is None for node in apply_publications(document, plans).nodes)
+
+
+async def test_pending_link_rejects_resumed_numeric_target_change_without_a_new_issue(factory, github, monkeypatch):
+    authorize_product_epic(monkeypatch)
+    document = product_epic_proposal()
+    permitted = frozenset({"acme/api", "acme/web"})
+    github.link_status = 403
+    with pytest.raises(CycleBlockedError, match="amendment_issue_link_unconfirmed"):
+        await publish(factory, github, document, permitted=permitted)
+    row = (await binding_rows(factory))[0]
+    assert (row.provider_repository_id, row.issue_number, row.link_confirmed_at) == (101, 7000, None)
+    github.link_status = None
+
+    changed_node = document.nodes[0].model_copy(update={"provider_repository_id": 102})
+    changed = document.model_copy(update={"nodes": [changed_node, *document.nodes[1:]]})
+    async with factory() as session:
+        plans, violations = await plan_publications(
+            session,
+            org_id=ORG,
+            proposal=changed,
+            existing_addresses=EXISTING,
+            permitted=permitted,
+        )
+    assert any(violation.rule == "amendment_issue_repository_changed" for violation in violations)
+    assert plans[0].issue_number == 7000
+    with pytest.raises(CycleBlockedError, match="amendment_issue_repository_changed"):
+        await publish(factory, github, changed, permitted=permitted)
+    assert (github.posts, github.link_posts) == (1, 1)
+    assert len(github.issues) == 1
+    saved = (await binding_rows(factory))[0]
+    assert (saved.id, saved.provider_repository_id, saved.issue_number, saved.link_confirmed_at) == (row.id, 101, 7000, None)
+
+    assert [plan.issue_number for plan in await publish(factory, github, document, permitted=permitted)] == [7000, 7001]
+    assert (github.posts, github.link_posts) == (2, 3)
+
+
+async def test_lost_native_link_ack_reuses_created_issue_and_observes_parent(factory, github, monkeypatch):
+    authorize_product_epic(monkeypatch)
+    document = product_epic_proposal()
+    permitted = frozenset({"acme/api", "acme/web"})
+    github.timeout_after_link_post = True
+
+    with pytest.raises(CycleBlockedError, match="amendment_issue_link_unconfirmed"):
+        await publish(factory, github, document, permitted=permitted)
+    assert (github.posts, github.link_posts) == (1, 1)
+    assert github.parents == {
+        ("acme/api", 7000): {"id": 8000, "repository_url": "https://api.github.com/repos/acme/planning"},
+    }
+    async with factory() as session:
+        plans, violations = await plan_publications(
+            session,
+            org_id=ORG,
+            proposal=document,
+            existing_addresses=EXISTING,
+            permitted=permitted,
+        )
+    assert not violations
+    assert [(plan.action, plan.issue_number) for plan in plans] == [("pending_link", 7000), ("create", None)]
+    assert all(node.issue_ref is None for node in apply_publications(document, plans).nodes)
+    row = (await binding_rows(factory))[0]
+    assert (row.state, row.issue_number, row.provider_repository_id, row.parent_issue_id, row.link_confirmed_at) == (
+        "created",
+        7000,
+        101,
+        8000,
+        None,
+    )
+
+    github.timeout_after_link_post = False
+    result = await publish(factory, github, document, permitted=permitted)
+    assert [(plan.repository, plan.issue_number) for plan in result] == [("acme/api", 7000), ("acme/web", 7001)]
+    assert (github.posts, github.link_posts) == (2, 2)
+    assert len(github.issues) == 2
+    rows = await binding_rows(factory)
+    assert all(row.state == "created" and row.parent_issue_id == 8000 and row.link_confirmed_at is not None for row in rows)
+    assert [(plan.repository, plan.issue_number) for plan in await publish(factory, github, document, permitted=permitted)] == [
+        ("acme/api", 7000),
+        ("acme/web", 7001),
+    ]
+    assert (github.posts, github.link_posts) == (2, 2)
 
 
 async def test_content_drift_after_publication_updates_the_same_issue(factory, github):

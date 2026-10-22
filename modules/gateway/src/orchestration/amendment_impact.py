@@ -90,7 +90,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .amend import binding_reservations, definition_change_refusal, prerequisites_change_refused, projection_mismatches
-from .amendment_issue_publisher import PlannedPublication, apply_publications, permitted_repositories, plan_publications
+from .amendment_issue_publisher import PlannedPublication, apply_publications, permitted_repositories, plan_publications, verify_adopted_story_issues
 from .compile import address_of, is_legacy_acceptance
 from .execution_policy import ExecutionPolicy, PolicySummary, summarize_policy
 from .models import ClaimState, NodeKind, OrchestrationNode, OrchestrationWorkClaim
@@ -418,6 +418,14 @@ async def assess_amendment(
         actor_kind=actor_kind,
         publication_blockers=publication_blockers,
         reserved_ids=started,
+    )
+    blocking.extend(
+        await verify_adopted_story_issues(
+            session,
+            org_id=org_id,
+            proposal=proposal,
+            base_document=in_force.plan_document if in_force is not None else None,
+        )
     )
     if in_force is not None:
         mismatches = projection_mismatches(

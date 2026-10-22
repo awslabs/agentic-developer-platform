@@ -327,6 +327,8 @@ async def _dispatch_blocked_causes(
                 detail=(
                     "Product-bound work awaits repository verification and compatible execution readers before dispatch"
                     if binding_hold == _CAUSE_REPOSITORY_VERIFICATION_PENDING
+                    else "Product-bound story publication awaits confirmed native epic links before dispatch"
+                    if binding_hold == "amendment_issue_link_unconfirmed"
                     else "Verified Product-bound stories await compatible execution readers before dispatch"
                 ),
             )

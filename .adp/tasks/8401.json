@@ -1,0 +1,792 @@
+{
+  "version": 2,
+  "issue": 8401,
+  "updated_at": "2026-10-22T09:22:25.580Z",
+  "node_address": "product-epic-delivery-8394/epic-8394/s02-journey-build/mr-07",
+  "flow_id": "16f14ba1-5fe2-4b3b-9b77-0dd7bf2daf5f",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Keep Product, epic, and story locations distinct during intake",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P2",
+      "title": "Publish stories in their change repositories and confirm epic links",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "P3",
+      "title": "Hold unsafe intake and publication without changing parentage",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4",
+        "AC-03-t5",
+        "AC-03-t6",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 9,
+      "total": 9
+    },
+    {
+      "id": "P4",
+      "title": "Resume interrupted publication without duplicates or silent reassignment",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3",
+        "AC-04-t4",
+        "SCN-04-c1",
+        "SCN-04-t1"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "P5",
+      "title": "Clear current CI failures while preserving runtime safeguards",
+      "status": "done",
+      "taskIds": [
+        "CI-01-c1",
+        "CI-01-t1",
+        "CI-02-t1",
+        "CI-03-t1"
+      ],
+      "completed": 4,
+      "total": 4
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Carry selected Product and distinct epic/child repositories through intake and CLI",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing completed state retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep Product, epic, and story locations distinct during intake"
+      },
+      "commits": [
+        "3b47645"
+      ],
+      "started_at": "2026-10-22T07:25:04.563Z",
+      "finished_at": "2026-10-22T07:25:04.563Z",
+      "run_id": "orch:8b7d11ff-a607-5db9-9902-c3f41dfe6eeb",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed state retained."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire verified child and direct-story repository identities into planning",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing completed state retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep Product, epic, and story locations distinct during intake"
+      },
+      "started_at": "2026-10-22T07:25:04.563Z",
+      "finished_at": "2026-10-22T07:25:04.563Z",
+      "run_id": "orch:8b7d11ff-a607-5db9-9902-c3f41dfe6eeb",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed state retained."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run CLI-to-intake and provider contract tests with cross-repository epic fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Relevant planning, intake, provider and CLI suites passed on the prepared merge.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep Product, epic, and story locations distinct during intake"
+      },
+      "started_at": "2026-10-22T07:25:04.563Z",
+      "finished_at": "2026-10-22T07:25:04.563Z",
+      "run_id": "orch:8b7d11ff-a607-5db9-9902-c3f41dfe6eeb",
+      "attempt": 1,
+      "checkpoint_note": "Relevant planning, intake, provider and CLI suites passed on the prepared merge."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Preserve selected Product and child identities in the scenario entry points",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing completed state retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep Product, epic, and story locations distinct during intake"
+      },
+      "commits": [
+        "67d1701"
+      ],
+      "started_at": "2026-10-22T07:25:04.563Z",
+      "finished_at": "2026-10-22T07:28:09.512Z",
+      "run_id": "orch:8b7d11ff-a607-5db9-9902-c3f41dfe6eeb",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed state retained."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run isolated CLI-to-intake scenario with two child repositories and direct-story fixture",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Relevant intake and CLI regressions passed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep Product, epic, and story locations distinct during intake"
+      },
+      "started_at": "2026-10-22T07:28:09.512Z",
+      "finished_at": "2026-10-22T07:28:09.512Z",
+      "run_id": "orch:8b7d11ff-a607-5db9-9902-c3f41dfe6eeb",
+      "attempt": 1,
+      "checkpoint_note": "Relevant intake and CLI regressions passed."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Publish authorized stories in verified change repositories and persist Product and epic context",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing completed state retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Publish stories in their change repositories and confirm epic links"
+      },
+      "commits": [
+        "6761353"
+      ],
+      "started_at": "2026-10-22T07:28:09.512Z",
+      "finished_at": "2026-10-22T07:30:47.997Z",
+      "run_id": "orch:8b7d11ff-a607-5db9-9902-c3f41dfe6eeb",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed state retained."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Link separately resolved epic and child provider identities on the publication path",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing completed state retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Publish stories in their change repositories and confirm epic links"
+      },
+      "commits": [
+        "7ce5d81"
+      ],
+      "started_at": "2026-10-22T07:30:47.997Z",
+      "finished_at": "2026-10-22T07:34:41.807Z",
+      "run_id": "orch:8b7d11ff-a607-5db9-9902-c3f41dfe6eeb",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed state retained."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run publication and plan round-trip tests with cross-repository provider fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Publication, acceptance and migration suites passed with SQLite and actual PostgreSQL fixtures.",
+      "planStep": {
+        "id": "P2",
+        "title": "Publish stories in their change repositories and confirm epic links"
+      },
+      "started_at": "2026-10-22T07:34:41.807Z",
+      "finished_at": "2026-10-22T07:34:41.807Z",
+      "run_id": "orch:8b7d11ff-a607-5db9-9902-c3f41dfe6eeb",
+      "attempt": 1,
+      "checkpoint_note": "Publication, acceptance and migration suites passed with SQLite and actual PostgreSQL fixtures."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Retain qualified targets and parent reference through authorized acceptance",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing completed state retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Publish stories in their change repositories and confirm epic links"
+      },
+      "commits": [
+        "68374fa"
+      ],
+      "started_at": "2026-10-22T07:34:41.807Z",
+      "finished_at": "2026-10-22T07:38:39.452Z",
+      "run_id": "orch:8b7d11ff-a607-5db9-9902-c3f41dfe6eeb",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed state retained."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run authorized two-repository publication and native-parent readback scenario",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Publication and acceptance scenario suites passed; provider fixtures are not live qualification.",
+      "planStep": {
+        "id": "P2",
+        "title": "Publish stories in their change repositories and confirm epic links"
+      },
+      "started_at": "2026-10-22T07:38:39.452Z",
+      "finished_at": "2026-10-22T07:38:39.452Z",
+      "run_id": "orch:8b7d11ff-a607-5db9-9902-c3f41dfe6eeb",
+      "attempt": 1,
+      "checkpoint_note": "Publication and acceptance scenario suites passed; provider fixtures are not live qualification."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Refuse unverified Product, issue, connection, target or parent without unauthorized writes",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing completed state retained; no authorization changes made in this repair.",
+      "planStep": {
+        "id": "P3",
+        "title": "Hold unsafe intake and publication without changing parentage"
+      },
+      "commits": [
+        "d1720f1"
+      ],
+      "started_at": "2026-10-22T07:38:39.452Z",
+      "finished_at": "2026-10-22T07:45:34.125Z",
+      "run_id": "orch:8b7d11ff-a607-5db9-9902-c3f41dfe6eeb",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed state retained; no authorization changes made in this repair."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run intake and link permission tests with denied and mismatched provider fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Relevant intake and publication refusal suites passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Hold unsafe intake and publication without changing parentage"
+      },
+      "started_at": "2026-10-22T07:45:34.125Z",
+      "finished_at": "2026-10-22T07:45:34.125Z",
+      "run_id": "orch:8b7d11ff-a607-5db9-9902-c3f41dfe6eeb",
+      "attempt": 1,
+      "checkpoint_note": "Relevant intake and publication refusal suites passed."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject inaccessible Product or issue in isolated intake fixture",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Intake route suite passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Hold unsafe intake and publication without changing parentage"
+      },
+      "commits": [
+        "396a58d"
+      ],
+      "started_at": "2026-10-22T07:45:34.125Z",
+      "finished_at": "2026-10-22T07:46:51.988Z",
+      "run_id": "orch:8b7d11ff-a607-5db9-9902-c3f41dfe6eeb",
+      "attempt": 1,
+      "checkpoint_note": "Intake route suite passed."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject ambiguous repository connection in intake fixture",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Intake and multi-repository admission suites passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Hold unsafe intake and publication without changing parentage"
+      },
+      "commits": [
+        "3b938cf"
+      ],
+      "started_at": "2026-10-22T07:46:51.988Z",
+      "finished_at": "2026-10-22T07:47:43.506Z",
+      "run_id": "orch:8b7d11ff-a607-5db9-9902-c3f41dfe6eeb",
+      "attempt": 1,
+      "checkpoint_note": "Intake and multi-repository admission suites passed."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Retain created issue and hold publication when native linking is denied",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Publication and acceptance suites passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Hold unsafe intake and publication without changing parentage"
+      },
+      "commits": [
+        "e31b859"
+      ],
+      "started_at": "2026-10-22T07:47:43.506Z",
+      "finished_at": "2026-10-22T07:49:22.006Z",
+      "run_id": "orch:8b7d11ff-a607-5db9-9902-c3f41dfe6eeb",
+      "attempt": 1,
+      "checkpoint_note": "Publication and acceptance suites passed."
+    },
+    {
+      "id": "AC-03-t5",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject existing conflicting parent without reparenting or dispatch",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Parent-conflict and dispatch suites passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Hold unsafe intake and publication without changing parentage"
+      },
+      "commits": [
+        "e69b41c"
+      ],
+      "started_at": "2026-10-22T07:49:22.006Z",
+      "finished_at": "2026-10-22T07:52:58.841Z",
+      "run_id": "orch:8b7d11ff-a607-5db9-9902-c3f41dfe6eeb",
+      "attempt": 1,
+      "checkpoint_note": "Parent-conflict and dispatch suites passed."
+    },
+    {
+      "id": "AC-03-t6",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject existing issue and proposed target repository mismatch",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Publication, acceptance and repository-binding suites passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Hold unsafe intake and publication without changing parentage"
+      },
+      "commits": [
+        "4333901"
+      ],
+      "started_at": "2026-10-22T07:52:58.841Z",
+      "finished_at": "2026-10-22T07:54:40.795Z",
+      "run_id": "orch:8b7d11ff-a607-5db9-9902-c3f41dfe6eeb",
+      "attempt": 1,
+      "checkpoint_note": "Publication, acceptance and repository-binding suites passed."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Keep incomplete parentage visible to acceptance and dispatch consumers",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing completed state retained; native-parent work-admission hold preserved.",
+      "planStep": {
+        "id": "P3",
+        "title": "Hold unsafe intake and publication without changing parentage"
+      },
+      "commits": [
+        "43debc0"
+      ],
+      "started_at": "2026-10-22T07:54:40.795Z",
+      "finished_at": "2026-10-22T07:59:54.950Z",
+      "run_id": "orch:8b7d11ff-a607-5db9-9902-c3f41dfe6eeb",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed state retained; native-parent work-admission hold preserved."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run refusal scenario for intake, publication and incomplete parentage",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Relevant intake, publication, acceptance and work-admission suites passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Hold unsafe intake and publication without changing parentage"
+      },
+      "commits": [
+        "2b22135"
+      ],
+      "started_at": "2026-10-22T07:59:54.950Z",
+      "finished_at": "2026-10-22T07:59:54.950Z",
+      "run_id": "orch:8b7d11ff-a607-5db9-9902-c3f41dfe6eeb",
+      "attempt": 1,
+      "checkpoint_note": "Relevant intake, publication, acceptance and work-admission suites passed."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Reconcile pending issue/link progress and preserve stable repository identity across rename",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing completed state retained.",
+      "planStep": {
+        "id": "P4",
+        "title": "Resume interrupted publication without duplicates or silent reassignment"
+      },
+      "commits": [
+        "2b74332"
+      ],
+      "started_at": "2026-10-22T07:59:54.950Z",
+      "finished_at": "2026-10-22T08:06:30.434Z",
+      "run_id": "orch:8b7d11ff-a607-5db9-9902-c3f41dfe6eeb",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed state retained."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run durable publication and CLI resume regression with bounded provider fixtures",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Publication, migration and CLI resume suites passed, including actual PostgreSQL fixtures.",
+      "planStep": {
+        "id": "P4",
+        "title": "Resume interrupted publication without duplicates or silent reassignment"
+      },
+      "commits": [
+        "d12b4a9"
+      ],
+      "started_at": "2026-10-22T08:06:30.434Z",
+      "finished_at": "2026-10-22T08:06:30.434Z",
+      "run_id": "orch:8b7d11ff-a607-5db9-9902-c3f41dfe6eeb",
+      "attempt": 1,
+      "checkpoint_note": "Publication, migration and CLI resume suites passed, including actual PostgreSQL fixtures."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Reuse created issue after link-pending state or acknowledgement loss",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Publication recovery suites passed on SQLite and PostgreSQL.",
+      "planStep": {
+        "id": "P4",
+        "title": "Resume interrupted publication without duplicates or silent reassignment"
+      },
+      "commits": [
+        "9f2c522"
+      ],
+      "started_at": "2026-10-22T08:06:30.434Z",
+      "finished_at": "2026-10-22T08:09:52.937Z",
+      "run_id": "orch:8b7d11ff-a607-5db9-9902-c3f41dfe6eeb",
+      "attempt": 1,
+      "checkpoint_note": "Publication recovery suites passed on SQLite and PostgreSQL."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Keep numeric repository identity after verified rename",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Rename, publication and repository-binding regressions passed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Resume interrupted publication without duplicates or silent reassignment"
+      },
+      "commits": [
+        "db7b3ed"
+      ],
+      "started_at": "2026-10-22T08:09:52.937Z",
+      "finished_at": "2026-10-22T08:12:09.638Z",
+      "run_id": "orch:8b7d11ff-a607-5db9-9902-c3f41dfe6eeb",
+      "attempt": 1,
+      "checkpoint_note": "Rename, publication and repository-binding regressions passed."
+    },
+    {
+      "id": "AC-04-t4",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Reject conflicting resumed Product or story target without issuing a duplicate",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Publication and CLI conflicting-resume suites passed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Resume interrupted publication without duplicates or silent reassignment"
+      },
+      "commits": [
+        "8029969"
+      ],
+      "started_at": "2026-10-22T08:12:09.638Z",
+      "finished_at": "2026-10-22T08:16:32.821Z",
+      "run_id": "orch:8b7d11ff-a607-5db9-9902-c3f41dfe6eeb",
+      "attempt": 1,
+      "checkpoint_note": "Publication and CLI conflicting-resume suites passed."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Preserve existing resume exit and error behavior for conflicting inputs",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp_common.py"
+      ],
+      "note": "Existing completed state retained; transport behavior unchanged by this repair.",
+      "planStep": {
+        "id": "P4",
+        "title": "Resume interrupted publication without duplicates or silent reassignment"
+      },
+      "commits": [
+        "7a9ac55"
+      ],
+      "started_at": "2026-10-22T08:16:32.821Z",
+      "finished_at": "2026-10-22T08:43:23.582Z",
+      "run_id": "orch:8b7d11ff-a607-5db9-9902-c3f41dfe6eeb",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed state retained; transport behavior unchanged by this repair."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run acknowledgement-loss, rename and conflicting-resume CLI scenario",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_adp_flow.py",
+        "modules/gateway/tests/orchestration/test_amendment_publication_acceptance.py"
+      ],
+      "note": "CLI flow/transport and publication-acceptance suites passed on the prepared merge and after relevant repairs.",
+      "planStep": {
+        "id": "P4",
+        "title": "Resume interrupted publication without duplicates or silent reassignment"
+      },
+      "commits": [
+        "b6521f3",
+        "2488f88"
+      ],
+      "started_at": "2026-10-22T08:43:23.582Z",
+      "finished_at": "2026-10-22T08:43:23.582Z",
+      "run_id": "orch:8b7d11ff-a607-5db9-9902-c3f41dfe6eeb",
+      "attempt": 1,
+      "checkpoint_note": "CLI flow/transport and publication-acceptance suites passed on the prepared merge and after relevant repairs."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run two-connection issue-creation and numeric-identity tests with local provider fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Publisher tests passed with SQLite and actual PostgreSQL.",
+      "planStep": {
+        "id": "P2",
+        "title": "Publish stories in their change repositories and confirm epic links"
+      },
+      "started_at": "2026-10-22T07:30:47.997Z",
+      "finished_at": "2026-10-22T07:30:47.997Z",
+      "run_id": "orch:8b7d11ff-a607-5db9-9902-c3f41dfe6eeb",
+      "attempt": 1,
+      "checkpoint_note": "Publisher tests passed with SQLite and actual PostgreSQL."
+    },
+    {
+      "id": "CI-01-c1",
+      "kind": "code",
+      "criterion": "Required CI — CLI manifest parity",
+      "title": "Record the Product selector in the command manifest and flow reference",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/command-manifest.json",
+        "modules/gateway/cli/flow.md"
+      ],
+      "note": "Added the missing --product flag and documented Product selection, repository separation and resume consistency. Parser-parity assertions remain unchanged.",
+      "planStep": {
+        "id": "P5",
+        "title": "Clear current CI failures while preserving runtime safeguards"
+      },
+      "started_at": "2026-10-22T09:22:25.580Z",
+      "finished_at": "2026-10-22T09:22:25.580Z",
+      "run_id": "73dea6d3-ede9-590e-98d4-5dcfd915ea8b",
+      "attempt": 1,
+      "checkpoint_note": "Added the missing --product flag and documented Product selection, repository separation and resume consistency. Parser-parity assertions remain unchanged."
+    },
+    {
+      "id": "CI-01-t1",
+      "kind": "test",
+      "criterion": "Required CI — CLI manifest parity",
+      "title": "Validate parser parity, flow commands and CLI download packaging",
+      "status": "done",
+      "covers": [
+        "CI-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_command_manifest.py",
+        "modules/gateway/tests/cli/test_adp_flow.py",
+        "modules/gateway/tests/cli/test_provider_transport.py",
+        "modules/gateway/tests/test_cli_download.py"
+      ],
+      "note": "Reproduced the missing-flag failure before repair. Complete selected suites passed afterward: 368 tests. Public-documentation checks passed.",
+      "planStep": {
+        "id": "P5",
+        "title": "Clear current CI failures while preserving runtime safeguards"
+      },
+      "started_at": "2026-10-22T09:22:25.580Z",
+      "finished_at": "2026-10-22T09:22:25.580Z",
+      "run_id": "73dea6d3-ede9-590e-98d4-5dcfd915ea8b",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the missing-flag failure before repair. Complete selected suites passed afterward: 368 tests. Public-documentation checks passed."
+    },
+    {
+      "id": "CI-02-t1",
+      "kind": "test",
+      "criterion": "Required CI — historical migration contract",
+      "title": "Anchor historical migration verification to its revision-specific schema",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/migrations/test_085_amendment_issue_bindings.py"
+      ],
+      "note": "Reproduced the ORM/schema mismatch on PostgreSQL, then asserted exactly the 14 revision-085 columns. Existing SQL, uniqueness, data-preservation and downgrade checks remain intact. Both migration modules plus publication/acceptance suites passed: 150 tests, no skips.",
+      "planStep": {
+        "id": "P5",
+        "title": "Clear current CI failures while preserving runtime safeguards"
+      },
+      "started_at": "2026-10-22T09:22:25.580Z",
+      "finished_at": "2026-10-22T09:22:25.580Z",
+      "run_id": "73dea6d3-ede9-590e-98d4-5dcfd915ea8b",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the ORM/schema mismatch on PostgreSQL, then asserted exactly the 14 revision-085 columns. Existing SQL, uniqueness, data-preservation and downgrade checks remain intact. Both migration modules plus publication/acceptance suites passed: 150 tests, no skips."
+    },
+    {
+      "id": "CI-03-t1",
+      "kind": "test",
+      "criterion": "Required CI — concurrent metering recovery",
+      "title": "Synchronize recovery readers before attempt deadlines and retain settlement invariants",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/proxy/test_mantle_real_route_fault_scenarios.py"
+      ],
+      "note": "Confirmed PR/base parity and reproduced the fixture-induced timeout with a six-second stagger. Moved the bounded barrier after candidate capture and before attempt timing; production deadlines and financial assertions are unchanged. Both race cases passed serially and with two workers. Full fault/recovery suites: 41 passed, one unrelated Redis-dependent case skipped because BG_TEST_REDIS_BIN is no",
+      "planStep": {
+        "id": "P5",
+        "title": "Clear current CI failures while preserving runtime safeguards"
+      },
+      "started_at": "2026-10-22T09:22:25.580Z",
+      "finished_at": "2026-10-22T09:22:25.580Z",
+      "run_id": "73dea6d3-ede9-590e-98d4-5dcfd915ea8b",
+      "attempt": 1,
+      "checkpoint_note": "Confirmed PR/base parity and reproduced the fixture-induced timeout with a six-second stagger. Moved the bounded barrier after candidate capture and before attempt timing; production deadlines and financial assertions are unchanged. Both race cases passed serially and with two workers. Full fault/recovery suites: 41 passed, one unrelated Redis-dependent case skipped because BG_TEST_REDIS_BIN is no"
+    }
+  ]
+}

@@ -146,7 +146,7 @@ from enum import StrEnum
 from typing import Any, Protocol
 from uuid import NAMESPACE_URL, uuid5
 
-from sqlalchemy import case, select
+from sqlalchemy import case, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
@@ -157,7 +157,15 @@ from .dispatch import DispatchStatus, dispatch_node
 from .flow_execution import flow_is_paused
 from .genesis import APPROVAL_DECISION_KINDS, EngineGenesis, GenesisRefusedError, resolve_engine_genesis
 from .handoff import HANDOFF_RECEIPT_CONTRACT_VERSION
-from .models import DecisionKind, NodeKind, OrchestrationAcceptedPlan, OrchestrationDecision, OrchestrationFlow, OrchestrationNode
+from .models import (
+    DecisionKind,
+    NodeKind,
+    OrchestrationAcceptedPlan,
+    OrchestrationAmendmentIssueBinding,
+    OrchestrationDecision,
+    OrchestrationFlow,
+    OrchestrationNode,
+)
 from .policy_admission import authorize_node_dispatch
 from .state import ActorKind, NodeState
 
@@ -1605,6 +1613,40 @@ async def product_binding_hold(session: AsyncSession, *, org_id: str, flow_id: s
     if not isinstance(nodes, list) or not nodes or any(not isinstance(node, dict) for node in nodes):
         return "repository_verification_pending"
     stories = [node for node in nodes if node.get("kind") == NodeKind.STORY.value]
+    epic_refs = {
+        reference.get("address"): reference.get("issue")
+        for reference in plan_document.get("tracker_refs") or []
+        if isinstance(reference, dict) and reference.get("scope") == "epic"
+    }
+    published = [
+        (node, epic_refs.get("/".join(node["address"].split("/")[:2])))
+        for node in stories
+        if node.get("proposal_identity") and isinstance(node.get("address"), str)
+    ]
+    published = [(node, epic) for node, epic in published if isinstance(epic, dict)]
+    if published:
+        identities = {(node.get("provider_repository_id"), node["proposal_identity"]) for node, _ in published}
+        rows = (
+            await session.scalars(
+                select(OrchestrationAmendmentIssueBinding).where(
+                    OrchestrationAmendmentIssueBinding.org_id == org_id,
+                    tuple_(OrchestrationAmendmentIssueBinding.provider_repository_id, OrchestrationAmendmentIssueBinding.proposal_identity).in_(
+                        identities
+                    ),
+                )
+            )
+        ).all()
+        bindings = {(row.provider_repository_id, row.proposal_identity): row for row in rows}
+        if len(bindings) != len(rows) or any(
+            (row := bindings.get((node.get("provider_repository_id"), node["proposal_identity"]))) is None
+            or row.state != "created"
+            or row.issue_number != issue_number_for_dispatch(node.get("issue_ref"))
+            or row.parent_repository_id != epic.get("repository_id")
+            or row.parent_issue_id is None
+            or row.link_confirmed_at is None
+            for node, epic in published
+        ):
+            return "amendment_issue_link_unconfirmed"
     if not stories or any(
         not isinstance(node.get("repository_identity"), str)
         or not node["repository_identity"]

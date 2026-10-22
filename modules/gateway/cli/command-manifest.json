@@ -2801,6 +2801,7 @@
         "--issue",
         "--json",
         "--plan",
+        "--product",
         "--reason",
         "--refine-only",
         "--repo",
