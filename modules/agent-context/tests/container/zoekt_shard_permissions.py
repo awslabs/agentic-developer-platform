@@ -59,6 +59,7 @@ def main():
             ]
             for group in pod.get("securityContext", {}).get("supplementalGroups", []):
                 command += ["--group-add", str(group)]
+            command += ["--env", "SYNC_ONCE=true"]
             command += [
                 "-v",
                 f"{root}/source:/mnt/s3-shards:ro",
@@ -90,9 +91,7 @@ def main():
                 chmod 640 /fixture/source/repo/added.zoekt
             """)
             # Execute one actual sidecar cycle without the scheduling delay.
-            script = sync["args"][0]
-            cycle = script.split("while true; do\n", 1)[1].rsplit("done", 1)[0]
-            cycle = cycle.replace("sleep 60", ":", 1)
+            cycle = sync["args"][0]
             run(sync, cycle)
             run(
                 {},
