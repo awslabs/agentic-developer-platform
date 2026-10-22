@@ -6,11 +6,11 @@ import pytest
 from sqlalchemy import select
 
 from src.orchestration.amend import amend_plan
-from src.orchestration.compile import compile_proposal
 from src.orchestration.models import OrchestrationAcceptedPlan, OrchestrationNode
 from src.orchestration.plan_lineage import PlanLineageResolver, ancestor_plan, execution_plan_matches, preserved_execution_pairs
 from tests.orchestration import test_amendment_graph_safety as graph_safety
 from tests.orchestration import test_pending_amendments as fixtures
+from tests.orchestration.legacy_plan import persist_legacy_plan
 
 session = fixtures.session
 
@@ -27,7 +27,7 @@ async def _current(session, flow_id):
 
 async def test_untouched_started_story_keeps_its_authority_across_an_ordinary_amendment(session):
     base = fixtures.base_proposal()
-    compiled = await compile_proposal(session, base, fixtures.approval())
+    compiled = await persist_legacy_plan(session, base, fixtures.approval())
     story = await _node(session, compiled.flow_id, "story-a")
     story.state, story.attempts = "running", 1
     await session.commit()
@@ -51,7 +51,7 @@ async def test_untouched_started_story_keeps_its_authority_across_an_ordinary_am
 
 async def test_preservation_is_transitive_across_several_ordinary_amendments(session):
     base = fixtures.base_proposal()
-    compiled = await compile_proposal(session, base, fixtures.approval())
+    compiled = await persist_legacy_plan(session, base, fixtures.approval())
     story = await _node(session, compiled.flow_id, "story-a")
     story.state, story.attempts = "running", 1
     await session.commit()
@@ -74,7 +74,7 @@ async def test_preserved_pairs_bulk_load_and_reuse_without_hop_queries(session, 
     from tests.orchestration.test_progress_projection import execution
 
     base = fixtures.base_proposal()
-    compiled = await compile_proposal(session, base, fixtures.approval())
+    compiled = await persist_legacy_plan(session, base, fixtures.approval())
     story = await _node(session, compiled.flow_id, "story-a")
     evaluation = await _node(session, compiled.flow_id, "eval")
     story.state, story.attempts = "running", 1
@@ -115,7 +115,7 @@ async def test_preserved_pairs_bulk_load_and_reuse_without_hop_queries(session, 
 
 async def test_changed_definition_of_an_unstarted_node_breaks_its_own_lineage_only(session):
     base = graph_safety.evaluation_plan()
-    compiled = await compile_proposal(session, base, fixtures.approval())
+    compiled = await persist_legacy_plan(session, base, fixtures.approval())
     story = await _node(session, compiled.flow_id, "story-a")
     story.state, story.attempts = "running", 1
     await session.commit()
@@ -135,7 +135,7 @@ async def test_the_approval_recorded_at_dispatch_keeps_authorizing_a_preserved_n
     from src.orchestration.plan_lineage import approval_authorizes_node
 
     base = fixtures.base_proposal()
-    compiled = await compile_proposal(session, base, fixtures.approval())
+    compiled = await persist_legacy_plan(session, base, fixtures.approval())
     story = await _node(session, compiled.flow_id, "story-a")
     story.state, story.attempts = "running", 1
     await session.commit()
@@ -157,7 +157,7 @@ async def test_a_gate_approval_recorded_at_dispatch_keeps_authorizing_a_preserve
     from src.orchestration.plan_lineage import approval_authorizes_node
 
     base = fixtures.base_proposal()
-    compiled = await compile_proposal(session, base, fixtures.approval())
+    compiled = await persist_legacy_plan(session, base, fixtures.approval())
     story = await _node(session, compiled.flow_id, "story-a")
     story.state, story.attempts = "running", 1
     gate = OrchestrationDecision(
@@ -187,7 +187,7 @@ async def test_display_indexes_preserve_validation_and_do_not_outlive_request(se
     from tests.orchestration.test_progress_projection import execution
 
     base = fixtures.base_proposal()
-    compiled = await compile_proposal(session, base, fixtures.approval())
+    compiled = await persist_legacy_plan(session, base, fixtures.approval())
     story = await _node(session, compiled.flow_id, "story-a")
     story.state, story.attempts = "running", 1
     await execution(session, story, accepted_plan_version=1)
@@ -238,7 +238,7 @@ async def test_engine_owned_display_skips_unused_history_without_changing_progre
     from tests.orchestration.test_progress_projection import execution
 
     base = fixtures.base_proposal()
-    compiled = await compile_proposal(session, base, fixtures.approval())
+    compiled = await persist_legacy_plan(session, base, fixtures.approval())
     story = await _node(session, compiled.flow_id, "story-a")
     story.state, story.attempts = "running", 1
     row = await execution(session, story, accepted_plan_version=1, status="blocked", block_code="human_input_required")
@@ -267,7 +267,7 @@ async def test_completed_history_cannot_exhaust_live_display_lineage_bound(sessi
     from tests.orchestration.test_progress_projection import execution
 
     base = fixtures.base_proposal()
-    compiled = await compile_proposal(session, base, fixtures.approval())
+    compiled = await persist_legacy_plan(session, base, fixtures.approval())
     story = await _node(session, compiled.flow_id, "story-a")
     story.state, story.attempts = "running", 1
     await execution(session, story, accepted_plan_version=1, status="blocked", block_code="human_input_required")

@@ -519,6 +519,7 @@ _GATE_STATUS_CODES: dict[GateAnswerStatus, int] = {
     GateAnswerStatus.ALREADY_ANSWERED: 409,
     GateAnswerStatus.REFUSED_ILLEGAL_TRANSITION: 409,
     GateAnswerStatus.REFUSED_NO_PERMISSION: 403,
+    GateAnswerStatus.REFUSED_PRODUCT: 422,
     # 409, like the other two "the state is not what you thought" refusals: the
     # request was well-formed and authorized, and the plan of record moved. A 412
     # would also be defensible, but these three are the same class of answer to a

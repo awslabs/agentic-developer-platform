@@ -203,6 +203,13 @@ def parse_node_lineage(value):
         raise PydanticCustomError("lineage_invalid", "lineage must contain only typed lineage fields") from exc
 
 
+class RepositoryConnection(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    provider: Literal["github"]
+    installation_id: int = Field(gt=0)
+
+
 class ProposedNode(BaseModel):
     """One executable node in a proposed plan.
 
@@ -233,6 +240,7 @@ class ProposedNode(BaseModel):
     proposal_identity: str | None = Field(default=None, min_length=1, max_length=255)
     repository_identity: str | None = Field(default=None, min_length=1, max_length=255)
     provider_repository_id: int | None = Field(default=None, gt=0)
+    repository_connection: RepositoryConnection | None = None
     execution_owner: str | None = Field(default=None, min_length=1, max_length=255)
     execution_adapter: str | None = Field(default=None, min_length=1, max_length=128)
     criteria: list[str] = Field(default_factory=list, max_length=64)
@@ -276,6 +284,8 @@ class ProposedNode(BaseModel):
             document.pop("delivery_mode", None)
         if self.operational_release_binding is None:
             document.pop("operational_release_binding", None)
+        if self.repository_connection is None:
+            document.pop("repository_connection", None)
         return document
 
 
@@ -444,6 +454,7 @@ class LoopProposal(BaseModel):
     title: str = Field(min_length=1, max_length=512)
     # The tenant the author believes this plan belongs to. Checked, not trusted.
     org_id: str = Field(min_length=1)
+    product_id: str | None = Field(default=None, min_length=1, max_length=36)
     # The spec revision this proposal was authored against (rule 5). Without it,
     # a plan authored against an older contract is indistinguishable from one
     # authored against the current spec.
@@ -531,6 +542,13 @@ class LoopProposal(BaseModel):
     # the graph would run with legacy *unbounded* semantics while its author
     # believed it constrained. Both halves of that are why this field exists.
     proposed_execution_policy: ExecutionPolicy | None = None
+
+    @model_serializer(mode="wrap")
+    def _preserve_existing_flow_documents(self, handler):
+        document = handler(self)
+        if self.product_id is None:
+            document.pop("product_id", None)
+        return document
 
     @model_validator(mode="after")
     def _one_policy_field_at_most(self) -> "LoopProposal":
@@ -719,11 +737,8 @@ def _work_identity(issue_ref: str | None) -> str | None:
     reference cannot be a shared work identity: the engine could not route it to
     an issue either, and rule 6 is not the place to report a malformed one.
 
-    Repository identity is not part of the key because the proposal schema has no
-    per-node repository: every node of a flow dispatches into the one repository
-    resolved at dispatch time, so within a document a shared issue number is a
-    shared issue. If per-node repositories are ever added, this key is where they
-    join.
+    The caller combines this normalized number with a verified repository ID;
+    unbound legacy documents retain the conservative shared-issue diagnostic.
     """
     if not issue_ref:
         return None
@@ -953,7 +968,7 @@ def _check_same_issue_ordering(proposal: LoopProposal) -> list[Violation]:
     have none, and "no issue" is not a shared identity.
     """
     violations: list[Violation] = []
-    by_issue: dict[str, list[str]] = {}
+    by_issue: dict[tuple[int | None, str], list[str]] = {}
 
     for node in proposal.nodes:
         if node.kind not in _ISSUE_CONSUMING_KINDS:
@@ -961,12 +976,12 @@ def _check_same_issue_ordering(proposal: LoopProposal) -> list[Violation]:
         identity = _work_identity(node.issue_ref)
         if identity is None:
             continue
-        by_issue.setdefault(identity, []).append(node.address)
+        by_issue.setdefault((node.provider_repository_id, identity), []).append(node.address)
 
     adjacency = _resolvable_adjacency(proposal)
     topological_ranks = _topological_ranks(adjacency)
 
-    for identity, addresses in sorted(by_issue.items()):
+    for (_, identity), addresses in sorted(by_issue.items(), key=lambda item: (item[0][1], item[0][0] or 0)):
         if len(addresses) < 2:
             continue
         # A cyclic document is already rejected by rule 3, and has no valid

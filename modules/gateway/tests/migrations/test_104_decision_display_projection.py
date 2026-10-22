@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from src.orchestration.models import OrchestrationDecision
 from tests.migrations.conftest_postgres import downgrade, to_async_url, upgrade
-from tests.orchestration import test_list_flows as fixtures
+from tests.migrations.legacy_orchestration import seed_flow_node
 
 INDEXES = ("ix_decision_display_category", "ix_decision_display_clearer", "ix_decision_display_observed")
 
@@ -24,8 +24,7 @@ async def test_projection_migration_fresh_existing_and_invalid_index_recovery(pg
         engine = create_async_engine(to_async_url(pg_url))
         try:
             async with async_sessionmaker(engine, expire_on_commit=False)() as session:
-                flow = await fixtures.seed_flow(session, slug="migration-owned")
-                node = await fixtures.seed_node(session, flow, node_ref="story")
+                flow, node = await seed_flow_node(session, slug="migration-owned", node_ref="story", kind="story")
                 for number in range(2):
                     session.add(
                         OrchestrationDecision(

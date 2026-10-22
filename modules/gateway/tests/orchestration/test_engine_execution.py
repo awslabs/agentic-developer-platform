@@ -25,6 +25,7 @@ from src.orchestration.gate_execution import prepare_gate_execution
 from src.orchestration.models import DecisionKind, OrchestrationDecision, OrchestrationFlow, OrchestrationNode
 from src.orchestration.proposal import LoopProposal
 from src.orchestration.registration import register_draft_proposal
+from src.orchestration.repository import OrchestrationRepository
 from src.orchestration.results import observe_results
 from src.orchestration.run_store import EngineRunStore
 from src.orchestration.stall import detect_stalls
@@ -129,7 +130,7 @@ async def api(session, access, monkeypatch):
         yield client
 
 
-async def setup_plan(session, registrar, proposal=None):
+async def setup_plan(session, registrar, proposal=None, *, legacy_accepted=True):
     await seed_org(session)
     await seed_principal(session, org_id=ORG_A, role=AdminRole.ORG_ADMIN.value)
     proposal = proposal or author_gated_proposal()
@@ -138,6 +139,16 @@ async def setup_plan(session, registrar, proposal=None):
         if node.kind == "eval":
             node.issue_ref = str(9000 + i)
     result, _ = await register_draft_proposal(session, proposal, registrar)
+    if legacy_accepted:
+        await OrchestrationRepository(session).append_decision(
+            org_id=ORG_A,
+            flow_id=result.flow_id,
+            kind=DecisionKind.PLAN_ACCEPTED.value,
+            actor_id=HUMAN_USER_ID,
+            actor_role="org_admin",
+            actor_kind="human",
+            reason="Previously accepted legacy execution fixture",
+        )
     flow = await session.get(OrchestrationFlow, result.flow_id)
     assert flow.execution_paused is True
     flow.execution_paused = False  # This delivery harness explicitly enables its test flow.
@@ -470,7 +481,7 @@ async def accepted_document(api, flow_id):
 
 
 async def test_amendment_reconciles_executable_plan_and_runs_to_completion(session, registrar, api):
-    flow_id = await setup_plan(session, registrar)
+    flow_id = await setup_plan(session, registrar, legacy_accepted=True)
     original = await accepted_document(api, flow_id)
     amended = deepcopy(original)
     amended["spec_revision"] += "-amended"
@@ -525,7 +536,7 @@ async def test_amendment_reconciles_executable_plan_and_runs_to_completion(sessi
     ],
 )
 async def test_amendment_cannot_reinterpret_execution_history(session, registrar, api, state, attempts, change):
-    flow_id = await setup_plan(session, registrar)
+    flow_id = await setup_plan(session, registrar, legacy_accepted=True)
     original = await accepted_document(api, flow_id)
     amended = deepcopy(original)
     target = next(n for n in amended["nodes"] if n["address"].endswith("/my-gate"))

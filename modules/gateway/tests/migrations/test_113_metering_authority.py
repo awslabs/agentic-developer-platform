@@ -22,7 +22,7 @@ def migration_head():
 
 
 def test_metering_and_product_scope_migrations_converge(migration_head):
-    assert migration_head.get_current_head() == "123_dev_box_release_pins"
+    assert migration_head.get_current_head() == "124_flow_product_repo"
     assert migration_head.get_revision("120_merge_metering_initiatives").down_revision == (
         "119_metering_binding_fence",
         "116_catalog_initiatives",
@@ -184,7 +184,7 @@ def test_postgres_upgrade_from_product_scope_head_keeps_both_schemas(pg_url):
     upgrade(pg_url, "head")
     with psycopg2.connect(pg_url) as connection, connection.cursor() as cursor:
         cursor.execute("SELECT version_num FROM alembic_version")
-        assert cursor.fetchall() == [("123_dev_box_release_pins",)]
+        assert cursor.fetchall() == [("124_flow_product_repo",)]
         cursor.execute("SELECT to_regclass('metering_attempts'), to_regclass('metering_scope_gates')")
         assert cursor.fetchone() == ("metering_attempts", "metering_scope_gates")
         cursor.execute("SELECT tgname FROM pg_trigger WHERE tgname = 'product_scope_product_guard'")
@@ -222,7 +222,7 @@ def test_catalog_and_metering_heads_join_without_losing_either_schema(pg_url, st
     upgrade(pg_url, "head")
     with psycopg2.connect(pg_url) as connection, connection.cursor() as cursor:
         cursor.execute("SELECT version_num FROM alembic_version")
-        assert cursor.fetchall() == [("123_dev_box_release_pins",)]
+        assert cursor.fetchall() == [("124_flow_product_repo",)]
         cursor.execute("SELECT to_regclass('metering_attempts'), to_regclass('catalog_portfolio_versions')")
         assert cursor.fetchone() == ("metering_attempts", "catalog_portfolio_versions")
         cursor.execute(

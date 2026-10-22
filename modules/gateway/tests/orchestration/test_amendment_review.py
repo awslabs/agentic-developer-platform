@@ -37,7 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import StaticPool
 
 from src.orchestration.amend import amend_plan
-from src.orchestration.compile import compile_proposal, plan_hash
+from src.orchestration.compile import plan_hash
 from src.orchestration.models import (
     OrchestrationAcceptedPlan,
     OrchestrationDecision,
@@ -61,6 +61,7 @@ from src.orchestration.pending_amendments import (
 )
 from src.orchestration.proposal import ProposedEdge, ProposedNode
 from src.shared.models.base import Base
+from tests.orchestration.legacy_plan import persist_legacy_plan
 from tests.orchestration.test_pending_amendments import (
     ORG_A,
     ORG_B,
@@ -102,7 +103,7 @@ async def session():
 
 
 async def accepted_flow(session, *, org_id: str = ORG_A) -> str:
-    result = await compile_proposal(session, base_proposal(org_id=org_id), approval(org_id))
+    result = await persist_legacy_plan(session, base_proposal(org_id=org_id), approval(org_id))
     await session.commit()
     return result.flow_id
 

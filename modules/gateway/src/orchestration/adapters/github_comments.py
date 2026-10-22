@@ -237,6 +237,7 @@ class GateAnswerStatus(StrEnum):
     # author believes constrained. RECORDED, and remediable by re-answering with the
     # reviewed revision's hash. Nothing is approved.
     REFUSED_UNBOUND_POLICY_GRANT = "refused_unbound_policy_grant"
+    REFUSED_PRODUCT = "refused_product"
 
 
 @dataclass(frozen=True)
@@ -1234,6 +1235,32 @@ async def apply_gate_answer_for_context(
                 decision=record,
                 decision_id=decision_id,
             )
+
+    if approve and observed_state == NodeState.AWAITING_GATE.value:
+        from ..compile import ApprovalContext, ProposalRejectedError, is_legacy_acceptance, require_accessible_product
+
+        in_force = await repository_module.OrchestrationRepository(session).get_accepted_plan(org_id=org_id, flow_id=node.flow_id)
+        if in_force is not None:
+            product_id = (in_force.plan_document or {}).get("product_id")
+            try:
+                if product_id is None:
+                    if not await is_legacy_acceptance(session, in_force):
+                        raise ProposalRejectedError("Product is required for new execution acceptance")
+                else:
+                    if context.account_type != "human":
+                        raise ProposalRejectedError("Product is unknown or inaccessible")
+                    await require_accessible_product(
+                        session,
+                        product_id=product_id,
+                        decision=ApprovalContext(
+                            org_id=org_id,
+                            actor_id=context.user_id,
+                            actor_role=actor_role,
+                            username=context.cognito_username,
+                        ),
+                    )
+            except ProposalRejectedError as exc:
+                return GateAnswerOutcome(status=GateAnswerStatus.REFUSED_PRODUCT, node_id=node_id, message=str(exc))
 
     rows, allowed, rejection_reason = await _gate_transition(
         session,

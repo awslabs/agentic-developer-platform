@@ -66,15 +66,25 @@ from .compile import (
     ProposalRejectedError,
     TenantMismatchError,
     address_of,
+    is_legacy_acceptance,
     legacy_naive_policy_plan_hash,
     plan_hash,
     prepare_execution_policy,
+    require_accessible_product,
     require_evaluation_acceptor,
     require_unexpired_execution_policy,
     upsert_edges,
     upsert_nodes,
 )
-from .models import DecisionKind, OrchestrationDecision, OrchestrationFlow, OrchestrationNode
+from .models import (
+    DecisionKind,
+    OrchestrationDecision,
+    OrchestrationExecution,
+    OrchestrationFlow,
+    OrchestrationNode,
+    OrchestrationPullRequestBinding,
+    OrchestrationWorkClaim,
+)
 from .proposal import LoopProposal, validate_proposal
 from .repository import OrchestrationRepository
 from .state import ActorKind, NodeState, transition
@@ -125,6 +135,7 @@ def definition_change_refusal(
     proposed_issue_ref: str | None,
     current_document: dict | None = None,
     proposed_document: dict | None = None,
+    reserved: bool = False,
 ) -> str | None:
     """Why reusing this address is refused, or None if the change is allowed.
 
@@ -150,9 +161,9 @@ def definition_change_refusal(
         return f"cannot reuse superseded node {address!r}; use a new node address"
     if current_kind != proposed_kind:
         return f"cannot change kind of node {address!r}; use a new node address"
-    if current_issue_ref != proposed_issue_ref and (attempts or NodeState(state) not in {NodeState.PENDING, NodeState.READY}):
+    if current_issue_ref != proposed_issue_ref and (reserved or attempts or NodeState(state) not in {NodeState.PENDING, NodeState.READY}):
         return f"cannot change issue_ref of started node {address!r}; use a new node address"
-    if proposed_document is not None and (attempts or NodeState(state) not in {NodeState.PENDING, NodeState.READY}):
+    if proposed_document is not None and (reserved or attempts or NodeState(state) not in {NodeState.PENDING, NodeState.READY}):
         before = _execution_definition(current_document or {})
         after = _execution_definition(proposed_document)
         changed = sorted(key for key in before if before[key] != after[key])
@@ -167,6 +178,7 @@ def _execution_definition(document: dict) -> dict:
         for key in (
             "repository_identity",
             "provider_repository_id",
+            "repository_connection",
             "execution_owner",
             "execution_adapter",
             "executor",
@@ -177,6 +189,77 @@ def _execution_definition(document: dict) -> dict:
     definition.update({key: sorted(set(document.get(key) or [])) for key in ("criteria", "evidence_expectations")})
     definition["required_inputs"] = sorted({item["source"].strip() for item in document.get("required_inputs") or []})
     return definition
+
+
+async def binding_reservations(
+    session: AsyncSession, *, flow: OrchestrationFlow, nodes: list[OrchestrationNode], document: dict
+) -> tuple[set[str], bool]:
+    """Return node-local freezes separately from flow execution reservation."""
+    started = {node.id for node in nodes if node.attempts or NodeState(node.state) not in {NodeState.PENDING, NodeState.READY}}
+    reserved = set(
+        (
+            await session.scalars(
+                select(OrchestrationExecution.node_id).where(
+                    OrchestrationExecution.org_id == flow.org_id,
+                    OrchestrationExecution.flow_id == flow.id,
+                )
+            )
+        ).all()
+    )
+    reserved.update(
+        (
+            await session.scalars(
+                select(OrchestrationPullRequestBinding.node_id).where(
+                    OrchestrationPullRequestBinding.org_id == flow.org_id,
+                    OrchestrationPullRequestBinding.flow_id == flow.id,
+                )
+            )
+        ).all()
+    )
+    claims = (
+        await session.scalars(
+            select(OrchestrationWorkClaim).where(
+                OrchestrationWorkClaim.org_id == flow.org_id,
+                OrchestrationWorkClaim.owner_kind == "engine_flow",
+                OrchestrationWorkClaim.owner_ref == flow.id,
+            )
+        )
+    ).all()
+    product_started = bool(reserved or claims or any(node.attempts or (node.kind == "story" and node.id in started) for node in nodes))
+    claim_keys = {(claim.provider_repository_id, claim.issue_number) for claim in claims}
+    claimed_issues = {claim.issue_number for claim in claims}
+    accepted_nodes = {node["address"]: node for node in document.get("nodes", [])}
+    for node in nodes:
+        accepted = accepted_nodes.get(address_of(flow.slug, node), {})
+        try:
+            issue_number = int(str(accepted.get("issue_ref", node.issue_ref)).lstrip("#"))
+        except ValueError:
+            continue
+        repository_id = accepted.get("provider_repository_id", node.provider_repository_id)
+        if (repository_id, issue_number) in claim_keys or (repository_id is None and issue_number in claimed_issues):
+            reserved.add(node.id)
+    return started | reserved, product_started
+
+
+def projection_mismatches(flow: OrchestrationFlow, document: dict, nodes: list[OrchestrationNode]) -> list[str]:
+    if "product_id" not in document:
+        return ["flow product_id"] if flow.product_id is not None else []
+    mismatches = ["flow product_id"] if flow.product_id != document["product_id"] else []
+    previous = {node["address"]: node for node in document.get("nodes", [])}
+    for node in nodes:
+        accepted = previous.get(address_of(flow.slug, node))
+        if accepted is None:
+            continue
+        if any(
+            getattr(node, key) != accepted.get(key)
+            for key in (
+                "repository_identity",
+                "provider_repository_id",
+                "repository_connection",
+            )
+        ):
+            mismatches.append(address_of(flow.slug, node))
+    return mismatches
 
 
 class FlowNotFoundError(LookupError):
@@ -211,6 +294,7 @@ class AmendmentContext:
     # change, and attribution must reflect the authority actually held when the
     # amendment was made, not whatever the actor holds when the row is later read.
     actor_role: str
+    username: str = ""
     # Amending a plan is a human act. Defaulted rather than required for the same
     # reason as ApprovalContext: a service actor must say so explicitly.
     actor_kind: ActorKind = ActorKind.HUMAN
@@ -224,6 +308,7 @@ class AmendmentContext:
             org_id=self.org_id,
             actor_id=self.actor_id,
             actor_role=self.actor_role,
+            username=self.username,
             actor_kind=self.actor_kind,
             reason=self.reason,
         )
@@ -378,6 +463,7 @@ async def amend_plan(
         await session.execute(
             select(OrchestrationFlow).where(OrchestrationFlow.org_id == actor.org_id, OrchestrationFlow.id == flow.id).with_for_update()
         )
+        await session.refresh(flow)
         in_force = await repo.get_accepted_plan(org_id=actor.org_id, flow_id=flow.id)
         if in_force is not None:
             # A continuation may have committed while this request waited for
@@ -410,12 +496,37 @@ async def amend_plan(
                 effective_limits_after=limits_after,
             )
 
+        existing_nodes = list(
+            (
+                await session.scalars(
+                    select(OrchestrationNode)
+                    .where(OrchestrationNode.org_id == actor.org_id, OrchestrationNode.flow_id == flow.id)
+                    .order_by(OrchestrationNode.id)
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+            ).all()
+        )
+        if in_force is not None:
+            mismatches = projection_mismatches(flow, in_force.plan_document or {}, existing_nodes)
+            if mismatches:
+                raise ProposalRejectedError(f"accepted identity projection mismatch: {mismatches}; refresh before amending")
+        started, product_started = await binding_reservations(
+            session, flow=flow, nodes=existing_nodes, document=in_force.plan_document if in_force is not None else {}
+        )
+        if proposal.product_id != flow.product_id and product_started:
+            raise ProposalRejectedError("cannot retarget Product after execution reservation; use a new flow")
+        require_evaluation_acceptor(proposal, actor.to_approval(), in_force)
+        if proposal.product_id is None and not await is_legacy_acceptance(session, in_force):
+            raise ProposalRejectedError("new execution acceptance requires an accessible Product")
+        if proposal.product_id is not None:
+            await require_accessible_product(session, product_id=proposal.product_id, decision=approval)
+
         # A response-lost retry is identified under the flow lock before time is
         # consulted. Only a genuinely new version must still have live bounds.
         receipts_preserved, receipts_dropped, effective_policy = await _receipt_dispositions(session, in_force, document)
         require_unexpired_execution_policy(proposal.model_copy(update={"execution_policy": effective_policy}))
 
-        require_evaluation_acceptor(proposal, actor.to_approval(), in_force)
         superseded_version = in_force.version if in_force is not None else None
         from .amendment_impact import _limits_of
         from .policy_admission import load_in_force_policy
@@ -433,20 +544,7 @@ async def amend_plan(
         # nodes too and, since they are all in the new plan, do nothing wrong but
         # cost a pointless second pass.
         proposed_addresses = {node.address for node in proposal.nodes}
-        existing_nodes = list(
-            (
-                await session.execute(
-                    select(OrchestrationNode)
-                    .where(OrchestrationNode.org_id == actor.org_id, OrchestrationNode.flow_id == flow.id)
-                    .order_by(OrchestrationNode.id)
-                    .with_for_update()
-                    .execution_options(populate_existing=True)
-                )
-            )
-            .scalars()
-            .all()
-        )
-        _reconcile_definitions(existing_nodes, proposal, base_document=in_force.plan_document if in_force is not None else {})
+        _reconcile_definitions(existing_nodes, proposal, base_document=in_force.plan_document if in_force is not None else {}, reserved_ids=started)
         nodes_superseded = _supersede_absent_nodes(
             existing_nodes,
             proposed_addresses=proposed_addresses,
@@ -493,6 +591,7 @@ async def amend_plan(
                 await session.delete(edge)
         await session.flush()
         flow.title = proposal.title
+        flow.product_id = proposal.product_id
         edges_created = await upsert_edges(
             repo,
             proposal=proposal,
@@ -560,7 +659,9 @@ async def amend_plan(
         )
 
 
-def _reconcile_definitions(existing_nodes: list[OrchestrationNode], proposal: LoopProposal, *, base_document: dict) -> None:
+def _reconcile_definitions(
+    existing_nodes: list[OrchestrationNode], proposal: LoopProposal, *, base_document: dict, reserved_ids: set[str] = frozenset()
+) -> None:
     """Update unstarted routing without changing execution identity or history."""
     proposed_by_address = {node.address: node for node in proposal.nodes}
     previous = {node["address"]: node for node in base_document.get("nodes", [])}
@@ -579,6 +680,7 @@ def _reconcile_definitions(existing_nodes: list[OrchestrationNode], proposal: Lo
             proposed_issue_ref=proposed.issue_ref,
             current_document=previous.get(address),
             proposed_document=proposed.model_dump(mode="json"),
+            reserved=node.id in reserved_ids,
         )
         if refusal is not None:
             raise ProposalRejectedError(refusal)

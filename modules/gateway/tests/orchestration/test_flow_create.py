@@ -38,6 +38,8 @@ they are load-bearing, not boilerplate: without them `begin_nested()` becomes th
 outermost unit of work and `compile_proposal`'s savepoint is not exercised.
 """
 
+import json
+
 import pytest
 import sqlalchemy as sa
 from sqlalchemy import event
@@ -45,6 +47,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import StaticPool
 
 from src.admin.config import Permission
+from src.orchestration.compile import ApprovalContext
 from src.orchestration.models import (
     DecisionKind,
     OrchestrationAcceptedPlan,
@@ -53,11 +56,14 @@ from src.orchestration.models import (
     OrchestrationFlow,
     OrchestrationNode,
 )
-from src.orchestration.proposal import LoopProposal, ProposedEdge, ProposedNode
+from src.orchestration.proposal import LoopProposal, ProposedEdge, ProposedNode, RepositoryConnection
 from src.orchestration.repository import OrchestrationRepository
 from src.orchestration.state import ActorKind, NodeState
+from src.products.models import Product
 from src.shared.models.base import Base
-from src.shared.models.organization import Organization
+from src.shared.models.organization import Organization, User
+from tests.orchestration.legacy_plan import persist_legacy_plan
+from tests.orchestration.product_fixture import seed_product
 
 ORG_A = "org-alpha"
 ORG_B = "org-beta"
@@ -103,6 +109,8 @@ async def session():
         await conn.run_sync(Base.metadata.create_all)
     factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
     async with factory() as s:
+        await seed_product(s, org_id=ORG_A, actor_id=USER_ID)
+        await s.commit()
         yield s
     await engine.dispose()
 
@@ -122,6 +130,7 @@ def valid_proposal(*, org_id: str = ORG_A, **overrides) -> LoopProposal:
     payload = {
         "flow_slug": FLOW,
         "title": "Delivery loop",
+        "product_id": f"product-{org_id}",
         "org_id": org_id,
         "spec_revision": SPEC_REVISION,
         "intent_ref": "4120",
@@ -305,6 +314,277 @@ async def submitted_flow_nodes(session: AsyncSession, flow_id: str, *, org_id: s
 
 class TestHappyPath:
     """An authorized submission creates the graph the engine sweeps."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("second_repository_id", "ordered"),
+        [(1001, False), (1001, True), (1002, False)],
+        ids=["same-repository-unordered", "same-repository-ordered", "different-repositories-unordered"],
+    )
+    async def test_duplicate_work_scenario_through_flow_acceptance(self, session, app_with_router, second_repository_id, ordered):
+        await seed_org(session, ORG_A, installation_ids=["12345"])
+        await session.merge(User(id=USER_ID, org_id=ORG_A, team_id="team", email="owner@example.test"))
+        session.add(
+            Product(
+                id="product-1",
+                tenant_id=ORG_A,
+                name="Demo",
+                purpose="Demo",
+                intended_users=["team"],
+                owner_user_id=USER_ID,
+                starting_point="running_product",
+                created_by=USER_ID,
+            )
+        )
+        await session.flush()
+        proposal = valid_proposal(product_id="product-1")
+        proposal.nodes[0].issue_ref = "42"
+        proposal.nodes[0].repository_identity = "demo/repo-a"
+        proposal.nodes[0].provider_repository_id = 1001
+        proposal.nodes.insert(
+            1,
+            ProposedNode(
+                address=address("story-b"),
+                kind="story",
+                title="Follow-up",
+                issue_ref="#42",
+                repository_identity="demo/repo-a" if second_repository_id == 1001 else "demo/repo-b",
+                provider_repository_id=second_repository_id,
+            ),
+        )
+        proposal.edges.append(ProposedEdge(from_address=address("story-b"), to_address=address("eval")))
+        if ordered:
+            proposal.edges.append(ProposedEdge(from_address=address("story-a"), to_address=address("story-b")))
+
+        response = client_for(app_with_router, permitted=True).post(ROUTE, json=proposal.model_dump(mode="json"))
+
+        if second_repository_id == 1001 and not ordered:
+            assert response.status_code == 422, response.text
+            assert {violation["rule"] for violation in response.json()["detail"]["violations"]} >= {"unordered_same_issue"}
+            for table in (OrchestrationFlow, OrchestrationNode, OrchestrationEdge, OrchestrationAcceptedPlan, OrchestrationDecision):
+                assert await count_rows(session, table) == 0
+            return
+
+        assert response.status_code == 201, response.text
+        flow_id = response.json()["flow_id"]
+        plan = await OrchestrationRepository(session).get_accepted_plan(org_id=ORG_A, flow_id=flow_id)
+        assert plan.plan_document["product_id"] == "product-1"
+        assert {(node["provider_repository_id"], node["issue_ref"]) for node in plan.plan_document["nodes"] if node["kind"] == "story"} == {
+            (1001, "42"),
+            (second_repository_id, "#42"),
+        }
+        projected = await submitted_flow_nodes(session, flow_id)
+        assert {projected[address(story)].provider_repository_id for story in ("story-a", "story-b")} == {1001, second_repository_id}
+        assert ({"from_address": address("story-a"), "to_address": address("story-b")} in plan.plan_document["edges"]) is ordered
+
+    @pytest.mark.asyncio
+    async def test_same_repository_repeated_issue_requires_accepted_order(self, session, app_with_router):
+        await seed_org(session, ORG_A, installation_ids=["12345"])
+        await session.merge(User(id=USER_ID, org_id=ORG_A, team_id="team", email="owner@example.test"))
+        session.add(
+            Product(
+                id="product-1",
+                tenant_id=ORG_A,
+                name="Demo",
+                purpose="Demo",
+                intended_users=["team"],
+                owner_user_id=USER_ID,
+                starting_point="running_product",
+                created_by=USER_ID,
+            )
+        )
+        await session.flush()
+        proposal = valid_proposal(product_id="product-1")
+        proposal.nodes[0].issue_ref = "42"
+        proposal.nodes[0].repository_identity = "demo/repo-a"
+        proposal.nodes[0].provider_repository_id = 1001
+        proposal.nodes.insert(
+            1,
+            ProposedNode(
+                address=address("story-b"),
+                kind="story",
+                title="Follow-up",
+                issue_ref="#42",
+                repository_identity="demo/repo-a",
+                provider_repository_id=1001,
+            ),
+        )
+        proposal.edges.append(ProposedEdge(from_address=address("story-b"), to_address=address("eval")))
+        client = client_for(app_with_router, permitted=True)
+
+        unordered = client.post(ROUTE, json=proposal.model_dump(mode="json"))
+        assert unordered.status_code == 422, unordered.text
+        assert "unordered_same_issue" in str(unordered.json())
+        assert await count_rows(session, OrchestrationFlow) == 0
+        assert await count_rows(session, OrchestrationAcceptedPlan) == 0
+
+        proposal.edges.append(ProposedEdge(from_address=address("story-a"), to_address=address("story-b")))
+        ordered = client.post(ROUTE, json=proposal.model_dump(mode="json"))
+        assert ordered.status_code == 201, ordered.text
+        plan = await OrchestrationRepository(session).get_accepted_plan(org_id=ORG_A, flow_id=ordered.json()["flow_id"])
+        assert {("demo/repo-a", 1001, "42"), ("demo/repo-a", 1001, "#42")} <= {
+            (node["repository_identity"], node["provider_repository_id"], node["issue_ref"])
+            for node in plan.plan_document["nodes"]
+            if node["kind"] == "story"
+        }
+        assert {"from_address": address("story-a"), "to_address": address("story-b")} in plan.plan_document["edges"]
+
+    @pytest.mark.asyncio
+    async def test_product_bound_stories_in_two_repositories(self, session, app_with_router):
+        await seed_org(session, ORG_A, installation_ids=["12345"])
+        await session.merge(User(id=USER_ID, org_id=ORG_A, team_id="team", email="owner@example.test"))
+        session.add(
+            Product(
+                id="product-1",
+                tenant_id=ORG_A,
+                name="Demo",
+                purpose="Demo",
+                intended_users=["team"],
+                owner_user_id=USER_ID,
+                starting_point="running_product",
+                created_by=USER_ID,
+            )
+        )
+        await session.flush()
+        proposal = valid_proposal(product_id="product-1")
+        proposal.nodes[0].issue_ref = "42"
+        proposal.nodes[0].repository_identity = "demo/repo-a"
+        proposal.nodes[0].provider_repository_id = 1001
+        proposal.nodes.insert(
+            1,
+            ProposedNode(
+                address=address("story-b"),
+                kind="story",
+                title="Story B",
+                issue_ref="#42",
+                repository_identity="demo/repo-b",
+                provider_repository_id=1002,
+            ),
+        )
+        proposal.edges.append(ProposedEdge(from_address=address("story-b"), to_address=address("eval")))
+        proposal.nodes[1].repository_connection = RepositoryConnection(provider="github", installation_id=901)
+
+        response = client_for(app_with_router, permitted=True).post(ROUTE, json=proposal.model_dump(mode="json"))
+
+        assert response.status_code == 201, response.text
+        flow_id = response.json()["flow_id"]
+        flow = await session.get(OrchestrationFlow, flow_id)
+        plan = await OrchestrationRepository(session).get_accepted_plan(org_id=ORG_A, flow_id=flow_id)
+        stories = [node for node in (await submitted_flow_nodes(session, flow_id)).values() if node.kind == "story"]
+        assert flow.product_id == plan.plan_document["product_id"] == "product-1"
+        assert {(node.repository_identity, node.provider_repository_id) for node in stories} == {("demo/repo-a", 1001), ("demo/repo-b", 1002)}
+        assert response.json()["product_id"] == "product-1"
+        client = client_for(app_with_router, permitted=True)
+        graph = client.get(f"{ROUTE}/{flow_id}")
+        assert graph.status_code == 200, graph.text
+        assert graph.json()["product_id"] == "product-1"
+        assert next(node for node in graph.json()["nodes"] if node["node_ref"] == "story-b")["repository_connection"] == {
+            "provider": "github",
+            "installation_id": 901,
+        }
+        assert {(node["repository_identity"], node["provider_repository_id"]) for node in graph.json()["nodes"] if node["kind"] == "story"} == {
+            ("demo/repo-a", 1001),
+            ("demo/repo-b", 1002),
+        }
+        summaries = client.get(ROUTE)
+        assert summaries.status_code == 200, summaries.text
+        assert next(item for item in summaries.json()["flows"] if item["id"] == flow_id)["product_id"] == "product-1"
+        assert response.json()["dispatchable"] is False
+        assert "repository_verification_pending" in {cause["cause"] for cause in response.json()["dispatch_blocked_causes"]}
+        assert "verification" in response.json()["dispatch_blocked_reason"]
+
+        retried = client_for(app_with_router, permitted=True).post(ROUTE, json=proposal.model_dump(mode="json"))
+        assert retried.status_code == 200, retried.text
+        assert retried.json()["flow_id"] == flow_id
+        assert retried.json()["dispatchable"] is False
+        assert "repository_verification_pending" in {cause["cause"] for cause in retried.json()["dispatch_blocked_causes"]}
+
+    @pytest.mark.asyncio
+    async def test_legacy_accepted_flow_reads_and_retries_without_changing_identity(self, session, app_with_router):
+        from .test_compile import valid_proposal as literal_legacy_proposal
+
+        await seed_org(session, ORG_A, installation_ids=["12345"])
+        proposal = literal_legacy_proposal(product_id=None)
+        document = proposal.model_dump(mode="json")
+        assert "product_id" not in document
+        assert document["nodes"][0]["repository_identity"] is None
+        expected_hash = "445deca4c2b5f2db7954752501c3e5779d5fa2c36b29554fc2e705c2a7f5c587"
+        client = client_for(app_with_router, permitted=True)
+
+        await persist_legacy_plan(session, proposal, ApprovalContext(org_id=ORG_A, actor_id=USER_ID, actor_role="org_admin"))
+        await session.commit()
+        first = client.post(ROUTE, json=document)
+        assert first.status_code == 200, first.text
+        flow_id = first.json()["flow_id"]
+        decision_id = first.json()["decision_id"]
+        assert first.json()["product_id"] is None
+        assert first.json()["plan_hash"] == expected_hash
+        assert "repository_verification_pending" not in causes_of(first.json())
+        repository = OrchestrationRepository(session)
+        plan = await repository.get_accepted_plan(org_id=ORG_A, flow_id=flow_id)
+        plan_id = plan.id
+        original_bytes = json.dumps(plan.plan_document, sort_keys=True, separators=(",", ":")).encode()
+        story_id = (await submitted_flow_nodes(session, flow_id))["demo-flow/epic-1/wave-1/story-a"].id
+        (await session.get(OrchestrationNode, story_id)).attempts = 2
+        await session.commit()
+        session.expire_all()
+
+        detail = client.get(f"{ROUTE}/{flow_id}")
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["product_id"] is None
+        story = next(item for item in detail.json()["nodes"] if item["id"] == story_id)
+        assert story["attempts"] == 2
+        assert (story["repository_identity"], story["provider_repository_id"], story["repository_connection"]) == (None, None, None)
+        summaries = client.get(ROUTE)
+        assert summaries.status_code == 200, summaries.text
+        assert next(item for item in summaries.json()["flows"] if item["id"] == flow_id)["product_id"] is None
+        versions = client.get(f"{ROUTE}/{flow_id}/plans")
+        assert versions.status_code == 200, versions.text
+        assert versions.json()[0]["plan_hash"] == expected_hash
+        assert json.dumps(versions.json()[0]["plan_document"], sort_keys=True, separators=(",", ":")).encode() == original_bytes
+
+        retry = client.post(ROUTE, json=document)
+        assert retry.status_code == 200, retry.text
+        assert (retry.json()["flow_id"], retry.json()["decision_id"], retry.json()["plan_hash"], retry.json()["product_id"]) == (
+            flow_id,
+            decision_id,
+            expected_hash,
+            None,
+        )
+        current = await repository.get_accepted_plan(org_id=ORG_A, flow_id=flow_id)
+        assert current.id == plan_id
+        assert json.dumps(current.plan_document, sort_keys=True, separators=(",", ":")).encode() == original_bytes
+        assert (await session.get(OrchestrationNode, story_id)).attempts == 2
+        assert await count_rows(session, OrchestrationAcceptedPlan) == 1
+        assert await count_rows(session, OrchestrationDecision) == 1
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("product_id", [None, "missing", "inaccessible"])
+    async def test_repository_bound_submission_rejects_invalid_product(self, session, app_with_router, product_id):
+        await seed_org(session, ORG_A, installation_ids=["12345"])
+        if product_id == "inaccessible":
+            session.add(
+                Product(
+                    id=product_id,
+                    tenant_id=ORG_A,
+                    name="Other",
+                    purpose="Other",
+                    intended_users=["team"],
+                    owner_user_id="someone-else",
+                    starting_point="running_product",
+                    created_by="someone-else",
+                )
+            )
+            await session.flush()
+        proposal = valid_proposal(product_id=product_id)
+        proposal.nodes[0].repository_identity = "demo/repo-a"
+        proposal.nodes[0].provider_repository_id = 1001
+
+        response = client_for(app_with_router, permitted=True).post(ROUTE, json=proposal.model_dump(mode="json"))
+
+        assert response.status_code == 422, response.text
+        assert await count_rows(session, OrchestrationFlow) == 0
+        assert await count_rows(session, OrchestrationAcceptedPlan) == 0
 
     @pytest.mark.asyncio
     async def test_submission_returns_201_with_a_flow_id(self, session, app_with_router):
@@ -514,7 +794,8 @@ class TestTenantIsolation:
         await seed_org(session, ORG_B, installation_ids=["999"])
         from src.auth.dependencies import get_current_user
 
-        app_with_router.dependency_overrides[get_current_user] = lambda: _token_context(ORG_B)
+        app_with_router.dependency_overrides[get_current_user] = lambda: _token_context(ORG_B, user_id="org-b-actor")
+        await seed_product(session, org_id=ORG_B, actor_id="org-b-actor")
         client = client_for(app_with_router, permitted=True)
 
         flow_id = client.post(ROUTE, json=valid_proposal(org_id=ORG_B).model_dump(mode="json")).json()["flow_id"]
@@ -708,6 +989,8 @@ class TestDispatchabilityIsVisibleAtSubmission:
         await seed_org(session, ORG_A, installation_ids=["12345"])
         client = client_for(app_with_router, permitted=True)
 
+        await persist_legacy_plan(session, routable_proposal(), ApprovalContext(org_id=ORG_A, actor_id=USER_ID, actor_role="org_admin"))
+        await session.commit()
         body = client.post(ROUTE, json=routable_proposal().model_dump(mode="json")).json()
 
         assert body["dispatchable"] is True
@@ -726,6 +1009,8 @@ class TestDispatchabilityIsVisibleAtSubmission:
         await seed_org(session, ORG_A, installation_ids=["12345"])
         client = client_for(app_with_router, permitted=True)
 
+        await persist_legacy_plan(session, routable_proposal(), ApprovalContext(org_id=ORG_A, actor_id=USER_ID, actor_role="org_admin"))
+        await session.commit()
         flow_id = client.post(ROUTE, json=routable_proposal().model_dump(mode="json")).json()["flow_id"]
 
         nodes = await submitted_flow_nodes(session, flow_id)
@@ -746,6 +1031,8 @@ class TestDispatchabilityIsVisibleAtSubmission:
         proposal = routable_proposal()
         proposal.nodes[0].issue_ref = None
 
+        await persist_legacy_plan(session, proposal, ApprovalContext(org_id=ORG_A, actor_id=USER_ID, actor_role="org_admin"))
+        await session.commit()
         body = client.post(ROUTE, json=proposal.model_dump(mode="json")).json()
 
         assert body["dispatchable"] is False
@@ -766,6 +1053,8 @@ class TestDispatchabilityIsVisibleAtSubmission:
         proposal = routable_proposal()
         proposal.nodes[1].issue_ref = None
 
+        await persist_legacy_plan(session, proposal, ApprovalContext(org_id=ORG_A, actor_id=USER_ID, actor_role="org_admin"))
+        await session.commit()
         body = client.post(ROUTE, json=proposal.model_dump(mode="json")).json()
 
         assert body["dispatchable"] is False
@@ -786,6 +1075,8 @@ class TestDispatchabilityIsVisibleAtSubmission:
         proposal = routable_proposal()
         proposal.nodes[0].issue_ref = "not-an-issue"
 
+        await persist_legacy_plan(session, proposal, ApprovalContext(org_id=ORG_A, actor_id=USER_ID, actor_role="org_admin"))
+        await session.commit()
         body = client.post(ROUTE, json=proposal.model_dump(mode="json")).json()
 
         assert body["dispatchable"] is False
@@ -806,6 +1097,8 @@ class TestDispatchabilityIsVisibleAtSubmission:
         proposal.nodes[0].issue_ref = None
         proposal.nodes[1].issue_ref = "not-an-issue"
 
+        await persist_legacy_plan(session, proposal, ApprovalContext(org_id=ORG_A, actor_id=USER_ID, actor_role="org_admin"))
+        await session.commit()
         body = client.post(ROUTE, json=proposal.model_dump(mode="json")).json()
 
         assert body["dispatchable"] is False
@@ -828,6 +1121,8 @@ class TestDispatchabilityIsVisibleAtSubmission:
         await seed_org(session, ORG_A, installation_ids=["12345"])
         client = client_for(app_with_router, permitted=True)
 
+        await persist_legacy_plan(session, routable_proposal(), ApprovalContext(org_id=ORG_A, actor_id=USER_ID, actor_role="org_admin"))
+        await session.commit()
         body = client.post(ROUTE, json=routable_proposal().model_dump(mode="json")).json()
 
         assert body["dispatchable"] is False
@@ -846,6 +1141,8 @@ class TestDispatchabilityIsVisibleAtSubmission:
         await seed_org(session, ORG_A, installation_ids=["12345"])
         client = client_for(app_with_router, permitted=True)
 
+        await persist_legacy_plan(session, routable_proposal(), ApprovalContext(org_id=ORG_A, actor_id=USER_ID, actor_role="org_admin"))
+        await session.commit()
         body = client.post(ROUTE, json=routable_proposal().model_dump(mode="json")).json()
 
         assert causes_of(body) == {"unknown_dispatch_repo"}
@@ -863,6 +1160,8 @@ class TestDispatchabilityIsVisibleAtSubmission:
 
         proposal = routable_proposal()
         proposal.nodes[0].issue_ref = None
+        await persist_legacy_plan(session, proposal, ApprovalContext(org_id=ORG_A, actor_id=USER_ID, actor_role="org_admin"))
+        await session.commit()
         body = client.post(ROUTE, json=proposal.model_dump(mode="json")).json()
 
         details = " ".join(cause["detail"] for cause in body["dispatch_blocked_causes"])
@@ -887,6 +1186,8 @@ class TestDispatchabilityIsVisibleAtSubmission:
         proposal = routable_proposal()
         proposal.nodes[0].issue_ref = None  # story: missing
         proposal.nodes[1].issue_ref = "not-an-issue"  # eval: malformed
+        await persist_legacy_plan(session, proposal, ApprovalContext(org_id=ORG_A, actor_id=USER_ID, actor_role="org_admin"))
+        await session.commit()
         body = client.post(ROUTE, json=proposal.model_dump(mode="json")).json()
 
         nodes = await submitted_flow_nodes(session, body["flow_id"])
@@ -901,6 +1202,8 @@ class TestDispatchabilityIsVisibleAtSubmission:
         await seed_org(session, ORG_A, installation_ids=["12345"])
         client = client_for(app_with_router, permitted=True)
 
+        await persist_legacy_plan(session, routable_proposal(), ApprovalContext(org_id=ORG_A, actor_id=USER_ID, actor_role="org_admin"))
+        await session.commit()
         body = client.post(ROUTE, json=routable_proposal().model_dump(mode="json")).json()
 
         assert body["dispatchable"] is True
@@ -911,6 +1214,8 @@ class TestDispatchabilityIsVisibleAtSubmission:
         await seed_org(session, ORG_A, installation_ids=[])
         client = client_for(app_with_router, permitted=True)
 
+        await persist_legacy_plan(session, routable_proposal(), ApprovalContext(org_id=ORG_A, actor_id=USER_ID, actor_role="org_admin"))
+        await session.commit()
         body = client.post(ROUTE, json=routable_proposal().model_dump(mode="json")).json()
 
         assert body["dispatchable"] is False
@@ -924,6 +1229,8 @@ class TestDispatchabilityIsVisibleAtSubmission:
         await seed_org(session, ORG_A, installation_ids=["12345", "67890"])
         client = client_for(app_with_router, permitted=True)
 
+        await persist_legacy_plan(session, routable_proposal(), ApprovalContext(org_id=ORG_A, actor_id=USER_ID, actor_role="org_admin"))
+        await session.commit()
         body = client.post(ROUTE, json=routable_proposal().model_dump(mode="json")).json()
 
         assert body["dispatchable"] is False
@@ -942,6 +1249,8 @@ class TestDispatchabilityIsVisibleAtSubmission:
         await seed_org(session, ORG_A, installation_ids=[])
         client = client_for(app_with_router, permitted=True)
 
+        await persist_legacy_plan(session, routable_proposal(), ApprovalContext(org_id=ORG_A, actor_id=USER_ID, actor_role="org_admin"))
+        await session.commit()
         body = client.post(ROUTE, json=routable_proposal().model_dump(mode="json")).json()
 
         assert body["dispatch_blocked_reason"] == (
@@ -978,7 +1287,7 @@ class TestDispatchabilityIsVisibleAtSubmission:
         await seed_org(session, ORG_A, installation_ids=["12345", "67890"])
         client = client_for(app_with_router, permitted=True)
 
-        proposal = routable_proposal()
+        proposal = routable_proposal(product_id=f"product-{ORG_A}")
         proposal.nodes[0].issue_ref = None
         proposal.nodes[1].issue_ref = "not-an-issue"
 
@@ -999,7 +1308,7 @@ class TestDispatchabilityIsVisibleAtSubmission:
         """
         await seed_org(session, ORG_A, installation_ids=[])
         client = client_for(app_with_router, permitted=True)
-        payload = routable_proposal().model_dump(mode="json")
+        payload = routable_proposal(product_id=f"product-{ORG_A}").model_dump(mode="json")
 
         first = client.post(ROUTE, json=payload)
         second = client.post(ROUTE, json=payload)

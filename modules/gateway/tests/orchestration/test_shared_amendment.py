@@ -27,6 +27,7 @@ from src.orchestration.models import (
 from src.orchestration.run_reports import OrchestrationRunReport
 from src.orchestration.shared_amendment import SharedAppendError, SharedAppendRequest, accept_shared_append, preview_shared_append
 from src.orchestration.state import ActorKind
+from tests.orchestration.legacy_plan import persist_legacy_plan
 from tests.orchestration.test_amend import address, approval, session, valid_proposal  # noqa: F401
 
 ROLE = "arn:aws:iam::123456789012:role/worker"
@@ -34,7 +35,7 @@ ROLE = "arn:aws:iam::123456789012:role/worker"
 
 @pytest.fixture
 async def appendable(session, approval, monkeypatch):  # noqa: F811
-    result = await compile_proposal(session, valid_proposal(), approval)
+    result = await persist_legacy_plan(session, valid_proposal(), approval)
     plan = await session.scalar(select(OrchestrationAcceptedPlan))
     now = datetime.now(UTC)
     policy = stamp_policy(
@@ -308,7 +309,7 @@ async def test_create_flow_http_resubmission_preserves_active_shared_plan(sessio
     node = await session.get(OrchestrationNode, ctx.nodes[address("story-a")])
     node.state, node.attempts = "running", 1
     await session.commit()
-    user = SimpleNamespace(org_id=ctx.actor.org_id, user_id=ctx.actor.actor_id)
+    user = SimpleNamespace(org_id=ctx.actor.org_id, user_id=ctx.actor.actor_id, cognito_username="")
     access = SimpleNamespace(check_permission=AsyncMock())
     app = FastAPI()
     app.include_router(routes.router)

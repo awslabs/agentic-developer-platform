@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from src.orchestration.decision_projection import projection_sql
 from src.orchestration.models import OrchestrationDecision
 from tests.migrations.conftest_postgres import downgrade, run_alembic, to_async_url, upgrade
-from tests.orchestration import test_list_flows as fixtures
+from tests.migrations.legacy_orchestration import seed_flow_node
 from tests.orchestration.decision_projection_fixture import apply_migration
 
 
@@ -23,8 +23,7 @@ async def test_existing_refusal_index_upgrade_recovery_and_safe_downgrade(pg_url
     connection.autocommit = True
     try:
         async with async_sessionmaker(engine, expire_on_commit=False)() as session:
-            flow = await fixtures.seed_flow(session, slug="repository-refusal-migration")
-            node = await fixtures.seed_node(session, flow, node_ref="eval", kind="eval")
+            flow, node = await seed_flow_node(session, slug="repository-refusal-migration", node_ref="eval", kind="eval")
             for number in range(2):
                 session.add(
                     OrchestrationDecision(

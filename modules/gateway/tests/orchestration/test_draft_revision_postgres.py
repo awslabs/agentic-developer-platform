@@ -14,6 +14,7 @@ from src.orchestration.models import OrchestrationFlow
 from src.orchestration.registration import register_draft_proposal
 from tests.migrations.conftest_postgres import pg_server, pg_url, to_async_url  # noqa: F401
 from tests.orchestration import test_registration as reg
+from tests.orchestration.product_fixture import seed_product
 from tests.orchestration.test_draft_revision import operator, request_for  # noqa: F401
 
 pytestmark = pytest.mark.integration
@@ -30,8 +31,9 @@ async def database(pg_url, registrar, operator):  # noqa: F811
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as db:
         await reg.seed_org(db)
-        await reg.seed_principal(db, org_id=reg.ORG_A, role=AdminRole.ORG_ADMIN.value)
-        authored = reg.gateless_proposal()
+        user_id = await reg.seed_principal(db, org_id=reg.ORG_A, role=AdminRole.ORG_ADMIN.value)
+        await seed_product(db, org_id=reg.ORG_A, actor_id=reg.HUMAN_USER_ID, user_id=user_id)
+        authored = reg.gateless_proposal(product_id=f"product-{reg.ORG_A}")
         result, _ = await register_draft_proposal(db, authored, registrar)
         await db.commit()
         request = request_for((result, authored))

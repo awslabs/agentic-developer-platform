@@ -157,7 +157,7 @@ from .dispatch import DispatchStatus, dispatch_node
 from .flow_execution import flow_is_paused
 from .genesis import APPROVAL_DECISION_KINDS, EngineGenesis, GenesisRefusedError, resolve_engine_genesis
 from .handoff import HANDOFF_RECEIPT_CONTRACT_VERSION
-from .models import DecisionKind, NodeKind, OrchestrationDecision, OrchestrationFlow, OrchestrationNode
+from .models import DecisionKind, NodeKind, OrchestrationAcceptedPlan, OrchestrationDecision, OrchestrationFlow, OrchestrationNode
 from .policy_admission import authorize_node_dispatch
 from .state import ActorKind, NodeState
 
@@ -1556,6 +1556,17 @@ class _ExecutionAdmission:
 _NO_POLICY = _ExecutionAdmission(kind=AdmissionKind.NO_POLICY)
 
 
+async def product_binding_pending_verification(session: AsyncSession, *, org_id: str, flow_id: str) -> bool:
+    plan_document = await session.scalar(
+        select(OrchestrationAcceptedPlan.plan_document).where(
+            OrchestrationAcceptedPlan.org_id == org_id,
+            OrchestrationAcceptedPlan.flow_id == flow_id,
+            OrchestrationAcceptedPlan.superseded_at.is_(None),
+        )
+    )
+    return plan_document is not None and plan_document.get("product_id") is not None
+
+
 def _admission_refused(code: str, *, owner: str, required_input: str, detail: str) -> _ExecutionAdmission:
     return _ExecutionAdmission(
         kind=AdmissionKind.REFUSED,
@@ -1805,6 +1816,9 @@ async def _dispatch_one(session, node, *, config, report) -> None:
     # Capture scalar identity before any savepoint rollback expires the ORM node.
     node_id, org_id, flow_id = node.id, node.org_id, node.flow_id
     if await flow_is_paused(session, org_id=org_id, flow_id=flow_id, lock=True):
+        return
+    if await product_binding_pending_verification(session, org_id=org_id, flow_id=flow_id):
+        report.record(org_id, "undispatchable")
         return
     inputs = await load_in_force_policy(session, org_id=org_id, flow_id=flow_id)
     scope = {

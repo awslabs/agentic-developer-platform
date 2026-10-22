@@ -21,6 +21,7 @@ from src.orchestration.proposal import (
     NamedInputPrerequisite,
     ProposedEdge,
     ProposedNode,
+    RepositoryConnection,
     Violation,
     split_address,
     validate_proposal,
@@ -64,6 +65,17 @@ def rules(violations: list[Violation]) -> set[str]:
 
 
 class TestNodeMetadata:
+    @pytest.mark.parametrize("selector", [{"provider": "gitlab", "installation_id": 1}, {"provider": "github", "installation_id": 0}])
+    def test_repository_connection_selector_refuses_unsupported_or_missing_authority(self, selector):
+        with pytest.raises(ValidationError):
+            ProposedNode(address=address("story-a"), kind="story", title="Story A", repository_connection=selector)
+
+    def test_repository_connection_serializes_only_when_present(self):
+        proposal = make_proposal()
+        assert "repository_connection" not in proposal.model_dump(mode="json")["nodes"][0]
+        proposal.nodes[0].repository_connection = RepositoryConnection(provider="github", installation_id=901)
+        assert proposal.model_dump(mode="json")["nodes"][0]["repository_connection"] == {"provider": "github", "installation_id": 901}
+
     def test_optional_lineage_and_labels_round_trip_without_changing_legacy_documents(self):
         baseline = make_proposal()
         assert "lineage" not in baseline.model_dump()["nodes"][0]
@@ -428,6 +440,41 @@ class TestRule6SameIssueOrdering:
         only at the eval, so nothing decides which of them runs first."""
         violations = validate_proposal(self._wave("5127", "5127", self._to_eval()))
         assert "unordered_same_issue" in rules(violations)
+
+    def test_same_number_in_distinct_repositories_is_independent(self):
+        proposal = self._wave("42", "#42", self._to_eval())
+        proposal.nodes[0].repository_identity = "example/repo-a"
+        proposal.nodes[0].provider_repository_id = 101
+        proposal.nodes[1].repository_identity = "example/repo-b"
+        proposal.nodes[1].provider_repository_id = 202
+
+        assert validate_proposal(proposal) == []
+
+    def test_same_repository_id_rejects_unordered_work_even_after_rename(self):
+        proposal = self._wave("42", "#42", self._to_eval())
+        proposal.nodes[0].repository_identity = "example/old-name"
+        proposal.nodes[0].provider_repository_id = 101
+        proposal.nodes[1].repository_identity = "example/new-name"
+        proposal.nodes[1].provider_repository_id = 101
+
+        violations = [violation for violation in validate_proposal(proposal) if violation.rule == "unordered_same_issue"]
+        assert len(violations) == 1
+        assert violations[0].where == f"{address('story-a')} | {address('story-b')}"
+
+    def test_same_repository_id_allows_reachable_follow_up(self):
+        proposal = self._wave(
+            "42",
+            "#42",
+            [
+                ProposedEdge(from_address=address("story-a"), to_address=address("story-b")),
+                ProposedEdge(from_address=address("story-b"), to_address=address("eval")),
+            ],
+        )
+        for node in proposal.nodes[:2]:
+            node.repository_identity = "example/repo-a"
+            node.provider_repository_id = 101
+
+        assert validate_proposal(proposal) == []
 
     def test_the_violation_names_both_unordered_nodes_and_the_issue(self):
         """An author fixing this needs to know which two nodes to sequence."""

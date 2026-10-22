@@ -42,13 +42,14 @@ from sqlalchemy.pool import StaticPool
 
 from src.orchestration.amend import AmendmentContext, FlowNotFoundError, amend_plan
 from src.orchestration.amendment_impact import assess_amendment
-from src.orchestration.compile import ApprovalContext, ProposalRejectedError, compile_proposal
+from src.orchestration.compile import ApprovalContext, ProposalRejectedError
 from src.orchestration.execution_policy import Action, ExecutionPolicy, PolicyLimits
 from src.orchestration.models import OrchestrationEdge, OrchestrationNode, OrchestrationWorkClaim
 from src.orchestration.proposal import LoopProposal, ProposedEdge, ProposedNode
 from src.orchestration.repository import OrchestrationRepository
 from src.orchestration.state import ActorKind, NodeState
 from src.shared.models.base import Base
+from tests.orchestration.legacy_plan import persist_legacy_plan
 
 ORG_A = "org-alpha"
 ORG_B = "org-beta"
@@ -149,7 +150,7 @@ def dropping(*refs: str) -> LoopProposal:
 
 async def accepted_flow(session, approval, proposal: LoopProposal | None = None) -> str:
     """Compile a plan into force and return its flow id."""
-    result = await compile_proposal(session, proposal or base_plan(), approval)
+    result = await persist_legacy_plan(session, proposal or base_plan(), approval)
     await session.commit()
     return result.flow_id
 

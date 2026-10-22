@@ -498,9 +498,13 @@ async def test_service_actor_cannot_revise(session, draft, registrar):
 
 async def test_revised_gate_accepts_only_the_new_hash(session, draft, operator, access):
     from src.orchestration.adapters.github_comments import InputPath, apply_gate_answer_for_context
+    from tests.orchestration.product_fixture import seed_product
 
-    await reg.seed_principal(session, org_id=reg.ORG_A, role=AdminRole.ORG_ADMIN.value)
-    result, _ = await save(session, draft, operator)
+    user_id = await reg.seed_principal(session, org_id=reg.ORG_A, role=AdminRole.ORG_ADMIN.value)
+    await seed_product(session, org_id=reg.ORG_A, actor_id=reg.HUMAN_USER_ID, user_id=user_id)
+    request = request_for(draft)
+    request.proposal.product_id = f"product-{reg.ORG_A}"
+    result, _ = await save(session, draft, operator, request)
     gate = (await reg.nodes_by_ref(session))["accept"]
     context = reg.token_context(reg.ORG_A, user_id=reg.HUMAN_USER_ID, account_type="human")
     stale = await apply_gate_answer_for_context(

@@ -1,0 +1,737 @@
+{
+  "version": 2,
+  "issue": 8395,
+  "updated_at": "2026-10-22T01:15:51.879Z",
+  "node_address": "product-epic-delivery-8394/epic-8394/s01-foundation-build/mr-01",
+  "flow_id": "16f14ba1-5fe2-4b3b-9b77-0dd7bf2daf5f",
+  "plan": [
+    {
+      "id": "identity",
+      "title": "Keep Product and story identities in accepted flows",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "ordering",
+      "title": "Reject duplicate unordered work without conflating repositories",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "amendments",
+      "title": "Keep accepted bindings stable through amendments and retries",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "compatibility",
+      "title": "Upgrade schema without changing legacy work",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "entrypoints",
+      "title": "Prove each scenario through its real entry point",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-04-c1",
+        "SCN-04-t1"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "repairs",
+      "title": "Repair binding protection and validation failures",
+      "status": "done",
+      "taskIds": [
+        "repair-F1",
+        "repair-F2",
+        "repair-F3",
+        "repair-F4",
+        "repair-preflight",
+        "repair-CI"
+      ],
+      "completed": 6,
+      "total": 6
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Persist accessible Product and repository-qualified stories in accepted flows",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation retained; affected acceptance tests pass.",
+      "planStep": {
+        "id": "identity",
+        "title": "Keep Product and story identities in accepted flows"
+      },
+      "commits": [
+        "eabbbc4"
+      ],
+      "started_at": "2026-10-21T23:10:16.565Z",
+      "finished_at": "2026-10-21T23:15:34.936Z",
+      "run_id": "orch:3c85170b-3aff-5a4e-824d-b077cf5f79c2",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation retained; affected acceptance tests pass."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire acceptance, accepted JSON and flow/node projections together",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "API-to-database behavior revalidated.",
+      "planStep": {
+        "id": "identity",
+        "title": "Keep Product and story identities in accepted flows"
+      },
+      "started_at": "2026-10-21T23:15:34.936Z",
+      "finished_at": "2026-10-21T23:15:34.936Z",
+      "run_id": "orch:3c85170b-3aff-5a4e-824d-b077cf5f79c2",
+      "attempt": 1,
+      "checkpoint_note": "API-to-database behavior revalidated."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run Product/flow API-to-database integration fixtures with two repositories",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Product and repository identity fixtures pass in the affected-suite run.",
+      "planStep": {
+        "id": "identity",
+        "title": "Keep Product and story identities in accepted flows"
+      },
+      "started_at": "2026-10-21T23:15:34.936Z",
+      "finished_at": "2026-10-21T23:15:34.936Z",
+      "run_id": "orch:3c85170b-3aff-5a4e-824d-b077cf5f79c2",
+      "attempt": 1,
+      "checkpoint_note": "Product and repository identity fixtures pass in the affected-suite run."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject missing, unknown and inaccessible Products at acceptance",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "repair-F2"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_draft_product_approval.py"
+      ],
+      "note": "Creation checks and new bound/unbound approval refusals pass, including inaccessible, archived, and cross-tenant Products with no state mutation.",
+      "planStep": {
+        "id": "identity",
+        "title": "Keep Product and story identities in accepted flows"
+      },
+      "started_at": "2026-10-21T23:15:34.936Z",
+      "finished_at": "2026-10-21T23:15:34.936Z",
+      "run_id": "orch:3c85170b-3aff-5a4e-824d-b077cf5f79c2",
+      "attempt": 1,
+      "checkpoint_note": "Creation checks and new bound/unbound approval refusals pass, including inaccessible, archived, and cross-tenant Products with no state mutation."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Qualify duplicate-work detection by repository and reachable ordering",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation retained; merged proposal behavior and API regressions pass.",
+      "planStep": {
+        "id": "ordering",
+        "title": "Reject duplicate unordered work without conflating repositories"
+      },
+      "started_at": "2026-10-21T23:15:34.936Z",
+      "finished_at": "2026-10-21T23:16:51.668Z",
+      "run_id": "orch:3c85170b-3aff-5a4e-824d-b077cf5f79c2",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation retained; merged proposal behavior and API regressions pass."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run proposal/API tests for ordered same-repository and independent cross-repository stories",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Proposal and flow API cases pass.",
+      "planStep": {
+        "id": "ordering",
+        "title": "Reject duplicate unordered work without conflating repositories"
+      },
+      "commits": [
+        "5f6e3cc"
+      ],
+      "started_at": "2026-10-21T23:16:51.668Z",
+      "finished_at": "2026-10-21T23:16:51.668Z",
+      "run_id": "orch:3c85170b-3aff-5a4e-824d-b077cf5f79c2",
+      "attempt": 1,
+      "checkpoint_note": "Proposal and flow API cases pass."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject unordered duplicate repository-and-issue pairs",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Refusal and no-write assertions pass.",
+      "planStep": {
+        "id": "ordering",
+        "title": "Reject duplicate unordered work without conflating repositories"
+      },
+      "started_at": "2026-10-21T23:16:51.668Z",
+      "finished_at": "2026-10-21T23:16:51.668Z",
+      "run_id": "orch:3c85170b-3aff-5a4e-824d-b077cf5f79c2",
+      "attempt": 1,
+      "checkpoint_note": "Refusal and no-write assertions pass."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Preserve Product identity and refuse started Product or repository retargeting",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing protections retained; legacy claims now also protect stories whose accepted repository ID is absent.",
+      "planStep": {
+        "id": "amendments",
+        "title": "Keep accepted bindings stable through amendments and retries"
+      },
+      "commits": [
+        "3b3e3ef"
+      ],
+      "started_at": "2026-10-21T23:16:51.668Z",
+      "finished_at": "2026-10-21T23:23:46.205Z",
+      "run_id": "orch:3c85170b-3aff-5a4e-824d-b077cf5f79c2",
+      "attempt": 1,
+      "checkpoint_note": "Existing protections retained; legacy claims now also protect stories whose accepted repository ID is absent."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Synchronize amendment preview, acceptance and projection updates",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Preview and acceptance share the corrected reservation classification.",
+      "planStep": {
+        "id": "amendments",
+        "title": "Keep accepted bindings stable through amendments and retries"
+      },
+      "started_at": "2026-10-21T23:23:46.205Z",
+      "finished_at": "2026-10-21T23:23:46.205Z",
+      "run_id": "orch:3c85170b-3aff-5a4e-824d-b077cf5f79c2",
+      "attempt": 1,
+      "checkpoint_note": "Preview and acceptance share the corrected reservation classification."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run amendment/resume fixtures for untouched changes and stable Product rename",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Amendment, retry, rename, preflight-gate, and continuation regressions pass.",
+      "planStep": {
+        "id": "amendments",
+        "title": "Keep accepted bindings stable through amendments and retries"
+      },
+      "started_at": "2026-10-21T23:23:46.205Z",
+      "finished_at": "2026-10-21T23:23:46.205Z",
+      "run_id": "orch:3c85170b-3aff-5a4e-824d-b077cf5f79c2",
+      "attempt": 1,
+      "checkpoint_note": "Amendment, retry, rename, preflight-gate, and continuation regressions pass."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Refuse reserved, claimed and PR-bound retargets without mutation",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "repair-F1",
+        "repair-F3"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_binding_acceptance_repairs.py"
+      ],
+      "note": "Reservation cases and missing-repository-ID claim regressions pass through creation and amendment. Unrelated tenant, flow, issue, and known-repository claims remain non-blocking.",
+      "planStep": {
+        "id": "amendments",
+        "title": "Keep accepted bindings stable through amendments and retries"
+      },
+      "started_at": "2026-10-21T23:23:46.205Z",
+      "finished_at": "2026-10-21T23:23:46.205Z",
+      "run_id": "orch:3c85170b-3aff-5a4e-824d-b077cf5f79c2",
+      "attempt": 1,
+      "checkpoint_note": "Reservation cases and missing-repository-ID claim regressions pass through creation and amendment. Unrelated tenant, flow, issue, and known-repository claims remain non-blocking."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Add nullable indexed projections and preserve legacy serialization",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing schema changes retained; real PostgreSQL migration and legacy serialization checks pass.",
+      "planStep": {
+        "id": "compatibility",
+        "title": "Upgrade schema without changing legacy work"
+      },
+      "commits": [
+        "36b7775"
+      ],
+      "started_at": "2026-10-22T00:44:34.242Z",
+      "finished_at": "2026-10-22T00:44:34.242Z",
+      "run_id": "4d1d20f2-5870-5db8-8a51-6aa5ceecdff3",
+      "attempt": 2,
+      "checkpoint_note": "Existing schema changes retained; real PostgreSQL migration and legacy serialization checks pass."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run PostgreSQL migration fixtures for nullable flow and node projections",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_124_flow_product_repo.py"
+      ],
+      "note": "All four migration cases passed locally, including the actual PostgreSQL upgrade. Published-revision verification remains with the operator.",
+      "planStep": {
+        "id": "compatibility",
+        "title": "Upgrade schema without changing legacy work"
+      },
+      "started_at": "2026-10-22T00:44:34.242Z",
+      "finished_at": "2026-10-22T00:44:34.242Z",
+      "run_id": "4d1d20f2-5870-5db8-8a51-6aa5ceecdff3",
+      "attempt": 1,
+      "checkpoint_note": "All four migration cases passed locally, including the actual PostgreSQL upgrade. Published-revision verification remains with the operator."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Retry literal legacy fixtures without changing bytes, hashes or decision identities",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "repair-F4"
+      ],
+      "files": [],
+      "note": "Literal legacy hashes, accepted documents, decision identities, and repository-bound retry assertions pass.",
+      "planStep": {
+        "id": "compatibility",
+        "title": "Upgrade schema without changing legacy work"
+      },
+      "started_at": "2026-10-21T23:28:15.101Z",
+      "finished_at": "2026-10-21T23:28:15.101Z",
+      "run_id": "orch:3c85170b-3aff-5a4e-824d-b077cf5f79c2",
+      "attempt": 1,
+      "checkpoint_note": "Literal legacy hashes, accepted documents, decision identities, and repository-bound retry assertions pass."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Integrate accepted identity into the actual flow API path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/dispatch_pass.py",
+        "modules/gateway/src/orchestration/routes.py"
+      ],
+      "note": "Existing Product-bound repository-verification hold retained.",
+      "planStep": {
+        "id": "entrypoints",
+        "title": "Prove each scenario through its real entry point"
+      },
+      "commits": [
+        "823f655"
+      ],
+      "started_at": "2026-10-21T23:28:15.101Z",
+      "finished_at": "2026-10-21T23:31:47.760Z",
+      "run_id": "orch:3c85170b-3aff-5a4e-824d-b077cf5f79c2",
+      "attempt": 1,
+      "checkpoint_note": "Existing Product-bound repository-verification hold retained."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run automatic-integration flow API identity scenario",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Flow API and dispatch hold-versus-legacy assertions pass.",
+      "planStep": {
+        "id": "entrypoints",
+        "title": "Prove each scenario through its real entry point"
+      },
+      "started_at": "2026-10-21T23:31:47.760Z",
+      "finished_at": "2026-10-21T23:31:47.760Z",
+      "run_id": "orch:3c85170b-3aff-5a4e-824d-b077cf5f79c2",
+      "attempt": 1,
+      "checkpoint_note": "Flow API and dispatch hold-versus-legacy assertions pass."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Integrate duplicate-work validation into flow acceptance",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Authoritative compiler validation retained.",
+      "planStep": {
+        "id": "entrypoints",
+        "title": "Prove each scenario through its real entry point"
+      },
+      "started_at": "2026-10-21T23:31:47.760Z",
+      "finished_at": "2026-10-21T23:33:50.967Z",
+      "run_id": "orch:3c85170b-3aff-5a4e-824d-b077cf5f79c2",
+      "attempt": 1,
+      "checkpoint_note": "Authoritative compiler validation retained."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run automatic-integration duplicate-work scenario",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "API ordering and repository scenarios pass.",
+      "planStep": {
+        "id": "entrypoints",
+        "title": "Prove each scenario through its real entry point"
+      },
+      "commits": [
+        "3139707"
+      ],
+      "started_at": "2026-10-21T23:33:50.967Z",
+      "finished_at": "2026-10-21T23:33:50.967Z",
+      "run_id": "orch:3c85170b-3aff-5a4e-824d-b077cf5f79c2",
+      "attempt": 1,
+      "checkpoint_note": "API ordering and repository scenarios pass."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Integrate started-binding protection into real amendment entry points",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Creation, preview, and amendment paths use the corrected claim protection.",
+      "planStep": {
+        "id": "entrypoints",
+        "title": "Prove each scenario through its real entry point"
+      },
+      "started_at": "2026-10-21T23:33:50.967Z",
+      "finished_at": "2026-10-21T23:37:45.528Z",
+      "run_id": "orch:3c85170b-3aff-5a4e-824d-b077cf5f79c2",
+      "attempt": 1,
+      "checkpoint_note": "Creation, preview, and amendment paths use the corrected claim protection."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run automatic-integration amendment and resume scenario",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "HTTP amendment, reservation, continuation, and engine-execution regressions pass.",
+      "planStep": {
+        "id": "entrypoints",
+        "title": "Prove each scenario through its real entry point"
+      },
+      "commits": [
+        "9b35193"
+      ],
+      "started_at": "2026-10-21T23:37:45.528Z",
+      "finished_at": "2026-10-21T23:37:45.528Z",
+      "run_id": "orch:3c85170b-3aff-5a4e-824d-b077cf5f79c2",
+      "attempt": 1,
+      "checkpoint_note": "HTTP amendment, reservation, continuation, and engine-execution regressions pass."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Integrate nullable projections into legacy readers and retry paths",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completed reader work retained; legacy retry behavior remains unchanged.",
+      "planStep": {
+        "id": "entrypoints",
+        "title": "Prove each scenario through its real entry point"
+      },
+      "commits": [
+        "7ab8f77"
+      ],
+      "started_at": "2026-10-21T23:37:45.528Z",
+      "finished_at": "2026-10-21T23:40:59.019Z",
+      "run_id": "orch:3c85170b-3aff-5a4e-824d-b077cf5f79c2",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed reader work retained; legacy retry behavior remains unchanged."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run automatic-integration legacy upgrade and retry scenario",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Legacy retry and real PostgreSQL migration cases pass; prior reader-test completion retained.",
+      "planStep": {
+        "id": "entrypoints",
+        "title": "Prove each scenario through its real entry point"
+      },
+      "started_at": "2026-10-21T23:40:59.019Z",
+      "finished_at": "2026-10-21T23:40:59.019Z",
+      "run_id": "orch:3c85170b-3aff-5a4e-824d-b077cf5f79c2",
+      "attempt": 1,
+      "checkpoint_note": "Legacy retry and real PostgreSQL migration cases pass; prior reader-test completion retained."
+    },
+    {
+      "id": "repair-F1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Prevent creation from retargeting reserved work",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/src/orchestration/compile.py",
+        "modules/gateway/tests/orchestration/test_binding_acceptance_repairs.py"
+      ],
+      "note": "Existing repair retained and regression-tested; exact reserved-work retries still succeed.",
+      "planStep": {
+        "id": "repairs",
+        "title": "Repair binding protection and validation failures"
+      },
+      "started_at": "2026-10-22T00:44:34.242Z",
+      "finished_at": "2026-10-22T00:44:34.242Z",
+      "run_id": "4d1d20f2-5870-5db8-8a51-6aa5ceecdff3",
+      "attempt": 1,
+      "checkpoint_note": "Existing repair retained and regression-tested; exact reserved-work retries still succeed."
+    },
+    {
+      "id": "repair-F2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Require Product access for new execution acceptance",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/src/orchestration/compile.py",
+        "modules/gateway/src/orchestration/amend.py",
+        "modules/gateway/src/orchestration/amendment_impact.py",
+        "modules/gateway/src/orchestration/adapters/github_comments.py",
+        "modules/gateway/src/orchestration/controls.py",
+        "modules/gateway/tests/orchestration/test_draft_product_approval.py"
+      ],
+      "note": "Closed the fresh-draft gate bypass. Product access is checked under the flow lock before approval writes; dashboard and GitHub command refusals are handled normally. Incomplete drafts, legacy approvals, rejection, and bound replay remain supported.",
+      "planStep": {
+        "id": "repairs",
+        "title": "Repair binding protection and validation failures"
+      },
+      "started_at": "2026-10-22T00:44:34.242Z",
+      "finished_at": "2026-10-22T00:44:34.242Z",
+      "run_id": "4d1d20f2-5870-5db8-8a51-6aa5ceecdff3",
+      "attempt": 1,
+      "checkpoint_note": "Closed the fresh-draft gate bypass. Product access is checked under the flow lock before approval writes; dashboard and GitHub command refusals are handled normally. Incomplete drafts, legacy approvals, rejection, and bound replay remain supported."
+    },
+    {
+      "id": "repair-F3",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Protect claimed legacy work using accepted repository identity",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/src/orchestration/amend.py",
+        "modules/gateway/tests/orchestration/test_binding_acceptance_repairs.py"
+      ],
+      "note": "When accepted repository identity is unknown, flow-owned claims conservatively match the issue number. Known repository identities retain exact matching. Refusal, no-mutation, and isolation regressions pass.",
+      "planStep": {
+        "id": "repairs",
+        "title": "Repair binding protection and validation failures"
+      },
+      "started_at": "2026-10-22T00:44:34.242Z",
+      "finished_at": "2026-10-22T00:44:34.242Z",
+      "run_id": "4d1d20f2-5870-5db8-8a51-6aa5ceecdff3",
+      "attempt": 1,
+      "checkpoint_note": "When accepted repository identity is unknown, flow-owned claims conservatively match the issue number. Known repository identities retain exact matching. Refusal, no-mutation, and isolation regressions pass."
+    },
+    {
+      "id": "repair-F4",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Preserve identical repository-bound legacy retries",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-t2"
+      ],
+      "files": [
+        "modules/gateway/src/orchestration/compile.py",
+        "modules/gateway/tests/orchestration/test_binding_acceptance_repairs.py"
+      ],
+      "note": "Existing repair retained; HTTP retry still preserves hash, version, document bytes, and decision identity.",
+      "planStep": {
+        "id": "repairs",
+        "title": "Repair binding protection and validation failures"
+      },
+      "started_at": "2026-10-22T00:44:34.242Z",
+      "finished_at": "2026-10-22T00:44:34.242Z",
+      "run_id": "4d1d20f2-5870-5db8-8a51-6aa5ceecdff3",
+      "attempt": 1,
+      "checkpoint_note": "Existing repair retained; HTTP retry still preserves hash, version, document bytes, and decision identity."
+    },
+    {
+      "id": "repair-preflight",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Separate preflight progress from execution reservation",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/src/orchestration/amend.py",
+        "modules/gateway/src/orchestration/amendment_impact.py",
+        "modules/gateway/tests/orchestration/test_binding_acceptance_repairs.py"
+      ],
+      "note": "Existing repair retained; passed preflight gates permit normal Product amendment while protected node-definition changes remain refused.",
+      "planStep": {
+        "id": "repairs",
+        "title": "Repair binding protection and validation failures"
+      },
+      "started_at": "2026-10-22T00:44:34.242Z",
+      "finished_at": "2026-10-22T00:44:34.242Z",
+      "run_id": "4d1d20f2-5870-5db8-8a51-6aa5ceecdff3",
+      "attempt": 1,
+      "checkpoint_note": "Existing repair retained; passed preflight gates permit normal Product amendment while protected node-definition changes remain refused."
+    },
+    {
+      "id": "repair-CI",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Restore migration, legacy, and concurrency fixture coverage",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "repair-F1",
+        "repair-F2",
+        "repair-F3",
+        "repair-F4",
+        "repair-preflight"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations",
+        "modules/gateway/tests/orchestration"
+      ],
+      "note": "Fresh-approval fixtures now provide accessible Products; legacy and dispatch fixtures retain explicit prior acceptance without weakening assertions. Validation passed: 614 affected-suite tests, 37 PostgreSQL/concurrency/migration tests, and 158 focused tests after the final refusal change. No skips. Final-head CI remains controller-owned.",
+      "planStep": {
+        "id": "repairs",
+        "title": "Repair binding protection and validation failures"
+      },
+      "started_at": "2026-10-22T00:44:34.242Z",
+      "finished_at": "2026-10-22T00:44:34.242Z",
+      "run_id": "4d1d20f2-5870-5db8-8a51-6aa5ceecdff3",
+      "attempt": 1,
+      "checkpoint_note": "Fresh-approval fixtures now provide accessible Products; legacy and dispatch fixtures retain explicit prior acceptance without weakening assertions. Validation passed: 614 affected-suite tests, 37 PostgreSQL/concurrency/migration tests, and 158 focused tests after the final refusal change. No skips. Final-head CI remains controller-owned."
+    }
+  ]
+}

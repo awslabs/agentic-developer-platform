@@ -195,6 +195,7 @@ class OrchestrationRepository:
         slug: str,
         title: str,
         intent_ref: str | None = None,
+        product_id: str | None = None,
         description: str | None = None,
         design_history: dict | None = None,
     ) -> OrchestrationFlow:
@@ -234,6 +235,7 @@ class OrchestrationRepository:
             slug=slug,
             title=title,
             intent_ref=intent_ref,
+            product_id=product_id,
             description=description,
             design_history=design_history,
         )

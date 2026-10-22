@@ -54,6 +54,7 @@ from src.orchestration.shared_retry import RetryIncreaseError, RetryIncreaseRequ
 from src.orchestration.shared_window import WindowRenewalRequest, accept_window_renewal, preview_window_renewal
 from src.shared.models.base import Base
 from tests.migrations.conftest_postgres import pg_server, pg_url, to_async_url  # noqa: F401
+from tests.orchestration.legacy_plan import persist_legacy_plan
 from tests.orchestration.test_amend import address, approval, valid_proposal  # noqa: F401
 from tests.orchestration.test_policy_admission import _limits, _policy
 from tests.orchestration.test_shared_amendment import appendable, preview  # noqa: F401
@@ -89,7 +90,7 @@ async def session(pg_url):  # noqa: F811
 async def test_receipt_survives_compatible_amendment(session, approval):  # noqa: F811
     policy = _policy()
     proposal = valid_proposal(execution_policy=policy)
-    compiled = await compile_proposal(session, proposal, approval)
+    compiled = await persist_legacy_plan(session, proposal, approval)
     base = await session.scalar(select(OrchestrationAcceptedPlan).where(OrchestrationAcceptedPlan.flow_id == compiled.flow_id))
     accepted = base.plan_document["execution_policy"]
     budget = OrchestrationDecision(
@@ -169,7 +170,7 @@ async def test_receipt_survives_compatible_amendment(session, approval):  # noqa
 async def test_accepted_receipts_reach_readers_after_content_amendment(session, approval, monkeypatch):  # noqa: F811
     policy = _policy()
     proposal = valid_proposal(execution_policy=policy)
-    compiled = await compile_proposal(session, proposal, approval)
+    compiled = await persist_legacy_plan(session, proposal, approval)
     plan = await session.scalar(select(OrchestrationAcceptedPlan).where(OrchestrationAcceptedPlan.flow_id == compiled.flow_id))
     actor = replace(approval, actor_role="platform_admin")
     meter = AsyncMock(return_value=SimpleNamespace(total_usd=Decimal("0")))
@@ -274,7 +275,7 @@ async def test_receipt_dispositions_at_lineage_boundary(session, approval, monke
         AsyncMock(return_value=SimpleNamespace(total_usd=Decimal("0"))),
     )
     proposal = valid_proposal(execution_policy=_policy())
-    compiled = await compile_proposal(session, proposal, approval)
+    compiled = await persist_legacy_plan(session, proposal, approval)
     actor = replace(approval, actor_role="platform_admin")
     request = BudgetIncreaseRequest(
         expected_plan_version=1,
@@ -346,7 +347,7 @@ async def test_amendment_uses_preserved_window_expiry(session, approval, monkeyp
     original_expiry = fixed + timedelta(minutes=15)
     renewed_expiry = fixed + timedelta(hours=2)
     proposal = valid_proposal(execution_policy=_policy(expires_at=original_expiry))
-    compiled = await compile_proposal(session, proposal, approval)
+    compiled = await persist_legacy_plan(session, proposal, approval)
     session.add(
         OrchestrationDecision(
             org_id=approval.org_id,
@@ -417,7 +418,7 @@ async def test_amendment_uses_preserved_window_expiry(session, approval, monkeyp
 async def test_amendment_reports_dropped_receipts(session, approval, change, reason):  # noqa: F811
     original = _policy()
     proposal = valid_proposal(execution_policy=original)
-    compiled = await compile_proposal(session, proposal, approval)
+    compiled = await persist_legacy_plan(session, proposal, approval)
     base = await session.scalar(select(OrchestrationAcceptedPlan).where(OrchestrationAcceptedPlan.flow_id == compiled.flow_id))
     budget = OrchestrationDecision(
         org_id=approval.org_id,
@@ -511,7 +512,7 @@ async def test_amendment_reports_dropped_receipts(session, approval, change, rea
 async def test_amendment_and_increase_share_flow_lock(session, approval, monkeypatch, first, kind):  # noqa: F811
     policy = _policy()
     proposal = valid_proposal(execution_policy=policy)
-    compiled = await compile_proposal(session, proposal, approval)
+    compiled = await persist_legacy_plan(session, proposal, approval)
     base = await session.scalar(select(OrchestrationAcceptedPlan).where(OrchestrationAcceptedPlan.flow_id == compiled.flow_id))
     actor = replace(approval, actor_role="platform_admin")
     monkeypatch.setattr(
@@ -610,7 +611,7 @@ async def test_four_receipts_cross_two_amendments_without_renewing_expiry(sessio
     )
     policy = _policy(expires_at=fixed + timedelta(minutes=15))
     proposal = valid_proposal(execution_policy=policy)
-    compiled = await compile_proposal(session, proposal, approval)
+    compiled = await persist_legacy_plan(session, proposal, approval)
     base = await session.scalar(select(OrchestrationAcceptedPlan).where(OrchestrationAcceptedPlan.flow_id == compiled.flow_id))
     session.add(
         OrchestrationDecision(
