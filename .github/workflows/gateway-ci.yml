@@ -388,10 +388,11 @@ jobs:
           # (checkout + Setup Python + pip install, paid per shard regardless) --
           # so do not keep raising this expecting the same return.
           SHARD_ARGS: --splits 8 --group ${{ matrix.shard }}
-          # -n 4 is pinned to the runner's 4-CPU limit (arc-runner/main.tf). Do
-          # NOT use `-n auto`: nproc inside the pod reports the NODE's 32 cores,
-          # not the cgroup limit, so auto would spawn 32 workers on 4 CPUs and
-          # run SLOWER than this. If that limit changes, change this with it.
+          # PR runs use four workers within the runner's 4-CPU limit. Main also
+          # collects coverage; four coverage workers exceeded its 8-GiB memory
+          # limit and killed the runner (run 39686708419). Keep all eight shards
+          # and coverage, but use two workers per shard for that heavier mode.
+          # Do NOT use `-n auto`: nproc reports the node's CPUs, not pod limits.
           #
           # `--dist loadfile` is REQUIRED, not a tuning choice. It keeps every
           # test in a file on one worker. Parts of tests/cli depend on state that
@@ -402,7 +403,7 @@ jobs:
           # tests/cli at -n 4: default dist = 9 failures, loadfile = 6 (the same
           # 6 that fail serially, i.e. no parallelism-induced failures).
           # Removing loadfile silently reintroduces ~9 phantom failures.
-          XDIST_ARGS: -n 4 --dist loadfile
+          XDIST_ARGS: ${{ github.ref == 'refs/heads/main' && '-n 2 --dist loadfile' || '-n 4 --dist loadfile' }}
           COV_ARGS: ${{ github.ref == 'refs/heads/main' && '--cov=src --cov-report=xml' || '' }}
         run: |
           # -q, not -v: at 13.9k tests, per-test output was ~14k log lines per
