@@ -2280,6 +2280,8 @@ def impact_text(impact):
 
 
 def draft_rows(payload):
+    # The API returns a list[DraftSummary]; retain wrapped-response compatibility.
+    drafts = payload if isinstance(payload, list) else payload.get("drafts") or []
     return [
         {
             "draft_id": draft.get("draft_id"),
@@ -2294,7 +2296,7 @@ def draft_rows(payload):
             "changes_gating": (draft.get("gate_diff") or {}).get("changes_gating"),
             "revision_of": draft.get("revision_of_draft_id"),
         }
-        for draft in payload.get("drafts") or []
+        for draft in drafts
     ]
 
 
