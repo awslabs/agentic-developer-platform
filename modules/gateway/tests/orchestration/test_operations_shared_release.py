@@ -638,3 +638,51 @@ async def test_descendant_reservation_retains_exact_admission_boundaries(initial
     assert not hasattr(prepared.session, "added")
     if change != "lease":
         prepared.lease.assert_not_awaited()
+
+
+async def test_initial_release_reserves_engine_admitted_external_wait(initial_reservation):
+    # The engine persists the admitted wait before the first native dispatch, so
+    # the initial reservation has to accept it exactly as it accepts a runnable row.
+    prepared = initial_reservation
+    prepared.state.row.status = "awaiting_external"
+    prepared.state.row.phase = "admitted"
+    await releases.reserve_native_release(
+        prepared.session,
+        context=prepared.context,
+        state=prepared.state,
+        workflow="deploy.yml",
+        environment="dev",
+        initial=True,
+        dispatch_revision="b" * 40,
+        resolver=prepared.resolver,
+        manifest_loader=lambda: SimpleNamespace(entry=lambda key: prepared.entry),
+    )
+    action = prepared.session.added
+    assert action.kind == "operations_native_release_dispatch"
+    assert action.status == "prepared"
+    assert action.detail["dispatch_started"] is True
+    assert action.detail["correlation"] == prepared.state.report.run_id
+    assert action.operation_key == f"native-release:node-1:1:{sha256(b'deploy.yml').hexdigest()}"
+    prepared.lease.assert_awaited_once()
+
+
+async def test_initial_release_refuses_external_wait_outside_admission(initial_reservation):
+    # Only the admitted wait is a pre-dispatch state; waiting in any later phase
+    # means an external effect is already outstanding and must not be reserved.
+    prepared = initial_reservation
+    prepared.state.row.status = "awaiting_external"
+    prepared.state.row.phase = "deployment_pending"
+    with pytest.raises(CycleBlockedError, match="operations_shared_release_intent_changed"):
+        await releases.reserve_native_release(
+            prepared.session,
+            context=prepared.context,
+            state=prepared.state,
+            workflow="deploy.yml",
+            environment="dev",
+            initial=True,
+            dispatch_revision="b" * 40,
+            resolver=prepared.resolver,
+            manifest_loader=lambda: SimpleNamespace(entry=lambda key: prepared.entry),
+        )
+    assert not hasattr(prepared.session, "added")
+    prepared.lease.assert_not_awaited()
