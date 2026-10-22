@@ -7,6 +7,8 @@ on:
       - 'platform/scripts/deploy-all.sh'
       - 'platform/scripts/deploy-prerequisites.sh'
       - 'platform/infra/modules/eks/**'
+      - 'platform/infra/modules/networking/**'
+      - 'platform/infra/private-capacity/**'
       - 'platform/infra/modules/ecr/**'
       - 'platform/infra/main.tf'
       - 'platform/infra/variables.tf'
@@ -97,6 +99,8 @@ on:
       - 'platform/scripts/deploy-all.sh'
       - 'platform/scripts/deploy-prerequisites.sh'
       - 'platform/infra/modules/eks/**'
+      - 'platform/infra/modules/networking/**'
+      - 'platform/infra/private-capacity/**'
       - 'platform/infra/modules/ecr/**'
       - 'platform/infra/main.tf'
       - 'platform/infra/variables.tf'
@@ -294,7 +298,7 @@ jobs:
       - run: bash platform/scripts/tests/test-configmap-render-parity.sh
       - run: terraform init -backend=false -input=false
         working-directory: platform/infra/modules/eks
-      - run: terraform test -no-color -filter=tests/legacy_bootstrap_admin.tftest.hcl -filter=tests/endpoint_access.tftest.hcl
+      - run: terraform test -no-color -filter=tests/legacy_bootstrap_admin.tftest.hcl -filter=tests/endpoint_access.tftest.hcl -filter=tests/additional_capacity_subnets.tftest.hcl
         working-directory: platform/infra/modules/eks
       - run: terraform init -backend=false -input=false
         working-directory: platform/infra/modules/ecr
@@ -305,6 +309,14 @@ jobs:
       # explicitly, like the rest of this job: a glob silently stops covering a file
       # that is renamed, which is the same silent coverage loss this step closes.
       - run: python -m pytest platform/scripts/tests/test_capacity_subnets.py platform/scripts/tests/test_capacity_subnet_runbook.py -q
+      - run: terraform init -backend=false -input=false
+        working-directory: platform/infra/modules/networking
+      - run: terraform test -no-color -filter=tests/private_capacity_defaults.tftest.hcl
+        working-directory: platform/infra/modules/networking
+      - run: terraform init -backend=false -input=false
+        working-directory: platform/infra/private-capacity
+      - run: terraform test -no-color -filter=tests/private_capacity.tftest.hcl
+        working-directory: platform/infra/private-capacity
       - run: python -m pytest --confcutdir=modules/gateway/tests/pricing_policy modules/gateway/tests/pricing_policy/test_rollout.py -q
 
   factory-before-github:

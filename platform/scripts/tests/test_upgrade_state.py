@@ -145,9 +145,10 @@ class PreservationTests(unittest.TestCase):
         # Silently dropping either case would shrink the live subnet set.
         with self.assertRaisesRegex(state.capacity_subnets.Refused, "availability zone"):
             self.capacity(["subnet-0extra1", "subnet-0vanished"], zones={"subnet-0extra1": "us-east-1a"})
-        with self.assertRaisesRegex(state.capacity_subnets.Refused, "availability zone"):
+        self.assertEqual(
             self.capacity(["subnet-0extra1", "subnet-0extra2"],
-                          zones={"subnet-0extra1": "us-east-1a", "subnet-0extra2": "us-east-1a"})
+                          zones={"subnet-0extra1": "us-east-1a", "subnet-0extra2": "us-east-1a"}),
+            {"us-east-1a": ["subnet-0extra1", "subnet-0extra2"]})
         # The same subnet claimed under two zones: a subnet lives in exactly one.
         with self.assertRaisesRegex(state.capacity_subnets.Refused, "more than one"):
             self.capacity(["subnet-0extra1", "subnet-0extra2"],
@@ -259,6 +260,9 @@ class CapacitySubnetExportTests(unittest.TestCase):
     """The retained subnets have to reach the file the update apply actually reads."""
     account = "111122223333"
     region = "us-east-1"
+
+    def test_update_export_requests_live_cluster_membership_verification(self):
+        self.assertEqual(self.exported(["subnet-0own1"])["capacity_existing_cluster"], "adp-test-eks-cluster")
 
     def exported(self, live, requested=None):
         platform = {"outputs": {"eks_cluster_name": {"value": "adp-test-eks-cluster"}},

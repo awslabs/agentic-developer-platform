@@ -205,14 +205,18 @@ def test_release_roots_pin_the_reviewed_provider_and_children_keep_compatible_ra
     A child module left on `~> 5.0` while the root requires `>= 6.42.0` has an empty
     intersection, which fails init rather than degrading quietly.
     """
-    for root in (PLATFORM_INFRA / "main.tf", REPO_ROOT / "modules/gateway/infra/versions.tf"):
+    # private-capacity has its own backend/provider and is applied independently;
+    # it is a release root, not a child of platform/infra.
+    roots = (PLATFORM_INFRA / "main.tf", PLATFORM_INFRA / "private-capacity/main.tf",
+             REPO_ROOT / "modules/gateway/infra/versions.tf")
+    for root in roots:
         assert _aws_constraints(_strip_comments(root.read_text())) == [RELEASE_PROVIDER]
     assert _parsed(RELEASE_PROVIDER) >= (*MINIMUM_AWS_MAJOR_MINOR, 0)
     assert _parsed(RELEASE_PROVIDER) < (7, 0, 0)
     found = {
         path: constraints
         for path in CONSTRAINED_FILES
-        if path != PLATFORM_INFRA / "main.tf"
+        if path not in roots
         if (constraints := _aws_constraints(_strip_comments(path.read_text())))
     }
     distinct = {constraint for constraints in found.values() for constraint in constraints}

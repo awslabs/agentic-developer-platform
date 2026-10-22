@@ -187,9 +187,10 @@ module "networking" {
   name_prefix = local.name_prefix
   common_tags = local.common_tags
 
-  vpc_cidr           = var.vpc_cidr
-  az_count           = var.az_count
-  single_nat_gateway = var.single_nat_gateway
+  vpc_cidr             = var.vpc_cidr
+  az_count             = var.az_count
+  single_nat_gateway   = var.single_nat_gateway
+  private_subnet_cidrs = var.private_subnet_cidrs
 }
 
 # -----------------------------------------------------------------------------
@@ -240,6 +241,7 @@ module "eks" {
   # module refuse a subnet in a zone the cluster has no existing capacity in,
   # without an extra API read.
   additional_private_subnet_ids_by_az = var.additional_private_subnet_ids_by_az
+  capacity_existing_cluster           = var.capacity_existing_cluster
   private_subnet_availability_zones   = module.networking.private_subnet_availability_zones
 
   eks_cluster_role_arn         = module.iam.eks_cluster_role_arn

@@ -232,10 +232,8 @@ DEPLOY_POOL_JOBS = RUNNER_POOLS['arc-runner-deploy-jobs']
 def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
     # These transports have authenticated runtime readers or restore consumers.
     # Remove an exception only together with its reader migration and rollout.
+    # Identity proof now uses the signed repository-artifact publisher/reader.
     handoffs = {
-        'gateway-deploy.yml': {
-            'atlassian-stage-${{ github.run_id }}-${{ github.run_attempt }}',
-        },
         'dev-box-deploy.yml': {
             'adp-deployment-context-dev-box-deploy.yml-${{ github.run_attempt }}',
             'adp-release-dev-box-${{ github.run_attempt }}',
@@ -298,7 +296,7 @@ def test_required_workflows_keep_arc_and_mandatory_s3_evidence():
 
 
 def test_atlassian_native_handoff_uses_only_exact_sanitized_summary(tmp_path):
-    workspace, temporary = tmp_path / 'workspace', tmp_path / 'runner'
+    workspace, temporary = tmp_path / 'workspace', tmp_path / 'runner evidence'
     workspace.mkdir()
     temporary.mkdir()
     (temporary / 'identity-proof').mkdir()
@@ -307,12 +305,33 @@ def test_atlassian_native_handoff_uses_only_exact_sanitized_summary(tmp_path):
     (temporary / 'atlassian-stage-summary.json').write_text('{"live_status":"unproven"}')
     workflow = yaml.load((ROOT / '.github/workflows/gateway-deploy.yml').read_text(), Loader=yaml.BaseLoader)
     steps = workflow['jobs']['identity-proof']['steps']
-    upload = next(step for step in steps if step.get('uses') == 'actions/upload-artifact@v7')
-    path = upload['with']['path']
-    assert path == '${{ runner.temp }}/atlassian-stage-summary.json'
-    assert upload['with']['if-no-files-found'] == 'error'
-    files, missing = uploader.collect_paths(path.replace('${{ runner.temp }}', str(temporary)), workspace, temporary)
-    assert missing == 0 and [(name, source.read_text()) for source, name in files] == [
-        ('atlassian-stage-summary.json', '{"live_status":"unproven"}')
-    ]
-    assert not any('private-' in source.read_text() for source, _ in files)
+    upload = next(step for step in steps if step.get('name') == 'Publish bounded proof summary for native evaluation')
+    assert not upload.get('continue-on-error')
+    assert upload['env']['EXPECTED_SOURCE_REVISION'] == '${{ inputs.adp_source_revision }}'
+    assert upload['env']['ADP_WORKFLOW_REVISION'] == '${{ github.workflow_sha }}'
+    # Exercise the actual workflow shell with a local publisher recorder. No AWS
+    # calls occur; the publisher's signed archive/reader checks have their own
+    # tests. This boundary must pass only the exact sanitized summary, even when
+    # the runner directory has spaces and adjacent files contain private data.
+    binaries = tmp_path / 'bin'
+    binaries.mkdir()
+    recorder = binaries / 'python'
+    recorder.write_text(f'#!{os.sys.executable}\n' + '''import json, os, sys
+from pathlib import Path
+source = Path(sys.argv[-1])
+Path(os.environ['CAPTURE']).write_text(json.dumps({'argv': sys.argv[1:], 'name': source.name, 'body': source.read_text()}))
+''')
+    recorder.chmod(0o755)
+    capture = tmp_path / 'capture.json'
+    env = {**os.environ, 'PATH': str(binaries) + os.pathsep + os.environ['PATH'],
+           'RUNNER_TEMP': str(temporary), 'CAPTURE': str(capture)}
+    subprocess.run(['bash', '-euo', 'pipefail', '-c', upload['run']], cwd=workspace, env=env, check=True)
+    result = json.loads(capture.read_text())
+    assert result['argv'] == ['modules/gateway/scripts/publish-deployment-evidence.py', 'repository-artifact',
+                              'identity-proof', str(temporary / 'atlassian-stage-summary.json')]
+    assert result['name'] == 'atlassian-stage-summary.json'
+    assert result['body'] == '{"live_status":"unproven"}'
+    assert 'private-' not in capture.read_text()
+    (temporary / 'atlassian-stage-summary.json').unlink()
+    assert subprocess.run(['bash', '-euo', 'pipefail', '-c', upload['run']], cwd=workspace, env=env,
+                          capture_output=True).returncode != 0

@@ -491,6 +491,7 @@ def prepare(args):
     platform.update(preserve_access(states["platform"], cluster,
                                json.loads(os.environ.get("TF_VAR_extra_cluster_admin_principal_arns", "[]")), requested))
     platform.update(environment=args.environment, aws_region=args.region)
+    platform["capacity_existing_cluster"] = cluster_name
     platform["additional_private_subnet_ids_by_az"] = retain_capacity_subnets(
         states["platform"], cluster,
         json.loads(os.environ.get("TF_VAR_additional_private_subnet_ids_by_az", "{}")))

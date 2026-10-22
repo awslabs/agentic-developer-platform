@@ -2,6 +2,20 @@
 data "aws_region" "current" {}
 data "aws_caller_identity" "current" {}
 
+# Live membership, not caller-supplied subnet IDs, establishes which exhausted
+# subnets may be retained. This independent read has no dependency on the
+# managed cluster resource and is omitted on a fresh install.
+data "aws_eks_cluster" "capacity_existing" {
+  count = var.capacity_existing_cluster == "" ? 0 : 1
+  name  = var.capacity_existing_cluster
+  lifecycle {
+    postcondition {
+      condition     = self.vpc_config[0].vpc_id == var.vpc_id
+      error_message = "The existing capacity cluster must be in the target VPC."
+    }
+  }
+}
+
 # ---------------------------------------------------------------------------
 # Additional existing private capacity subnets (#5830)
 # ---------------------------------------------------------------------------
@@ -9,7 +23,7 @@ data "aws_caller_identity" "current" {}
 # point the CNI fails every new pod with "failed to assign an IP address to
 # container" and nothing new can be scheduled. Auto Mode's AWS-managed `default`
 # NodeClass draws its subnets from the cluster's own resourcesVpcConfig.subnetIds
-# (it exposes no subnetSelectorTerms and must not be edited), so widening the
+# (its managed subnet selectors must not be edited directly), so widening the
 # cluster's subnet set is the supported way to give new nodes more addresses.
 # UpdateClusterConfig permits exactly that on a live cluster — same VPC, >= 2 AZs
 # — and the provider plans it as an in-place vpc_config update, not a rebuild.
@@ -27,9 +41,16 @@ locals {
   # (which is how this change is rolled out) would prune them and accept an
   # unchecked subnet in silence. The routing read is bound through the cluster's
   # depends_on for the same reason.
+  # Keep the historic data address for the first entry in each AZ. Additional
+  # entries get their own checked read; no subnet is dropped to fit a map key.
+  additional_private_subnets = try(merge({}, [
+    for zone, entries in var.additional_private_subnet_ids_by_az : {
+      for index, id in try(tolist(entries), [tostring(entries)]) :
+      (index == 0 ? zone : "${zone}/${id}") => { id = id, zone = zone }
+    }
+  ]...), {})
   additional_private_subnet_ids = [
-    for az in sort(keys(var.additional_private_subnet_ids_by_az)) :
-    data.aws_subnet.additional_private[az].id
+    for key in sort(keys(local.additional_private_subnets)) : data.aws_subnet.additional_private[key].id
   ]
 
   # Order matters for plan stability, not for behaviour: existing subnets first
@@ -45,9 +66,9 @@ locals {
 # loss of zone coverage. Data sources + postconditions, so this adds no managed
 # resource to the plan and fails during plan, before anything is applied.
 data "aws_subnet" "additional_private" {
-  for_each = var.additional_private_subnet_ids_by_az
+  for_each = local.additional_private_subnets
 
-  id = each.value
+  id = each.value.id
 
   lifecycle {
     postcondition {
@@ -56,7 +77,7 @@ data "aws_subnet" "additional_private" {
     }
 
     postcondition {
-      condition     = self.availability_zone == each.key
+      condition     = self.availability_zone == each.value.zone
       error_message = "additional_private_subnet_ids_by_az names a subnet that is not in the availability zone it is keyed by; fix the key or the subnet id rather than losing zone coverage."
     }
 
@@ -83,8 +104,13 @@ data "aws_subnet" "additional_private" {
       # their own as pods come and go, so it catches an obviously unsuitable subnet
       # -- it does NOT establish that capacity will still be there at apply. Recheck
       # immediately before rollout: docs/runbooks/eks-pod-ip-exhaustion.md §5.4.
-      condition     = self.available_ip_address_count >= 6
-      error_message = "additional_private_subnet_ids_by_az names a subnet with fewer than the 6 available IP addresses EKS requires; pick one with comfortable headroom (16+)."
+      # Retaining an exhausted live subnet cannot be gated on it first becoming
+      # non-exhausted. New additions still need the full minimum; a failed or
+      # wrong-cluster read cannot manufacture retained membership.
+      condition = self.available_ip_address_count >= 6 || contains(
+        try(data.aws_eks_cluster.capacity_existing[0].vpc_config[0].subnet_ids, []), self.id
+      )
+      error_message = "A new additional capacity subnet has fewer than 6 available IP addresses; retain exhausted live subnets but choose new capacity with comfortable headroom (16+)."
     }
   }
 }
@@ -95,9 +121,9 @@ data "aws_subnet" "additional_private" {
 # all cannot pull images or reach the control plane, so nodes launched there
 # would fail to join instead of relieving the exhaustion.
 data "aws_route_table" "additional_private" {
-  for_each = var.additional_private_subnet_ids_by_az
+  for_each = local.additional_private_subnets
 
-  subnet_id = each.value
+  subnet_id = each.value.id
 
   lifecycle {
     postcondition {

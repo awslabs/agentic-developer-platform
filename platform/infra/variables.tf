@@ -51,12 +51,26 @@ variable "single_nat_gateway" {
   default     = true
 }
 
+variable "private_subnet_cidrs" {
+  type        = list(string)
+  default     = []
+  description = "Optional initial private subnet CIDRs. New default /16 VPCs receive a /20 per AZ; updates retain existing CIDRs and add capacity separately."
+}
+
+variable "capacity_existing_cluster" {
+  type        = string
+  default     = ""
+  description = "Existing cluster name discovered during an update; its live subnet membership allows retaining exhausted capacity. Empty for a fresh install."
+}
+
 variable "additional_private_subnet_ids_by_az" {
   description = <<-EOT
     Additional ALREADY-EXISTING private subnets to add to the EKS cluster's
     subnet set, keyed by the availability zone each is expected to be in:
 
-      {"us-east-1a" = "subnet-0123456789abcdef0"}
+      {"us-east-1a" = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]}
+
+    A single subnet ID string per zone is still accepted for compatibility.
 
     Why (#5830): when the cluster's original private subnets exhaust their IP
     addresses, the CNI fails every new pod with "failed to assign an IP address
@@ -95,7 +109,7 @@ variable "additional_private_subnet_ids_by_az" {
     needs an explicit authorisation. A bare `terraform apply` with the variable
     unset bypasses that and WILL plan the additions away.
   EOT
-  type        = map(string)
+  type        = any
   default     = {}
 }
 
