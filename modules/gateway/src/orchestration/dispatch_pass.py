@@ -157,7 +157,7 @@ from .dispatch import DispatchStatus, dispatch_node
 from .flow_execution import flow_is_paused
 from .genesis import APPROVAL_DECISION_KINDS, EngineGenesis, GenesisRefusedError, resolve_engine_genesis
 from .handoff import HANDOFF_RECEIPT_CONTRACT_VERSION
-from .models import DecisionKind, NodeKind, OrchestrationDecision, OrchestrationFlow, OrchestrationNode
+from .models import DecisionKind, NodeKind, OrchestrationAcceptedPlan, OrchestrationDecision, OrchestrationFlow, OrchestrationNode
 from .policy_admission import authorize_node_dispatch
 from .state import ActorKind, NodeState
 
@@ -773,7 +773,7 @@ async def _dispatch_one_unclaimed(
                 _admission_refused(
                     "operations_release_unverified",
                     owner="flow-owner",
-                    required_input="provide scoped, settled predecessor merge receipts",
+                    required_input="provide scoped, settled predecessor release receipts",
                     detail="operational release prerequisites are not verified",
                 )
             )
@@ -848,7 +848,18 @@ async def _dispatch_one_unclaimed(
         report.record(org_id, "undispatchable")
         return
 
-    installation_id = await resolve_installation_id(session, org_id=org_id)
+    if node.kind == NodeKind.STORY.value and contract is not None and contract.node.repository_identity:
+        from .work_admission import resolve_accepted_repository
+
+        installation_id, repository_id, observed_name = await resolve_accepted_repository(
+            session,
+            node=node,
+            contract=contract,
+            repo=config.repo,
+        )
+        config = replace(config, repo=observed_name)
+    else:
+        installation_id = await resolve_installation_id(session, org_id=org_id)
     if installation_id is None:
         logger.warning(
             "orchestration dispatch: org %s has no single unambiguous GitHub installation — not dispatching node %s",
@@ -1556,6 +1567,39 @@ class _ExecutionAdmission:
 _NO_POLICY = _ExecutionAdmission(kind=AdmissionKind.NO_POLICY)
 
 
+async def product_binding_hold(session: AsyncSession, *, org_id: str, flow_id: str) -> str | None:
+    plan_document = await session.scalar(
+        select(OrchestrationAcceptedPlan.plan_document).where(
+            OrchestrationAcceptedPlan.org_id == org_id,
+            OrchestrationAcceptedPlan.flow_id == flow_id,
+            OrchestrationAcceptedPlan.superseded_at.is_(None),
+        )
+    )
+    if plan_document is None or plan_document.get("product_id") is None:
+        return None
+    nodes = plan_document.get("nodes")
+    if not isinstance(nodes, list) or not nodes or any(not isinstance(node, dict) for node in nodes):
+        return "repository_verification_pending"
+    stories = [node for node in nodes if node.get("kind") == NodeKind.STORY.value]
+    if not stories or any(
+        not isinstance(node.get("repository_identity"), str)
+        or not node["repository_identity"]
+        or type(node.get("provider_repository_id")) is not int
+        or node["provider_repository_id"] <= 0
+        or not isinstance(node.get("repository_connection"), dict)
+        or node["repository_connection"].get("provider") != "github"
+        or type(node["repository_connection"].get("installation_id")) is not int
+        or node["repository_connection"]["installation_id"] <= 0
+        for node in stories
+    ):
+        return "repository_verification_pending"
+    return "repository_execution_withheld"
+
+
+async def product_binding_pending_verification(session: AsyncSession, *, org_id: str, flow_id: str) -> bool:
+    return await product_binding_hold(session, org_id=org_id, flow_id=flow_id) is not None
+
+
 def _admission_refused(code: str, *, owner: str, required_input: str, detail: str) -> _ExecutionAdmission:
     return _ExecutionAdmission(
         kind=AdmissionKind.REFUSED,
@@ -1621,7 +1665,7 @@ async def _shared_continuation(session, node) -> bool:
 async def _dispatch_one_attempt(session, node, *, config, report, scope) -> None:
     from .accepted_node import accepted_node_contract
     from .evaluation_plan import accepted_evaluation, human_evaluation, managed_evaluation
-    from .work_admission import admit, enabled, require_authority, resolve_repository_id
+    from .work_admission import admit, enabled, require_authority
     from .work_claims import ClaimOwner, OwnerKind, WorkClaimError
 
     contract = await accepted_node_contract(session, node)
@@ -1633,12 +1677,29 @@ async def _dispatch_one_attempt(session, node, *, config, report, scope) -> None
         return
 
     if await managed_evaluation(session, node):
+        from .evaluation_contract import MULTI_REPOSITORY_SCHEMA
         from .repository_evaluation import block_on_required_inputs, observe_repository_evaluation
 
+        accepted = await accepted_evaluation(session, node)
+        if accepted is not None and accepted[1].evidence_schema == MULTI_REPOSITORY_SCHEMA:
+            await _record_admission_refusal(
+                session,
+                node_id=node.id,
+                org_id=node.org_id,
+                flow_id=node.flow_id,
+                admission=_admission_refused(
+                    "evaluation_adapter_unavailable",
+                    owner="orchestration-owner",
+                    required_input="Enable the approved repository or deployed evaluation adapter before retrying",
+                    detail="This evaluation version has no execution adapter; legacy workers and human acceptance cannot substitute.",
+                ),
+                scope=scope,
+            )
+            report.record(node.org_id, "admission_refused")
+            return
         if await block_on_required_inputs(session, node):
             report.record(node.org_id, "undispatchable")
             return
-        accepted = await accepted_evaluation(session, node)
         if accepted is not None and accepted[1].evidence_schema in {"repository-evaluation/v1", "cli-live-evaluation/v1", "workflow-evaluation/v1"}:
             if not report._repository_evaluation_attempted:
                 report._repository_evaluation_attempted = True
@@ -1691,10 +1752,10 @@ async def _dispatch_one_attempt(session, node, *, config, report, scope) -> None
     before = len(report.pending)
     if not shared_continuation:
         require_authority()
-    installation = await resolve_installation_id(session, org_id=node.org_id)
-    if installation is None:
-        raise WorkClaimError("installation_unresolved", "Ownership requires a tenant installation.")
-    repository_id = await resolve_repository_id(org_id=node.org_id, installation_id=installation, repo=config.repo)
+    from .work_admission import resolve_accepted_repository
+
+    installation, repository_id, observed_name = await resolve_accepted_repository(session, node=node, contract=contract, repo=config.repo)
+    config = replace(config, repo=observed_name)
     if contract is not None and contract.node.provider_repository_id not in {None, repository_id}:
         raise WorkClaimError("repository_changed", "The accepted immutable repository identity no longer matches the routed repository.")
     issue = int(str(node.issue_ref).lstrip("#"))
@@ -1799,12 +1860,16 @@ async def _continue_stalled_execution(session, node, *, report) -> bool:
 
 async def _dispatch_one(session, node, *, config, report) -> None:
     from .admission_diagnostics import description, safe_claim_code
+    from .evaluation_contract import EvaluationVersionError
     from .policy_admission import load_in_force_policy
     from .work_claims import WorkClaimError
 
     # Capture scalar identity before any savepoint rollback expires the ORM node.
     node_id, org_id, flow_id = node.id, node.org_id, node.flow_id
     if await flow_is_paused(session, org_id=org_id, flow_id=flow_id, lock=True):
+        return
+    if await product_binding_pending_verification(session, org_id=org_id, flow_id=flow_id):
+        report.record(org_id, "undispatchable")
         return
     inputs = await load_in_force_policy(session, org_id=org_id, flow_id=flow_id)
     scope = {
@@ -1824,6 +1889,21 @@ async def _dispatch_one(session, node, *, config, report) -> None:
         await _record_admission_refusal(session, node_id=node_id, org_id=org_id, flow_id=flow_id, admission=exc.admission, scope=scope)
         report.record(org_id, "admission_refused")
         logger.warning("orchestration admission refused node=%s reason=%s", node_id, exc.admission.block_code)
+    except EvaluationVersionError as error:
+        await _record_admission_refusal(
+            session,
+            node_id=node_id,
+            org_id=org_id,
+            flow_id=flow_id,
+            admission=_admission_refused(
+                str(error),
+                owner="orchestration-owner",
+                required_input="Supply a supported, approved evaluation version",
+                detail="Unknown evaluation versions cannot use a legacy adapter or worker.",
+            ),
+            scope=scope,
+        )
+        report.record(org_id, "admission_refused")
     except WorkClaimError as exc:
         code = safe_claim_code(exc.code)
         owner, detail, required_input = description(code)

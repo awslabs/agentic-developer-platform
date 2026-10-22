@@ -348,13 +348,14 @@ async def _fixture(
     *,
     policy: ExecutionPolicy | None,
     node_kwargs: dict[str, Any] | None = None,
+    initialize_meter: bool = True,
 ) -> tuple[OrchestrationFlow, OrchestrationNode]:
     """Org + member + flow + accepted plan + approval + one ready story."""
     await _make_org(session)
     await _make_member(session)
     flow = await _make_flow(session)
     await _accept_policy(session, flow, policy)
-    if policy is not None:
+    if policy is not None and initialize_meter:
         from src.orchestration.flow_meter import prepare_flow_meter
 
         # Fixtures with historical work model a flow whose first admission already
@@ -856,6 +857,63 @@ class TestSpendAbsenceIsReadCorrectly:
         flow, node = await _fixture(session, policy=_policy())
         await _make_node(session, flow, node_ref="e1", kind=NodeKind.EVAL.value, state=NodeState.PASSED, attempts=1)
         assert (await _authorize(session, node)).permitted
+
+    @pytest.mark.parametrize("attempts", [0, 1])
+    async def test_an_unexecuted_evaluation_allows_the_first_worker_to_initialize_its_meter(
+        self, session: AsyncSession, governed_work_ownership, attempts
+    ) -> None:
+        from src.orchestration.flow_meter import read_flow_meter
+
+        policy = _policy()
+        flow, node = await _fixture(session, policy=policy, initialize_meter=False)
+        await _make_node(session, flow, node_ref="baseline", kind=NodeKind.EVAL.value, state=NodeState.PASSED, attempts=attempts)
+        assert await read_flow_meter(org_id=flow.org_id, flow_id=flow.id, policy=policy) is None
+
+        report = await run_dispatch_pass(session, _config())
+        assert report.dispatched == 1 and report.policy_blocked == 0
+        assert await _state_of(session, node.id) == NodeState.RUNNING.value
+        meter = await read_flow_meter(org_id=flow.org_id, flow_id=flow.id, policy=policy)
+        assert meter is not None and meter.total_usd == Decimal(0)
+
+    @pytest.mark.parametrize("evidence", ["dispatch", "usage", "zero_cost_usage"])
+    async def test_evaluation_execution_evidence_cannot_create_a_fresh_meter(self, session: AsyncSession, evidence) -> None:
+        flow, node = await _fixture(session, policy=_policy(), initialize_meter=False)
+        evaluation = await _make_node(session, flow, node_ref="baseline", kind=NodeKind.EVAL.value, state=NodeState.PASSED)
+        if evidence == "dispatch":
+            session.add(
+                OrchestrationDecision(
+                    org_id=flow.org_id,
+                    flow_id=flow.id,
+                    node_id=evaluation.id,
+                    kind=DecisionKind.NODE_DISPATCHED.value,
+                    actor_id="system:orchestration-dispatch",
+                    actor_role="engine",
+                    actor_kind=ActorKind.SERVICE.value,
+                    reason="evaluation worker dispatched",
+                )
+            )
+        else:
+            await _make_usage(session, evaluation, cost_usd="0" if evidence == "zero_cost_usage" else "1")
+        await session.flush()
+
+        decision = await _authorize(session, node)
+        assert not decision.permitted
+        assert decision.reason in {DenyReason.SPEND_UNKNOWN, DenyReason.BUDGET_UNAVAILABLE}
+
+    async def test_unexecuted_evaluation_cannot_replace_a_lost_initialized_meter(self, session: AsyncSession) -> None:
+        from src.orchestration.flow_budget import get_flow_reservations
+        from src.orchestration.flow_meter import meter_target
+
+        policy = _policy()
+        flow, node = await _fixture(session, policy=policy)
+        await _make_node(session, flow, node_ref="baseline", kind=NodeKind.EVAL.value, state=NodeState.PASSED)
+        store = get_flow_reservations()
+        target = meter_target(org_id=flow.org_id, flow_id=flow.id, policy=policy)
+        await store.reserve("previous-call", Decimal(5), [target])
+        await store._client.flushdb()
+
+        assert (await _authorize(session, node)).reason is DenyReason.BUDGET_UNAVAILABLE
+        assert await store.snapshot(target) is None
 
     async def test_an_evaluation_worker_that_ran_without_a_usage_row_still_blocks(self, session: AsyncSession) -> None:
         """Only an eval that was never dispatched is exempt; a legacy eval worker has a dispatch decision and must account for its spend."""

@@ -95,6 +95,7 @@ class OperationsGrant:
     node_id: str
     plan_version: int
     product_cases: str = "none"
+    proof_phase: str = "none"
 
 
 async def authorize_operations_grant(session, *, execution: dict, grant, decision) -> OperationsGrant:
@@ -180,6 +181,7 @@ async def authorize_operations_grant(session, *, execution: dict, grant, decisio
         node_id=node.id,
         plan_version=contract.plan_version,
         product_cases=getattr(getattr(contract.node, "operational_release_binding", None), "product_cases", "none"),
+        proof_phase=getattr(getattr(contract.node, "operational_release_binding", None), "proof_phase", "none"),
     )
     session.add(
         AuditLog(

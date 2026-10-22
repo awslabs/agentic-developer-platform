@@ -7,12 +7,12 @@ from datetime import UTC, datetime
 import pytest
 from sqlalchemy import select
 
-from src.orchestration.compile import compile_proposal
 from src.orchestration.models import OrchestrationAcceptedPlan, OrchestrationDecision
 from src.orchestration.plan_lineage import PolicyDisplayLineage
 from src.orchestration.policy_admission import load_in_force_policy
 from src.orchestration.shared_budget import CONTRACT, accepted_document_hash
 from tests.migrations.conftest_postgres import pg_server, pg_url  # noqa: F401
+from tests.orchestration.legacy_plan import persist_legacy_plan
 from tests.orchestration.test_amend import approval, valid_proposal  # noqa: F401
 from tests.orchestration.test_list_flows import statement_recorder
 from tests.orchestration.test_policy_admission import _policy
@@ -22,7 +22,7 @@ from tests.orchestration.test_shared_amendment_postgres import session  # noqa: 
 @pytest.mark.parametrize("hops", [1, 10, 30])
 @pytest.mark.parametrize("corruption", [None, "foreign_receipt", "missing_plan", "bad_hash"])
 async def test_policy_history_reads_are_bounded_and_match_authority(session, approval, hops, corruption, monkeypatch):  # noqa: F811
-    compiled = await compile_proposal(session, valid_proposal(execution_policy=_policy()), approval)
+    compiled = await persist_legacy_plan(session, valid_proposal(execution_policy=_policy()), approval)
     base = await session.scalar(select(OrchestrationAcceptedPlan).where(OrchestrationAcceptedPlan.flow_id == compiled.flow_id))
     policy = base.plan_document["execution_policy"]
     receipt = OrchestrationDecision(

@@ -933,6 +933,141 @@ class TestAccept:
         assert await count_rows(session, OrchestrationNode) > before
 
 
+async def _product_binding_draft(session, *, revision_kind: str, reservation: str | None = None):
+    from src.orchestration.amend import AmendmentContext
+    from src.orchestration.compile import ApprovalContext
+    from src.orchestration.models import OrchestrationExecution, OrchestrationPullRequestBinding, OrchestrationWorkClaim
+    from src.orchestration.pending_amendments import register_amendment_draft
+    from src.orchestration.state import ActorKind
+
+    from .test_amend import compile_product_flow
+    from .test_amendment_review import open_request
+
+    actor = AmendmentContext(org_id=ORG_A, actor_id=HUMAN_USER_ID, actor_role="org_admin", actor_kind=ActorKind.HUMAN)
+    approval = ApprovalContext(org_id=ORG_A, actor_id=HUMAN_USER_ID, actor_role="org_admin", actor_kind=ActorKind.HUMAN)
+    compiled, proposal = await compile_product_flow(session, approval, actor)
+    await session.commit()
+    node = (
+        await session.execute(
+            sa.select(OrchestrationNode).where(OrchestrationNode.flow_id == compiled.flow_id, OrchestrationNode.node_ref == "story-a")
+        )
+    ).scalar_one()
+    if reservation == "claim":
+        session.add(
+            OrchestrationWorkClaim(org_id=ORG_A, provider_repository_id=1001, issue_number=4196, owner_kind="engine_flow", owner_ref=compiled.flow_id)
+        )
+    elif reservation == "queued_execution":
+        session.add(
+            OrchestrationExecution(
+                org_id=ORG_A,
+                flow_id=compiled.flow_id,
+                node_id=node.id,
+                phase="queued",
+                status="queued",
+                claim_id="claim-reserved",
+                claim_generation=1,
+            )
+        )
+    elif reservation == "pr_binding":
+        session.add(
+            OrchestrationPullRequestBinding(
+                org_id=ORG_A,
+                flow_id=compiled.flow_id,
+                node_id=node.id,
+                attempt=1,
+                provider_repository_id=1001,
+                provider_pr_node_id="PR_1",
+                repo="example/repo-a",
+                pr_number=1,
+                installation_id=1,
+                head_sha="a" * 40,
+                registered_by=HUMAN_USER_ID,
+                registered_by_kind="human",
+            )
+        )
+    await session.commit()
+
+    request = await open_request(session, compiled.flow_id)
+    revised = proposal.model_copy(deep=True)
+    if revision_kind in ("product", "both"):
+        revised.product_id = "product-b"
+    if revision_kind in ("repository", "both"):
+        revised.nodes[0].repository_identity = "example/repo-b"
+        revised.nodes[0].provider_repository_id = 1002
+    draft = await register_amendment_draft(session, org_id=ORG_A, request=request, author_run_id="orch:author-run-1", proposal=revised)
+    await session.commit()
+    return compiled.flow_id, node.id, draft
+
+
+class TestProductBindingEntryPoints:
+    async def test_untouched_product_and_repository_change_previews_accepts_and_retries(self, session, app_with_router):
+        from src.orchestration.models import OrchestrationFlow
+        from src.products.models import Product
+
+        flow_id, node_id, draft = await _product_binding_draft(session, revision_kind="both")
+        client = client_for(app_with_router)
+        before = await graph_counts(session)
+        preview = client.post(draft_route(flow_id, draft.draft_id, "preview"))
+        assert preview.status_code == 200, preview.text
+        assert preview.json()["acceptable"] is True, preview.json()["blocking"]
+        assert (preview.json()["product_before"], preview.json()["product_after"]) == ("product-a", "product-b")
+        assert await graph_counts(session) == before
+
+        accept_body = exact_accept_body(client, flow_id, draft.draft_id)
+        accepted = client.post(draft_route(flow_id, draft.draft_id, "accept"), json=accept_body)
+        assert accepted.status_code == 200, accepted.text
+        assert accepted.json()["plan_version"] == 2
+        plan = (
+            await session.execute(
+                sa.select(OrchestrationAcceptedPlan).where(
+                    OrchestrationAcceptedPlan.flow_id == flow_id, OrchestrationAcceptedPlan.superseded_at.is_(None)
+                )
+            )
+        ).scalar_one()
+        assert plan.plan_document["product_id"] == (await session.get(OrchestrationFlow, flow_id)).product_id == "product-b"
+        assert (await session.get(OrchestrationNode, node_id)).provider_repository_id == 1002
+
+        (await session.get(Product, (ORG_A, "product-b"))).name = "Renamed product"
+        await session.commit()
+        session.expire_all()
+        replay = client.post(draft_route(flow_id, draft.draft_id, "accept"), json=accept_body)
+        assert replay.status_code == 200, replay.text
+        assert replay.json()["already_accepted"] is True
+        assert (replay.json()["plan_version"], replay.json()["decision_id"]) == (2, accepted.json()["decision_id"])
+        assert (await session.get(OrchestrationFlow, flow_id)).product_id == "product-b"
+        assert await count_rows(session, OrchestrationAcceptedPlan) == 2
+
+    @pytest.mark.parametrize("reservation", ["claim", "queued_execution", "pr_binding"])
+    @pytest.mark.parametrize("revision_kind", ["product", "repository"])
+    async def test_started_retarget_refused_at_preview_and_accept_without_mutation(self, session, app_with_router, reservation, revision_kind):
+        from src.orchestration.models import OrchestrationDecision, OrchestrationFlow
+
+        flow_id, node_id, draft = await _product_binding_draft(session, revision_kind=revision_kind, reservation=reservation)
+        client = client_for(app_with_router)
+        before = await graph_counts(session)
+        decisions_before = await count_rows(session, OrchestrationDecision)
+        current = (await session.execute(sa.select(OrchestrationAcceptedPlan).where(OrchestrationAcceptedPlan.flow_id == flow_id))).scalar_one()
+        plan_id, plan_hash = current.id, current.plan_hash
+        preview = client.post(draft_route(flow_id, draft.draft_id, "preview"))
+        assert preview.status_code == 200, preview.text
+        expected = "product_retarget_started" if revision_kind == "product" else "amendment_definition_change"
+        assert expected in {item["rule"] for item in preview.json()["blocking"]}
+        assert preview.json()["acceptable"] is False
+        assert await graph_counts(session) == before
+
+        refused = client.post(draft_route(flow_id, draft.draft_id, "accept"), json=exact_accept_body(client, flow_id, draft.draft_id))
+        assert refused.status_code == 422, refused.text
+        assert refused.json()["detail"]["code"] == "proposal_rejected"
+        session.expire_all()
+        assert await graph_counts(session) == before
+        assert await count_rows(session, OrchestrationDecision) == decisions_before
+        assert (await session.get(OrchestrationFlow, flow_id)).product_id == "product-a"
+        assert (await session.get(OrchestrationNode, node_id)).provider_repository_id == 1001
+        in_force = await session.get(OrchestrationAcceptedPlan, plan_id)
+        assert (in_force.plan_hash, in_force.superseded_at) == (plan_hash, None)
+        assert (await session.get(OrchestrationPendingAmendment, draft.draft_id)).state == PendingAmendmentState.PENDING.value
+
+
 class TestAuthorization:
     """`PLAN_APPROVE` on all seven, checked before anything is read."""
 

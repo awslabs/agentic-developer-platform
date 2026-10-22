@@ -247,7 +247,8 @@ def test_publisher_creates_only_and_never_logs_or_passes_token_in_argv(tmp_path)
 
 
 @pytest.mark.parametrize("mutation", [None, "bytes", "version", "source", "attempt", "key", "size"])
-def test_signed_scan_archive_roundtrip_and_tampering(tmp_path, monkeypatch, signed, mutation):
+@pytest.mark.parametrize("artifact_name", ["scan", "identity-proof"])
+def test_signed_scan_archive_roundtrip_and_tampering(tmp_path, monkeypatch, signed, mutation, artifact_name):
     import zipfile
 
     env = dict(
@@ -261,12 +262,27 @@ def test_signed_scan_archive_roundtrip_and_tampering(tmp_path, monkeypatch, sign
         ADP_WORKFLOW_REVISION="a" * 40,
         EXPECTED_SOURCE_REVISION="b" * 40,
     )
-    monkeypatch.setattr(publisher.subprocess, "check_output", lambda *a, **kw: "b" * 40)
-    path = tmp_path / "evidence"
-    path.mkdir()
-    (path / "scan-receipt.json").write_text('{"coverage_complete":true}')
-    (path / "provenance").mkdir()
-    (path / "provenance" / "image.json").write_text('{"digest":"actual"}')
+    if artifact_name == "identity-proof":
+        env.update(
+            GITHUB_WORKFLOW_REF="org/repo/.github/workflows/gateway-deploy.yml@refs/heads/main",
+            GITHUB_EVENT_NAME="workflow_dispatch",
+            PROOF_PHASE="stage.identity-proof",
+            GATEWAY_REVISION="b" * 40,
+        )
+        monkeypatch.setattr(publisher.subprocess, "check_output", lambda *a, **kw: "a" * 40)
+        ancestry = []
+        monkeypatch.setattr(publisher.subprocess, "check_call", lambda args: ancestry.append(args))
+        path = tmp_path / "atlassian-stage-summary.json"
+        path.write_text('{"generated_cleanup":true}')
+        expected_files = {path.name: path.read_bytes()}
+    else:
+        monkeypatch.setattr(publisher.subprocess, "check_output", lambda *a, **kw: "b" * 40)
+        path = tmp_path / "evidence"
+        path.mkdir()
+        (path / "scan-receipt.json").write_text('{"coverage_complete":true}')
+        (path / "provenance").mkdir()
+        (path / "provenance" / "image.json").write_text('{"digest":"actual"}')
+        expected_files = {file.relative_to(path).as_posix(): file.read_bytes() for file in path.rglob("*") if file.is_file()}
     stored = {}
 
     def aws(parts):
@@ -279,13 +295,15 @@ def test_signed_scan_archive_roundtrip_and_tampering(tmp_path, monkeypatch, sign
         return {"VersionId": "v1"}
 
     signed.claims["workflow_ref"] = env["GITHUB_WORKFLOW_REF"]
-    signed.expected["workflow_path"] = ".github/workflows/security-scan.yml"
+    signed.expected["workflow_path"] = env["GITHUB_WORKFLOW_REF"].removeprefix("org/repo/").split("@")[0]
 
     def sign(aud):
         return jwt.encode({**signed.claims, "aud": aud}, signed.key, algorithm="RS256", headers={"kid": "test"})
 
-    publisher.publish_archive(env, path, "scan", aws=aws, request_token=sign)
-    descriptor_key = object_key(17, 42, 2, "repository-artifact", "scan")
+    publisher.publish_archive(env, path, artifact_name, aws=aws, request_token=sign)
+    if artifact_name == "identity-proof":
+        assert ancestry == [["git", "merge-base", "--is-ancestor", "b" * 40, "a" * 40]]
+    descriptor_key = object_key(17, 42, 2, "repository-artifact", artifact_name)
     descriptor = json.loads(base64.b64decode(json.loads(stored[descriptor_key])["payload"]))
     if mutation in {"source", "key", "size"}:
         descriptor[{"source": "source_revision", "key": "key", "size": "size"}[mutation]] = {
@@ -316,11 +334,11 @@ def test_signed_scan_archive_roundtrip_and_tampering(tmp_path, monkeypatch, sign
     )
     expected = {k: v for k, v in signed.expected.items() if k != "published_at"}
     expected.update(
-        account=env["ACCOUNT_ID"], environment="dev", region="us-east-1", kind="repository-artifact", name="scan", source_revision="b" * 40
+        account=env["ACCOUNT_ID"], environment="dev", region="us-east-1", kind="repository-artifact", name=artifact_name, source_revision="b" * 40
     )
     if mutation == "attempt":
         # Copying an old signed descriptor to this attempt still cannot authenticate it.
-        stored[object_key(17, 42, 3, "repository-artifact", "scan")] = stored[descriptor_key]
+        stored[object_key(17, 42, 3, "repository-artifact", artifact_name)] = stored[descriptor_key]
         expected["attempt"] = 3
     if mutation:
         with pytest.raises((ValueError, jwt.PyJWTError)):
@@ -331,8 +349,41 @@ def test_signed_scan_archive_roundtrip_and_tampering(tmp_path, monkeypatch, sign
         assert ref.endswith("?versionId=v1")
         assert calls[-1]["VersionId"] == "v1"
         with zipfile.ZipFile(io.BytesIO(content)) as archive:
-            assert set(archive.namelist()) == {"scan-receipt.json", "provenance/image.json"}
-            assert archive.read("scan-receipt.json") == (path / "scan-receipt.json").read_bytes()
+            assert set(archive.namelist()) == set(expected_files)
+            assert {name: archive.read(name) for name in archive.namelist()} == expected_files
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("GITHUB_WORKFLOW_REF", "org/repo/.github/workflows/security-scan.yml@refs/heads/main"),
+        ("GITHUB_WORKFLOW_REF", "org/repo/.github/workflows/gateway-deploy.yml@refs/heads/other"),
+        ("PROOF_PHASE", "none"),
+        ("ENVIRONMENT", "prod"),
+        ("GATEWAY_REVISION", "c" * 40),
+        ("GITHUB_EVENT_NAME", "pull_request"),
+        ("ADP_WORKFLOW_REVISION", "d" * 40),
+    ],
+)
+def test_identity_proof_publisher_refuses_wrong_context_before_upload(tmp_path, monkeypatch, field, value):
+    env = dict(
+        GITHUB_WORKFLOW_REF="org/repo/.github/workflows/gateway-deploy.yml@refs/heads/main",
+        GITHUB_REPOSITORY="org/repo",
+        GITHUB_EVENT_NAME="workflow_dispatch",
+        PROOF_PHASE="stage.identity-proof",
+        ENVIRONMENT="dev",
+        GATEWAY_REVISION="b" * 40,
+        EXPECTED_SOURCE_REVISION="b" * 40,
+        ADP_WORKFLOW_REVISION="a" * 40,
+    )
+    env[field] = value
+    monkeypatch.setattr(publisher.subprocess, "check_output", lambda *a, **kw: "a" * 40)
+    path = tmp_path / "atlassian-stage-summary.json"
+    path.write_text("{}")
+    with pytest.raises(ValueError):
+        publisher.publish_archive(
+            env, path, "identity-proof", aws=lambda _: pytest.fail("must not upload"), request_token=lambda _: pytest.fail("must not sign")
+        )
 
 
 def test_scan_archive_refuses_symlinks_before_aws(tmp_path):

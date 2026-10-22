@@ -515,6 +515,7 @@ def enable_host_policies(provider, *, gateway=True, run_table_key=False):
                     "Action": ["execute-api:Invoke"],
                     "Resource": [
                         f"{provider.manifest['gateway_execute_arn']}/POST/agent/model/*/invoke",
+                        f"{provider.manifest['gateway_execute_arn']}/POST/agent/model/*/invoke-with-response-stream",
                         f"{provider.manifest['gateway_execute_arn']}/POST/agent/crew/model-token/refresh",
                         f"{provider.manifest['gateway_execute_arn']}/POST/agent/crew/host-restore/context",
                         f"{provider.manifest['gateway_execute_arn']}/POST/agent/crew/host-restore/grant",

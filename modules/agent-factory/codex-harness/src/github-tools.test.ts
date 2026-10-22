@@ -130,11 +130,19 @@ test('repair tools require operations identity and capabilities; reject unsafe e
     const input = { persona: 'agent-codex-operations', repository: 'owner/repo', revision: 'a'.repeat(40),
       capabilities: ['repository.read', 'repository.write', 'change.create', 'change.merge', 'actions.write'] as const };
     const tools = githubTools(input, execute);
-    assert.equal(tools.definitions.filter(tool => tool.name.startsWith('repair_')).length, 8);
+    assert.equal(tools.definitions.filter(tool => tool.name.startsWith('repair_')).length, 9);
     await assert.rejects(tools.execute('repair_progress', { stage: 'diagnose', state: 'done', diagnosis_code: 'secret:raw' }, AbortSignal.timeout(1000)));
     await assert.rejects(tools.execute('repair_write', { path: '../secret', content: 'bad', expected_sha256: null }, AbortSignal.timeout(1000)));
+    await assert.rejects(tools.execute('repair_read', { path: 'large.py', limit: 8193 }, AbortSignal.timeout(1000)));
+    await assert.rejects(tools.execute('repair_replace', { path: '../secret', old_text: 'old', new_text: 'new', expected_sha256: 'a'.repeat(64) }, AbortSignal.timeout(1000)));
+    await assert.rejects(tools.execute('repair_replace', { path: 'large.py', old_text: 'old', new_text: 'new' }, AbortSignal.timeout(1000)));
     await assert.rejects(tools.execute('repair_merge', { pull_number: 1, expected_head: 'main' }, AbortSignal.timeout(1000)));
     assert.equal(calls, 0);
+    await tools.execute('repair_read', { path: 'large.py', offset: 8192, expected_sha256: 'a'.repeat(64) }, AbortSignal.timeout(1000));
+    await tools.execute('repair_replace', { path: 'large.py', old_text: 'old', new_text: 'new', expected_sha256: 'a'.repeat(64) }, AbortSignal.timeout(1000));
+    assert.equal(calls, 2);
+    const readOnly = githubTools({ ...input, capabilities: ['repository.read'] }, execute);
+    assert.equal(readOnly.definitions.some(tool => tool.name === 'repair_replace'), false);
     const developer = githubTools({ ...input, persona: 'developer' }, execute);
     assert.equal(developer.definitions.filter(tool => tool.name.startsWith('repair_')).length, 0);
     process.env.ADP_ENGINE_OPERATIONS_EXECUTOR = 'false';

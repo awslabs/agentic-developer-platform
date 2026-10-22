@@ -212,7 +212,8 @@ async def test_operations_grant_is_scoped_and_audited(session, assignment, opera
     assert audit.details["workflows"] == ["gateway-deploy.yml"]
 
 
-async def test_accepted_product_inventory_propagates_to_protected_operations_grant(session, assignment, operations_contract, monkeypatch):
+@pytest.mark.parametrize("proof_phase", ["none", "stage.identity-proof"])
+async def test_accepted_selections_propagate_to_protected_operations_grant(session, assignment, operations_contract, monkeypatch, proof_phase):
     from unittest.mock import AsyncMock
 
     from src.orchestration import accepted_node, operations_release_resolution
@@ -235,14 +236,17 @@ async def test_accepted_product_inventory_propagates_to_protected_operations_gra
             node=SimpleNamespace(
                 executor=SimpleNamespace(role="operate", persona="operations"),
                 repository_identity=REPO,
-                required_inputs=[SimpleNamespace(source="deployment_workflow:gateway-deploy.yml")],
-                operational_release_binding=SimpleNamespace(product_cases=selected),
+                required_inputs=[
+                    SimpleNamespace(source=f"deployment_workflow:{'tools-live-evaluation.yml' if proof_phase != 'none' else 'gateway-deploy.yml'}")
+                ],
+                operational_release_binding=SimpleNamespace(product_cases=selected if proof_phase == "none" else "none", proof_phase=proof_phase),
             ),
         )
 
     monkeypatch.setattr(accepted_node, "accepted_node_contract", accepted)
     issued = await authorize_operations_grant(session, execution=assignment.execution, grant=assignment.grant, decision=operations_contract)
-    assert issued.product_cases == selected
+    assert issued.product_cases == (selected if proof_phase == "none" else "none")
+    assert issued.proof_phase == proof_phase
 
 
 @pytest.mark.parametrize("identity,issued", [(None, True), (REPO, True), ("someone/else", False)])

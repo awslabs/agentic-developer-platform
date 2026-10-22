@@ -133,7 +133,7 @@ class OperationalReleasePredecessor(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     address: str = Field(pattern=ADDRESS_PATTERN)
-    receipt_kind: Literal["verified_merge"]
+    receipt_kind: Literal["verified_merge", "verified_operations_release"]
 
 
 class OperationalReleaseBinding(BaseModel):
@@ -146,6 +146,7 @@ class OperationalReleaseBinding(BaseModel):
     component: str = Field(min_length=1, max_length=128)
     workflows: list[str] = Field(min_length=1, max_length=16)
     product_cases: ProductCases = "none"
+    proof_phase: Literal["none", "stage.identity-proof"] = "none"
     definition_predecessor: str | None = None
     default_branch: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 
@@ -156,6 +157,9 @@ class OperationalReleaseBinding(BaseModel):
             raise ValueError("release predecessors and workflows must be unique")
         if not set(self.build_prerequisites) <= set(addresses):
             raise ValueError("build prerequisites must name release predecessors")
+        merges = {item.address for item in self.predecessors if item.receipt_kind == "verified_merge"}
+        if not set(self.build_prerequisites) <= merges:
+            raise ValueError("build prerequisites require verified merge predecessors")
         if self.definition_predecessor is not None and self.definition_predecessor not in addresses:
             raise ValueError("definition predecessor must name a release predecessor")
         if any(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.ya?ml", workflow) is None for workflow in self.workflows):
@@ -164,6 +168,8 @@ class OperationalReleaseBinding(BaseModel):
             component, workflow = PRODUCT_CASE_BINDINGS[self.product_cases]
             if self.component != component or self.workflows != [workflow]:
                 raise ValueError("Product acceptance needs its maintained Gateway deployment binding")
+        if self.proof_phase != "none" and (self.product_cases != "none" or self.workflows != ["gateway-deploy.yml"]):
+            raise ValueError("Identity proof requires its reviewed Gateway deployment workflow without Product cases")
         return self
 
     @model_serializer(mode="wrap")
@@ -171,6 +177,8 @@ class OperationalReleaseBinding(BaseModel):
         document = handler(self)
         if self.product_cases == "none":
             document.pop("product_cases", None)
+        if self.proof_phase == "none":
+            document.pop("proof_phase", None)
         return document
 
 
@@ -193,6 +201,13 @@ def parse_node_lineage(value):
         return NodeLineage.model_validate(value)
     except ValidationError as exc:
         raise PydanticCustomError("lineage_invalid", "lineage must contain only typed lineage fields") from exc
+
+
+class RepositoryConnection(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    provider: Literal["github"]
+    installation_id: int = Field(gt=0)
 
 
 class ProposedNode(BaseModel):
@@ -225,6 +240,7 @@ class ProposedNode(BaseModel):
     proposal_identity: str | None = Field(default=None, min_length=1, max_length=255)
     repository_identity: str | None = Field(default=None, min_length=1, max_length=255)
     provider_repository_id: int | None = Field(default=None, gt=0)
+    repository_connection: RepositoryConnection | None = None
     execution_owner: str | None = Field(default=None, min_length=1, max_length=255)
     execution_adapter: str | None = Field(default=None, min_length=1, max_length=128)
     criteria: list[str] = Field(default_factory=list, max_length=64)
@@ -268,6 +284,8 @@ class ProposedNode(BaseModel):
             document.pop("delivery_mode", None)
         if self.operational_release_binding is None:
             document.pop("operational_release_binding", None)
+        if self.repository_connection is None:
+            document.pop("repository_connection", None)
         return document
 
 
@@ -436,6 +454,7 @@ class LoopProposal(BaseModel):
     title: str = Field(min_length=1, max_length=512)
     # The tenant the author believes this plan belongs to. Checked, not trusted.
     org_id: str = Field(min_length=1)
+    product_id: str | None = Field(default=None, min_length=1, max_length=36)
     # The spec revision this proposal was authored against (rule 5). Without it,
     # a plan authored against an older contract is indistinguishable from one
     # authored against the current spec.
@@ -523,6 +542,13 @@ class LoopProposal(BaseModel):
     # the graph would run with legacy *unbounded* semantics while its author
     # believed it constrained. Both halves of that are why this field exists.
     proposed_execution_policy: ExecutionPolicy | None = None
+
+    @model_serializer(mode="wrap")
+    def _preserve_existing_flow_documents(self, handler):
+        document = handler(self)
+        if self.product_id is None:
+            document.pop("product_id", None)
+        return document
 
     @model_validator(mode="after")
     def _one_policy_field_at_most(self) -> "LoopProposal":
@@ -711,11 +737,8 @@ def _work_identity(issue_ref: str | None) -> str | None:
     reference cannot be a shared work identity: the engine could not route it to
     an issue either, and rule 6 is not the place to report a malformed one.
 
-    Repository identity is not part of the key because the proposal schema has no
-    per-node repository: every node of a flow dispatches into the one repository
-    resolved at dispatch time, so within a document a shared issue number is a
-    shared issue. If per-node repositories are ever added, this key is where they
-    join.
+    The caller combines this normalized number with a verified repository ID;
+    unbound legacy documents retain the conservative shared-issue diagnostic.
     """
     if not issue_ref:
         return None
@@ -945,7 +968,7 @@ def _check_same_issue_ordering(proposal: LoopProposal) -> list[Violation]:
     have none, and "no issue" is not a shared identity.
     """
     violations: list[Violation] = []
-    by_issue: dict[str, list[str]] = {}
+    by_issue: dict[tuple[int | None, str], list[str]] = {}
 
     for node in proposal.nodes:
         if node.kind not in _ISSUE_CONSUMING_KINDS:
@@ -953,12 +976,12 @@ def _check_same_issue_ordering(proposal: LoopProposal) -> list[Violation]:
         identity = _work_identity(node.issue_ref)
         if identity is None:
             continue
-        by_issue.setdefault(identity, []).append(node.address)
+        by_issue.setdefault((node.provider_repository_id, identity), []).append(node.address)
 
     adjacency = _resolvable_adjacency(proposal)
     topological_ranks = _topological_ranks(adjacency)
 
-    for identity, addresses in sorted(by_issue.items()):
+    for (_, identity), addresses in sorted(by_issue.items(), key=lambda item: (item[0][1], item[0][0] or 0)):
         if len(addresses) < 2:
             continue
         # A cyclic document is already rejected by rule 3, and has no valid
@@ -1078,10 +1101,28 @@ def _check_evaluation_specs(proposal: LoopProposal, *, settled_evaluations: froz
                 violations.append(
                     Violation("evaluation_harness_mismatch", "Repository harness digest does not match the installed verifier", node.address)
                 )
+        if spec.evidence_schema in {"repository-evaluation/v1", "workflow-evaluation/v1", "multi-repository-evaluation/v1"}:
             kinds = {item.address: item.kind for item in proposal.nodes}
             parents = {edge.from_address for edge in proposal.edges if edge.to_address == node.address and kinds.get(edge.from_address) == "story"}
             if parents != {item.address for item in spec.predecessors}:
                 violations.append(Violation("evaluation_predecessor_mismatch", "Evidence must declare every direct story predecessor", node.address))
+            if spec.evidence_schema == "multi-repository-evaluation/v1":
+                if (
+                    node.repository_identity != spec.harness.repository
+                    or node.provider_repository_id != spec.harness.repository_id
+                    or node.repository_connection is None
+                    or node.repository_connection.installation_id != spec.harness.installation_id
+                ):
+                    violations.append(
+                        Violation("evaluation_harness_binding_mismatch", "Harness must match its verified repository binding", node.address)
+                    )
+                sources = {item.address: item.provider_repository_id for item in proposal.nodes}
+                if any(sources.get(item.address) != item.repository_id for item in spec.predecessors):
+                    violations.append(
+                        Violation(
+                            "evaluation_source_repository_mismatch", "Evidence source repository IDs must match bound predecessor nodes", node.address
+                        )
+                    )
         if spec.acceptance_mode == "machine":
             # Validation checks the requested authority, including an inert draft.
             # Admission still reads only the accepted execution_policy field.
@@ -1090,6 +1131,17 @@ def _check_evaluation_specs(proposal: LoopProposal, *, settled_evaluations: froz
                 violations.append(
                     Violation("evaluation_policy_mode_mismatch", "Machine evidence requires accepted policy machine mode", node.address)
                 )
+            elif spec.evidence_schema == "multi-repository-evaluation/v1":
+                if spec.harness.repository not in policy.repository_ids:
+                    violations.append(
+                        Violation("evaluation_repository_not_permitted", "Evaluation harness requires a permitted repository", node.address)
+                    )
+                if spec.environment is not None and spec.environment.connection_id not in policy.environment_connection_ids:
+                    violations.append(
+                        Violation(
+                            "evaluation_connection_not_permitted", "Evaluation target requires a permitted environment connection", node.address
+                        )
+                    )
             elif spec.runner.repository not in policy.repository_ids:
                 violations.append(
                     Violation("evaluation_repository_not_permitted", "Evaluation harness requires a permitted repository", node.address)
@@ -1198,6 +1250,7 @@ def _check_criterion_coverage(proposal: LoopProposal) -> list[Violation]:
                 if "trusted-live-observation" in node.evidence_expectations and spec.evidence_schema in {
                     "repository-evaluation/v1",
                     "workflow-evaluation/v1",
+                    "multi-repository-evaluation/v1",
                 }:
                     violations.append(
                         Violation(

@@ -278,6 +278,17 @@ async def repair_status(provider, pull_number, *, expected_head=None, required_c
         if pull.get("draft") is not False or pull.get("state") != "open":
             blockers.append({"code": "pull_request_not_open_for_merge"})
     result["blockers"] = blockers[:100]
+    if (
+        result["checks_verified"]
+        and result["base"] != result["base_head"]
+        and head == state["branch_head"]
+        and blockers == [{"code": "branch_changed"}]
+    ):
+        result["next_action"] = (
+            "Call repair_merge with this observed head to request a checked branch refresh. "
+            "The tool revalidates repair authority, paths and ancestry before updating. "
+            "Then observe the new head and wait for its checks before merging. Waiting alone will not refresh this branch."
+        )
     return result
 
 
@@ -378,6 +389,58 @@ async def check_workflow_authority(provider, paths, *, base, head):
             compare_workflow_authority(await workflow_content(provider, path, base), await workflow_content(provider, path, head))
 
 
+async def refresh_repair_base(provider, body, authorized, reauthorize, status):
+    """Let the agent's merge tool refresh its own tested PR, then wait for new CI.
+
+    A PR can retain its old base SHA after main advances. Republishing its title
+    and body does not refresh the branch. GitHub performs the ordinary branch
+    update; it must produce a newly checked head before a later merge call.
+    """
+    if not (
+        status["checks_verified"]
+        and status["base"] != status["base_head"]
+        and status["blockers"] == [{"code": "branch_changed"}]
+        and all(authorized.policy.permits(action) for action in (Action.OPERATE, Action.REPAIR, Action.MERGE))
+    ):
+        return None
+    state = await provider.read_repository()
+    if state["branch_head"] != body.expected_head or state["default_branch_head"] != status["base_head"]:
+        raise ProviderConflictError("repair branch changed before refresh")
+    comparison = await provider._call("GET", f"/repos/{provider.repo}/compare/{status['base']}...{status['base_head']}")
+    if comparison.get("status") != "ahead" or comparison.get("merge_base_commit", {}).get("sha") != status["base"]:
+        return None
+    paths = await repair_paths(provider, body.pull_number)
+    if not paths:
+        raise OperationRefusedError("repair diff is empty")
+    check_paths(paths, authorized)
+    await check_workflow_authority(provider, paths, base=status["base"], head=status["head"])
+    await reauthorize()
+    fresh = await repair_status(
+        provider, body.pull_number, expected_head=body.expected_head, required_checks=authorized.policy.repair_required_checks
+    )
+    if any(fresh[key] != status[key] for key in ("base", "base_head", "head", "checks_verified", "blockers")):
+        raise ProviderConflictError("repair checks or branch changed before refresh")
+    if await repair_paths(provider, body.pull_number) != paths:
+        raise ProviderConflictError("repair diff changed before refresh")
+    await reauthorize()
+    await provider._call(
+        "PUT",
+        f"/repos/{provider.repo}/pulls/{body.pull_number}/update-branch",
+        json={"expected_head_sha": body.expected_head},
+        expect=(202,),
+    )
+    return {
+        "merged": False,
+        "reason": "repair_branch_update_requested",
+        "pull_number": body.pull_number,
+        "head": status["head"],
+        "base_head": status["base_head"],
+        "next_action": (
+            "Read repair_status to record the refreshed head, wait for its checks, then call repair_merge with that head. The repair is not merged."
+        ),
+    }
+
+
 async def merge_repair(provider, body, authorized, reauthorize):
     required_checks = getattr(authorized.policy, "repair_required_checks", ())
     status = await repair_status(provider, body.pull_number, expected_head=body.expected_head, required_checks=required_checks)
@@ -397,6 +460,9 @@ async def merge_repair(provider, body, authorized, reauthorize):
         await check_workflow_authority(provider, paths, base=parents[0], head=status["head"])
         return {"merged": True, "sha": status["merge_sha"]}
     if not status["ready"]:
+        refreshed = await refresh_repair_base(provider, body, authorized, reauthorize, status)
+        if refreshed is not None:
+            return refreshed
         return {"merged": False, "reason": "checks_or_branch_not_ready", **status}
     paths = await repair_paths(provider, body.pull_number)
     if not paths:

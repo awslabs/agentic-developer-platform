@@ -7,6 +7,7 @@ import base64
 import hashlib
 import io
 import json
+import re
 import zipfile
 from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
@@ -304,9 +305,26 @@ class RepositoryEvidenceProvider(WorkflowProvider):
         require(bool(candidates), "workflow_run_missing")
         return max(candidates, key=lambda run: (run.get("run_number", 0), run.get("id", 0)))
 
-    async def workflow(self, binding, workflow, *, revisions, max_age_seconds, bound_run=None, producer=None, qualification=None):
+    async def workflow(
+        self, binding, workflow, *, revisions, max_age_seconds, bound_run=None, producer=None, qualification=None, operation_source=None
+    ):
         source = workflow.source.revision or revisions[workflow.source.predecessor]
         definition = workflow.definition.revision or revisions[workflow.definition.predecessor]
+        operation_run = None
+        if operation_source is not None:
+            # These keys come from the accepted predecessor's scoped runtime
+            # receipt. Preserve its run and attempt instead of searching by the
+            # deployed SHA: workflow_dispatch executes at the current branch head.
+            match = re.fullmatch(r"operations-runtime:([1-9][0-9]*):([1-9][0-9]*)", operation_source.get("deployment_receipt_key", ""))
+            require(
+                match is not None
+                and bound_run is None
+                and producer is None
+                and operation_source.get("head_sha") == operation_source.get("merge_sha") == source
+                and operation_source.get("workflow_operation_keys") == [f"operations-workflow:{match[1]}:{match[2]}"],
+                "operation_workflow_binding_changed",
+            )
+            operation_run = int(match[1]), int(match[2])
         blob, content = await self.definition_blob(binding, workflow.path, definition)
         source_blob, source_content = await self.definition_blob(binding, workflow.path, source)
         require((blob, content) == (source_blob, source_content), "workflow_definition_changed")
@@ -334,12 +352,20 @@ class RepositoryEvidenceProvider(WorkflowProvider):
             )
         allowed_events = {"workflow_dispatch", "schedule"} if qualification is not None and bound_run is None else {"workflow_dispatch"}
         chosen = (
-            {"id": bound_run.run_id}
+            {"id": operation_run[0]}
+            if operation_run is not None
+            else {"id": bound_run.run_id}
             if bound_run is not None
             else await self.latest_workflow_run(binding, workflow.path, source, events=allowed_events)
         )
         expected_head = bound_run.context.workflow_revision if bound_run is not None else source
         run = (await self.request(binding, "GET", f"/repos/{binding.repo}/actions/runs/{int(chosen['id'])}")).json()
+        if operation_run is not None:
+            expected_head = run.get("head_sha")
+            require(
+                isinstance(expected_head, str) and re.fullmatch(r"[0-9a-f]{40}", expected_head) and run.get("run_attempt") == operation_run[1],
+                "operation_workflow_run_changed",
+            )
         require(
             run.get("repository", {}).get("id") == binding.provider_repository_id
             and run.get("head_repository", {}).get("id") == binding.provider_repository_id
@@ -353,6 +379,24 @@ class RepositoryEvidenceProvider(WorkflowProvider):
             and run["run_attempt"] > 0,
             "workflow_run_not_successful_or_changed",
         )
+        if operation_run is not None:
+            # A moving branch is allowed only when both accepted revisions are
+            # ancestors and the workflow bytes still match the approved definition.
+            actual_blob, actual_content = await self.definition_blob(binding, workflow.path, expected_head)
+            require((actual_blob, actual_content) == (blob, content), "workflow_definition_changed")
+            for pin in sorted({source, definition} - {expected_head}):
+                comparison = (
+                    await self.request(binding, "GET", f"/repos/{binding.repo}/compare/{pin}...{expected_head}", params={"per_page": 1})
+                ).json()
+                require(
+                    comparison.get("status") in {"ahead", "identical"}
+                    and comparison.get("base_commit", {}).get("sha") == pin
+                    and comparison.get("merge_base_commit", {}).get("sha") == pin,
+                    "workflow_missing_delivered_revision",
+                )
+            # Artifacts name the exact executed definition, not its identical
+            # ancestor. Keep source_revision bound to the deployed release.
+            definition = expected_head
         age = (self.clock() - timestamp(run["updated_at"])).total_seconds()
         require(0 <= age <= max_age_seconds, "workflow_run_stale")
         run_id, attempt = run["id"], run["run_attempt"]
@@ -376,33 +420,56 @@ class RepositoryEvidenceProvider(WorkflowProvider):
                 workflow.path == ".github/workflows/security-scan.yml" and producer is not None and bound_run is not None,
                 "s3_artifacts_require_bound_scan_target",
             )
-        artifacts = [] if s3_artifacts else await self.pages(binding, f"/repos/{binding.repo}/actions/runs/{run_id}/artifacts", "artifacts")
+        proof_transport = document.get("env", {}).get("ADP_IDENTITY_PROOF_EVIDENCE_STORE", "github-artifact")
+        require(proof_transport in {"github-artifact", "s3-oidc-v1"}, "artifact_transport_unknown")
+        artifacts = None
         artifact_receipts, outcomes, archives = [], [], {}
         for expected in workflow.artifacts:
             # An attempt suffix prevents a rerun reusing a prior attempt's archive.
             name = expected.name.replace("{run_id}", str(run_id)).replace("{run_attempt}", str(attempt))
             artifact_ref = None
-            if s3_artifacts:
+            s3_proof = proof_transport == "s3-oidc-v1" and expected.name == "atlassian-stage-{run_id}-{run_attempt}"
+            if s3_artifacts or s3_proof:
                 from deployment_evidence.store import EvidenceStore
 
-                names = {
-                    f"adp-repository-scan-{attempt}": "scan",
-                    f"adp-repository-scan-cleanup-{attempt}": "cleanup",
-                    f"security-reconciliation-{attempt}": "reconciliation",
-                }
-                require(name in names, "s3_artifact_name_unknown")
+                if s3_proof:
+                    from .repository_evaluation_contract import IdentityProofArtifactTarget
+
+                    require(
+                        workflow.path == ".github/workflows/gateway-deploy.yml"
+                        and operation_run is not None
+                        and expected.path == "atlassian-stage-summary.json"
+                        and expected.bind_workflow_provenance
+                        and {"Build and Deploy Backend", "identity-proof"}.issubset(workflow.required_jobs),
+                        "s3_identity_proof_requires_bound_operation",
+                    )
+                    try:
+                        target = IdentityProofArtifactTarget.model_validate(operation_source.get("identity_proof_artifact_target"))
+                    except ValueError:
+                        raise CycleBlockedError("identity_proof_artifact_target_changed") from None
+                    account, environment, region = target.account_id, target.environment, target.region
+                    archive_name = "identity-proof"
+                else:
+                    names = {
+                        f"adp-repository-scan-{attempt}": "scan",
+                        f"adp-repository-scan-cleanup-{attempt}": "cleanup",
+                        f"security-reconciliation-{attempt}": "reconciliation",
+                    }
+                    require(name in names, "s3_artifact_name_unknown")
+                    account, environment, region = producer.target.account_id, producer.inputs.get("environment", "dev"), producer.target.region
+                    archive_name = names[name]
                 try:
                     result = await asyncio.to_thread(
                         (self.evidence_store or EvidenceStore()).read_archive,
-                        account=producer.target.account_id,
-                        environment=producer.inputs.get("environment", "dev"),
-                        region=producer.target.region,
+                        account=account,
+                        environment=environment,
+                        region=region,
                         repository=binding.repo,
                         repository_id=binding.provider_repository_id,
                         run_id=run_id,
                         attempt=attempt,
                         kind="repository-artifact",
-                        name=names[name],
+                        name=archive_name,
                         workflow_path=workflow.path,
                         workflow_revision=expected_head,
                         source_revision=source,
@@ -413,6 +480,8 @@ class RepositoryEvidenceProvider(WorkflowProvider):
                 content, signed_digest, artifact_ref = result
                 artifact = {"id": None, "digest": "sha256:" + signed_digest}
             else:
+                if artifacts is None:
+                    artifacts = await self.pages(binding, f"/repos/{binding.repo}/actions/runs/{run_id}/artifacts", "artifacts")
                 matches = [artifact for artifact in artifacts if artifact.get("name") == name and artifact.get("expired") is False]
                 require(len(matches) == 1, "artifact_missing_or_ambiguous")
                 artifact = matches[0]
@@ -426,6 +495,16 @@ class RepositoryEvidenceProvider(WorkflowProvider):
             require(expected.path in files, "artifact_file_missing")
             data = files[expected.path]
             payload = parse_document(data)
+            if expected.bind_workflow_provenance:
+                require(
+                    isinstance(payload, dict)
+                    and payload.get("source_revision") == source
+                    and payload.get("definition_revision") == definition
+                    and payload.get("gateway_revision") == source
+                    and payload.get("run_id") == str(run_id)
+                    and payload.get("run_attempt") == str(attempt),
+                    "artifact_workflow_provenance_mismatch",
+                )
             if qualification is not None:
                 archives[(expected.name, expected.path)] = payload, files
             if (
@@ -479,7 +558,7 @@ class RepositoryEvidenceProvider(WorkflowProvider):
         )
         # The selected run can remain green while a newer run starts or fails.
         # Re-read selection too; rechecking only this run would accept stale success.
-        if bound_run is None:
+        if bound_run is None and operation_run is None:
             latest = await self.latest_workflow_run(binding, workflow.path, source, events=allowed_events)
             require(latest.get("id") == run_id and latest.get("run_attempt") == attempt, "workflow_latest_run_changed")
         return dict(
@@ -633,12 +712,18 @@ class RepositoryEvidenceProvider(WorkflowProvider):
     async def _observe(self, binding, spec, sources):
         require(spec.producer is None, "producer_requires_durable_execution")
         pulls, revisions = await self.verify_sources(binding, spec, sources)
+        operations = {
+            source["address"]: source
+            for source in sources
+            if source.get("address") and source.get("deployment_receipt_key", "").startswith("operations-runtime:")
+        }
         workflows = [
             await self.workflow(
                 binding,
                 item,
                 revisions=revisions,
                 max_age_seconds=spec.max_age_seconds,
+                **({"operation_source": operations[item.source.predecessor]} if item.source.predecessor in operations else {}),
                 **({"qualification": spec.qualification} if getattr(spec, "qualification", None) is not None else {}),
             )
             for item in spec.workflows

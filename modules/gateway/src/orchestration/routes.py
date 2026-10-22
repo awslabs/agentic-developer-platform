@@ -92,6 +92,7 @@ from src.orchestration.cost import (
 from src.orchestration.dispatch_pass import (
     REPO_ENV,
     RoutingBlocker,
+    product_binding_hold,
     resolve_installation_id,
     routing_blocker_for_node,
 )
@@ -255,6 +256,7 @@ class FlowCreatedResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     flow_id: str
+    product_id: str | None = None
     plan_version: int
     decision_id: str
     plan_hash: str
@@ -284,6 +286,7 @@ class PlanVersionResponse(BaseModel):
 # where their rule lives rather than restated as one list here.
 _CAUSE_AMBIGUOUS_INSTALLATION = "ambiguous_installation"
 _CAUSE_UNKNOWN_DISPATCH_REPO = "unknown_dispatch_repo"
+_CAUSE_REPOSITORY_VERIFICATION_PENDING = "repository_verification_pending"
 
 # The sentinel Terraform writes to SSM when no dispatch repository is configured
 # (`agent-authority-coordinator.tf`), which reaches the pod as this literal
@@ -316,6 +319,18 @@ async def _dispatch_blocked_causes(
     because it is a property of the org, not of a node.
     """
     causes: list[DispatchBlockedCause] = []
+    binding_hold = await product_binding_hold(db, org_id=org_id, flow_id=flow_id)
+    if binding_hold is not None:
+        causes.append(
+            DispatchBlockedCause(
+                cause=binding_hold,
+                detail=(
+                    "Product-bound work awaits repository verification and compatible execution readers before dispatch"
+                    if binding_hold == _CAUSE_REPOSITORY_VERIFICATION_PENDING
+                    else "Verified Product-bound stories await compatible execution readers before dispatch"
+                ),
+            )
+        )
 
     # --- Configuration: is there a repository to dispatch into at all? ---
     #
@@ -444,6 +459,7 @@ async def create_flow(
         org_id=current_user.org_id,
         actor_id=current_user.user_id,
         actor_role=await _resolve_actor_role(access, current_user),
+        username=current_user.cognito_username,
         reason=reason,
     )
 
@@ -523,8 +539,10 @@ async def create_flow(
             dispatch_blocked_reason,
         )
 
+    flow = await OrchestrationRepository(db).get_flow(org_id=actor.org_id, flow_id=result.flow_id)
     return FlowCreatedResponse(
         flow_id=result.flow_id,
+        product_id=flow.product_id,
         plan_version=result.plan_version,
         decision_id=result.decision_id,
         plan_hash=result.plan_hash,
@@ -789,6 +807,7 @@ async def create_amendment(
         org_id=current_user.org_id,
         actor_id=current_user.user_id,
         actor_role=await _resolve_actor_role(access, current_user),
+        username=current_user.cognito_username,
         reason=reason,
     )
 
@@ -1087,6 +1106,7 @@ class FlowSummaryResponse(BaseModel):
     slug: str
     title: str
     intent_ref: str | None
+    product_id: str | None = None
     # --- The design loop's story (#4885) -----------------------------------
     # Both ride the flow row already fetched by the page query: no new query, no
     # change to the join, no change to the statement-count bound #4869 pins.
@@ -1297,6 +1317,7 @@ async def _flow_summaries(db: AsyncSession, org_id: str, page) -> list[FlowSumma
                 slug=aggregate.flow.slug,
                 title=aggregate.flow.title,
                 intent_ref=aggregate.flow.intent_ref,
+                product_id=aggregate.flow.product_id,
                 description=aggregate.flow.description,
                 design_history=aggregate.flow.design_history,
                 status="archived" if aggregate.flow.archived_at else aggregate.status.value,
@@ -1391,6 +1412,9 @@ class GraphNodeResponse(BaseModel):
     title: str
     executor: OperationsExecutorSummary | None = None
     issue_ref: str | None
+    repository_identity: str | None = None
+    provider_repository_id: int | None = None
+    repository_connection: dict[str, Any] | None = None
     lineage: NodeLineage | None = None
     labels: dict[str, str] = Field(default_factory=dict)
     attempts: int
@@ -1469,6 +1493,7 @@ class FlowGraphResponse(BaseModel):
     state: str
     created_at: str
     updated_at: str | None
+    product_id: str | None = None
     nodes: list[GraphNodeResponse]
     edges: list[GraphEdgeResponse]
     wave_metadata: list[WaveMetadata] = Field(default_factory=list)
@@ -1876,6 +1901,9 @@ async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow
                 title=node.title,
                 executor=executors.get(address) if node.kind == "story" else None,
                 issue_ref=node.issue_ref,
+                repository_identity=node.repository_identity,
+                provider_repository_id=node.provider_repository_id,
+                repository_connection=node.repository_connection,
                 lineage=node.lineage,
                 labels=node.labels or {},
                 attempts=node.attempts,
@@ -1939,6 +1967,7 @@ async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow
 
     return FlowGraphResponse(
         flow_id=flow.id,
+        product_id=flow.product_id,
         execution_paused=flow.execution_paused,
         archived_at=(flow.archived_at.replace(tzinfo=flow.archived_at.tzinfo or UTC).isoformat() if flow.archived_at else None),
         slug=flow.slug,

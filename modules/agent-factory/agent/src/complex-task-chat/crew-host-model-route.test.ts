@@ -1,4 +1,4 @@
-import { CrewHostModelRouteError, TOOLS_REQUEST_MAX_BYTES, invokeCrewHostModel, invokeCrewHostTools } from './crew-host-model-route';
+import { CrewHostModelRouteError, TOOLS_REQUEST_MAX_BYTES, invokeCrewHostModel, invokeCrewHostModelStream, invokeCrewHostTools, parseServerSentEvents } from './crew-host-model-route';
 
 const runId = '11111111-2222-3333-4444-555555555555';
 const gatewayUrl = 'https://exampleapi.execute-api.us-east-1.amazonaws.com/dev';
@@ -160,5 +160,117 @@ describe('signed Crew host tools relay (#8380)', () => {
     send.mockImplementation(async url => String(url).includes('/model-token/refresh')
       ? new Response(null, { status: 204 }) : new Response(JSON.stringify({ tools: [] }), { status: 200 }));
     await expect(invokeCrewHostTools(options(), 'GET', '/tools')).rejects.toThrow();
+  });
+});
+
+
+describe('signed Crew host model streaming', () => {
+  const send = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>();
+  const options = (currentRun: () => string = () => runId) => ({
+    gatewayUrl, region: 'us-east-1', modelId: 'us.anthropic.example-v1:0', runId, currentRun, credentials,
+    modelToken: async () => 'eyJ0ZXN0IjoidG9rZW4ifQ.signature', send,
+  });
+  const frames = [
+    'event: message_start\ndata: {"type":"message_start","message":{"id":"m","model":"x","usage":{"input_tokens":1,"output_tokens":0}}}\n\n',
+    ': keepalive\n\n',
+    'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"pong"}}\n\n',
+    'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+  ];
+  beforeEach(() => send.mockReset());
+
+  it('signs the streaming route with accept text/event-stream and yields events as frames arrive, then marks idle', async () => {
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const encoder = new TextEncoder();
+    send.mockImplementation(async url => String(url).includes('/model-token/refresh')
+      ? new Response(null, { status: 204 })
+      : new Response(new ReadableStream<Uint8Array>({ start(c) { controller = c; } }), { status: 200, headers: { 'content-type': 'text/event-stream' } }));
+    const iterator = invokeCrewHostModelStream(options(), body)[Symbol.asyncIterator]();
+    const first = iterator.next();
+    for (let i = 0; i < 100 && !controller; i++) await new Promise(resolve => setTimeout(resolve, 5));
+    expect(send).toHaveBeenCalledTimes(3);
+    const [url, init] = send.mock.calls[2];
+    expect(url).toBe(`${gatewayUrl}/agent/model/us.anthropic.example-v1%3A0/invoke-with-response-stream`);
+    const headers = init?.headers as Record<string, string>;
+    expect(headers.accept).toBe('text/event-stream');
+    expect(headers['x-agent-runid']).toBe(runId);
+    expect(headers['x-adp-crew-model-token']).toBe('eyJ0ZXN0IjoidG9rZW4ifQ.signature');
+    expect(headers.authorization).toContain('Credential=TESTACCESSKEY/');
+    expect(headers.authorization).toContain('accept;');
+    controller.enqueue(encoder.encode(frames[0]));
+    expect((await first).value.event).toBe('message_start');
+    expect(send).toHaveBeenCalledTimes(3); // not idle yet: the stream is open
+    controller.enqueue(encoder.encode(frames[1] + frames[2]));
+    expect(JSON.parse((await iterator.next()).value.data)).toMatchObject({ delta: { text: 'pong' } });
+    controller.enqueue(encoder.encode(frames[3]));
+    controller.close();
+    expect((await iterator.next()).value.event).toBe('message_stop');
+    expect((await iterator.next()).done).toBe(true);
+    expect(send).toHaveBeenCalledTimes(4);
+    expect(send.mock.calls[3][1]?.body).toBe(JSON.stringify({ busy: false, consolidation_complete: false }));
+  });
+
+  it('throws the route refusal before any event and never marks idle', async () => {
+    send.mockImplementation(async url => String(url).includes('/model-token/refresh')
+      ? new Response(null, { status: 204 }) : new Response('denied', { status: 403 }));
+    await expect(invokeCrewHostModelStream(options(), body).next()).rejects.toThrow('refused (403)');
+    expect(send).toHaveBeenCalledTimes(3);
+  });
+
+  it('cancels the upstream body when the consumer stops early', async () => {
+    let cancelled = false;
+    send.mockImplementation(async (url, init) => {
+      if (String(url).includes('/model-token/refresh')) return new Response(null, { status: 204 });
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) { controller.enqueue(new TextEncoder().encode(frames[0])); },
+        cancel() { cancelled = true; },
+      });
+      init?.signal?.addEventListener('abort', () => { cancelled = true; });
+      return new Response(stream, { status: 200 });
+    });
+    const iterator = invokeCrewHostModelStream(options(), body)[Symbol.asyncIterator]();
+    expect((await iterator.next()).value.event).toBe('message_start');
+    await iterator.return?.(undefined);
+    expect(cancelled).toBe(true);
+    expect(send).toHaveBeenCalledTimes(3); // an interrupted stream is not a completed call: no idle mark
+  });
+});
+
+describe('Server-Sent Event parsing', () => {
+  async function* chunks(...parts: string[]) { for (const part of parts) yield new TextEncoder().encode(part); }
+
+  it('reassembles events split across chunks, joins multi-line data, drops comments and tolerates CRLF', async () => {
+    const parsed = [];
+    for await (const event of parseServerSentEvents(chunks('event: a\ndata: {"x":', '1}\n\n: keep\r\n\r\nevent: b\r\ndata: l1\r\ndata: l2\r\n\r\ndata: tail'))) parsed.push(event);
+    expect(parsed).toEqual([{ event: 'a', data: '{"x":1}' }, { event: 'b', data: 'l1\nl2' }, { event: 'message', data: 'tail' }]);
+  });
+});
+
+
+describe('pre-call resilience (#8223 cause 48)', () => {
+  const send = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>();
+  const options = { gatewayUrl, region: 'us-east-1', modelId: 'us.anthropic.example-v1:0', runId, currentRun: () => runId, credentials,
+    modelToken: async () => 'eyJ0ZXN0IjoidG9rZW4ifQ.signature', send };
+  beforeEach(() => send.mockReset());
+
+  it('retries a dropped or 5xx token refresh and busy mark once, then completes the call', async () => {
+    let refreshes = 0;
+    send.mockImplementation(async (url, init) => {
+      if (String(url).includes('/model-token/refresh')) {
+        refreshes += 1;
+        if (refreshes === 1) throw new TypeError('fetch failed');
+        if (init?.body !== '{}' && refreshes === 3) return new Response(null, { status: 503 });
+        return new Response(null, { status: 204 });
+      }
+      return new Response(JSON.stringify({ content: [] }), { status: 200 });
+    });
+    expect(await invokeCrewHostModel(options, body)).toEqual({ content: [] });
+    // refresh (failed, retried), busy (503, retried), model call, idle
+    expect(send).toHaveBeenCalledTimes(6);
+  });
+
+  it('does not retry a refusal of the refresh', async () => {
+    send.mockImplementation(async () => new Response(null, { status: 403 }));
+    await expect(invokeCrewHostModel(options, body)).rejects.toThrow('refused (403)');
+    expect(send).toHaveBeenCalledTimes(1);
   });
 });

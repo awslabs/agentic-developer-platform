@@ -233,6 +233,11 @@ async def host_tools_request(
     if claims["run"] != run_id:
         raise _denied()
     _validate_tools_path(body.method, body.path, body.body)
+    listing_key = (owner.tenant_id, owner.user_id, run_id) if body.method == "GET" and body.path == "/tools" else None
+    if listing_key is not None:
+        cached = _cached_listing(listing_key, now)
+        if cached is not None:
+            return JSONResponse({"status": 200, "body": cached}, headers={"Cache-Control": "no-store"})
     endpoint = facade_endpoint()
     assertion = mint_host_tools_assertion(owner, target, run_id, now=now)
     headers = {ASSERTION_HEADER: assertion, "x-agent-runid": run_id}
@@ -247,4 +252,38 @@ async def host_tools_request(
         payload = response.json()
     except (httpx.HTTPError, ValueError):
         return JSONResponse({"status": 502, "body": {"error": "tools response unavailable; recover before retrying"}})
+    if listing_key is not None and response.status_code == 200 and isinstance(payload, dict):
+        _remember_listing(listing_key, payload, now)
     return JSONResponse({"status": response.status_code, "body": payload}, headers={"Cache-Control": "no-store"})
+
+
+# The tools listing is what Claude Code asks for every time Kiro Crew spawns it for a
+# turn, and on dev it cost 3.8–12 s per listing through the façade's authority round
+# trip (#8223 Dev Box latency). A listing is a function of the owner's effective policy
+# and changes rarely, so the relay remembers the last successful one per (tenant,
+# owner, run) for LISTING_CACHE_TTL_SECONDS. Only the exact catalogue read is cached:
+# tool calls, operation reads and artifacts always reach the façade, and a different
+# run (new generation or re-bound host) never shares an entry.
+LISTING_CACHE_TTL_SECONDS = 60
+LISTING_CACHE_MAX_ENTRIES = 1024
+_LISTING_CACHE: dict[tuple[str, str, str], tuple[int, dict]] = {}
+
+
+def _cached_listing(key: tuple[str, str, str], now: int) -> dict | None:
+    entry = _LISTING_CACHE.get(key)
+    if entry is None:
+        return None
+    expires_at, payload = entry
+    if expires_at <= now:
+        _LISTING_CACHE.pop(key, None)
+        return None
+    return payload
+
+
+def _remember_listing(key: tuple[str, str, str], payload: dict, now: int) -> None:
+    if len(_LISTING_CACHE) >= LISTING_CACHE_MAX_ENTRIES:
+        for stale in [k for k, (expires_at, _) in _LISTING_CACHE.items() if expires_at <= now]:
+            _LISTING_CACHE.pop(stale, None)
+        if len(_LISTING_CACHE) >= LISTING_CACHE_MAX_ENTRIES:
+            _LISTING_CACHE.pop(next(iter(_LISTING_CACHE)), None)
+    _LISTING_CACHE[key] = (now + LISTING_CACHE_TTL_SECONDS, payload)

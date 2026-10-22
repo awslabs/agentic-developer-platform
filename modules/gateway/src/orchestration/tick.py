@@ -415,6 +415,7 @@ async def _advance_node(session: AsyncSession, candidate: _Candidate, report: Ti
     if candidate.kind == NodeKind.EVAL.value:
         from datetime import UTC, datetime
 
+        from .evaluation_contract import MULTI_REPOSITORY_SCHEMA, EvaluationVersionError
         from .evaluation_plan import (
             accepted_evaluation,
             human_evaluation,
@@ -430,6 +431,9 @@ async def _advance_node(session: AsyncSession, candidate: _Candidate, report: Ti
         evaluation = await session.get(OrchestrationNode, candidate.node_id)
         if evaluation is not None and evaluation.org_id == candidate.org_id:
             try:
+                selected = await accepted_evaluation(session, evaluation)
+                if selected is not None and selected[1].evidence_schema == MULTI_REPOSITORY_SCHEMA:
+                    raise CycleBlockedError("evaluation_adapter_unavailable")
                 human = await human_evaluation(session, evaluation)
                 if human is not None:
                     evidence = await human_gate_evidence(session, evaluation, *human, now=datetime.now(UTC))
@@ -449,9 +453,10 @@ async def _advance_node(session: AsyncSession, candidate: _Candidate, report: Ti
                 report.blocked[candidate.node_id] = [str(error)]
                 await _record_evaluation_wait(session, evaluation, str(error))
                 return
-            except ValueError:
-                report.blocked[candidate.node_id] = ["deployment_authority_unverifiable"]
-                await _record_evaluation_wait(session, evaluation, "deployment_authority_unverifiable")
+            except ValueError as error:
+                reason = str(error) if isinstance(error, EvaluationVersionError) else "deployment_authority_unverifiable"
+                report.blocked[candidate.node_id] = [reason]
+                await _record_evaluation_wait(session, evaluation, reason)
                 return
             await _record_evaluation_wait(session, evaluation, None)
 

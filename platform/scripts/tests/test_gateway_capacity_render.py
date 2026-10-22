@@ -50,8 +50,8 @@ class GatewayCapacityRenderTests(unittest.TestCase):
 
     def test_baseline_resources_and_natural_cooldown_are_profile_specific(self):
         configurations = (
-            ("default", (None,) * 4, {"cpu": "250m", "memory": "1.5Gi"},
-             {"cpu": "1000m", "memory": "2Gi"}, 600, 120),
+            ("default", (None,) * 4, {"cpu": "250m", "memory": "2Gi"},
+             {"cpu": "1000m", "memory": "3Gi"}, 600, 120),
             ("llm-proxy", (402, 3, 80, 1), {"cpu": "1", "memory": "1Gi"},
              {"cpu": "2", "memory": "2Gi"}, 120, 60),
         )
@@ -73,6 +73,25 @@ class GatewayCapacityRenderTests(unittest.TestCase):
         for entrypoint in (launcher, workflow):
             self.assertNotIn("kubectl scale deployment/bedrockgateway", entrypoint)
             self.assertNotIn("kubectl patch hpa/bedrockgateway", entrypoint)
+
+    def test_pinned_older_source_receives_memory_headroom_without_changing_cpu(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = Path(directory) / "old.yaml"
+            manifest.write_text(BASE.read_text().replace("memory: 2Gi", "memory: 1536Mi")
+                                .replace("memory: 3Gi", "memory: 2048Mi"))
+            bundle = renderer.checked_bundle(manifest, "default", (None,) * 4)
+            resources = bundle["deployment"]["spec"]["template"]["spec"]["containers"][0]["resources"]
+            self.assertEqual(resources, {"requests": {"cpu": "250m", "memory": "2Gi"},
+                                         "limits": {"cpu": "1000m", "memory": "3Gi"}})
+            self.assertEqual(bundle, renderer.checked_bundle(manifest, "default", (None,) * 4))
+
+    def test_memory_floor_preserves_larger_settings_and_refuses_invalid_values(self):
+        resources = {"requests": {"memory": "3Gi"}, "limits": {"memory": "4096Mi"}}
+        renderer.default_memory_headroom(resources)
+        self.assertEqual(resources, {"requests": {"memory": "3Gi"}, "limits": {"memory": "4096Mi"}})
+        for request, limit in (("0", "3Gi"), ("4Gi", "3Gi"), ("bad", "3Gi")):
+            with self.subTest(request=request, limit=limit), self.assertRaises(ValueError):
+                renderer.default_memory_headroom({"requests": {"memory": request}, "limits": {"memory": limit}})
 
     def test_disabled_or_unsafe_cooldown_and_missing_resource_request_fail_before_apply(self):
         original_render = renderer.render

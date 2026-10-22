@@ -577,7 +577,7 @@ async def test_terminal_stops_reading_and_slow_close_does_not_hold_stream(meteri
         await engine.dispose()
 
 
-async def test_nonstream_owned_client_close_cannot_delay_receipt_or_response(metering_db, context, journal):
+async def test_nonstream_owned_client_close_cannot_delay_receipt_or_response(metering_db, context, journal, metering_clock):
     from src.proxy.mantle_service import drain_usage_finalizers
 
     client, store = journal
@@ -598,6 +598,9 @@ async def test_nonstream_owned_client_close_cannot_delay_receipt_or_response(met
     body = json.dumps({"model": MODEL, "input": "hello", "max_output_tokens": 20}).encode()
     context._policy_quote = quote(body)
     try:
+        # Freeze only the dispatch-permit clock; client close and settlement
+        # deadlines remain real. Shared-runner delays must not expire the permit
+        # before the cleanup ordering under test begins.
         # PostgreSQL admission precedes the behavior under test. Allow scheduling
         # headroom on shared runners; the unreleased event, not elapsed database
         # time, proves that closing the owned client cannot hold the response.
@@ -676,7 +679,9 @@ def test_draining_denies_new_responses_before_provider_but_preserves_in_flight_r
                 finally:
                     release.set()
                 accepted = first.result(timeout=15)
-            assert route.portal.call(drain_usage_finalizers, 2) == 0
+            # This integration assertion covers settlement, not a two-second SLA.
+            # Use the production drain window when coverage slows the database.
+            assert route.portal.call(drain_usage_finalizers) == 0
         assert accepted.status_code == 200
         pending = rows(metering_db)
         assert len(pending) == 1

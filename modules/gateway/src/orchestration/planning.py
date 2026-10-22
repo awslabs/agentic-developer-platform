@@ -15,7 +15,16 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from src.orchestration.execution_policy import Action, ExecutionPolicy, PolicyLimits
-from src.orchestration.proposal import EpicDisplay, EpicMetadata, LoopProposal, ProposedEdge, ProposedNode, WaveDisplay, WaveMetadata
+from src.orchestration.proposal import (
+    EpicDisplay,
+    EpicMetadata,
+    LoopProposal,
+    ProposedEdge,
+    ProposedNode,
+    RepositoryConnection,
+    WaveDisplay,
+    WaveMetadata,
+)
 
 __all__ = [
     "MAX_OUTCOMES",
@@ -126,6 +135,7 @@ class ResolvedRepository:
     # snapshot. Surfaced rather than hidden: a match against a stale snapshot is
     # weaker evidence, and the operator is entitled to know which one they got.
     verified_live: bool
+    repository_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -175,7 +185,9 @@ def slugify(text: str, *, fallback: str) -> str:
     return slug[:48].strip("-") or fallback
 
 
-def resolve_repository(requested: str | None, available: list[tuple[int, list[str], bool]]) -> ResolvedRepository | None:
+def resolve_repository(
+    requested: str | None, available: list[tuple[int, list[str], bool]], *, installation_id: int | None = None
+) -> ResolvedRepository | None:
     """Match a requested repository against the tenant's real installations.
 
     `available` is `(installation_id, repository_full_names, live)` per installation,
@@ -213,10 +225,16 @@ def resolve_repository(requested: str | None, available: list[tuple[int, list[st
     # forward is the name as the INSTALLATION reports it, not as the caller typed it,
     # because that is the form dispatch will compare.
     folded = name.casefold()
-    for installation_id, repositories, live in available:
-        for repository in repositories:
-            if repository.casefold() == folded:
-                return ResolvedRepository(full_name=repository, installation_id=installation_id, verified_live=live)
+    matches = [
+        ResolvedRepository(full_name=repository, installation_id=connected_id, verified_live=live)
+        for connected_id, repositories, live in available
+        for repository in repositories
+        if repository.casefold() == folded and (installation_id is None or installation_id == connected_id)
+    ]
+    if len(matches) > 1:
+        raise PlanningError("repository_connection_ambiguous", "Select the intended repository installation before previewing this plan.")
+    if matches:
+        return matches[0]
 
     raise PlanningError(
         "repository_not_connected",
@@ -361,6 +379,11 @@ def plan_from_draft(inputs: PlanningInputs) -> LoopProposal:
                 # the draft the conversation keeps.
                 title=outcome.strip()[:512],
                 issue_ref=inputs.issue_ref,
+                repository_identity=inputs.repository.full_name if inputs.repository else None,
+                provider_repository_id=inputs.repository.repository_id if inputs.repository else None,
+                repository_connection=RepositoryConnection(provider="github", installation_id=inputs.repository.installation_id)
+                if inputs.repository
+                else None,
             )
         )
 

@@ -18,7 +18,6 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from src.orchestration import plan_lineage
 from src.orchestration.amend import amend_plan
-from src.orchestration.compile import compile_proposal
 from src.orchestration.cost import CostStatus, get_flow_cost
 from src.orchestration.models import (
     DecisionKind,
@@ -38,6 +37,7 @@ from tests.orchestration import test_pending_amendments as fixtures
 from tests.orchestration import test_read_api as activity_fixtures
 from tests.orchestration.decision_projection_fixture import apply_migration
 from tests.orchestration.flow_read_fixture import populate_flows
+from tests.orchestration.legacy_plan import persist_legacy_plan
 from tests.orchestration.test_list_flows import app_with_router, seed_flow, seed_node, session  # noqa: F401
 from tests.orchestration.test_list_flows import client_for as sync_client_for
 from tests.orchestration.test_progress_projection import execution
@@ -117,7 +117,7 @@ def lineage_statements(statements):
 
 async def test_bounded_lineage_queries_cover_rows_chips_waves_and_graph(session, app_with_router):
     proposal = fixtures.base_proposal()
-    compiled = await compile_proposal(session, proposal, fixtures.approval())
+    compiled = await persist_legacy_plan(session, proposal, fixtures.approval())
     story = await session.scalar(
         select(OrchestrationNode).where(OrchestrationNode.flow_id == compiled.flow_id, OrchestrationNode.node_ref == "story-a")
     )
@@ -159,7 +159,7 @@ async def test_bounded_lineage_queries_cover_rows_chips_waves_and_graph(session,
 
 @pytest.mark.parametrize("corruption", ["missing_receipt", "foreign_receipt", "missing_predecessor"])
 async def test_lineage_refusals_do_not_grant_stalled_state(session, app_with_router, corruption):
-    compiled = await compile_proposal(session, fixtures.base_proposal(), fixtures.approval())
+    compiled = await persist_legacy_plan(session, fixtures.base_proposal(), fixtures.approval())
     story = await session.scalar(
         select(OrchestrationNode).where(OrchestrationNode.flow_id == compiled.flow_id, OrchestrationNode.node_ref == "story-a")
     )
@@ -216,7 +216,7 @@ async def test_lineage_refusals_do_not_grant_stalled_state(session, app_with_rou
 
 
 async def test_lineage_refuses_101_hops_but_not_99_or_100(session, app_with_router):
-    compiled = await compile_proposal(session, fixtures.base_proposal(), fixtures.approval())
+    compiled = await persist_legacy_plan(session, fixtures.base_proposal(), fixtures.approval())
     story = await session.scalar(
         select(OrchestrationNode).where(OrchestrationNode.flow_id == compiled.flow_id, OrchestrationNode.node_ref == "story-a")
     )
@@ -264,7 +264,7 @@ async def test_lineage_refuses_101_hops_but_not_99_or_100(session, app_with_rout
 
 
 async def test_candidate_overflow_does_not_poison_smaller_page_waves(session, app_with_router):
-    compiled = await compile_proposal(session, fixtures.base_proposal(), fixtures.approval())
+    compiled = await persist_legacy_plan(session, fixtures.base_proposal(), fixtures.approval())
     story = await session.scalar(
         select(OrchestrationNode).where(OrchestrationNode.flow_id == compiled.flow_id, OrchestrationNode.node_ref == "story-a")
     )
@@ -314,7 +314,7 @@ async def test_candidate_overflow_does_not_poison_smaller_page_waves(session, ap
 
 
 async def test_plan_receipt_overflow_refuses_tenant_but_keeps_complete_page(session, app_with_router):
-    compiled = await compile_proposal(session, fixtures.base_proposal(), fixtures.approval())
+    compiled = await persist_legacy_plan(session, fixtures.base_proposal(), fixtures.approval())
     story = await session.scalar(
         select(OrchestrationNode).where(OrchestrationNode.flow_id == compiled.flow_id, OrchestrationNode.node_ref == "story-a")
     )
@@ -434,7 +434,7 @@ async def test_graph_ends_relational_snapshot_before_optional_activity(monkeypat
 
 
 async def test_second_request_sees_committed_amendment_in_list_and_graph(session, app_with_router):
-    compiled = await compile_proposal(session, fixtures.base_proposal(), fixtures.approval())
+    compiled = await persist_legacy_plan(session, fixtures.base_proposal(), fixtures.approval())
     await session.commit()
     async with client_for(app_with_router) as client:
         before = await client.get("/orchestration/flows?q=demo-flow&limit=1")
@@ -459,7 +459,7 @@ async def test_read_snapshot_preserves_empty_filtered_archived_and_paginated_lis
         assert empty.status_code == 200 and empty.json()["total"] == 0
         assert empty.json()["flows"] == []
 
-        compiled = await compile_proposal(session, fixtures.base_proposal(), fixtures.approval())
+        compiled = await persist_legacy_plan(session, fixtures.base_proposal(), fixtures.approval())
         await amend_plan(session, flow_id=compiled.flow_id, proposal=fixtures.amended_proposal(extra_gate=False), actor=fixtures.amender())
         archived = await seed_flow(session, slug="archived-owned-flow")
         archived.archived_at = datetime.now(UTC)
@@ -505,7 +505,7 @@ async def _assert_concurrent_amendment(engine, monkeypatch, *, separate_sqlite=F
         await connection.run_sync(Base.metadata.create_all)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as db:
-        compiled = await compile_proposal(db, fixtures.base_proposal(), fixtures.approval())
+        compiled = await persist_legacy_plan(db, fixtures.base_proposal(), fixtures.approval())
         await db.commit()
 
     if separate_sqlite:
@@ -635,7 +635,7 @@ async def test_bounded_multi_hop_lineage_queries(session, app_with_router, hops)
     for flow_index in range(20):
         slug = f"scenario-{flow_index:02d}"
         proposal = fixtures.base_proposal(flow=slug)
-        compiled = await compile_proposal(session, proposal, fixtures.approval())
+        compiled = await persist_legacy_plan(session, proposal, fixtures.approval())
         story = await session.scalar(
             select(OrchestrationNode).where(OrchestrationNode.flow_id == compiled.flow_id, OrchestrationNode.node_ref == "story-a")
         )

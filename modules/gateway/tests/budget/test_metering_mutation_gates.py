@@ -59,11 +59,16 @@ async def test_budget_reduction_waits_for_admission_and_preserves_original_hold(
         admitted = asyncio.create_task(prepare(admission, context(), "budget-before-reduction"))
         await asyncio.wait_for(entered.wait(), 3)
         mutation = asyncio.create_task(reduce())
-        await asyncio.sleep(0.05)
-        assert not mutation.done()
+        with pytest.raises(DBAPIError) as blocked:
+            await asyncio.wait_for(mutation, 3)
+        assert blocked.value.orig.sqlstate == "55P03"
+        assert "lock timeout" in str(blocked.value.orig)
+        with psycopg2.connect(metering_db) as connection, connection.cursor() as cursor:
+            cursor.execute("SELECT budget_amount_usd FROM budget_configs WHERE id=%s", (budget_id,))
+            assert cursor.fetchone() == (Decimal("0.02"),)
         release.set()
         await asyncio.wait_for(admitted, 3)
-        assert (await asyncio.wait_for(mutation, 3)).budget_amount_usd == Decimal("0.01")
+        assert (await asyncio.wait_for(reduce(), 3)).budget_amount_usd == Decimal("0.01")
         with pytest.raises(MeteringBudgetExceededError):
             await prepare(admission, context(), "budget-after-reduction")
         with psycopg2.connect(metering_db) as connection, connection.cursor() as cursor:

@@ -194,6 +194,7 @@ def _iam(manifest: dict, outputs: dict, iam) -> None:
                     "Action": ["execute-api:Invoke"],
                     "Resource": [
                         f"{gateway_arn}/POST/agent/model/*/invoke",
+                        f"{gateway_arn}/POST/agent/model/*/invoke-with-response-stream",
                         f"{gateway_arn}/POST/agent/crew/model-token/refresh",
                         f"{gateway_arn}/POST/agent/crew/host-restore/context",
                         f"{gateway_arn}/POST/agent/crew/host-restore/grant",

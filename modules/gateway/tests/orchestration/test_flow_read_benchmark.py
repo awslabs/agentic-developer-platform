@@ -214,6 +214,7 @@ def test_ownership_budget_enforces_attempts_time_and_failure_streak(tmp_path, mo
     import importlib.util
 
     command_path = Path(__file__).resolve().parents[2] / "scripts/benchmark-flow-reads.py"
+    monkeypatch.syspath_prepend(str(command_path.parent))
     spec = importlib.util.spec_from_file_location("flow_read_budget", command_path)
     command = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(command)

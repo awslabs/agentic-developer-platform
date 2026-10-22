@@ -909,6 +909,42 @@ class TestDerivingAPlanFromARefinedIntent:
         draft.update(overrides)
         return {f"session#{SESSION}": draft}
 
+    def test_preview_pins_a_verified_issue_to_the_selected_installation(self, monkeypatch):
+        from src.orchestration import repository_binding
+
+        calls = []
+
+        async def verify(_session, *, tenant_id, name, issue, installation_id, operation):
+            calls.append((tenant_id, name, issue, installation_id, operation))
+            return repository_binding.VerifiedRepository("github", 1001, name, installation_id, name, issue, operation)
+
+        monkeypatch.setattr(repository_binding, "resolve_story_repository", verify)
+        http, _ = self._client(
+            monkeypatch,
+            rows=[a_live_row()],
+            drafts=self._draft(),
+            installations=[(11, ["acme/web"], False), (22, ["acme/web"], True)],
+        )
+        response = http.post(f"{SESSIONS}/{SESSION}/plan", json={"repository": "acme/web", "installation_id": 11, "issue": "42"})
+        assert response.status_code == 200, response.text
+        stories = [node for node in response.json()["proposal"]["nodes"] if node["kind"] == "story"]
+        assert {
+            (node["repository_identity"], node["provider_repository_id"], node["repository_connection"]["installation_id"]) for node in stories
+        } == {("acme/web", 1001, 11)}
+        assert response.json()["repository_verified_live"] is True
+        assert calls == [(ORG, "acme/web", 42, 11, "preview")]
+
+    def test_ambiguous_preview_never_chooses_the_first_installation(self, monkeypatch):
+        http, _ = self._client(
+            monkeypatch,
+            rows=[a_live_row()],
+            drafts=self._draft(),
+            installations=[(11, ["acme/web"], True), (22, ["acme/web"], True)],
+        )
+        response = http.post(f"{SESSIONS}/{SESSION}/plan", json={"repository": "acme/web", "issue": "42"})
+        assert response.status_code != 200
+        assert response.json()["detail"]["error"] == "repository_connection_ambiguous"
+
     def test_a_refined_draft_becomes_a_document_the_draft_routes_accept_unchanged(self, monkeypatch):
         """The whole point of blocker 4: the server produces the document, not the CLI.
 

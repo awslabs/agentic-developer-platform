@@ -233,6 +233,9 @@ def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
     # These transports have authenticated runtime readers or restore consumers.
     # Remove an exception only together with its reader migration and rollout.
     handoffs = {
+        'gateway-deploy.yml': {
+            'atlassian-stage-${{ github.run_id }}-${{ github.run_attempt }}',
+        },
         'dev-box-deploy.yml': {
             'adp-deployment-context-dev-box-deploy.yml-${{ github.run_attempt }}',
             'adp-release-dev-box-${{ github.run_attempt }}',
@@ -292,3 +295,24 @@ def test_required_workflows_keep_arc_and_mandatory_s3_evidence():
                 assert 'git show "$GITHUB_WORKFLOW_SHA:' in step['run']
                 assert 'git checkout' not in step['run']
                 assert step['env']['CI_EVIDENCE_NAME'].startswith('checked-out-revision-')
+
+
+def test_atlassian_native_handoff_uses_only_exact_sanitized_summary(tmp_path):
+    workspace, temporary = tmp_path / 'workspace', tmp_path / 'runner'
+    workspace.mkdir()
+    temporary.mkdir()
+    (temporary / 'identity-proof').mkdir()
+    (temporary / 'identity-proof' / 'evidence.json').write_text('private-token-sentinel')
+    (temporary / 'identity-proof' / 'junit.xml').write_text('private-site-sentinel')
+    (temporary / 'atlassian-stage-summary.json').write_text('{"live_status":"unproven"}')
+    workflow = yaml.load((ROOT / '.github/workflows/gateway-deploy.yml').read_text(), Loader=yaml.BaseLoader)
+    steps = workflow['jobs']['identity-proof']['steps']
+    upload = next(step for step in steps if step.get('uses') == 'actions/upload-artifact@v7')
+    path = upload['with']['path']
+    assert path == '${{ runner.temp }}/atlassian-stage-summary.json'
+    assert upload['with']['if-no-files-found'] == 'error'
+    files, missing = uploader.collect_paths(path.replace('${{ runner.temp }}', str(temporary)), workspace, temporary)
+    assert missing == 0 and [(name, source.read_text()) for source, name in files] == [
+        ('atlassian-stage-summary.json', '{"live_status":"unproven"}')
+    ]
+    assert not any('private-' in source.read_text() for source, _ in files)

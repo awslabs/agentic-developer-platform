@@ -106,11 +106,18 @@ async def unresolved_required_inputs(session: AsyncSession, node: OrchestrationN
             available = rows.get(address) == NodeState.PASSED.value
             binding = contract.node.operational_release_binding
             if available and binding is not None and any(item.address == address for item in binding.predecessors):
+                from .operations_release_predecessor import verified_operations_release_predecessor
                 from .operations_release_resolution import verified_release_predecessor
                 from .review_cycle import CycleBlockedError
 
                 try:
-                    await verified_release_predecessor(session, node, contract, address)
+                    predecessor = next(item for item in binding.predecessors if item.address == address)
+                    verifier = (
+                        verified_operations_release_predecessor
+                        if predecessor.receipt_kind == "verified_operations_release"
+                        else verified_release_predecessor
+                    )
+                    await verifier(session, node, contract, address)
                 except CycleBlockedError:
                     available = False
         else:

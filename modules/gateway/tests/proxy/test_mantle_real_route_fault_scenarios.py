@@ -754,13 +754,26 @@ async def test_f11_lost_send_ack_keeps_armed_attempt_without_inference_replay(me
 
 async def test_f12_competing_recovery_retains_unknown_and_refuses_new_spend(metering_db, journal, context, monkeypatch, tmp_path):
     kill_worker(metering_db, tmp_path, "before")
-    first, second = await asyncio.wait_for(
-        asyncio.gather(recover_file_attempt(metering_db, tmp_path), recover_file_attempt(metering_db, tmp_path)), 15
-    )
-    assert [first[0][0], second[0][0]].count("unknown") == 1
-    assert set((first[0][0], second[0][0])) <= {"unknown", "stale", "held"}
+    outcomes = []
+    # A bounded scan may retain exposure as held under load, including after a
+    # commit whose acknowledgement times out. Retry bounded scans as the recovery
+    # worker does, then verify the durable transition instead of first-scan timing.
+    for _ in range(3):
+        first, second = await asyncio.wait_for(
+            asyncio.gather(recover_file_attempt(metering_db, tmp_path), recover_file_attempt(metering_db, tmp_path)), 15
+        )
+        outcomes.extend((*first[0], *second[0]))
+        assert set(outcomes) <= {"unknown", "stale", "held"}
+        if finance(metering_db)[0][0][2] == "unknown":
+            break
+    assert outcomes.count("unknown") <= 1
     original = finance(metering_db)
     assert original[0][0][2] == "unknown" and len(original[1]) == 3 and original[2] == original[3] == []
+    with psycopg2.connect(metering_db) as connection, connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT count(*) FROM metering_reconciliation_events WHERE tenant_id='tenant-1' AND request_id='killed-before' AND action='unknown'"
+        )
+        assert cursor.fetchone() == (1,)
     context._policy_quote = quote(BODY)
     calls = []
 

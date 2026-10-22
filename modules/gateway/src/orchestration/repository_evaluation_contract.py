@@ -116,12 +116,20 @@ class Artifact(Contract):
     name: Name
     path: Name
     predicates: list[Predicate] = Field(min_length=1, max_length=128)
+    bind_workflow_provenance: StrictBool = False
 
     @model_validator(mode="after")
     def safe_path(self):
         if self.path.startswith("/") or "\\" in self.path or any(part in {"", ".", ".."} for part in self.path.split("/")):
             raise ValueError("artifact path must be relative")
         return self
+
+    @model_serializer(mode="wrap")
+    def preserve_existing_contract(self, handler):
+        document = handler(self)
+        if not self.bind_workflow_provenance:
+            document.pop("bind_workflow_provenance", None)
+        return document
 
 
 class Workflow(Contract):
@@ -214,6 +222,12 @@ class PullReceipt(Contract):
     review_acceptance: Literal["provider", "owner_acceptance", "own_snapshot_withdrawn"] | None = None
 
 
+class IdentityProofArtifactTarget(Contract):
+    account_id: str = Field(pattern=r"^[0-9]{12}$")
+    region: str = Field(pattern=r"^[a-z]{2}(?:-[a-z]+)+-[0-9]+$")
+    environment: Literal["dev"]
+
+
 class DeploymentSourceReceipt(Contract):
     """An operations predecessor's evidence: the engine's own accepted deployment receipt.
 
@@ -235,6 +249,14 @@ class DeploymentSourceReceipt(Contract):
     merge_sha: Sha
     checks: list[CheckReceipt] = Field(default_factory=list, max_length=64)
     issue_number: Count | None = None
+    identity_proof_artifact_target: IdentityProofArtifactTarget | None = None
+
+    @model_serializer(mode="wrap")
+    def preserve_existing_deployments(self, handler):
+        document = handler(self)
+        if self.identity_proof_artifact_target is None:
+            document.pop("identity_proof_artifact_target", None)
+        return document
 
 
 class JobReceipt(Contract):

@@ -2,8 +2,10 @@
 
 import asyncio
 import json
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from datetime import datetime
 from types import SimpleNamespace
+from urllib.parse import quote
 
 from pydantic import ValidationError
 from sqlalchemy import or_, select
@@ -26,6 +28,47 @@ from .review_cycle import CycleBlockedError
 from .run_reports import OrchestrationRunReport
 
 
+@dataclass(frozen=True)
+class ReleaseSource:
+    revision: str
+    observed_at: datetime
+    provenance: dict
+
+
+async def _release_source(session, node, contract, predecessor, *, repository_id, installation_id, plan, flow, manifest):
+    if predecessor.receipt_kind == "verified_operations_release":
+        from .operations_release_predecessor import verified_operations_release_predecessor
+
+        return await verified_operations_release_predecessor(
+            session,
+            node,
+            contract,
+            predecessor.address,
+            repository_id=repository_id,
+            installation_id=installation_id,
+            plan=plan,
+            flow=flow,
+            manifest=manifest,
+        )
+    action, receipt = await verified_release_predecessor(
+        session, node, contract, predecessor.address, repository_id=repository_id, plan=plan, flow=flow
+    )
+    # Keep existing merge ledgers byte-equivalent for already dispatched stories.
+    return ReleaseSource(
+        receipt.merge_sha,
+        receipt.merged_at,
+        {
+            "address": predecessor.address,
+            "action_id": action.id,
+            "operation_key": receipt.operation_key,
+            "execution_id": receipt.execution_id,
+            "claim_id": receipt.claim_id,
+            "claim_generation": receipt.claim_generation,
+            "merge_sha": receipt.merge_sha,
+        },
+    )
+
+
 async def _contains_all(provider, binding, sources, candidate):
     """Bound parallel provider reads and drain them before releasing authority."""
     limit = asyncio.Semaphore(4)
@@ -44,6 +87,43 @@ async def _contains_all(provider, binding, sources, candidate):
             if not task.done():
                 task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def _retry_repair_definition(session, node, contract, provider, binding, workflow, source):
+    """Admit a settled repair worker without approving a changed workflow.
+
+    The worker retains its original deployment pins. Actions dispatch still
+    requires current workflow equality; only a checked native repair merge can
+    advance those pins. Requiring that equality before starting the repair
+    worker deadlocks recovery after a maintainer changes the workflow.
+    """
+    from .execution_policy import Action
+    from .policy_admission import load_in_force_policy
+
+    admission = await load_in_force_policy(session, org_id=node.org_id, flow_id=node.flow_id)
+    policy = admission.policy
+    if (
+        admission.refusal is not None
+        or admission.plan_version != contract.plan_version
+        or policy is None
+        or not policy.repair_paths
+        or not {Action.OPERATE, Action.REPAIR, Action.MERGE} <= set(policy.allowed_actions)
+    ):
+        raise CycleBlockedError("deployment_workflow_revision_mismatch")
+    checked = await provider.definition(binding, workflow, source, for_dispatch=False)
+    repository = (await provider.request(binding, "GET", f"/repos/{binding.repo}")).json()
+    release = contract.node.operational_release_binding
+    if repository.get("id") != binding.provider_repository_id:
+        raise CycleBlockedError("deployment_repository_identity_mismatch")
+    if repository.get("default_branch") != release.default_branch:
+        raise CycleBlockedError("operations_release_branch_changed")
+    branch = (await provider.request(binding, "GET", f"/repos/{binding.repo}/branches/{quote(release.default_branch, safe='')}")).json()
+    head = branch.get("commit", {}).get("sha")
+    if not isinstance(head, str) or len(head) != 40 or any(c not in "0123456789abcdef" for c in head):
+        raise CycleBlockedError("deployment_dispatch_revision_missing")
+    # This return is used only for admission/ancestry checks below. It does not
+    # replace the accepted source or definition in the execution journal.
+    return replace(checked, dispatch_ref=release.default_branch, dispatch_revision=head)
 
 
 async def operational_execution_pins(session, *, node, execution, contract, run_id):
@@ -213,15 +293,23 @@ async def resolve_operations_release(session, node, *, installation_id, reposito
     binding = SimpleNamespace(org_id=node.org_id, installation_id=installation_id, provider_repository_id=repository_id, repo=release.repository)
     provider = provider or ReleaseProvider()
     receipts = {
-        predecessor.address: await verified_release_predecessor(
-            session, node, contract, predecessor.address, repository_id=repository_id, plan=plan, flow=flow
+        predecessor.address: await _release_source(
+            session,
+            node,
+            contract,
+            predecessor,
+            repository_id=repository_id,
+            installation_id=installation_id,
+            plan=plan,
+            flow=flow,
+            manifest=manifest,
         )
         for predecessor in release.predecessors
     }
     # Try the newest receipt first, but never use its timestamp as ancestry
     # evidence. Every required merge and the manifest baseline still need proof.
-    ordered = sorted((receipt for _, receipt in receipts.values()), key=lambda receipt: (receipt.merged_at, receipt.merge_sha), reverse=True)
-    candidates = dict.fromkeys(receipt.merge_sha for receipt in ordered)
+    ordered = sorted(receipts.values(), key=lambda receipt: (receipt.observed_at, receipt.revision), reverse=True)
+    candidates = dict.fromkeys(receipt.revision for receipt in ordered)
     for candidate in candidates:
         try:
             await _contains_all(provider, binding, set(candidates) | {entry.artifact_revision}, candidate)
@@ -235,10 +323,15 @@ async def resolve_operations_release(session, node, *, installation_id, reposito
     else:
         raise CycleBlockedError("operations_release_ancestry_missing_or_ambiguous")
     definition = (
-        receipts[release.definition_predecessor][1].merge_sha if release.definition_predecessor is not None else entry.workflow.definition_revision
+        receipts[release.definition_predecessor].revision if release.definition_predecessor is not None else entry.workflow.definition_revision
     )
     workflow = replace(entry.workflow, definition_revision=definition)
-    checked = await provider.definition(binding, workflow, source)
+    try:
+        checked = await provider.definition(binding, workflow, source)
+    except CycleBlockedError as exc:
+        if previous is None or exc.reason != "deployment_workflow_revision_mismatch":
+            raise
+        checked = await _retry_repair_definition(session, node, contract, provider, binding, workflow, source)
     if checked.approved_revision != definition or checked.source_revision != source:
         raise CycleBlockedError("operations_release_definition_unverified")
     if checked.dispatch_ref != release.default_branch:
@@ -262,18 +355,7 @@ async def resolve_operations_release(session, node, *, installation_id, reposito
         "repository": release.repository,
         "accepted_plan_version": plan.version,
         "accepted_plan_hash": plan.plan_hash,
-        "receipts": [
-            {
-                "address": address,
-                "action_id": action.id,
-                "operation_key": receipt.operation_key,
-                "execution_id": receipt.execution_id,
-                "claim_id": receipt.claim_id,
-                "claim_generation": receipt.claim_generation,
-                "merge_sha": receipt.merge_sha,
-            }
-            for address, (action, receipt) in sorted(receipts.items())
-        ],
+        "receipts": [receipt.provenance for _, receipt in sorted(receipts.items())],
     }
     if previous is not None:
         # A preserved-node amendment can advance plan identity, never the release,

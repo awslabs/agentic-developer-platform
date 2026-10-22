@@ -24,9 +24,9 @@
       "openai.gpt-6-luna": "3cdf678e0969469f2b2a4dceb550485e75c0f3bfee29e6bcad6113150bc49a4b"
     },
     "agent-codex-operations": {
-      "openai.gpt-6-astra": "d4500c428891f6eb975e706be0fa92d22d84cb10a0cc00b4e3e69729b3a617d0",
-      "openai.gpt-6-sol": "27f95562453ca24c1e7ec3311f1f0bc933db556319066c76ebc64cb8f0379634",
-      "openai.gpt-6-luna": "5769629b6fe0e81995522eee0063483a2c239d777a62b60b21a0271e99df83f9"
+      "openai.gpt-6-astra": "32ed1247c7471a303352f51bc93508ee8f957acb70648560ac0ef1a7af15f4af",
+      "openai.gpt-6-sol": "2378d07fce5a40073985a53586c38460dbad6c2081c6039451302a81e339117b",
+      "openai.gpt-6-luna": "d78fdbce36e2c849da60f19530a21629615db6cb0c1501b48e6fd8be897a4134"
     }
   }
 }

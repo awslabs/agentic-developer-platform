@@ -7,13 +7,14 @@ from sqlalchemy import select
 
 from src.orchestration.amend import amend_plan
 from src.orchestration.amendment_impact import assess_amendment
-from src.orchestration.compile import ProposalRejectedError, compile_proposal
+from src.orchestration.compile import ProposalRejectedError
 from src.orchestration.execution_policy import ExecutionPolicy, PolicyLimits
 from src.orchestration.models import OrchestrationAcceptedPlan, OrchestrationNode
 from src.orchestration.pending_amendments import accept_amendment, register_amendment_draft
 from src.orchestration.proposal import NamedInputPrerequisite, ProposedEdge, ProposedNode, validate_proposal
 from src.orchestration.repository_evaluation_contract import harness_digest
 from tests.orchestration import test_pending_amendments as fixtures
+from tests.orchestration.legacy_plan import persist_legacy_plan
 
 session = fixtures.session
 
@@ -41,7 +42,7 @@ def evaluation_plan():
 )
 async def test_invalid_graph_is_explained_in_preview_and_refused_at_acceptance(session, case, rule):
     base = fixtures.base_proposal()
-    compiled = await compile_proposal(session, base, fixtures.approval())
+    compiled = await persist_legacy_plan(session, base, fixtures.approval())
     proposal = evaluation_plan()
     evaluation = next(node for node in proposal.nodes if node.kind == "eval")
     if case == "missing-spec":
@@ -80,7 +81,7 @@ async def test_started_execution_cannot_reinterpret_preserved_history(session, s
     base = evaluation_plan()
     if change == "remove-input":
         base.nodes[1].required_inputs = [NamedInputPrerequisite(name="target", source="environment:target")]
-    compiled = await compile_proposal(session, base, fixtures.approval())
+    compiled = await persist_legacy_plan(session, base, fixtures.approval())
     current = await session.scalar(
         select(OrchestrationNode).where(OrchestrationNode.flow_id == compiled.flow_id, OrchestrationNode.node_ref == "eval")
     )
@@ -122,7 +123,7 @@ async def test_started_execution_cannot_reinterpret_preserved_history(session, s
 @pytest.mark.parametrize("state", ["pending", "ready"])
 async def test_unstarted_evaluation_can_gain_new_requirements(session, state):
     base = evaluation_plan()
-    compiled = await compile_proposal(session, base, fixtures.approval())
+    compiled = await persist_legacy_plan(session, base, fixtures.approval())
     current = await session.scalar(
         select(OrchestrationNode).where(OrchestrationNode.flow_id == compiled.flow_id, OrchestrationNode.node_ref == "eval")
     )
@@ -166,7 +167,7 @@ def test_repository_evidence_cannot_claim_live_qualification(expectation):
 async def test_presentation_edits_do_not_reinterpret_completed_execution(session):
     base = evaluation_plan()
     base.nodes[1].required_inputs = [NamedInputPrerequisite(name="target", source="environment:target", description="Original description")]
-    compiled = await compile_proposal(session, base, fixtures.approval())
+    compiled = await persist_legacy_plan(session, base, fixtures.approval())
     current = await session.scalar(
         select(OrchestrationNode).where(OrchestrationNode.flow_id == compiled.flow_id, OrchestrationNode.node_ref == "eval")
     )
@@ -203,7 +204,7 @@ def repository_evidence_plan(harness: str):
 async def test_concluded_evaluation_keeps_its_verifier_digest_when_the_plan_is_amended(session, monkeypatch):
     """A gateway deploy that changes the installed verifier must not make a plan with passed evaluations un-amendable."""
     base = repository_evidence_plan(harness_digest())
-    compiled = await compile_proposal(session, base, fixtures.approval())
+    compiled = await persist_legacy_plan(session, base, fixtures.approval())
     current = await session.scalar(
         select(OrchestrationNode).where(OrchestrationNode.flow_id == compiled.flow_id, OrchestrationNode.node_ref == "eval")
     )
@@ -223,7 +224,7 @@ async def test_concluded_evaluation_keeps_its_verifier_digest_when_the_plan_is_a
 @pytest.mark.parametrize("state", ["pending", "ready"])
 async def test_unconcluded_evaluation_still_requires_the_installed_verifier_digest(session, state, monkeypatch):
     base = repository_evidence_plan(harness_digest())
-    compiled = await compile_proposal(session, base, fixtures.approval())
+    compiled = await persist_legacy_plan(session, base, fixtures.approval())
     current = await session.scalar(
         select(OrchestrationNode).where(OrchestrationNode.flow_id == compiled.flow_id, OrchestrationNode.node_ref == "eval")
     )

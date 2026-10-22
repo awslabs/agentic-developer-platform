@@ -37,15 +37,23 @@ it('denies stale authority and produces no gateway call', async () => {
     const response = await fetch(`${adapter.baseUrl}/v1/messages`, { method: 'POST', headers: {
       'content-type': 'application/json', 'x-api-key': adapter.secret },
     body: JSON.stringify({ model: modelId, messages: [{ role: 'user', content: 'hello' }], max_tokens: 20 }) });
-    expect(response.status).toBe(403);
+    expect(response.status).toBe(503);
     expect(send).not.toHaveBeenCalled();
   } finally { await adapter.close(); }
 });
 
-it('serves a buffered SDK stream but never invokes the forbidden gateway streaming route', async () => {
-  const send = jest.fn(async (url: string | URL | Request) => String(url).endsWith('/model-token/refresh')
-    ? new Response(null, { status: 204 }) : new Response(JSON.stringify({ content: [{ type: 'text', text: 'hello' }],
-    stop_reason: 'end_turn', usage: { input_tokens: 4, output_tokens: 1 } })));
+it('relays an SDK stream through the gateway streaming route as events arrive', async () => {
+  const sse = 'event: message_start\ndata: {"type":"message_start","message":{"id":"m","type":"message","role":"assistant","model":"bedrock-id","content":[],"stop_reason":null,"usage":{"input_tokens":4,"output_tokens":0}}}\n\n'
+    + 'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\n'
+    + 'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hello"}}\n\n'
+    + 'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n'
+    + 'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":1}}\n\n'
+    + 'event: message_stop\ndata: {"type":"message_stop"}\n\n';
+  const send = jest.fn(async (url: string | URL | Request, init?: RequestInit) => {
+    if (String(url).endsWith('/model-token/refresh')) return new Response(null, { status: 204 });
+    expect((init?.headers as Record<string, string>).accept).toBe('text/event-stream');
+    return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  });
   const adapter = await startCrewModelAdapter(crewHostModelClient({ gatewayUrl, region: 'us-east-1', modelId,
     runId, credentials, modelToken, currentRun: () => runId, send }), modelId);
   try {
@@ -55,10 +63,13 @@ it('serves a buffered SDK stream but never invokes the forbidden gateway streami
     expect(response.status).toBe(200);
     const events = await response.text();
     expect(events).toContain('event: message_start');
+    expect(events).toContain(`"model":"${modelId}"`);
+    expect(events).not.toContain('bedrock-id');
     expect(events).toContain('event: message_stop');
     expect(events).toContain('hello');
-    expect(send.mock.calls[2][0]).toBe(`${gatewayUrl}/agent/model/us.anthropic.example-v1%3A0/invoke`);
+    expect(send.mock.calls[2][0]).toBe(`${gatewayUrl}/agent/model/us.anthropic.example-v1%3A0/invoke-with-response-stream`);
     expect(send).toHaveBeenCalledTimes(4);
+    expect(send.mock.calls[3][1]?.body).toBe(JSON.stringify({ busy: false, consolidation_complete: false }));
   } finally { await adapter.close(); }
 });
 
@@ -70,7 +81,7 @@ it('returns a refusal without a fallback or second invocation after gateway deni
     const response = await fetch(`${adapter.baseUrl}/v1/messages`, { method: 'POST', headers: {
       'content-type': 'application/json', 'x-api-key': adapter.secret },
     body: JSON.stringify({ model: modelId, messages: [{ role: 'user', content: 'hello' }], max_tokens: 20 }) });
-    expect(response.status).toBe(403);
+    expect(response.status).toBe(400);
     expect(await response.text()).not.toContain('hello');
     expect(send).toHaveBeenCalledTimes(1);
   } finally { await adapter.close(); }
@@ -110,7 +121,7 @@ it('refuses tools once the host run is fenced and maps a gateway refusal to a de
     runId, credentials, modelToken, currentRun: () => runId, send }), modelId);
   try {
     const denied = await fetch(`${live.baseUrl}/tools`, { headers: { authorization: `Bearer ${live.secret}` } });
-    expect(denied.status).toBe(403);
+    expect(denied.status).toBe(400);
     expect(send).toHaveBeenCalledTimes(2);
   } finally { await live.close(); }
   send.mockClear();
@@ -118,7 +129,7 @@ it('refuses tools once the host run is fenced and maps a gateway refusal to a de
     runId, credentials, modelToken, currentRun: () => 'retired', send }), modelId);
   try {
     const refused = await fetch(`${fenced.baseUrl}/tools`, { headers: { authorization: `Bearer ${fenced.secret}` } });
-    expect(refused.status).toBe(403);
+    expect(refused.status).toBe(503);
     expect(send).not.toHaveBeenCalled();
   } finally { await fenced.close(); }
 });

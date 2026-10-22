@@ -19,10 +19,10 @@ from src.orchestration.repository_evaluation_provider import RepositoryEvidenceP
 from src.orchestration.review_cycle import CycleBlockedError
 
 
-def archive_for(data):
+def archive_for(data, path="evidence.json"):
     stream = io.BytesIO()
     with zipfile.ZipFile(stream, "w") as archive:
-        archive.writestr("evidence.json", data)
+        archive.writestr(path, data)
     return stream.getvalue()
 
 
@@ -151,6 +151,8 @@ async def observe(data):
             if callback := getattr(data, "after_artifact_read", None):
                 callback()
             return httpx.Response(200, content=data.binary)
+        if request.url.path.startswith("/repos/o/r/contents/") and request.url.params.get("ref") in getattr(data, "definitions", {}):
+            return httpx.Response(200, json=data.definitions[request.url.params["ref"]])
         assert request.url.path in data.responses, request.url.path
         return httpx.Response(200, json=data.responses[request.url.path])
 
@@ -172,6 +174,78 @@ async def test_real_provider_observation_binds_checks_workflow_attempt_and_diges
     assert workflow["run_id"] == 10 and workflow["run_attempt"] == 2 and workflow["source_revision"] == "b" * 40
     assert workflow["artifacts"][0]["digest"] == hashlib.sha256(evidence.binary).hexdigest()
     assert {item["criterion_id"] for item in workflow["criteria"]} == {"coverage", "inventory"}
+
+
+def test_existing_evaluator_spec_hash_is_unchanged_and_explicit_binding_changes_it(evidence):
+    from src.orchestration.evaluation_acceptance import digest
+    from src.orchestration.repository_evaluation_contract import canonical, native_specification
+
+    legacy = evidence.spec.model_dump(mode="json")
+    artifact = legacy["workflows"][0]["artifacts"][0]
+    assert "bind_workflow_provenance" not in artifact
+    assert digest(legacy) == "b50e22263fc9994fe641f89790548f43a0337aecb463fadb8969d5aebb87c2f4"
+    assert canonical(native_specification(legacy).model_dump(mode="json")) == canonical(legacy)
+    artifact["bind_workflow_provenance"] = False
+    assert native_specification(legacy).model_dump(mode="json") == evidence.spec.model_dump(mode="json")
+    artifact["bind_workflow_provenance"] = True
+    bound = native_specification(legacy)
+    assert bound.workflows[0].artifacts[0].bind_workflow_provenance is True
+    assert bound.model_dump(mode="json")["workflows"][0]["artifacts"][0]["bind_workflow_provenance"] is True
+    assert digest(bound.model_dump(mode="json")) != digest(evidence.spec.model_dump(mode="json"))
+
+
+def atlassian_observer_case(evidence):
+    candidate = evidence.spec.model_dump()
+    workflow = candidate["workflows"][0]
+    workflow["definition"] = {"revision": "f" * 40}
+    artifact = workflow["artifacts"][0]
+    artifact.update(name="atlassian-stage-{run_id}-{run_attempt}", path="atlassian-stage-summary.json", bind_workflow_provenance=True)
+    evidence.spec = RepositoryEvaluationSpecification.model_validate(candidate)
+    evidence.document.update(source_revision="b" * 40, definition_revision="f" * 40, gateway_revision="b" * 40, run_id="10", run_attempt="2")
+    return evidence
+
+
+def atlassian_observer_archive(evidence):
+    evidence.binary = archive_for(json.dumps(evidence.document).encode(), path="atlassian-stage-summary.json")
+    artifact = evidence.responses["/repos/o/r/actions/runs/10/artifacts"]["artifacts"][0]
+    artifact.update(name="atlassian-stage-10-2", size_in_bytes=len(evidence.binary), digest="sha256:" + hashlib.sha256(evidence.binary).hexdigest())
+
+
+async def test_atlassian_provenance_matches_observer_selected_release_and_attempt(evidence):
+    atlassian_observer_archive(atlassian_observer_case(evidence))
+    receipt = await observe(evidence)
+    assert receipt["mandatory_passed"] is True
+    workflow = receipt["workflows"][0]
+    assert workflow["source_revision"] == "b" * 40
+    assert workflow["definition_revision"] == "f" * 40
+    assert (workflow["run_id"], workflow["run_attempt"]) == (10, 2)
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("source_revision", "c" * 40),
+        ("definition_revision", "c" * 40),
+        ("gateway_revision", "c" * 40),
+        ("run_id", "11"),
+        ("run_attempt", "3"),
+        ("run_id", 10),
+        ("run_attempt", 2),
+    ],
+)
+async def test_atlassian_provenance_rejects_mismatched_selected_fact(evidence, field, value):
+    atlassian_observer_case(evidence).document[field] = value
+    atlassian_observer_archive(evidence)
+    with pytest.raises(CycleBlockedError, match="artifact_workflow_provenance_mismatch"):
+        await observe(evidence)
+
+
+@pytest.mark.parametrize("field", ["source_revision", "definition_revision", "gateway_revision", "run_id", "run_attempt"])
+async def test_atlassian_provenance_rejects_missing_selected_fact(evidence, field):
+    atlassian_observer_case(evidence).document.pop(field)
+    atlassian_observer_archive(evidence)
+    with pytest.raises(CycleBlockedError, match="artifact_workflow_provenance_mismatch"):
+        await observe(evidence)
 
 
 @pytest.mark.parametrize("case", ["review", "check"])
@@ -937,6 +1011,208 @@ async def test_deployment_predecessor_source_without_declared_checks_still_needs
     )
     observed = await _observe_deployment(source, responses, spec=spec)
     assert observed["deployments"][0]["checks"] == []
+
+
+def operation_workflow_case(evidence):
+    source = _deployment_source(
+        deployment_receipt_key="operations-runtime:10:2",
+        workflow_operation_keys=["operations-workflow:10:2"],
+        head_sha="b" * 40,
+        merge_sha="b" * 40,
+        required_checks=[],
+    )
+    atlassian_observer_case(evidence)
+    document = evidence.spec.model_dump()
+    document["external_pull_requests"] = []
+    document["predecessors"] = [{"address": source["address"]}]
+    workflow = document["workflows"][0]
+    workflow["source"] = workflow["definition"] = {"predecessor": source["address"]}
+    evidence.spec = RepositoryEvaluationSpecification.model_validate(document)
+    evidence.source = source
+    evidence.responses["/repos/o/r/commits/" + "b" * 40] = {"sha": "b" * 40}
+    evidence.responses["/repos/o/r/actions/runs/10"]["head_sha"] = "f" * 40
+    # A correlated dispatch uses current main, while its deployed source stays
+    # pinned. Searching GitHub by the deployed SHA therefore finds no run.
+    evidence.responses["/repos/o/r/actions/workflows/scan.yml/runs"] = {"workflow_runs": []}
+    evidence.responses["/repos/o/r/compare/" + "b" * 40 + "..." + "f" * 40] = {
+        "status": "ahead",
+        "base_commit": {"sha": "b" * 40},
+        "merge_base_commit": {"sha": "b" * 40},
+    }
+    atlassian_observer_archive(evidence)
+    return evidence
+
+
+async def test_operation_evaluation_reads_receipted_run_when_main_advanced(evidence):
+    operation_workflow_case(evidence)
+    receipt = await observe(evidence)
+    assert receipt["mandatory_passed"] is True
+    workflow = receipt["workflows"][0]
+    assert (workflow["run_id"], workflow["run_attempt"]) == (10, 2)
+    assert workflow["source_revision"] == "b" * 40
+    assert workflow["definition_revision"] == "f" * 40
+    assert receipt["deployments"][0]["deployment_receipt_key"] == "operations-runtime:10:2"
+
+
+@pytest.mark.parametrize("failure", [None, "missing", "digest", "predicate", "source", "attempt", "target", "jobs", "workflow", "rerun"])
+async def test_identity_proof_reads_only_signed_s3_evidence_for_the_bound_runtime(evidence, failure):
+    from src.orchestration.repository_evaluation_contract import WorkflowReceipt
+
+    operation_workflow_case(evidence)
+    path = ".github/workflows/gateway-deploy.yml"
+    definition = b"on:\n  workflow_dispatch:\nenv:\n  ADP_IDENTITY_PROOF_EVIDENCE_STORE: s3-oidc-v1\njobs: {}\n"
+    evidence.responses["/repos/o/r/contents/" + path] = dict(
+        type="file",
+        encoding="base64",
+        size=len(definition),
+        content=base64.b64encode(definition).decode(),
+        sha=hashlib.sha1(b"blob " + str(len(definition)).encode() + b"\0" + definition).hexdigest(),
+    )
+    evidence.responses["/repos/o/r/actions/runs/10"]["path"] = path
+    jobs = evidence.responses["/repos/o/r/actions/runs/10/attempts/2/jobs"]["jobs"]
+    jobs[0]["name"], jobs[1]["name"] = "Build and Deploy Backend", "identity-proof"
+    workflow = evidence.spec.workflows[0].model_copy(update={"path": path, "required_jobs": [job["name"] for job in jobs]})
+    evidence.source["identity_proof_artifact_target"] = dict(account_id="123456789012", region="us-east-1", environment="dev")
+    evidence.source["components"] = ["gateway-backend"]
+    if failure == "target":
+        evidence.source.pop("identity_proof_artifact_target")
+    if failure == "jobs":
+        workflow = workflow.model_copy(update={"required_jobs": ["Build and Deploy Backend"]})
+    if failure == "workflow":
+        other = ".github/workflows/other.yml"
+        evidence.responses["/repos/o/r/contents/" + other] = evidence.responses["/repos/o/r/contents/" + path]
+        evidence.responses["/repos/o/r/actions/runs/10"]["path"] = other
+        workflow = workflow.model_copy(update={"path": other})
+    if failure == "predicate":
+        evidence.document["coverage"] = False
+    if failure == "source":
+        evidence.document["source_revision"] = "e" * 40
+    if failure == "attempt":
+        evidence.document["run_attempt"] = "1"
+    atlassian_observer_archive(evidence)
+    calls = []
+
+    def read_archive(**kwargs):
+        calls.append(kwargs)
+        if failure == "missing":
+            return None
+        if failure == "rerun":
+            evidence.responses["/repos/o/r/actions/runs/10"]["run_attempt"] = 3
+        digest = "0" * 64 if failure == "digest" else hashlib.sha256(evidence.binary).hexdigest()
+        return evidence.binary, digest, "s3://evidence/identity-proof.json?versionId=v1"
+
+    def transport(request):
+        assert "/artifacts" not in request.url.path
+        return httpx.Response(200, json=evidence.responses[request.url.path])
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
+        provider = RepositoryEvidenceProvider(client=client, clock=lambda: evidence.now, evidence_store=SimpleNamespace(read_archive=read_archive))
+        provider.token = AsyncMock(return_value="test-read-only-token")
+        call = provider.workflow(
+            SimpleNamespace(repo="o/r", provider_repository_id=123),
+            workflow,
+            revisions={evidence.source["address"]: "b" * 40},
+            max_age_seconds=3600,
+            operation_source=evidence.source,
+        )
+        if failure not in {None, "predicate"}:
+            with pytest.raises(CycleBlockedError):
+                await call
+        else:
+            result = await call
+            WorkflowReceipt.model_validate(result)
+            assert result["artifacts"][0]["artifact_id"] is None
+            assert result["artifacts"][0]["artifact_ref"].endswith("versionId=v1")
+            assert result["criteria"][0]["passed"] is (failure != "predicate")
+            assert calls == [
+                dict(
+                    account="123456789012",
+                    environment="dev",
+                    region="us-east-1",
+                    repository="o/r",
+                    repository_id=123,
+                    run_id=10,
+                    attempt=2,
+                    kind="repository-artifact",
+                    name="identity-proof",
+                    workflow_path=path,
+                    workflow_revision="f" * 40,
+                    source_revision="b" * 40,
+                )
+            ]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"deployment_receipt_key": "operations-runtime:10:not-an-attempt"},
+        {"workflow_operation_keys": ["operations-workflow:11:2"]},
+        {"workflow_operation_keys": ["operations-workflow:10:2", "operations-workflow:11:2"]},
+    ],
+)
+async def test_operation_evaluation_refuses_inconsistent_runtime_workflow_keys(evidence, changes):
+    operation_workflow_case(evidence).source.update(changes)
+    with pytest.raises(CycleBlockedError, match="operation_workflow_binding_changed"):
+        await observe(evidence)
+
+
+@pytest.mark.parametrize(
+    "changes,reason",
+    [
+        ({"run_attempt": 3}, "operation_workflow_run_changed"),
+        ({"head_sha": "invalid"}, "operation_workflow_run_changed"),
+        ({"id": 11}, "workflow_run_not_successful_or_changed"),
+        ({"path": ".github/workflows/other.yml"}, "workflow_run_not_successful_or_changed"),
+        ({"repository": {"id": 456}}, "workflow_run_not_successful_or_changed"),
+        ({"head_repository": {"id": 456}}, "workflow_run_not_successful_or_changed"),
+        ({"conclusion": "failure"}, "workflow_run_not_successful_or_changed"),
+    ],
+)
+async def test_operation_evaluation_refuses_a_changed_or_failed_receipted_run(evidence, changes, reason):
+    operation_workflow_case(evidence).responses["/repos/o/r/actions/runs/10"].update(changes)
+    with pytest.raises(CycleBlockedError, match=reason):
+        await observe(evidence)
+
+
+async def test_operation_evaluation_refuses_changed_workflow_at_dispatch_head(evidence):
+    operation_workflow_case(evidence)
+    changed = b"on:\n  workflow_dispatch:\njobs: {changed: {}}\n"
+    evidence.definitions = {
+        "f" * 40: dict(
+            type="file",
+            encoding="base64",
+            size=len(changed),
+            content=base64.b64encode(changed).decode(),
+            sha=hashlib.sha1(b"blob " + str(len(changed)).encode() + b"\0" + changed).hexdigest(),
+        )
+    }
+    with pytest.raises(CycleBlockedError, match="workflow_definition_changed"):
+        await observe(evidence)
+
+
+async def test_operation_evaluation_refuses_unrelated_dispatch_head(evidence):
+    operation_workflow_case(evidence)
+    evidence.responses["/repos/o/r/compare/" + "b" * 40 + "..." + "f" * 40]["status"] = "diverged"
+    with pytest.raises(CycleBlockedError, match="workflow_missing_delivered_revision"):
+        await observe(evidence)
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [("source_revision", "f" * 40), ("definition_revision", "b" * 40), ("run_id", "11"), ("run_attempt", "3")],
+)
+async def test_operation_evaluation_refuses_artifacts_from_another_release_or_attempt(evidence, field, value):
+    operation_workflow_case(evidence).document[field] = value
+    atlassian_observer_archive(evidence)
+    with pytest.raises(CycleBlockedError, match="artifact_workflow_provenance_mismatch"):
+        await observe(evidence)
+
+
+async def test_operation_evaluation_refuses_rerun_while_reading_artifact(evidence):
+    operation_workflow_case(evidence)
+    evidence.after_artifact_read = lambda: evidence.responses["/repos/o/r/actions/runs/10"].update(run_attempt=3)
+    with pytest.raises(CycleBlockedError, match="workflow_run_changed_during_observation"):
+        await observe(evidence)
 
 
 @pytest.mark.parametrize(

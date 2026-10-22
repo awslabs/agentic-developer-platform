@@ -89,9 +89,9 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .amend import definition_change_refusal, prerequisites_change_refused
+from .amend import binding_reservations, definition_change_refusal, prerequisites_change_refused, projection_mismatches
 from .amendment_issue_publisher import PlannedPublication, apply_publications, permitted_repositories, plan_publications
-from .compile import address_of
+from .compile import address_of, is_legacy_acceptance
 from .execution_policy import ExecutionPolicy, PolicySummary, summarize_policy
 from .models import ClaimState, NodeKind, OrchestrationNode, OrchestrationWorkClaim
 from .preview import ConclusionAuthority, derive_nodes, derive_waves, wave_label
@@ -252,6 +252,8 @@ class AmendmentImpact:
     base_plan_version: int | None
     #: `plan_hash` of the plan in force, for the caller to bind an approval to.
     base_plan_hash: str | None
+    product_before: str | None = None
+    product_after: str | None = None
     nodes: list[NodeDisposition] = field(default_factory=list)
     edges: list[EdgeChange] = field(default_factory=list)
     before_nodes: list[dict] = field(default_factory=list)
@@ -299,7 +301,13 @@ class AmendmentImpact:
         is a legitimate thing to propose, and a reviewer should be told that is all it
         is rather than left to infer it from three empty lists.
         """
-        return not any(node.change != "unchanged" for node in self.nodes) and not self.edges and not self.downstream and not self.policy_changed
+        return (
+            self.product_before == self.product_after
+            and not any(node.change != "unchanged" for node in self.nodes)
+            and not self.edges
+            and not self.downstream
+            and not self.policy_changed
+        )
 
 
 async def assess_amendment(
@@ -310,6 +318,7 @@ async def assess_amendment(
     proposal: LoopProposal,
     actor_kind: ActorKind = ActorKind.HUMAN,
     actor_id: str | None = None,
+    actor_username: str = "",
     require_published: bool = False,
 ) -> AmendmentImpact:
     """Assess what accepting `proposal` would do to `flow_id`'s graph. Writes nothing.
@@ -396,6 +405,9 @@ async def assess_amendment(
             if plan.action != "reuse"
         )
 
+    started, product_started = await binding_reservations(
+        session, flow=flow, nodes=existing_nodes, document=in_force.plan_document if in_force is not None else {}
+    )
     blocking = _blocking(
         proposal=proposal,
         flow_slug=flow.slug,
@@ -405,7 +417,45 @@ async def assess_amendment(
         after=after_edges,
         actor_kind=actor_kind,
         publication_blockers=publication_blockers,
+        reserved_ids=started,
     )
+    if in_force is not None:
+        mismatches = projection_mismatches(flow, in_force.plan_document or {}, existing_nodes)
+        if mismatches:
+            blocking.append(
+                Violation(
+                    rule="accepted_identity_projection_mismatch",
+                    message=f"accepted identity projection mismatch: {mismatches}; refresh before amending",
+                    where=flow_id,
+                )
+            )
+    if proposal.product_id != flow.product_id and product_started:
+        blocking.append(
+            Violation(
+                rule="product_retarget_started",
+                message="cannot retarget Product after execution reservation; use a new flow",
+                where=flow_id,
+            )
+        )
+    if proposal.product_id is None and not await is_legacy_acceptance(session, in_force):
+        blocking.append(
+            Violation(
+                rule="product_required",
+                message="new execution acceptance requires an accessible Product",
+                where=flow_id,
+            )
+        )
+    if proposal.product_id is not None and actor_id is not None:
+        from .compile import ApprovalContext, ProposalRejectedError, require_accessible_product
+
+        try:
+            await require_accessible_product(
+                session,
+                product_id=proposal.product_id,
+                decision=ApprovalContext(org_id=org_id, actor_id=actor_id, actor_role="org_admin", actor_kind=actor_kind, username=actor_username),
+            )
+        except ProposalRejectedError as error:
+            blocking.append(Violation(rule="product_inaccessible", message=str(error), where=flow_id))
     from .amend import AmendmentContext, _receipt_dispositions
     from .compile import DecisionKind, ExpiredExecutionPolicyError, prepare_execution_policy, require_unexpired_execution_policy
 
@@ -443,6 +493,8 @@ async def assess_amendment(
         flow_id=flow_id,
         base_plan_version=in_force.version if in_force is not None else None,
         base_plan_hash=in_force.plan_hash if in_force is not None else None,
+        product_before=flow.product_id,
+        product_after=proposal.product_id,
         nodes=dispositions,
         edges=_edge_changes(before=before_edges, after=after_edges),
         before_nodes=[dict(item.before) for item in sorted(dispositions, key=lambda item: item.address) if item.before is not None],
@@ -842,6 +894,7 @@ def _blocking(
     after: set[tuple[str, str]],
     actor_kind: ActorKind,
     publication_blockers: list[Violation],
+    reserved_ids: set[str] = frozenset(),
 ) -> list[Violation]:
     """Every diagnostic that would make `amend_plan` refuse this document.
 
@@ -886,6 +939,7 @@ def _blocking(
             proposed_issue_ref=proposed.issue_ref,
             current_document=base_nodes.get(address),
             proposed_document=proposed.model_dump(mode="json"),
+            reserved=node.id in reserved_ids,
         )
         if refusal is not None:
             blocking.append(Violation(rule="amendment_definition_change", message=refusal, where=address))

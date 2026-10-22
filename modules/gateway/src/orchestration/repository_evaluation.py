@@ -281,7 +281,28 @@ async def deployment_source(session, *, node, parent, plan, spec, expected):
     require(len({(item.repo, item.actual_revision) for item in receipts}) == 1, "predecessor_deployment_receipt_ambiguous")
     receipt = max(receipts, key=lambda item: item.observed_at)
     require(receipt.repo == spec.runner.repository, "predecessor_repository_changed")
+    artifact_target = {}
+    from .accepted_node import accepted_node_contract
+    from .repository_evaluation_contract import IdentityProofArtifactTarget
+
+    contract = await accepted_node_contract(session, parent)
+    release = contract.node.operational_release_binding if contract is not None else None
+    if release is not None and release.proof_phase == "stage.identity-proof":
+        # This phase is restricted to dev by the maintained workflow. The account
+        # and region come from its runtime-verified target, never from artifact
+        # content or a caller-supplied bucket/location.
+        require(
+            release.workflows == ["gateway-deploy.yml"]
+            and len(receipt.targets) == 1
+            and {item.component for item in receipt.components} == {"gateway-backend"},
+            "identity_proof_artifact_target_changed",
+        )
+        target = receipt.targets[0]
+        artifact_target["identity_proof_artifact_target"] = IdentityProofArtifactTarget(
+            account_id=target.get("account_id"), region=target.get("region"), environment="dev"
+        ).model_dump()
     return dict(
+        **artifact_target,
         **({"issue_number": int(parent.issue_ref)} if getattr(spec, "qualification", None) is not None and str(parent.issue_ref).isdigit() else {}),
         address=expected.address,
         node_id=parent.id,

@@ -372,7 +372,9 @@ async def _perform(body: OperationRequest, authorized, authorize, *, now: dateti
         changes = body.file_changes()
         if len(changes) != 1 or changes[0].deleted or changes[0].mode != "100644" or changes[0].content is None:
             raise OperationRefusedError("repair edit must be one regular file")
-        if len(changes[0].content) > 32768:
+        # The agent submits small exact replacements, while policy validation
+        # must inspect the whole prospective source file, including workflows.
+        if len(changes[0].content) > 256 * 1024:
             raise OperationRefusedError("repair edit exceeds workspace bound")
         check_paths([changes[0].path], authorized)
         if changes[0].path.startswith(".github/workflows/"):

@@ -73,6 +73,91 @@ async def test_operations_merges_after_checks_without_reviewer(provider_data):
     assert [body for method, path, body in rec.requests if method == "PUT"] == [{"sha": HEAD, "merge_method": "merge"}]
 
 
+def advanced_main(provider_data):
+    rec, pull, checks, files = provider_data
+    main = "f" * 40
+    rec.overrides["GET /repos/acme/widgets/git/ref/heads/main"] = httpx.Response(200, json={"object": {"sha": main}})
+    rec.overrides[f"GET /repos/acme/widgets/compare/{DEFAULT_HEAD}...{main}"] = httpx.Response(
+        200, json={"status": "ahead", "merge_base_commit": {"sha": DEFAULT_HEAD}}
+    )
+    return rec, pull, checks, files, main
+
+
+async def test_agent_refreshes_own_branch_then_requires_new_head_checks(provider_data):
+    rec, pull, checks, _, main = advanced_main(provider_data)
+    refreshed_head = "e" * 40
+
+    def updated():
+        rec.branch_head = pull["head"]["sha"] = refreshed_head
+        pull["base"]["sha"] = main
+        checks["check_runs"] = [{"name": "tests", "head_sha": refreshed_head, "status": "queued", "conclusion": None}]
+        return httpx.Response(202, json={"message": "Updating pull request branch"})
+
+    rec.overrides["PUT /repos/acme/widgets/pulls/7/update-branch"] = updated
+    rec.overrides[f"GET /repos/acme/widgets/commits/{refreshed_head}/check-runs"] = lambda: httpx.Response(200, json=checks)
+    rec.overrides[f"GET /repos/acme/widgets/commits/{refreshed_head}/status"] = httpx.Response(200, json={"total_count": 0, "state": "pending"})
+    async with provider(rec) as gh:
+        observed = await repair_status(gh, 7, expected_head=HEAD, required_checks=["tests"])
+        assert observed["ready"] is False
+        assert "Call repair_merge" in observed["next_action"]
+        assert "Waiting alone will not refresh" in observed["next_action"]
+        assert not any(method == "PUT" for method, _, _ in rec.requests)
+        result = await merge_repair(gh, SimpleNamespace(pull_number=7, expected_head=HEAD), authorization(), Counter())
+        assert result["merged"] is False and result["reason"] == "repair_branch_update_requested"
+        assert [body for method, path, body in rec.requests if method == "PUT"] == [{"expected_head_sha": HEAD}]
+        with pytest.raises(ProviderConflictError):
+            await merge_repair(gh, SimpleNamespace(pull_number=7, expected_head=HEAD), authorization(), Counter())
+        pending = await merge_repair(gh, SimpleNamespace(pull_number=7, expected_head=refreshed_head), authorization(), Counter())
+        assert pending["merged"] is False and {item["code"] for item in pending["blockers"]} == {"check_pending"}
+        assert "next_action" not in pending
+        assert not any(path.endswith("/merge") for method, path, _ in rec.requests if method == "PUT")
+        checks["check_runs"][0].update(status="completed", conclusion="success")
+        merged = await merge_repair(gh, SimpleNamespace(pull_number=7, expected_head=refreshed_head), authorization(), Counter())
+        assert merged["merged"] is True
+    assert [body for method, path, body in rec.requests if method == "PUT"] == [
+        {"expected_head_sha": HEAD},
+        {"sha": refreshed_head, "merge_method": "merge"},
+    ]
+
+
+@pytest.mark.parametrize("invalid", ["scope", "ancestry", "checks", "changed_head", "revoked", "repair_not_allowed"])
+async def test_branch_refresh_preserves_repair_authority(provider_data, invalid):
+    rec, pull, checks, files, main = advanced_main(provider_data)
+    auth = authorization()
+    if invalid == "scope":
+        files.append({"filename": "secrets/credentials.txt"})
+    elif invalid == "ancestry":
+        rec.overrides[f"GET /repos/acme/widgets/compare/{DEFAULT_HEAD}...{main}"] = httpx.Response(200, json={"status": "diverged"})
+    elif invalid == "checks":
+        checks["check_runs"][0]["conclusion"] = "failure"
+    elif invalid == "changed_head":
+        rec.branch_head = "e" * 40
+    elif invalid == "repair_not_allowed":
+        auth.policy.permits = lambda action: action.value != "repair"
+
+    async with provider(rec) as gh:
+        if invalid in {"scope", "changed_head", "revoked"}:
+            with pytest.raises((OperationRefusedError, ProviderConflictError)):
+                await merge_repair(
+                    gh, SimpleNamespace(pull_number=7, expected_head=HEAD), auth, Counter(fail_after=0 if invalid == "revoked" else None)
+                )
+        else:
+            assert (await merge_repair(gh, SimpleNamespace(pull_number=7, expected_head=HEAD), auth, Counter()))["merged"] is False
+    assert not any(method == "PUT" for method, _, _ in rec.requests)
+
+
+async def test_changed_default_branch_during_refresh_never_updates(provider_data):
+    rec, _, _, _, _ = advanced_main(provider_data)
+
+    async def moved():
+        rec.overrides["GET /repos/acme/widgets/git/ref/heads/main"] = httpx.Response(200, json={"object": {"sha": "a" * 40}})
+
+    async with provider(rec) as gh:
+        with pytest.raises(ProviderConflictError, match="before refresh"):
+            await merge_repair(gh, SimpleNamespace(pull_number=7, expected_head=HEAD), authorization(), moved)
+    assert not any(method == "PUT" for method, _, _ in rec.requests)
+
+
 async def test_pending_legacy_status_names_actual_dependency_and_still_blocks_merge(provider_data):
     rec, _, _, _ = provider_data
     rec.overrides[f"GET /repos/acme/widgets/commits/{HEAD}/status"] = httpx.Response(
@@ -221,7 +306,8 @@ async def test_merge_refuses_credential_context_in_any_spelling(provider_data, e
 
 @pytest.mark.parametrize("operation", ["validate_repair_edit", "publish_commit"])
 @pytest.mark.parametrize("change", ["trigger", "permissions", "secret", "bracket_secret", "delete", "symlink", "safe"])
-async def test_workflow_authority_is_checked_before_publication(monkeypatch, operation, change):
+@pytest.mark.parametrize("padding", [0, 40000])
+async def test_workflow_authority_is_checked_before_publication(monkeypatch, operation, change, padding):
     from src.agentauth.github_operation_routes import OperationRequest, _perform
 
     original = {
@@ -239,7 +325,7 @@ async def test_workflow_authority_is_checked_before_publication(monkeypatch, ope
         original["jobs"]["deploy"]["steps"][0]["run"] = "echo ${{ " + expression + " }}"
     else:
         original["jobs"]["deploy"]["steps"][0]["run"] = "echo fixed"
-    proposed = yaml.safe_dump(original).encode()
+    proposed = yaml.safe_dump(original).encode() + (b"#" + b"x" * padding + b"\n" if padding else b"")
     recorder = Recorder(
         overrides={
             "GET /repos/acme/widgets/contents/.github/workflows/deploy.yml": httpx.Response(
@@ -376,6 +462,34 @@ def test_workflow_repairs_stay_in_operations_allowlist_without_global_deploy():
         check_paths([".github/workflows/deploy.yml"], allowed)
 
 
+def test_identity_proof_candidate_paths_require_exact_accepted_repair_scope():
+    import json
+    from pathlib import Path
+
+    from src.agentauth.operations_repair import check_paths
+    from src.orchestration.execution_policy import Action
+
+    root = Path(__file__).resolve().parents[4]
+    candidate = json.loads((root / "docs/tools/atlassian-mcp/repair-scope-8446.json").read_text())
+    paths = candidate["repair_paths"]
+    allowed = authorization()
+    allowed.policy.repair_paths = paths
+    allowed.workflow_allowlist = set(candidate["workflow_allowlist"])
+    allowed.policy.permits = lambda action: action in {Action.OPERATE, Action.REPAIR, Action.MERGE}
+    check_paths(paths, allowed)
+    for refused in (
+        "tests/e2e/tools/",
+        "tests/e2e/tools/unreviewed.py",
+        ".github/workflows/tools-ci.yml",
+        ".adp/tasks/8446.json",
+    ):
+        with pytest.raises(OperationRefusedError):
+            check_paths([refused], allowed)
+    allowed.policy.permits = lambda action: action in {Action.OPERATE, Action.REPAIR}
+    with pytest.raises(OperationRefusedError):
+        check_paths([".github/workflows/gateway-deploy.yml"], allowed)
+
+
 @pytest.mark.parametrize(
     "path",
     [
@@ -398,7 +512,8 @@ def test_repair_edit_refuses_paths_outside_scope_and_authority_files(path):
         check_paths([path], allowed)
 
 
-async def test_edit_validation_rechecks_current_operations_authority_without_a_provider_token(monkeypatch):
+@pytest.mark.parametrize("size", [14, 65536, 256 * 1024, 256 * 1024 + 1])
+async def test_edit_validation_rechecks_current_operations_authority_without_a_provider_token(monkeypatch, size):
     import base64
     from datetime import UTC, datetime
     from unittest.mock import AsyncMock
@@ -412,13 +527,17 @@ async def test_edit_validation_rechecks_current_operations_authority_without_a_p
     monkeypatch.setattr("src.agentauth.operations_repair.ensure_repair_readiness", AsyncMock())
     authorized = authorization()
     authorized.assignment = SimpleNamespace(repository="acme/widgets", branch="agent/issue-1")
-    content = b"healthy = True\n"
+    content = b"#" + b"x" * (size - 2) + b"\n"
     request = OperationRequest(
         operation="validate_repair_edit",
         repository="acme/widgets",
         changes=[{"path": "src/deploy.py", "content_base64": base64.b64encode(content).decode()}],
     )
     current = AsyncMock(return_value=authorized)
+    if size > 256 * 1024:
+        with pytest.raises(OperationRefusedError, match="exceeds"):
+            await _perform(request, authorized, current, now=datetime.now(UTC))
+        return
     receipt = await _perform(request, authorized, current, now=datetime.now(UTC))
     import hashlib
 

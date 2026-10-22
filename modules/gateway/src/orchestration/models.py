@@ -310,6 +310,7 @@ class OrchestrationFlow(Base, TenantMixin):
     # The originating intent issue (e.g. "4120"). Nullable: a flow may be created
     # before its intent issue exists, and hand-run flows have none.
     intent_ref: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    product_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
 
     # --- The design loop's story (#4885) -----------------------------------
     # Both captured once at registration, and both NULLABLE with NULL meaning
@@ -374,6 +375,9 @@ class OrchestrationNode(Base, TenantMixin):
     # The GitHub issue this node was materialised as. Nullable: eval and gate
     # nodes frequently have no issue of their own.
     issue_ref: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    repository_identity: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    provider_repository_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    repository_connection: Mapped[dict | None] = mapped_column(JSON_DOC, nullable=True)
     lineage: Mapped[dict | None] = mapped_column(JSON_DOC, nullable=True)
     labels: Mapped[dict | None] = mapped_column(JSON_DOC, nullable=True)
     # Attempt counter — a resume/retry (R-O4b) increments it rather than

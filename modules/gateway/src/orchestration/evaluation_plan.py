@@ -9,7 +9,7 @@ from sqlalchemy import select
 from .deployment_controller import DEPLOYMENT_KIND
 from .deployment_runtime_contract import DeploymentReceipt
 from .dispatch import graph_address
-from .evaluation_contract import specification
+from .evaluation_contract import MULTI_REPOSITORY_SCHEMA, specification
 from .execution_runner import RunnerContext
 from .execution_state import ExecutionIdentity, OutcomeKind
 from .execution_store import load_execution
@@ -75,7 +75,7 @@ async def human_evaluation(session, node):
     if rows[0].get("evaluation") is None:
         return plan, None
     accepted = await accepted_evaluation(session, node)
-    if accepted is None or accepted[1].acceptance_mode != "human":
+    if accepted is None or accepted[1].acceptance_mode != "human" or accepted[1].evidence_schema == MULTI_REPOSITORY_SCHEMA:
         return None
     return plan, accepted[1]
 

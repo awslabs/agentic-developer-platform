@@ -73,7 +73,7 @@ it('boots Crew with only an ephemeral loopback key and refuses model calls after
     expect((await invoke()).status).toBe(200);
     expect(send).toHaveBeenCalledTimes(4);
     active = false;
-    expect((await invoke()).status).toBe(403);
+    expect((await invoke()).status).toBe(503);
     expect(send).toHaveBeenCalledTimes(4);
   } finally { await supervisor.close(); }
   expect(child.kill).toHaveBeenCalledWith('SIGTERM');

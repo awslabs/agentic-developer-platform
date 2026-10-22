@@ -7,6 +7,23 @@ on:
       - '.github/workflows/tools-ci.yml'
       - 'tests/unit/test_tools_ci.py'
       - 'tests/e2e/tools/**'
+      - 'modules/gateway/scripts/deployment-workflow-context.py'
+      - 'modules/gateway/src/agentauth/actions_routes.py'
+      - 'modules/gateway/src/agentauth/github_operation_service.py'
+      - 'modules/gateway/src/orchestration/operations_continuation_authority.py'
+      - 'modules/gateway/src/orchestration/proposal.py'
+      - 'modules/gateway/tests/agentauth/test_actions_routes.py'
+      - 'modules/gateway/tests/agentauth/test_github_operation_service.py'
+      - 'modules/gateway/tests/agentauth/test_operations_repair.py'
+      - 'modules/gateway/tests/orchestration/test_deployment_workflow_contract.py'
+      - 'modules/gateway/tests/orchestration/test_identity_proof_binding.py'
+      - 'docs/tools/atlassian-mcp/readiness-8446.json'
+      - 'docs/tools/atlassian-mcp/readiness-8446.md'
+      - 'docs/tools/atlassian-mcp/operation-amendment-8446.json'
+      - 'docs/tools/atlassian-mcp/evaluator-amendment-8446.json'
+      - 'docs/tools/atlassian-mcp/required-operations.json'
+      - 'docs/tools/atlassian-mcp/repair-scope-8446.json'
+      - '.github/workflows/gateway-deploy.yml'
       - '.github/workflows/tools-live-evaluation.yml'
       - '.github/scripts/tools_ci_packages.py'
       - 'codebuild/bs-tools-facade-smoke.yml'
@@ -39,14 +56,17 @@ jobs:
         run: python .github/scripts/tools_ci_packages.py --base "$BASE_SHA"
       - name: Install workflow test dependencies
         run: |
-          python -m pip install pytest==9.0.3 PyYAML==6.0.3 ruff==0.9.6
-          python -m pip install -e modules/gateway -e modules/tools -e modules/tools/facade moto==5.0.27 'aiosqlite>=0.20.0'
+          python -m pip install pytest==9.0.3 pytest-asyncio==1.4.0 PyYAML==6.0.3 ruff==0.9.6
+          python -m pip install -e 'modules/gateway[dev]' -e modules/tools -e modules/tools/facade moto==5.0.27 'aiosqlite>=0.20.0'
       - name: Verify tools CI contract
         run: python -m pytest -q tests/unit/test_tools_ci.py
       - name: Validate tools evaluation scenario tags and runner fixtures
         run: |
           python -m tests.e2e.tools.runner --lint
           python -m pytest -q tests/e2e/tools
+      - name: Verify Identity proof release and repair guards
+        run: |
+          python -m pytest -q modules/gateway/tests/agentauth/test_operations_repair.py modules/gateway/tests/agentauth/test_actions_routes.py modules/gateway/tests/agentauth/test_github_operation_service.py modules/gateway/tests/orchestration/test_deployment_workflow_contract.py modules/gateway/tests/orchestration/test_identity_proof_binding.py modules/gateway/tests/internal/test_tools_effective_policy.py
       - name: Check protected shared-provider runtime receipts
         run: |
           python -m pytest -q modules/tools/agentcore/tests/test_shared_receipt.py modules/tools/agentcore/tests/test_deploy_script.py modules/tools/agentcore/tests/test_shared_release_bootstrap.py

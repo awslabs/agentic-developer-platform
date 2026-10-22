@@ -95,10 +95,15 @@ def test_gateway_revision_guard_accepts_engine_attempt_identity_only_with_pinned
 
 def test_source_revision_reaches_every_checkout_and_build_tag():
     document = workflow("gateway-deploy.yml")
-    for job in document["jobs"].values():
+    for name, job in document["jobs"].items():
         for step in job.get("steps", []):
             if str(step.get("uses", "")).startswith("actions/checkout@"):
-                assert step["with"]["ref"] == "${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}"
+                expected = (
+                    "${{ inputs.adp_definition_revision || github.sha }}"
+                    if name == "identity-proof"
+                    else "${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}"
+                )
+                assert step["with"]["ref"] == expected
     backend = document["jobs"]["deploy-backend"]
     build = next(step for step in backend["steps"] if step.get("uses") == "./.github/actions/codebuild-run")
     assert build["with"]["source_revision"] == "${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}"
@@ -133,6 +138,7 @@ def evidence():
         INPUT_CUSTOMER_USER_ID="",
         INPUT_ENVIRONMENT="dev",
         INPUT_PRODUCT_CASES="none",
+        INPUT_PROOF_PHASE="none",
         AWS_SECRET_ACCESS_KEY="must-never-be-published",
         UNTRUSTED_INPUT="must-not-be-published",
     )
@@ -160,6 +166,17 @@ def test_context_records_selected_inventory_without_fixture_secrets(evidence):
     document = context_module.context({**env, "INPUT_PRODUCT_CASES": selection}, read)
     assert WorkflowContext.model_validate(document).inputs["product_cases"] == selection
     assert "must-never" not in json.dumps(document)
+
+
+def test_gateway_context_carries_only_reviewed_proof_phase(evidence):
+    env, read = evidence
+    document = context_module.context({**env, "INPUT_PROOF_PHASE": "stage.identity-proof"}, read)
+    assert WorkflowContext.model_validate(document).inputs["proof_phase"] == "stage.identity-proof"
+    assert context_module.context(env, read)["inputs"]["proof_phase"] == "none"
+    assert "must-never" not in json.dumps(document)
+    steps = workflow("gateway-deploy.yml")["jobs"]["deploy-backend"]["steps"]
+    record = next(step for step in steps if step.get("name") == "Record deployment workflow context")
+    assert record["env"]["INPUT_PROOF_PHASE"] == "${{ inputs.proof_phase || 'none' }}"
 
 
 def test_product_selection_requires_authenticated_smoke_without_changing_regular_deployments():

@@ -892,11 +892,20 @@ class TestRevisionBoundAcceptance:
 
     @staticmethod
     async def _plan(session, flow, *, document=None, plan_hash="a" * 64):
+        decision = await OrchestrationRepository(session).append_decision(
+            org_id=ORG_A,
+            flow_id=flow.id,
+            kind=DecisionKind.PLAN_ACCEPTED.value,
+            actor_id=USER_ID,
+            actor_role=ACTOR_ROLE,
+            actor_kind=ActorKind.HUMAN.value,
+        )
         return await OrchestrationRepository(session).record_accepted_plan(
             org_id=ORG_A,
             flow_id=flow.id,
             plan_document=document or {"flow_slug": FLOW_SLUG, "nodes": []},
             plan_hash=plan_hash,
+            accepted_by_decision_id=decision.id,
         )
 
     @pytest.mark.asyncio

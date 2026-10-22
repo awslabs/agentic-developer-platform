@@ -317,6 +317,7 @@ class OperationsContinuationServices:
             node.id,
             contract.plan_version,
             getattr(contract.node.operational_release_binding, "product_cases", "none"),
+            getattr(contract.node.operational_release_binding, "proof_phase", "none"),
         )
         assignment = build_assignment(
             execution=execution,

@@ -426,6 +426,8 @@ class TestModelMigrationParity:
             async with engine.begin() as conn:
                 await conn.run_sync(_run_migration, _load_migration("067_flow_execution_pause.py").upgrade)
                 await conn.run_sync(_run_migration, _load_migration("096_flow_archive.py").upgrade)
+                await conn.execute(sa.text("CREATE TABLE orchestration_nodes (org_id VARCHAR(255), issue_ref VARCHAR(64))"))
+                await conn.run_sync(_run_migration, _load_migration("124_flow_product_repo.py").upgrade)
             async with engine.connect() as conn:
                 migrated = set(await conn.run_sync(_columns))
             assert {column.name for column in OrchestrationFlow.__table__.columns} == migrated

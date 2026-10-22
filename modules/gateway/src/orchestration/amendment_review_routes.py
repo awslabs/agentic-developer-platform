@@ -284,6 +284,8 @@ class ImpactModel(BaseModel):
     flow_id: str
     base_plan_version: int | None = None
     base_plan_hash: str | None = None
+    product_before: str | None = None
+    product_after: str | None = None
     nodes: list[NodeDispositionModel] = Field(default_factory=list)
     edges: list[EdgeChangeModel] = Field(default_factory=list)
     before_nodes: list[dict] = Field(default_factory=list)
@@ -536,6 +538,8 @@ def _impact_model(impact: AmendmentImpact) -> ImpactModel:
         flow_id=impact.flow_id,
         base_plan_version=impact.base_plan_version,
         base_plan_hash=impact.base_plan_hash,
+        product_before=impact.product_before,
+        product_after=impact.product_after,
         nodes=[
             NodeDispositionModel(
                 address=node.address,
@@ -700,6 +704,7 @@ async def _actor(access: AccessControl, current_user: TokenContext, reason: str 
         actor_id=current_user.user_id,
         actor_role=await _resolve_actor_role(access, current_user),
         actor_kind=ActorKind.HUMAN,
+        username=current_user.cognito_username,
         reason=reason,
     )
 
@@ -752,7 +757,9 @@ async def _read_scope(
     return org_id, run_id
 
 
-async def _impact_of(db: AsyncSession, *, org_id: str, flow_id: str, document: dict, draft=None, actor_id: str | None = None) -> ImpactModel:
+async def _impact_of(
+    db: AsyncSession, *, org_id: str, flow_id: str, document: dict, draft=None, actor_id: str | None = None, actor_username: str = ""
+) -> ImpactModel:
     """Assess a stored draft document. Read-only.
 
     `actor_kind=HUMAN` because the reviewer reading this preview is the one who would
@@ -768,6 +775,7 @@ async def _impact_of(db: AsyncSession, *, org_id: str, flow_id: str, document: d
         proposal=LoopProposal(**document),
         actor_kind=ActorKind.HUMAN,
         actor_id=actor_id,
+        actor_username=actor_username,
     )
     lifecycle = []
     if draft is not None:
@@ -1007,6 +1015,7 @@ async def propose_amendment(
         flow_id=flow_id,
         document=document.model_dump(mode="json"),
         actor_id=current_user.user_id if current_user.account_type == "human" else None,
+        actor_username=current_user.cognito_username,
     )
     await db.commit()
 
@@ -1167,6 +1176,7 @@ async def preview_draft(
         document=view.proposal_document,
         draft=view,
         actor_id=current_user.user_id if current_user.account_type == "human" else None,
+        actor_username=current_user.cognito_username,
     )
 
 
@@ -1236,6 +1246,7 @@ async def edit_draft(
         flow_id=revision.flow_id,
         document=proposal.model_dump(mode="json"),
         actor_id=current_user.user_id if current_user.account_type == "human" else None,
+        actor_username=current_user.cognito_username,
     )
     await db.commit()
 

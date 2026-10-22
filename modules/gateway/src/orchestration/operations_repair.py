@@ -36,7 +36,7 @@ async def repair_revisions(session, *, node_id, org_id, plan_version, cycle, pin
                 OrchestrationAction.org_id == org_id,
                 OrchestrationExecution.org_id == org_id,
                 OrchestrationExecution.node_id == node_id,
-                OrchestrationExecution.accepted_plan_version == plan_version,
+                OrchestrationExecution.accepted_plan_version <= plan_version,
                 OrchestrationExecution.cycle <= cycle,
                 OrchestrationAction.kind.in_(("operations_repair_merge", "operations_repair_pr") if require_merged else ("operations_repair_merge",)),
                 OrchestrationAction.status == "succeeded",
@@ -94,17 +94,25 @@ async def repair_revisions(session, *, node_id, org_id, plan_version, cycle, pin
     ):
         return None
     from .operations_agent_recovery import maintenance_pins
+    from .operations_repair_history import historical_repair_policy
 
     merged = set()
     previous_execution = None
+    previous_policy = policy
     for row, execution in rows:
         if previous_execution is not None and previous_execution.id != execution.id:
-            result = await maintenance_pins(session, node=node, execution=previous_execution, pins=result, policy=policy)
+            result = await maintenance_pins(session, node=node, execution=previous_execution, pins=result, policy=previous_policy)
             if result is None:
                 return None
+        receipt_policy = policy
+        if execution.accepted_plan_version != plan_version:
+            receipt_policy = await historical_repair_policy(session, node=node, execution=execution, action=row, contract=contract, current=policy)
+            if receipt_policy is None:
+                return None
         previous_execution = execution
+        previous_policy = receipt_policy
         detail = row.detail or {}
-        policy_matches = detail.get("policy_hash") == policy.policy_hash
+        policy_matches = detail.get("policy_hash") == receipt_policy.policy_hash
         if not policy_matches and (execution.handoff_receipt_ref or "").startswith("operations-agent-return:"):
             from .dispatch_pass import attempt_run_id
             from .operations_agent_recovery import closed_assignment
@@ -114,7 +122,9 @@ async def repair_revisions(session, *, node_id, org_id, plan_version, cycle, pin
             report = await session.get(OrchestrationRunReport, attempt_run_id(node.id, execution.cycle))
             closure = await closed_assignment(session, node=node, execution=execution, report=report) if report is not None else None
             policy_matches = bool(
-                closure and detail.get("policy_hash") == closure["policy"]["policy_hash"] and verified_limits_increased(closure["policy"], policy)
+                closure
+                and detail.get("policy_hash") == closure["policy"]["policy_hash"]
+                and verified_limits_increased(closure["policy"], receipt_policy)
             )
         sha = detail.get("merge_sha")
         pull = detail.get("pull_number")
@@ -135,7 +145,7 @@ async def repair_revisions(session, *, node_id, org_id, plan_version, cycle, pin
             or detail.get("default_branch") != result["default_branch"]
             or not policy_matches
             or detail.get("workflows") != _workflows(contract)
-            or detail.get("repair_paths") != sorted(policy.repair_paths)
+            or detail.get("repair_paths") != sorted(receipt_policy.repair_paths)
             or detail.get("before_source_revision") != result["source_revision"]
             or detail.get("before_definition_revision") != result["definition_revision"]
             or type(detail.get("claim_generation")) is not int
@@ -145,7 +155,7 @@ async def repair_revisions(session, *, node_id, org_id, plan_version, cycle, pin
             return None
         result.update(source_revision=sha, definition_revision=sha)
         merged.add((row.receipt_ref, head))
-    result = await maintenance_pins(session, node=node, execution=previous_execution, pins=result, policy=policy)
+    result = await maintenance_pins(session, node=node, execution=previous_execution, pins=result, policy=previous_policy)
     if result is None:
         return None
     if any((receipt, head) not in merged for receipt, head in published.items()):

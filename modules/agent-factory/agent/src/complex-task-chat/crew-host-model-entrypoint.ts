@@ -93,7 +93,9 @@ export async function startCrewHostModel(options: {
         current.gatewayUrl !== initial.gatewayUrl) throw new Error('Crew host model configuration changed');
     return current.runId;
   };
-  const credentials = options.credentials ?? defaultProvider({ maxRetries: 0, timeout: 1000 });
+  // IMDS answers slowly under load; one slow answer must not fail a turn (#8223 cause 48: a local
+  // credential failure surfaced to Claude Code as 403 and latched the backend as signed out).
+  const credentials = options.credentials ?? defaultProvider({ maxRetries: 2, timeout: 3000 });
   const modelToken = () => Promise.resolve(currentCrewModelToken(currentRun(), currentCrewHostAuthority().generation));
   // Claude Code's requests (system prompt + tool schemas + a long conversation) need the host envelope,
   // not the chat sandbox's 64 KiB one (#8223 cause 36).

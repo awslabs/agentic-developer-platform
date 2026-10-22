@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import select
 
 from src.orchestration.amendment_impact import assess_amendment
-from src.orchestration.compile import ProposalRejectedError, compile_proposal
+from src.orchestration.compile import ProposalRejectedError
 from src.orchestration.dispatch_pass import publish_pending, run_dispatch_pass
 from src.orchestration.execution_policy import AcceptanceMode, ExecutionPolicy, PolicyLimits
 from src.orchestration.flow_budget import get_flow_reservations
@@ -43,6 +43,7 @@ from src.shared.models.organization import User
 from src.shared.models.usage import UsageLog
 from tests.orchestration import amendment_evidence
 from tests.orchestration import test_dispatch_pass as dispatch_fixture
+from tests.orchestration.legacy_plan import persist_legacy_plan
 from tests.orchestration.test_pending_amendments import address, amender, approval, base_proposal, open_request
 from tests.orchestration.test_policy_admission import _make_usage
 
@@ -140,7 +141,7 @@ async def test_adopted_checker_and_read_only_validation_survive_acceptance_and_s
         )
     )
     base.nodes[0].issue_ref = "6101"
-    compiled = await compile_proposal(session, base, approval())
+    compiled = await persist_legacy_plan(session, base, approval())
     flow_id = compiled.flow_id
     (await session.get(OrchestrationFlow, flow_id)).execution_paused = False
     original = {node.node_ref: node for node in await session.scalars(select(OrchestrationNode).where(OrchestrationNode.flow_id == flow_id))}

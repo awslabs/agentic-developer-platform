@@ -104,4 +104,12 @@ if [[ ! -f "${TARGET}/orchestration-review/v1/models.py" ]]; then
   echo "ERROR: staging produced no orchestration-review validator at ${TARGET}" >&2
   exit 1
 fi
+if [[ ! -f "${TARGET}/orchestration-evaluation/v1/models.py" || ! -f "${TARGET}/orchestration-evaluation/v1/evaluation-receipt.golden.json" || ! -f "${TARGET}/orchestration-evaluation/v1/evaluation-receipt.schema.json" ]]; then
+  echo "ERROR: staging produced an incomplete orchestration-evaluation contract at ${TARGET}" >&2
+  exit 1
+fi
+if [[ ! -f "${TARGET}/multi-repository-evaluation/v1/models.py" || ! -f "${TARGET}/multi-repository-evaluation/v1/evaluation-receipt.golden.json" ]]; then
+  echo "ERROR: staging produced an incomplete multi-repository-evaluation contract at ${TARGET}" >&2
+  exit 1
+fi
 echo "Staged ${staged} contract file(s) into ${TARGET}"

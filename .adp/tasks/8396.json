@@ -1,0 +1,655 @@
+{
+  "version": 2,
+  "issue": 8396,
+  "updated_at": "2026-10-22T03:16:13.140Z",
+  "node_address": "product-epic-delivery-8394/epic-8394/s01-foundation-build/mr-02",
+  "flow_id": "16f14ba1-5fe2-4b3b-9b77-0dd7bf2daf5f",
+  "plan": [
+    {
+      "id": "resolve",
+      "title": "Verify each story against its own repository connection",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "refuse",
+      "title": "Refuse access that cannot be established safely",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "identity",
+      "title": "Prevent repository or issue identity substitution",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "stale",
+      "title": "Freeze work when a reviewed connection changes",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c-wire",
+        "AC-04-t1",
+        "AC-04-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "scenarios",
+      "title": "Prove the behavior through production entry points",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-04-c1",
+        "SCN-04-t1"
+      ],
+      "completed": 8,
+      "total": 8
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Resolve each story repository through its own tenant-owned installation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/repository_binding.py"
+      ],
+      "note": "Prior completion preserved; the merge leaves this implementation unchanged.",
+      "planStep": {
+        "id": "resolve",
+        "title": "Verify each story against its own repository connection"
+      },
+      "commits": [
+        "3073631"
+      ],
+      "started_at": "2026-10-22T01:45:41.719Z",
+      "finished_at": "2026-10-22T01:56:14.838Z",
+      "run_id": "orch:41f7955b-2016-599d-8d6e-1672eb224d77",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; the merge leaves this implementation unchanged."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire repository verification into acceptance and admission",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/compile.py",
+        "modules/gateway/src/orchestration/work_admission.py"
+      ],
+      "note": "Prior completion preserved; affected acceptance and admission suites passed.",
+      "planStep": {
+        "id": "resolve",
+        "title": "Verify each story against its own repository connection"
+      },
+      "started_at": "2026-10-22T01:56:14.838Z",
+      "finished_at": "2026-10-22T01:56:14.838Z",
+      "run_id": "orch:41f7955b-2016-599d-8d6e-1672eb224d77",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; affected acceptance and admission suites passed."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway integration fixtures for two installations and an unrelated third",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_compile.py",
+        "modules/gateway/tests/orchestration/test_repository_binding.py"
+      ],
+      "note": "Both test modules passed against the prepared merge.",
+      "planStep": {
+        "id": "resolve",
+        "title": "Verify each story against its own repository connection"
+      },
+      "started_at": "2026-10-22T01:56:14.838Z",
+      "finished_at": "2026-10-22T01:56:14.838Z",
+      "run_id": "orch:41f7955b-2016-599d-8d6e-1672eb224d77",
+      "attempt": 1,
+      "checkpoint_note": "Both test modules passed against the prepared merge."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Return scoped refusals for unavailable or unusable connections",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/repository_binding.py"
+      ],
+      "note": "Prior completion preserved; resolver refusal fixtures passed.",
+      "planStep": {
+        "id": "refuse",
+        "title": "Refuse access that cannot be established safely"
+      },
+      "commits": [
+        "2f40268"
+      ],
+      "started_at": "2026-10-22T01:56:14.838Z",
+      "finished_at": "2026-10-22T02:01:14.146Z",
+      "run_id": "orch:41f7955b-2016-599d-8d6e-1672eb224d77",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; resolver refusal fixtures passed."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Prevent grants and dispatch when repository verification refuses",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/dispatch_pass.py"
+      ],
+      "note": "Prior completion preserved; dispatch and admission-refusal suites passed.",
+      "planStep": {
+        "id": "refuse",
+        "title": "Refuse access that cannot be established safely"
+      },
+      "started_at": "2026-10-22T02:01:14.146Z",
+      "finished_at": "2026-10-22T02:01:14.146Z",
+      "run_id": "orch:41f7955b-2016-599d-8d6e-1672eb224d77",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; dispatch and admission-refusal suites passed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run provider and ownership unit fixtures for scoped refusals",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_repository_binding.py"
+      ],
+      "note": "Resolver and installation-ownership test modules passed.",
+      "planStep": {
+        "id": "refuse",
+        "title": "Refuse access that cannot be established safely"
+      },
+      "started_at": "2026-10-22T02:01:14.146Z",
+      "finished_at": "2026-10-22T02:01:14.146Z",
+      "run_id": "orch:41f7955b-2016-599d-8d6e-1672eb224d77",
+      "attempt": 1,
+      "checkpoint_note": "Resolver and installation-ownership test modules passed."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run missing, revoked and wrong-tenant connection denial fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_repository_binding.py"
+      ],
+      "note": "Repository-binding test module passed against the prepared merge.",
+      "planStep": {
+        "id": "refuse",
+        "title": "Refuse access that cannot be established safely"
+      },
+      "started_at": "2026-10-22T02:01:14.146Z",
+      "finished_at": "2026-10-22T02:01:14.146Z",
+      "run_id": "orch:41f7955b-2016-599d-8d6e-1672eb224d77",
+      "attempt": 1,
+      "checkpoint_note": "Repository-binding test module passed against the prepared merge."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run ambiguous and policy-disallowed connection denial fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_repository_binding.py"
+      ],
+      "note": "Repository-binding and policy-admission test modules passed.",
+      "planStep": {
+        "id": "refuse",
+        "title": "Refuse access that cannot be established safely"
+      },
+      "started_at": "2026-10-22T02:01:14.146Z",
+      "finished_at": "2026-10-22T02:01:14.146Z",
+      "run_id": "orch:41f7955b-2016-599d-8d6e-1672eb224d77",
+      "attempt": 1,
+      "checkpoint_note": "Repository-binding and policy-admission test modules passed."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run bounded provider-unavailability denial fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_repository_binding.py"
+      ],
+      "note": "Repository-binding test module passed against the prepared merge.",
+      "planStep": {
+        "id": "refuse",
+        "title": "Refuse access that cannot be established safely"
+      },
+      "started_at": "2026-10-22T02:01:14.146Z",
+      "finished_at": "2026-10-22T02:01:14.146Z",
+      "run_id": "orch:41f7955b-2016-599d-8d6e-1672eb224d77",
+      "attempt": 1,
+      "checkpoint_note": "Repository-binding test module passed against the prepared merge."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Verify immutable repository identity and issue-target membership",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/repository_binding.py"
+      ],
+      "note": "Prior completion preserved; identity and issue-target fixtures passed.",
+      "planStep": {
+        "id": "identity",
+        "title": "Prevent repository or issue identity substitution"
+      },
+      "commits": [
+        "49d7dc9"
+      ],
+      "started_at": "2026-10-22T02:01:14.146Z",
+      "finished_at": "2026-10-22T02:04:12.844Z",
+      "run_id": "orch:41f7955b-2016-599d-8d6e-1672eb224d77",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; identity and issue-target fixtures passed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run authenticated repository metadata fixtures for mismatched and reused names",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_repository_binding.py"
+      ],
+      "note": "Repository-binding test module passed against the prepared merge.",
+      "planStep": {
+        "id": "identity",
+        "title": "Prevent repository or issue identity substitution"
+      },
+      "started_at": "2026-10-22T02:04:12.844Z",
+      "finished_at": "2026-10-22T02:04:12.844Z",
+      "run_id": "orch:41f7955b-2016-599d-8d6e-1672eb224d77",
+      "attempt": 1,
+      "checkpoint_note": "Repository-binding test module passed against the prepared merge."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run issue-in-A target-B refusal and same-ID rename fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_repository_binding.py"
+      ],
+      "note": "Repository-binding test module passed against the prepared merge.",
+      "planStep": {
+        "id": "identity",
+        "title": "Prevent repository or issue identity substitution"
+      },
+      "started_at": "2026-10-22T02:04:12.844Z",
+      "finished_at": "2026-10-22T02:04:12.844Z",
+      "run_id": "orch:41f7955b-2016-599d-8d6e-1672eb224d77",
+      "attempt": 1,
+      "checkpoint_note": "Repository-binding test module passed against the prepared merge."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Detect authority changes between preview and acceptance or use",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/planning.py"
+      ],
+      "note": "Prior completion preserved; planning and acceptance test modules passed.",
+      "planStep": {
+        "id": "stale",
+        "title": "Freeze work when a reviewed connection changes"
+      },
+      "commits": [
+        "59329fc"
+      ],
+      "started_at": "2026-10-22T02:04:12.844Z",
+      "finished_at": "2026-10-22T02:09:17.760Z",
+      "run_id": "orch:41f7955b-2016-599d-8d6e-1672eb224d77",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; planning and acceptance test modules passed."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Revalidate reviewed authority before admission and dispatch",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/work_admission.py"
+      ],
+      "note": "Prior completion preserved; admission and dispatch suites passed.",
+      "planStep": {
+        "id": "stale",
+        "title": "Freeze work when a reviewed connection changes"
+      },
+      "started_at": "2026-10-22T02:09:17.760Z",
+      "finished_at": "2026-10-22T02:09:17.760Z",
+      "run_id": "orch:41f7955b-2016-599d-8d6e-1672eb224d77",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; admission and dispatch suites passed."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run preview-to-admission stale authority integration fixtures",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_compile.py"
+      ],
+      "note": "Compile test module passed against the prepared merge.",
+      "planStep": {
+        "id": "stale",
+        "title": "Freeze work when a reviewed connection changes"
+      },
+      "commits": [
+        "5960f49"
+      ],
+      "started_at": "2026-10-22T02:09:17.760Z",
+      "finished_at": "2026-10-22T02:09:17.760Z",
+      "run_id": "orch:41f7955b-2016-599d-8d6e-1672eb224d77",
+      "attempt": 1,
+      "checkpoint_note": "Compile test module passed against the prepared merge."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run revocation and selection-change dispatch refusal fixtures",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_dispatch_pass.py"
+      ],
+      "note": "Dispatch test module passed against the prepared merge.",
+      "planStep": {
+        "id": "stale",
+        "title": "Freeze work when a reviewed connection changes"
+      },
+      "started_at": "2026-10-22T02:09:17.760Z",
+      "finished_at": "2026-10-22T02:09:17.760Z",
+      "run_id": "orch:41f7955b-2016-599d-8d6e-1672eb224d77",
+      "attempt": 1,
+      "checkpoint_note": "Dispatch test module passed against the prepared merge."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Expose verified per-story results through acceptance and admission entry points",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/dispatch_pass.py",
+        "modules/gateway/src/orchestration/routes.py",
+        "modules/gateway/src/orchestration/work_admission.py"
+      ],
+      "note": "Prior completion preserved; the Product execution hold remains unchanged.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the behavior through production entry points"
+      },
+      "commits": [
+        "58d1581"
+      ],
+      "started_at": "2026-10-22T02:09:17.760Z",
+      "finished_at": "2026-10-22T02:19:15.919Z",
+      "run_id": "orch:41f7955b-2016-599d-8d6e-1672eb224d77",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; the Product execution hold remains unchanged."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run acceptance and admission integration fixtures for two installations",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_create.py"
+      ],
+      "note": "Flow-creation test module passed against the prepared merge.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the behavior through production entry points"
+      },
+      "started_at": "2026-10-22T02:19:15.919Z",
+      "finished_at": "2026-10-22T02:19:15.919Z",
+      "run_id": "orch:41f7955b-2016-599d-8d6e-1672eb224d77",
+      "attempt": 1,
+      "checkpoint_note": "Flow-creation test module passed against the prepared merge."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Expose typed denials at acceptance and admission entry points",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/repository_binding.py",
+        "modules/gateway/src/orchestration/work_admission.py",
+        "modules/gateway/src/orchestration/dispatch_pass.py"
+      ],
+      "note": "Prior completion preserved; acceptance and dispatch denial suites passed.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the behavior through production entry points"
+      },
+      "commits": [
+        "90070b2"
+      ],
+      "started_at": "2026-10-22T02:19:15.919Z",
+      "finished_at": "2026-10-22T02:23:32.778Z",
+      "run_id": "orch:41f7955b-2016-599d-8d6e-1672eb224d77",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; acceptance and dispatch denial suites passed."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run acceptance and admission integration denial matrix",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_create.py",
+        "modules/gateway/tests/orchestration/test_dispatch_pass.py"
+      ],
+      "note": "Both test modules passed against the prepared merge.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the behavior through production entry points"
+      },
+      "started_at": "2026-10-22T02:23:32.778Z",
+      "finished_at": "2026-10-22T02:23:32.778Z",
+      "run_id": "orch:41f7955b-2016-599d-8d6e-1672eb224d77",
+      "attempt": 1,
+      "checkpoint_note": "Both test modules passed against the prepared merge."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Enforce authenticated issue and repository identity at story verification",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/work_admission.py"
+      ],
+      "note": "Prior completion preserved; affected admission fixtures passed.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the behavior through production entry points"
+      },
+      "commits": [
+        "0de85c1"
+      ],
+      "started_at": "2026-10-22T02:23:32.778Z",
+      "finished_at": "2026-10-22T02:26:19.701Z",
+      "run_id": "orch:41f7955b-2016-599d-8d6e-1672eb224d77",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; affected admission fixtures passed."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run authenticated issue identity and rename integration fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_create.py"
+      ],
+      "note": "Flow-creation test module passed against the prepared merge.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the behavior through production entry points"
+      },
+      "started_at": "2026-10-22T02:26:19.701Z",
+      "finished_at": "2026-10-22T02:26:19.701Z",
+      "run_id": "orch:41f7955b-2016-599d-8d6e-1672eb224d77",
+      "attempt": 1,
+      "checkpoint_note": "Flow-creation test module passed against the prepared merge."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Carry reviewed binding identity into admission and dispatch",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/compile.py",
+        "modules/gateway/src/orchestration/work_admission.py"
+      ],
+      "note": "Prior completion preserved; legacy compatibility and the Product execution hold remain unchanged.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the behavior through production entry points"
+      },
+      "commits": [
+        "7900909"
+      ],
+      "started_at": "2026-10-22T02:26:19.701Z",
+      "finished_at": "2026-10-22T02:54:59.218Z",
+      "run_id": "orch:41f7955b-2016-599d-8d6e-1672eb224d77",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; legacy compatibility and the Product execution hold remain unchanged."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run stale-preview acceptance and dispatch integration fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_create.py",
+        "modules/gateway/tests/orchestration/test_binding_acceptance_repairs.py"
+      ],
+      "note": "Both test modules and the amendment suite passed against the prepared merge; historical full-suite results were not rerun.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the behavior through production entry points"
+      },
+      "commits": [
+        "809390d"
+      ],
+      "started_at": "2026-10-22T02:54:59.218Z",
+      "finished_at": "2026-10-22T02:54:59.218Z",
+      "run_id": "orch:41f7955b-2016-599d-8d6e-1672eb224d77",
+      "attempt": 1,
+      "checkpoint_note": "Both test modules and the amendment suite passed against the prepared merge; historical full-suite results were not rerun."
+    }
+  ]
+}

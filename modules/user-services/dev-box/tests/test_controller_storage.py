@@ -311,3 +311,33 @@ async def test_replace_with_no_approved_subnet_in_the_disk_zone_fails_without_a_
     operation, _, _, events = await read(controller_database)
     assert operation.status == "failed" and operation.error_class == "workspace_zone_unavailable"
     assert events == ["launch_refused"]
+
+
+@pytest.mark.asyncio
+async def test_replace_finds_the_stopped_machine_across_a_generation_consumed_by_a_failed_launch(controller_database, monkeypatch):
+    """#8223 cause 49 (dev 2026-10-21): a Replace whose launch never produced a machine still consumed an
+    owner generation (28 → failed 29), so the next Replace (30) looked for a machine at exactly 29, found
+    nothing and refused forever with replacement_not_stopped_or_missing_workspace. The machine being
+    replaced is the latest recorded one below the new generation."""
+    ec2 = WorkspaceEC2(replacement_visible=False)  # disk already detached: the failed attempt got that far
+    original = WorkspaceEC2.replacement
+    monkeypatch.setattr(WorkspaceEC2, "replacement", staticmethod(lambda: {**original(), "Tags": tags(3)}))
+    await admit_replace(controller_database, progress="admitted", target_recorded=None)
+    async with controller_database() as db:
+        box = await db.get(DevBox, "box")
+        box.machine_generation = 3  # generation 2 was consumed by the launch that never ran
+        operation = await db.get(DevBoxOperation, "replace")
+        operation.machine_generation = 3
+        await db.commit()
+    assert await reconcile(controller_database, ec2, "worker")
+    async with controller_database() as db:
+        operation = await db.get(DevBoxOperation, "replace")
+    assert operation.error_class != "replacement_not_stopped_or_missing_workspace"
+    assert "i-replacement" in ec2.instances, "the replace launched the new machine"
+    for _ in range(3):
+        await reconcile(controller_database, ec2, "worker")
+    async with controller_database() as db:
+        operation = await db.get(DevBoxOperation, "replace")
+        box = await db.get(DevBox, "box")
+    assert operation.status == "succeeded" and box.status == "running"
+    assert ec2.volume["Attachments"][0]["InstanceId"] == "i-replacement"
