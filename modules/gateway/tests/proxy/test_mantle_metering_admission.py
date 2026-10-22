@@ -676,7 +676,9 @@ def test_draining_denies_new_responses_before_provider_but_preserves_in_flight_r
                 finally:
                     release.set()
                 accepted = first.result(timeout=15)
-            assert route.portal.call(drain_usage_finalizers, 2) == 0
+            # This integration assertion covers settlement, not a two-second SLA.
+            # Use the production drain window when coverage slows the database.
+            assert route.portal.call(drain_usage_finalizers) == 0
         assert accepted.status_code == 200
         pending = rows(metering_db)
         assert len(pending) == 1

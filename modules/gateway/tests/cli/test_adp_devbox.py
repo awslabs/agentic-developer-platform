@@ -76,11 +76,13 @@ def test_proxy_exchanges_token_pushes_key_and_starts_one_scoped_session(monkeypa
         {"desktop_id": "00000000-0000-4000-8000-000000000002"},
         {"instance_id": "i-foreign;command"},
         {"os_user": "root"},
-        {"expires_at": (datetime.now(UTC) - timedelta(seconds=1)).isoformat()},
-        {"expires_at": (datetime.now(UTC) + timedelta(minutes=30)).isoformat()},
+        {"expires_at": lambda: (datetime.now(UTC) - timedelta(seconds=1)).isoformat()},
+        {"expires_at": lambda: (datetime.now(UTC) + timedelta(minutes=30)).isoformat()},
     ],
 )
 def test_invalid_grant_does_not_create_or_send_key(monkeypatch, overrides):
+    # Collection can precede this test by minutes in the coverage shards.
+    overrides = {key: value() if callable(value) else value for key, value in overrides.items()}
     monkeypatch.setattr(devbox.common, "api", lambda *args: grant(**overrides))
     run = Mock()
     monkeypatch.setattr(devbox.subprocess, "run", run)
