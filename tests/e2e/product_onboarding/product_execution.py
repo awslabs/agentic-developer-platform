@@ -57,6 +57,14 @@ def build_stages(
         session = ctx["document"].get("session") or {}
         if not (
             session.get("user_id")
+            # The authenticated Cognito subject above, and the ADP `users` row
+            # the bootstrap journey registered for itself, are different
+            # identifiers. Both are needed here: the subject is what
+            # `/auth/cli/admin-session` can confirm, the row is what this run
+            # owns, cleans up and proves ownership of in the manifest. Requiring
+            # it here names the missing field instead of letting recovery
+            # retention refuse with "no original actor ownership".
+            and session.get("adp_user_id")
             and session.get("org_id")
             and session.get("session_ref")
         ):
@@ -129,7 +137,11 @@ def build_stages(
                 or denial_actor.get("username") != ordinary_username
                 or not isinstance(denial_actor.get("user_id"), str)
                 or not denial_actor["user_id"]
-                or denial_actor["user_id"] == actor_session.get("user_id")
+                # The denial actor's own ADP row: it must be a different account
+                # from the owner in BOTH namespaces, otherwise one of the two
+                # producers published the wrong identifier.
+                or denial_actor["user_id"]
+                in {actor_session.get("user_id"), actor_session.get("adp_user_id")}
                 or denial_actor.get("cognito_sub_bound") is not True
                 or not any(
                     entry["kind"] == "adp_user_email"
@@ -140,9 +152,26 @@ def build_stages(
                 )
             ):
                 raise ports.PortError("Product denial actor is not owned or verified")
+        owner_row_id = actor_session.get("adp_user_id")
+        if (
+            not isinstance(owner_row_id, str)
+            or not owner_row_id
+            or owner_row_id == actor_session.get("user_id")
+            or owner_row_id == session["adp_user_id"]
+        ):
+            raise ports.PortError(
+                "Product owner registration did not report its own ADP user row"
+            )
+        # Recorded under the ADP `users` ROW id, never the Cognito subject. That
+        # is the identifier the sweep's `delete_adp_user` resolves against
+        # `GET /api/admin/identity/organizations/<org>/users`, so a subject
+        # recorded here matches no row: the deleter reads the real account as
+        # "already gone" and the run reports a clean sweep over an account it
+        # never removed. It is also the identifier `product_sessions.binding`
+        # matches to prove the recovery session owned this actor.
         manifest.record(
             "adp_user",
-            workspace_id + "/" + actor_session["user_id"],
+            workspace_id + "/" + owner_row_id,
             account=str(cfg["platform_account"]),
             region=cfg["region"],
         )
@@ -194,7 +223,13 @@ def build_stages(
             workflow_run_id,
             detail={
                 "tenant_id": workspace_id,
+                # The authenticated subject the Product API attributes the
+                # fixture to, and separately the ADP `users` row that owns and
+                # must clean up the actor account. An independent retirement
+                # needs both: the first to prove the intent is the original
+                # actor's, the second to find the row it has to delete.
                 "actor_id": actor_session["user_id"],
+                "actor_row_id": owner_row_id,
                 "source_revision": cfg["expected_revision"],
                 "idempotency_key": intent_key,
                 "instance_id": instance_id,
@@ -480,6 +515,13 @@ def verify_retirement_ownership(cfg, ctx, pending, recovery_intent):
         + hashlib.sha256((run_id + ":" + evaluation_id).encode()).hexdigest()
         or not isinstance(detail.get("actor_id"), str)
         or not detail["actor_id"]
+        # The owner's ADP `users` row, recorded alongside the subject by the
+        # journey that created the fixture. A retirement that only knew the
+        # subject could not name the account it still has to delete, and the
+        # two are never the same value.
+        or not isinstance(detail.get("actor_row_id"), str)
+        or not detail["actor_row_id"]
+        or detail["actor_row_id"] == detail["actor_id"]
         or not all(
             detail.get(key) == value
             for key, value in recovery_intent.items()
@@ -494,7 +536,7 @@ def verify_retirement_ownership(cfg, ctx, pending, recovery_intent):
         )
         or not any(
             entry["kind"] == "adp_user"
-            and entry["id"] == workspace_id + "/" + detail["actor_id"]
+            and entry["id"] == workspace_id + "/" + detail["actor_row_id"]
             for entry in manifest.outstanding()
         )
     ):
@@ -538,8 +580,11 @@ def retire_after_termination(cfg, aws, ctx, pending, recovery_intent, *, store=N
                 "Product release changed before create reconciliation"
             )
         owner = product_sessions.restore(cfg, ctx, store, owner=True)
+        expected_row = (pending.get("detail") or {}).get("actor_row_id")
         if (
             owner["user_id"] != recovery_intent["actor_id"]
+            or not expected_row
+            or owner.get("adp_user_id") != expected_row
             or owner["org_id"] != recovery_intent["tenant_id"]
         ):
             raise ports.PortError(

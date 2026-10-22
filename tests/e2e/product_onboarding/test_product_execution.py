@@ -93,7 +93,9 @@ def test_retained_evaluator_stage_dispatches_owned_product_sequence(
     manifest = cleanup.Manifest(tmp_path / "manifest.json", RUN_ID, on_change=persist)
     for kind, identity in (
         ("ec2_instance", "i-owned"),
-        ("adp_user", "other-tenant/admin"),
+        # The bootstrap identity's own ADP `users` row, recorded under the ROW
+        # id and never the Cognito subject the session is attributed to.
+        ("adp_user", "other-tenant/bootstrap-row"),
     ):
         manifest.record(
             kind, identity, account=cfg["platform_account"], region=cfg["region"]
@@ -115,8 +117,14 @@ def test_retained_evaluator_stage_dispatches_owned_product_sequence(
         if purpose == "product_actor":
             assert payload["product_team_id"] == "owned-team"
             return {
+                # The owner publishes BOTH of its identifiers: the Cognito
+                # subject its session is attributed to and the ADP `users` row
+                # it registered. They are different values live, and a fixture
+                # that reused one string for both could not see the ownership
+                # defect that failed adp-e2e-20261022-122136-174d4b.
                 "session": {
                     "user_id": "owned-actor",
+                    "adp_user_id": "owned-row",
                     "session_ref": bundle.REMOTE_DIR + "/product-actor/session.json",
                 }
             }
@@ -156,10 +164,21 @@ def test_retained_evaluator_stage_dispatches_owned_product_sequence(
             and row["id"] == WORKFLOW_RUN_ID
             and row["detail"]["idempotency_key"] == payload["product_intent_key"]
             and row["detail"]["instance_id"] == "i-owned"
+            # Both namespaces are durable before the fixture exists: the subject
+            # proves a later retirement intent is the original actor's, the row
+            # id names the account that still has to be deleted.
+            and row["detail"]["actor_id"] == "owned-actor"
+            and row["detail"]["actor_row_id"] == "owned-row"
             for row in manifest.outstanding()
         )
         assert any(
-            row["kind"] == "adp_user" and row["id"] == workspace_id + "/owned-actor"
+            row["kind"] == "adp_user" and row["id"] == workspace_id + "/owned-row"
+            for row in manifest.outstanding()
+        )
+        # The subject is not a row id: recorded here it would resolve to no user
+        # and the sweep would report deleting an account it never removed.
+        assert not any(
+            row["kind"] == "adp_user" and row["id"].endswith("/owned-actor")
             for row in manifest.outstanding()
         )
         return {
@@ -195,7 +214,10 @@ def test_retained_evaluator_stage_dispatches_owned_product_sequence(
         "document": {
             "instance_id": "i-owned",
             "session": {
+                # Subject versus registered ADP row, as `install_auth` publishes
+                # them: the Product stage must carry both forward.
                 "user_id": "bootstrap-admin",
+                "adp_user_id": "bootstrap-row",
                 "org_id": "other-tenant",
                 "session_ref": bundle.REMOTE_DIR + "/session.json",
             },
@@ -310,6 +332,7 @@ def test_denial_user_intent_is_durable_before_on_instance_registration(
             "instance_id": "i-owned",
             "session": {
                 "user_id": "bootstrap-admin",
+                "adp_user_id": "bootstrap-row",
                 "org_id": "other-tenant",
                 "session_ref": bundle.REMOTE_DIR + "/session.json",
             },
@@ -324,7 +347,22 @@ def test_denial_user_intent_is_durable_before_on_instance_registration(
 
 @pytest.mark.parametrize("verified", [True, False])
 @pytest.mark.parametrize(
-    "tamper", [None, "workspace", "actor", "instance", "revision", "key", "account"]
+    "tamper",
+    [
+        None,
+        "workspace",
+        "actor",
+        "instance",
+        "revision",
+        "key",
+        "account",
+        # The two identifier namespaces an independent retirement must keep
+        # apart: a row id that owns no recorded account, the Cognito subject
+        # passed off as a row, and a fixture that never durably recorded one.
+        "foreign_row",
+        "subject_as_row",
+        "missing_row",
+    ],
 )
 def test_retained_evaluator_retries_only_durably_owned_product_cleanup(
     tmp_path, monkeypatch, verified, tamper
@@ -358,20 +396,30 @@ def test_retained_evaluator_retries_only_durably_owned_product_cleanup(
         region=cfg["region"],
     )
     if tamper != "actor":
-        manifest.record("adp_user", workspace_id + "/owned-actor")
+        # Owned under the ADP `users` ROW id, which is what the sweep's deleter
+        # resolves; the subject below is only the session attribution.
+        manifest.record("adp_user", workspace_id + "/owned-row")
     manifest.record("github_app", "shared", reused=True)
+    detail = {
+        "tenant_id": "foreign-workspace" if tamper == "workspace" else workspace_id,
+        "actor_id": "owned-actor",
+        "actor_row_id": "owned-row",
+        "instance_id": "i-00000002" if tamper == "instance" else instance_id,
+        "source_revision": "b" * 40 if tamper == "revision" else SOURCE,
+        "idempotency_key": "product-create-" + "b" * 64
+        if tamper == "key"
+        else intent_key,
+    }
+    if tamper == "foreign_row":
+        detail["actor_row_id"] = "foreign-row"
+    elif tamper == "subject_as_row":
+        detail["actor_row_id"] = detail["actor_id"]
+    elif tamper == "missing_row":
+        del detail["actor_row_id"]
     manifest.record(
         "product_fixture",
         WORKFLOW_RUN_ID,
-        detail={
-            "tenant_id": "foreign-workspace" if tamper == "workspace" else workspace_id,
-            "actor_id": "owned-actor",
-            "instance_id": "i-00000002" if tamper == "instance" else instance_id,
-            "source_revision": "b" * 40 if tamper == "revision" else SOURCE,
-            "idempotency_key": "product-create-" + "b" * 64
-            if tamper == "key"
-            else intent_key,
-        },
+        detail=detail,
         account="000000000001" if tamper == "account" else cfg["platform_account"],
         region=cfg["region"],
     )
@@ -511,7 +559,10 @@ def test_retained_denial_actor_receipt_binds_protected_driver_or_refuses(
                 )
             return {
                 "session": {
+                    # The owner's subject and its registered ADP row, which the
+                    # "owner" tamper below collides with in either namespace.
                     "user_id": "owner-user",
+                    "adp_user_id": "owner-row",
                     "session_ref": bundle.REMOTE_DIR + "/product-actor/session.json",
                 },
                 **({} if wrong == "missing" else {"denial_actor": denial_actor}),
@@ -567,6 +618,7 @@ def test_retained_denial_actor_receipt_binds_protected_driver_or_refuses(
             "instance_id": "i-owned",
             "session": {
                 "user_id": "bootstrap-admin",
+                "adp_user_id": "bootstrap-row",
                 "org_id": "other-tenant",
                 "session_ref": bundle.REMOTE_DIR + "/session.json",
             },

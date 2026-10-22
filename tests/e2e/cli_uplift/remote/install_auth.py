@@ -675,12 +675,31 @@ def _session_document(config, evidence, prefix, home, work_dir):
     # guess which namespace it had. Both are published, and the mapping between
     # them is asserted here, which is the only place both are still in hand.
     adp_user_id = onboard.get("user_id", "")
-    if config.get("created_username"):
+    # Creating a Cognito identity is NOT the same event as registering an ADP
+    # `users` row: `created_username` records the former, `_onboard` performs the
+    # latter and is the only producer of `onboard` evidence and of the
+    # `adp_user` cleanup resource. So the mapping is asserted exactly when a row
+    # was registered, and the row id published here is required to be the one
+    # already recorded for cleanup. A session that carries a subject without a
+    # row makes no ownership claim at all; `product_sessions.binding()` refuses
+    # it rather than guessing, which is what the live failure needed.
+    registered = [
+        entry
+        for entry in (evidence.get("resources") or [])
+        if isinstance(entry, (list, tuple))
+        and len(entry) == 2
+        and entry[0] == "adp_user"
+    ]
+    if onboard or registered:
         require(
             onboard.get("cognito_sub_bound") is True
             and onboard.get("org_id") == login.get("org_id")
             and isinstance(adp_user_id, str)
-            and bool(adp_user_id),
+            and bool(adp_user_id)
+            and any(
+                entry[1] == onboard.get("org_id", "") + "/" + adp_user_id
+                for entry in registered
+            ),
             "The ADP account this run registered is not mapped to the login that "
             "created it; its resources could not be attributed to an owner",
         )
@@ -702,9 +721,10 @@ def _session_document(config, evidence, prefix, home, work_dir):
             "username": login.get("username", ""),
             # The authenticated Cognito subject: for session attribution only.
             "user_id": login.get("user_id", ""),
-            # The ADP `users` row: for resource ownership and cleanup. Empty for a
-            # shared fixture identity, which this run did not create and whose
-            # account it must not claim to own or delete.
+            # The ADP `users` row: for resource ownership and cleanup. Empty
+            # whenever this run registered no row of its own (a shared fixture
+            # identity, or a Cognito login published before onboarding), because
+            # an account this run does not own must not be claimed or deleted.
             "adp_user_id": adp_user_id,
             "org_id": login.get("org_id", ""),
             # Only set when the run CREATED the identity, because that is what
