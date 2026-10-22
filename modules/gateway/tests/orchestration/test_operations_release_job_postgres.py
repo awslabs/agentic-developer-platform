@@ -588,3 +588,94 @@ async def test_native_initial_reservation_is_accepted_by_independent_job_guard(n
     async with ctx.factory() as session:
         pinned = await session.get(OrchestrationAction, action.id)
         assert pinned.detail["release_job"] == {"run_id": "42", "run_attempt": "1"}
+
+
+@pytest.mark.parametrize("cycle", [{"delivery": True, "missing_handoff": True}], indirect=True)
+@pytest.mark.parametrize("requests", [1, 2])
+async def test_admitted_external_wait_reserves_first_native_dispatch_once(native_reservation, requests):
+    """The engine's persisted admitted wait is the real first-dispatch state.
+
+    `advance_execution` is used rather than a hand-written row so the state under
+    test is the one the engine actually commits before the first actions_dispatch:
+    phase ADMITTED with status AWAITING_EXTERNAL and no pending action key. One or
+    two concurrent first reservations must still persist exactly one dispatch
+    intent, and a replay afterwards must be refused.
+    """
+    ctx, prepared, body, context, state, resolver = native_reservation
+    async with ctx.factory() as session:
+        row = await session.get(OrchestrationExecution, ctx.execution.id)
+        advanced = await advance_execution(
+            session,
+            identity=ctx.identity,
+            advance=PhaseAdvance(
+                phase=ExecutionPhase.ADMITTED,
+                status=ExecutionStatus.AWAITING_EXTERNAL,
+                expected_revision=row.revision,
+                next_check_at=datetime.now(UTC),
+            ),
+        )
+        assert advanced.kind is OutcomeKind.APPLIED
+        await session.commit()
+    async with ctx.factory() as session:
+        row = await session.get(OrchestrationExecution, ctx.execution.id)
+        assert (row.phase, row.status, row.pending_action_key) == (
+            ExecutionPhase.ADMITTED.value,
+            ExecutionStatus.AWAITING_EXTERNAL.value,
+            None,
+        )
+        state.row = row
+        context.execution = SimpleNamespace(id=row.id, revision=row.revision)
+
+    reached = asyncio.Event()
+    arrivals = 0
+    original_resolve = resolver.resolve
+
+    async def resolve(*args, **kwargs):
+        nonlocal arrivals
+        target = await original_resolve(*args, **kwargs)
+        arrivals += 1
+        if arrivals == requests:
+            reached.set()
+        await asyncio.wait_for(reached.wait(), timeout=5)
+        return target
+
+    resolver.resolve = resolve
+
+    async def reserve():
+        async with ctx.factory() as session:
+            outcome = await releases.reserve_native_release(
+                session,
+                context=context,
+                state=state,
+                workflow=body.workflow,
+                environment="dev",
+                initial=True,
+                dispatch_revision=body.dispatch_revision,
+                resolver=resolver,
+                manifest_loader=lambda: SimpleNamespace(entry=lambda key: prepared.entry),
+            )
+            await session.commit()
+            return outcome
+
+    outcomes = await asyncio.wait_for(asyncio.gather(*(reserve() for _ in range(requests)), return_exceptions=True), timeout=20)
+    assert arrivals == requests
+    assert sum(getattr(outcome, "applied", False) for outcome in outcomes) == 1
+    assert sum(isinstance(outcome, CycleBlockedError) for outcome in outcomes) == requests - 1
+    async with ctx.factory() as session:
+        actions = (await session.scalars(select(OrchestrationAction).where(OrchestrationAction.operation_key.like("native-release:%")))).all()
+        assert len(actions) == 1
+        assert actions[0].detail["dispatch_started"] is True
+        assert actions[0].detail["shared_release"]["owner"] == prepared.action.detail["shared_release"]["owner"]
+    async with ctx.factory() as session:
+        with pytest.raises(CycleBlockedError, match="operations_shared_release_intent_changed"):
+            await releases.reserve_native_release(
+                session,
+                context=context,
+                state=state,
+                workflow=body.workflow,
+                environment="dev",
+                initial=True,
+                dispatch_revision=body.dispatch_revision,
+                resolver=resolver,
+                manifest_loader=lambda: SimpleNamespace(entry=lambda key: prepared.entry),
+            )

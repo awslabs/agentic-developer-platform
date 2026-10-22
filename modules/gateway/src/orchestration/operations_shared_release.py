@@ -213,7 +213,12 @@ async def reserve_native_release(
     if initial:
         require(
             action is None
-            and row.status == "runnable"
+            # The engine persists the admitted wait (phase ADMITTED, status
+            # AWAITING_EXTERNAL) before the first native actions_dispatch, so the
+            # initial reservation must accept that exact admitted wait as well as a
+            # runnable row. Status is compared first so a row in any other status
+            # never reads `phase`, and no other phase may reserve while waiting.
+            and (row.status == "runnable" or (row.status == "awaiting_external" and row.phase == "admitted"))
             and row.handoff_receipt_ref is None
             and row.accepted_plan_version == state.contract.plan_version
             and node.state == "running"
