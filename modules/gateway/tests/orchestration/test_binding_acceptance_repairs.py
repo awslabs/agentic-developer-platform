@@ -301,6 +301,64 @@ async def test_creation_projection_mismatch_refuses_without_mutation(session, ap
     assert await snapshot(session) == before
 
 
+@pytest.mark.parametrize("ingress", ["create", "amend"])
+@pytest.mark.parametrize("state,attempts", [("pending", 0), ("failed", 5), ("passed", 1)])
+async def test_legacy_missing_repository_projection_is_restored_without_resetting_work(session, app_with_router, products, ingress, state, attempts):
+    proposal = repository_proposal()
+    accepted = await persist_legacy_plan(session, proposal, approval())
+    node = await session.scalar(select(OrchestrationNode).where(OrchestrationNode.node_ref == "story-a"))
+    node.repository_identity = node.provider_repository_id = None
+    node.state, node.attempts = state, attempts
+    node_id = node.id
+    await session.commit()
+    before = await snapshot(session)
+    proposal.title = "Continue the accepted legacy work"
+    impact = await assess_amendment(session, org_id=ORG_A, flow_id=accepted.flow_id, proposal=proposal, actor_id=USER_ID)
+    assert not impact.blocking
+    assert await snapshot(session) == before  # Preview never repairs persisted state.
+    client = client_for(app_with_router, permitted=True)
+    route = ROUTE if ingress == "create" else f"{ROUTE}/{accepted.flow_id}/amendments"
+    response = client.post(route, json=proposal.model_dump(mode="json"))
+    assert response.status_code in (200, 201), response.text
+    after = await snapshot(session)
+    restored = next(row for row in after["OrchestrationNode"] if row["id"] == node_id)
+    assert (restored["repository_identity"], restored["provider_repository_id"]) == ("example/repo-a", 1001)
+    assert (restored["state"], restored["attempts"]) == (state, attempts)
+    assert len(after["OrchestrationNode"]) == len(before["OrchestrationNode"])
+    assert after["OrchestrationExecution"] == before["OrchestrationExecution"]
+    previous = next(row for row in after["OrchestrationAcceptedPlan"] if row["version"] == 1)
+    assert previous["plan_document"] == before["OrchestrationAcceptedPlan"][0]["plan_document"]
+
+
+@pytest.mark.parametrize("ingress", ["create", "amend"])
+@pytest.mark.parametrize("case", ["modern_missing", "legacy_partial", "legacy_conflicting", "legacy_retarget"])
+async def test_repository_projection_recovery_does_not_allow_identity_changes(session, app_with_router, products, ingress, case):
+    proposal = repository_proposal(product_id="product-a") if case == "modern_missing" else repository_proposal()
+    accepted = (
+        await compile_proposal(session, proposal, approval())
+        if case == "modern_missing"
+        else await persist_legacy_plan(session, proposal, approval())
+    )
+    node = await session.scalar(select(OrchestrationNode).where(OrchestrationNode.node_ref == "story-a"))
+    node.repository_identity = None
+    node.provider_repository_id = 1002 if case == "legacy_conflicting" else (1001 if case == "legacy_partial" else None)
+    node.state, node.attempts = "failed", 5
+    await session.commit()
+    before = await snapshot(session)
+    proposal.title = "A real amendment"
+    if case == "legacy_retarget":
+        proposal.nodes[0].repository_identity = "example/repo-b"
+        proposal.nodes[0].provider_repository_id = 1002
+    impact = await assess_amendment(session, org_id=ORG_A, flow_id=accepted.flow_id, proposal=proposal, actor_id=USER_ID)
+    expected = "amendment_definition_change" if case == "legacy_retarget" else "accepted_identity_projection_mismatch"
+    assert expected in {item.rule for item in impact.blocking}
+    client = client_for(app_with_router, permitted=True)
+    route = ROUTE if ingress == "create" else f"{ROUTE}/{accepted.flow_id}/amendments"
+    response = client.post(route, json=proposal.model_dump(mode="json"))
+    assert response.status_code == 422, response.text
+    assert await snapshot(session) == before
+
+
 async def test_gate_accepted_legacy_history_remains_amendable(session, app_with_router, products):
     proposal = repository_proposal()
     accepted = await compile_proposal(session, proposal, approval(), decision_kind=DecisionKind.PLAN_DRAFTED)

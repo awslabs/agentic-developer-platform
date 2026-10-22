@@ -242,7 +242,9 @@ async def binding_reservations(
     return started | reserved, product_started
 
 
-def projection_mismatches(flow: OrchestrationFlow, document: dict, nodes: list[OrchestrationNode]) -> list[str]:
+def projection_mismatches(
+    flow: OrchestrationFlow, document: dict, nodes: list[OrchestrationNode], *, allow_missing_legacy_repositories: bool = False
+) -> list[str]:
     if "product_id" not in document:
         mismatches = ["flow product_id"] if flow.product_id is not None else []
     else:
@@ -251,18 +253,24 @@ def projection_mismatches(flow: OrchestrationFlow, document: dict, nodes: list[O
         if getattr(flow, projection) != document.get(projection):
             mismatches.append(f"flow {projection}")
     previous = {node["address"]: node for node in document.get("nodes", [])}
+    repository_fields = ("repository_identity", "provider_repository_id", "repository_connection")
     for node in nodes:
         accepted = previous.get(address_of(flow.slug, node))
         if accepted is None:
             continue
-        if any(
-            getattr(node, key) != accepted.get(key)
-            for key in (
-                "repository_identity",
-                "provider_repository_id",
-                "repository_connection",
-            )
+        if (
+            allow_missing_legacy_repositories
+            and accepted.get("repository_identity")
+            and accepted.get("provider_repository_id")
+            and all(getattr(node, key) is None for key in repository_fields)
         ):
+            # Older accepted plans carried repository identity only in their
+            # document. An authenticated amendment may hydrate that absent
+            # projection via upsert_nodes; definition_change_refusal still
+            # compares the proposal with the accepted document for reserved work.
+            # Never reinterpret a conflicting or partially populated projection.
+            continue
+        if any(getattr(node, key) != accepted.get(key) for key in repository_fields):
             mismatches.append(address_of(flow.slug, node))
     return mismatches
 
@@ -515,7 +523,12 @@ async def amend_plan(
             ).all()
         )
         if in_force is not None:
-            mismatches = projection_mismatches(flow, in_force.plan_document or {}, existing_nodes)
+            mismatches = projection_mismatches(
+                flow,
+                in_force.plan_document or {},
+                existing_nodes,
+                allow_missing_legacy_repositories=await is_legacy_acceptance(session, in_force),
+            )
             if mismatches:
                 raise ProposalRejectedError(f"accepted identity projection mismatch: {mismatches}; refresh before amending")
         started, product_started = await binding_reservations(

@@ -694,7 +694,12 @@ async def compile_proposal(
                 ).all()
             )
             previous_document = in_force.plan_document or {}
-            mismatches = projection_mismatches(flow, previous_document, existing)
+            mismatches = projection_mismatches(
+                flow,
+                previous_document,
+                existing,
+                allow_missing_legacy_repositories=await is_legacy_acceptance(session, in_force),
+            )
             if mismatches:
                 raise ProposalRejectedError(f"accepted identity projection mismatch: {mismatches}; refresh before amending")
             started, product_started = await binding_reservations(session, flow=flow, nodes=existing, document=previous_document)

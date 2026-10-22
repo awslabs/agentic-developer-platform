@@ -420,7 +420,12 @@ async def assess_amendment(
         reserved_ids=started,
     )
     if in_force is not None:
-        mismatches = projection_mismatches(flow, in_force.plan_document or {}, existing_nodes)
+        mismatches = projection_mismatches(
+            flow,
+            in_force.plan_document or {},
+            existing_nodes,
+            allow_missing_legacy_repositories=await is_legacy_acceptance(session, in_force),
+        )
         if mismatches:
             blocking.append(
                 Violation(
