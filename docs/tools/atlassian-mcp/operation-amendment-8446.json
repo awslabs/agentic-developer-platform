@@ -1,7 +1,9 @@
 {
   "issue": 8446,
-  "status": "candidate-only; requires approved plan amendment and a new eligible deployment attempt",
+  "status": "accepted; the node binding selects the proof phase and the gateway supplies it on correlated dispatch",
+  "accepted_plan_version": 3,
   "operational_release_binding_patch": {"proof_phase": "stage.identity-proof"},
+  "dispatch_rule": "Only the accepted node binding selects proof_phase. The checked-in workflow default stays 'none' so the gateway can qualify evidence; a tool argument must never select it, and a rerun reuses GitHub's recorded inputs and is refused.",
   "preserve": {
     "repository": "aws-e/adp",
     "component": "gateway-backend",
