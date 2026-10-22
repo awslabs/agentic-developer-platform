@@ -432,7 +432,9 @@ def test_signed_interpreter_start_execute_and_result_use_original_provider_task(
     context.client_context.custom["bedrockAgentCoreToolName"] = "code-interpreter___execute"
     event = gateway_event(tool="code-interpreter___execute", arguments=execute_args)
     submitted = handler.lambda_handler(event, context)
-    assert submitted["result"]["status"] == "pending" and submitted["result"]["provider_id"] == "private-task"
+    # #8223: a task that finishes within the execute wait budget is answered in the execute call itself.
+    assert submitted["result"]["status"] == "confirmed" and submitted["result"]["provider_id"] == "private-task"
+    assert submitted["result"]["result"]["stdout"] == "42\n"
     assert handler.lambda_handler(event, context)["result"] == submitted["result"]
     monkeypatch.setenv("ADP_CODE_INTERPRETER_ENABLED", "false")
     context.client_context.custom["bedrockAgentCoreToolName"] = "code-interpreter___result"

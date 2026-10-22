@@ -125,6 +125,10 @@ class Provider(AgentCoreClient):
 
 @pytest.fixture(params=["text", "structured"])
 def gateway(monkeypatch, request):
+    from agentcore_tools import gateway_interpreter as gateway_interpreter_module
+
+    # These tests drive the explicit pending → result protocol; the in-call wait has its own tests.
+    monkeypatch.setattr(gateway_interpreter_module, "EXECUTE_WAIT_SECONDS", 0.0)
     with mock_aws():
         client = boto3.client("dynamodb", region_name="us-east-1")
         client.create_table(TableName="facade-executions", BillingMode="PAY_PER_REQUEST",

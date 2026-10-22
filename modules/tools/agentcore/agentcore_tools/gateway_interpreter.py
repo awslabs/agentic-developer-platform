@@ -17,6 +17,13 @@ from agentcore_tools.code_interpreter import CodeInterpreter, PATH, ProviderExec
 from agentcore_tools.gateway_search import _json
 
 
+# Bounded in-call wait for a submitted execution before answering ``pending`` (#8223 Dev Box tool latency).
+EXECUTE_WAIT_SECONDS = float(os.environ.get("ADP_TOOLS_EXECUTE_WAIT_SECONDS", "6"))
+EXECUTE_POLL_INTERVAL_SECONDS = 0.25
+_sleep = time.sleep
+_monotonic = time.monotonic
+
+
 class GatewayInterpreter:
     def __init__(self, client=None, provider=None):
         self.table = os.environ.get("ADP_TOOLS_TABLE", "")
@@ -33,6 +40,45 @@ class GatewayInterpreter:
                 connect_timeout=3, read_timeout=8, retries={"total_max_attempts": 1}))
         return self.provider
 
+    def _settle_task(self, key, row, session):
+        """Read the provider task once; record its outcome on ``row``'s operation when it is final.
+
+        Returns the refreshed row. Shared by ``execute`` (bounded wait right after submission) and
+        ``result`` (the owner's later poll). A non-final status or a provider error leaves the row as it
+        was; the caller decides whether to wait again.
+        """
+        interpreter = CodeInterpreter(None, None, self.identifier, provider=self._provider())
+        try:
+            data = interpreter.safe_result(interpreter.invoke(session["provider_id"]["S"],
+                "getTask", {"taskId": row["provider_task_id"]["S"]}, native="native_interpreter" in session))
+            data.pop("taskId", None)
+            if "taskStatus" in data:
+                data["status"] = data.pop("taskStatus")
+            if data.get("status") not in {"completed", "failed", "cancelled"}:
+                return row
+            if data["status"] == "completed" and type(data.get("exitCode")) is int and data["exitCode"] != 0:
+                data["status"] = "failed"
+            content = _json(data)
+            if len(content) > 24000:
+                raise ValueError("Interpreter result exceeds bound")
+            state = "confirmed" if data["status"] == "completed" else "failed"
+            self._update(key, {"result_json": {"S": content.decode()}, "state": {"S": state}},
+                         "attribute_not_exists(result_json)")
+        except (BotoCoreError, ClientError, ValueError, HTTPException, KeyError, TimeoutError):
+            pass
+        return self._read_key(key)
+
+    def _wait_for_task(self, key, row, session):
+        if EXECUTE_WAIT_SECONDS <= 0:
+            return row
+        deadline = _monotonic() + EXECUTE_WAIT_SECONDS
+        while row.get("state", {}).get("S") == "pending":
+            row = self._settle_task(key, row, session)
+            if row.get("state", {}).get("S") != "pending" or _monotonic() >= deadline:
+                break
+            _sleep(min(EXECUTE_POLL_INTERVAL_SECONDS, max(0.0, deadline - _monotonic())))
+        return row
+
     @staticmethod
     def _key(claims, execution_id, sort_key):
         principal = claims["principal"]
@@ -42,9 +88,11 @@ class GatewayInterpreter:
                 "arrived_at": {"S": sort_key}}
 
     def _read(self, claims, execution_id, sort_key):
+        return self._read_key(self._key(claims, execution_id, sort_key))
+
+    def _read_key(self, key):
         try:
-            return self.client.get_item(TableName=self.table,
-                Key=self._key(claims, execution_id, sort_key), ConsistentRead=True).get("Item")
+            return self.client.get_item(TableName=self.table, Key=key, ConsistentRead=True).get("Item")
         except (BotoCoreError, ClientError):
             raise HTTPException(503, "Interpreter state unavailable") from None
 
@@ -291,7 +339,15 @@ class GatewayInterpreter:
                                    "state": {"S": "failed"}}, "attribute_not_exists(result_json)")
             except (BotoCoreError, ClientError, HTTPException, ValueError, KeyError, TimeoutError):
                 return self._receipt(self._read(claims, execution_id, "CODE_OP#" + request_id))
-            return self._receipt(self._read(claims, execution_id, "CODE_OP#" + request_id))
+            row = self._read(claims, execution_id, "CODE_OP#" + request_id)
+            if row.get("state", {}).get("S") == "pending" and "native_interpreter" not in session:
+                # Most executions finish in well under a second, yet a bare ``pending`` costs the caller a
+                # whole extra model turn plus a status read (#8223 Dev Box tool latency: ~8 s per execute).
+                # Wait a bounded moment for the task here, inside the budgets of every hop above us (Lambda
+                # 28 s, façade 30 s, relay 25 s, API Gateway 29 s). Native sessions keep the explicit poll:
+                # their status reads are individually admitted and accounted.
+                row = self._wait_for_task(key, row, session)
+            return self._receipt(row)
 
     def result(self, arguments, claims):
         session = self._session(arguments, claims)
@@ -308,27 +364,8 @@ class GatewayInterpreter:
             # Managed redelivery and a lost claim acknowledgement cannot poll
             # again. An unresolved first observation retains the original hold.
             return self._receipt(row)
-        try:
-            interpreter = CodeInterpreter(None, None, self.identifier, provider=self._provider())
-            data = interpreter.safe_result(interpreter.invoke(session["provider_id"]["S"],
-                "getTask", {"taskId": row["provider_task_id"]["S"]}, native="native_interpreter" in session))
-            data.pop("taskId", None)
-            if "taskStatus" in data:
-                data["status"] = data.pop("taskStatus")
-            if data.get("status") not in {"completed", "failed", "cancelled"}:
-                return self._receipt(row)
-            if data["status"] == "completed" and type(data.get("exitCode")) is int and data["exitCode"] != 0:
-                data["status"] = "failed"
-            content = _json(data)
-            if len(content) > 24000:
-                raise ValueError("Interpreter result exceeds bound")
-            state = "confirmed" if data["status"] == "completed" else "failed"
-            self._update(self._key(claims, arguments["execution_id"], "CODE_OP#" + arguments["request_id"]),
-                {"result_json": {"S": content.decode()}, "state": {"S": state}},
-                "attribute_not_exists(result_json)")
-        except (BotoCoreError, ClientError, ValueError, HTTPException, KeyError, TimeoutError):
-            pass
-        return self._receipt(self._read(claims, arguments["execution_id"], "CODE_OP#" + arguments["request_id"]))
+        return self._receipt(self._settle_task(
+            self._key(claims, arguments["execution_id"], "CODE_OP#" + arguments["request_id"]), row, session))
 
     def operation_get(self, arguments, claims):
         row = self._read(claims, arguments["execution_id"], "CODE_OP#" + arguments["request_id"])

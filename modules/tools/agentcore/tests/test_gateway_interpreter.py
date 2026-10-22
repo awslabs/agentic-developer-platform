@@ -14,6 +14,7 @@ import pytest
 from fastapi import HTTPException
 from moto import mock_aws
 
+from agentcore_tools import gateway_interpreter as gateway_interpreter_module
 from agentcore_tools.gateway_interpreter import GatewayInterpreter, GatewayInterpreterReconciler
 
 EXECUTION_ID = "00000000-0000-4000-8000-000000000001"
@@ -85,6 +86,8 @@ def interpreter(monkeypatch):
                 "Projection": {"ProjectionType": "ALL"}}])
         monkeypatch.setenv("ADP_TOOLS_TABLE", "interpreter-ops")
         monkeypatch.setenv("ADP_CODE_INTERPRETER_ID", "CodeInterpreterExample-0123456789")
+        # These tests drive the explicit pending → result protocol; the in-call wait is exercised on its own.
+        monkeypatch.setattr(gateway_interpreter_module, "EXECUTE_WAIT_SECONDS", 0.0)
         yield GatewayInterpreter(client, Provider())
 
 
@@ -603,3 +606,55 @@ def test_interpreter_delay_past_claimed_deadline_keeps_unknown_without_provider_
     receipt = interpreter.start(start_args(), claims, lambda: (claims, start_args()))
     assert receipt["status"] == "unknown"
     assert interpreter.provider.calls == []
+
+
+def test_execute_waits_briefly_and_returns_the_finished_result_in_one_call(interpreter, monkeypatch):
+    """#8223 Dev Box tool latency: a bare ``pending`` for a 170 ms execution cost the caller a whole extra
+    model turn plus a status read (~8 s). Within the wait budget the finished result is returned by execute."""
+    monkeypatch.setattr(gateway_interpreter_module, "EXECUTE_WAIT_SECONDS", 6.0)
+    monkeypatch.setattr(gateway_interpreter_module, "_sleep", lambda seconds: None)
+    polls = {"n": 0}
+    original = interpreter.provider.invoke_code_interpreter
+
+    def running_then_done(**kwargs):
+        if kwargs["name"] == "getTask":
+            polls["n"] += 1
+            if polls["n"] < 3:
+                interpreter.provider.calls.append(("getTask", kwargs))
+                return {"stream": iter([{"result": {"structuredContent": {"taskStatus": "running"}}}])}
+        return original(**kwargs)
+
+    interpreter.provider.invoke_code_interpreter = running_then_done
+    start = interpreter.start(start_args(), CLAIMS, lambda: (CLAIMS, start_args()))
+    args = execute_args(start["session_id"])
+    outcome = interpreter.execute(args, CLAIMS, lambda: (CLAIMS, args))
+    assert outcome["status"] == "confirmed"
+    assert outcome["result"] == {"status": "completed", "stdout": "42\n", "stderr": "", "exitCode": 0}
+    assert [name for name, _ in interpreter.provider.calls] == ["start", "startCommandExecution", "getTask", "getTask", "getTask"]
+    # A later poll is answered from the recorded outcome without another provider read.
+    assert interpreter.result({"execution_id": EXECUTION_ID, "request_id": EXECUTE_ID, "session_id": start["session_id"],
+                               "provider_id": outcome["provider_id"]}, CLAIMS) == outcome
+    assert [name for name, _ in interpreter.provider.calls].count("getTask") == 3
+
+
+def test_execute_answers_pending_once_the_wait_budget_is_spent(interpreter, monkeypatch):
+    monkeypatch.setattr(gateway_interpreter_module, "EXECUTE_WAIT_SECONDS", 1.0)
+    monkeypatch.setattr(gateway_interpreter_module, "_sleep", lambda seconds: None)
+    clock = {"now": 100.0}
+
+    def monotonic():
+        clock["now"] += 0.4
+        return clock["now"]
+
+    monkeypatch.setattr(gateway_interpreter_module, "_monotonic", monotonic)
+    interpreter.provider.outcome = {"taskStatus": "running"}
+    start = interpreter.start(start_args(), CLAIMS, lambda: (CLAIMS, start_args()))
+    args = execute_args(start["session_id"])
+    submitted = interpreter.execute(args, CLAIMS, lambda: (CLAIMS, args))
+    assert submitted["status"] == "pending" and submitted["provider_id"] == "private-execution"
+    polls = [name for name, _ in interpreter.provider.calls].count("getTask")
+    assert 1 <= polls <= 3, "bounded by the budget, not by the provider staying busy"
+    interpreter.provider.outcome = {"taskStatus": "completed", "stdout": "42\n", "stderr": "", "exitCode": 0}
+    result = interpreter.result({"execution_id": EXECUTION_ID, "request_id": EXECUTE_ID,
+                                 "session_id": start["session_id"], "provider_id": submitted["provider_id"]}, CLAIMS)
+    assert result["status"] == "confirmed"
