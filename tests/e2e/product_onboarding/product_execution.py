@@ -88,6 +88,14 @@ def build_stages(
             "gateway_url": cfg["gateway_url"],
             "platform_account": str(cfg["platform_account"]),
             "region": cfg["region"],
+            # The remote setup contract: every shipped module builds its child
+            # environment with `common.clean_env`, which reads
+            # `config["sts_endpoint"]`. Omitting the approved endpoints here
+            # failed `product_actor` with KeyError: sts_endpoint on the instance
+            # before any login. `product_workspace`, `product_probe` and
+            # `product_v01` all extend this payload, so they carry it too.
+            "sts_endpoint": cfg["sts_endpoint"],
+            "secrets_endpoint": cfg["secrets_endpoint"],
             "work_dir": bundle.REMOTE_DIR,
             "session_ref": session["session_ref"],
             "product_cases": cfg["product_cases"],

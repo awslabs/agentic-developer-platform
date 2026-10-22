@@ -86,6 +86,7 @@ def protected_dispatch(selected, tmp_path, monkeypatch):
         ("adp_org", workspace),
         ("adp_user", config["other_tenant_id"] + "/bootstrap-admin"),
         ("cognito_user", f"pool/{run_id}-product-admin@adp-eval.example"),
+        ("adp_user", workspace + "/owned-actor-row"),
     ):
         manifest.record(
             kind, identity, account=cfg["platform_account"], region=cfg["region"]
@@ -96,6 +97,7 @@ def protected_dispatch(selected, tmp_path, monkeypatch):
         detail={
             "tenant_id": workspace,
             "actor_id": "owned-actor",
+            "actor_row_id": "owned-actor-row",
             "source_revision": revision,
             "idempotency_key": config["product_intent_key"],
             "instance_id": "i-owned",

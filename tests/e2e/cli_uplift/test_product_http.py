@@ -1,5 +1,6 @@
 """Product HTTP on the evaluator uses only the private run-created session."""
 
+import ast
 import io
 import json
 import sys
@@ -13,6 +14,117 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "remote"))
 import common
 import install_auth
 import product_http
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
+LIVE = HERE / "live.py"
+EXECUTION = REPO / "tests" / "e2e" / "product_onboarding" / "product_execution.py"
+PROFILE = HERE / "remote" / "product_profile.py"
+INSTALL_AUTH = HERE / "remote" / "install_auth.py"
+INSTALLED_CLI = REPO / "modules" / "gateway" / "cli" / "adp-product.py"
+APPROVED_BASE = "https://gateway.example.invalid/api"
+
+# Every remote module is dispatched with a private session reference, a work
+# directory and a region, and every one builds its child environment with
+# `common.clean_env`. A payload of that shape therefore has to carry the
+# approved endpoints as well; the successful `install_auth` baseline always did,
+# while the Product payloads did not and died on the instance with
+# `KeyError: sts_endpoint` (evaluation adp-e2e-20261022-210646-18ee57).
+DISPATCH_KEYS = {"work_dir", "region", "session_ref"}
+APPROVED_ENDPOINTS = {"sts_endpoint", "secrets_endpoint"}
+RECEIPT_KEYS = {"tenant_id", "actor_id", "actor_row_id"}
+
+
+def _dict_keys(path):
+    """String key sets of every dict literal in a shipped source file."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Dict):
+            yield {
+                key.value
+                for key in node.keys
+                if isinstance(key, ast.Constant) and isinstance(key.value, str)
+            }
+
+
+def _route_literals(path):
+    """Leading literal text of every absolute path spelled in a source file."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        text = None
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            text = node.value
+        elif isinstance(node, ast.JoinedStr) and node.values:
+            head = node.values[0]
+            if isinstance(head, ast.Constant) and isinstance(head.value, str):
+                text = head.value
+        if isinstance(text, str) and text.startswith("/"):
+            yield text
+
+
+@pytest.mark.parametrize("source", [LIVE, EXECUTION], ids=["live", "execution"])
+def test_remote_dispatch_payloads_carry_the_approved_endpoints(source):
+    payloads = [keys for keys in _dict_keys(source) if DISPATCH_KEYS <= keys]
+    assert payloads, f"no remote dispatch payload recognised in {source.name}"
+    for keys in payloads:
+        missing = sorted(APPROVED_ENDPOINTS - keys)
+        assert not missing, f"{source.name} dispatch payload omits {missing}"
+
+
+def test_clean_env_pins_the_approved_sts_endpoint_and_keeps_it_required():
+    config = {
+        "region": "us-east-1",
+        "sts_endpoint": "https://sts-fips.us-east-1.amazonaws.com",
+        "secrets_endpoint": "https://secretsmanager-fips.us-east-1.amazonaws.com",
+    }
+    env = common.clean_env(config, ADP_SESSION_REF="ref")
+    assert env["AWS_ENDPOINT_URL_STS"] == config["sts_endpoint"]
+    assert env["AWS_DEFAULT_REGION"] == "us-east-1"
+    assert env["AWS_REGION"] == "us-east-1"
+    assert env["ADP_SESSION_REF"] == "ref"
+    # The contract stays strict: a dispatch payload without the approved
+    # endpoint is a setup failure, never a fall back to a public endpoint.
+    with pytest.raises(KeyError):
+        common.clean_env({"region": "us-east-1"})
+
+
+def test_product_profile_addresses_the_installed_cli_product_routes():
+    installed = INSTALLED_CLI.read_text(encoding="utf-8")
+    assert "/v1/products" in installed, "installed CLI product prefix not found"
+    assert "/api/v1/products" not in installed
+    spelled = [path for path in _route_literals(PROFILE) if "products" in path]
+    assert spelled, "no Product route spelled in product_profile.py"
+    for path in spelled:
+        # The readback appends this to the approved base, which already carries
+        # the external `/api` prefix CloudFront strips, and the fault relay
+        # matches it against what the installed CLI actually sends.
+        assert path.startswith("/v1/products"), path
+        assert "/api/api" not in APPROVED_BASE + path
+
+
+def test_identity_routes_keep_their_real_api_mount():
+    identity = [
+        path for path in _route_literals(INSTALL_AUTH) if "admin/identity" in path
+    ]
+    assert identity, "the identity routes vanished from install_auth"
+    for path in identity:
+        # The identity router genuinely mounts under `/api`, as the successful
+        # install_auth baseline proves. Only the Product routes were double
+        # prefixed, so nothing here may be stripped.
+        assert path.startswith("/api/admin/identity"), path
+
+
+def test_v01_receipt_guard_matches_the_real_producer_detail():
+    produced = [keys for keys in _dict_keys(EXECUTION) if RECEIPT_KEYS <= keys]
+    expected = [keys for keys in _dict_keys(LIVE) if RECEIPT_KEYS <= keys]
+    assert len(produced) == 1, "ambiguous product_fixture receipt producer"
+    assert len(expected) == 1, "ambiguous product_fixture receipt consumer"
+    # Both identity namespaces survive: the Cognito subject the Product API
+    # attributed the create to, and the owned ADP `users` row the sweep has to
+    # delete. The guard still compares exactly, so an unexpected extra field
+    # fails it; this keeps producer and consumer from drifting apart again.
+    assert "actor_id" in produced[0] and "actor_row_id" in produced[0]
+    assert produced[0] == expected[0]
 
 
 @pytest.fixture

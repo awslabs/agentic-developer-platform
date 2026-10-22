@@ -108,7 +108,14 @@ def run_roundtrip(config, cli, readback, evidence):
     )
     evidence["owned_product"] = {"product_id": product_id, "project_id": project_id}
     scope = ["--product", product_id, "--project", project_id]
-    path = f"/api/v1/products/{product_id}/projects/{project_id}"
+    # A mounted app path, appended by `common.api` to the approved gateway base,
+    # which already carries the external `/api` prefix CloudFront strips. The
+    # installed `adp-product.py` addresses `/v1/products/...` with the same base,
+    # so spelling `/api` here read back `<base>/api/api/v1/products/...`: the live
+    # 404 that would have been compared against the CLI's own answer. The
+    # `/api/admin/identity/...` routes `common.api` sends elsewhere really are
+    # mounted under `/api` and are deliberately left alone.
+    path = f"/v1/products/{product_id}/projects/{project_id}"
 
     def compare(profile, revision, *, archived):
         status, observed = readback(path)
@@ -244,7 +251,12 @@ def run_denial_retry(config, cli, foreign_cli, readback, fault_client, evidence)
     )
     evidence["installed_hashes"] = verify_install(config)
     product_id, project_id = owned["product_id"], owned["project_id"]
-    path = f"/api/v1/products/{product_id}/projects/{project_id}"
+    # The same mounted app path the installed CLI addresses. It is also the path
+    # the fault relay matches on: the installed `adp-product.py` sends
+    # `/v1/products/...` through its loopback base, so the previous `/api`
+    # spelling could never match the committed request and the "dropped"
+    # response would silently have been delivered instead.
+    path = f"/v1/products/{product_id}/projects/{project_id}"
     status, baseline = readback(path)
     common.require(
         status == 200

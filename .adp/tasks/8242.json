@@ -1,8 +1,8 @@
 {
   "version": 2,
   "issue": 8242,
-  "updated_at": "2026-10-21T10:26:19.630Z",
-  "node_address": "product-onboarding-8141/epic-8141/b01-build/d01-runtime-repair",
+  "updated_at": "2026-10-22T21:55:28.425Z",
+  "node_address": "product-onboarding-8141/epic-8141/b01-build/d01-retained-code-repair",
   "flow_id": "52c055f7-2892-4e7a-a662-b037eacea222",
   "plan": [
     {
@@ -12,12 +12,14 @@
       "taskIds": [
         "AC-01-c1",
         "AC-01-t1",
-        "AC-01-t2",
         "AC-01-c2",
-        "AC-01-t3"
+        "AC-01-t3",
+        "AC-01-c3",
+        "AC-01-t4",
+        "AC-01-t2"
       ],
-      "completed": 4,
-      "total": 5
+      "completed": 6,
+      "total": 7
     },
     {
       "id": "P2",
@@ -30,10 +32,12 @@
         "AC-02-t3",
         "AC-02-t4",
         "AC-02-c2",
-        "AC-02-t5"
+        "AC-02-t5",
+        "AC-02-c3",
+        "AC-02-t6"
       ],
-      "completed": 7,
-      "total": 7
+      "completed": 9,
+      "total": 9
     },
     {
       "id": "P3",
@@ -42,12 +46,12 @@
       "taskIds": [
         "AC-03-c1",
         "AC-03-t1",
-        "AC-03-t2",
         "AC-03-c2",
         "AC-03-c-wire",
         "AC-03-t3",
         "AC-03-t4",
-        "AC-03-t5"
+        "AC-03-t5",
+        "AC-03-t2"
       ],
       "completed": 7,
       "total": 8
@@ -59,12 +63,12 @@
       "taskIds": [
         "AC-04-c1",
         "AC-04-c-wire",
+        "AC-04-c2",
+        "AC-04-t0",
         "AC-04-t1",
         "AC-04-t2",
-        "AC-04-t3",
-        "AC-04-t0",
-        "AC-04-c2",
-        "AC-04-t4"
+        "AC-04-t4",
+        "AC-04-t3"
       ],
       "completed": 7,
       "total": 8
@@ -76,6 +80,8 @@
       "taskIds": [
         "SCN-01-c1",
         "SCN-01-t1",
+        "SCN-01-c2",
+        "SCN-01-t2",
         "SCN-02-c1",
         "SCN-02-t1",
         "SCN-03-c1",
@@ -83,18 +89,18 @@
         "SCN-04-c1",
         "SCN-04-t1"
       ],
-      "completed": 8,
-      "total": 8
+      "completed": 10,
+      "total": 10
     },
     {
       "id": "P6",
       "title": "Restore reliable CI validation without weakening financial controls",
-      "status": "in_progress",
+      "status": "blocked",
       "taskIds": [
         "CI-t1",
-        "CI-t2",
         "CI-t3",
-        "CI-t4"
+        "CI-t4",
+        "CI-t2"
       ],
       "completed": 3,
       "total": 4
@@ -109,59 +115,37 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Prior completion preserved; unchanged in this integration.",
+      "note": "Prior implementation retained; no new task-level completion claim.",
       "planStep": {
         "id": "P1",
         "title": "Deliver the supported core capability with an auditable release"
       },
-      "started_at": "2026-10-21T10:26:19.630Z",
-      "finished_at": "2026-10-21T10:26:19.630Z",
-      "run_id": "c45f40c2-9f70-57f3-ae8c-d36e9ec2d0b0",
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
       "attempt": 1,
-      "checkpoint_note": "Prior completion preserved; unchanged in this integration."
+      "checkpoint_note": "Prior implementation retained; no new task-level completion claim."
     },
     {
       "id": "AC-01-t1",
       "kind": "test",
       "criterion": "AC-01",
-      "title": "Run unit and workflow-fixture tests for capability flags and pinned API/CLI/schema receipts",
+      "title": "Check pinned capability, API, CLI and schema receipts with fixtures",
       "status": "done",
       "covers": [
         "AC-01-c1"
       ],
       "files": [],
-      "note": "Prior completion preserved; no new task-level verification claim.",
+      "note": "Prior local evidence retained.",
       "planStep": {
         "id": "P1",
         "title": "Deliver the supported core capability with an auditable release"
       },
-      "started_at": "2026-10-21T10:26:19.630Z",
-      "finished_at": "2026-10-21T10:26:19.630Z",
-      "run_id": "c45f40c2-9f70-57f3-ae8c-d36e9ec2d0b0",
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
       "attempt": 1,
-      "checkpoint_note": "Prior completion preserved; no new task-level verification claim."
-    },
-    {
-      "id": "AC-01-t2",
-      "kind": "test",
-      "criterion": "AC-01",
-      "title": "Run live installed-CLI create/read and independent deployed-artifact readback",
-      "status": "blocked",
-      "covers": [
-        "AC-01-c1",
-        "AC-01-c2"
-      ],
-      "files": [],
-      "note": "Deferred to the deployment owner after reviewed merge and authorized rollout; not attempted.",
-      "planStep": {
-        "id": "P1",
-        "title": "Deliver the supported core capability with an auditable release"
-      },
-      "started_at": null,
-      "finished_at": null,
-      "run_id": null,
-      "attempt": 0,
-      "checkpoint_note": "Deferred to the deployment owner after reviewed merge and authorized rollout; not attempted."
+      "checkpoint_note": "Prior local evidence retained."
     },
     {
       "id": "AC-01-c2",
@@ -171,226 +155,450 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Prior implementation preserved; unchanged in this integration.",
+      "note": "Prior implementation retained; no live execution claimed.",
       "planStep": {
         "id": "P1",
         "title": "Deliver the supported core capability with an auditable release"
       },
-      "started_at": "2026-10-21T10:26:19.630Z",
-      "finished_at": "2026-10-21T10:26:19.630Z",
-      "run_id": "c45f40c2-9f70-57f3-ae8c-d36e9ec2d0b0",
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
       "attempt": 1,
-      "checkpoint_note": "Prior implementation preserved; unchanged in this integration."
+      "checkpoint_note": "Prior implementation retained; no live execution claimed."
     },
     {
       "id": "AC-01-t3",
       "kind": "test",
       "criterion": "AC-01",
-      "title": "Test selected executable release checks and independently observed artifact receipts",
+      "title": "Check executable release and artifact-readback fixtures",
       "status": "done",
       "covers": [
         "AC-01-c2"
       ],
       "files": [],
-      "note": "Prior completion preserved; no new task-level verification claim.",
+      "note": "Prior local evidence retained.",
       "planStep": {
         "id": "P1",
         "title": "Deliver the supported core capability with an auditable release"
       },
-      "started_at": "2026-10-21T10:26:19.630Z",
-      "finished_at": "2026-10-21T10:26:19.630Z",
-      "run_id": "c45f40c2-9f70-57f3-ae8c-d36e9ec2d0b0",
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
       "attempt": 1,
-      "checkpoint_note": "Prior completion preserved; no new task-level verification claim."
+      "checkpoint_note": "Prior local evidence retained."
+    },
+    {
+      "id": "AC-01-c3",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Match Product dispatch and success fixtures to approved endpoints",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/product_execution.py",
+        "tests/e2e/cli_uplift/live.py"
+      ],
+      "note": "Endpoint propagation inspected and preserved on the prepared merge; focused tests pass.",
+      "planStep": {
+        "id": "P1",
+        "title": "Deliver the supported core capability with an auditable release"
+      },
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
+      "attempt": 1,
+      "checkpoint_note": "Endpoint propagation inspected and preserved on the prepared merge; focused tests pass."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run Product actor and execution fixtures for approved endpoints",
+      "status": "done",
+      "covers": [
+        "AC-01-c3"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_product_execution.py",
+        "tests/e2e/cli_uplift/test_product_actor.py"
+      ],
+      "note": "Revalidated within 274 passing focused tests on the prepared merge.",
+      "planStep": {
+        "id": "P1",
+        "title": "Deliver the supported core capability with an auditable release"
+      },
+      "commits": [
+        "c000ed3"
+      ],
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated within 274 passing focused tests on the prepared merge."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run live installed-CLI create/read and independent deployed-artifact readback",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c3"
+      ],
+      "files": [],
+      "note": "Deferred to V01/V03 operate owner; outside this code-only task and not attempted.",
+      "planStep": {
+        "id": "P1",
+        "title": "Deliver the supported core capability with an auditable release"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred to V01/V03 operate owner; outside this code-only task and not attempted."
     },
     {
       "id": "AC-02-c1",
       "kind": "code",
       "criterion": "AC-02",
-      "title": "Reject unselected, stale, or mismatched release evidence before acceptance",
+      "title": "Reject unselected, stale or mismatched release evidence",
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Prior implementation preserved; unchanged in this integration.",
+      "note": "Prior implementation retained.",
       "planStep": {
         "id": "P2",
         "title": "Prevent false-green release acceptance"
       },
-      "started_at": "2026-10-21T10:26:19.630Z",
-      "finished_at": "2026-10-21T10:26:19.630Z",
-      "run_id": "c45f40c2-9f70-57f3-ae8c-d36e9ec2d0b0",
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
       "attempt": 1,
-      "checkpoint_note": "Prior implementation preserved; unchanged in this integration."
+      "checkpoint_note": "Prior implementation retained."
     },
     {
       "id": "AC-02-t1",
       "kind": "test",
       "criterion": "AC-02",
-      "title": "Run preflight unit fixtures for a valid selected release",
+      "title": "Check valid selected-release preflight fixtures",
       "status": "done",
       "covers": [
         "AC-02-c1"
       ],
       "files": [],
-      "note": "Prior completion preserved; no new task-level verification claim.",
+      "note": "Prior local evidence retained.",
       "planStep": {
         "id": "P2",
         "title": "Prevent false-green release acceptance"
       },
-      "started_at": "2026-10-21T10:26:19.630Z",
-      "finished_at": "2026-10-21T10:26:19.630Z",
-      "run_id": "c45f40c2-9f70-57f3-ae8c-d36e9ec2d0b0",
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
       "attempt": 1,
-      "checkpoint_note": "Prior completion preserved; no new task-level verification claim."
+      "checkpoint_note": "Prior local evidence retained."
     },
     {
       "id": "AC-02-t2",
       "kind": "test",
       "criterion": "AC-02",
-      "title": "Reject empty or unknown Profile case selection in preflight fixture",
+      "title": "Reject empty or unknown case selections",
       "status": "done",
       "covers": [
         "AC-02-c1"
       ],
       "files": [],
-      "note": "Prior completion preserved; no new task-level verification claim.",
+      "note": "Prior local evidence retained.",
       "planStep": {
         "id": "P2",
         "title": "Prevent false-green release acceptance"
       },
-      "started_at": "2026-10-21T10:26:19.630Z",
-      "finished_at": "2026-10-21T10:26:19.630Z",
-      "run_id": "c45f40c2-9f70-57f3-ae8c-d36e9ec2d0b0",
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
       "attempt": 1,
-      "checkpoint_note": "Prior completion preserved; no new task-level verification claim."
+      "checkpoint_note": "Prior local evidence retained."
     },
     {
       "id": "AC-02-t3",
       "kind": "test",
       "criterion": "AC-02",
-      "title": "Reject stale API or schema evidence in preflight fixture",
+      "title": "Reject stale API or schema evidence",
       "status": "done",
       "covers": [
         "AC-02-c1"
       ],
       "files": [],
-      "note": "Prior completion preserved; no new task-level verification claim.",
+      "note": "Prior local evidence retained.",
       "planStep": {
         "id": "P2",
         "title": "Prevent false-green release acceptance"
       },
-      "started_at": "2026-10-21T10:26:19.630Z",
-      "finished_at": "2026-10-21T10:26:19.630Z",
-      "run_id": "c45f40c2-9f70-57f3-ae8c-d36e9ec2d0b0",
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
       "attempt": 1,
-      "checkpoint_note": "Prior completion preserved; no new task-level verification claim."
+      "checkpoint_note": "Prior local evidence retained."
     },
     {
       "id": "AC-02-t4",
       "kind": "test",
       "criterion": "AC-02",
-      "title": "Reject mismatched served artifact and health-only evidence in preflight fixture",
+      "title": "Reject mismatched served artifacts and health-only evidence",
       "status": "done",
       "covers": [
         "AC-02-c1"
       ],
       "files": [],
-      "note": "Prior completion preserved; no new task-level verification claim.",
+      "note": "Prior local evidence retained.",
       "planStep": {
         "id": "P2",
         "title": "Prevent false-green release acceptance"
       },
-      "started_at": "2026-10-21T10:26:19.630Z",
-      "finished_at": "2026-10-21T10:26:19.630Z",
-      "run_id": "c45f40c2-9f70-57f3-ae8c-d36e9ec2d0b0",
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
       "attempt": 1,
-      "checkpoint_note": "Prior completion preserved; no new task-level verification claim."
+      "checkpoint_note": "Prior local evidence retained."
     },
     {
       "id": "AC-02-c2",
       "kind": "code",
       "criterion": "AC-02",
-      "title": "Require complete matching runtime and scenario evidence before release acceptance",
+      "title": "Require complete matching runtime and scenario evidence",
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Prior implementation preserved; unchanged in this integration.",
+      "note": "Prior implementation retained.",
       "planStep": {
         "id": "P2",
         "title": "Prevent false-green release acceptance"
       },
-      "started_at": "2026-10-21T10:26:19.630Z",
-      "finished_at": "2026-10-21T10:26:19.630Z",
-      "run_id": "c45f40c2-9f70-57f3-ae8c-d36e9ec2d0b0",
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
       "attempt": 1,
-      "checkpoint_note": "Prior implementation preserved; unchanged in this integration."
+      "checkpoint_note": "Prior implementation retained."
     },
     {
       "id": "AC-02-t5",
       "kind": "test",
       "criterion": "AC-02",
-      "title": "Reject missing scenarios, stale source or schema, wrong target and incomplete runtime evidence in workflow fixtures",
+      "title": "Reject missing scenarios and mismatched runtime evidence",
       "status": "done",
       "covers": [
         "AC-02-c2"
       ],
       "files": [],
-      "note": "Prior completion preserved; no new task-level verification claim.",
+      "note": "Prior local evidence retained.",
       "planStep": {
         "id": "P2",
         "title": "Prevent false-green release acceptance"
       },
-      "started_at": "2026-10-21T10:26:19.630Z",
-      "finished_at": "2026-10-21T10:26:19.630Z",
-      "run_id": "c45f40c2-9f70-57f3-ae8c-d36e9ec2d0b0",
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
       "attempt": 1,
-      "checkpoint_note": "Prior completion preserved; no new task-level verification claim."
+      "checkpoint_note": "Prior local evidence retained."
+    },
+    {
+      "id": "AC-02-c3",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Require both Cognito subject and owned ADP user identity in V01 receipts",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/live.py"
+      ],
+      "note": "Inspected distinct-row ownership and exact receipt matching; preserved on the prepared merge.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent false-green release acceptance"
+      },
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
+      "attempt": 1,
+      "checkpoint_note": "Inspected distinct-row ownership and exact receipt matching; preserved on the prepared merge."
+    },
+    {
+      "id": "AC-02-t6",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run V01 identity and ownership-denial fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c3"
+      ],
+      "files": [
+        "tests/e2e/cli_uplift/test_product_v01.py",
+        "tests/e2e/product_onboarding/test_product_entrypoint.py"
+      ],
+      "note": "Revalidated within 274 passing focused tests on the prepared merge.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent false-green release acceptance"
+      },
+      "commits": [
+        "e1d6952",
+        "f64f5b4"
+      ],
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated within 274 passing focused tests on the prepared merge."
     },
     {
       "id": "AC-03-c1",
       "kind": "code",
       "criterion": "AC-03",
-      "title": "Disable admissions before compatible rollback and retain recovery receipts",
+      "title": "Disable admissions before compatible rollback and retain receipts",
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Prior implementation preserved; unchanged in this integration.",
+      "note": "Prior implementation retained.",
       "planStep": {
         "id": "P3",
         "title": "Recover safely without losing Product data or history"
       },
-      "started_at": "2026-10-21T10:26:19.630Z",
-      "finished_at": "2026-10-21T10:26:19.630Z",
-      "run_id": "c45f40c2-9f70-57f3-ae8c-d36e9ec2d0b0",
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
       "attempt": 1,
-      "checkpoint_note": "Prior implementation preserved; unchanged in this integration."
+      "checkpoint_note": "Prior implementation retained."
     },
     {
       "id": "AC-03-t1",
       "kind": "test",
       "criterion": "AC-03",
-      "title": "Run rollback-order and retained-receipt tests with owned fixtures",
+      "title": "Check rollback order and retained receipts with owned fixtures",
       "status": "done",
       "covers": [
         "AC-03-c1"
       ],
       "files": [],
-      "note": "Prior completion preserved; no new task-level verification claim.",
+      "note": "Prior local evidence retained.",
       "planStep": {
         "id": "P3",
         "title": "Recover safely without losing Product data or history"
       },
-      "started_at": "2026-10-21T10:26:19.630Z",
-      "finished_at": "2026-10-21T10:26:19.630Z",
-      "run_id": "c45f40c2-9f70-57f3-ae8c-d36e9ec2d0b0",
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
       "attempt": 1,
-      "checkpoint_note": "Prior completion preserved; no new task-level verification claim."
+      "checkpoint_note": "Prior local evidence retained."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Automate bounded compatible rollback and candidate restoration",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation retained; no live rollback performed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover safely without losing Product data or history"
+      },
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; no live rollback performed."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Connect recovery control, fixture ownership and receipts to maintained workflow",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation retained.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover safely without losing Product data or history"
+      },
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Check rollback, durable readback and restoration fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior local evidence retained; not a claim that the broader recovery suite passes. The inherited protected-selector fixture failure remains recorded.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover safely without losing Product data or history"
+      },
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
+      "attempt": 1,
+      "checkpoint_note": "Prior local evidence retained; not a claim that the broader recovery suite passes. The inherited protected-selector fixture failure remains recorded."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Check interrupted rollback, restoration and cleanup failures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior local evidence retained; no broader recovery-suite pass claimed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover safely without losing Product data or history"
+      },
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
+      "attempt": 1,
+      "checkpoint_note": "Prior local evidence retained; no broader recovery-suite pass claimed."
+    },
+    {
+      "id": "AC-03-t5",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Check immutable compatibility and bounded rollback control",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Prior local evidence retained.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover safely without losing Product data or history"
+      },
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
+      "attempt": 1,
+      "checkpoint_note": "Prior local evidence retained."
     },
     {
       "id": "AC-03-t2",
       "kind": "test",
       "criterion": "AC-03",
-      "title": "Run live rollback/readback and durable owned-fixture cleanup",
+      "title": "Run live compatible rollback, readback and owned cleanup",
       "status": "blocked",
       "covers": [
         "AC-03-c1",
@@ -398,7 +606,7 @@
         "AC-03-c-wire"
       ],
       "files": [],
-      "note": "Deferred to the deployment owner after reviewed merge and authorized compatible rollback; not attempted.",
+      "note": "Deferred to V01/V03 operate owner; outside this code-only task and not attempted.",
       "planStep": {
         "id": "P3",
         "title": "Recover safely without losing Product data or history"
@@ -407,198 +615,156 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "Deferred to the deployment owner after reviewed merge and authorized compatible rollback; not attempted."
-    },
-    {
-      "id": "AC-03-c2",
-      "kind": "code",
-      "criterion": "AC-03",
-      "title": "Automate bounded compatible rollback and candidate restoration with owned Product readback",
-      "status": "done",
-      "covers": [],
-      "files": [],
-      "note": "Prior implementation preserved; no recovery behavior changed.",
-      "planStep": {
-        "id": "P3",
-        "title": "Recover safely without losing Product data or history"
-      },
-      "started_at": "2026-10-21T10:26:19.630Z",
-      "finished_at": "2026-10-21T10:26:19.630Z",
-      "run_id": "c45f40c2-9f70-57f3-ae8c-d36e9ec2d0b0",
-      "attempt": 1,
-      "checkpoint_note": "Prior implementation preserved; no recovery behavior changed."
-    },
-    {
-      "id": "AC-03-c-wire",
-      "kind": "code",
-      "criterion": "AC-03",
-      "title": "Connect recovery control, durable fixture ownership and receipts to maintained workflow",
-      "status": "done",
-      "covers": [],
-      "files": [],
-      "note": "Prior implementation and validation status preserved; unchanged in this integration.",
-      "planStep": {
-        "id": "P3",
-        "title": "Recover safely without losing Product data or history"
-      },
-      "started_at": "2026-10-21T10:26:19.630Z",
-      "finished_at": "2026-10-21T10:26:19.630Z",
-      "run_id": "c45f40c2-9f70-57f3-ae8c-d36e9ec2d0b0",
-      "attempt": 1,
-      "checkpoint_note": "Prior implementation and validation status preserved; unchanged in this integration."
-    },
-    {
-      "id": "AC-03-t3",
-      "kind": "test",
-      "criterion": "AC-03",
-      "title": "Test successful rollback, Product/history/idempotency readback and candidate restoration with fixtures",
-      "status": "done",
-      "covers": [
-        "AC-03-c2",
-        "AC-03-c-wire"
-      ],
-      "files": [],
-      "note": "Prior completion preserved; no new task-level verification claim.",
-      "planStep": {
-        "id": "P3",
-        "title": "Recover safely without losing Product data or history"
-      },
-      "started_at": "2026-10-21T10:26:19.630Z",
-      "finished_at": "2026-10-21T10:26:19.630Z",
-      "run_id": "c45f40c2-9f70-57f3-ae8c-d36e9ec2d0b0",
-      "attempt": 1,
-      "checkpoint_note": "Prior completion preserved; no new task-level verification claim."
-    },
-    {
-      "id": "AC-03-t4",
-      "kind": "test",
-      "criterion": "AC-03",
-      "title": "Test interrupted rollback, restoration failure and owned-cleanup failure with fixtures",
-      "status": "done",
-      "covers": [
-        "AC-03-c2",
-        "AC-03-c-wire"
-      ],
-      "files": [],
-      "note": "Prior completion preserved; no new task-level verification claim.",
-      "planStep": {
-        "id": "P3",
-        "title": "Recover safely without losing Product data or history"
-      },
-      "started_at": "2026-10-21T10:26:19.630Z",
-      "finished_at": "2026-10-21T10:26:19.630Z",
-      "run_id": "c45f40c2-9f70-57f3-ae8c-d36e9ec2d0b0",
-      "attempt": 1,
-      "checkpoint_note": "Prior completion preserved; no new task-level verification claim."
-    },
-    {
-      "id": "AC-03-t5",
-      "kind": "test",
-      "criterion": "AC-03",
-      "title": "Test immutable compatibility and bounded rollback control without production wiring",
-      "status": "done",
-      "covers": [
-        "AC-03-c2"
-      ],
-      "files": [],
-      "note": "Prior completion preserved; no new task-level verification claim.",
-      "planStep": {
-        "id": "P3",
-        "title": "Recover safely without losing Product data or history"
-      },
-      "started_at": "2026-10-21T10:26:19.630Z",
-      "finished_at": "2026-10-21T10:26:19.630Z",
-      "run_id": "c45f40c2-9f70-57f3-ae8c-d36e9ec2d0b0",
-      "attempt": 1,
-      "checkpoint_note": "Prior completion preserved; no new task-level verification claim."
+      "checkpoint_note": "Deferred to V01/V03 operate owner; outside this code-only task and not attempted."
     },
     {
       "id": "AC-04-c1",
       "kind": "code",
       "criterion": "AC-04",
-      "title": "Bind eligible automatic Gateway releases to their matching runtime verification",
+      "title": "Bind eligible automatic Gateway releases to matching runtime verification",
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Prior implementation preserved; unchanged in this integration.",
+      "note": "Prior implementation retained.",
       "planStep": {
         "id": "P4",
         "title": "Automatically hand off only the right release for verification"
       },
-      "started_at": "2026-10-21T10:26:19.630Z",
-      "finished_at": "2026-10-21T10:26:19.630Z",
-      "run_id": "c45f40c2-9f70-57f3-ae8c-d36e9ec2d0b0",
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
       "attempt": 1,
-      "checkpoint_note": "Prior implementation preserved; unchanged in this integration."
+      "checkpoint_note": "Prior implementation retained."
     },
     {
       "id": "AC-04-c-wire",
       "kind": "code",
       "criterion": "AC-04",
-      "title": "Connect the qualified release binding to the maintained Gateway workflow and verifier",
+      "title": "Connect release binding to maintained workflow and verifier",
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Prior implementation preserved; unchanged in this integration.",
+      "note": "Prior implementation retained.",
       "planStep": {
         "id": "P4",
         "title": "Automatically hand off only the right release for verification"
       },
-      "started_at": "2026-10-21T10:26:19.630Z",
-      "finished_at": "2026-10-21T10:26:19.630Z",
-      "run_id": "c45f40c2-9f70-57f3-ae8c-d36e9ec2d0b0",
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
       "attempt": 1,
-      "checkpoint_note": "Prior implementation preserved; unchanged in this integration."
+      "checkpoint_note": "Prior implementation retained."
+    },
+    {
+      "id": "AC-04-c2",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Bind checks and recovery attempts to one deployment identity",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation retained.",
+      "planStep": {
+        "id": "P4",
+        "title": "Automatically hand off only the right release for verification"
+      },
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained."
+    },
+    {
+      "id": "AC-04-t0",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Check exact dev target, workflow inputs and deployment refusals",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Prior local evidence retained.",
+      "planStep": {
+        "id": "P4",
+        "title": "Automatically hand off only the right release for verification"
+      },
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
+      "attempt": 1,
+      "checkpoint_note": "Prior local evidence retained."
     },
     {
       "id": "AC-04-t1",
       "kind": "test",
       "criterion": "AC-04",
-      "title": "Run release-binding unit and workflow-fixture tests for eligible deployment and adoption",
+      "title": "Check eligible deployment and adoption fixtures",
       "status": "done",
       "covers": [
         "AC-04-c1",
         "AC-04-c-wire"
       ],
       "files": [],
-      "note": "Prior completion preserved; no new task-level verification claim.",
+      "note": "Prior local evidence retained.",
       "planStep": {
         "id": "P4",
         "title": "Automatically hand off only the right release for verification"
       },
-      "started_at": "2026-10-21T10:26:19.630Z",
-      "finished_at": "2026-10-21T10:26:19.630Z",
-      "run_id": "c45f40c2-9f70-57f3-ae8c-d36e9ec2d0b0",
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
       "attempt": 1,
-      "checkpoint_note": "Prior completion preserved; no new task-level verification claim."
+      "checkpoint_note": "Prior local evidence retained."
     },
     {
       "id": "AC-04-t2",
       "kind": "test",
       "criterion": "AC-04",
-      "title": "Reject wrong-target or stale release evidence and reconcile retried runs",
+      "title": "Reject wrong-target or stale evidence and reconcile retries",
       "status": "done",
       "covers": [
         "AC-04-c1",
         "AC-04-c-wire"
       ],
       "files": [],
-      "note": "Prior completion preserved; no new task-level verification claim.",
+      "note": "Prior local evidence retained.",
       "planStep": {
         "id": "P4",
         "title": "Automatically hand off only the right release for verification"
       },
-      "started_at": "2026-10-21T10:26:19.630Z",
-      "finished_at": "2026-10-21T10:26:19.630Z",
-      "run_id": "c45f40c2-9f70-57f3-ae8c-d36e9ec2d0b0",
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
       "attempt": 1,
-      "checkpoint_note": "Prior completion preserved; no new task-level verification claim."
+      "checkpoint_note": "Prior local evidence retained."
+    },
+    {
+      "id": "AC-04-t4",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Check correlation and retries against stale receipts",
+      "status": "done",
+      "covers": [
+        "AC-04-c2"
+      ],
+      "files": [],
+      "note": "Prior local evidence retained.",
+      "planStep": {
+        "id": "P4",
+        "title": "Automatically hand off only the right release for verification"
+      },
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
+      "attempt": 1,
+      "checkpoint_note": "Prior local evidence retained."
     },
     {
       "id": "AC-04-t3",
       "kind": "test",
       "criterion": "AC-04",
-      "title": "Qualify actual automatic dev deployment and correlated runtime receipt",
+      "title": "Qualify live automatic deployment and correlated runtime receipt",
       "status": "blocked",
       "covers": [
         "AC-04-c1",
@@ -606,7 +772,7 @@
         "AC-04-c2"
       ],
       "files": [],
-      "note": "Deferred to the deployment owner after reviewed merge and eligible rollout; not attempted.",
+      "note": "Deferred to V01/V03 operate owner; outside this code-only task and not attempted.",
       "planStep": {
         "id": "P4",
         "title": "Automatically hand off only the right release for verification"
@@ -615,108 +781,95 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "Deferred to the deployment owner after reviewed merge and eligible rollout; not attempted."
-    },
-    {
-      "id": "AC-04-t0",
-      "kind": "test",
-      "criterion": "AC-04",
-      "title": "Test exact dev manifest target, inputs, workflow pins and deployment refusals with unit fixtures",
-      "status": "done",
-      "covers": [
-        "AC-04-c1"
-      ],
-      "files": [],
-      "note": "Prior completion preserved; no new task-level verification claim.",
-      "planStep": {
-        "id": "P4",
-        "title": "Automatically hand off only the right release for verification"
-      },
-      "started_at": "2026-10-21T10:26:19.630Z",
-      "finished_at": "2026-10-21T10:26:19.630Z",
-      "run_id": "c45f40c2-9f70-57f3-ae8c-d36e9ec2d0b0",
-      "attempt": 1,
-      "checkpoint_note": "Prior completion preserved; no new task-level verification claim."
-    },
-    {
-      "id": "AC-04-c2",
-      "kind": "code",
-      "criterion": "AC-04",
-      "title": "Bind selected release checks and recovery attempts to one automatic deployment identity",
-      "status": "done",
-      "covers": [],
-      "files": [],
-      "note": "Prior implementation preserved; unchanged in this integration.",
-      "planStep": {
-        "id": "P4",
-        "title": "Automatically hand off only the right release for verification"
-      },
-      "started_at": "2026-10-21T10:26:19.630Z",
-      "finished_at": "2026-10-21T10:26:19.630Z",
-      "run_id": "c45f40c2-9f70-57f3-ae8c-d36e9ec2d0b0",
-      "attempt": 1,
-      "checkpoint_note": "Prior implementation preserved; unchanged in this integration."
-    },
-    {
-      "id": "AC-04-t4",
-      "kind": "test",
-      "criterion": "AC-04",
-      "title": "Test correlated deployment and retries against stale or wrong-target receipts with fixtures",
-      "status": "done",
-      "covers": [
-        "AC-04-c2"
-      ],
-      "files": [],
-      "note": "Prior completion preserved; no new task-level verification claim.",
-      "planStep": {
-        "id": "P4",
-        "title": "Automatically hand off only the right release for verification"
-      },
-      "started_at": "2026-10-21T10:26:19.630Z",
-      "finished_at": "2026-10-21T10:26:19.630Z",
-      "run_id": "c45f40c2-9f70-57f3-ae8c-d36e9ec2d0b0",
-      "attempt": 1,
-      "checkpoint_note": "Prior completion preserved; no new task-level verification claim."
+      "checkpoint_note": "Deferred to V01/V03 operate owner; outside this code-only task and not attempted."
     },
     {
       "id": "SCN-01-c1",
       "kind": "code",
       "criterion": "SCN-01",
-      "title": "Register the core deployment scenario in existing regression inventory",
+      "title": "Register the core deployment scenario",
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Prior completion preserved; registration unchanged.",
+      "note": "Prior implementation retained.",
       "planStep": {
         "id": "P5",
         "title": "Make each deployment scenario independently checkable"
       },
-      "started_at": "2026-10-21T10:26:19.630Z",
-      "finished_at": "2026-10-21T10:26:19.630Z",
-      "run_id": "c45f40c2-9f70-57f3-ae8c-d36e9ec2d0b0",
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
       "attempt": 1,
-      "checkpoint_note": "Prior completion preserved; registration unchanged."
+      "checkpoint_note": "Prior implementation retained."
     },
     {
       "id": "SCN-01-t1",
       "kind": "test",
       "criterion": "SCN-01",
-      "title": "Run selected deploy_core_receipt scenario with pinned local fixtures",
+      "title": "Run core release scenario with pinned fixtures",
       "status": "done",
       "covers": [
         "SCN-01-c1"
       ],
       "files": [],
-      "note": "Prior completion preserved; named selector not rerun.",
+      "note": "Prior local evidence retained; no live scenario pass claimed.",
       "planStep": {
         "id": "P5",
         "title": "Make each deployment scenario independently checkable"
       },
-      "started_at": "2026-10-21T10:26:19.630Z",
-      "finished_at": "2026-10-21T10:26:19.630Z",
-      "run_id": "c45f40c2-9f70-57f3-ae8c-d36e9ec2d0b0",
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
       "attempt": 1,
-      "checkpoint_note": "Prior completion preserved; named selector not rerun."
+      "checkpoint_note": "Prior local evidence retained; no live scenario pass claimed."
+    },
+    {
+      "id": "SCN-01-c2",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Align Product readback and response-loss paths with installed CLI",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/remote/product_profile.py"
+      ],
+      "note": "Inspected installed CLI, API readback and fault-relay path composition; existing repair preserved.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make each deployment scenario independently checkable"
+      },
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
+      "attempt": 1,
+      "checkpoint_note": "Inspected installed CLI, API readback and fault-relay path composition; existing repair preserved."
+    },
+    {
+      "id": "SCN-01-t2",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Check installed Product and shipped identity route producers",
+      "status": "done",
+      "covers": [
+        "SCN-01-c2"
+      ],
+      "files": [
+        "tests/e2e/cli_uplift/test_product_http.py"
+      ],
+      "note": "Revalidated within all 414 passing CLI-uplift tests on the prepared merge.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make each deployment scenario independently checkable"
+      },
+      "commits": [
+        "a8b7c3b",
+        "15fef12"
+      ],
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated within all 414 passing CLI-uplift tests on the prepared merge."
     },
     {
       "id": "SCN-02-c1",
@@ -726,37 +879,37 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Prior completion preserved; registration unchanged.",
+      "note": "Prior implementation retained.",
       "planStep": {
         "id": "P5",
         "title": "Make each deployment scenario independently checkable"
       },
-      "started_at": "2026-10-21T10:26:19.630Z",
-      "finished_at": "2026-10-21T10:26:19.630Z",
-      "run_id": "c45f40c2-9f70-57f3-ae8c-d36e9ec2d0b0",
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
       "attempt": 1,
-      "checkpoint_note": "Prior completion preserved; registration unchanged."
+      "checkpoint_note": "Prior implementation retained."
     },
     {
       "id": "SCN-02-t1",
       "kind": "test",
       "criterion": "SCN-02",
-      "title": "Run reject_false_green scenario with missing, stale, and mismatched fixtures",
+      "title": "Run missing, stale and mismatched evidence fixtures",
       "status": "done",
       "covers": [
         "SCN-02-c1"
       ],
       "files": [],
-      "note": "Prior completion preserved; named selector not rerun.",
+      "note": "Prior local evidence retained.",
       "planStep": {
         "id": "P5",
         "title": "Make each deployment scenario independently checkable"
       },
-      "started_at": "2026-10-21T10:26:19.630Z",
-      "finished_at": "2026-10-21T10:26:19.630Z",
-      "run_id": "c45f40c2-9f70-57f3-ae8c-d36e9ec2d0b0",
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
       "attempt": 1,
-      "checkpoint_note": "Prior completion preserved; named selector not rerun."
+      "checkpoint_note": "Prior local evidence retained."
     },
     {
       "id": "SCN-03-c1",
@@ -766,37 +919,37 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Prior completion preserved; registration unchanged.",
+      "note": "Prior implementation retained.",
       "planStep": {
         "id": "P5",
         "title": "Make each deployment scenario independently checkable"
       },
-      "started_at": "2026-10-21T10:26:19.630Z",
-      "finished_at": "2026-10-21T10:26:19.630Z",
-      "run_id": "c45f40c2-9f70-57f3-ae8c-d36e9ec2d0b0",
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
       "attempt": 1,
-      "checkpoint_note": "Prior completion preserved; registration unchanged."
+      "checkpoint_note": "Prior implementation retained."
     },
     {
       "id": "SCN-03-t1",
       "kind": "test",
       "criterion": "SCN-03",
-      "title": "Run rollout_recovery scenario against local fixture and preserved receipt",
+      "title": "Run recovery scenario with retained-receipt fixture",
       "status": "done",
       "covers": [
         "SCN-03-c1"
       ],
       "files": [],
-      "note": "Prior completion preserved; named selector not rerun.",
+      "note": "Prior local evidence retained; no live recovery pass claimed.",
       "planStep": {
         "id": "P5",
         "title": "Make each deployment scenario independently checkable"
       },
-      "started_at": "2026-10-21T10:26:19.630Z",
-      "finished_at": "2026-10-21T10:26:19.630Z",
-      "run_id": "c45f40c2-9f70-57f3-ae8c-d36e9ec2d0b0",
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
       "attempt": 1,
-      "checkpoint_note": "Prior completion preserved; named selector not rerun."
+      "checkpoint_note": "Prior local evidence retained; no live recovery pass claimed."
     },
     {
       "id": "SCN-04-c1",
@@ -806,70 +959,114 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Prior completion preserved; registration unchanged.",
+      "note": "Prior implementation retained.",
       "planStep": {
         "id": "P5",
         "title": "Make each deployment scenario independently checkable"
       },
-      "started_at": "2026-10-21T10:26:19.630Z",
-      "finished_at": "2026-10-21T10:26:19.630Z",
-      "run_id": "c45f40c2-9f70-57f3-ae8c-d36e9ec2d0b0",
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
       "attempt": 1,
-      "checkpoint_note": "Prior completion preserved; registration unchanged."
+      "checkpoint_note": "Prior implementation retained."
     },
     {
       "id": "SCN-04-t1",
       "kind": "test",
       "criterion": "SCN-04",
-      "title": "Run automatic_release_handoff scenario with correlated fixture",
+      "title": "Run automatic handoff with correlated fixture",
       "status": "done",
       "covers": [
         "SCN-04-c1"
       ],
       "files": [],
-      "note": "Prior completion preserved; named selector not rerun.",
+      "note": "Prior local evidence retained.",
       "planStep": {
         "id": "P5",
         "title": "Make each deployment scenario independently checkable"
       },
-      "started_at": "2026-10-21T10:26:19.630Z",
-      "finished_at": "2026-10-21T10:26:19.630Z",
-      "run_id": "c45f40c2-9f70-57f3-ae8c-d36e9ec2d0b0",
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
       "attempt": 1,
-      "checkpoint_note": "Prior completion preserved; named selector not rerun."
+      "checkpoint_note": "Prior local evidence retained."
     },
     {
       "id": "CI-t1",
       "kind": "test",
       "criterion": "Required current-head CI",
-      "title": "Make metering receipt failure checks independent of incidental scheduling delays",
+      "title": "Keep historical metering receipt test repair",
       "status": "done",
-      "covers": [],
-      "files": [
-        "modules/gateway/tests/proxy/test_mantle_metering_admission.py"
+      "covers": [
+        "AC-04-c1"
       ],
-      "note": "Prior repair remains unchanged. Revalidated within the 69 passing metering/transport tests on the prepared merge.",
+      "files": [],
+      "note": "Historical board item retained; not evidence of this PR's CI.",
       "planStep": {
         "id": "P6",
         "title": "Restore reliable CI validation without weakening financial controls"
       },
-      "started_at": "2026-10-21T10:26:19.630Z",
-      "finished_at": "2026-10-21T10:26:19.630Z",
-      "run_id": "c45f40c2-9f70-57f3-ae8c-d36e9ec2d0b0",
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
       "attempt": 1,
-      "checkpoint_note": "Prior repair remains unchanged. Revalidated within the 69 passing metering/transport tests on the prepared merge."
+      "checkpoint_note": "Historical board item retained; not evidence of this PR's CI."
+    },
+    {
+      "id": "CI-t3",
+      "kind": "test",
+      "criterion": "Required current-head CI",
+      "title": "Keep historical transport scheduling test repair",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Historical board item retained; not evidence of this PR's CI.",
+      "planStep": {
+        "id": "P6",
+        "title": "Restore reliable CI validation without weakening financial controls"
+      },
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
+      "attempt": 1,
+      "checkpoint_note": "Historical board item retained; not evidence of this PR's CI."
+    },
+    {
+      "id": "CI-t4",
+      "kind": "test",
+      "criterion": "Required current-head CI and base integration",
+      "title": "Retain reviewed contention-test correction",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Historical board item retained; not evidence of this PR's CI.",
+      "planStep": {
+        "id": "P6",
+        "title": "Restore reliable CI validation without weakening financial controls"
+      },
+      "started_at": "2026-10-22T21:40:42.254Z",
+      "finished_at": "2026-10-22T21:40:42.254Z",
+      "run_id": "orch:7432bdb0-c3a0-5d95-a207-fdfba54a94f8",
+      "attempt": 1,
+      "checkpoint_note": "Historical board item retained; not evidence of this PR's CI."
     },
     {
       "id": "CI-t2",
       "kind": "test",
       "criterion": "Required current-head CI",
-      "title": "Confirm both required CI workflows pass on the published repair",
-      "status": "open",
+      "title": "Confirm required checks pass on the published repair",
+      "status": "blocked",
       "covers": [
-        "CI-t1"
+        "AC-01-c3",
+        "AC-02-c3",
+        "SCN-01-c2"
       ],
       "files": [],
-      "note": "Controller-owned after publication. Local shard 5 passes on the prepared merge, but required remote checks for the resulting head have not been confirmed.",
+      "note": "Controller-owned and unfinished. Locally, 1,612 network-disabled release/CLI guards, focused suites, Ruff and diff checks pass on the prepared merge. No GitHub checks were queried; required checks on the published resulting head remain unverified.",
       "planStep": {
         "id": "P6",
         "title": "Restore reliable CI validation without weakening financial controls"
@@ -878,50 +1075,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "Controller-owned after publication. Local shard 5 passes on the prepared merge, but required remote checks for the resulting head have not been confirmed."
-    },
-    {
-      "id": "CI-t3",
-      "kind": "test",
-      "criterion": "Required current-head CI",
-      "title": "Make transport accounting and shutdown-drain tests independent of setup scheduling",
-      "status": "done",
-      "covers": [],
-      "files": [
-        "modules/gateway/tests/proxy/test_metered_transport_accounting.py",
-        "modules/gateway/tests/proxy/test_mantle_metering_admission.py"
-      ],
-      "note": "Prior repairs remain unchanged, including explicit expiry cases and unchanged shutdown-drain deadlines. Revalidated within the 69 passing metering/transport tests on the prepared merge.",
-      "planStep": {
-        "id": "P6",
-        "title": "Restore reliable CI validation without weakening financial controls"
-      },
-      "started_at": "2026-10-21T10:26:19.630Z",
-      "finished_at": "2026-10-21T10:26:19.630Z",
-      "run_id": "c45f40c2-9f70-57f3-ae8c-d36e9ec2d0b0",
-      "attempt": 1,
-      "checkpoint_note": "Prior repairs remain unchanged, including explicit expiry cases and unchanged shutdown-drain deadlines. Revalidated within the 69 passing metering/transport tests on the prepared merge."
-    },
-    {
-      "id": "CI-t4",
-      "kind": "test",
-      "criterion": "Required current-head CI and base integration",
-      "title": "Integrate the reviewed contention-test correction while preserving current base behavior and earlier repairs",
-      "status": "done",
-      "covers": [],
-      "files": [
-        "modules/gateway/tests/budget/test_metering_mutation_gates.py"
-      ],
-      "note": "Confirmed the prepared base contains reviewed merge 3f944e695ab892ec29b8b5ea665b2dd090d79190 and preserves its exact contention-test correction. No duplicate edit or conflict resolution was necessary. Shard 5 passed 5,548 tests with 10 skips; focused metering/transport passed 69. Additional base-integration checks passed 73 review-cycle/migration, 141 Dev Box controller and 212 review-result tests",
-      "planStep": {
-        "id": "P6",
-        "title": "Restore reliable CI validation without weakening financial controls"
-      },
-      "started_at": "2026-10-21T10:26:19.630Z",
-      "finished_at": "2026-10-21T10:26:19.630Z",
-      "run_id": "c45f40c2-9f70-57f3-ae8c-d36e9ec2d0b0",
-      "attempt": 1,
-      "checkpoint_note": "Confirmed the prepared base contains reviewed merge 3f944e695ab892ec29b8b5ea665b2dd090d79190 and preserves its exact contention-test correction. No duplicate edit or conflict resolution was necessary. Shard 5 passed 5,548 tests with 10 skips; focused metering/transport passed 69. Additional base-integration checks passed 73 review-cycle/migration, 141 Dev Box controller and 212 review-result tests"
+      "checkpoint_note": "Controller-owned and unfinished. Locally, 1,612 network-disabled release/CLI guards, focused suites, Ruff and diff checks pass on the prepared merge. No GitHub checks were queried; required checks on the published resulting head remain unverified."
     }
   ]
 }

@@ -83,6 +83,7 @@ def test_product_entrypoint_runs_retained_evaluator_and_publishes_clean_boundary
             return {
                 "session": {
                     "user_id": "owned-actor",
+                    "adp_user_id": "owned-actor-row",
                     "session_ref": bundle.REMOTE_DIR + "/product-actor/session.json",
                 },
                 **(
@@ -207,12 +208,13 @@ def test_product_entrypoint_runs_retained_evaluator_and_publishes_clean_boundary
         def run(ctx):
             ctx["manifest"].record(
                 "adp_user",
-                "other-tenant/bootstrap-admin",
+                "other-tenant/bootstrap-row",
                 account=cfg["platform_account"],
                 region=cfg["region"],
             )
             ctx["document"]["session"] = {
                 "user_id": "bootstrap-admin",
+                "adp_user_id": "bootstrap-row",
                 "org_id": "other-tenant",
                 "session_ref": bundle.REMOTE_DIR + "/session.json",
             }

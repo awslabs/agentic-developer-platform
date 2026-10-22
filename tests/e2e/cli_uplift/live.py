@@ -515,6 +515,18 @@ def _run_worker(ssm, cfg, install):
                 and entry.get("region") == cfg.get("region")
             ]
             pods = proof.get("pods") if isinstance(proof, dict) else None
+            # The producer records BOTH identity namespaces in the fixture
+            # detail: the Cognito SUBJECT the Product API attributed the create
+            # to, and the ADP `users` ROW the sweep has to delete. This consumer
+            # holds the subject in its own payload but never the row, so the row
+            # is read from the receipt and then proved where it is provable:
+            # non-empty, distinct from the subject, and recorded as this
+            # workspace's owned `adp_user`. The comparison below stays exact, so
+            # an unexpected extra field still fails the guard.
+            detail = intent[0].get("detail") if len(intent) == 1 else None
+            owner_row_id = (
+                detail.get("actor_row_id") if isinstance(detail, dict) else None
+            )
             if (
                 not isinstance(workspace_id, str)
                 or not re.fullmatch(
@@ -562,10 +574,15 @@ def _run_worker(ssm, cfg, install):
                 or not re.fullmatch(
                     r"product-create-[a-f0-9]{64}", payload["product_intent_key"]
                 )
-                or intent[0].get("detail")
+                or not isinstance(owner_row_id, str)
+                or not owner_row_id
+                or owner_row_id == payload.get("product_actor_id")
+                or ("adp_user", workspace_id + "/" + owner_row_id) not in recorded
+                or detail
                 != {
                     "tenant_id": workspace_id,
                     "actor_id": payload.get("product_actor_id"),
+                    "actor_row_id": owner_row_id,
                     "source_revision": cfg.get("expected_revision"),
                     "idempotency_key": payload["product_intent_key"],
                     "instance_id": instance_id,
@@ -1426,6 +1443,15 @@ def _product_profile_owner(cfg, worker, aws, ssm, store):
             "gateway_url": cfg["gateway_url"],
             "platform_account": str(cfg["platform_account"]),
             "region": cfg["region"],
+            # Every shipped remote module builds its child environment with
+            # `common.clean_env`, which reads `config["sts_endpoint"]` to pin the
+            # approved regional endpoint. `_journey_payload` has always carried
+            # both endpoints; the Product dispatch payloads did not, so
+            # `product_actor` died with KeyError: sts_endpoint before it could
+            # log in (run adp-e2e-20261022-210646-18ee57). Passed from the
+            # validated config rather than defaulted on the instance.
+            "sts_endpoint": cfg["sts_endpoint"],
+            "secrets_endpoint": cfg["secrets_endpoint"],
             "work_dir": bundle.REMOTE_DIR,
             "session_ref": bootstrap["session_ref"],
             "product_cases": "api_product_lifecycle",
