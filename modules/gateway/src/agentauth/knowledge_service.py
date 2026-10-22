@@ -17,6 +17,7 @@ from src.agentauth.grants import AUTHORITY_SERVICE_POLICY
 from src.agentauth.routes import AgentRuntime, get_agent_runtime, require_agent_transport
 from src.agentauth.run_services import live_context
 from src.shared.database import get_session_factory
+from src.shared.identity.resolver import resolve_asset_owner_id
 from src.shared.identity.workspaces import login_subject_for_user
 from src.shared.models.onboarding import TenantMembership
 from src.shared.models.organization import User
@@ -74,7 +75,6 @@ async def locked_door_identity(record, grant):
         ).one_or_none()
         headers = {
             "x-tenant-id": record.tenant_id,
-            "x-asset-owner-id": user.id,
             # Forces tenant scoping even when the legacy Door flag is disabled.
             "x-adp-run-service": "true",
         }
@@ -89,6 +89,7 @@ async def locked_door_identity(record, grant):
         if not isinstance(subject, str) or not re.fullmatch(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", subject):
             raise HTTPException(404, "not found")
         headers["x-owner-sub"] = subject.lower()
+        headers["x-asset-owner-id"] = await resolve_asset_owner_id(db, subject)
         # Platform teams are not GitHub teams. Do not fabricate GitHub ACL grants.
         yield headers
 

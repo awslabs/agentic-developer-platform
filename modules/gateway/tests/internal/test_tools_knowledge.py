@@ -634,6 +634,7 @@ async def test_revocation_during_query_discards_private_response(bridge, monkeyp
         for linked in (False, True)
         for change in (None, "inactive", "revoked", "foreign_tenant", "foreign_team", "shadow", "worker", "bad_subject", "bad_login")
     ]
+    + [("no_login_account", True)]
     + [
         (change, True) for change in ("missing_link", "unproven_link", "ambiguous_link", "foreign_link_tenant", "foreign_link_user", "wrong_provider")
     ],
@@ -674,6 +675,18 @@ async def test_human_identity_is_derived_from_real_canonical_rows(tmp_path, monk
         await connection.execute(User.__table__.insert().values(**user))
         await connection.execute(TenantMembership.__table__.insert().values(**membership))
         await connection.execute(TeamMembership.__table__.insert().values(**team))
+        if workspace_link and change != "no_login_account":
+            await connection.execute(
+                User.__table__.insert().values(
+                    id="fixture-login-account",
+                    org_id="login-home",
+                    team_id="login-team",
+                    email="login@example.test",
+                    cognito_sub=OWNER,
+                    user_kind="human",
+                    is_shadow=False,
+                )
+            )
         if workspace_link and change != "missing_link":
             await connection.execute(
                 UserIdentity.__table__.insert().values(
@@ -711,11 +724,13 @@ async def test_human_identity_is_derived_from_real_canonical_rows(tmp_path, monk
     factory = async_sessionmaker(engine, expire_on_commit=False)
     monkeypatch.setattr(mediator, "get_session_factory", lambda: factory)
     try:
-        if change is None:
+        if change in (None, "no_login_account"):
             async with mediator.locked_human_identity(PRINCIPAL) as (identity, db):
                 assert identity == {
                     "x-owner-sub": OWNER,
-                    "x-asset-owner-id": PRINCIPAL["user_id"],
+                    "x-asset-owner-id": OWNER
+                    if change == "no_login_account"
+                    else ("fixture-login-account" if workspace_link else PRINCIPAL["user_id"]),
                     "x-tenant-id": PRINCIPAL["tenant_id"],
                     "x-github-login": "fixture-human",
                 }

@@ -1150,17 +1150,14 @@ async def _handle_browse(
 ) -> dict[str, Any]:
     """Handle the browse verb: catalog + S3 + Zoekt file listing.
 
-    The optional ``project`` argument doubles as a **repo scope**: when present,
-    a non content-root URI is treated as a repo-relative path within that repo
-    (``browse list uri=agent/ project=HKUDS/Vibe-Trading``) and served from
-    Zoekt. This is the repo directory-tree browse contract. The raw ``project``
-    string is used directly as the repo name — the eval dataset passes the
-    "org/repo" repo name in the ``project`` field.
+    A resolved project narrows the allowed repositories. Only the legacy path
+    without a resolved project treats ``project`` as a repository slug and
+    accepts repository-relative URIs.
     """
     action = arguments.get("action", "ls")
     uri = arguments.get("uri", "/")
     depth = arguments.get("depth", 1)
-    repo_scope = arguments.get("project") or None
+    repo_scope = (arguments.get("project") or None) if project_scope is None else None
 
     if caller is None or not caller.is_resolved or state.acl_store is None:
         return {"action": action, "uri": uri, "entries": []}
@@ -1169,6 +1166,9 @@ async def _handle_browse(
     except Exception:
         record_acl_denial(caller=caller, requested=[repo_scope or uri], reason="acl_store_unavailable")
         return {"action": action, "uri": uri, "entries": []}
+
+    if project_scope is not None:
+        allowed_repos = allowed_repos.intersection(project_scope.repo_names)
 
     hits = await browse(
         action,
@@ -1186,13 +1186,7 @@ async def _handle_browse(
     # ACL filter (Step 2: #1721 isolation)
     filtered = _apply_acl(hits, caller)
 
-    # Project filter (Step 3: narrow to project repos).
-    # When a repo_scope is active the URI is already scoped to that single repo
-    # via Zoekt, so skip the project-set intersection (which requires the
-    # PROJECT_FILTER_ENABLED catalog and would otherwise drop the repo-scoped
-    # hits). The unscoped catalog/content paths keep the intersection.
-    if repo_scope is None:
-        filtered = apply_project_filter(filtered, project_scope)
+    filtered = apply_project_filter(filtered, project_scope)
 
     entries = [hit.data for hit in filtered]
     return {"action": action, "uri": uri, "entries": entries}

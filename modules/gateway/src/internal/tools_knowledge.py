@@ -41,6 +41,7 @@ from src.internal.tools_dynamic_catalogue import canonical, publish_catalogue, t
 from src.internal.tools_effective_policy import effective_tools_policy
 from src.internal.tools_policy import ToolsPolicyStore
 from src.shared.database import get_session_factory
+from src.shared.identity.resolver import resolve_asset_owner_id
 from src.shared.identity.workspaces import login_subject_for_user
 from src.shared.models.onboarding import TenantMembership
 from src.shared.models.organization import TeamMembership, User
@@ -280,7 +281,8 @@ async def locked_human_identity(principal):
                 .with_for_update(read=True)
             )
         ).one_or_none()
-        identity = {"x-owner-sub": subject.lower(), "x-asset-owner-id": user.id, "x-tenant-id": tenant_id}
+        asset_owner_id = await resolve_asset_owner_id(db, subject)
+        identity = {"x-owner-sub": subject.lower(), "x-asset-owner-id": asset_owner_id, "x-tenant-id": tenant_id}
         if linked is not None:
             if not isinstance(linked.provider_username, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}", linked.provider_username):
                 raise HTTPException(403, "knowledge authority refused")
