@@ -906,3 +906,81 @@ def test_verify_only_zero_timeout_keeps_one_immediate_attempt(monkeypatch):
         cluster.run(verify_only=True)
     assert clock.elapsed == 0 and not clock.sleeps
     assert_verification_was_read_only(cluster)
+
+
+def initial_chat_init(cluster):
+    pod = next(p for p in cluster.data["pods"] if p["metadata"]["name"] == CHAT + "-pod")
+    inject_init(pod)
+    pod["status"]["phase"] = "Pending"
+    pod["status"]["containerStatuses"][0].update(ready=False, state={"waiting": {"reason": "PodInitializing"}})
+    return pod
+
+
+def test_apply_waits_for_initial_chat_instrumentation_before_patching(monkeypatch):
+    cluster = Cluster()
+    cluster.timeout = 10
+    pod = initial_chat_init(cluster)
+
+    def finish_init():
+        assert not cluster.patches
+        pod["status"]["initContainerStatuses"][0]["state"] = {"terminated": {"exitCode": 0}}
+        pod["status"]["phase"] = "Running"
+        pod["status"]["containerStatuses"][0].update(ready=True, state={"running": {}})
+
+    clock = VerificationClock(monkeypatch, finish_init)
+    result = cluster.run()
+    assert result["status"] == "verified" and len(result["pods"]) == 3
+    assert len(cluster.patches) == 2 and clock.sleeps == [5]
+    assert all(p["source_hashes"] == HASHES for p in result["pods"])
+
+
+def test_apply_initial_init_timeout_never_patches_or_attests(monkeypatch):
+    cluster = Cluster()
+    cluster.timeout = 10
+    initial_chat_init(cluster)
+    clock = VerificationClock(monkeypatch)
+    with pytest.raises(script.WriterStartupPendingError):
+        cluster.run()
+    assert clock.elapsed == 10 and clock.sleeps == [5, 5]
+    assert not cluster.patches and not any(c[0] == "exec" for c in cluster.calls)
+
+
+def test_apply_shares_one_deadline_between_initial_init_and_rollout(monkeypatch):
+    cluster = Cluster()
+    cluster.timeout = 10
+    pod = initial_chat_init(cluster)
+
+    def finish_only_init():
+        pod["status"]["initContainerStatuses"][0]["state"] = {"terminated": {"exitCode": 0}}
+
+    clock = VerificationClock(monkeypatch, finish_only_init)
+    with pytest.raises(ValueError, match="release is incomplete"):
+        cluster.run()
+    assert clock.elapsed == 10 and clock.sleeps == [5, 5]
+    assert len(cluster.patches) == 2
+    assert not any(c[0] == "exec" for c in cluster.calls)
+
+
+def test_apply_rejects_changed_owner_before_patching_after_init_wait(monkeypatch):
+    cluster = Cluster()
+    cluster.timeout = 10
+    initial_chat_init(cluster)
+
+    def replace_chat():
+        cluster.get(CHAT)["metadata"]["uid"] = "replacement-chat"
+
+    clock = VerificationClock(monkeypatch, replace_chat)
+    with pytest.raises(ValueError, match="inventory changed"):
+        cluster.run()
+    assert clock.elapsed == 5 and not cluster.patches
+
+
+def test_apply_initial_init_does_not_delay_refusal_of_unknown_writer(monkeypatch):
+    cluster = Cluster()
+    cluster.timeout = 10
+    pod = initial_chat_init(cluster)
+    pod["spec"]["containers"].append({"name": "unknown-active-writer", "image": NEW})
+    clock = VerificationClock(monkeypatch)
+    with pytest.raises(ValueError, match="Unregistered"):
+        cluster.run()
+    assert not clock.sleeps and not cluster.patches
