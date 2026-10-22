@@ -222,6 +222,12 @@ class PullReceipt(Contract):
     review_acceptance: Literal["provider", "owner_acceptance", "own_snapshot_withdrawn"] | None = None
 
 
+class IdentityProofArtifactTarget(Contract):
+    account_id: str = Field(pattern=r"^[0-9]{12}$")
+    region: str = Field(pattern=r"^[a-z]{2}(?:-[a-z]+)+-[0-9]+$")
+    environment: Literal["dev"]
+
+
 class DeploymentSourceReceipt(Contract):
     """An operations predecessor's evidence: the engine's own accepted deployment receipt.
 
@@ -243,6 +249,14 @@ class DeploymentSourceReceipt(Contract):
     merge_sha: Sha
     checks: list[CheckReceipt] = Field(default_factory=list, max_length=64)
     issue_number: Count | None = None
+    identity_proof_artifact_target: IdentityProofArtifactTarget | None = None
+
+    @model_serializer(mode="wrap")
+    def preserve_existing_deployments(self, handler):
+        document = handler(self)
+        if self.identity_proof_artifact_target is None:
+            document.pop("identity_proof_artifact_target", None)
+        return document
 
 
 class JobReceipt(Contract):

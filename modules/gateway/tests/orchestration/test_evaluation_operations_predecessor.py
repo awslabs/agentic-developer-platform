@@ -160,6 +160,27 @@ async def test_operations_predecessor_without_pull_request_sources_its_deploymen
     )
 
 
+async def test_identity_proof_artifact_target_comes_from_the_verified_runtime(session):
+    from copy import deepcopy
+
+    from tests.orchestration.test_identity_proof_binding import BINDING
+
+    flow, story, evaluation, plan, spec, claim, execution_id = await _story_graph(session)
+    document = deepcopy(plan.plan_document)
+    document["nodes"][0]["operational_release_binding"] = {**BINDING, "repository": REPO, "proof_phase": "stage.identity-proof"}
+    plan.plan_document = document
+    verification = _verification(flow, story, claim, execution_id)
+    receipt = verification.detail["deployment_receipt"]
+    receipt["targets"] = [dict(account_id="123456789012", region="us-east-1", resource_kind="eks-namespace", resource_id="cluster/ns")]
+    component = receipt["components"][0]
+    component.update(component="gateway-backend", migration_head="test-migration", tick_digest=component["image_digest"], door_probe_path=None)
+    session.add(verification)
+    await session.flush()
+    (source,) = await sources_for(session, evaluation, plan, spec)
+    assert source["identity_proof_artifact_target"] == dict(account_id="123456789012", region="us-east-1", environment="dev")
+    assert source["deployment_receipt_key"] == "operations-runtime:1:1"
+
+
 async def test_operations_predecessor_needs_exactly_one_agreed_deployment(session):
     flow, story, evaluation, plan, spec, claim, execution_id = await _story_graph(session)
     with pytest.raises(CycleBlockedError, match="predecessor_deployment_receipt_missing"):

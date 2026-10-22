@@ -420,33 +420,56 @@ class RepositoryEvidenceProvider(WorkflowProvider):
                 workflow.path == ".github/workflows/security-scan.yml" and producer is not None and bound_run is not None,
                 "s3_artifacts_require_bound_scan_target",
             )
-        artifacts = [] if s3_artifacts else await self.pages(binding, f"/repos/{binding.repo}/actions/runs/{run_id}/artifacts", "artifacts")
+        proof_transport = document.get("env", {}).get("ADP_IDENTITY_PROOF_EVIDENCE_STORE", "github-artifact")
+        require(proof_transport in {"github-artifact", "s3-oidc-v1"}, "artifact_transport_unknown")
+        artifacts = None
         artifact_receipts, outcomes, archives = [], [], {}
         for expected in workflow.artifacts:
             # An attempt suffix prevents a rerun reusing a prior attempt's archive.
             name = expected.name.replace("{run_id}", str(run_id)).replace("{run_attempt}", str(attempt))
             artifact_ref = None
-            if s3_artifacts:
+            s3_proof = proof_transport == "s3-oidc-v1" and expected.name == "atlassian-stage-{run_id}-{run_attempt}"
+            if s3_artifacts or s3_proof:
                 from deployment_evidence.store import EvidenceStore
 
-                names = {
-                    f"adp-repository-scan-{attempt}": "scan",
-                    f"adp-repository-scan-cleanup-{attempt}": "cleanup",
-                    f"security-reconciliation-{attempt}": "reconciliation",
-                }
-                require(name in names, "s3_artifact_name_unknown")
+                if s3_proof:
+                    from .repository_evaluation_contract import IdentityProofArtifactTarget
+
+                    require(
+                        workflow.path == ".github/workflows/gateway-deploy.yml"
+                        and operation_run is not None
+                        and expected.path == "atlassian-stage-summary.json"
+                        and expected.bind_workflow_provenance
+                        and {"Build and Deploy Backend", "identity-proof"}.issubset(workflow.required_jobs),
+                        "s3_identity_proof_requires_bound_operation",
+                    )
+                    try:
+                        target = IdentityProofArtifactTarget.model_validate(operation_source.get("identity_proof_artifact_target"))
+                    except ValueError:
+                        raise CycleBlockedError("identity_proof_artifact_target_changed") from None
+                    account, environment, region = target.account_id, target.environment, target.region
+                    archive_name = "identity-proof"
+                else:
+                    names = {
+                        f"adp-repository-scan-{attempt}": "scan",
+                        f"adp-repository-scan-cleanup-{attempt}": "cleanup",
+                        f"security-reconciliation-{attempt}": "reconciliation",
+                    }
+                    require(name in names, "s3_artifact_name_unknown")
+                    account, environment, region = producer.target.account_id, producer.inputs.get("environment", "dev"), producer.target.region
+                    archive_name = names[name]
                 try:
                     result = await asyncio.to_thread(
                         (self.evidence_store or EvidenceStore()).read_archive,
-                        account=producer.target.account_id,
-                        environment=producer.inputs.get("environment", "dev"),
-                        region=producer.target.region,
+                        account=account,
+                        environment=environment,
+                        region=region,
                         repository=binding.repo,
                         repository_id=binding.provider_repository_id,
                         run_id=run_id,
                         attempt=attempt,
                         kind="repository-artifact",
-                        name=names[name],
+                        name=archive_name,
                         workflow_path=workflow.path,
                         workflow_revision=expected_head,
                         source_revision=source,
@@ -457,6 +480,8 @@ class RepositoryEvidenceProvider(WorkflowProvider):
                 content, signed_digest, artifact_ref = result
                 artifact = {"id": None, "digest": "sha256:" + signed_digest}
             else:
+                if artifacts is None:
+                    artifacts = await self.pages(binding, f"/repos/{binding.repo}/actions/runs/{run_id}/artifacts", "artifacts")
                 matches = [artifact for artifact in artifacts if artifact.get("name") == name and artifact.get("expired") is False]
                 require(len(matches) == 1, "artifact_missing_or_ambiguous")
                 artifact = matches[0]

@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -15,7 +16,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 # Workflows stage this module beside this script from the workflow revision,
 # independently of the application source selected for deployment.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from deployment_evidence.store import MAX_PAYLOAD, MAX_SCAN_ARCHIVE, audience, bucket_name, envelope, object_key
+from deployment_evidence.store import MAX_PAYLOAD, MAX_SCAN_ARCHIVE, REPOSITORY_ARTIFACT_WORKFLOWS, audience, bucket_name, envelope, object_key
 
 
 def publish_archive(env, path, name, *, aws, request_token):
@@ -32,10 +33,25 @@ def publish_archive(env, path, name, *, aws, request_token):
         or sum(p.stat().st_size for p in files) > 32 * 1024 * 1024
     ):
         raise ValueError("archive contents exceed bounds")
-    if env["GITHUB_WORKFLOW_REF"] != env["GITHUB_REPOSITORY"] + "/.github/workflows/security-scan.yml@refs/heads/main":
-        raise ValueError("repository evidence requires the main security scan workflow")
-    source = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-    if source != env["EXPECTED_SOURCE_REVISION"]:
+    workflow = REPOSITORY_ARTIFACT_WORKFLOWS.get(name)
+    if workflow is None or env["GITHUB_WORKFLOW_REF"] != env["GITHUB_REPOSITORY"] + "/" + workflow + "@refs/heads/main":
+        raise ValueError("repository evidence requires its maintained main workflow")
+    checkout = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    source = env["EXPECTED_SOURCE_REVISION"]
+    if name == "identity-proof":
+        if (
+            re.fullmatch(r"[0-9a-f]{40}", source) is None
+            or checkout != env["ADP_WORKFLOW_REVISION"]
+            or env.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
+            or env.get("PROOF_PHASE") != "stage.identity-proof"
+            or env.get("ENVIRONMENT") != "dev"
+            or env.get("GATEWAY_REVISION") != source
+            or not path.is_file()
+            or path.name != "atlassian-stage-summary.json"
+        ):
+            raise ValueError("Identity proof publication context mismatch")
+        subprocess.check_call(["git", "merge-base", "--is-ancestor", source, checkout])
+    elif checkout != source:
         raise ValueError("repository evidence checkout mismatch")
     bucket = bucket_name(env["ACCOUNT_ID"], env["ENVIRONMENT"])
     base = object_key(int(env["GITHUB_REPOSITORY_ID"]), int(env["GITHUB_RUN_ID"]), int(env["GITHUB_RUN_ATTEMPT"]), "repository-artifact", name)
@@ -76,7 +92,7 @@ def publish_archive(env, path, name, *, aws, request_token):
             run_id=int(env["GITHUB_RUN_ID"]),
             run_attempt=int(env["GITHUB_RUN_ATTEMPT"]),
             account_id=env["ACCOUNT_ID"],
-            workflow_path=".github/workflows/security-scan.yml",
+            workflow_path=workflow,
             workflow_revision=env["ADP_WORKFLOW_REVISION"],
             source_revision=source,
             component=name,

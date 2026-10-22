@@ -1054,6 +1054,94 @@ async def test_operation_evaluation_reads_receipted_run_when_main_advanced(evide
     assert receipt["deployments"][0]["deployment_receipt_key"] == "operations-runtime:10:2"
 
 
+@pytest.mark.parametrize("failure", [None, "missing", "digest", "predicate", "source", "attempt", "target", "jobs", "workflow", "rerun"])
+async def test_identity_proof_reads_only_signed_s3_evidence_for_the_bound_runtime(evidence, failure):
+    from src.orchestration.repository_evaluation_contract import WorkflowReceipt
+
+    operation_workflow_case(evidence)
+    path = ".github/workflows/gateway-deploy.yml"
+    definition = b"on:\n  workflow_dispatch:\nenv:\n  ADP_IDENTITY_PROOF_EVIDENCE_STORE: s3-oidc-v1\njobs: {}\n"
+    evidence.responses["/repos/o/r/contents/" + path] = dict(
+        type="file",
+        encoding="base64",
+        size=len(definition),
+        content=base64.b64encode(definition).decode(),
+        sha=hashlib.sha1(b"blob " + str(len(definition)).encode() + b"\0" + definition).hexdigest(),
+    )
+    evidence.responses["/repos/o/r/actions/runs/10"]["path"] = path
+    jobs = evidence.responses["/repos/o/r/actions/runs/10/attempts/2/jobs"]["jobs"]
+    jobs[0]["name"], jobs[1]["name"] = "Build and Deploy Backend", "identity-proof"
+    workflow = evidence.spec.workflows[0].model_copy(update={"path": path, "required_jobs": [job["name"] for job in jobs]})
+    evidence.source["identity_proof_artifact_target"] = dict(account_id="123456789012", region="us-east-1", environment="dev")
+    evidence.source["components"] = ["gateway-backend"]
+    if failure == "target":
+        evidence.source.pop("identity_proof_artifact_target")
+    if failure == "jobs":
+        workflow = workflow.model_copy(update={"required_jobs": ["Build and Deploy Backend"]})
+    if failure == "workflow":
+        other = ".github/workflows/other.yml"
+        evidence.responses["/repos/o/r/contents/" + other] = evidence.responses["/repos/o/r/contents/" + path]
+        evidence.responses["/repos/o/r/actions/runs/10"]["path"] = other
+        workflow = workflow.model_copy(update={"path": other})
+    if failure == "predicate":
+        evidence.document["coverage"] = False
+    if failure == "source":
+        evidence.document["source_revision"] = "e" * 40
+    if failure == "attempt":
+        evidence.document["run_attempt"] = "1"
+    atlassian_observer_archive(evidence)
+    calls = []
+
+    def read_archive(**kwargs):
+        calls.append(kwargs)
+        if failure == "missing":
+            return None
+        if failure == "rerun":
+            evidence.responses["/repos/o/r/actions/runs/10"]["run_attempt"] = 3
+        digest = "0" * 64 if failure == "digest" else hashlib.sha256(evidence.binary).hexdigest()
+        return evidence.binary, digest, "s3://evidence/identity-proof.json?versionId=v1"
+
+    def transport(request):
+        assert "/artifacts" not in request.url.path
+        return httpx.Response(200, json=evidence.responses[request.url.path])
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
+        provider = RepositoryEvidenceProvider(client=client, clock=lambda: evidence.now, evidence_store=SimpleNamespace(read_archive=read_archive))
+        provider.token = AsyncMock(return_value="test-read-only-token")
+        call = provider.workflow(
+            SimpleNamespace(repo="o/r", provider_repository_id=123),
+            workflow,
+            revisions={evidence.source["address"]: "b" * 40},
+            max_age_seconds=3600,
+            operation_source=evidence.source,
+        )
+        if failure not in {None, "predicate"}:
+            with pytest.raises(CycleBlockedError):
+                await call
+        else:
+            result = await call
+            WorkflowReceipt.model_validate(result)
+            assert result["artifacts"][0]["artifact_id"] is None
+            assert result["artifacts"][0]["artifact_ref"].endswith("versionId=v1")
+            assert result["criteria"][0]["passed"] is (failure != "predicate")
+            assert calls == [
+                dict(
+                    account="123456789012",
+                    environment="dev",
+                    region="us-east-1",
+                    repository="o/r",
+                    repository_id=123,
+                    run_id=10,
+                    attempt=2,
+                    kind="repository-artifact",
+                    name="identity-proof",
+                    workflow_path=path,
+                    workflow_revision="f" * 40,
+                    source_revision="b" * 40,
+                )
+            ]
+
+
 @pytest.mark.parametrize(
     "changes",
     [

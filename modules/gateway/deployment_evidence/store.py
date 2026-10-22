@@ -51,6 +51,12 @@ RELEASE_COMPONENTS = frozenset(
         "knowledge-door",
     }
 )
+REPOSITORY_ARTIFACT_WORKFLOWS = {
+    "scan": ".github/workflows/security-scan.yml",
+    "cleanup": ".github/workflows/security-scan.yml",
+    "reconciliation": ".github/workflows/security-scan.yml",
+    "identity-proof": ".github/workflows/gateway-deploy.yml",
+}
 
 
 def bucket_name(account, environment):
@@ -69,7 +75,7 @@ def object_key(repository_id, run_id, attempt, kind, name):
         if name not in RELEASE_COMPONENTS:
             raise ValueError("unsupported release component")
     elif kind == "repository-artifact":
-        if name not in {"scan", "cleanup", "reconciliation"}:
+        if name not in REPOSITORY_ARTIFACT_WORKFLOWS:
             raise ValueError("unsupported repository artifact")
     else:
         raise ValueError("unsupported evidence kind")
@@ -141,7 +147,11 @@ class EvidenceStore:
         """Authenticate the descriptor before reading its exact archive version."""
         import boto3
 
-        if expected.get("kind") != "repository-artifact" or expected.get("workflow_path") != ".github/workflows/security-scan.yml":
+        if (
+            expected.get("kind") != "repository-artifact"
+            or expected.get("name") not in REPOSITORY_ARTIFACT_WORKFLOWS
+            or expected.get("workflow_path") != REPOSITORY_ARTIFACT_WORKFLOWS[expected["name"]]
+        ):
             raise ValueError("unsupported repository archive")
         result = self.read(**expected)
         if result is None:
