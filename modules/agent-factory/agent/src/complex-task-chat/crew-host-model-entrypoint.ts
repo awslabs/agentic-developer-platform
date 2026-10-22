@@ -83,24 +83,6 @@ export function verifyCrewHostModelProfile(home: string, modelId: string) {
   return agent.model;
 }
 
-export const DELIVERED_TOKEN_WAIT_MS = 60_000;
-
-/**
- * Wait until the gateway's pushed model token is readable (the handoff delivers it), polling every
- * 500 ms up to {@link DELIVERED_TOKEN_WAIT_MS}. Returns the wait in ms, or `undefined` at the bound.
- */
-export async function waitForDeliveredToken(expiresAt: () => Promise<number | undefined>,
-  boundMs = DELIVERED_TOKEN_WAIT_MS, intervalMs = 500, sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))) {
-  const started = Date.now();
-  for (;;) {
-    let readable = false;
-    try { readable = typeof await expiresAt() === 'number'; } catch { readable = false; }
-    if (readable) return Date.now() - started;
-    if (Date.now() - started >= boundMs) return undefined;
-    await sleep(intervalMs);
-  }
-}
-
 export async function startCrewHostModel(options: {
   config?: () => ReturnType<typeof currentCrewHostModel>;
   credentials?: ReturnType<typeof defaultProvider>;
@@ -111,8 +93,6 @@ export async function startCrewHostModel(options: {
   renderTools?: (home: string, shim: CrewToolsServer) => Promise<void>;
   probeBackend?: typeof probeClaudeBackend;
   report?: (line: string) => void;
-  /** Resolves to the wait in ms once a model token is readable, or `undefined` at the bound. */
-  awaitDeliveredToken?: (expiresAt: () => Promise<number | undefined>) => Promise<number | undefined>;
 } = {}) {
   const config = options.config ?? currentCrewHostModel;
   const initial = config();
@@ -130,7 +110,11 @@ export async function startCrewHostModel(options: {
   // synchronously: `() => Promise.resolve(read())` evaluated `read()` before any promise existed,
   // so the route's `.catch` never saw the throw. On dev 2026-10-22 (#8223 cause 55) every model
   // call failed locally in 5 ms once the pushed 60 s token expired, because the freshness check
-  // that should have fallen back to a refresh threw instead and the refresh never ran.
+  // that should have fallen back to a refresh threw instead and the refresh never ran. Note the
+  // gateway pushes a token only on the owner's handoff and on host-initiated refreshes, never at
+  // boot: Kiro Crew must start at once (its `kirocrew token` backs the dashboard mint — dev
+  // 2026-10-22 18:16, a 60 s wait here made "Open my EC2 Crew" fail with crew_mint_unavailable),
+  // and the first call's refresh is what delivers the first token.
   const modelToken = async () => currentCrewModelToken(currentRun(), currentCrewHostAuthority().generation);
   // Lets a host call skip the refresh round trip while the pushed token is still fresh (#8223 Dev Box tool latency).
   const modelTokenExpiresAt = async () => currentCrewModelTokenExpiry(currentRun(), currentCrewHostAuthority().generation);
@@ -145,15 +129,6 @@ export async function startCrewHostModel(options: {
     // now that the adapter's address and secret exist for this boot and this run.
     await (options.renderTools ?? renderCrewToolsServer)('/mnt/crew', crewHostToolsServer(adapter, initial.runId));
     currentRun();
-    // The gateway pushes the first model token when it binds this host (handoff). Kiro Crew probes
-    // the ADP tools shim within seconds of starting and quarantines it after three failures, so on
-    // dev 2026-10-22 `adp-tools` was quarantined at every boot: the probes ran before the push.
-    // Wait (bounded) for the delivered token before Crew starts; starting anyway after the bound
-    // keeps a slow handoff from blocking the owner's dashboard.
-    const delivered = await (options.awaitDeliveredToken ?? waitForDeliveredToken)(modelTokenExpiresAt);
-    (options.report ?? (text => process.stderr.write(`${text}\n`)))(delivered
-      ? `Crew host model: model token delivered after ${delivered} ms`
-      : `Crew host model: no model token within ${DELIVERED_TOKEN_WAIT_MS} ms; starting Kiro Crew anyway`);
     const environment: NodeJS.ProcessEnv = {
       HOME: '/mnt/crew', KIROCREW_HOME: '/mnt/crew',
       // host/ first: the Claude agent adapter is a `#!/usr/bin/env node` script and the guest has no
