@@ -5,6 +5,7 @@ run-name: ${{ inputs.adp_correlation && format('ADP deployment {0}', inputs.adp_
 on:
   push:
     paths:
+      - 'contracts/**'
       - 'modules/gateway/src/**'
       - 'modules/gateway/deployment_evidence/**'
       - 'modules/gateway/cli/**'
@@ -184,7 +185,7 @@ jobs:
           FRONTEND=false
           MIGRATIONS=false
           BUDGET_LAMBDAS=false
-          if echo "$CHANGED" | grep -qE '^(modules/gateway/src/|modules/gateway/deployment_evidence/|modules/gateway/cli/|modules/gateway/Dockerfile|modules/gateway/k8s/|modules/gateway/scripts/(migrate-before-rollout|sync-gateway-engine|sync-gateway-writers|apply-gateway-deployment)\.py|modules/gateway/scripts/stage-contracts\.sh$|modules/insights/(projection|results)\.py$|modules/harness/jobs/harness_jobs/identity\.py$)'; then
+          if echo "$CHANGED" | grep -qE '^(contracts/|modules/gateway/src/|modules/gateway/deployment_evidence/|modules/gateway/cli/|modules/gateway/Dockerfile|modules/gateway/k8s/|modules/gateway/scripts/(migrate-before-rollout|sync-gateway-engine|sync-gateway-writers|apply-gateway-deployment)\.py|modules/gateway/scripts/stage-contracts\.sh$|modules/insights/(projection|results)\.py$|modules/harness/jobs/harness_jobs/identity\.py$)'; then
             BACKEND=true
           fi
           if echo "$CHANGED" | grep -qE '^modules/gateway/frontend/'; then

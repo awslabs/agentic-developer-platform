@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 from sqlalchemy import select
 
-from .evaluation_contract import models
+from .evaluation_contract import MULTI_REPOSITORY_SCHEMA, EvaluationVersionError, models
 from .evaluation_evidence import EvaluationEvidenceError, EvaluationExpectation, evidence_summary, specification_hash
 from .evaluation_plan import (
     accepted_evaluation,
@@ -157,6 +157,7 @@ class EvaluationServices:
         accepted = await accepted_evaluation(session, node)
         require(accepted is not None, "evaluation_specification_removed")
         plan, spec, address = accepted
+        require(spec.evidence_schema != MULTI_REPOSITORY_SCHEMA, "evaluation_adapter_unavailable")
         require(plan.version == context.identity.accepted_plan_version, "evaluation_plan_changed")
         request = await self.request(session, context)
         require(request.detail["specification_hash"] == specification_hash(spec), "evaluation_specification_changed")
@@ -221,6 +222,7 @@ class EvaluationServices:
                 accepted = await accepted_evaluation(session, evaluation)
                 require(accepted is not None, "evaluation_specification_missing")
                 plan, spec, address = accepted
+                require(spec.evidence_schema != MULTI_REPOSITORY_SCHEMA, "evaluation_adapter_unavailable")
                 if spec.evidence_schema == "repository-evaluation/v1":
                     # The native read-only observer consumes merged-code receipts
                     # independently; it must not inherit a deployment claim.
@@ -276,6 +278,7 @@ class EvaluationServices:
         accepted = await accepted_evaluation(session, node)
         require(accepted is not None, "evaluation_specification_removed")
         plan, spec, address = accepted
+        require(spec.evidence_schema != MULTI_REPOSITORY_SCHEMA, "evaluation_adapter_unavailable")
         require(
             plan.version == context.identity.accepted_plan_version and specification_hash(spec) == snapshot["specification_hash"],
             "evaluation_plan_changed",
@@ -507,6 +510,8 @@ class EvaluationController:
             async with self.services.factory() as session:
                 node = await self.services.node(session, context)
                 accepted = await accepted_evaluation(session, node) if node.kind == "eval" else None
+            if accepted is not None and accepted[1].evidence_schema == MULTI_REPOSITORY_SCHEMA:
+                raise CycleBlockedError("evaluation_adapter_unavailable")
             if accepted is not None and getattr(accepted[1], "producer", None) is not None:
                 return await self.repository_producer.observe(context)
             return await (self.services.story(context) if node.kind == "story" else self.services.evaluate(context))
@@ -514,6 +519,8 @@ class EvaluationController:
             return EvaluationObservation(ObservationKind.BLOCKED, block=block(error.reason.value, BlockCode.HUMAN_INPUT_REQUIRED))
         except CycleBlockedError as error:
             return EvaluationObservation(ObservationKind.BLOCKED, block=block(error.reason, error.code))
+        except EvaluationVersionError as error:
+            return EvaluationObservation(ObservationKind.BLOCKED, block=block(str(error)))
         except Exception:
             return EvaluationObservation(ObservationKind.BLOCKED, block=block("evaluation_evidence_unverifiable", BlockCode.PROVIDER_UNAVAILABLE))
 

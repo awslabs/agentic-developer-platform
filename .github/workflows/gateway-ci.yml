@@ -145,6 +145,7 @@ on:
       - main
   push:
     paths:
+      - 'contracts/**'
       - 'tests/e2e/new_ui/product_fixture_provider.py'
       - 'tests/unit/test_product_browser_provider.py'
       - 'platform/scripts/adversarial-test-assert.py'

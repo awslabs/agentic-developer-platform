@@ -13,6 +13,7 @@ from sqlalchemy.exc import DBAPIError
 from .compile import ApprovalContext
 from .dispatch import graph_address
 from .evaluation_authority import evaluation_inputs
+from .evaluation_contract import MULTI_REPOSITORY_SCHEMA
 from .execution_policy import _STAMPED_FIELDS, Action, ExecutionPolicy, stamp_policy
 from .models import OrchestrationAcceptedPlan, OrchestrationDecision, OrchestrationEdge, OrchestrationFlow, OrchestrationNode
 from .repository_evaluation_contract import canonical, harness_digest, native_specification
@@ -178,6 +179,9 @@ async def current_target(session, *, flow_id, actor, request, lock=False):
 
 
 async def preview_evaluation(session, *, flow_id, actor: ApprovalContext, request: EvaluationAcceptanceRequest, lock=False):
+    version = request.specification.get("evidence_schema")
+    require(version != MULTI_REPOSITORY_SCHEMA, "evaluation_adapter_unavailable")
+    require(not isinstance(version, str) or not version.startswith("multi-repository-evaluation/"), "evaluation_contract_version_unsupported")
     flow, plan, node = await current_target(session, flow_id=flow_id, actor=actor, request=request, lock=lock)
     require(flow.state in {"pending", "running"}, "flow_not_active")
     require(node.state in {"pending", "ready"}, "evaluation_not_pending")
@@ -186,6 +190,11 @@ async def preview_evaluation(session, *, flow_id, actor: ApprovalContext, reques
     nodes = [row for row in (plan.plan_document or {}).get("nodes", []) if row.get("address") == address]
     require(len(nodes) == 1 and {key: nodes[0].get(key) for key in node_scope(node)} == node_scope(node), "accepted_node_changed")
     original = nodes[0].get("evaluation")
+    require(original is None or original.get("evidence_schema") != MULTI_REPOSITORY_SCHEMA, "evaluation_adapter_unavailable")
+    require(
+        original is None or not str(original.get("evidence_schema", "")).startswith("multi-repository-evaluation/"),
+        "evaluation_contract_version_unsupported",
+    )
     require(
         original is None or original.get("evidence_schema") in {"repository-evaluation/v1", "cli-live-evaluation/v1", "workflow-evaluation/v1"},
         "live_contract_cannot_be_replaced",

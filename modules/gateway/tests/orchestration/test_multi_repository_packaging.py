@@ -1,0 +1,56 @@
+"""Offline build selection and staging for the shared evaluation contract."""
+
+import fnmatch
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[4]
+
+
+def test_contract_only_changes_select_gateway_and_worker_builds():
+    contract_path = "contracts/multi-repository-evaluation/v1/models.py"
+    for name, event in (
+        ("gateway-ci.yml", "pull_request"),
+        ("gateway-ci.yml", "push"),
+        ("gateway-deploy.yml", "push"),
+        ("agent-worker-image.yml", "pull_request"),
+        ("agent-worker-image.yml", "push"),
+    ):
+        document = yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
+        patterns = document[True][event]["paths"]
+        assert any(fnmatch.fnmatchcase(contract_path, pattern) for pattern in patterns), (name, event)
+    deployment = (ROOT / ".github/workflows/gateway-deploy.yml").read_text()
+    backend_filter = re.search(r"grep -qE \'([^\']+)\'; then\n\s+BACKEND=true", deployment)
+    assert backend_filter is not None
+    assert re.search(backend_filter.group(1), contract_path)
+    assert not re.search(backend_filter.group(1), "docs/architecture.md")
+
+
+def test_gateway_staging_copies_shared_validator_and_fixture(tmp_path):
+    repo = tmp_path / "repo"
+    scripts = repo / "modules/gateway/scripts"
+    scripts.mkdir(parents=True)
+    shutil.copyfile(ROOT / "modules/gateway/scripts/stage-contracts.sh", scripts / "stage-contracts.sh")
+    for name in ("orchestration-review", "orchestration-evaluation", "multi-repository-evaluation"):
+        shutil.copytree(ROOT / "contracts" / name, repo / "contracts" / name)
+    for source in ("projection.py", "results.py"):
+        destination = repo / "modules/insights" / source
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / "modules/insights" / source, destination)
+    identity = repo / "modules/harness/jobs/harness_jobs/identity.py"
+    identity.parent.mkdir(parents=True)
+    identity.write_text("")
+    (repo / "modules/agent-factory/rules/personas").mkdir(parents=True)
+    script = scripts / "stage-contracts.sh"
+    subprocess.run(["bash", str(script)], check=True, capture_output=True, text=True)
+    for name in ("models.py", "evaluation-receipt.golden.json"):
+        relative = Path("multi-repository-evaluation/v1") / name
+        assert (repo / "modules/gateway/contracts" / relative).read_bytes() == (repo / "contracts" / relative).read_bytes()
+    (repo / "contracts/multi-repository-evaluation/v1/evaluation-receipt.golden.json").unlink()
+    failed = subprocess.run(["bash", str(script)], capture_output=True, text=True)
+    assert failed.returncode != 0
+    assert "incomplete multi-repository-evaluation" in failed.stderr

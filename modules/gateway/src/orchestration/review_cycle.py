@@ -84,6 +84,11 @@ def block(reason: str, code: BlockCode = BlockCode.DEPENDENCY_UNSATISFIED) -> Bl
         ),
         "protected_authority_required": "Have the platform operator restore protected execution support before resuming this flow.",
         "continuation_mode_unrecognized": "Reconcile the accepted continuation contract; no alternate authority mode will be selected.",
+        "evaluation_contract_version_unsupported": "Use a supported evaluation contract version; no older adapter will read an unknown version.",
+        "evaluation_adapter_unavailable": (
+            "The accepted evaluation version has no installed execution adapter. "
+            "Integrate the approved adapter before retrying; legacy evidence cannot substitute."
+        ),
         "merged_pr_checks_not_successful": (
             "The PR is merged but a required repository check on the merged head failed or is missing. "
             "Repair or rerun the checks on that head; the engine re-verifies and records delivery once they pass."

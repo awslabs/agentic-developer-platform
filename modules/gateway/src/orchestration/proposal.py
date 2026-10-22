@@ -1101,10 +1101,28 @@ def _check_evaluation_specs(proposal: LoopProposal, *, settled_evaluations: froz
                 violations.append(
                     Violation("evaluation_harness_mismatch", "Repository harness digest does not match the installed verifier", node.address)
                 )
+        if spec.evidence_schema in {"repository-evaluation/v1", "workflow-evaluation/v1", "multi-repository-evaluation/v1"}:
             kinds = {item.address: item.kind for item in proposal.nodes}
             parents = {edge.from_address for edge in proposal.edges if edge.to_address == node.address and kinds.get(edge.from_address) == "story"}
             if parents != {item.address for item in spec.predecessors}:
                 violations.append(Violation("evaluation_predecessor_mismatch", "Evidence must declare every direct story predecessor", node.address))
+            if spec.evidence_schema == "multi-repository-evaluation/v1":
+                if (
+                    node.repository_identity != spec.harness.repository
+                    or node.provider_repository_id != spec.harness.repository_id
+                    or node.repository_connection is None
+                    or node.repository_connection.installation_id != spec.harness.installation_id
+                ):
+                    violations.append(
+                        Violation("evaluation_harness_binding_mismatch", "Harness must match its verified repository binding", node.address)
+                    )
+                sources = {item.address: item.provider_repository_id for item in proposal.nodes}
+                if any(sources.get(item.address) != item.repository_id for item in spec.predecessors):
+                    violations.append(
+                        Violation(
+                            "evaluation_source_repository_mismatch", "Evidence source repository IDs must match bound predecessor nodes", node.address
+                        )
+                    )
         if spec.acceptance_mode == "machine":
             # Validation checks the requested authority, including an inert draft.
             # Admission still reads only the accepted execution_policy field.
@@ -1113,6 +1131,17 @@ def _check_evaluation_specs(proposal: LoopProposal, *, settled_evaluations: froz
                 violations.append(
                     Violation("evaluation_policy_mode_mismatch", "Machine evidence requires accepted policy machine mode", node.address)
                 )
+            elif spec.evidence_schema == "multi-repository-evaluation/v1":
+                if spec.harness.repository not in policy.repository_ids:
+                    violations.append(
+                        Violation("evaluation_repository_not_permitted", "Evaluation harness requires a permitted repository", node.address)
+                    )
+                if spec.environment is not None and spec.environment.connection_id not in policy.environment_connection_ids:
+                    violations.append(
+                        Violation(
+                            "evaluation_connection_not_permitted", "Evaluation target requires a permitted environment connection", node.address
+                        )
+                    )
             elif spec.runner.repository not in policy.repository_ids:
                 violations.append(
                     Violation("evaluation_repository_not_permitted", "Evaluation harness requires a permitted repository", node.address)
@@ -1221,6 +1250,7 @@ def _check_criterion_coverage(proposal: LoopProposal) -> list[Violation]:
                 if "trusted-live-observation" in node.evidence_expectations and spec.evidence_schema in {
                     "repository-evaluation/v1",
                     "workflow-evaluation/v1",
+                    "multi-repository-evaluation/v1",
                 }:
                     violations.append(
                         Violation(

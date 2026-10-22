@@ -1644,12 +1644,29 @@ async def _dispatch_one_attempt(session, node, *, config, report, scope) -> None
         return
 
     if await managed_evaluation(session, node):
+        from .evaluation_contract import MULTI_REPOSITORY_SCHEMA
         from .repository_evaluation import block_on_required_inputs, observe_repository_evaluation
 
+        accepted = await accepted_evaluation(session, node)
+        if accepted is not None and accepted[1].evidence_schema == MULTI_REPOSITORY_SCHEMA:
+            await _record_admission_refusal(
+                session,
+                node_id=node.id,
+                org_id=node.org_id,
+                flow_id=node.flow_id,
+                admission=_admission_refused(
+                    "evaluation_adapter_unavailable",
+                    owner="orchestration-owner",
+                    required_input="Enable the approved repository or deployed evaluation adapter before retrying",
+                    detail="This evaluation version has no execution adapter; legacy workers and human acceptance cannot substitute.",
+                ),
+                scope=scope,
+            )
+            report.record(node.org_id, "admission_refused")
+            return
         if await block_on_required_inputs(session, node):
             report.record(node.org_id, "undispatchable")
             return
-        accepted = await accepted_evaluation(session, node)
         if accepted is not None and accepted[1].evidence_schema in {"repository-evaluation/v1", "cli-live-evaluation/v1", "workflow-evaluation/v1"}:
             if not report._repository_evaluation_attempted:
                 report._repository_evaluation_attempted = True
@@ -1810,6 +1827,7 @@ async def _continue_stalled_execution(session, node, *, report) -> bool:
 
 async def _dispatch_one(session, node, *, config, report) -> None:
     from .admission_diagnostics import description, safe_claim_code
+    from .evaluation_contract import EvaluationVersionError
     from .policy_admission import load_in_force_policy
     from .work_claims import WorkClaimError
 
@@ -1838,6 +1856,21 @@ async def _dispatch_one(session, node, *, config, report) -> None:
         await _record_admission_refusal(session, node_id=node_id, org_id=org_id, flow_id=flow_id, admission=exc.admission, scope=scope)
         report.record(org_id, "admission_refused")
         logger.warning("orchestration admission refused node=%s reason=%s", node_id, exc.admission.block_code)
+    except EvaluationVersionError as error:
+        await _record_admission_refusal(
+            session,
+            node_id=node_id,
+            org_id=org_id,
+            flow_id=flow_id,
+            admission=_admission_refused(
+                str(error),
+                owner="orchestration-owner",
+                required_input="Supply a supported, approved evaluation version",
+                detail="Unknown evaluation versions cannot use a legacy adapter or worker.",
+            ),
+            scope=scope,
+        )
+        report.record(org_id, "admission_refused")
     except WorkClaimError as exc:
         code = safe_claim_code(exc.code)
         owner, detail, required_input = description(code)

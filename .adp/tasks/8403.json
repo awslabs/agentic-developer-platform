@@ -1,0 +1,695 @@
+{
+  "version": 2,
+  "issue": 8403,
+  "updated_at": "2026-10-22T03:08:36.915Z",
+  "node_address": "product-epic-delivery-8394/epic-8394/s01-foundation-build/mr-09",
+  "flow_id": "16f14ba1-5fe2-4b3b-9b77-0dd7bf2daf5f",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Represent every evaluation input independently",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P2",
+      "title": "Reject unrelated, missing or stale evidence",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "MR09-canonical-c1",
+        "MR09-canonical-t1"
+      ],
+      "completed": 9,
+      "total": 9
+    },
+    {
+      "id": "P3",
+      "title": "Keep existing evaluations unchanged",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P4",
+      "title": "Stage the new contract without enabling execution",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "SCN-04-c1",
+        "SCN-04-t1",
+        "AC-04-t3"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "P5",
+      "title": "Keep verification reliable across CI and repository admission",
+      "status": "done",
+      "taskIds": [
+        "MR09-ci-t1",
+        "MR09-fixture-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Define typed repository and deployed evaluation specifications with separate source and harness identities",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "contracts/multi-repository-evaluation/v1/models.py"
+      ],
+      "note": "Prior implementation preserved; contract tests pass.",
+      "planStep": {
+        "id": "P1",
+        "title": "Represent every evaluation input independently"
+      },
+      "commits": [
+        "14dd98e"
+      ],
+      "started_at": "2026-10-22T01:45:33.650Z",
+      "finished_at": "2026-10-22T01:47:45.800Z",
+      "run_id": "orch:9864bbf1-993e-5698-a5b2-368b2c728ca4",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved; contract tests pass."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Validate Product-bound A/B and independent H with unit golden specification fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_multi_repository_evaluation_contract.py"
+      ],
+      "note": "Passed in the final 87-test contract/admission run.",
+      "planStep": {
+        "id": "P1",
+        "title": "Represent every evaluation input independently"
+      },
+      "commits": [
+        "5105d6f"
+      ],
+      "started_at": "2026-10-22T01:47:45.800Z",
+      "finished_at": "2026-10-22T01:47:45.800Z",
+      "run_id": "orch:9864bbf1-993e-5698-a5b2-368b2c728ca4",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the final 87-test contract/admission run."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Connect proposal preview and flow lineage to the explicit evaluation source set",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/proposal.py"
+      ],
+      "note": "Prior implementation preserved.",
+      "planStep": {
+        "id": "P1",
+        "title": "Represent every evaluation input independently"
+      },
+      "commits": [
+        "9e7d3bb"
+      ],
+      "started_at": "2026-10-22T01:47:45.800Z",
+      "finished_at": "2026-10-22T01:52:02.812Z",
+      "run_id": "orch:9864bbf1-993e-5698-a5b2-368b2c728ca4",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run integration proposal fixture with epic C, harness H and A/B sources",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_evaluation_proposal.py"
+      ],
+      "note": "Prior completion retained. The related Product-bound contract fixture passes locally; combined MR-02 verification remains with the operator.",
+      "planStep": {
+        "id": "P1",
+        "title": "Represent every evaluation input independently"
+      },
+      "commits": [
+        "b8dcf3d"
+      ],
+      "started_at": "2026-10-22T01:52:02.812Z",
+      "finished_at": "2026-10-22T01:52:02.812Z",
+      "run_id": "orch:9864bbf1-993e-5698-a5b2-368b2c728ca4",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. The related Product-bound contract fixture passes locally; combined MR-02 verification remains with the operator."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Validate exact source sets and bind all source, harness and target revisions in a canonical digest",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "contracts/multi-repository-evaluation/v1/models.py"
+      ],
+      "note": "Canonicalization repair preserved unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject unrelated, missing or stale evidence"
+      },
+      "commits": [
+        "e8cc3a9"
+      ],
+      "started_at": "2026-10-22T01:52:02.812Z",
+      "finished_at": "2026-10-22T01:54:27.519Z",
+      "run_id": "orch:9864bbf1-993e-5698-a5b2-368b2c728ca4",
+      "attempt": 1,
+      "checkpoint_note": "Canonicalization repair preserved unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Assert independent digest vectors and receipt verification in unit fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_multi_repository_evaluation_contract.py"
+      ],
+      "note": "Golden and independent digest checks pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject unrelated, missing or stale evidence"
+      },
+      "commits": [
+        "b3ec10d"
+      ],
+      "started_at": "2026-10-22T01:54:27.519Z",
+      "finished_at": "2026-10-22T01:54:27.519Z",
+      "run_id": "orch:9864bbf1-993e-5698-a5b2-368b2c728ca4",
+      "attempt": 1,
+      "checkpoint_note": "Golden and independent digest checks pass."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject missing and extra predecessor sources in negative unit fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_multi_repository_evaluation_contract.py"
+      ],
+      "note": "Source-set refusal tests pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject unrelated, missing or stale evidence"
+      },
+      "started_at": "2026-10-22T01:54:27.519Z",
+      "finished_at": "2026-10-22T01:54:27.519Z",
+      "run_id": "orch:9864bbf1-993e-5698-a5b2-368b2c728ca4",
+      "attempt": 1,
+      "checkpoint_note": "Source-set refusal tests pass."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject duplicate source identities in negative unit fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_multi_repository_evaluation_contract.py"
+      ],
+      "note": "Duplicate source/check refusal tests pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject unrelated, missing or stale evidence"
+      },
+      "started_at": "2026-10-22T01:54:27.519Z",
+      "finished_at": "2026-10-22T01:54:27.519Z",
+      "run_id": "orch:9864bbf1-993e-5698-a5b2-368b2c728ca4",
+      "attempt": 1,
+      "checkpoint_note": "Duplicate source/check refusal tests pass."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Invalidate old evidence when an input, harness or target revision changes",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_multi_repository_evaluation_contract.py"
+      ],
+      "note": "Revision and identity invalidation tests pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject unrelated, missing or stale evidence"
+      },
+      "started_at": "2026-10-22T01:54:27.519Z",
+      "finished_at": "2026-10-22T01:54:27.519Z",
+      "run_id": "orch:9864bbf1-993e-5698-a5b2-368b2c728ca4",
+      "attempt": 1,
+      "checkpoint_note": "Revision and identity invalidation tests pass."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Wire shared receipt verification into the gateway contract validator",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/evaluation_contract.py"
+      ],
+      "note": "Prior implementation preserved; gateway validator tests pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject unrelated, missing or stale evidence"
+      },
+      "commits": [
+        "b69b256"
+      ],
+      "started_at": "2026-10-22T01:54:27.519Z",
+      "finished_at": "2026-10-22T01:55:49.797Z",
+      "run_id": "orch:9864bbf1-993e-5698-a5b2-368b2c728ca4",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved; gateway validator tests pass."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Exercise gateway validator with exact and malformed evidence fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_multi_repository_evaluation_contract.py"
+      ],
+      "note": "Positive and refusal fixtures pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject unrelated, missing or stale evidence"
+      },
+      "commits": [
+        "f4445c2"
+      ],
+      "started_at": "2026-10-22T01:55:49.797Z",
+      "finished_at": "2026-10-22T01:55:49.797Z",
+      "run_id": "orch:9864bbf1-993e-5698-a5b2-368b2c728ca4",
+      "attempt": 1,
+      "checkpoint_note": "Positive and refusal fixtures pass."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Preserve legacy schema parsing, hashing and acceptance without implicit conversion",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/evaluation_contract.py"
+      ],
+      "note": "Prior completion retained; no legacy implementation changes in this repair.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep existing evaluations unchanged"
+      },
+      "commits": [
+        "6a01255"
+      ],
+      "started_at": "2026-10-22T01:55:49.797Z",
+      "finished_at": "2026-10-22T01:57:31.516Z",
+      "run_id": "orch:9864bbf1-993e-5698-a5b2-368b2c728ca4",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no legacy implementation changes in this repair."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Compare literal legacy documents and hashes against golden regression fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_evaluation_legacy_contract_regression.py"
+      ],
+      "note": "Prior passing verification retained; golden fixtures unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep existing evaluations unchanged"
+      },
+      "commits": [
+        "abec72a"
+      ],
+      "started_at": "2026-10-22T01:57:31.516Z",
+      "finished_at": "2026-10-22T01:57:31.516Z",
+      "run_id": "orch:9864bbf1-993e-5698-a5b2-368b2c728ca4",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing verification retained; golden fixtures unchanged."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Retain version-specific legacy selection across packaged consumers",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/evaluation_contract_selfcheck.py"
+      ],
+      "note": "Prior implementation and verification retained.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep existing evaluations unchanged"
+      },
+      "commits": [
+        "83925c8"
+      ],
+      "started_at": "2026-10-22T01:57:31.516Z",
+      "finished_at": "2026-10-22T01:58:38.303Z",
+      "run_id": "orch:9864bbf1-993e-5698-a5b2-368b2c728ca4",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and verification retained."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Exercise packaged self-check and legacy contract fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_evaluation_evidence.py"
+      ],
+      "note": "Prior passing verification retained.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep existing evaluations unchanged"
+      },
+      "commits": [
+        "8eefc2d"
+      ],
+      "started_at": "2026-10-22T01:58:38.303Z",
+      "finished_at": "2026-10-22T01:58:38.303Z",
+      "run_id": "orch:9864bbf1-993e-5698-a5b2-368b2c728ca4",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing verification retained."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Recognize the new versions but explicitly refuse execution without their adapters",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/dispatch_pass.py"
+      ],
+      "note": "Production admission unchanged; refusal tests pass.",
+      "planStep": {
+        "id": "P4",
+        "title": "Stage the new contract without enabling execution"
+      },
+      "commits": [
+        "41c84c0"
+      ],
+      "started_at": "2026-10-22T01:58:38.303Z",
+      "finished_at": "2026-10-22T02:03:13.272Z",
+      "run_id": "orch:9864bbf1-993e-5698-a5b2-368b2c728ca4",
+      "attempt": 1,
+      "checkpoint_note": "Production admission unchanged; refusal tests pass."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Assert unsupported execution at admission in gateway integration tests",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_multi_repository_admission.py"
+      ],
+      "note": "Passed locally with the compatibility fixture; actual combined MR-02 assembly remains unverified here.",
+      "planStep": {
+        "id": "P4",
+        "title": "Stage the new contract without enabling execution"
+      },
+      "commits": [
+        "ecfa89c"
+      ],
+      "started_at": "2026-10-22T02:03:13.272Z",
+      "finished_at": "2026-10-22T02:03:13.272Z",
+      "run_id": "orch:9864bbf1-993e-5698-a5b2-368b2c728ca4",
+      "attempt": 1,
+      "checkpoint_note": "Passed locally with the compatibility fixture; actual combined MR-02 assembly remains unverified here."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Assert no fallback to legacy acceptance for recognized new versions",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_multi_repository_admission.py"
+      ],
+      "note": "No-fallback assertions pass without skipping test bodies.",
+      "planStep": {
+        "id": "P4",
+        "title": "Stage the new contract without enabling execution"
+      },
+      "started_at": "2026-10-22T02:03:13.272Z",
+      "finished_at": "2026-10-22T02:03:13.272Z",
+      "run_id": "orch:9864bbf1-993e-5698-a5b2-368b2c728ca4",
+      "attempt": 1,
+      "checkpoint_note": "No-fallback assertions pass without skipping test bodies."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Stage shared contracts in gateway and worker builds without enabling runtime adapters",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/evaluation_contract_selfcheck.py",
+        "modules/agent-factory/agent-worker-image/lib/contract_selfcheck.py",
+        ".github/workflows/gateway-deploy.yml",
+        ".github/workflows/agent-worker-image.yml"
+      ],
+      "note": "Prior implementation preserved; canonical contracts staged for the shard run.",
+      "planStep": {
+        "id": "P4",
+        "title": "Stage the new contract without enabling execution"
+      },
+      "commits": [
+        "d1f89a9"
+      ],
+      "started_at": "2026-10-22T02:03:13.272Z",
+      "finished_at": "2026-10-22T02:09:05.816Z",
+      "run_id": "orch:9864bbf1-993e-5698-a5b2-368b2c728ca4",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved; canonical contracts staged for the shard run."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Verify offline gateway and worker contract selection and unavailable-adapter admission",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_multi_repository_packaging.py",
+        "modules/agent-factory/agent-worker-image/tests/test_multi_repository_contract_packaging.py",
+        "modules/gateway/tests/orchestration/test_evaluation_evidence.py"
+      ],
+      "note": "Prior packaging verification retained; admission tests pass again.",
+      "planStep": {
+        "id": "P4",
+        "title": "Stage the new contract without enabling execution"
+      },
+      "commits": [
+        "48e45aa",
+        "e374b71"
+      ],
+      "started_at": "2026-10-22T02:09:05.816Z",
+      "finished_at": "2026-10-22T02:09:05.816Z",
+      "run_id": "orch:9864bbf1-993e-5698-a5b2-368b2c728ca4",
+      "attempt": 1,
+      "checkpoint_note": "Prior packaging verification retained; admission tests pass again."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run the PostgreSQL-backed gateway evaluation and admission suite on the final revision",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_evaluation_controller.py",
+        "modules/gateway/tests/orchestration/test_evaluation_acceptance.py",
+        "modules/gateway/tests/orchestration/test_evaluation_proposal.py"
+      ],
+      "note": "Prior 290-pass, zero-skip verification retained. This turn ran affected suites rather than repeating all nine; required published-head CI remains pending.",
+      "planStep": {
+        "id": "P4",
+        "title": "Stage the new contract without enabling execution"
+      },
+      "started_at": "2026-10-22T02:27:58.394Z",
+      "finished_at": "2026-10-22T02:27:58.394Z",
+      "run_id": "b63f0291-8235-50f2-bc12-b8a13407cc4d",
+      "attempt": 1,
+      "checkpoint_note": "Prior 290-pass, zero-skip verification retained. This turn ran affected suites rather than repeating all nine; required published-head CI remains pending."
+    },
+    {
+      "id": "MR09-canonical-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Make hashing and receipt verification agree on set order and display-only harness names",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "contracts/multi-repository-evaluation/v1/models.py"
+      ],
+      "note": "Published repair preserved unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject unrelated, missing or stale evidence"
+      },
+      "started_at": "2026-10-22T02:27:58.394Z",
+      "finished_at": "2026-10-22T02:27:58.394Z",
+      "run_id": "b63f0291-8235-50f2-bc12-b8a13407cc4d",
+      "attempt": 1,
+      "checkpoint_note": "Published repair preserved unchanged."
+    },
+    {
+      "id": "MR09-canonical-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Prove order-independent evidence identity without weakening duplicate or pin invalidation",
+      "status": "done",
+      "covers": [
+        "MR09-canonical-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_multi_repository_evaluation_contract.py"
+      ],
+      "note": "All canonicalization regression cases pass in the final contract/admission run.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject unrelated, missing or stale evidence"
+      },
+      "started_at": "2026-10-22T02:27:58.394Z",
+      "finished_at": "2026-10-22T02:27:58.394Z",
+      "run_id": "b63f0291-8235-50f2-bc12-b8a13407cc4d",
+      "attempt": 1,
+      "checkpoint_note": "All canonicalization regression cases pass in the final contract/admission run."
+    },
+    {
+      "id": "MR09-ci-t1",
+      "kind": "test",
+      "criterion": "required-checks",
+      "title": "Remove the budget-mutation timing race while preserving fail-closed safety assertions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/budget/test_metering_mutation_gates.py"
+      ],
+      "note": "Controlled admission delay reproduced the exact lock-timeout failure before repair and passed afterward. Mutation-gate and repository-provider suites passed 127 tests. Production timeout and gates unchanged.",
+      "planStep": {
+        "id": "P5",
+        "title": "Keep verification reliable across CI and repository admission"
+      },
+      "started_at": "2026-10-22T03:08:36.915Z",
+      "finished_at": "2026-10-22T03:08:36.915Z",
+      "run_id": "b63f0291-8235-50f2-bc12-b8a13407cc4d",
+      "attempt": 1,
+      "checkpoint_note": "Controlled admission delay reproduced the exact lock-timeout failure before repair and passed afterward. Mutation-gate and repository-provider suites passed 127 tests. Production timeout and gates unchanged."
+    },
+    {
+      "id": "MR09-fixture-t1",
+      "kind": "test",
+      "criterion": "AC-01/AC-04",
+      "title": "Supply narrowly verified repository fixtures for the seven evaluation acceptance cases",
+      "status": "done",
+      "covers": [
+        "SCN-01-t1",
+        "AC-04-t1",
+        "AC-04-t2"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_multi_repository_admission.py",
+        "modules/gateway/tests/orchestration/test_multi_repository_evaluation_contract.py"
+      ],
+      "note": "Fixture repair completed against the operator-supplied interface; 87 current-branch tests pass. A supplied-interface stand-in verified two allowed mappings and seven refusals. Actual combined MR-02 execution remains with the operator.",
+      "planStep": {
+        "id": "P5",
+        "title": "Keep verification reliable across CI and repository admission"
+      },
+      "started_at": "2026-10-22T03:08:36.915Z",
+      "finished_at": "2026-10-22T03:08:36.915Z",
+      "run_id": "b63f0291-8235-50f2-bc12-b8a13407cc4d",
+      "attempt": 1,
+      "checkpoint_note": "Fixture repair completed against the operator-supplied interface; 87 current-branch tests pass. A supplied-interface stand-in verified two allowed mappings and seven refusals. Actual combined MR-02 execution remains with the operator."
+    }
+  ]
+}
