@@ -1,7 +1,9 @@
 """Read the READY gateway target schemas used for provisioning and authorization."""
 
+import copy
 import os
 import re
+import time
 
 import boto3
 import yaml
@@ -61,11 +63,35 @@ def openapi_tool_schema(path: dict, action: dict) -> dict | None:
     return schema
 
 
+# The catalogue is read from the AgentCore control plane (list_gateways, get_gateway,
+# list_gateway_targets and one get_gateway_target per READY target: ~10 calls, ~1 s on dev).
+# The façade asks the gateway to authorize every tool listing and every tool call, and each
+# authorization rebuilt the catalogue, so ~1 s of every Dev Box tool step was spent here
+# (#8223 Dev Box tool latency). Targets change only on a tools deploy, so one process keeps
+# the last good read for a short while; a failed read is never kept.
+CATALOGUE_TTL_SECONDS = 120
+_catalogue_cache: dict[str, tuple[float, dict]] = {}
+
+
+def invalidate_catalogue_cache() -> None:
+    _catalogue_cache.clear()
+
+
 def gateway_catalogue() -> dict:
-    """Read tools from the configured gateway's control-plane target schemas."""
+    """Read tools from the configured gateway's control-plane target schemas (cached briefly per process)."""
     role = os.environ.get("ADP_TOOLS_GATEWAY_ROLE_ARN")
     if not role:
         raise HTTPException(503, "tool catalogue unavailable")
+    cached = _catalogue_cache.get(role)
+    now = time.monotonic()
+    if cached is not None and now - cached[0] < CATALOGUE_TTL_SECONDS:
+        return copy.deepcopy(cached[1])
+    catalogue = _read_gateway_catalogue(role)
+    _catalogue_cache[role] = (now, copy.deepcopy(catalogue))
+    return catalogue
+
+
+def _read_gateway_catalogue(role: str) -> dict:
     try:
         control = boto3.client("bedrock-agentcore-control")
         gateways = control.get_paginator("list_gateways").paginate()

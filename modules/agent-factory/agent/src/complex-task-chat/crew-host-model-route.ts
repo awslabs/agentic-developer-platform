@@ -13,8 +13,17 @@ export type CrewHostRouteOptions = {
   currentRun: () => string;
   credentials: () => Promise<Credentials>;
   modelToken: () => Promise<string>;
+  /** Unix seconds the delivered model token expires, when the host can read it (#8223 Dev Box tool latency). */
+  modelTokenExpiresAt?: () => Promise<number | undefined>;
   send?: typeof fetch;
 };
+
+/**
+ * A tools relay skips the token-refresh round trip while the delivered token is still good for this
+ * long. Every tool step paid a refresh (~0.6 s through API Gateway) although the gateway pushes a
+ * 60 s token on each refresh and the model path renews it every 30 s anyway.
+ */
+export const TOOLS_TOKEN_REFRESH_MARGIN_SECONDS = 20;
 
 /** The approved Regional API Gateway stage URL for this run, or a refusal; shared by every host route. */
 function approvedHostRoute(options: CrewHostRouteOptions): URL {
@@ -55,16 +64,21 @@ export async function invokeCrewHostTools(options: CrewHostRouteOptions, method:
   const signer = new SignatureV4({ credentials, region: options.region, service: 'execute-api',
     sha256: Hash.bind(null, 'sha256') });
   const stage = url.pathname.replace(/\/$/, '');
-  const refreshPath = `${stage}/agent/crew/model-token/refresh`;
-  const refresh = await signer.sign({ method: 'POST', protocol: 'https:', hostname: url.hostname,
-    path: refreshPath, body: '{}',
-    headers: { host: url.hostname, 'content-type': 'application/json', 'x-agent-runid': options.runId } });
-  if (options.currentRun() !== options.runId) throw new Error('Crew host run was fenced');
-  const delivered = await (options.send ?? fetch)(`${url.origin}${refreshPath}`, {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000), headers: refresh.headers, body: '{}',
-  });
-  await delivered.body?.cancel();
-  if (delivered.status !== 204) throw new CrewHostModelRouteError(delivered.status);
+  const expiresAt = await options.modelTokenExpiresAt?.().catch(() => undefined);
+  const tokenIsFresh = typeof expiresAt === 'number' &&
+    expiresAt - Math.floor(Date.now() / 1000) >= TOOLS_TOKEN_REFRESH_MARGIN_SECONDS;
+  if (!tokenIsFresh) {
+    const refreshPath = `${stage}/agent/crew/model-token/refresh`;
+    const refresh = await signer.sign({ method: 'POST', protocol: 'https:', hostname: url.hostname,
+      path: refreshPath, body: '{}',
+      headers: { host: url.hostname, 'content-type': 'application/json', 'x-agent-runid': options.runId } });
+    if (options.currentRun() !== options.runId) throw new Error('Crew host run was fenced');
+    const delivered = await (options.send ?? fetch)(`${url.origin}${refreshPath}`, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000), headers: refresh.headers, body: '{}',
+    });
+    await delivered.body?.cancel();
+    if (delivered.status !== 204) throw new CrewHostModelRouteError(delivered.status);
+  }
   const token = await options.modelToken();
   if (!token || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token) || options.currentRun() !== options.runId) {
     throw new Error('Current Crew host identity unavailable');

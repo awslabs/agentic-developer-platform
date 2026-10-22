@@ -190,9 +190,11 @@ def test_catalogue_reads_deployed_target_schemas_and_refuses_ambiguity(monkeypat
         if name == "list_gateways"
         else SimpleNamespace(paginate=lambda **kwargs: [{"items": [{"targetId": "t1", "status": "DELETING"}]}])
     )
+    tools_catalogue.invalidate_catalogue_cache()  # the control plane changed; the gateway caches a good read for CATALOGUE_TTL_SECONDS
     assert tools_catalogue.gateway_catalogue()["tools"] == []
     client.get_gateway_target.assert_not_called()
     client.get_gateway.return_value = {"roleArn": "another-role"}
+    tools_catalogue.invalidate_catalogue_cache()
     with pytest.raises(HTTPException) as error:
         tools_catalogue.gateway_catalogue()
     assert error.value.status_code == 503

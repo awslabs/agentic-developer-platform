@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync }
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChildProcess } from 'node:child_process';
-import { currentCrewHostModel, currentCrewModelToken, probeClaudeBackend, startCrewHostModel, verifyCrewHostModelProfile } from './crew-host-model-entrypoint';
+import { currentCrewHostModel, currentCrewModelToken, currentCrewModelTokenExpiry, probeClaudeBackend, startCrewHostModel, verifyCrewHostModelProfile } from './crew-host-model-entrypoint';
 import type { currentCrewHostAuthority } from './crew-host-entrypoint';
 
 const runId = '11111111-2222-4333-8444-555555555555';
@@ -180,4 +180,18 @@ test('the Claude backend probe names each component, bounds its output and never
   expect(lines.join('\n')).not.toContain('a'.repeat(64));
   expect(await probeClaudeBackend({}, runner)).toEqual([
     'Crew host model: claude not configured', 'Crew host model: claude-agent-acp not configured']);
+});
+
+
+test('the token expiry reader shares the token reader\'s trust checks and returns expires_at (#8223 Dev Box tool latency)', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'crew-token-expiry-'));
+  chmodSync(directory, 0o700);
+  const tokenFile = join(directory, 'token.json');
+  const id = '11111111-2222-4333-8444-555555555555';
+  writeFileSync(tokenFile, JSON.stringify({ run_id: id, lease_generation: 3, token: 'eyJ0ZXN0IjoidG9rZW4ifQ.signature', expires_at: 1_800_000_060 }), { mode: 0o600 });
+  try {
+    expect(currentCrewModelTokenExpiry(id, 3, tokenFile, 1_800_000_000, process.getuid!())).toBe(1_800_000_060);
+    expect(() => currentCrewModelTokenExpiry(id, 3, tokenFile, 1_800_000_060, process.getuid!())).toThrow('expired or replaced');
+    expect(() => currentCrewModelTokenExpiry(id, 4, tokenFile, 1_800_000_000, process.getuid!())).toThrow('expired or replaced');
+  } finally { rmSync(directory, { recursive: true, force: true }); }
 });

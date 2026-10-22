@@ -33,6 +33,16 @@ export function currentCrewHostModel(configFile = '/run/adp/crew-model.json',
 
 export function currentCrewModelToken(runId: string, generation: number,
   tokenFile = '/run/adp/crew-host/model-token/token.json', now = Math.floor(Date.now() / 1000), trustedUid = 0) {
+  return readCrewModelToken(runId, generation, tokenFile, now, trustedUid).token;
+}
+
+/** Unix seconds the delivered model token expires; same trust checks as {@link currentCrewModelToken}. */
+export function currentCrewModelTokenExpiry(runId: string, generation: number,
+  tokenFile = '/run/adp/crew-host/model-token/token.json', now = Math.floor(Date.now() / 1000), trustedUid = 0) {
+  return readCrewModelToken(runId, generation, tokenFile, now, trustedUid).expires_at;
+}
+
+function readCrewModelToken(runId: string, generation: number, tokenFile: string, now: number, trustedUid: number) {
   const directory = statSync(dirname(tokenFile));
   if (!directory.isDirectory() || directory.uid !== trustedUid || (directory.mode & 0o007) !== 0) {
     throw new Error('Untrusted Crew model token directory');
@@ -49,7 +59,7 @@ export function currentCrewModelToken(runId: string, generation: number,
     if (value.run_id !== runId || value.lease_generation !== generation || value.expires_at <= now) {
       throw new Error('Crew model token expired or replaced');
     }
-    return value.token;
+    return value;
   } finally { closeSync(handle); }
 }
 
@@ -97,10 +107,13 @@ export async function startCrewHostModel(options: {
   // credential failure surfaced to Claude Code as 403 and latched the backend as signed out).
   const credentials = options.credentials ?? defaultProvider({ maxRetries: 2, timeout: 3000 });
   const modelToken = () => Promise.resolve(currentCrewModelToken(currentRun(), currentCrewHostAuthority().generation));
+  // Lets a tools relay skip the refresh round trip while the pushed token is still fresh (#8223 Dev Box tool latency).
+  const modelTokenExpiresAt = () => Promise.resolve(currentCrewModelTokenExpiry(currentRun(), currentCrewHostAuthority().generation));
   // Claude Code's requests (system prompt + tool schemas + a long conversation) need the host envelope,
   // not the chat sandbox's 64 KiB one (#8223 cause 36).
   const adapter = await startCrewModelAdapter(crewHostModelClient({ ...initial, currentRun, credentials,
-    modelToken: options.modelToken ?? modelToken, send: options.send }), initial.modelId, undefined, true, HOST_MODEL_REQUEST_LIMITS);
+    modelToken: options.modelToken ?? modelToken, modelTokenExpiresAt: options.modelToken ? undefined : modelTokenExpiresAt,
+    send: options.send }), initial.modelId, undefined, true, HOST_MODEL_REQUEST_LIMITS);
   try {
     currentRun();
     // #8380: Kiro Crew and Claude Code reach ADP tools through this adapter; register the shim

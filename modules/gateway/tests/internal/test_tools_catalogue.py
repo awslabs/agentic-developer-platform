@@ -148,3 +148,64 @@ def test_unverified_dynamic_target_is_explicit_without_disabling_core_tools(monk
     assert knowledge["discovery_reason"] == "dynamic_catalogue_provenance_unavailable"
     if with_core:
         assert result["tools"][0]["inputSchema"]["properties"] == {"query": {"type": "string"}}
+
+
+def test_gateway_catalogue_is_served_from_a_short_process_cache(monkeypatch):
+    """#8223 Dev Box tool latency: every tool authorization rebuilt the catalogue from the AgentCore
+    control plane (~1 s on dev). Within the TTL the second read costs no control-plane call and
+    returns an equal, independent copy; after the TTL the control plane is read again; a failed
+    read is never cached."""
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from src.internal import tools_catalogue
+
+    role = "arn:aws:iam::123456789012:role/fixture-tools"
+    monkeypatch.setenv("ADP_TOOLS_GATEWAY_ROLE_ARN", role)
+    calls = []
+    listing = {
+        "list_gateways": [{"name": "adp-tools", "gatewayId": "fixture-gateway"}],
+        "list_gateway_targets": [{"targetId": "fixture-core", "status": "READY"}],
+    }
+    target = {
+        "name": "websearch",
+        "targetConfiguration": {
+            "mcp": {"lambda": {"toolSchema": {"inlinePayload": [{"name": "search", "description": "d", "inputSchema": {"type": "object"}}]}}}
+        },
+    }
+
+    def paginator(action):
+        calls.append(action)
+        return SimpleNamespace(paginate=lambda **kwargs: [{"items": listing[action]}])
+
+    control = SimpleNamespace(
+        get_paginator=paginator,
+        get_gateway=lambda **kwargs: {"roleArn": role},
+        get_gateway_target=lambda **kwargs: target,
+    )
+    monkeypatch.setattr(tools_catalogue.boto3, "client", lambda name: control)
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(tools_catalogue.time, "monotonic", lambda: clock["now"])
+
+    first = tools_catalogue.gateway_catalogue()
+    assert [tool["name"] for tool in first["tools"]] == ["websearch.search"]
+    assert calls == ["list_gateways", "list_gateway_targets"]
+    second = tools_catalogue.gateway_catalogue()
+    assert second == first and second is not first and calls == ["list_gateways", "list_gateway_targets"]
+    second["tools"].clear()
+    assert tools_catalogue.gateway_catalogue()["tools"], "a caller's mutation never reaches the cache"
+
+    clock["now"] += tools_catalogue.CATALOGUE_TTL_SECONDS
+    tools_catalogue.gateway_catalogue()
+    assert calls == ["list_gateways", "list_gateway_targets"] * 2
+
+    def broken(action):
+        raise tools_catalogue.ClientError({"Error": {"Code": "Throttling", "Message": "slow down"}}, action)
+
+    tools_catalogue.invalidate_catalogue_cache()
+    monkeypatch.setattr(control, "get_paginator", broken)
+    with pytest.raises(HTTPException):
+        tools_catalogue.gateway_catalogue()
+    monkeypatch.setattr(control, "get_paginator", paginator)
+    assert tools_catalogue.gateway_catalogue()["tools"], "the failure was not cached"

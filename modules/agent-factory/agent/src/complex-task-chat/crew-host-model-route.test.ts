@@ -1,4 +1,4 @@
-import { CrewHostModelRouteError, TOOLS_REQUEST_MAX_BYTES, invokeCrewHostModel, invokeCrewHostModelStream, invokeCrewHostTools, parseServerSentEvents } from './crew-host-model-route';
+import { CrewHostModelRouteError, TOOLS_REQUEST_MAX_BYTES, TOOLS_TOKEN_REFRESH_MARGIN_SECONDS, invokeCrewHostModel, invokeCrewHostModelStream, invokeCrewHostTools, parseServerSentEvents } from './crew-host-model-route';
 
 const runId = '11111111-2222-3333-4444-555555555555';
 const gatewayUrl = 'https://exampleapi.execute-api.us-east-1.amazonaws.com/dev';
@@ -130,6 +130,21 @@ describe('signed Crew host tools relay (#8380)', () => {
     expect(headers.authorization).toContain('Credential=TESTACCESSKEY/');
     expect(headers.authorization).toContain('x-adp-crew-model-token');
     expect(headers['x-amz-security-token']).toBe('synthetic-session');
+  });
+
+  it('skips the refresh round trip while the delivered token is fresh, and refreshes when it is not (#8223 Dev Box tool latency)', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const fresh = await invokeCrewHostTools({ ...options(), modelTokenExpiresAt: async () => now + 60 }, 'GET', '/tools');
+    expect(fresh).toEqual({ status: 200, body: { tools: [{ name: 'websearch___search' }] } });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0]).toBe(`${gatewayUrl}/agent/crew/tools`);
+    send.mockClear();
+    await invokeCrewHostTools({ ...options(), modelTokenExpiresAt: async () => now + TOOLS_TOKEN_REFRESH_MARGIN_SECONDS - 1 }, 'GET', '/tools');
+    expect(send.mock.calls.map(call => String(call[0]))).toEqual([`${gatewayUrl}/agent/crew/model-token/refresh`, `${gatewayUrl}/agent/crew/tools`]);
+    send.mockClear();
+    // An unreadable expiry (no token yet, stale file) falls back to the refresh, never to a failure.
+    await invokeCrewHostTools({ ...options(), modelTokenExpiresAt: async () => { throw new Error('no token'); } }, 'GET', '/tools');
+    expect(send.mock.calls.map(call => String(call[0]))).toEqual([`${gatewayUrl}/agent/crew/model-token/refresh`, `${gatewayUrl}/agent/crew/tools`]);
   });
 
   it('relays a tool call close to 1 MiB and refuses one above it before signing (#8223 cause 36)', async () => {

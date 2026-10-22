@@ -557,3 +557,14 @@ async def clean_database(db_session: AsyncSession):
 
     await clear_test_data(db_session)
     yield db_session
+
+
+@pytest.fixture(autouse=True)
+def _fresh_tool_catalogue_cache():
+    """The gateway tool catalogue is cached per process for a short TTL (#8223 Dev Box tool latency);
+    tests fake different control planes, so each starts and ends with an empty cache."""
+    from src.internal import tools_catalogue
+
+    tools_catalogue.invalidate_catalogue_cache()
+    yield
+    tools_catalogue.invalidate_catalogue_cache()

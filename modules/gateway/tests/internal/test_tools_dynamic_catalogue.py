@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 from botocore.exceptions import ClientError
 
+from src.internal import tools_catalogue
 from src.internal import tools_dynamic_catalogue as dynamic
 
 ROLE = "arn:aws:iam::123456789012:role/fixture-tools"
@@ -210,6 +211,7 @@ def test_gateway_consumer_uses_producer_and_removes_stale_target(deployed):
     assert [entry["name"] for entry in result["tools"]] == ["knowledge.search"]
     assert result["connectors"][0]["discovery_status"] == "ready"
     deployed.target["status"] = "DELETING"
+    tools_catalogue.invalidate_catalogue_cache()  # a tools deploy; the cache is at most CATALOGUE_TTL_SECONDS stale
     assert gateway_catalogue() == {"tools": [], "connectors": []}
 
 
@@ -249,5 +251,6 @@ def test_removed_target_drops_stored_schema_without_hiding_engine(deployed, monk
     assert next(connector for connector in before["connectors"] if connector["name"] == "knowledge")["discovery_status"] == "ready"
 
     present[0] = False
+    tools_catalogue.invalidate_catalogue_cache()
     after = gateway_catalogue()
     assert [tool["name"] for tool in after["tools"]] == ["websearch.search"]
