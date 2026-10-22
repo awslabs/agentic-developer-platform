@@ -82,6 +82,20 @@ async def test_create_uses_only_scoped_issue_permission_after_authorization(issu
     assert "claim" not in ctx.content["body"]
 
 
+@pytest.mark.parametrize("fault", ["tenant", "owner", "identity"])
+async def test_related_repository_scope_rejects_foreign_or_invalid_target_before_mint(issues, fault):
+    related = SimpleNamespace(org_id="org-a", repo="org/planning", provider_repository_id=124, installation_id=42)
+    if fault == "tenant":
+        related.org_id = "other-tenant"
+    elif fault == "owner":
+        related.repo = "other/planning"
+    else:
+        related.provider_repository_id = 0
+    with pytest.raises(CycleBlockedError):
+        await issues.provider.credentials(issues.binding, related_binding=related)
+    issues.mint.assert_not_awaited()
+
+
 async def test_lost_creation_response_is_observed_by_exact_correlation(issues):
     ctx = issues
     ctx.lose_response = True

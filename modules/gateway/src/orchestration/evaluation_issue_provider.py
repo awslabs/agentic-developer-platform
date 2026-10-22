@@ -61,21 +61,27 @@ def issue_content(*, operation_key, evaluation_id, cycle, failed_criteria, actua
 
 
 class EvaluationIssueProvider(WorkflowProvider):
-    async def credentials(self, binding, *, write=False):
-        if (
-            not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", binding.repo)
-            or any(part in {".", ".."} for part in binding.repo.split("/"))
-            or type(binding.provider_repository_id) is not int
-            or binding.provider_repository_id <= 0
+    async def credentials(self, binding, *, write=False, related_binding=None):
+        targets = (binding,) if related_binding is None else (binding, related_binding)
+        if any(
+            not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", target.repo)
+            or any(part in {".", ".."} for part in target.repo.split("/"))
+            or type(target.provider_repository_id) is not int
+            or target.provider_repository_id <= 0
+            for target in targets
         ):
             raise CycleBlockedError("evaluation_correction_repository_invalid")
+        if related_binding is not None and (
+            related_binding.org_id != binding.org_id or related_binding.repo.split("/")[0].casefold() != binding.repo.split("/")[0].casefold()
+        ):
+            raise CycleBlockedError("evaluation_correction_repository_scope_mismatch")
         try:
             app_id, key = await resolve_tenant_app_credentials(binding.org_id)
             token, expires = await mint_installation_token_with_expiry(
                 app_id,
                 key,
                 binding.installation_id,
-                repositories=[binding.repo.split("/", 1)[1]],
+                repositories=sorted({target.repo.split("/", 1)[1] for target in targets}),
                 permissions={"issues": "write" if write else "read", "metadata": "read"},
             )
             deadline = datetime.fromisoformat(expires.replace("Z", "+00:00"))
