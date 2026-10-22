@@ -3966,7 +3966,20 @@ def test_every_staleness_code_the_store_emits_exits_four_and_applies_nothing(ser
 
 def test_a_replayed_acceptance_is_reported_as_a_replay_not_a_second_approval(server):
     engine_on(server)
-    base = _amendment_routes(server)
+    # Live accepted drafts are terminal and their original base is superseded.
+    # Preview therefore refuses a new amendment; the acceptance endpoint alone
+    # can authenticate an exact replay and return the original decision.
+    base = _amendment_routes(
+        server,
+        draft=_draft(state="accepted", base_is_current=False),
+        impact=_impact(
+            acceptable=False,
+            blocking=[
+                {"rule": "draft_not_pending", "message": "Already accepted"},
+                {"rule": "stale_base", "message": "Original base was superseded"},
+            ],
+        ),
+    )
     route(
         server,
         "POST",
@@ -4002,7 +4015,96 @@ def test_a_replayed_acceptance_is_reported_as_a_replay_not_a_second_approval(ser
 
     assert code == 0
     assert result["detail"]["already_accepted"] is True
+    assert result["detail"]["plan_version"] == 3
+    assert result["detail"]["decision_id"] == "dec-1"
+    assert not [path for method, path, _ in server.received if method == "POST" and path.endswith("/preview")]
+    sent = next(body for method, path, body in server.received if method == "POST" and path.endswith("/accept"))
+    assert sent["expected_proposal_hash"] == REVISION
+    assert sent["expected_base_plan_version"] == 2
+    assert sent["expected_base_plan_hash"] == CURRENT_HASH
     assert "replay" in result["next_action"]
+
+
+@pytest.mark.parametrize("refusal,status", [("revision_mismatch", 409), ("base_version_mismatch", 409), ("stale_base", 409), ("forbidden", 403)])
+def test_terminal_amendment_replay_keeps_server_preconditions_and_permission_checks(server, refusal, status):
+    engine_on(server)
+    base = _amendment_routes(server, draft=_draft(state="accepted", base_is_current=False), impact=_impact(acceptable=False))
+    route(
+        server,
+        "POST",
+        f"{base}/drafts/{DRAFT_ID}/accept",
+        {"detail": {"error": refusal, "code": refusal, "message": "Replay refused"}},
+        status=status,
+    )
+    code, result = run_cli(
+        [
+            "amendment",
+            "accept",
+            FLOW_ID,
+            DRAFT_ID,
+            "--yes",
+            "--expect-revision",
+            NEW_REVISION,
+            "--expect-base-version",
+            "9",
+            "--expect-base-hash",
+            "e" * 64,
+        ]
+    )
+    assert code != 0
+    assert result["error"]["code"] == refusal
+    requests = [(method, path, body) for method, path, body in server.received if method == "POST"]
+    assert len(requests) == 1 and requests[0][1].endswith("/accept")
+    assert requests[0][2]["expected_proposal_hash"] == NEW_REVISION
+    assert requests[0][2]["expected_base_plan_version"] == 9
+    assert requests[0][2]["expected_base_plan_hash"] == "e" * 64
+
+
+@pytest.mark.parametrize("state", ["pending", "rejected", "superseded"])
+def test_unacceptable_nonaccepted_amendments_never_use_replay_path(server, state):
+    engine_on(server)
+    _amendment_routes(server, draft=_draft(state=state), impact=_impact(acceptable=False))
+    code, result = run_cli(
+        [
+            "amendment",
+            "accept",
+            FLOW_ID,
+            DRAFT_ID,
+            "--yes",
+            "--expect-revision",
+            REVISION,
+            "--expect-base-version",
+            "2",
+            "--expect-base-hash",
+            CURRENT_HASH,
+        ]
+    )
+    assert code == 4 and result["detail"]["applied"] is False
+    assert not [path for method, path, _ in server.received if method == "POST" and path.endswith("/accept")]
+
+
+@pytest.mark.parametrize("confirmation", [False, None])
+def test_terminal_amendment_requires_an_explicit_replay_receipt(server, confirmation):
+    engine_on(server)
+    base = _amendment_routes(server, draft=_draft(state="accepted", base_is_current=False))
+    route(server, "POST", f"{base}/drafts/{DRAFT_ID}/accept", {"plan_version": 3, "decision_id": "dec-1", "already_accepted": confirmation})
+    code, result = run_cli(
+        [
+            "amendment",
+            "accept",
+            FLOW_ID,
+            DRAFT_ID,
+            "--yes",
+            "--expect-revision",
+            REVISION,
+            "--expect-base-version",
+            "2",
+            "--expect-base-hash",
+            CURRENT_HASH,
+        ]
+    )
+    assert code == 5 and result["error"]["code"] == "invalid_amendment_replay"
+    assert not [path for method, path, _ in server.received if path.endswith("/execution")]
 
 
 def test_the_engine_not_being_enabled_stops_every_amendment_verb(server):

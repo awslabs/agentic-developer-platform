@@ -2613,7 +2613,11 @@ def accept_amendment_draft(args, api):
         return unavailable
 
     draft = amendment_call(api, "GET", amendment_path(DRAFT_ONE, args.flow_id, args.draft_id))
-    impact = amendment_call(api, "POST", amendment_path(DRAFT_ONE + "/preview", args.flow_id, args.draft_id))
+    replaying = draft.get("state") == "accepted"
+    # A terminal draft's preview correctly refuses a NEW amendment against its
+    # superseded base. Only the acceptance endpoint authenticates an exact replay
+    # and returns the original receipt, with all caller preconditions intact.
+    impact = None if replaying else amendment_call(api, "POST", amendment_path(DRAFT_ONE + "/preview", args.flow_id, args.draft_id))
     revision = args.expect_revision or draft.get("proposal_hash")
     base_version = args.expect_base_version if args.expect_base_version is not None else draft.get("base_plan_version")
     base_hash = args.expect_base_hash or draft.get("base_plan_hash")
@@ -2627,8 +2631,9 @@ def accept_amendment_draft(args, api):
         "applied": False,
     }
 
-    progress(impact_text(impact))
-    if not impact.get("acceptable"):
+    if impact is not None:
+        progress(impact_text(impact))
+    if not replaying and not impact.get("acceptable"):
         # Fail closed, before asking for consent. The server would refuse this too;
         # stopping here means the human is not asked to approve something unapprovable.
         return common.envelope(
@@ -2638,13 +2643,21 @@ def accept_amendment_draft(args, api):
             "This amendment is NOT approvable as it stands, so nothing was applied and no approval was recorded. See the blocking diagnostics above.",
         )
 
-    confirm(
-        f"Approving amendment {args.draft_id} on flow {args.flow_id}, revision {(revision or '')[:12]}, "
-        f"against plan version {base_version}.\n"
-        "This applies the graph change shown above as a new plan version and authorizes the engine to schedule the "
-        "eligible work in it. The approval is recorded against your identity.",
-        args.yes,
+    confirmation = (
+        (
+            f"Read back the recorded approval for amendment {args.draft_id} on flow {args.flow_id}, "
+            f"revision {(revision or '')[:12]}, against original plan version {base_version}. "
+            "The server verifies the exact revision and original base before returning the existing decision."
+        )
+        if replaying
+        else (
+            f"Approving amendment {args.draft_id} on flow {args.flow_id}, revision {(revision or '')[:12]}, "
+            f"against plan version {base_version}.\n"
+            "This applies the graph change shown above as a new plan version and authorizes the engine to schedule the "
+            "eligible work in it. The approval is recorded against your identity."
+        )
     )
+    confirm(confirmation, args.yes)
     applied = amendment_call(
         api,
         "POST",
@@ -2657,6 +2670,8 @@ def accept_amendment_draft(args, api):
         },
         applied=True,
     )
+    if replaying and applied.get("already_accepted") is not True:
+        raise CliError("The gateway did not confirm the original acceptance receipt. Read the flow before retrying.", "invalid_amendment_replay", 5)
     detail.update(
         plan_version=applied.get("plan_version"),
         superseded_version=applied.get("superseded_version"),
