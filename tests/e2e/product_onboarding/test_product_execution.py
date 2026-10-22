@@ -160,6 +160,9 @@ def test_retained_evaluator_stage_dispatches_owned_product_sequence(
         assert payload["other_tenant_id"] == "other-tenant"
         assert payload["product_run_id"] == WORKFLOW_RUN_ID
         assert payload["product_actor_id"] == "owned-actor"
+        # The driver needs both namespaces: the subject it authenticates as and
+        # the ADP row that the durable create intent is attributed to.
+        assert payload["product_actor_row_id"] == "owned-row"
         assert payload["product_intent_key"].startswith("product-create-")
         assert any(
             row["kind"] == "product_fixture"
@@ -378,6 +381,9 @@ def test_retained_evaluator_retries_only_durably_owned_product_cleanup(
         "gateway_url": "https://gateway.example.invalid",
         "expected_revision": SOURCE,
         "internal_invoke_url": "https://private.execute-api.us-east-1.amazonaws.com/dev",
+        # remote/product_cleanup.py pins the STS endpoint from the dispatched
+        # payload before it can sign the retirement call.
+        "sts_endpoint": "https://sts-fips.us-east-1.amazonaws.com",
     }
     inventory = {"source_revision": SOURCE}
     manifest = cleanup.Manifest(
@@ -432,6 +438,10 @@ def test_retained_evaluator_retries_only_durably_owned_product_cleanup(
         events.append(purpose)
         assert instance == instance_id and purpose == "product_cleanup"
         assert payload["product_recovery_intent"]["idempotency_key"] == intent_key
+        # ProductOperation.actor_id is the workspace users row, so the wire
+        # intent carries the row id and never the Cognito subject.
+        assert payload["product_recovery_intent"]["actor_id"] == "owned-row"
+        assert payload["sts_endpoint"] == cfg["sts_endpoint"]
         assert manifest.outstanding()[0]["kind"] == "ec2_instance"
         return {
             "success": True,

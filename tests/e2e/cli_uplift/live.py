@@ -287,17 +287,33 @@ def _run_worker(ssm, cfg, install):
                     for entry in outstanding
                 )
                 or not isinstance(intent, dict)
+                # The retirement route resolves ownership against the ADP
+                # `users` row, so the row id recorded beside the subject in the
+                # fixture detail is the intent's wire actor. Sending the subject
+                # here made the protected retirement refuse the run's own
+                # fixture after it had already been created.
                 or intent
                 != {
                     key: fixture[0].get("detail", {}).get(key)
                     for key in (
                         "tenant_id",
-                        "actor_id",
                         "source_revision",
                         "idempotency_key",
                     )
                 }
-                | {"run_id": workflow_id}
+                | {
+                    "run_id": workflow_id,
+                    "actor_id": fixture[0].get("detail", {}).get("actor_row_id"),
+                }
+                or not isinstance(intent.get("actor_id"), str)
+                or not intent["actor_id"]
+                or intent["actor_id"] == fixture[0].get("detail", {}).get("actor_id")
+                # `remote/common.clean_env` pins AWS_ENDPOINT_URL_STS from this
+                # key, so the on-instance worker cannot build its environment
+                # without it and fails with KeyError before any retirement.
+                or not isinstance(cfg.get("sts_endpoint"), str)
+                or not cfg["sts_endpoint"]
+                or payload.get("sts_endpoint") != cfg["sts_endpoint"]
                 or intent.get("source_revision") != cfg.get("expected_revision")
                 or not isinstance(intent.get("idempotency_key"), str)
                 or not re.fullmatch(
@@ -517,12 +533,13 @@ def _run_worker(ssm, cfg, install):
             pods = proof.get("pods") if isinstance(proof, dict) else None
             # The producer records BOTH identity namespaces in the fixture
             # detail: the Cognito SUBJECT the Product API attributed the create
-            # to, and the ADP `users` ROW the sweep has to delete. This consumer
-            # holds the subject in its own payload but never the row, so the row
-            # is read from the receipt and then proved where it is provable:
-            # non-empty, distinct from the subject, and recorded as this
-            # workspace's owned `adp_user`. The comparison below stays exact, so
-            # an unexpected extra field still fails the guard.
+            # to, and the ADP `users` ROW the sweep has to delete and the
+            # retirement resolves ownership against. The driver payload carries
+            # both, so both are compared against the receipt and proved where
+            # they are provable: non-empty, distinct from each other, and the
+            # row recorded as this workspace's owned `adp_user`. The comparison
+            # below stays exact, so an unexpected extra field still fails the
+            # guard.
             detail = intent[0].get("detail") if len(intent) == 1 else None
             owner_row_id = (
                 detail.get("actor_row_id") if isinstance(detail, dict) else None
@@ -577,6 +594,7 @@ def _run_worker(ssm, cfg, install):
                 or not isinstance(owner_row_id, str)
                 or not owner_row_id
                 or owner_row_id == payload.get("product_actor_id")
+                or payload.get("product_actor_row_id") != owner_row_id
                 or ("adp_user", workspace_id + "/" + owner_row_id) not in recorded
                 or detail
                 != {

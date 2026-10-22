@@ -263,6 +263,11 @@ def build_stages(
                 "internal_invoke_url": cfg["internal_invoke_url"],
                 "product_intent_key": intent_key,
                 "product_actor_id": actor_session["user_id"],
+                # Both identifiers, for the same reason the fixture detail
+                # records both: the driver proves the subject it authenticated
+                # as, and persists the ADP `users` row the protected retirement
+                # resolves ownership against.
+                "product_actor_row_id": owner_row_id,
                 **(
                     {
                         "product_denial_actor": denial_actor,
@@ -413,11 +418,18 @@ def build_stages(
                     key: detail.get(key)
                     for key in (
                         "tenant_id",
-                        "actor_id",
                         "source_revision",
                         "idempotency_key",
                     )
                 },
+                # The protected retirement resolves ownership against the ADP
+                # `users` row: it matches ProductOperation.actor_id,
+                # Product.owner_user_id, created_by and the binding provenance,
+                # and its manifest forbids extra fields, so the row id is what
+                # travels on the wire. The authenticated Cognito subject stays
+                # in detail["actor_id"] and is verified separately; sending the
+                # subject here made retirement refuse the run's own fixture.
+                "actor_id": detail.get("actor_row_id"),
             }
             try:
                 verify_retirement_ownership(cfg, ctx, pending[0], recovery_intent)
@@ -443,6 +455,10 @@ def build_stages(
                                 "product_recovery_intent": recovery_intent,
                                 "expected_revision": cfg["expected_revision"],
                                 "internal_invoke_url": cfg["internal_invoke_url"],
+                                # remote/common.clean_env pins AWS_ENDPOINT_URL_STS
+                                # from this key, so the on-instance cleanup worker
+                                # cannot build its environment without it.
+                                "sts_endpoint": cfg["sts_endpoint"],
                                 "work_dir": bundle.REMOTE_DIR,
                                 "platform_account": str(cfg["platform_account"]),
                                 "region": cfg["region"],
@@ -530,10 +546,13 @@ def verify_retirement_ownership(cfg, ctx, pending, recovery_intent):
         or not isinstance(detail.get("actor_row_id"), str)
         or not detail["actor_row_id"]
         or detail["actor_row_id"] == detail["actor_id"]
+        # The wire actor is the ADP `users` row, and the subject is kept
+        # separately, so the two are checked against their own fields.
+        or recovery_intent.get("actor_id") != detail["actor_row_id"]
         or not all(
             detail.get(key) == value
             for key, value in recovery_intent.items()
-            if key != "run_id"
+            if key not in ("run_id", "actor_id")
         )
         or not any(
             entry["kind"] == "ec2_instance"
@@ -588,11 +607,17 @@ def retire_after_termination(cfg, aws, ctx, pending, recovery_intent, *, store=N
                 "Product release changed before create reconciliation"
             )
         owner = product_sessions.restore(cfg, ctx, store, owner=True)
-        expected_row = (pending.get("detail") or {}).get("actor_row_id")
+        expected_detail = pending.get("detail") or {}
+        expected_row = expected_detail.get("actor_row_id")
+        expected_subject = expected_detail.get("actor_id")
         if (
-            owner["user_id"] != recovery_intent["actor_id"]
-            or not expected_row
+            not expected_row
+            or not expected_subject
+            # The restored session proves the subject it authenticated as; the
+            # intent carries the ADP `users` row the retirement resolves.
+            or owner["user_id"] != expected_subject
             or owner.get("adp_user_id") != expected_row
+            or recovery_intent["actor_id"] != expected_row
             or owner["org_id"] != recovery_intent["tenant_id"]
         ):
             raise ports.PortError(

@@ -43,7 +43,7 @@ def read_owned(cfg, owned, token, *, admissions, request=product_sessions.reques
         cfg, {"user_id": owned["actor_id"], "org_id": owned["tenant_id"]}, token
     ):
         raise ports.PortError("Product readback owner is not authenticated")
-    path = f"/api/v1/products/{owned['product_id']}/projects/{owned['project_id']}"
+    path = f"/v1/products/{owned['product_id']}/projects/{owned['project_id']}"
 
     def get(target):
         status, result = request(cfg, target, token=token)
@@ -55,7 +55,7 @@ def read_owned(cfg, owned, token, *, admissions, request=product_sessions.reques
     original = get(path + "/revisions/1")
     edited = get(path + "/revisions/2")
     history = get(path + "/changes").get("items")
-    listing = get("/api/v1/products").get("items")
+    listing = get("/v1/products").get("items")
     if (
         not all(
             isinstance(profile, dict)
@@ -114,7 +114,7 @@ def read_owned(cfg, owned, token, *, admissions, request=product_sessions.reques
     if admissions:
         status, replay = request(
             cfg,
-            "/api/v1/products",
+            "/v1/products",
             token=token,
             body=create_request(owned["run_id"]),
             idempotency_key=owned["idempotency_key"],

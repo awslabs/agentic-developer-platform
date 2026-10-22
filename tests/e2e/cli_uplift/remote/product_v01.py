@@ -54,6 +54,21 @@ def run_selected(config, observe):
         session["user_id"] == config.get("product_actor_id"),
         "Product driver actor differs from the durably recorded create intent",
     )
+    # The authenticated Cognito subject above and the ADP `users` row below are
+    # different identifiers. Product retirement is matched against the row
+    # (`ProductOperation.actor_id`, `Product.owner_user_id`, `created_by`), so
+    # the ownership this driver persists for cleanup has to be recorded under
+    # the row id. Sending the subject instead made the protected retirement
+    # refuse with "Product fixture ownership could not be verified" after the
+    # fixture had already been created.
+    actor_row_id = session.get("adp_user_id")
+    common.require(
+        isinstance(actor_row_id, str)
+        and bool(actor_row_id)
+        and actor_row_id != session["user_id"]
+        and actor_row_id == config.get("product_actor_row_id"),
+        "Product driver has no ADP user row for the durably recorded create intent",
+    )
     common.require(
         tenant_id == config.get("product_workspace_id"),
         "Product actor does not own the selected evaluation workspace",
@@ -137,7 +152,7 @@ def run_selected(config, observe):
             and isinstance(manifest, dict)
             and manifest.get("run_id") == run_id
             and manifest.get("tenant_id") == tenant_id
-            and manifest.get("actor_id") == session["user_id"]
+            and manifest.get("actor_id") == actor_row_id
             and manifest.get("source_revision") == config.get("expected_revision")
             and owned.get("owned_manifest") == manifest,
             "Product cleanup has no matching persisted ownership",
@@ -202,7 +217,9 @@ def run_selected(config, observe):
         "tenant_id": tenant_id,
         "other_tenant_id": other_tenant_id,
         "owner_token": session["access_token"],
-        "actor_id": session["user_id"],
+        # Persisted into the ownership manifest product_cleanup posts to the
+        # protected retirement route, which resolves ADP `users` rows.
+        "actor_id": actor_row_id,
         "run_id": run_id,
         "idempotency_key": intent_key,
         **denial_fixtures,
