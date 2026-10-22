@@ -994,7 +994,9 @@ async def get_sbom_freshness(repo_name: str, s3_client: Any, bucket: str) -> dic
         }
     except Exception:
         log.debug("SBOM freshness check failed for %s (key=%s)", repo_name, key)
-        return {"sbom_age_hours": None, "repo_indexed": False}
+        # Object availability cannot override the authorized catalogue lookup.
+        # A missing or unreadable SBOM means its freshness is unknown.
+        return {"sbom_age_hours": None}
 
 
 # ---------------------------------------------------------------------------

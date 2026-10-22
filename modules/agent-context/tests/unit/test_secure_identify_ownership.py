@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from unittest.mock import Mock
 
 import pytest
+from botocore.exceptions import ClientError
 
 from door.acl import CallerPrincipal
 from door.secure_backend import handle_identify, handle_plan
@@ -162,3 +163,35 @@ async def test_empty_allowed_set_never_reads_catalogue(catalogue, authority):
     )
     assert result["findings_count"] == 0
     assert catalogue.queries == []
+
+
+@pytest.mark.parametrize("action", ["identify", "plan"])
+@pytest.mark.parametrize("error_code", ["NoSuchKey", "AccessDenied"])
+async def test_unknown_sbom_freshness_preserves_catalogue_membership(
+    action, error_code, catalogue, authority
+):
+    caller, acl_store = authority
+    handler = handle_plan if action == "plan" else handle_identify
+    s3_client = Mock()
+    s3_client.head_object.side_effect = ClientError(
+        {"Error": {"Code": error_code}}, "HeadObject"
+    )
+
+    result = await handler(
+        cve="CVE-2026-1234",
+        repo="OrgA/Service",
+        db_pool=catalogue,
+        caller=caller,
+        acl_store=acl_store,
+        s3_client=s3_client,
+        s3_bucket="example-content",
+    )
+
+    assert result["findings_count"] == 1
+    assert result["findings"][0]["repos_affected"] == ["OrgA/Service"]
+    assert result["metadata"] == {
+        "cve_known": True,
+        "repo_indexed": True,
+        "sbom_age_hours": None,
+    }
+    s3_client.head_object.assert_called_once()
