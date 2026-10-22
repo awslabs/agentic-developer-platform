@@ -1,4 +1,4 @@
-"""Read the existing Resume decision for a settled, unverified operations run.
+"""Read the existing Resume decision for a settled operations failure.
 
 Resume records a human failed->ready edge, not an automatic retry receipt. Both
 must reach the same release/assignment and normal admission checks. This reader
@@ -53,11 +53,13 @@ async def retry_context(session, node, previous_attempt):
         not isinstance(failure, dict)
         or failure.get("attempt") != previous_attempt
         or failure.get("run_id") != run_id
-        or failure.get("operations_retry") is not True
-        or failure.get("hold_reason") != "evidence_missing"
         or not isinstance(failure.get("failed_execution_id"), str)
     ):
         return None
+    runtime_unverified = failure.get("operations_retry") is True and failure.get("hold_reason") == "evidence_missing"
+    if not runtime_unverified and ("operations_retry" in failure or "hold_reason" in failure):
+        return None
+    expected_outcome = "complete" if runtime_unverified else "failed"
     execution = await session.get(OrchestrationExecution, failure["failed_execution_id"])
     report = await session.get(OrchestrationRunReport, run_id)
     if (
@@ -69,7 +71,17 @@ async def retry_context(session, node, previous_attempt):
         or report is None
         or (report.org_id, report.flow_id, report.node_id, report.attempt) != (node.org_id, node.flow_id, node.id, previous_attempt)
         or report.persona not in OPERATIONS_PERSONAS
-        or (report.terminal_receipt or {}).get("outcome") != "complete"
+        or (report.terminal_receipt or {}).get("outcome") != expected_outcome
+        or (report.terminal_receipt or {}).get("run_id") != run_id
+        or (report.terminal_receipt or {}).get("attempt") != previous_attempt
+    ):
+        return None
+    details = (report.terminal_receipt or {}).get("failure") or {}
+    if not runtime_unverified and (
+        not isinstance(details, dict)
+        or details.get("category") in {"policy", "provider_refusal", "contract", "cancelled"}
+        or details.get("retryable") is False
+        or (report.block_code and not report.retryable)
     ):
         return None
     return {
@@ -79,6 +91,6 @@ async def retry_context(session, node, previous_attempt):
         "resume_decision_id": resumed.id,
         "execution_id": execution.id,
         "plan_version": execution.accepted_plan_version,
-        "reason": "operations_runtime_unverified",
+        "reason": "operations_runtime_unverified" if runtime_unverified else "operations_failed",
         "preserve_existing_work": True,
     }

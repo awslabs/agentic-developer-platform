@@ -1115,7 +1115,7 @@ async def _dispatch_one_unclaimed(
 
         recovery = await retry_context(session, node, observed_attempts)
         if recovery is not None:
-            key = "operations_recovery" if recovery.get("reason") == "operations_runtime_unverified" else "developer_recovery"
+            key = "operations_recovery" if recovery.get("reason") in {"operations_runtime_unverified", "operations_failed"} else "developer_recovery"
             envelope["orchestration"][key] = recovery
 
     if correction is not None:

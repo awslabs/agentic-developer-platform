@@ -664,6 +664,7 @@ async def test_refused_ancestry_drains_sibling_reads():
     assert not active
 
 
+@pytest.mark.parametrize("terminal_outcome", ["complete", "failed"])
 @pytest.mark.parametrize("recovery_mode", ["automatic", "resume"])
 @pytest.mark.parametrize(
     "invalid",
@@ -697,7 +698,9 @@ async def test_refused_ancestry_drains_sibling_reads():
         "workflow_drift_source_changed",
     ],
 )
-async def test_settled_release_retries_with_identical_pins(session, monkeypatch, governed_work_ownership, invalid, recovery_mode):  # noqa: F811
+async def test_settled_release_retries_with_identical_pins(  # noqa: F811
+    session, monkeypatch, governed_work_ownership, invalid, recovery_mode, terminal_outcome
+):
     from src.orchestration.developer_recovery import recover_developer, recovery_id
     from src.orchestration.results import observe_results
     from src.orchestration.run_reports import OrchestrationRunReport, record_terminal
@@ -723,7 +726,7 @@ async def test_settled_release_retries_with_identical_pins(session, monkeypatch,
         "report": text,
         "sha256": hashlib.sha256(text.encode()).hexdigest(),
     }
-    record_terminal(report, "complete")
+    record_terminal(report, terminal_outcome, failure={"category": "deadline", "exit_code": 124} if terminal_outcome == "failed" else None)
     for action in (await session.scalars(select(OrchestrationAction).where(OrchestrationAction.kind == "operations_task"))).all():
         action.status = "succeeded"
         action.detail = {**action.detail, "state": "done"}
