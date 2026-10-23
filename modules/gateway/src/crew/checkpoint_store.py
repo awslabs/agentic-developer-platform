@@ -238,6 +238,7 @@ class CrewCheckpointStore:
             "target_kind": record.target_kind,
             "captured_at": record.captured_at.isoformat() if record.captured_at else None,
             "verified_at": record.verified_at.isoformat() if record.verified_at else None,
+            "archive_size": record.archive_size,
             "failure_class": record.failure_class if record.failure_class == "verification_failed" else None,
             "is_latest_verified": record.status == "verified" and record.id == latest,
         }

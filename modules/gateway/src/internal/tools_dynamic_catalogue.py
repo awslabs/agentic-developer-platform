@@ -18,6 +18,7 @@ import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 
 TTL_SECONDS = 60
+KNOWLEDGE_TTL_SECONDS = 10 * 60
 MAX_BYTES = 262144
 MAX_TOOLS = 64
 RESERVED = frozenset(
@@ -169,6 +170,10 @@ def _key(binding):
     return {"pk": {"S": "TOOLS_DYNAMIC_CATALOGUE#" + binding["gateway_id"]}, "sk": {"S": "TARGET#" + binding["target_id"]}}
 
 
+def catalogue_ttl(binding):
+    return KNOWLEDGE_TTL_SECONDS if binding["target_name"] == "knowledge" else TTL_SECONDS
+
+
 def publish_catalogue(*, binding: dict, tools: list, client, table_name: str, now=None) -> None:
     """Called only after verified target transport and successful native listing."""
     now = int(time.time()) if now is None else now
@@ -178,7 +183,7 @@ def publish_catalogue(*, binding: dict, tools: list, client, table_name: str, no
         "issuer": "adp-private-" + binding["target_name"] + "-mediator",
         "binding": binding,
         "observed_at": now,
-        "expires_at": now + TTL_SECONDS,
+        "expires_at": now + catalogue_ttl(binding),
         "tools": tools,
         "tools_sha256": hashlib.sha256(canonical(tools)).hexdigest(),
     }
@@ -209,7 +214,7 @@ def read_catalogue(gateway_id: str, target: dict, gateway: dict) -> list | None:
             or type(record.get("observed_at")) is not int
             or type(record.get("expires_at")) is not int
             or not record["observed_at"] <= now < record["expires_at"]
-            or not 0 < record["expires_at"] - record["observed_at"] <= TTL_SECONDS
+            or not 0 < record["expires_at"] - record["observed_at"] <= catalogue_ttl(binding)
         ):
             return None
         tools = validate_tools(record["tools"])

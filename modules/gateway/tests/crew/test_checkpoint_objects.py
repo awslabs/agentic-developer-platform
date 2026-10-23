@@ -12,7 +12,7 @@ import pytest
 from botocore.exceptions import ClientError
 from moto import mock_aws
 
-from src.crew.checkpoint_objects import InvalidCheckpointObjectsError, VersionedCheckpointObjects, checkpoint_s3_client
+from src.crew.checkpoint_objects import InvalidCheckpointObjectsError, VersionedCheckpointObjects, checkpoint_s3_client, valid_path
 from src.shared.models.crew_checkpoint import CrewCheckpoint
 
 
@@ -73,6 +73,26 @@ def fixture(archive_name="lessons.jsonl"):
         }
     ).encode()
     return archive, manifest
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "workspace/.config/gh/hosts.yml",
+        "sessions/.codex/auth.json",
+        "artifacts/.git-credentials",
+        ".kiro/sessions/cli/.adp/token",
+        ".claude/.credentials.json",
+        ".codex/auth.json",
+    ],
+)
+def test_checkpoint_rejects_nested_shell_credentials(path):
+    with pytest.raises(InvalidCheckpointObjectsError, match="unsafe archive inventory"):
+        valid_path(path)
+    valid_path("workspace/src/config.json")
+    # Claude Code and Codex state (transcripts, settings, sessions) is owner continuity and is accepted (#8558).
+    for kept in (".claude/settings.json", ".claude/projects/-mnt-crew-workspace/turn.jsonl", ".codex/sessions/s1.jsonl", ".codex/config.toml"):
+        valid_path(kept)
 
 
 def prepared(archive_name="lessons.jsonl"):

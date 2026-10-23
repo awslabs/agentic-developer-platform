@@ -1,0 +1,42 @@
+import { useCrewCheckpoints, type CrewCheckpoint } from '@/hooks/useCrewCheckpoints';
+
+function age(timestamp: string): string {
+  const elapsed = Math.max(0, Math.floor((Date.now() - new Date(timestamp).getTime()) / 60_000));
+  if (elapsed < 1) return 'just now';
+  if (elapsed < 60) return `${elapsed} minute${elapsed === 1 ? '' : 's'} ago`;
+  const hours = Math.floor(elapsed / 60);
+  if (hours < 24) return `${hours} hour${hours === 1 ? '' : 's'} ago`;
+  const days = Math.floor(hours / 24);
+  return `${days} day${days === 1 ? '' : 's'} ago`;
+}
+
+function captureTime(row: CrewCheckpoint) {
+  return row.captured_at && !Number.isNaN(Date.parse(row.captured_at))
+    ? <time dateTime={row.captured_at}>{new Date(row.captured_at).toLocaleString()} ({age(row.captured_at)})</time>
+    : 'Capture time unavailable';
+}
+
+export default function ContextBackups() {
+  const { loading, unavailable, checkpoints, failedCapture, selectedId } = useCrewCheckpoints();
+  return <section aria-label="Context backups" className="mt-8 rounded-lg border border-gray-200 p-4 dark:border-gray-700">
+    <h2 className="font-semibold">Context backups</h2>
+    <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">
+      Captured every 15 minutes while the box runs and before every stop; a Replace restores the marked backup.
+    </p>
+    {loading ? <p role="status" className="mt-3 text-sm">Checking context backups…</p>
+      : unavailable ? <p role="alert" className="mt-3 text-sm text-amber-700">Backup status unavailable.</p>
+        : <>
+          {failedCapture && <p role="alert" className="mt-3 text-sm text-amber-700">
+            The newest context backup failed at {captureTime(failedCapture)}. Earlier verified backups may still be available.
+          </p>}
+          {checkpoints.length === 0 ? <p className="mt-3 text-sm text-amber-700">No backups yet. Your context is not backed up.</p>
+            : <ol className="mt-3 space-y-2 text-sm">
+              {checkpoints.map(row => <li key={row.id} className="flex flex-wrap items-center gap-x-3">
+                <span>{captureTime(row)}</span>
+                <span>{row.archive_size == null ? 'Size unavailable' : `${(row.archive_size / 1_048_576).toFixed(1)} MB`}</span>
+                {row.id === selectedId && <span className="rounded bg-blue-100 px-2 py-0.5 text-blue-800">Restore point</span>}
+              </li>)}
+            </ol>}
+        </>}
+  </section>;
+}

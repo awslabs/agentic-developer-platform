@@ -262,6 +262,38 @@ class CrewCheckpointTest(unittest.TestCase):
         self.assertIn("workspace/.aws", manifest["excluded"])
         self.assertNotIn(b"managed-secret", archive)
 
+    def test_excludes_shell_credentials_inside_allowed_trees(self):
+        names = ("workspace/.config/gh/hosts.yml", "sessions/.codex/auth.json",
+                 "artifacts/.git-credentials", ".kiro/sessions/cli/.adp/token",
+                 ".claude/.credentials.json", ".codex/auth.json")
+        for index, name in enumerate(names):
+            destination = self.home / name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_text(f"shell-credential-fixture-{index}")
+        manifest, archive, _, _ = self.captured()
+        for index, name in enumerate(names):
+            self.assertNotIn(name, manifest["files"])
+            self.assertNotIn(f"shell-credential-fixture-{index}".encode(), archive)
+
+    def test_claude_code_and_codex_state_is_archived_without_their_credentials(self):
+        # #8558: the owner asked for Claude Code and Codex state in the backups; only credential files stay out.
+        for name in (".claude/settings.json", ".claude/projects/-mnt-crew-workspace/turn.jsonl", ".codex/config.toml",
+                     ".codex/sessions/s1.jsonl"):
+            (self.home / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.home / name).write_text("owner-state")
+        (self.home / ".claude" / ".credentials.json").write_text("oauth-secret-fixture")
+        (self.home / ".codex" / "auth.json").write_text("codex-secret-fixture")
+        (self.home / ".claude.json").write_text("rendered-shim-fixture")
+        manifest, archive, _, _ = self.captured()
+        for kept in (".claude/settings.json", ".claude/projects/-mnt-crew-workspace/turn.jsonl", ".codex/config.toml",
+                     ".codex/sessions/s1.jsonl"):
+            self.assertIn(kept, manifest["files"], kept)
+        for never in (".claude/.credentials.json", ".codex/auth.json", ".claude.json"):
+            self.assertNotIn(never, manifest["files"], never)
+        for secret in (b"oauth-secret-fixture", b"codex-secret-fixture", b"rendered-shim-fixture"):
+            self.assertNotIn(secret, archive)
+        self.assertEqual(manifest["excluded_reasons"][".claude/.credentials.json"], "secret")
+
     def test_final_capture_requires_writer_pause_and_background_sqlite_stays_valid(self):
         with self.assertRaisesRegex(InvalidCheckpoint, "writer quiescence"):
             capture(self.home, self.archive, self.manifest, quiesced=True)

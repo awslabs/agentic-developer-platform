@@ -38,9 +38,27 @@ ALLOWED_TREES = frozenset(
         "skills",
         "crew-log",
         "adp-crew-session-map",
+        ".claude",
+        ".codex",
     }
 )
-EXCLUDED_NAMES = frozenset({"sel_hmac.key", ".env", ".aws", ".ssh", "credentials", "credentials.json", "tokens", "agents"})
+EXCLUDED_NAMES = frozenset(
+    {
+        "sel_hmac.key",
+        ".env",
+        ".aws",
+        ".ssh",
+        "credentials",
+        "credentials.json",
+        ".credentials.json",
+        "tokens",
+        "agents",
+        ".adp",
+        ".git-credentials",
+        "hosts.yml",
+        "auth.json",
+    }
+)
 EXCLUDED_SUFFIXES = ("-wal", "-shm", ".pid", ".lock", ".sock", ".tmp")
 
 

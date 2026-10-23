@@ -1816,11 +1816,15 @@ async def test_stopped_box_restarts_and_publishes_its_lease_again(active_host, m
     mirror (new controller) or an older controller left the pre-stop lease in place with an
     unexpired expiry: the run that lease stood for is revoked, so it fences nothing."""
     from controller.worker import scan_once
+    from fastapi import HTTPException
 
     from src.crew.host_lease import publish_host_lease
+    from src.crew.model_token import verify_model_token
     from src.crew.targets import CrewOwner
 
     factory, store, old_run = active_host
+    old_token, owner, old_target = await prepare_host_model_token(monkeypatch, store, old_run)
+    assert (await verify_model_token(old_token, old_target, now=int(time.time())))["run"] == old_run
     table = _lease_mirror_table("lease-mirror-restart")
     monkeypatch.setattr("src.cloud_desktop.host_fencing.current_crew_store", lambda: store)
     monkeypatch.setattr("src.crew.host_lease.current_crew_store", lambda: store)
@@ -1828,6 +1832,9 @@ async def test_stopped_box_restarts_and_publishes_its_lease_again(active_host, m
     stale = _published_host_lease(table)
     assert client(factory, context("alice-sub")).post("/cloud-desktops/host-box/stop", headers={"Idempotency-Key": "fence"}).status_code == 202
     assert store.read_run(old_run) is None
+    with pytest.raises(HTTPException) as fenced:
+        await verify_model_token(old_token, old_target, now=int(time.time()))
+    assert fenced.value.status_code == 401
     mirror = table.get_item(Key={"PK": "crew#one#alice", "SK": "executor"})["Item"]
     assert ("crewLease" in mirror) is not mirror_cleared_by_fence
 
@@ -1849,6 +1856,12 @@ async def test_stopped_box_restarts_and_publishes_its_lease_again(active_host, m
     assert mirror["crewLease"]["endpoint"] == "https://10.4.0.3:8443"
     assert mirror["crewLease"] != stale["crewLease"], "the new run's lease replaced the stale one"
     assert store.read_run(new_run)["status"] == "active"
+    new_token, new_owner, new_target = await prepare_host_model_token(monkeypatch, store, new_run)
+    assert new_owner == owner and new_run != old_run
+    with pytest.raises(HTTPException) as stale:
+        await verify_model_token(old_token, new_target, now=int(time.time()))
+    assert stale.value.status_code == 401
+    assert (await verify_model_token(new_token, new_target, now=int(time.time())))["run"] == new_run
     async with factory() as db:
         executor = await db.scalar(select(CrewExecutor))
         assert (executor.state, executor.lease_generation) == ("ready", 1)

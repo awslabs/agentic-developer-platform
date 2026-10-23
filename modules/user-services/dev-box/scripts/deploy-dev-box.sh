@@ -499,7 +499,13 @@ else
   elif command -v adp >/dev/null 2>&1 && adp token >/dev/null 2>&1; then HAVE_TOKEN=true
   elif [ -x "$HOME/.adp/bin/adp" ] && "$HOME/.adp/bin/adp" token >/dev/null 2>&1; then HAVE_TOKEN=true
   fi
-  if [ "$HAVE_TOKEN" = true ] && [ "$VERIFY_LIVE" != false ]; then
+  if [ "$HAVE_TOKEN" = true ] && [ "$VERIFY_LIVE" = true ]; then
+    EVIDENCE="$RELEASE_DIR/owner-paths-$(date -u +%Y%m%dT%H%M%SZ)-$$.json"
+    python3 "$SCRIPT_DIR/verify-owner-paths.py" --env "$ENVIRONMENT" --region "$AWS_REGION" --evidence "$EVIDENCE" \
+      --expected-revision "$PROFILE_REVISION" \
+      || fail "Owner-path live acceptance failed; inspect $EVIDENCE before asking the owner to open Crew"
+    ok "Owner paths verified; evidence: $EVIDENCE"
+  elif [ "$HAVE_TOKEN" = true ] && [ "$VERIFY_LIVE" != false ]; then
     if python3 "$SCRIPT_DIR/verify-dev-box.py" --env "$ENVIRONMENT" --region "$AWS_REGION"; then
       ok "A Dev Box was created, reached running, answered SSM and was released"
     else

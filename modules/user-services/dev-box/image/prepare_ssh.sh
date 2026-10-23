@@ -21,9 +21,13 @@ EOF
 chmod 0644 /etc/ssh/sshd_config.d/00-adp-dev-box.conf
 
 cat > /etc/profile.d/adp-dev-box-idle.sh <<'EOF'
-TMOUT=900
-readonly TMOUT
-export TMOUT
+if [ -n "${TMUX:-}" ]; then
+  unset TMOUT
+else
+  TMOUT=900
+  readonly TMOUT
+  export TMOUT
+fi
 EOF
 chmod 0644 /etc/profile.d/adp-dev-box-idle.sh
 

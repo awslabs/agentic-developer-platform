@@ -85,6 +85,7 @@ async def test_mounted_routes_admit_grant_and_verify_without_foreign_publication
         assert repeated_admission.status_code == 200 and repeated_admission.json()["id"] == checkpoint_id
         pending = await client.get(f"/v1/crew/checkpoints/{checkpoint_id}")
         assert pending.status_code == 200 and pending.json()["status"] == "uploading"
+        assert pending.json()["archive_size"] is None
         assert pending.headers["cache-control"] == "no-store"
         verifier.identity = CheckpointHelperIdentity(
             "pod", "a" * 52, hashlib.sha256(checkpoint_id.encode()).hexdigest(), "sha256:" + "f" * 64, checkpoint_id
@@ -132,6 +133,7 @@ async def test_mounted_routes_admit_grant_and_verify_without_foreign_publication
             assert record.status == "failed" and record.failure_class == "verification_failed"
         failure_status = (await client.get(f"/v1/crew/checkpoints/{checkpoint_id}")).json()
         assert failure_status["failure_class"] == "verification_failed"
+        assert failure_status["archive_size"] == len(archive)
         assert failure_status["is_latest_verified"] is False
         assert "archive_key" not in failure_status
         assert (await helper.post(base + "/upload-grant", json=grant_body, headers={"Authorization": "Bearer helper-token"})).status_code == 200
@@ -143,11 +145,13 @@ async def test_mounted_routes_admit_grant_and_verify_without_foreign_publication
         assert verified.status_code == 200 and verified.json() == {"id": checkpoint_id, "status": "verified"}
         selected = await client.get(f"/v1/crew/checkpoints/{checkpoint_id}")
         assert selected.status_code == 200 and selected.json()["is_latest_verified"] is True
+        assert selected.json()["archive_size"] == len(archive)
         assert selected.json()["verified_at"] and selected.json()["captured_at"]
         assert "archive_key" not in selected.json() and "owner_key" not in selected.json()
         assert (await client.delete(f"/v1/crew/checkpoints/{checkpoint_id}")).status_code == 409
         listed = await client.get("/v1/crew/checkpoints")
         assert listed.status_code == 200 and [item["id"] for item in listed.json()["checkpoints"]] == [checkpoint_id]
+        assert listed.json()["checkpoints"][0]["archive_size"] == len(archive)
         app.dependency_overrides[current_crew_owner] = lambda: CrewOwner("tenant-a", "user-b")
         assert (await client.get(f"/v1/crew/checkpoints/{checkpoint_id}")).status_code == 404
         assert (await client.delete(f"/v1/crew/checkpoints/{checkpoint_id}")).status_code == 404

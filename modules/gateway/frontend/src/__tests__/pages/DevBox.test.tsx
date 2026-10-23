@@ -56,6 +56,8 @@ beforeEach(() => {
   vi.spyOn(window, 'open').mockReturnValue(openedTab());
   vi.mocked(enrollCrewHost).mockReset().mockResolvedValue(undefined);
   vi.mocked(apiClient.get).mockReset().mockImplementation(async endpoint => {
+    if (endpoint === '/v1/crew/checkpoints') return { checkpoints: [] };
+    if (endpoint === '/v1/crew/checkpoints/selection') return { checkpoint_id: null };
     if (endpoint === '/cloud-desktops') return { contract_version: 1, items: api.items };
     if (endpoint === '/cloud-desktops/policy') return api.policy;
     if (endpoint === '/cloud-desktops/crew-template') return { contract_version: 1, template: 'approved' };

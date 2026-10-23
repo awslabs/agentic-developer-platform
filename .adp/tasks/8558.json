@@ -1,0 +1,1159 @@
+{
+  "version": 2,
+  "issue": 8558,
+  "updated_at": "2026-10-22T22:26:22.284Z",
+  "node_address": null,
+  "flow_id": null,
+  "plan": [
+    {
+      "id": "step-crew-gate",
+      "title": "Catch Dev Box regressions before staging other changes",
+      "status": "blocked",
+      "taskIds": [
+        "EC-07-c1",
+        "EC-07-t1",
+        "EC-07-t2",
+        "EC-07-t3"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "step-context-backups",
+      "title": "Show the owner trustworthy context restore points",
+      "status": "blocked",
+      "taskIds": [
+        "EC-05-c1",
+        "EC-05-c-wire",
+        "EC-05-t1",
+        "EC-05-t2",
+        "EC-05-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "step-workspace-snapshots",
+      "title": "Recover an owner's workspace from protected snapshots",
+      "status": "blocked",
+      "taskIds": [
+        "EC-06-c1",
+        "EC-06-c2",
+        "EC-06-c3",
+        "EC-06-c4",
+        "EC-06-c-wire",
+        "EC-06-t1",
+        "EC-06-t2",
+        "EC-06-t3"
+      ],
+      "completed": 0,
+      "total": 8
+    },
+    {
+      "id": "step-knowledge",
+      "title": "Keep knowledge tools available to the bound Dev Box run",
+      "status": "blocked",
+      "taskIds": [
+        "EC-08-c1",
+        "EC-08-c-wire",
+        "EC-08-t1",
+        "EC-08-t2",
+        "EC-08-t3",
+        "EC-08-c2",
+        "EC-08-t4"
+      ],
+      "completed": 2,
+      "total": 7
+    },
+    {
+      "id": "step-model",
+      "title": "Let the owner use model clients immediately over SSH",
+      "status": "blocked",
+      "taskIds": [
+        "EC-02-c1",
+        "EC-02-c-wire",
+        "EC-02-t1",
+        "EC-02-t2",
+        "EC-02-t3"
+      ],
+      "completed": 0,
+      "total": 5
+    },
+    {
+      "id": "step-sessions",
+      "title": "Keep remote work reconnectable without sharing sessions",
+      "status": "blocked",
+      "taskIds": [
+        "EC-03-c1",
+        "EC-03-t1",
+        "EC-03-t2",
+        "EC-03-t3"
+      ],
+      "completed": 2,
+      "total": 4
+    },
+    {
+      "id": "step-github",
+      "title": "Let GitHub commands act as the box owner without stored secrets",
+      "status": "blocked",
+      "taskIds": [
+        "EC-01-c1",
+        "EC-01-c-wire",
+        "EC-01-t1",
+        "EC-01-t2",
+        "EC-01-t3",
+        "EC-01-c2",
+        "EC-01-t4"
+      ],
+      "completed": 2,
+      "total": 7
+    },
+    {
+      "id": "step-integration",
+      "title": "Make one owner's complete workflow safe across box generations",
+      "status": "blocked",
+      "taskIds": [
+        "EC-04-c1",
+        "EC-04-c-wire",
+        "EC-04-t1",
+        "EC-04-t2",
+        "EC-04-t3",
+        "EC-04-c2",
+        "EC-04-t4"
+      ],
+      "completed": 3,
+      "total": 7
+    }
+  ],
+  "tasks": [
+    {
+      "id": "EC-07-c1",
+      "kind": "code",
+      "criterion": "EC-07",
+      "title": "Drive repeatable Crew startup, idle, tool, and staged-bundle acceptance checks",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/user-services/dev-box/scripts/verify-owner-paths.py"
+      ],
+      "note": "Commit 5f154d3; 18 focused tests passed.",
+      "planStep": {
+        "id": "step-crew-gate",
+        "title": "Catch Dev Box regressions before staging other changes"
+      },
+      "commits": [
+        "5f154d3"
+      ],
+      "started_at": "2026-10-22T22:00:53.064Z",
+      "finished_at": "2026-10-22T22:05:41.336Z",
+      "run_id": "36706cb1-fe21-5f80-a8c6-27c65163635a",
+      "attempt": 1,
+      "checkpoint_note": "Commit 5f154d3; 18 focused tests passed."
+    },
+    {
+      "id": "EC-07-t1",
+      "kind": "test",
+      "criterion": "EC-07",
+      "title": "Run fixture-backed acceptance-runner tests for startup, idle, tools, and bundle selection",
+      "status": "done",
+      "covers": [
+        "EC-07-c1"
+      ],
+      "files": [
+        "modules/user-services/dev-box/tests/test_verify_owner_paths.py"
+      ],
+      "note": "18 focused tests passed.",
+      "planStep": {
+        "id": "step-crew-gate",
+        "title": "Catch Dev Box regressions before staging other changes"
+      },
+      "started_at": "2026-10-22T22:05:41.336Z",
+      "finished_at": "2026-10-22T22:05:41.336Z",
+      "run_id": "36706cb1-fe21-5f80-a8c6-27c65163635a",
+      "attempt": 1,
+      "checkpoint_note": "18 focused tests passed."
+    },
+    {
+      "id": "EC-07-t2",
+      "kind": "test",
+      "criterion": "EC-07",
+      "title": "Verify acceptance runner fails on missing handoff, quarantined tools, or wrong bundle",
+      "status": "done",
+      "covers": [
+        "EC-07-c1"
+      ],
+      "files": [
+        "modules/user-services/dev-box/tests/test_verify_owner_paths.py"
+      ],
+      "note": "Negative fixtures passed.",
+      "planStep": {
+        "id": "step-crew-gate",
+        "title": "Catch Dev Box regressions before staging other changes"
+      },
+      "started_at": "2026-10-22T22:05:41.336Z",
+      "finished_at": "2026-10-22T22:05:41.336Z",
+      "run_id": "36706cb1-fe21-5f80-a8c6-27c65163635a",
+      "attempt": 1,
+      "checkpoint_note": "Negative fixtures passed."
+    },
+    {
+      "id": "EC-07-t3",
+      "kind": "test",
+      "criterion": "EC-07",
+      "title": "Verify Crew paths on a freshly replaced dev box",
+      "status": "blocked",
+      "covers": [
+        "EC-07-c1"
+      ],
+      "files": [],
+      "note": "deployed-target: Dev Box delivery owner; requires authorized deployment and a recorded generation.",
+      "planStep": {
+        "id": "step-crew-gate",
+        "title": "Catch Dev Box regressions before staging other changes"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "deployed-target: Dev Box delivery owner; requires authorized deployment and a recorded generation."
+    },
+    {
+      "id": "EC-05-c1",
+      "kind": "code",
+      "criterion": "EC-05",
+      "title": "Show five owner-scoped verified context backups with restore selection and warnings",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/components/devbox/ContextBackups.tsx"
+      ],
+      "note": "Commit 3c46de6; focused frontend tests passed.",
+      "planStep": {
+        "id": "step-context-backups",
+        "title": "Show the owner trustworthy context restore points"
+      },
+      "commits": [
+        "3c46de6"
+      ],
+      "started_at": "2026-10-22T22:05:41.336Z",
+      "finished_at": "2026-10-22T22:09:50.525Z",
+      "run_id": "36706cb1-fe21-5f80-a8c6-27c65163635a",
+      "attempt": 1,
+      "checkpoint_note": "Commit 3c46de6; focused frontend tests passed."
+    },
+    {
+      "id": "EC-05-c-wire",
+      "kind": "code",
+      "criterion": "EC-05",
+      "title": "Connect Dev Box page to the existing checkpoint and selection APIs",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/hooks/useCrewCheckpoints.ts",
+        "modules/gateway/src/crew/checkpoint_store.py"
+      ],
+      "note": "Commit 3c46de6; read-only owner-scoped listing and selection.",
+      "planStep": {
+        "id": "step-context-backups",
+        "title": "Show the owner trustworthy context restore points"
+      },
+      "started_at": "2026-10-22T22:09:50.525Z",
+      "finished_at": "2026-10-22T22:09:50.525Z",
+      "run_id": "36706cb1-fe21-5f80-a8c6-27c65163635a",
+      "attempt": 1,
+      "checkpoint_note": "Commit 3c46de6; read-only owner-scoped listing and selection."
+    },
+    {
+      "id": "EC-05-t1",
+      "kind": "test",
+      "criterion": "EC-05",
+      "title": "Run UI/API fixture tests for newest backups, timestamp, size, and selection",
+      "status": "done",
+      "covers": [
+        "EC-05-c1",
+        "EC-05-c-wire"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/components/ContextBackups.test.tsx"
+      ],
+      "note": "29 frontend and 9 gateway route tests passed.",
+      "planStep": {
+        "id": "step-context-backups",
+        "title": "Show the owner trustworthy context restore points"
+      },
+      "started_at": "2026-10-22T22:09:50.525Z",
+      "finished_at": "2026-10-22T22:09:50.525Z",
+      "run_id": "36706cb1-fe21-5f80-a8c6-27c65163635a",
+      "attempt": 1,
+      "checkpoint_note": "29 frontend and 9 gateway route tests passed."
+    },
+    {
+      "id": "EC-05-t2",
+      "kind": "test",
+      "criterion": "EC-05",
+      "title": "Verify absent, failed, and other-owner backups never appear as healthy restore points",
+      "status": "done",
+      "covers": [
+        "EC-05-c1",
+        "EC-05-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_checkpoint_routes.py"
+      ],
+      "note": "Negative fixtures and owner-isolation routes passed.",
+      "planStep": {
+        "id": "step-context-backups",
+        "title": "Show the owner trustworthy context restore points"
+      },
+      "started_at": "2026-10-22T22:09:50.525Z",
+      "finished_at": "2026-10-22T22:09:50.525Z",
+      "run_id": "36706cb1-fe21-5f80-a8c6-27c65163635a",
+      "attempt": 1,
+      "checkpoint_note": "Negative fixtures and owner-isolation routes passed."
+    },
+    {
+      "id": "EC-05-t3",
+      "kind": "test",
+      "criterion": "EC-05",
+      "title": "Capture dev page and checkpoint API evidence on the deployed target",
+      "status": "blocked",
+      "covers": [
+        "EC-05-c1",
+        "EC-05-c-wire"
+      ],
+      "files": [],
+      "note": "deployed-target: Dev Box delivery owner; requires deployed UI/API and authorized owner session.",
+      "planStep": {
+        "id": "step-context-backups",
+        "title": "Show the owner trustworthy context restore points"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "deployed-target: Dev Box delivery owner; requires deployed UI/API and authorized owner session."
+    },
+    {
+      "id": "EC-06-c1",
+      "kind": "code",
+      "criterion": "EC-06",
+      "title": "Schedule encrypted workspace snapshots and expire them after release",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Dev Box owner must choose DLM or controller-driven authority; requested on #8565.",
+      "planStep": {
+        "id": "step-workspace-snapshots",
+        "title": "Recover an owner's workspace from protected snapshots"
+      },
+      "started_at": "2026-10-22T22:09:50.525Z",
+      "finished_at": null,
+      "run_id": "36706cb1-fe21-5f80-a8c6-27c65163635a",
+      "attempt": 1,
+      "checkpoint_note": "Dev Box owner must choose DLM or controller-driven authority; requested on #8565."
+    },
+    {
+      "id": "EC-06-c2",
+      "kind": "code",
+      "criterion": "EC-06",
+      "title": "Restrict snapshot visibility and restore authority to the platform and bound owner",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "IAM principal and grants depend on the snapshot-authority decision; Terraform only.",
+      "planStep": {
+        "id": "step-workspace-snapshots",
+        "title": "Recover an owner's workspace from protected snapshots"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "IAM principal and grants depend on the snapshot-authority decision; Terraform only."
+    },
+    {
+      "id": "EC-06-c3",
+      "kind": "code",
+      "criterion": "EC-06",
+      "title": "List owner snapshots read-only with pricing on the Dev Box page",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Producer and capture-time contract are unsettled; observation time cannot be labeled capture time.",
+      "planStep": {
+        "id": "step-workspace-snapshots",
+        "title": "Recover an owner's workspace from protected snapshots"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Producer and capture-time contract are unsettled; observation time cannot be labeled capture time."
+    },
+    {
+      "id": "EC-06-c4",
+      "kind": "code",
+      "criterion": "EC-06",
+      "title": "Restore a selected snapshot when replacing the owner's box",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Dev Box owner must settle the cross-zone restore rule on #8565.",
+      "planStep": {
+        "id": "step-workspace-snapshots",
+        "title": "Recover an owner's workspace from protected snapshots"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Dev Box owner must settle the cross-zone restore rule on #8565."
+    },
+    {
+      "id": "EC-06-c-wire",
+      "kind": "code",
+      "criterion": "EC-06",
+      "title": "Connect scheduled snapshots, API listing, and Replace to the existing disk lifecycle",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Depends on snapshot authority and zone decisions; S3 checkpoints remain unchanged.",
+      "planStep": {
+        "id": "step-workspace-snapshots",
+        "title": "Recover an owner's workspace from protected snapshots"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Depends on snapshot authority and zone decisions; S3 checkpoints remain unchanged."
+    },
+    {
+      "id": "EC-06-t1",
+      "kind": "test",
+      "criterion": "EC-06",
+      "title": "Run controller and UI tests for tagged snapshot lifecycle, pricing, and restore",
+      "status": "blocked",
+      "covers": [
+        "EC-06-c1",
+        "EC-06-c2",
+        "EC-06-c3",
+        "EC-06-c4",
+        "EC-06-c-wire"
+      ],
+      "files": [],
+      "note": "Await selected producer and restore contract.",
+      "planStep": {
+        "id": "step-workspace-snapshots",
+        "title": "Recover an owner's workspace from protected snapshots"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Await selected producer and restore contract."
+    },
+    {
+      "id": "EC-06-t2",
+      "kind": "test",
+      "criterion": "EC-06",
+      "title": "Verify guest and other-owner snapshot access is denied and expired snapshots disappear",
+      "status": "blocked",
+      "covers": [
+        "EC-06-c1",
+        "EC-06-c2",
+        "EC-06-c-wire"
+      ],
+      "files": [],
+      "note": "Await selected authority and grants.",
+      "planStep": {
+        "id": "step-workspace-snapshots",
+        "title": "Recover an owner's workspace from protected snapshots"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Await selected authority and grants."
+    },
+    {
+      "id": "EC-06-t3",
+      "kind": "test",
+      "criterion": "EC-06",
+      "title": "Verify daily encrypted snapshot and file recovery on dev",
+      "status": "blocked",
+      "covers": [
+        "EC-06-c1",
+        "EC-06-c2",
+        "EC-06-c3",
+        "EC-06-c4",
+        "EC-06-c-wire"
+      ],
+      "files": [],
+      "note": "deployed-target: Dev Box delivery owner; requires resolved design, authorized deployment, and live evidence.",
+      "planStep": {
+        "id": "step-workspace-snapshots",
+        "title": "Recover an owner's workspace from protected snapshots"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "deployed-target: Dev Box delivery owner; requires resolved design, authorized deployment, and live evidence."
+    },
+    {
+      "id": "EC-08-c1",
+      "kind": "code",
+      "criterion": "EC-08",
+      "title": "Authorize knowledge mediation using the bound Dev Box owner and run",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Gateway-tools-owner approval of host-run principal checks requested on #8626.",
+      "planStep": {
+        "id": "step-knowledge",
+        "title": "Keep knowledge tools available to the bound Dev Box run"
+      },
+      "started_at": "2026-10-22T22:13:17.969Z",
+      "finished_at": null,
+      "run_id": "36706cb1-fe21-5f80-a8c6-27c65163635a",
+      "attempt": 1,
+      "checkpoint_note": "Gateway-tools-owner approval of host-run principal checks requested on #8626."
+    },
+    {
+      "id": "EC-08-c-wire",
+      "kind": "code",
+      "criterion": "EC-08",
+      "title": "Expose knowledge tools through the Dev Box host tool listing and relay",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Depends on host-run mediator authorization.",
+      "planStep": {
+        "id": "step-knowledge",
+        "title": "Keep knowledge tools available to the bound Dev Box run"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Depends on host-run mediator authorization."
+    },
+    {
+      "id": "EC-08-t1",
+      "kind": "test",
+      "criterion": "EC-08",
+      "title": "Run host-run relay tests for search results and stable tool listings",
+      "status": "blocked",
+      "covers": [
+        "EC-08-c1",
+        "EC-08-c-wire"
+      ],
+      "files": [],
+      "note": "Search-relay assertion awaits principal-check decision.",
+      "planStep": {
+        "id": "step-knowledge",
+        "title": "Keep knowledge tools available to the bound Dev Box run"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Search-relay assertion awaits principal-check decision."
+    },
+    {
+      "id": "EC-08-t2",
+      "kind": "test",
+      "criterion": "EC-08",
+      "title": "Verify unbound, fenced, or wrong-owner host runs cannot query knowledge",
+      "status": "blocked",
+      "covers": [
+        "EC-08-c1",
+        "EC-08-c-wire"
+      ],
+      "files": [],
+      "note": "Requires approved host-run principal checks.",
+      "planStep": {
+        "id": "step-knowledge",
+        "title": "Keep knowledge tools available to the bound Dev Box run"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Requires approved host-run principal checks."
+    },
+    {
+      "id": "EC-08-t3",
+      "kind": "test",
+      "criterion": "EC-08",
+      "title": "Verify search and five-minute listing stability on deployed dev",
+      "status": "blocked",
+      "covers": [
+        "EC-08-c1",
+        "EC-08-c-wire",
+        "EC-08-c2"
+      ],
+      "files": [],
+      "note": "deployed-target: Dev Box delivery owner; requires approved relay, deployment, and gateway logs.",
+      "planStep": {
+        "id": "step-knowledge",
+        "title": "Keep knowledge tools available to the bound Dev Box run"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "deployed-target: Dev Box delivery owner; requires approved relay, deployment, and gateway logs."
+    },
+    {
+      "id": "EC-02-c1",
+      "kind": "code",
+      "criterion": "EC-02",
+      "title": "Give owner SSH shells run-bound Claude Code and Codex model access",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Dev Box owner must choose adapter versus CLI session, Codex placement, and shell-secret contract; requested on #8559.",
+      "planStep": {
+        "id": "step-model",
+        "title": "Let the owner use model clients immediately over SSH"
+      },
+      "started_at": "2026-10-22T22:15:08.115Z",
+      "finished_at": null,
+      "run_id": "36706cb1-fe21-5f80-a8c6-27c65163635a",
+      "attempt": 1,
+      "checkpoint_note": "Dev Box owner must choose adapter versus CLI session, Codex placement, and shell-secret contract; requested on #8559."
+    },
+    {
+      "id": "EC-02-c-wire",
+      "kind": "code",
+      "criterion": "EC-02",
+      "title": "Connect shell clients to the existing host model route and owner usage attribution",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Requires the model-access and shell-secret decision on #8559.",
+      "planStep": {
+        "id": "step-model",
+        "title": "Let the owner use model clients immediately over SSH"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Requires the model-access and shell-secret decision on #8559."
+    },
+    {
+      "id": "EC-02-t1",
+      "kind": "test",
+      "criterion": "EC-02",
+      "title": "Run shell/model route tests for promptless Claude and Codex calls and owner attribution",
+      "status": "blocked",
+      "covers": [
+        "EC-02-c1",
+        "EC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Requires implementation under the selected model-access contract.",
+      "planStep": {
+        "id": "step-model",
+        "title": "Let the owner use model clients immediately over SSH"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Requires implementation under the selected model-access contract."
+    },
+    {
+      "id": "EC-02-t2",
+      "kind": "test",
+      "criterion": "EC-02",
+      "title": "Verify fenced or wrong-run model calls fail without exposing durable credentials",
+      "status": "blocked",
+      "covers": [
+        "EC-02-c1",
+        "EC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Requires implementation under the selected model-access contract.",
+      "planStep": {
+        "id": "step-model",
+        "title": "Let the owner use model clients immediately over SSH"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Requires implementation under the selected model-access contract."
+    },
+    {
+      "id": "EC-02-t3",
+      "kind": "test",
+      "criterion": "EC-02",
+      "title": "Verify SSH client responses, latency, and owner usage rows on dev",
+      "status": "blocked",
+      "covers": [
+        "EC-02-c1",
+        "EC-02-c-wire"
+      ],
+      "files": [],
+      "note": "deployed-target: Dev Box delivery owner; requires deployed clients, owner SSH, and usage logs.",
+      "planStep": {
+        "id": "step-model",
+        "title": "Let the owner use model clients immediately over SSH"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "deployed-target: Dev Box delivery owner; requires deployed clients, owner SSH, and usage logs."
+    },
+    {
+      "id": "EC-03-c1",
+      "kind": "code",
+      "criterion": "EC-03",
+      "title": "Install tmux and isolate its sessions to the box owner",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/user-services/dev-box/image/prepare_shell.sh"
+      ],
+      "note": "Commit 0119d36; offline tests passed; image not deployed.",
+      "planStep": {
+        "id": "step-sessions",
+        "title": "Keep remote work reconnectable without sharing sessions"
+      },
+      "commits": [
+        "0119d36"
+      ],
+      "started_at": "2026-10-22T22:13:17.969Z",
+      "finished_at": "2026-10-22T22:13:17.969Z",
+      "run_id": "36706cb1-fe21-5f80-a8c6-27c65163635a",
+      "attempt": 1,
+      "checkpoint_note": "Commit 0119d36; offline tests passed; image not deployed."
+    },
+    {
+      "id": "EC-03-t1",
+      "kind": "test",
+      "criterion": "EC-03",
+      "title": "Run image/configuration tests for tmux availability and private sockets",
+      "status": "done",
+      "covers": [
+        "EC-03-c1"
+      ],
+      "files": [
+        "modules/user-services/dev-box/tests/test_prepare_shell.py"
+      ],
+      "note": "22 offline tests passed initially; later volatile-runtime fixtures also passed.",
+      "planStep": {
+        "id": "step-sessions",
+        "title": "Keep remote work reconnectable without sharing sessions"
+      },
+      "started_at": "2026-10-22T22:13:17.969Z",
+      "finished_at": "2026-10-22T22:13:17.969Z",
+      "run_id": "36706cb1-fe21-5f80-a8c6-27c65163635a",
+      "attempt": 1,
+      "checkpoint_note": "22 offline tests passed initially; later volatile-runtime fixtures also passed."
+    },
+    {
+      "id": "EC-03-t2",
+      "kind": "test",
+      "criterion": "EC-03",
+      "title": "Verify another OS user cannot attach to the owner's session",
+      "status": "blocked",
+      "covers": [
+        "EC-03-c1"
+      ],
+      "files": [],
+      "note": "deployed-target: Dev Box delivery owner; requires installed tmux and a second OS principal. Offline tests do not establish cross-user attachment denial.",
+      "planStep": {
+        "id": "step-sessions",
+        "title": "Keep remote work reconnectable without sharing sessions"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "deployed-target: Dev Box delivery owner; requires installed tmux and a second OS principal. Offline tests do not establish cross-user attachment denial."
+    },
+    {
+      "id": "EC-03-t3",
+      "kind": "test",
+      "criterion": "EC-03",
+      "title": "Verify disconnect and reattach across SSH/SSM on dev",
+      "status": "blocked",
+      "covers": [
+        "EC-03-c1"
+      ],
+      "files": [],
+      "note": "deployed-target: Dev Box delivery owner; requires deployed image and two live sessions.",
+      "planStep": {
+        "id": "step-sessions",
+        "title": "Keep remote work reconnectable without sharing sessions"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "deployed-target: Dev Box delivery owner; requires deployed image and two live sessions."
+    },
+    {
+      "id": "EC-01-c1",
+      "kind": "code",
+      "criterion": "EC-01",
+      "title": "Mint short-lived owner GitHub tokens bound to the box run",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Owner must confirm GitHub App user authorization, repository-permission policy, and vault run-consumption contract; requested on #8555. No mint route was added.",
+      "planStep": {
+        "id": "step-github",
+        "title": "Let GitHub commands act as the box owner without stored secrets"
+      },
+      "started_at": "2026-10-22T22:19:08.718Z",
+      "finished_at": null,
+      "run_id": "36706cb1-fe21-5f80-a8c6-27c65163635a",
+      "attempt": 1,
+      "checkpoint_note": "Owner must confirm GitHub App user authorization, repository-permission policy, and vault run-consumption contract; requested on #8555. No mint route was added."
+    },
+    {
+      "id": "EC-01-c-wire",
+      "kind": "code",
+      "criterion": "EC-01",
+      "title": "Wire Git and GitHub CLI to ephemeral owner credentials in SSH shells",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Await bound token mint contract; checkpoint-name hardening alone is not shell wiring.",
+      "planStep": {
+        "id": "step-github",
+        "title": "Let GitHub commands act as the box owner without stored secrets"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Await bound token mint contract; checkpoint-name hardening alone is not shell wiring."
+    },
+    {
+      "id": "EC-01-t1",
+      "kind": "test",
+      "criterion": "EC-01",
+      "title": "Run token and shell tests for owner GitHub identity and push authentication",
+      "status": "blocked",
+      "covers": [
+        "EC-01-c1",
+        "EC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Requires mint and shell wiring; neither is implemented.",
+      "planStep": {
+        "id": "step-github",
+        "title": "Let GitHub commands act as the box owner without stored secrets"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Requires mint and shell wiring; neither is implemented."
+    },
+    {
+      "id": "EC-01-t2",
+      "kind": "test",
+      "criterion": "EC-01",
+      "title": "Verify fenced tokens fail and disk and checkpoint archives contain no token",
+      "status": "blocked",
+      "covers": [
+        "EC-01-c1",
+        "EC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Requires token minting; known credential-path exclusions alone do not verify this outcome.",
+      "planStep": {
+        "id": "step-github",
+        "title": "Let GitHub commands act as the box owner without stored secrets"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Requires token minting; known credential-path exclusions alone do not verify this outcome."
+    },
+    {
+      "id": "EC-01-t3",
+      "kind": "test",
+      "criterion": "EC-01",
+      "title": "Verify owner GitHub status and private-repo push on dev",
+      "status": "blocked",
+      "covers": [
+        "EC-01-c1",
+        "EC-01-c-wire"
+      ],
+      "files": [],
+      "note": "deployed-target: Dev Box delivery owner; requires owner-authorized GitHub App and deployed box.",
+      "planStep": {
+        "id": "step-github",
+        "title": "Let GitHub commands act as the box owner without stored secrets"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "deployed-target: Dev Box delivery owner; requires owner-authorized GitHub App and deployed box."
+    },
+    {
+      "id": "EC-04-c1",
+      "kind": "code",
+      "criterion": "EC-04",
+      "title": "Fence run credentials and clear in-memory sessions across box stop/start",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Existing model-run fence is locally tested and tmux sockets use volatile storage; GitHub token fencing and combined shell behavior still depend on unfinished child work.",
+      "planStep": {
+        "id": "step-integration",
+        "title": "Make one owner's complete workflow safe across box generations"
+      },
+      "started_at": "2026-10-22T22:23:34.208Z",
+      "finished_at": null,
+      "run_id": "36706cb1-fe21-5f80-a8c6-27c65163635a",
+      "attempt": 1,
+      "checkpoint_note": "Existing model-run fence is locally tested and tmux sockets use volatile storage; GitHub token fencing and combined shell behavior still depend on unfinished child work."
+    },
+    {
+      "id": "EC-04-c-wire",
+      "kind": "code",
+      "criterion": "EC-04",
+      "title": "Connect GitHub, model, and session setup to the same box generation and owner",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Depends on unfinished GitHub and SSH model paths.",
+      "planStep": {
+        "id": "step-integration",
+        "title": "Make one owner's complete workflow safe across box generations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Depends on unfinished GitHub and SSH model paths."
+    },
+    {
+      "id": "EC-04-t1",
+      "kind": "test",
+      "criterion": "EC-04",
+      "title": "Run lifecycle integration tests for fence, renewed credentials, and cleared sessions",
+      "status": "blocked",
+      "covers": [
+        "EC-04-c1",
+        "EC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Model-token and volatile-socket fixtures pass locally; combined credential and session behavior is untested.",
+      "planStep": {
+        "id": "step-integration",
+        "title": "Make one owner's complete workflow safe across box generations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Model-token and volatile-socket fixtures pass locally; combined credential and session behavior is untested."
+    },
+    {
+      "id": "EC-04-t2",
+      "kind": "test",
+      "criterion": "EC-04",
+      "title": "Verify a prior generation's run token is rejected after stop/start",
+      "status": "done",
+      "covers": [
+        "EC-04-c1",
+        "EC-04-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/cloud_desktop/test_host_enrollment.py"
+      ],
+      "note": "Commit fc1e76b; prior model-run token is denied after stop/rebind and a new token is accepted. Stop/start retains the machine generation; cross-generation integration remains open.",
+      "planStep": {
+        "id": "step-integration",
+        "title": "Make one owner's complete workflow safe across box generations"
+      },
+      "commits": [
+        "fc1e76b"
+      ],
+      "started_at": "2026-10-22T22:23:34.208Z",
+      "finished_at": "2026-10-22T22:23:34.208Z",
+      "run_id": "36706cb1-fe21-5f80-a8c6-27c65163635a",
+      "attempt": 1,
+      "checkpoint_note": "Commit fc1e76b; prior model-run token is denied after stop/rebind and a new token is accepted. Stop/start retains the machine generation; cross-generation integration remains open."
+    },
+    {
+      "id": "EC-04-t3",
+      "kind": "test",
+      "criterion": "EC-04",
+      "title": "Run the combined SSH, GitHub, model, tmux, and stop/start flow on one dev generation",
+      "status": "blocked",
+      "covers": [
+        "EC-04-c1",
+        "EC-04-c-wire"
+      ],
+      "files": [],
+      "note": "deployed-target: Dev Box delivery owner; requires all children deployed on one generation and authorized live evidence.",
+      "planStep": {
+        "id": "step-integration",
+        "title": "Make one owner's complete workflow safe across box generations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "deployed-target: Dev Box delivery owner; requires all children deployed on one generation and authorized live evidence."
+    },
+    {
+      "id": "EC-08-c2",
+      "kind": "code",
+      "criterion": "EC-08",
+      "title": "Keep bound knowledge catalogue available beyond five minutes idle",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/tools_dynamic_catalogue.py"
+      ],
+      "note": "Commit 64dcd95; independent bounded freshness change.",
+      "planStep": {
+        "id": "step-knowledge",
+        "title": "Keep knowledge tools available to the bound Dev Box run"
+      },
+      "commits": [
+        "64dcd95"
+      ],
+      "started_at": "2026-10-22T22:15:08.115Z",
+      "finished_at": "2026-10-22T22:15:08.115Z",
+      "run_id": "36706cb1-fe21-5f80-a8c6-27c65163635a",
+      "attempt": 1,
+      "checkpoint_note": "Commit 64dcd95; independent bounded freshness change."
+    },
+    {
+      "id": "EC-08-t4",
+      "kind": "test",
+      "criterion": "EC-08",
+      "title": "Run fixed-clock knowledge freshness and other-connector expiry fixtures",
+      "status": "done",
+      "covers": [
+        "EC-08-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_tools_dynamic_catalogue.py"
+      ],
+      "note": "151 catalogue and mediator tests and focused Ruff passed.",
+      "planStep": {
+        "id": "step-knowledge",
+        "title": "Keep knowledge tools available to the bound Dev Box run"
+      },
+      "started_at": "2026-10-22T22:15:08.115Z",
+      "finished_at": "2026-10-22T22:15:08.115Z",
+      "run_id": "36706cb1-fe21-5f80-a8c6-27c65163635a",
+      "attempt": 1,
+      "checkpoint_note": "151 catalogue and mediator tests and focused Ruff passed."
+    },
+    {
+      "id": "EC-01-c2",
+      "kind": "code",
+      "criterion": "EC-01",
+      "title": "Reject nested shell credential paths from Crew checkpoints",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/scripts/crew_checkpoint.py",
+        "modules/gateway/src/crew/checkpoint_objects.py"
+      ],
+      "note": "Commit 32359af; rejects known credential names inside allowed trees.",
+      "planStep": {
+        "id": "step-github",
+        "title": "Let GitHub commands act as the box owner without stored secrets"
+      },
+      "commits": [
+        "32359af"
+      ],
+      "started_at": "2026-10-22T22:19:08.718Z",
+      "finished_at": "2026-10-22T22:19:08.718Z",
+      "run_id": "36706cb1-fe21-5f80-a8c6-27c65163635a",
+      "attempt": 1,
+      "checkpoint_note": "Commit 32359af; rejects known credential names inside allowed trees."
+    },
+    {
+      "id": "EC-01-t4",
+      "kind": "test",
+      "criterion": "EC-01",
+      "title": "Run capture and gateway fixtures for nested credential-path rejection",
+      "status": "done",
+      "covers": [
+        "EC-01-c2"
+      ],
+      "files": [
+        "modules/agent-factory/agent/tests/test_crew_checkpoint.py",
+        "modules/gateway/tests/crew/test_checkpoint_objects.py"
+      ],
+      "note": "15 capture and 41 gateway checkpoint tests passed; Ruff and diff check passed.",
+      "planStep": {
+        "id": "step-github",
+        "title": "Let GitHub commands act as the box owner without stored secrets"
+      },
+      "started_at": "2026-10-22T22:19:08.718Z",
+      "finished_at": "2026-10-22T22:19:08.718Z",
+      "run_id": "36706cb1-fe21-5f80-a8c6-27c65163635a",
+      "attempt": 1,
+      "checkpoint_note": "15 capture and 41 gateway checkpoint tests passed; Ruff and diff check passed."
+    },
+    {
+      "id": "EC-04-c2",
+      "kind": "code",
+      "criterion": "EC-04",
+      "title": "Keep tmux sockets private and volatile across box stop/start",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/user-services/dev-box/image/prepare_shell.sh"
+      ],
+      "note": "Commit dcc2972 creates an owner-only `/run` directory and refuses unsafe paths; no image was deployed.",
+      "planStep": {
+        "id": "step-integration",
+        "title": "Make one owner's complete workflow safe across box generations"
+      },
+      "commits": [
+        "dcc2972"
+      ],
+      "started_at": "2026-10-22T22:25:21.211Z",
+      "finished_at": "2026-10-22T22:25:21.211Z",
+      "run_id": "36706cb1-fe21-5f80-a8c6-27c65163635a",
+      "attempt": 1,
+      "checkpoint_note": "Commit dcc2972 creates an owner-only `/run` directory and refuses unsafe paths; no image was deployed."
+    },
+    {
+      "id": "EC-04-t4",
+      "kind": "test",
+      "criterion": "EC-04",
+      "title": "Run image and shell fixtures for volatile tmux sockets and unsafe-runtime refusal",
+      "status": "done",
+      "covers": [
+        "EC-04-c2"
+      ],
+      "files": [
+        "modules/user-services/dev-box/tests/test_prepare_shell.py"
+      ],
+      "note": "69 image and bundle tests passed, including missing/public/symlink refusal; shell syntax and diff checks passed. Installed-image behavior remains unchecked.",
+      "planStep": {
+        "id": "step-integration",
+        "title": "Make one owner's complete workflow safe across box generations"
+      },
+      "started_at": "2026-10-22T22:25:21.211Z",
+      "finished_at": "2026-10-22T22:25:21.211Z",
+      "run_id": "36706cb1-fe21-5f80-a8c6-27c65163635a",
+      "attempt": 1,
+      "checkpoint_note": "69 image and bundle tests passed, including missing/public/symlink refusal; shell syntax and diff checks passed. Installed-image behavior remains unchecked."
+    }
+  ]
+}

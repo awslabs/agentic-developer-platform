@@ -69,10 +69,15 @@ build {
     source      = "${path.root}/prepare_ssh.sh"
     destination = "/tmp/adp-prepare-ssh.sh"
   }
+  provisioner "file" {
+    source      = "${path.root}/prepare_shell.sh"
+    destination = "/tmp/adp-prepare-shell.sh"
+  }
   provisioner "shell" {
     inline = [
       "sudo bash /tmp/adp-prepare-ssh.sh",
-      "rm -f /tmp/adp-prepare-ssh.sh",
+      "sudo bash /tmp/adp-prepare-shell.sh",
+      "rm -f /tmp/adp-prepare-ssh.sh /tmp/adp-prepare-shell.sh",
     ]
   }
   post-processor "manifest" {

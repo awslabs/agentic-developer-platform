@@ -75,7 +75,7 @@ def test_catalogue_drift_cannot_become_authority(catalogue, monkeypatch, fault):
         elif fault == "future":
             record["observed_at"] = 1001
         else:
-            record["expires_at"] = 1061
+            record["expires_at"] = 1000 + dynamic.KNOWLEDGE_TTL_SECONDS + 1  # one second past the knowledge lifetime (#8631)
         item["document"]["S"] = json.dumps(record)
     with pytest.raises(AdmissionRefusedError):
         c.source.read(c.approval)

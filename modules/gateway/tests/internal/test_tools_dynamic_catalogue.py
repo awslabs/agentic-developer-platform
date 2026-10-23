@@ -110,6 +110,38 @@ def publish(deployed):
     dynamic.publish_catalogue(binding=binding, tools=TOOLS, client=deployed.store, table_name="fixture-authority", now=1000)
 
 
+def test_knowledge_tools_stay_listed_after_five_minutes_but_expire_at_the_bound(deployed, monkeypatch):
+    from src.internal.tools_catalogue import gateway_catalogue
+
+    publish(deployed)
+    monkeypatch.setattr(dynamic.time, "time", lambda: 1301)
+    tools_catalogue.invalidate_catalogue_cache()
+    assert [tool["name"] for tool in gateway_catalogue()["tools"]] == ["knowledge.search"]
+    monkeypatch.setattr(dynamic.time, "time", lambda: 1000 + dynamic.KNOWLEDGE_TTL_SECONDS)
+    tools_catalogue.invalidate_catalogue_cache()
+    result = gateway_catalogue()
+    assert result["tools"] == []
+    assert result["connectors"][0]["discovery_status"] == "unavailable"
+
+
+def test_other_private_connectors_keep_shorter_provenance_lifetime(deployed, monkeypatch):
+    endpoint = ENDPOINT.replace("/knowledge/mcp", "/github/mcp")
+    for name, value in {
+        "ADP_TOOLS_GITHUB_MEDIATOR_ENABLED": "true",
+        "ADP_TOOLS_GITHUB_SOURCE_REVISION": "a" * 40,
+        "ADP_TOOLS_GITHUB_MEDIATOR_URL": endpoint,
+        "ADP_TOOLS_GITHUB_GATEWAY_ID": GATEWAY_ID,
+        "ADP_TOOLS_GITHUB_TARGET_ID": TARGET_ID,
+    }.items():
+        monkeypatch.setenv(name, value)
+    deployed.target["name"] = "github"
+    deployed.target["targetConfiguration"]["mcp"]["mcpServer"]["endpoint"] = endpoint
+    binding = dynamic.target_binding(GATEWAY_ID, deployed.target, deployed.gateway)
+    dynamic.publish_catalogue(binding=binding, tools=TOOLS, client=deployed.store, table_name="fixture-authority", now=1000)
+    monkeypatch.setattr(dynamic.time, "time", lambda: 1000 + dynamic.TTL_SECONDS)
+    assert dynamic.read_catalogue(GATEWAY_ID, deployed.target, deployed.gateway) is None
+
+
 def test_only_fresh_authentic_producer_metadata_becomes_callable(deployed):
     assert dynamic.read_catalogue(GATEWAY_ID, deployed.target, deployed.gateway) is None
     publish(deployed)
@@ -148,7 +180,7 @@ def test_vendor_uses_its_own_pinned_private_target_and_catalogue(deployed, monke
 def test_changed_or_stale_provenance_never_produces_tools(deployed, monkeypatch, change):
     publish(deployed)
     if change == "expired":
-        monkeypatch.setattr(dynamic.time, "time", lambda: 1060)
+        monkeypatch.setattr(dynamic.time, "time", lambda: 1000 + dynamic.KNOWLEDGE_TTL_SECONDS)
     elif change == "future":
         monkeypatch.setattr(dynamic.time, "time", lambda: 999)
     elif change == "source":

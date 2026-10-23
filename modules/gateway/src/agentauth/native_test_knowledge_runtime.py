@@ -24,7 +24,7 @@ from src.agentauth.native_test_enrollment import AllInApproval, Contract, Digest
 from src.agentauth.native_test_facade_contract import KNOWLEDGE_READS, FacadeEffectCostContract
 from src.agentauth.native_test_stateless_runtime import NativeStatelessRuntime, stateless_coverage
 from src.agentauth.test_run_admission_store import AdmissionRefusedError, digest
-from src.internal.tools_dynamic_catalogue import TTL_SECONDS, canonical, target_binding, validate_tools
+from src.internal.tools_dynamic_catalogue import KNOWLEDGE_TTL_SECONDS, canonical, catalogue_ttl, target_binding, validate_tools
 
 
 class NativeKnowledgeCatalogueBinding(Contract):
@@ -116,7 +116,7 @@ class NativeKnowledgeCatalogue:
                 or type(record.get("observed_at")) is not int
                 or type(record.get("expires_at")) is not int
                 or not record["observed_at"] <= time.time() < record["expires_at"]
-                or not 0 < record["expires_at"] - record["observed_at"] <= TTL_SECONDS
+                or not 0 < record["expires_at"] - record["observed_at"] <= catalogue_ttl(actual)
             ):
                 raise ValueError
             tools = validate_tools(record["tools"])
@@ -147,7 +147,7 @@ def knowledge_coverage(binding):
             "mediator_route": "POST /internal/v1/tools/knowledge/mcp",
             "knowledge_dispatch": "original_journal_single_use",
             "catalogue_read_attempts": 1,
-            "catalogue_ttl_seconds": TTL_SECONDS,
+            "catalogue_ttl_seconds": KNOWLEDGE_TTL_SECONDS,
             "memory_write_semantic": "refused",
             "settlement": "retained_until_trusted_complete_evidence",
         }

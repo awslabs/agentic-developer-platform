@@ -919,6 +919,31 @@ and the SSM value, patches the ConfigMap, restarts the gateway), then
 `kubectl -n adp-gateway get configmap bedrockgateway-config -o jsonpath='{.data.BG_DEV_BOX_SSH_GRANT_ROLE_ARN}'`
 (both the grant role ARN).
 
+
+### Reconnectable terminal sessions (#8560)
+
+The base Dev Box AMI installs the distribution's `tmux` package and prepares an
+`ec2-user` configuration. An interactive terminal login for that user attaches
+(or creates) the private `main` session. A non-interactive SSH command, SCP and
+other OS users do not auto-attach. The default tmux socket lives under the
+user's mode-0700 `/tmp/tmux-<uid>` directory; the launcher uses a private umask
+and never shares a socket path with the Crew `agent` user. Shells *outside* tmux
+retain the 900-second idle timeout; tmux panes start without the inherited
+`TMOUT` so detached sessions stay alive. The login notice explains that session
+processes survive a connection drop but **not** instance stop/start or Replace.
+Nothing is added to the Crew checkpoint allowlist.
+
+To check a staged AMI after the Dev Box delivery owner has replaced one box,
+connect as `ec2-user` through the existing SSH or SSM path. In **terminal A**,
+run `sleep 600`, disconnect, then reconnect in **terminal B** and use `tmux ls`
+to confirm the `main` session and running command. From an independent
+non-interactive SSH command, verify `echo ok` runs and SCP completes without
+attaching. As the `agent` OS user, `tmux ls` must not list the owner's session
+and attaching through the default socket must fail; verify the socket directory
+is 0700. Finally, stop/start the box, reconnect, and confirm the old `sleep`
+process is gone. This is a live procedure, not a result established by the
+offline image tests. Do not share transcripts containing private box identifiers.
+
 ## Crew image pipeline
 
 Nothing in the repository is downloaded without a pin, and nothing in the image

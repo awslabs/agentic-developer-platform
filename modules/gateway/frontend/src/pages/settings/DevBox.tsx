@@ -28,6 +28,7 @@ import { Alert } from '@/components/ui/Alert';
 import { Button } from '@/components/ui/Button';
 import { Spinner } from '@/components/ui/Spinner';
 import ConnectSsh from '@/components/devbox/ConnectSsh';
+import ContextBackups from '@/components/devbox/ContextBackups';
 import Lifecycle from '@/components/devbox/Lifecycle';
 import ReleaseDialog from '@/components/devbox/ReleaseDialog';
 import { useAuth } from '@/hooks/useAuth';
@@ -149,6 +150,8 @@ export default function DevBoxPage() {
       <p className="mt-2 text-sm">{costSummary(cost)}</p>
       {box && showSsh && <ConnectSsh box={box} />}
     </>}
+
+    <ContextBackups />
 
     {isAdmin && (box || policy) && <section aria-label="Release values" className="mt-8 border-t pt-4 text-sm">
       <h2 className="font-semibold">Release values (read-only)</h2>

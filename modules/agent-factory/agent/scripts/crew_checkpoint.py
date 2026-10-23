@@ -35,7 +35,8 @@ CREW_VERSION = "0.8.0"
 #   .kiro/agents/ (rendered by crew-kirocrew.ts each generation) .kiro/settings/      EXCLUDE (managed)
 #   config.json crons.json snapshots/ backup/ backups/                                 EXCLUDE (managed / derived)
 #   .adp-host/ .adp/ .kiro_cli_setup_complete .migrations/ .settings_seeds.lock       EXCLUDE (box-bound markers)
-#   .claude/ .claude.json .local_secret token_signing.key trust/sel_hmac.key           EXCLUDE (re-rendered / secret)
+#   .claude/ .codex/ (Claude Code / Codex state: transcripts, settings, sessions)      PRESERVE (TREES; #8558)
+#   .claude.json .claude/.credentials.json .codex/auth.json .local_secret token_signing.key EXCLUDE (re-rendered / secret)
 #   admission_policy.json agent_model_state.json cloud.json cloud_launch_state.json    EXCLUDE (host / machine state)
 #   live_target.json *-staging/ auth-store-staging/ aws-control-staging/               EXCLUDE (machine / staging)
 #   logs/ gateway.log* diag/ cache/ .cache/ inbound-spool/                             EXCLUDE (logs, caches, spool)
@@ -47,17 +48,20 @@ CREW_VERSION = "0.8.0"
 #   credential_redaction.json config.local.json                                       UNKNOWN (reported; gateway change first)
 FILES = frozenset({"memory.db", "memory_index.db", "lessons.jsonl", "notifications.jsonl", "telemetry_salt"})
 TREES = frozenset({".kiro", "workspace", "memory_stores", "sessions", "trust", "members", "artifacts", "uploads",
-                   "crew-teams", "plan_memory", "skills", "crew-log", "adp-crew-session-map"})
+                   "crew-teams", "plan_memory", "skills", "crew-log", "adp-crew-session-map", ".claude", ".codex"})
 # The only .kiro sub-tree the gateway accepts; .kiro/agents is box-rendered, everything else is skipped.
 KIRO_TREES = frozenset({("sessions", "cli")})
 KIRO_MANAGED = frozenset({"agents"})
 # .adp-host is the Dev Box host's root-only provisioning marker (restore_crew_host.py): box-bound, never portable.
 EXCLUDED_ROOTS = frozenset({"config.json", "crons.json", "snapshots", "backup", "backups", ".adp-host", ".adp",  # .adp: adp mcp ledger (#8380)
-                            ".kiro_cli_setup_complete", ".migrations", ".settings_seeds.lock", ".claude", ".claude.json",
+                            ".kiro_cli_setup_complete", ".migrations", ".settings_seeds.lock", ".claude.json",
                             ".local_secret", "token_signing.key", "admission_policy.json", "agent_model_state.json",
                             "cloud.json", "cloud_launch_state.json", "live_target.json", "logs", "diag", "cache",
                             ".cache", "inbound-spool", "file-delivery-consent-pending", "crewmate_prune_v3_migrated.json"})
-EXCLUDED_NAMES = frozenset({"sel_hmac.key", ".env", ".aws", ".ssh", "credentials", "credentials.json", "tokens", "agents"})
+# Claude Code and Codex state is owner continuity and is archived (#8558); only their credential files are not:
+# .claude/.credentials.json (Claude Code OAuth), .codex/auth.json (Codex), plus shell credential stores.
+EXCLUDED_NAMES = frozenset({"sel_hmac.key", ".env", ".aws", ".ssh", "credentials", "credentials.json", ".credentials.json",
+                            "tokens", "agents", ".adp", ".git-credentials", "hosts.yml", "auth.json"})
 EXCLUDED_SUFFIXES = ("-wal", "-shm", ".pid", ".lock", ".sock", ".tmp", ".bak", ".prev", "-staging")
 EXCLUDED_PREFIXES = ("gateway.log", "kiro_pids", "kiro_session_pids", "dashboard-")
 # Reasons recorded in the manifest's ``excluded_reasons`` so an operator can read why a path is absent.
