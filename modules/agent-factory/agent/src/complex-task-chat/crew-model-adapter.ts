@@ -69,14 +69,22 @@ function buildResponsesRequest(body: unknown, modelId: string, limits: ModelRequ
   const parsed = z.object({
     model: z.literal(modelId), instructions: z.string().max(limits.systemChars).optional(),
     input: z.union([z.string().min(1).max(limits.contentChars), z.array(inputItem).min(1).max(limits.messages)]),
-    tools: z.array(z.discriminatedUnion('type', [
-      z.object({ type: z.literal('function'), name: z.string().min(1).max(128),
-        description: z.string().max(limits.toolDescriptionChars).default(''),
-        parameters: z.record(z.string(), z.json()) }).passthrough(),
-      z.object({ type: z.literal('custom'), name: z.string().min(1).max(128),
-        description: z.string().max(limits.toolDescriptionChars).default('') }).passthrough(),
-      z.object({ type: z.enum(['tool_search', 'web_search']) }).passthrough(),
-    ])).max(limits.tools).optional(),
+    // Only `function` and `custom` tools become Claude tools. Every other family Codex declares
+    // (`tool_search`, `web_search`, `local_shell`, image or MCP tools — the set grows with each CLI
+    // release; 0.164.0 refused the whole turn on dev 2026-10-23 at tools[7]) is accepted and dropped.
+    tools: z.array(z.preprocess(
+      tool => {
+        const type = typeof tool === 'object' && tool !== null ? (tool as { type?: unknown }).type : undefined;
+        return typeof type !== 'string' || type === 'function' || type === 'custom' ? tool : { type: 'other' };
+      },
+      z.discriminatedUnion('type', [
+        z.object({ type: z.literal('function'), name: z.string().min(1).max(128),
+          description: z.string().max(limits.toolDescriptionChars).default(''),
+          parameters: z.record(z.string(), z.json()) }).passthrough(),
+        z.object({ type: z.literal('custom'), name: z.string().min(1).max(128),
+          description: z.string().max(limits.toolDescriptionChars).default('') }).passthrough(),
+        z.object({ type: z.literal('other') }).strict(),
+      ]))).max(limits.tools).optional(),
     stream: z.boolean().optional(),
   }).passthrough().parse(body);
   const identityKeys = ['user_id', 'root_human_id', 'agent_run_id', 'run_id', 'org_id'];

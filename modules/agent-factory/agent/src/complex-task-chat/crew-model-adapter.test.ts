@@ -76,8 +76,11 @@ describe('loopback Responses translation', () => {
       { type: 'custom', name: 'apply_patch', description: 'Apply a patch', format: { type: 'grammar' } },
       { type: 'function', name: 'exec_command', description: 'Run command', parameters: { type: 'object' } },
       { type: 'tool_search' }, { type: 'web_search' },
+      // Families the adapter does not model are accepted and dropped (Codex 0.164.0 on dev 2026-10-23).
+      { type: 'local_shell' }, { type: 'image_generation', model: 'x' }, { type: 'mcp', server_label: 'adp-tools' },
     ] });
     expect(response.status).toBe(200);
+    expect(invokeModel.mock.calls[0][1].tools.map((tool: { name: string }) => tool.name)).toEqual(['apply_patch', 'exec_command']);
     const frames = (await response.text()).split('\n\n').filter(frame => frame.startsWith('data: {'))
       .map(frame => JSON.parse(frame.slice(6)));
     expect(frames.map(frame => frame.type)).toContain('response.custom_tool_call_input.done');
@@ -92,7 +95,10 @@ describe('loopback Responses translation', () => {
   it('rejects the wrong secret, switched model and unsupported tool before invocation', async () => {
     expect((await post(body, 'wrong')).status).toBe(401);
     expect((await post({ ...body, model: 'unapproved' })).status).toBe(400);
-    expect((await post({ ...body, tools: [{ type: 'remote_mcp' }] })).status).toBe(400);
+    // A tool family the adapter does not model is accepted and dropped (Codex declares new ones per
+    // release); a malformed tool entry is still refused before invocation.
+    expect((await post({ ...body, tools: [{ name: 'no_type' }] })).status).toBe(400);
+    expect((await post({ ...body, tools: [{ type: 'function', description: 'missing name', parameters: {} }] })).status).toBe(400);
     expect(invokeModel).not.toHaveBeenCalled();
   });
 
