@@ -190,7 +190,13 @@ async def recover_developer(session, node, *, now):
         )
         .limit(1)
     )
-    if successor:
+    # A cancelled native workflow can outlive its worker in the action ledger.
+    # Defer only that exact case until all ordinary retry/assignment checks pass.
+    native_cancellation = False
+    if successor and runtime_unverified:
+        unresolved = await session.get(OrchestrationAction, successor)
+        native_cancellation = unresolved is not None and unresolved.kind == "operations_native_release_dispatch"
+    if successor and not native_cancellation:
         return "continuation_requires_reconciliation"
     if stall:
         prior = await session.scalars(
@@ -354,6 +360,14 @@ async def recover_developer(session, node, *, now):
             )
             if repaired is None:
                 return "deterministic_failure_unchanged"
+    if native_cancellation:
+        from .operations_cancelled_release import reconcile_cancelled_release
+
+        result = await reconcile_cancelled_release(
+            session, node=node, flow=flow, execution=execution, report=assignment, contract=contract, policy=policy
+        )
+        if result != "reconciled":
+            return result
     # The result observer's settled execution and released exact-generation claim
     # are durable exit evidence. An advisory activity row can never enter here.
     decision = transition(

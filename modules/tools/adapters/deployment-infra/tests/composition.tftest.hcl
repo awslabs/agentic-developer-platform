@@ -60,9 +60,15 @@ run "composed_foundations" {
           Action   = "eks:DescribeCluster"
           Resource = "arn:aws:eks:us-east-1:123456789012:cluster/reviewed-cluster"
         },
+        {
+          Sid      = "ReadAdapterBuildRecovery"
+          Effect   = "Allow"
+          Action   = ["codebuild:ListBuildsForProject", "codebuild:BatchGetBuilds"]
+          Resource = "arn:aws:codebuild:us-east-1:123456789012:project/adp-tools-dev-adapters-build"
+        },
       ]
     )
-    error_message = "Only exact image readback and cluster description belong on the existing mapped verifier, without publisher or provider permissions."
+    error_message = "The mapped verifier may only read the exact image, cluster and adapter build history, without mutation permissions."
   }
 
   assert {
