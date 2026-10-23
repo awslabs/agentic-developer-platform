@@ -1,0 +1,673 @@
+{
+  "version": 2,
+  "issue": 8562,
+  "updated_at": "2026-10-23T19:17:44.560Z",
+  "node_address": "dev-box-ready-8558-v4/epic-8558/v-ui/checkpoint-size-warning",
+  "flow_id": "9314eb87-3961-499d-bc54-24cc3099a15c",
+  "plan": [
+    {
+      "id": "recent",
+      "title": "Show the owner’s recent recoverable backups",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "restore",
+      "title": "Identify the backup a Replace will restore",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "health",
+      "title": "Make backup failures and absence visible without breaking the page",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "privacy",
+      "title": "Keep backup information private to its owner",
+      "status": "done",
+      "taskIds": [
+        "AC-05-c1",
+        "AC-05-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "size",
+      "title": "Expose archive sizes and warn before captures exceed the cap",
+      "status": "blocked",
+      "taskIds": [
+        "AC-06-c1",
+        "AC-06-t1",
+        "AC-07-c1",
+        "AC-07-t1",
+        "AC-07-t2"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "integration",
+      "title": "Connect and validate the complete Dev Box experience",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Show five newest verified backups with capture time, age and size",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/components/devbox/ContextBackups.tsx",
+        "modules/gateway/frontend/src/hooks/useCrewCheckpoints.ts"
+      ],
+      "note": "Revalidated through source inspection and passing focused frontend tests.",
+      "planStep": {
+        "id": "recent",
+        "title": "Show the owner’s recent recoverable backups"
+      },
+      "started_at": "2026-10-23T14:04:21.353Z",
+      "finished_at": "2026-10-23T14:06:27.149Z",
+      "run_id": "orch:e313cbbe-700c-5127-94e6-6ca417957fa9",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated through source inspection and passing focused frontend tests."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Test five-row filtering, timestamps and size with mocked API responses",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/components/ContextBackups.test.tsx"
+      ],
+      "note": "Passed against the pending merge tree.",
+      "planStep": {
+        "id": "recent",
+        "title": "Show the owner’s recent recoverable backups"
+      },
+      "commits": [
+        "4aaf459"
+      ],
+      "started_at": "2026-10-23T14:06:27.149Z",
+      "finished_at": "2026-10-23T14:06:27.149Z",
+      "run_id": "orch:e313cbbe-700c-5127-94e6-6ca417957fa9",
+      "attempt": 1,
+      "checkpoint_note": "Passed against the pending merge tree."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify five rows on the deployed dev page with a screenshot and list response",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Deferred live acceptance: Dev Box owner supplies screenshot and matching list response after authorized deployment. Not a merge blocker.",
+      "planStep": {
+        "id": "recent",
+        "title": "Show the owner’s recent recoverable backups"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred live acceptance: Dev Box owner supplies screenshot and matching list response after authorized deployment. Not a merge blocker."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Mark the selected restore point, falling back only when selection is absent",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/components/devbox/ContextBackups.tsx",
+        "modules/gateway/frontend/src/hooks/useCrewCheckpoints.ts"
+      ],
+      "note": "Selection precedence, fallback, explicit null, and unknown ID behavior revalidated.",
+      "planStep": {
+        "id": "restore",
+        "title": "Identify the backup a Replace will restore"
+      },
+      "started_at": "2026-10-23T14:06:27.149Z",
+      "finished_at": "2026-10-23T14:07:21.229Z",
+      "run_id": "orch:e313cbbe-700c-5127-94e6-6ca417957fa9",
+      "attempt": 1,
+      "checkpoint_note": "Selection precedence, fallback, explicit null, and unknown ID behavior revalidated."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Test selection overrides the latest-verified flag with mocked responses",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/components/ContextBackups.test.tsx"
+      ],
+      "note": "Passed against the pending merge tree.",
+      "planStep": {
+        "id": "restore",
+        "title": "Identify the backup a Replace will restore"
+      },
+      "commits": [
+        "c802f79"
+      ],
+      "started_at": "2026-10-23T14:07:21.229Z",
+      "finished_at": "2026-10-23T14:07:21.229Z",
+      "run_id": "orch:e313cbbe-700c-5127-94e6-6ca417957fa9",
+      "attempt": 1,
+      "checkpoint_note": "Passed against the pending merge tree."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify the selected row on the deployed dev page against the selection response",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Deferred live acceptance: Dev Box owner supplies screenshot and matching selection response after authorized deployment. Not a merge blocker.",
+      "planStep": {
+        "id": "restore",
+        "title": "Identify the backup a Replace will restore"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred live acceptance: Dev Box owner supplies screenshot and matching selection response after authorized deployment. Not a merge blocker."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Warn when the newest capture failed while retaining older verified backups",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/components/devbox/ContextBackups.tsx"
+      ],
+      "note": "Revalidated through source inspection and passing component tests.",
+      "planStep": {
+        "id": "health",
+        "title": "Make backup failures and absence visible without breaking the page"
+      },
+      "started_at": "2026-10-23T14:07:21.229Z",
+      "finished_at": "2026-10-23T14:08:19.396Z",
+      "run_id": "orch:e313cbbe-700c-5127-94e6-6ca417957fa9",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated through source inspection and passing component tests."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Test failed-newest warning and older verified rows with a component fixture",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/components/ContextBackups.test.tsx"
+      ],
+      "note": "Warning timestamp and retained verified rows passed.",
+      "planStep": {
+        "id": "health",
+        "title": "Make backup failures and absence visible without breaking the page"
+      },
+      "commits": [
+        "0f5441d"
+      ],
+      "started_at": "2026-10-23T14:08:19.396Z",
+      "finished_at": "2026-10-23T14:08:19.396Z",
+      "run_id": "orch:e313cbbe-700c-5127-94e6-6ca417957fa9",
+      "attempt": 1,
+      "checkpoint_note": "Warning timestamp and retained verified rows passed."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Test that a failed or uploading row never appears in the verified five",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/components/ContextBackups.test.tsx"
+      ],
+      "note": "Passed against the pending merge tree.",
+      "planStep": {
+        "id": "health",
+        "title": "Make backup failures and absence visible without breaking the page"
+      },
+      "started_at": "2026-10-23T14:08:19.396Z",
+      "finished_at": "2026-10-23T14:08:19.396Z",
+      "run_id": "orch:e313cbbe-700c-5127-94e6-6ca417957fa9",
+      "attempt": 1,
+      "checkpoint_note": "Passed against the pending merge tree."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Show distinct empty and unavailable states without blocking Dev Box controls",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/components/devbox/ContextBackups.tsx"
+      ],
+      "note": "Empty, unavailable, and lifecycle-control isolation behavior revalidated.",
+      "planStep": {
+        "id": "health",
+        "title": "Make backup failures and absence visible without breaking the page"
+      },
+      "started_at": "2026-10-23T14:08:19.396Z",
+      "finished_at": "2026-10-23T14:09:30.496Z",
+      "run_id": "orch:e313cbbe-700c-5127-94e6-6ca417957fa9",
+      "attempt": 1,
+      "checkpoint_note": "Empty, unavailable, and lifecycle-control isolation behavior revalidated."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Test empty-state copy with a no-checkpoints component fixture",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/components/ContextBackups.test.tsx"
+      ],
+      "note": "Passed against the pending merge tree.",
+      "planStep": {
+        "id": "health",
+        "title": "Make backup failures and absence visible without breaking the page"
+      },
+      "started_at": "2026-10-23T14:09:30.496Z",
+      "finished_at": "2026-10-23T14:09:30.496Z",
+      "run_id": "orch:e313cbbe-700c-5127-94e6-6ca417957fa9",
+      "attempt": 1,
+      "checkpoint_note": "Passed against the pending merge tree."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Test unavailable copy and functional page controls on a mocked 503",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/DevBox.test.tsx",
+        "modules/gateway/frontend/src/__tests__/components/ContextBackups.test.tsx"
+      ],
+      "note": "503/network-error states and successful Replace invocation passed.",
+      "planStep": {
+        "id": "health",
+        "title": "Make backup failures and absence visible without breaking the page"
+      },
+      "commits": [
+        "9f50bbe"
+      ],
+      "started_at": "2026-10-23T14:09:30.496Z",
+      "finished_at": "2026-10-23T14:09:30.496Z",
+      "run_id": "orch:e313cbbe-700c-5127-94e6-6ca417957fa9",
+      "attempt": 1,
+      "checkpoint_note": "503/network-error states and successful Replace invocation passed."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Use the existing owner-scoped endpoint without exposing another owner’s rows",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/hooks/useCrewCheckpoints.ts"
+      ],
+      "note": "Owner-scoped route/store inspection and two-owner tests passed.",
+      "planStep": {
+        "id": "privacy",
+        "title": "Keep backup information private to its owner"
+      },
+      "started_at": "2026-10-23T14:09:30.496Z",
+      "finished_at": "2026-10-23T14:11:34.974Z",
+      "run_id": "orch:e313cbbe-700c-5127-94e6-6ca417957fa9",
+      "attempt": 1,
+      "checkpoint_note": "Owner-scoped route/store inspection and two-owner tests passed."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Test two-owner isolation through the gateway checkpoint routes",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_checkpoint_routes.py"
+      ],
+      "note": "Passed in both the focused route run and the 344-test Crew suite.",
+      "planStep": {
+        "id": "privacy",
+        "title": "Keep backup information private to its owner"
+      },
+      "commits": [
+        "e5d7737"
+      ],
+      "started_at": "2026-10-23T14:11:34.974Z",
+      "finished_at": "2026-10-23T14:11:34.974Z",
+      "run_id": "orch:e313cbbe-700c-5127-94e6-6ca417957fa9",
+      "attempt": 1,
+      "checkpoint_note": "Passed in both the focused route run and the 344-test Crew suite."
+    },
+    {
+      "id": "AC-06-c1",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Add nullable archive size to public checkpoint records",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/crew/checkpoint_store.py"
+      ],
+      "note": "Existing integer/null serialization revalidated without production gateway changes.",
+      "planStep": {
+        "id": "size",
+        "title": "Expose archive sizes and warn before captures exceed the cap"
+      },
+      "started_at": "2026-10-23T14:11:34.974Z",
+      "finished_at": "2026-10-23T14:12:31.574Z",
+      "run_id": "orch:e313cbbe-700c-5127-94e6-6ca417957fa9",
+      "attempt": 1,
+      "checkpoint_note": "Existing integer/null serialization revalidated without production gateway changes."
+    },
+    {
+      "id": "AC-06-t1",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Test list and by-ID size values and unknown-size null with gateway fixtures",
+      "status": "done",
+      "covers": [
+        "AC-06-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_checkpoint_routes.py"
+      ],
+      "note": "Integer/null values and complete list/by-ID record parity passed.",
+      "planStep": {
+        "id": "size",
+        "title": "Expose archive sizes and warn before captures exceed the cap"
+      },
+      "commits": [
+        "25fb87c"
+      ],
+      "started_at": "2026-10-23T14:12:31.574Z",
+      "finished_at": "2026-10-23T14:12:31.574Z",
+      "run_id": "orch:e313cbbe-700c-5127-94e6-6ca417957fa9",
+      "attempt": 1,
+      "checkpoint_note": "Integer/null values and complete list/by-ID record parity passed."
+    },
+    {
+      "id": "AC-07-c1",
+      "kind": "code",
+      "criterion": "AC-07",
+      "title": "Warn above 80% of the 512 MB cap with size, cap and capture-refusal copy",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/components/devbox/ContextBackups.tsx"
+      ],
+      "note": "Warning remains intact; threshold matches the gateway cap and considers only the newest verified archive.",
+      "planStep": {
+        "id": "size",
+        "title": "Expose archive sizes and warn before captures exceed the cap"
+      },
+      "commits": [
+        "3dabe20"
+      ],
+      "started_at": "2026-10-23T14:12:31.574Z",
+      "finished_at": "2026-10-23T14:14:30.494Z",
+      "run_id": "orch:e313cbbe-700c-5127-94e6-6ca417957fa9",
+      "attempt": 1,
+      "checkpoint_note": "Warning remains intact; threshold matches the gateway cap and considers only the newest verified archive."
+    },
+    {
+      "id": "AC-07-t1",
+      "kind": "test",
+      "criterion": "AC-07",
+      "title": "Test near-cap warning and threshold with a frontend size fixture",
+      "status": "done",
+      "covers": [
+        "AC-07-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/components/ContextBackups.test.tsx"
+      ],
+      "note": "Threshold boundary, 450 MB warning, and exclusion of older large archives passed.",
+      "planStep": {
+        "id": "size",
+        "title": "Expose archive sizes and warn before captures exceed the cap"
+      },
+      "started_at": "2026-10-23T14:14:30.494Z",
+      "finished_at": "2026-10-23T14:14:30.494Z",
+      "run_id": "orch:e313cbbe-700c-5127-94e6-6ca417957fa9",
+      "attempt": 1,
+      "checkpoint_note": "Threshold boundary, 450 MB warning, and exclusion of older large archives passed."
+    },
+    {
+      "id": "AC-07-t2",
+      "kind": "test",
+      "criterion": "AC-07",
+      "title": "Verify near-cap warning with a deployed dev screenshot and fixture",
+      "status": "blocked",
+      "covers": [
+        "AC-07-c1"
+      ],
+      "files": [],
+      "note": "Deferred live acceptance: Dev Box owner supplies the near-cap fixture screenshot after authorized deployment. Not a merge blocker.",
+      "planStep": {
+        "id": "size",
+        "title": "Expose archive sizes and warn before captures exceed the cap"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred live acceptance: Dev Box owner supplies the near-cap fixture screenshot after authorized deployment. Not a merge blocker."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Render the read-only backup panel below Dev Box lifecycle controls",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/settings/DevBox.tsx"
+      ],
+      "note": "Existing placement and read-only behavior revalidated.",
+      "planStep": {
+        "id": "integration",
+        "title": "Connect and validate the complete Dev Box experience"
+      },
+      "started_at": "2026-10-23T14:14:30.494Z",
+      "finished_at": "2026-10-23T14:15:45.940Z",
+      "run_id": "orch:e313cbbe-700c-5127-94e6-6ca417957fa9",
+      "attempt": 1,
+      "checkpoint_note": "Existing placement and read-only behavior revalidated."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Test page rendering with six verified rows, a failed row and selection",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/DevBox.test.tsx"
+      ],
+      "note": "Five-row display, selection badge, failed warning, placement, and read-only assertions passed.",
+      "planStep": {
+        "id": "integration",
+        "title": "Connect and validate the complete Dev Box experience"
+      },
+      "commits": [
+        "f6868cf"
+      ],
+      "started_at": "2026-10-23T14:15:45.940Z",
+      "finished_at": "2026-10-23T14:15:45.940Z",
+      "run_id": "orch:e313cbbe-700c-5127-94e6-6ca417957fa9",
+      "attempt": 1,
+      "checkpoint_note": "Five-row display, selection badge, failed warning, placement, and read-only assertions passed."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Refresh backup status on mount and focus while isolating panel failures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/hooks/useCrewCheckpoints.ts"
+      ],
+      "note": "Existing refresh and error-isolation behavior revalidated.",
+      "planStep": {
+        "id": "integration",
+        "title": "Connect and validate the complete Dev Box experience"
+      },
+      "started_at": "2026-10-23T14:15:45.940Z",
+      "finished_at": "2026-10-23T14:16:47.230Z",
+      "run_id": "orch:e313cbbe-700c-5127-94e6-6ca417957fa9",
+      "attempt": 1,
+      "checkpoint_note": "Existing refresh and error-isolation behavior revalidated."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Test failed-newest, empty and unavailable states using component fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/components/ContextBackups.test.tsx"
+      ],
+      "note": "Focus-driven empty, failed, unavailable, and recovered transitions passed.",
+      "planStep": {
+        "id": "integration",
+        "title": "Connect and validate the complete Dev Box experience"
+      },
+      "commits": [
+        "07d8638"
+      ],
+      "started_at": "2026-10-23T14:16:47.230Z",
+      "finished_at": "2026-10-23T14:16:47.230Z",
+      "run_id": "orch:e313cbbe-700c-5127-94e6-6ca417957fa9",
+      "attempt": 1,
+      "checkpoint_note": "Focus-driven empty, failed, unavailable, and recovered transitions passed."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Carry public archive size through both owner-scoped gateway routes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/crew/checkpoint_routes.py",
+        "modules/gateway/src/crew/checkpoint_store.py"
+      ],
+      "note": "Existing route-to-store behavior revalidated by source inspection and passing route tests.",
+      "planStep": {
+        "id": "integration",
+        "title": "Connect and validate the complete Dev Box experience"
+      },
+      "started_at": "2026-10-23T14:16:47.230Z",
+      "finished_at": "2026-10-23T14:23:15.181Z",
+      "run_id": "orch:e313cbbe-700c-5127-94e6-6ca417957fa9",
+      "attempt": 1,
+      "checkpoint_note": "Existing route-to-store behavior revalidated by source inspection and passing route tests."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Test two-owner list and by-ID response contract with sizes",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_checkpoint_routes.py"
+      ],
+      "note": "Same-tenant owner isolation and sized list/by-ID response parity passed in the 344-test Crew suite.",
+      "planStep": {
+        "id": "integration",
+        "title": "Connect and validate the complete Dev Box experience"
+      },
+      "commits": [
+        "3d79707"
+      ],
+      "started_at": "2026-10-23T14:23:15.181Z",
+      "finished_at": "2026-10-23T14:23:15.181Z",
+      "run_id": "orch:e313cbbe-700c-5127-94e6-6ca417957fa9",
+      "attempt": 1,
+      "checkpoint_note": "Same-tenant owner isolation and sized list/by-ID response parity passed in the 344-test Crew suite."
+    }
+  ]
+}

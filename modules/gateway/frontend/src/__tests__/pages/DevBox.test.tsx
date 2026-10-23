@@ -37,6 +37,14 @@ const resources = { contract_version: 1, items: [{ resource_id: 'r1', resource_k
 
 type Api = { items: unknown[]; operation: unknown; policy: unknown; target: () => unknown };
 const api: Api = { items: [], operation: null, policy: { contract_version: 1, admission_allowed: true, reason: null }, target: () => ready };
+let backupUnavailable = false;
+const backupRecord = (sequence: number, status = 'verified') => ({
+  id: `private-${sequence}`, status, sequence, captured_at: new Date(Date.now() - 10 * 60_000).toISOString(),
+  archive_size: sequence * 1_048_576, failure_class: status === 'failed' ? 'verification_failed' : null,
+  is_latest_verified: sequence === 6,
+});
+let backupRows: ReturnType<typeof backupRecord>[] = [];
+let selectedBackupId: string | null = null;
 const notEnrolled = () => { throw { status: 404, detail: { error: 'crew_target_missing' } }; };
 const fenced = () => { throw { status: 409, detail: { error: 'lease_fenced' } }; };
 
@@ -49,6 +57,9 @@ beforeEach(() => {
   vi.restoreAllMocks();
   hasRole.mockReturnValue(false);
   api.items = [];
+  backupUnavailable = false;
+  backupRows = [];
+  selectedBackupId = null;
   api.operation = { desktop_id: 'owned', operation_id: 'op', status: 'succeeded', progress: 'running' };
   api.policy = { contract_version: 1, admission_allowed: true, reason: null };
   api.target = () => ready;
@@ -56,8 +67,11 @@ beforeEach(() => {
   vi.spyOn(window, 'open').mockReturnValue(openedTab());
   vi.mocked(enrollCrewHost).mockReset().mockResolvedValue(undefined);
   vi.mocked(apiClient.get).mockReset().mockImplementation(async endpoint => {
-    if (endpoint === '/v1/crew/checkpoints') return { checkpoints: [] };
-    if (endpoint === '/v1/crew/checkpoints/selection') return { checkpoint_id: null };
+    if (endpoint === '/v1/crew/checkpoints') {
+      if (backupUnavailable) throw { status: 503 };
+      return { checkpoints: backupRows };
+    }
+    if (endpoint === '/v1/crew/checkpoints/selection') return { checkpoint_id: selectedBackupId };
     if (endpoint === '/cloud-desktops') return { contract_version: 1, items: api.items };
     if (endpoint === '/cloud-desktops/policy') return api.policy;
     if (endpoint === '/cloud-desktops/crew-template') return { contract_version: 1, template: 'approved' };
@@ -268,9 +282,42 @@ describe('secondary controls', () => {
   });
 });
 
+describe('context backups on the Dev Box page', () => {
+  it('shows five verified backups below lifecycle controls and badges the selected restore point', async () => {
+    api.items = [stopped];
+    backupRows = [1, 2, 3, 4, 5, 6].map(sequence => backupRecord(sequence));
+    backupRows.push(backupRecord(7, 'failed'));
+    selectedBackupId = 'private-4';
+    renderPage();
+    const panel = screen.getByRole('region', { name: 'Context backups' });
+    await waitFor(() => expect(within(panel).getAllByRole('listitem')).toHaveLength(5));
+    const rows = within(panel).getAllByRole('listitem');
+    expect(rows.map(row => within(row).getByText(/MB/).textContent)).toEqual(['6.0 MB', '5.0 MB', '4.0 MB', '3.0 MB', '2.0 MB']);
+    expect(rows[2]).toHaveTextContent('Restore point');
+    expect(rows[0]).not.toHaveTextContent('Restore point');
+    expect(within(panel).getByRole('alert')).toHaveTextContent('The newest context backup failed at');
+    expect(panel).not.toHaveTextContent(/private-\d+/);
+    expect(within(panel).queryByRole('button')).not.toBeInTheDocument();
+    expect(within(panel).queryByRole('link')).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Dev Box lifecycle' }).compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Replace' })).toBeEnabled();
+  });
+});
+
 describe('action matrix — buttons derive from status + observed_state', () => {
   const names = () => screen.getAllByRole('button').map(button => button.textContent?.trim()).sort();
   const enabled = () => screen.getAllByRole('button').filter(button => !button.hasAttribute('disabled')).map(button => button.textContent?.trim()).sort();
+
+  it('leaves Replace usable when backup status is unavailable', async () => {
+    api.items = [stopped];
+    backupUnavailable = true;
+    renderPage();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Backup status unavailable');
+    const replace = screen.getByRole('button', { name: 'Replace' });
+    expect(replace).toBeEnabled();
+    fireEvent.click(replace);
+    await waitFor(() => expect(apiClient.request).toHaveBeenCalledWith('/cloud-desktops/owned/replace', expect.objectContaining({ method: 'POST' })));
+  });
 
   it.each([
     ['running', running, ['Connect via SSH', 'Open my Dev Box', 'Release', 'Replace', 'Stop'], ['Connect via SSH', 'Open my Dev Box', 'Release', 'Stop']],

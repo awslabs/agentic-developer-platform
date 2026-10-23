@@ -87,6 +87,8 @@ async def test_mounted_routes_admit_grant_and_verify_without_foreign_publication
         assert pending.status_code == 200 and pending.json()["status"] == "uploading"
         assert pending.json()["archive_size"] is None
         assert pending.headers["cache-control"] == "no-store"
+        pending_list = await client.get("/v1/crew/checkpoints")
+        assert pending_list.status_code == 200 and pending_list.json()["checkpoints"] == [pending.json()]
         verifier.identity = CheckpointHelperIdentity(
             "pod", "a" * 52, hashlib.sha256(checkpoint_id.encode()).hexdigest(), "sha256:" + "f" * 64, checkpoint_id
         )
@@ -146,12 +148,14 @@ async def test_mounted_routes_admit_grant_and_verify_without_foreign_publication
         selected = await client.get(f"/v1/crew/checkpoints/{checkpoint_id}")
         assert selected.status_code == 200 and selected.json()["is_latest_verified"] is True
         assert selected.json()["archive_size"] == len(archive)
+        assert type(selected.json()["archive_size"]) is int
         assert selected.json()["verified_at"] and selected.json()["captured_at"]
         assert "archive_key" not in selected.json() and "owner_key" not in selected.json()
         assert (await client.delete(f"/v1/crew/checkpoints/{checkpoint_id}")).status_code == 409
         listed = await client.get("/v1/crew/checkpoints")
         assert listed.status_code == 200 and [item["id"] for item in listed.json()["checkpoints"]] == [checkpoint_id]
         assert listed.json()["checkpoints"][0]["archive_size"] == len(archive)
+        assert listed.json()["checkpoints"] == [selected.json()]
         app.dependency_overrides[current_crew_owner] = lambda: CrewOwner("tenant-a", "user-b")
         assert (await client.get(f"/v1/crew/checkpoints/{checkpoint_id}")).status_code == 404
         assert (await client.delete(f"/v1/crew/checkpoints/{checkpoint_id}")).status_code == 404
@@ -266,7 +270,7 @@ async def test_two_owners_publish_concurrently_without_cross_owner_status_or_del
         session.add(
             CrewExecutor(
                 id="other-executor",
-                tenant_id="tenant-b",
+                tenant_id="tenant-a",
                 user_id="user-b",
                 owner_key="b" * 52,
                 target_kind="eks-pod",
@@ -279,7 +283,7 @@ async def test_two_owners_publish_concurrently_without_cross_owner_status_or_del
     s3 = S3Fixture()
     apps = []
     verifiers = []
-    for tenant, user in (("tenant-a", "user-a"), ("tenant-b", "user-b")):
+    for tenant, user in (("tenant-a", "user-a"), ("tenant-a", "user-b")):
         app = FastAPI()
         app.include_router(routes.router)
         app.dependency_overrides[routes.enabled] = lambda: None
@@ -358,10 +362,17 @@ async def test_two_owners_publish_concurrently_without_cross_owner_status_or_del
             for index, client in enumerate(clients):
                 selected = await client.get(f"/v1/crew/checkpoints/{ids[index]}")
                 assert selected.json()["is_latest_verified"] is True
+                assert selected.json()["archive_size"] == len(archive)
+                assert (await client.get(f"/v1/crew/checkpoints/{ids[1 - index]}")).status_code == 404
+                listing = await client.get("/v1/crew/checkpoints")
+                assert listing.status_code == 200
+                assert [(row["id"], row["status"]) for row in listing.json()["checkpoints"]] == [(ids[index], "verified")]
+                assert listing.json()["checkpoints"] == [selected.json()]
+                assert (await client.get("/v1/crew/checkpoints/selection")).json()["checkpoint_id"] == ids[index]
                 assert (await client.delete(f"/v1/crew/checkpoints/{ids[index]}")).status_code == 409
                 assert (await client.delete(f"/v1/crew/checkpoints/{ids[1 - index]}")).status_code == 404
             async with factory() as session:
-                executors = (await session.scalars(select(CrewExecutor).order_by(CrewExecutor.tenant_id))).all()
+                executors = (await session.scalars(select(CrewExecutor).order_by(CrewExecutor.user_id))).all()
                 assert [row.latest_verified_checkpoint_id for row in executors] == ids
 
             from pathlib import Path
