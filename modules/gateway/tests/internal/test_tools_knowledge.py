@@ -17,10 +17,15 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from fastapi import FastAPI, HTTPException
+from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from src.agentauth import chat_crew_run
 from src.agentauth import routes as agent_routes
 from src.auth import caller_provenance
+from src.crew import host_tools
+from src.crew import proxy as crew_proxy
+from src.crew.targets import CrewLeaseFencedError, CrewOwner
 from src.internal import tools_knowledge as mediator
 from tests.agentauth.test_knowledge_service import PUBLIC_KEYS, SIGNING_ENV
 from tests.internal.test_tools_dynamic_catalogue import ROLE, TOOLS, deployed  # noqa: F401
@@ -159,6 +164,149 @@ async def test_real_edge_proof_and_signature_forward_only_current_owned_identity
     assert "foreign-sentinel" not in result.text
     assert bridge.identities == [PRINCIPAL] and len(bridge.checks) == 1 and len(bridge.forwards) == 1
     assert set(bridge.forwards[0][2]) == {"x-adp-door-identity", "content-type", "accept"}
+
+
+@pytest.fixture
+def host_run(monkeypatch):
+    run_id, instance, expires_at = "fixture-host-run", "fixture-instance", 1200
+    row = {
+        "run_id": run_id,
+        "status": "active",
+        "kind": "crew",
+        "executor_scope": "session",
+        "target_kind": "ec2-instance",
+        "host_role_arn": "fixture-guest-role",
+        "tenant_id": PRINCIPAL["tenant_id"],
+        "user_id": PRINCIPAL["user_id"],
+        "root_human_id": PRINCIPAL["user_id"],
+        "lease_expires_at": expires_at,
+        "lease_generation": 3,
+        "target_ref": "fixture-box",
+    }
+    lease = SimpleNamespace(
+        target_kind="ec2-instance",
+        tenant_id=PRINCIPAL["tenant_id"],
+        user_id=PRINCIPAL["user_id"],
+        expires_at=expires_at,
+        generation=3,
+        target_ref="fixture-box",
+    )
+    target = SimpleNamespace(lease=lease, host_run_id=run_id, host_instance_ref=instance)
+    resolver = SimpleNamespace(resolve=AsyncMock(return_value=target))
+    monkeypatch.setattr(chat_crew_run, "current_crew_store", lambda: SimpleNamespace(read_run=lambda requested: row if requested == run_id else None))
+    monkeypatch.setattr(crew_proxy, "get_target_resolver", lambda: resolver)
+    return SimpleNamespace(
+        row=row,
+        target=target,
+        resolver=resolver,
+        claims={"run_id": run_id, "workload_id": instance, "run_expires_at": expires_at, "host_generation": 3},
+    )
+
+
+async def test_signed_active_host_run_matches_owner_instance_and_current_generation(bridge, host_run):
+    response = await bridge.client.post(mediator.PATH, json=packet(**host_run.claims), headers=HEADERS)
+    assert response.status_code == 200
+    assert len(bridge.forwards) == 1 and bridge.identities == [PRINCIPAL]
+    host_run.resolver.resolve.assert_awaited_once()
+
+
+async def relay_host_claims(host_run, monkeypatch):
+    monkeypatch.setattr(host_tools.model_token, "_secret", lambda: b"fixture-host-secret")
+    owner = CrewOwner(PRINCIPAL["tenant_id"], PRINCIPAL["user_id"])
+    token = host_tools.mint_host_tools_assertion(owner, host_run.target, host_run.claims["run_id"], now=1000)
+    request = Request(
+        {
+            "type": "http",
+            "headers": [
+                (host_tools.ASSERTION_HEADER.encode(), token.encode()),
+                (b"x-agent-runid", host_run.claims["run_id"].encode()),
+            ],
+        }
+    )
+    identity = await host_tools.authenticate_crew_host(request)
+    assert identity.tenant_id == PRINCIPAL["tenant_id"] and identity.user_id == PRINCIPAL["user_id"]
+    signed = {
+        "run_id": identity.run_id,
+        "workload_id": identity.instance_id,
+        "run_expires_at": identity.expires_at,
+        "host_generation": identity.generation,
+    }
+    return signed
+
+
+async def test_relay_minted_host_identity_reaches_signed_mediator_with_fake_kms(bridge, host_run, monkeypatch):
+    signed = await relay_host_claims(host_run, monkeypatch)
+    response = await bridge.client.post(mediator.PATH, json=packet(**signed), headers=HEADERS)
+    assert response.status_code == 200 and len(bridge.forwards) == 1
+    assert response.json()["result"]["content"][0]["text"] == "own-sentinel citation:fixture/repo:7"
+    assert len(bridge.checks) == 1 and host_run.resolver.resolve.await_count == 2
+
+
+@pytest.mark.parametrize("change", ["foreign_run", "missing_run"])
+async def test_relay_minted_host_identity_cannot_authorize_foreign_or_missing_run(bridge, host_run, monkeypatch, change):
+    signed = await relay_host_claims(host_run, monkeypatch)
+    signed["run_id"] = "foreign-run" if change == "foreign_run" else None
+    response = await bridge.client.post(mediator.PATH, json=packet(**signed), headers=HEADERS)
+    assert response.status_code == 403 and response.json() == {"detail": "knowledge assertion refused"}
+    assert not bridge.identities and not bridge.forwards and not bridge.deployed.writes
+    assert len(bridge.checks) == (1 if change == "foreign_run" else 0)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "inactive",
+        "wrong_owner",
+        "wrong_tenant",
+        "wrong_role",
+        "wrong_kind",
+        "wrong_generation",
+        "wrong_box",
+        "wrong_instance",
+        "wrong_run",
+        "expired_lease",
+        "fenced",
+        "wrong_expiry",
+        "foreign_run",
+        "wrong_signed_generation",
+        "missing_signed_generation",
+    ],
+)
+async def test_signed_host_run_without_current_owned_unfenced_lease_is_refused(bridge, host_run, change):
+    claims = dict(host_run.claims)
+    if change == "inactive":
+        host_run.row["status"] = "provisioning"
+    elif change == "wrong_owner":
+        host_run.row["root_human_id"] = "foreign-human"
+    elif change == "wrong_tenant":
+        host_run.row["tenant_id"] = "foreign-tenant"
+    elif change == "wrong_role":
+        host_run.row["host_role_arn"] = None
+    elif change == "wrong_kind":
+        host_run.row["target_kind"] = "eks-pod"
+    elif change == "wrong_generation":
+        host_run.target.lease.generation = 4
+    elif change == "wrong_box":
+        host_run.target.lease.target_ref = "foreign-box"
+    elif change == "wrong_instance":
+        host_run.target.host_instance_ref = "foreign-instance"
+    elif change == "wrong_run":
+        host_run.target.host_run_id = "foreign-run"
+    elif change == "expired_lease":
+        host_run.target.lease.expires_at = 1000
+    elif change == "fenced":
+        host_run.resolver.resolve.side_effect = CrewLeaseFencedError("fenced")
+    elif change == "wrong_signed_generation":
+        claims["host_generation"] = 4
+    elif change == "missing_signed_generation":
+        del claims["host_generation"]
+    elif change == "wrong_expiry":
+        claims["run_expires_at"] = 1201
+    else:
+        claims["run_id"] = "foreign-run"
+    response = await bridge.client.post(mediator.PATH, json=packet(**claims), headers=HEADERS)
+    assert response.status_code == 403 and response.json() == {"detail": "knowledge assertion refused"}
+    assert not bridge.forwards and not bridge.identities and not bridge.deployed.writes
 
 
 @pytest.mark.parametrize(
@@ -366,6 +514,27 @@ async def test_unbound_facade_assertion_is_denied_before_identity_or_door(bridge
     response = await bridge.client.post(mediator.PATH, json=body, headers=HEADERS)
     assert response.status_code == 403
     assert not bridge.forwards and not bridge.identities
+
+
+@pytest.mark.parametrize("change", ["no_run", "no_workload", "no_expiry", "no_generation", "foreign_run", "native_with_host_generation"])
+async def test_incomplete_or_foreign_signed_host_binding_is_refused_before_door(bridge, host_run, change):
+    claims = dict(host_run.claims)
+    if change == "no_run":
+        claims["run_id"] = None
+    elif change == "no_workload":
+        claims["workload_id"] = None
+    elif change == "no_expiry":
+        claims["run_expires_at"] = None
+    elif change == "no_generation":
+        claims["host_generation"] = None
+    elif change == "foreign_run":
+        claims["run_id"] = "foreign-run"
+    else:
+        claims["native_test"] = {"operation_id": "fixture", "execution_id": "fixture", "request_id": "fixture", "request_sha256": "fixture"}
+    response = await bridge.client.post(mediator.PATH, json=packet(**claims), headers=HEADERS)
+    assert response.status_code == 403 and response.json() == {"detail": "knowledge assertion refused"}
+    assert not bridge.identities and not bridge.forwards and not bridge.deployed.writes
+    assert len(bridge.checks) == (1 if change == "foreign_run" else 0)
 
 
 @pytest.mark.parametrize("signed_id", [None, True, 1.0, "", "x" * 257, [], {}])

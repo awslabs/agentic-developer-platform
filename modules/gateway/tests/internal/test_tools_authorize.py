@@ -679,6 +679,58 @@ def test_disconnected_or_other_user_connection_never_grants_scope(decision_api, 
         budget.assert_not_awaited()
 
 
+def test_host_memory_write_denied_with_named_consent_reason_before_budget(decision_api, monkeypatch):
+    client, _, _, policy, budget, _ = decision_api
+    client.app.state.native_test_runtime = NativeTestRuntime(client.app, None, configured=False)
+    monkeypatch.setattr(
+        routes,
+        "authenticate_crew_host",
+        AsyncMock(
+            return_value=SimpleNamespace(
+                tenant_id="tenant-one",
+                user_id=HUMAN,
+                run_id="fixture-host-run",
+                instance_id="fixture-instance",
+                generation=3,
+                expires_at=4102444800,
+            )
+        ),
+    )
+    monkeypatch.setattr(routes, "gateway_catalogue", lambda: {"tools": [{"name": "knowledge.remember"}]})
+    policy.update(allowed_tools=["knowledge.remember"], consented_tools=[], tool_max_cost_usd={"knowledge.remember": "0.01"})
+    request = {
+        "schema_version": "1.0",
+        "tool": "knowledge___remember",
+        "request_id": str(uuid4()),
+        "arguments": {"session_id": "fixture-session", "messages": [{"role": "user", "content": "fixture"}]},
+    }
+    response = client.post(
+        "/internal/v1/tools/authorize",
+        json=request,
+        headers={"x-adp-crew-host-assertion": "fixture-host-proof", "x-agent-runid": "fixture-host-run"},
+    )
+    assert response.status_code == 403 and response.json()["detail"] == "tool_not_consented"
+    budget.assert_not_awaited()
+    workload = client.post("/internal/v1/tools/authorize", json=request, headers=HEADERS)
+    assert workload.status_code == 403 and workload.json()["detail"] == "knowledge memory human admission required"
+    policy["consented_tools"] = ["knowledge.remember"]
+    admission = SimpleNamespace(receipt_id="fixture-receipt", claim=Mock(return_value=True), finish=Mock())
+    captured = []
+    monkeypatch.setattr(routes, "ToolCallAdmission", lambda **kwargs: captured.append(kwargs) or admission)
+    allowed = client.post(
+        "/internal/v1/tools/authorize",
+        json=request,
+        headers={"x-adp-crew-host-assertion": "fixture-host-proof", "x-agent-runid": "fixture-host-run"},
+    )
+    assert allowed.status_code == 200, allowed.text
+    assert allowed.json()["run_id"] == "fixture-host-run" and allowed.json()["host_generation"] == 3
+    assert captured[0]["run_id"] == "fixture-host-run" and captured[0]["workload_id"] == "fixture-instance"
+    assert allowed.json()["receipt_id"] == "fixture-receipt"
+    budget.assert_awaited_once()
+    admission.claim.assert_called_once()
+    admission.finish.assert_called_once()
+
+
 def test_verified_run_receives_only_server_resolved_principal(decision_api):
     client, runtime, policy_read, _, budget, db = decision_api
     reply = client.post("/internal/v1/tools/authorize", json=BODY, headers=HEADERS)

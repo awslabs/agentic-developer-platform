@@ -359,7 +359,7 @@ async def tools_authorize(
     bearer = bool(request.headers.getlist("x-adp-user-authorization"))
     crew = bool(request.headers.getlist("x-adp-chat-capability"))
     host = bool(request.headers.getlist(HOST_ASSERTION_HEADER))
-    run_id = workload_id = run_expires_at = task_id = story_id = None
+    run_id = workload_id = run_expires_at = task_id = story_id = host_generation = None
     if bearer + crew + host > 1:
         raise HTTPException(403, "ambiguous tool identity")
 
@@ -390,6 +390,7 @@ async def tools_authorize(
         context = await authenticate_crew_host(request)
         tenant_id, human_id = context.tenant_id, context.user_id
         run_id, workload_id, run_expires_at = context.run_id, context.instance_id, context.expires_at
+        host_generation = context.generation
         user = await db.scalar(select(User).where(User.id == human_id, User.org_id == tenant_id))
         if user is None or user.user_kind != "human" or user.is_shadow or not user.team_id:
             raise HTTPException(403, "tool authority refused")
@@ -618,7 +619,7 @@ async def tools_authorize(
         from src.internal.tools_knowledge_memory import MEMORY_TOOLS, validate_arguments
 
         if body.tool in MEMORY_TOOLS:
-            if not bearer:
+            if not (bearer or host):
                 raise HTTPException(403, "knowledge memory human admission required")
             if body.request_id is None:
                 raise HTTPException(422, "knowledge memory request id required")
@@ -785,6 +786,7 @@ async def tools_authorize(
         "run_id": run_id,
         "workload_id": workload_id,
         "run_expires_at": run_expires_at,
+        "host_generation": host_generation,
         "connection_scopes": connection_scopes,
         "connection_id": connection_id,
         "github_connection": github_connection if body.tool == "github___get_user" else None,

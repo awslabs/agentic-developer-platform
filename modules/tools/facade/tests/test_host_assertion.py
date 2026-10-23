@@ -26,6 +26,7 @@ def decision(**changes):
         "run_id": RUN,
         "workload_id": "i-0123456789abcdef0",
         "run_expires_at": 4102444800,
+        "host_generation": 3,
         "principal": {"user_id": "owner-a", "root_human_id": "owner-a", "tenant_id": "tenant-a", "team_id": "team-a"},
         **changes,
     }
@@ -80,6 +81,7 @@ def test_host_assertion_is_forwarded_as_the_only_identity_and_receipts_stay_owne
         assert absent not in forwarded.headers
     assert json.loads(forwarded.content)["tool"] == "websearch___search"
     assert provider.calls[0][2].run_id == RUN and provider.calls[0][2].workload_id == "i-0123456789abcdef0"
+    assert provider.calls[0][2].host_generation == 3
 
 
 @pytest.mark.parametrize(

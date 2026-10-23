@@ -15,12 +15,13 @@ from tools_facade.knowledge_memory import MEMORY_TOOLS
 from tools_facade.reconciler import run_once
 
 
-def prepare(tool):
+def prepare(tool, *, host=False):
     authority = SimpleNamespace(
         principal=SimpleNamespace(tenant_id="tenant-one", user_id="person-one", team_id="team-one"),
-        run_id=None,
-        workload_id=None,
-        run_expires_at=None,
+        run_id="fixture-host-run" if host else None,
+        workload_id="fixture-instance" if host else None,
+        run_expires_at=1200 if host else None,
+        host_generation=3 if host else None,
         receipt_id=str(uuid4()),
     )
     store = ExecutionStore(clock=lambda: 1000)
@@ -71,6 +72,17 @@ def test_proved_memory_closes_without_deleting_saved_entries_or_dispatching_agai
     # Closing only settles the operation; the saved memory remains persistent.
     original = store.lookup(identifier, UUID(operation["request_id"]["S"]), tool, authority)
     assert original["result_json"] == confirmed["result_json"]
+
+
+@pytest.mark.parametrize("tool", sorted(MEMORY_TOOLS))
+def test_host_memory_completion_is_bound_to_run_and_can_close(tool):
+    store, authority, key, operation, response, _ = prepare(tool, host=True)
+    identifier = UUID(operation["operation_execution_id"]["S"])
+    assert operation["memory_contract"] == {"S": "host"}
+    store.confirmed(key, response)
+    assert store.stateless_ready(identifier)
+    store.close(identifier, tool, authority)
+    assert store.confirm_closed(identifier, tool, authority)["cleanup_status"] == "confirmed"
 
 
 @pytest.mark.parametrize(
@@ -135,7 +147,8 @@ def test_missing_mismatched_or_unsettled_evidence_cannot_close_memory(fault):
 
 @pytest.mark.parametrize("tool", sorted(MEMORY_TOOLS))
 @pytest.mark.parametrize("failure", [None, "timeout", "missing_proof"])
-def test_public_memory_call_replay_and_restart_use_original_receipt(tool, failure):
+@pytest.mark.parametrize("host", [False, True])
+def test_public_memory_call_replay_and_restart_use_original_receipt(tool, failure, host):
     import httpx
     from fastapi.testclient import TestClient
 
@@ -148,6 +161,8 @@ def test_public_memory_call_replay_and_restart_use_original_receipt(tool, failur
                 "allowed": True,
                 "receipt_id": str(uuid4()),
                 "principal": {"user_id": "owner", "root_human_id": "owner", "tenant_id": "tenant", "team_id": "team"},
+                **({"run_id": "fixture-host-run", "workload_id": "fixture-instance",
+                    "run_expires_at": 4102444800, "host_generation": 3} if host else {}),
             }
 
         async def list_tools(self, headers):
@@ -194,7 +209,8 @@ def test_public_memory_call_replay_and_restart_use_original_receipt(tool, failur
             return {"jsonrpc": "2.0", "result": result}
 
     authority, provider = Authority(), Provider()
-    headers = {"Authorization": "Bearer synthetic-owner"}
+    headers = ({"x-adp-crew-host-assertion": "fixture-host-proof", "x-agent-runid": "fixture-host-run"}
+               if host else {"Authorization": "Bearer synthetic-owner"})
     body = {"tool": tool, "request_id": str(uuid4()), "arguments": {"content": "owned memory"}}
     client = TestClient(create_app(gateway=authority, agentcore=provider))
     first = client.post("/agent/tools/call", headers=headers, json=body)

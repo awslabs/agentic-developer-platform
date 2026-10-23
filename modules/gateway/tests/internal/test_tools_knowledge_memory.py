@@ -16,10 +16,10 @@ from src.internal import tools_knowledge_memory as memory
 from src.internal.tools_admissions import ToolCallAdmission
 from src.internal.tools_authorize import ToolsAuthorizationBody
 from tests.internal.test_tools_dynamic_catalogue import deployed  # noqa: F401
-from tests.internal.test_tools_knowledge import HEADERS, PRINCIPAL, bridge, packet  # noqa: F401
+from tests.internal.test_tools_knowledge import HEADERS, PRINCIPAL, bridge, host_run, packet  # noqa: F401
 
 
-def admitted(bridge, operation, args):
+def admitted(bridge, operation, args, *, host_claims=None):
     descriptor = {"schema_version": "1.0", "request_id": str(uuid4()), "execution_id": str(uuid4()), "requested_execution_id": None}
     original = ToolCallAdmission(
         table=bridge.runtime.store.table,
@@ -27,8 +27,8 @@ def admitted(bridge, operation, args):
         tenant_id=PRINCIPAL["tenant_id"],
         user_id=PRINCIPAL["user_id"],
         team_id=PRINCIPAL["team_id"],
-        run_id=None,
-        workload_id=None,
+        run_id=host_claims["run_id"] if host_claims else None,
+        workload_id=host_claims["workload_id"] if host_claims else None,
         body=ToolsAuthorizationBody(schema_version="1.0", tool="knowledge___" + operation, arguments=args, request_id=descriptor["request_id"]),
     )
     original.claim()
@@ -87,6 +87,33 @@ async def test_owned_memory_completion_is_bound_to_original_operation(bridge, mo
     fence = bridge.deployed.writes[-1]["Item"]
     assert fence["pk"]["S"].startswith("TOOLS_KNOWLEDGE_MEMORY#")
     assert not any("ttl" in key for key in fence)
+
+
+@pytest.mark.parametrize("operation,args,value", CASES[:2])
+async def test_host_memory_write_reopens_its_own_run_bound_admission(bridge, host_run, monkeypatch, operation, args, value):
+    descriptor, receipt, _ = admitted(bridge, operation, args, host_claims=host_run.claims)
+    door_result(bridge, monkeypatch, value)
+    response = await bridge.client.post(
+        mediator.PATH,
+        headers=HEADERS,
+        json=packet(operation, args, receipt_id=receipt, knowledge_memory=descriptor, **host_run.claims),
+    )
+    assert response.status_code == 200, response.text
+    proof = response.json()["result"]["_meta"]["adp_knowledge_memory"]
+    assert proof["receipt_id"] == receipt and proof["principal"] == PRINCIPAL
+    assert len(bridge.forwards) == 1
+    assert bridge.deployed.writes[-1]["Item"]["pk"]["S"].startswith("TOOLS_KNOWLEDGE_MEMORY#")
+
+
+async def test_host_memory_cannot_reuse_an_unbound_human_admission(bridge, host_run):
+    operation, args, _ = CASES[0]
+    descriptor, receipt, _ = admitted(bridge, operation, args)
+    response = await bridge.client.post(
+        mediator.PATH,
+        headers=HEADERS,
+        json=packet(operation, args, receipt_id=receipt, knowledge_memory=descriptor, **host_run.claims),
+    )
+    assert response.status_code == 403 and not bridge.forwards
 
 
 @pytest.mark.parametrize("fault", ["absent", "claimed", "binding", "receipt", "request", "execution", "extra", "native", "revoked"])

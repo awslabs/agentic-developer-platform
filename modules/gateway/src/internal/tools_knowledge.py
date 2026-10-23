@@ -34,6 +34,7 @@ from src.agentauth.envelope import EnvelopeError
 from src.agentauth.knowledge_service import bounded_body, door_config, forward_door
 from src.auth.agent_registry import parse_assumed_role_arn
 from src.auth.caller_provenance import verified_caller_identity
+from src.crew.targets import CrewLeaseFencedError, CrewOwner, CrewTargetMissingError
 from src.internal import tools_knowledge_memory as memory
 from src.internal.mcp_params import operation_params
 from src.internal.tool_entitlements import effective_entitlement
@@ -179,13 +180,21 @@ async def verify_facade(token: str, operation: str, arguments: dict, request_id:
         stage = "run_binding"
         native = claims.get("native_test")
         if native is None:
-            if any(claims.get(field) is not None for field in ("run_id", "workload_id", "run_expires_at")):
+            if claims.get("run_id") is None and any(claims.get(field) is not None for field in ("workload_id", "run_expires_at", "host_generation")):
+                raise ValueError("unbound knowledge authority")
+            if claims.get("run_id") is not None and (
+                not all(isinstance(claims.get(field), str) and claims[field] for field in ("run_id", "workload_id"))
+                or type(claims.get("run_expires_at")) is not int
+                or type(claims.get("host_generation")) is not int
+                or claims["host_generation"] < 1
+            ):
                 raise ValueError("unbound knowledge authority")
         elif (
             type(native) is not dict
             or set(native) != {"operation_id", "execution_id", "request_id", "request_sha256"}
             or not all(isinstance(claims.get(field), str) and claims[field] for field in ("run_id", "workload_id"))
             or type(claims.get("run_expires_at")) is not int
+            or claims.get("host_generation") is not None
         ):
             raise ValueError("unbound native knowledge authority")
         stage = "freshness"
@@ -201,6 +210,9 @@ async def verify_facade(token: str, operation: str, arguments: dict, request_id:
         )
         if valid.get("SignatureValid") is not True:
             raise ValueError("invalid signature")
+        if native is None and claims.get("run_id") is not None:
+            stage = "host_run"
+            await verify_host_run(claims)
         stage = "freshness_after_signature"
         check_fresh(claims)
         return claims
@@ -210,6 +222,49 @@ async def verify_facade(token: str, operation: str, arguments: dict, request_id:
             extra={"event": "private_tool_assertion_refused", "stage": stage, "binding_checks": binding_checks},
         )
         raise HTTPException(403, "knowledge assertion refused") from None
+
+
+async def verify_host_run(claims: dict) -> None:
+    from src.agentauth.chat_crew_run import current_crew_store
+    from src.crew.proxy import get_target_resolver
+
+    now = int(time.time())
+    principal = claims["principal"]
+    if claims["run_expires_at"] <= now:
+        raise ValueError("expired host run")
+    row = await asyncio.to_thread(current_crew_store().read_run, claims["run_id"])
+    if (
+        not isinstance(row, dict)
+        or row.get("run_id") != claims["run_id"]
+        or row.get("status") != "active"
+        or row.get("kind") != "crew"
+        or row.get("executor_scope") != "session"
+        or row.get("target_kind") != "ec2-instance"
+        or not row.get("host_role_arn")
+        or row.get("tenant_id") != principal["tenant_id"]
+        or row.get("user_id") != principal["user_id"]
+        or row.get("root_human_id") != claims["root_human_id"]
+        or row.get("lease_expires_at") != claims["run_expires_at"]
+    ):
+        raise ValueError("unbound host run")
+    owner = CrewOwner(principal["tenant_id"], principal["user_id"])
+    try:
+        target = await get_target_resolver().resolve(owner, now=now)
+    except (CrewTargetMissingError, CrewLeaseFencedError):
+        raise ValueError("fenced host run") from None
+    if (
+        target.lease.target_kind != "ec2-instance"
+        or target.lease.tenant_id != owner.tenant_id
+        or target.lease.user_id != owner.user_id
+        or target.lease.expires_at <= now
+        or target.lease.expires_at != claims["run_expires_at"]
+        or target.lease.generation != row.get("lease_generation")
+        or target.lease.generation != claims["host_generation"]
+        or target.lease.target_ref != row.get("target_ref")
+        or target.host_run_id != claims["run_id"]
+        or target.host_instance_ref != claims["workload_id"]
+    ):
+        raise ValueError("fenced host run")
 
 
 def check_fresh(claims):

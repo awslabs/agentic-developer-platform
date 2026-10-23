@@ -104,7 +104,7 @@ def claim_memory(claims, operation, arguments, runtime) -> dict:
     validate_arguments(operation, arguments)
     try:
         descriptor = MemoryOperation.model_validate(claims.get("knowledge_memory"))
-        if claims.get("native_test") is not None or any(claims.get(key) is not None for key in ("run_id", "workload_id", "run_expires_at")):
+        if claims.get("native_test") is not None or claims.get("run_id") is not None and type(claims.get("host_generation")) is not int:
             raise ValueError
         if descriptor.requested_execution_id is not None and descriptor.requested_execution_id != descriptor.execution_id:
             raise ValueError
@@ -122,8 +122,8 @@ def claim_memory(claims, operation, arguments, runtime) -> dict:
             tenant_id=principal["tenant_id"],
             user_id=principal["user_id"],
             team_id=principal["team_id"],
-            run_id=None,
-            workload_id=None,
+            run_id=claims.get("run_id"),
+            workload_id=claims.get("workload_id"),
             body=body,
         )
         admitted = runtime.store.client.get_item(TableName=runtime.store.table, Key=original.key, ConsistentRead=True).get("Item") or {}

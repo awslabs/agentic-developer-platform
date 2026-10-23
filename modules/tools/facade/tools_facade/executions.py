@@ -189,8 +189,9 @@ class ExecutionStore:
             "receipt_id": {"S": decision.receipt_id}, "status": {"S": "pending"},
             "dispatch_intent": {"S": "claimed"}, "retention_ttl": {"N": str(now + 31 * 86400)},
         }
-        if tool in MEMORY_TOOLS and not decision.run_id and native is None:
-            operation["memory_contract"] = {"S": "1"}
+        if (tool in MEMORY_TOOLS and native is None
+                and (not decision.run_id or getattr(decision, "host_generation", None) is not None)):
+            operation["memory_contract"] = {"S": "host" if decision.run_id else "1"}
         if tool in {"browser___start", "code_interpreter___start"}:
             operation["execution_deadline_at"] = {"N": str(deadline)}
         if native is not None:
@@ -543,8 +544,10 @@ class ExecutionStore:
     def tracked_reads_settled(item):
         try:
             admitted = (item["tool"]["S"] in STATELESS_READ_TOOLS or
-                        item["tool"]["S"] in MEMORY_TOOLS and item.get("memory_contract") == {"S": "1"}
-                        and item.get("binding") == {"S": "human"} and "native_test_run_id" not in item)
+                        item["tool"]["S"] in MEMORY_TOOLS and "native_test_run_id" not in item
+                        and (item.get("memory_contract") == {"S": "1"} and item.get("binding") == {"S": "human"}
+                             or item.get("memory_contract") == {"S": "host"}
+                             and item.get("binding", {}).get("S", "").startswith("run:")))
             return (admitted and
                     item["operation_tracking"]["S"] == "1" and
                     int(item["accepted_operations"]["N"]) > 0 and
@@ -887,6 +890,9 @@ class ExecutionStore:
             identifier = operation["operation_execution_id"]["S"]
             execution = client.get_item(TableName=self._table(),
                 Key={"execution_id": {"S": identifier}}, ConsistentRead=True).get("Item", {})
+            if (operation.get("tool", {}).get("S") in MEMORY_TOOLS
+                    and operation.get("binding") != execution.get("binding")):
+                raise HTTPException(503, "knowledge memory completion unavailable")
             update = {"TableName": self._table(), "Key": {"execution_id": {"S": operation_key}},
                 "UpdateExpression": "SET #status = :confirmed, result_status = :outcome, result_json = :result",
                 "ConditionExpression": "#status = :unknown AND dispatch_intent = :dispatched",

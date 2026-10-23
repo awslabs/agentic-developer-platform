@@ -137,6 +137,7 @@ class Decision(BaseModel):
     run_id: str | None = None
     workload_id: str | None = None
     run_expires_at: int | None = None
+    host_generation: int | None = Field(default=None, strict=True, ge=1)
     execution_deadline_at: int | None = None
     native_admission: NativeAdmission | None = Field(default=None, repr=False, exclude=True)
     native_cleanup: NativeCleanupAdmission | None = Field(default=None, repr=False, exclude=True)
@@ -327,6 +328,7 @@ class AgentCoreClient:
             "principal": decision.principal.model_dump(exclude={"root_human_id"}),
             "root_human_id": decision.principal.root_human_id,
             "run_id": decision.run_id, "workload_id": decision.workload_id, "run_expires_at": decision.run_expires_at,
+            "host_generation": decision.host_generation,
             "receipt_id": decision.receipt_id,
             "connection_scopes": decision.connection_scopes,
             "connection_id": decision.connection_id,
@@ -340,7 +342,8 @@ class AgentCoreClient:
         if method == "tools/call" and gateway_tool.startswith(("knowledge___", "github___", "jira___", "slack___")):
             claims["rpc_id"] = packet["id"]
         if method == "tools/call" and gateway_tool in MEMORY_TOOLS:
-            if decision.run_id or decision.native_admission is not None or decision._knowledge_memory is None:
+            if (decision.run_id and decision.host_generation is None or decision.native_admission is not None
+                    or decision._knowledge_memory is None):
                 raise ValueError("Original human memory operation required")
             claims["knowledge_memory"] = decision._knowledge_memory
         if method == "tools/call" and gateway_tool in {"browser___start", "code-interpreter___start"}:

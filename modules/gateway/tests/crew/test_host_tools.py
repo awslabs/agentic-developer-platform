@@ -150,6 +150,36 @@ async def test_host_discovery_and_call_reach_the_facade_with_only_a_host_asserti
             assert leaked not in request.headers
 
 
+@pytest.mark.parametrize("consented", [False, True])
+async def test_host_memory_call_preserves_consent_response(active, relay, monkeypatch, consented):
+    token = await mint_model_token(active.owner, active.target, now=active.now)
+    if not consented:
+
+        def refusing(request):
+            return httpx.Response(403, json={"detail": "tool_not_consented"})
+
+        monkeypatch.setattr(host_tools.httpx, "AsyncClient", lambda **kwargs: AsyncClient(transport=httpx.MockTransport(refusing), **kwargs))
+    response = await post_tools(
+        relay,
+        active,
+        token,
+        method="POST",
+        path="/tools/call",
+        body={
+            "tool": "knowledge___remember",
+            "arguments": {"session_id": "fixture-session", "messages": []},
+            "request_id": "00000000-0000-4000-8000-000000000099",
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == (200 if consented else 403)
+    assert response.json()["body"] == (
+        {"request_id": "00000000-0000-4000-8000-000000000099", "status": "confirmed"} if consented else {"detail": "tool_not_consented"}
+    )
+    if consented:
+        assert len(relay.forwarded) == 1 and relay.forwarded[0].headers[host_tools.ASSERTION_HEADER]
+
+
 @pytest.mark.parametrize(
     "path", ["/tools/../internal", "https://attacker.invalid/tools", "/tools/%2e%2e/internal", "/tools#fragment", "/internal/tools"]
 )

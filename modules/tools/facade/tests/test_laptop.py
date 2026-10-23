@@ -647,9 +647,11 @@ def test_interpreter_public_name_maps_to_gateway_name_in_signed_request(monkeypa
 
 @pytest.mark.parametrize("tool,arguments", [
     ("knowledge___search", {"query": "fixture"}),
+    ("knowledge___remember", {"session_id": "fixture-session", "messages": [{"role": "user", "content": "fixture"}]}),
     ("jira___get_issue", {"cloudId": "00000000-0000-4000-8000-000000000001", "issueIdOrKey": "EXAMPLE-1"}),
 ])
-def test_private_target_signs_exact_authorized_request_id(monkeypatch, tool, arguments):
+@pytest.mark.parametrize("host_generation", [None, 3])
+def test_private_target_signs_exact_authorized_request_id(monkeypatch, tool, arguments, host_generation):
     monkeypatch.setenv("ADP_TOOLS_AGENTCORE_URL", "https://tools.gateway.bedrock-agentcore.us-east-1.amazonaws.com/mcp")
     monkeypatch.setenv("ADP_TOOLS_FACADE_ROLE_ARN", "arn:aws:iam::123456789012:role/example-facade")
     monkeypatch.setenv("ADP_TOOLS_ASSERTION_KEY_ARN", "arn:aws:kms:us-east-1:123456789012:key/example")
@@ -677,18 +679,28 @@ def test_private_target_signs_exact_authorized_request_id(monkeypatch, tool, arg
             request = json.loads(content)
             assert signed[0]["rpc_id"] == request["id"]
             assert signed[0]["arguments_sha256"] == hashlib.sha256(server.canonical(arguments)).hexdigest()
+            assert signed[0]["host_generation"] == host_generation
             assert json.loads(base64.urlsafe_b64decode(headers["x-adp-assertion"] + "=="))["claims"] == signed[0]
             return httpx.Response(200, json={"jsonrpc": "2.0", "id": request["id"], "result": {"content": []}},
                                   request=httpx.Request("POST", url))
 
     monkeypatch.setattr(server.httpx, "AsyncClient", Client)
-    decision = server.Decision.model_validate(FakeGateway().decision({"authorization": BEARER["Authorization"]}))
+    authority = FakeGateway().decision({"authorization": BEARER["Authorization"]})
+    if host_generation is not None:
+        authority.update(run_id="fixture-host-run", workload_id="fixture-instance", run_expires_at=4102444800,
+                         host_generation=host_generation)
+    decision = server.Decision.model_validate(authority)
+    if tool == "knowledge___remember":
+        decision._knowledge_memory = {"schema_version": "1.0", "request_id": str(uuid4()),
+                                      "execution_id": str(uuid4()), "requested_execution_id": None}
     if tool == "jira___get_issue":
         decision.jira_connection = {
             "connection_id": "owned-id", "account_id": "fixture-account", "resources_sha256": "a" * 64,
         }
     asyncio.run(server.AgentCoreClient().invoke(tool, arguments, decision))
     assert signed[0]["jira_connection"] == decision.jira_connection
+    if tool == "knowledge___remember":
+        assert signed[0]["knowledge_memory"] == decision._knowledge_memory
     assert signed[0]["principal"]["user_id"] == "person-one"
 
 

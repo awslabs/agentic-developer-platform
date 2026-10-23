@@ -124,6 +124,101 @@ def test_knowledge_tools_stay_listed_after_five_minutes_but_expire_at_the_bound(
     assert result["connectors"][0]["discovery_status"] == "unavailable"
 
 
+def test_seven_knowledge_tools_survive_five_idle_minutes_without_refresh_probes(deployed, monkeypatch):
+    names = {"search", "understand", "impact", "browse", "secure", "remember", "experience"}
+    tools = [{"name": name, "description": "Offline knowledge fixture", "inputSchema": {"type": "object"}} for name in sorted(names)]
+    binding = dynamic.target_binding(GATEWAY_ID, deployed.target, deployed.gateway)
+    dynamic.publish_catalogue(binding=binding, tools=tools, client=deployed.store, table_name="fixture-authority", now=1000)
+    clock = {"wall": 1000, "elapsed": 0}
+    monkeypatch.setattr(dynamic.time, "time", lambda: clock["wall"])
+    monkeypatch.setattr(tools_catalogue.time, "monotonic", lambda: clock["elapsed"])
+    tools_catalogue.invalidate_catalogue_cache()
+    try:
+        initial = tools_catalogue.gateway_catalogue()
+        assert {tool["name"] for tool in initial["tools"]} == {"knowledge." + name for name in names}
+        clock.update(wall=1301, elapsed=301)
+        after_idle = tools_catalogue.gateway_catalogue()
+        assert {tool["name"] for tool in after_idle["tools"]} == {"knowledge." + name for name in names}
+        assert after_idle["connectors"][0]["discovery_status"] == "ready"
+    finally:
+        tools_catalogue.invalidate_catalogue_cache()
+
+
+def test_stale_knowledge_provenance_recovers_after_producer_refresh_without_hiding_static_tools(deployed, monkeypatch):
+    from copy import deepcopy
+    from types import SimpleNamespace
+
+    from src.internal import tools_catalogue
+    from src.internal import tools_dynamic_catalogue as dynamic
+
+    publish(deployed)
+    static = {
+        "name": "websearch",
+        "targetConfiguration": {
+            "mcp": {
+                "lambda": {
+                    "toolSchema": {
+                        "inlinePayload": [
+                            {"name": "search", "description": "Offline search", "inputSchema": {"type": "object"}},
+                        ]
+                    }
+                }
+            }
+        },
+    }
+    original_paginator = deployed.control.get_paginator
+    monkeypatch.setattr(
+        deployed.control,
+        "get_paginator",
+        lambda operation: (
+            SimpleNamespace(
+                paginate=lambda **kwargs: [
+                    {
+                        "items": [
+                            {"targetId": TARGET_ID, "status": "READY"},
+                            {"targetId": "static-target", "status": "READY"},
+                        ]
+                    }
+                ]
+            )
+            if operation == "list_gateway_targets"
+            else original_paginator(operation)
+        ),
+    )
+    monkeypatch.setattr(
+        deployed.control,
+        "get_gateway_target",
+        lambda **kwargs: (deepcopy(static) if kwargs["targetId"] == "static-target" else deepcopy(deployed.target)),
+    )
+    clock = {"wall": 1000, "elapsed": 0}
+    monkeypatch.setattr(dynamic.time, "time", lambda: clock["wall"])
+    monkeypatch.setattr(tools_catalogue.time, "monotonic", lambda: clock["elapsed"])
+    tools_catalogue.invalidate_catalogue_cache()
+    try:
+        assert {tool["name"] for tool in tools_catalogue.gateway_catalogue()["tools"]} == {"knowledge.search", "websearch.search"}
+        clock.update(wall=1301, elapsed=301)
+        assert {tool["name"] for tool in tools_catalogue.gateway_catalogue()["tools"]} == {"knowledge.search", "websearch.search"}
+        clock.update(wall=1601, elapsed=601)
+        stale = tools_catalogue.gateway_catalogue()
+        assert [tool["name"] for tool in stale["tools"]] == ["websearch.search"]
+        assert next(entry for entry in stale["connectors"] if entry["name"] == "knowledge")["discovery_reason"] == (
+            "dynamic_catalogue_provenance_unavailable"
+        )
+        dynamic.publish_catalogue(
+            binding=dynamic.target_binding(GATEWAY_ID, deployed.target, deployed.gateway),
+            tools=[{"name": "search", "description": "Fixture search", "inputSchema": {"type": "object"}}],
+            client=deployed.store,
+            table_name="fixture-authority",
+            now=1601,
+        )
+        clock.update(wall=1722, elapsed=722)
+        refreshed = tools_catalogue.gateway_catalogue()
+        assert {tool["name"] for tool in refreshed["tools"]} == {"knowledge.search", "websearch.search"}
+        assert next(entry for entry in refreshed["connectors"] if entry["name"] == "knowledge")["discovery_status"] == "ready"
+    finally:
+        tools_catalogue.invalidate_catalogue_cache()
+
+
 def test_other_private_connectors_keep_shorter_provenance_lifetime(deployed, monkeypatch):
     endpoint = ENDPOINT.replace("/knowledge/mcp", "/github/mcp")
     for name, value in {

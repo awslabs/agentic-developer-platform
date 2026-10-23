@@ -1,0 +1,639 @@
+{
+  "version": 2,
+  "issue": 8626,
+  "updated_at": "2026-10-23T19:05:29.285Z",
+  "node_address": "dev-box-ready-8558-v4/epic-8558/v-door/knowledge-host-run",
+  "flow_id": "9314eb87-3961-499d-bc54-24cc3099a15c",
+  "plan": [
+    {
+      "id": "host-access",
+      "title": "Make legitimate Dev Box host runs able to call knowledge tools safely",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "AC-01-t4",
+        "AC-01-t5"
+      ],
+      "completed": 6,
+      "total": 7
+    },
+    {
+      "id": "write-access",
+      "title": "Let permitted knowledge writes proceed and explain consent denials",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "catalogue",
+      "title": "Keep verified knowledge tools listed after idle periods",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "denials",
+      "title": "Preserve the existing security boundary for invalid assertions",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "scenarios",
+      "title": "Prove the complete relay-to-mediator contract with deterministic fixtures",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Accept only current owner-bound Dev Box host-run assertions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/tools_knowledge.py"
+      ],
+      "note": "Preserved in the prepared merge; owner, generation, expiry, and fenced-lease checks inspected and covered by passing gateway tests.",
+      "planStep": {
+        "id": "host-access",
+        "title": "Make legitimate Dev Box host runs able to call knowledge tools safely"
+      },
+      "commits": [
+        "d45c1ad"
+      ],
+      "started_at": "2026-10-23T14:04:16.015Z",
+      "finished_at": "2026-10-23T14:07:35.482Z",
+      "run_id": "orch:8892c25f-525f-5b07-9144-f88b2184e063",
+      "attempt": 1,
+      "checkpoint_note": "Preserved in the prepared merge; owner, generation, expiry, and fenced-lease checks inspected and covered by passing gateway tests."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire verified host-run identity through the knowledge call path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/tools_authorize.py",
+        "modules/tools/facade/tools_facade/server.py"
+      ],
+      "note": "Authenticated generation propagation and signed mediator binding remain intact.",
+      "planStep": {
+        "id": "host-access",
+        "title": "Make legitimate Dev Box host runs able to call knowledge tools safely"
+      },
+      "commits": [
+        "e790f07"
+      ],
+      "started_at": "2026-10-23T14:07:35.482Z",
+      "finished_at": "2026-10-23T14:10:18.189Z",
+      "run_id": "orch:8892c25f-525f-5b07-9144-f88b2184e063",
+      "attempt": 1,
+      "checkpoint_note": "Authenticated generation propagation and signed mediator binding remain intact."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run mediator integration tests with signed host-run and fixed-clock fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_tools_knowledge.py"
+      ],
+      "note": "Passed in the 347-test gateway run on the prepared merge.",
+      "planStep": {
+        "id": "host-access",
+        "title": "Make legitimate Dev Box host runs able to call knowledge tools safely"
+      },
+      "started_at": "2026-10-23T14:10:18.189Z",
+      "finished_at": "2026-10-23T14:10:18.189Z",
+      "run_id": "orch:8892c25f-525f-5b07-9144-f88b2184e063",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the 347-test gateway run on the prepared merge."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run mediator unit tests rejecting host runs without current unfenced leases",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_tools_knowledge.py"
+      ],
+      "note": "Lease-denial cases passed on the prepared merge.",
+      "planStep": {
+        "id": "host-access",
+        "title": "Make legitimate Dev Box host runs able to call knowledge tools safely"
+      },
+      "started_at": "2026-10-23T14:07:35.482Z",
+      "finished_at": "2026-10-23T14:07:35.482Z",
+      "run_id": "orch:8892c25f-525f-5b07-9144-f88b2184e063",
+      "attempt": 1,
+      "checkpoint_note": "Lease-denial cases passed on the prepared merge."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify search response and mediator receipt from a deployed Dev Box generation",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Preserved deferred task: Dev Box owner supplies live relay response and gateway log after deployment; outside this merge decision.",
+      "planStep": {
+        "id": "host-access",
+        "title": "Make legitimate Dev Box host runs able to call knowledge tools safely"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Preserved deferred task: Dev Box owner supplies live relay response and gateway log after deployment; outside this merge decision."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Preserve owner policy and consent decisions for host-run knowledge writes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/tools_authorize.py"
+      ],
+      "note": "Verified hosts retain entitlement, consent, and budget checks; corresponding tests passed.",
+      "planStep": {
+        "id": "write-access",
+        "title": "Let permitted knowledge writes proceed and explain consent denials"
+      },
+      "commits": [
+        "bf6e2e6"
+      ],
+      "started_at": "2026-10-23T14:10:18.189Z",
+      "finished_at": "2026-10-23T14:12:30.335Z",
+      "run_id": "orch:8892c25f-525f-5b07-9144-f88b2184e063",
+      "attempt": 1,
+      "checkpoint_note": "Verified hosts retain entitlement, consent, and budget checks; corresponding tests passed."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Connect write authorization to the relay and façade response path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/tools_knowledge_memory.py",
+        "modules/tools/facade/tools_facade/executions.py",
+        "modules/tools/facade/tools_facade/knowledge_memory.py"
+      ],
+      "note": "Run-bound paid admission, replay protection, and completion binding inspected; affected tests passed.",
+      "planStep": {
+        "id": "write-access",
+        "title": "Let permitted knowledge writes proceed and explain consent denials"
+      },
+      "commits": [
+        "8a091e9"
+      ],
+      "started_at": "2026-10-23T14:12:30.335Z",
+      "finished_at": "2026-10-23T14:16:46.670Z",
+      "run_id": "orch:8892c25f-525f-5b07-9144-f88b2184e063",
+      "attempt": 1,
+      "checkpoint_note": "Run-bound paid admission, replay protection, and completion binding inspected; affected tests passed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run host relay and façade tests with permitted write and denied-consent fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Relay and write tests passed. Combined façade/interceptor run had 486 passes; its two packaging failures passed after local build-tool installation.",
+      "planStep": {
+        "id": "write-access",
+        "title": "Let permitted knowledge writes proceed and explain consent denials"
+      },
+      "started_at": "2026-10-23T14:16:46.670Z",
+      "finished_at": "2026-10-23T14:16:46.670Z",
+      "run_id": "orch:8892c25f-525f-5b07-9144-f88b2184e063",
+      "attempt": 1,
+      "checkpoint_note": "Relay and write tests passed. Combined façade/interceptor run had 486 passes; its two packaging failures passed after local build-tool installation."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run authorization regression tests for unauthorized host writes",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_tools_authorize.py"
+      ],
+      "note": "Named consent denial and non-host refusal passed in the 347-test gateway run.",
+      "planStep": {
+        "id": "write-access",
+        "title": "Let permitted knowledge writes proceed and explain consent denials"
+      },
+      "started_at": "2026-10-23T14:12:30.335Z",
+      "finished_at": "2026-10-23T14:12:30.335Z",
+      "run_id": "orch:8892c25f-525f-5b07-9144-f88b2184e063",
+      "attempt": 1,
+      "checkpoint_note": "Named consent denial and non-host refusal passed in the 347-test gateway run."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify remember response and owner consent on deployed dev box",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Preserved deferred task: Dev Box owner verifies live consent and remember response after deployment; outside this merge decision.",
+      "planStep": {
+        "id": "write-access",
+        "title": "Let permitted knowledge writes proceed and explain consent denials"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Preserved deferred task: Dev Box owner verifies live consent and remember response after deployment; outside this merge decision."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Keep verified knowledge catalogue provenance available beyond idle intervals",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/tools_dynamic_catalogue.py"
+      ],
+      "note": "Existing ten-minute knowledge provenance lifetime preserved; idle-listing and expiry tests passed.",
+      "planStep": {
+        "id": "catalogue",
+        "title": "Keep verified knowledge tools listed after idle periods"
+      },
+      "started_at": "2026-10-23T14:16:46.670Z",
+      "finished_at": "2026-10-23T14:17:44.322Z",
+      "run_id": "orch:8892c25f-525f-5b07-9144-f88b2184e063",
+      "attempt": 1,
+      "checkpoint_note": "Existing ten-minute knowledge provenance lifetime preserved; idle-listing and expiry tests passed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run catalogue unit tests with a fake table and clock beyond five minutes",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_tools_dynamic_catalogue.py"
+      ],
+      "note": "Seven-tool listing after 301 idle seconds passed on the prepared merge.",
+      "planStep": {
+        "id": "catalogue",
+        "title": "Keep verified knowledge tools listed after idle periods"
+      },
+      "commits": [
+        "82e891b"
+      ],
+      "started_at": "2026-10-23T14:17:44.322Z",
+      "finished_at": "2026-10-23T14:17:44.322Z",
+      "run_id": "orch:8892c25f-525f-5b07-9144-f88b2184e063",
+      "attempt": 1,
+      "checkpoint_note": "Seven-tool listing after 301 idle seconds passed on the prepared merge."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run provenance regression test rejecting an expired or unverified record",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_tools_dynamic_catalogue.py"
+      ],
+      "note": "Expiry and provenance-denial tests passed.",
+      "planStep": {
+        "id": "catalogue",
+        "title": "Keep verified knowledge tools listed after idle periods"
+      },
+      "started_at": "2026-10-23T14:17:44.322Z",
+      "finished_at": "2026-10-23T14:17:44.322Z",
+      "run_id": "orch:8892c25f-525f-5b07-9144-f88b2184e063",
+      "attempt": 1,
+      "checkpoint_note": "Expiry and provenance-denial tests passed."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Compare deployed Dev Box listings five minutes apart without probes",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Preserved deferred task: Dev Box owner supplies live listing counts after deployment; outside this merge decision.",
+      "planStep": {
+        "id": "catalogue",
+        "title": "Keep verified knowledge tools listed after idle periods"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Preserved deferred task: Dev Box owner supplies live listing counts after deployment; outside this merge decision."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Keep unbound and foreign-run assertions denied before a door call",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/tools_knowledge.py"
+      ],
+      "note": "Incomplete and foreign host bindings remain denied before identity lookup or forwarding; existing human and native paths remain covered.",
+      "planStep": {
+        "id": "denials",
+        "title": "Preserve the existing security boundary for invalid assertions"
+      },
+      "commits": [
+        "5d2f2ca"
+      ],
+      "started_at": "2026-10-23T14:17:44.322Z",
+      "finished_at": "2026-10-23T14:19:12.266Z",
+      "run_id": "orch:8892c25f-525f-5b07-9144-f88b2184e063",
+      "attempt": 1,
+      "checkpoint_note": "Incomplete and foreign host bindings remain denied before identity lookup or forwarding; existing human and native paths remain covered."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run mediator unit tests for foreign or missing run IDs returning 403",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_tools_knowledge.py"
+      ],
+      "note": "Signed negative cases passed on the prepared merge.",
+      "planStep": {
+        "id": "denials",
+        "title": "Preserve the existing security boundary for invalid assertions"
+      },
+      "started_at": "2026-10-23T14:19:12.266Z",
+      "finished_at": "2026-10-23T14:19:12.266Z",
+      "run_id": "orch:8892c25f-525f-5b07-9144-f88b2184e063",
+      "attempt": 1,
+      "checkpoint_note": "Signed negative cases passed on the prepared merge."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Supply a relay-minted host-run assertion to the mediator integration path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/internal/test_tools_knowledge.py"
+      ],
+      "note": "Production relay mint remains connected to the signed mediator fixture.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the complete relay-to-mediator contract with deterministic fixtures"
+      },
+      "commits": [
+        "9726870"
+      ],
+      "started_at": "2026-10-23T14:19:12.266Z",
+      "finished_at": "2026-10-23T14:20:32.915Z",
+      "run_id": "orch:8892c25f-525f-5b07-9144-f88b2184e063",
+      "attempt": 1,
+      "checkpoint_note": "Production relay mint remains connected to the signed mediator fixture."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run relay-to-mediator integration test with fixed clock and fake KMS",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_tools_knowledge.py"
+      ],
+      "note": "Passed in the focused gateway run.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the complete relay-to-mediator contract with deterministic fixtures"
+      },
+      "started_at": "2026-10-23T14:20:32.915Z",
+      "finished_at": "2026-10-23T14:20:32.915Z",
+      "run_id": "orch:8892c25f-525f-5b07-9144-f88b2184e063",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the focused gateway run."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Carry mismatched or missing run claims through the signed integration fixture",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/internal/test_tools_knowledge.py"
+      ],
+      "note": "Signed negative integration fixtures preserved.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the complete relay-to-mediator contract with deterministic fixtures"
+      },
+      "commits": [
+        "19c56dc"
+      ],
+      "started_at": "2026-10-23T14:20:32.915Z",
+      "finished_at": "2026-10-23T14:21:50.232Z",
+      "run_id": "orch:8892c25f-525f-5b07-9144-f88b2184e063",
+      "attempt": 1,
+      "checkpoint_note": "Signed negative integration fixtures preserved."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run signed foreign-run and unbound assertion integration denials",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_tools_knowledge.py"
+      ],
+      "note": "Both signed denial scenarios passed before identity lookup or forwarding.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the complete relay-to-mediator contract with deterministic fixtures"
+      },
+      "started_at": "2026-10-23T14:21:50.232Z",
+      "finished_at": "2026-10-23T14:21:50.232Z",
+      "run_id": "orch:8892c25f-525f-5b07-9144-f88b2184e063",
+      "attempt": 1,
+      "checkpoint_note": "Both signed denial scenarios passed before identity lookup or forwarding."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Connect stale-provenance fixture to the real gateway listing path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/internal/test_tools_dynamic_catalogue.py"
+      ],
+      "note": "Fake-table integration with the real gateway listing path preserved.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the complete relay-to-mediator contract with deterministic fixtures"
+      },
+      "commits": [
+        "0a965cd"
+      ],
+      "started_at": "2026-10-23T14:21:50.232Z",
+      "finished_at": "2026-10-23T14:23:03.915Z",
+      "run_id": "orch:8892c25f-525f-5b07-9144-f88b2184e063",
+      "attempt": 1,
+      "checkpoint_note": "Fake-table integration with the real gateway listing path preserved."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run gateway listing test with fake table and controlled provenance age",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_tools_dynamic_catalogue.py"
+      ],
+      "note": "Stale provenance denial and recovery passed without hiding static tools.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the complete relay-to-mediator contract with deterministic fixtures"
+      },
+      "started_at": "2026-10-23T14:23:03.915Z",
+      "finished_at": "2026-10-23T14:23:03.915Z",
+      "run_id": "orch:8892c25f-525f-5b07-9144-f88b2184e063",
+      "attempt": 1,
+      "checkpoint_note": "Stale provenance denial and recovery passed without hiding static tools."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Pass the gateway CI lint and format checks for verification fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior CI completion preserved. Current prepared tree passes gateway-wide Ruff and formatting checks; new CI remains controller-owned.",
+      "planStep": {
+        "id": "host-access",
+        "title": "Make legitimate Dev Box host runs able to call knowledge tools safely"
+      },
+      "commits": [
+        "9e8e873"
+      ],
+      "started_at": "2026-10-23T14:49:54.734Z",
+      "finished_at": "2026-10-23T14:49:54.734Z",
+      "run_id": "orch:8892c25f-525f-5b07-9144-f88b2184e063",
+      "attempt": 1,
+      "checkpoint_note": "Prior CI completion preserved. Current prepared tree passes gateway-wide Ruff and formatting checks; new CI remains controller-owned."
+    },
+    {
+      "id": "AC-01-t5",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify full gateway CI test shards on the formatting-fix commit",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Historical completion preserved from the supplied board for 8c28267. No claim that CI has passed on the newly prepared merge.",
+      "planStep": {
+        "id": "host-access",
+        "title": "Make legitimate Dev Box host runs able to call knowledge tools safely"
+      },
+      "started_at": "2026-10-23T14:49:54.734Z",
+      "finished_at": "2026-10-23T15:22:18.427Z",
+      "run_id": "orch:8892c25f-525f-5b07-9144-f88b2184e063",
+      "attempt": 1,
+      "checkpoint_note": "Historical completion preserved from the supplied board for 8c28267. No claim that CI has passed on the newly prepared merge."
+    }
+  ]
+}

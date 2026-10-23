@@ -28,8 +28,9 @@ def completion_matches(operation, result):
                 "result_sha256",
             }
             or operation["tool"]["S"] not in MEMORY_TOOLS
-            or operation["binding"]["S"] != "human"
-            or operation.get("memory_contract") != {"S": "1"}
+            or not (operation["binding"]["S"] == "human" and operation.get("memory_contract") == {"S": "1"}
+                    or operation["binding"]["S"].startswith("run:")
+                    and operation.get("memory_contract") == {"S": "host"})
             or type(content) is not list
             or len(content) != 1
             or content[0]["type"] != "text"
