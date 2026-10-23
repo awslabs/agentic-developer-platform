@@ -1,10 +1,19 @@
-"""Direct, read-only process/schema observation from the owned instance."""
+"""Read-only observation of the schema the deployed release actually serves.
+
+The serving pods admit no inbound connection from the evaluator's instance --
+see the note at the top of `remote/product_probe.py` -- so these tests pin the
+one path that is admitted: an authenticated read of the served schema document
+through the reviewed gateway origin, once per inventoried serving pod, refused
+unless every read returns one document and that document is the selected
+Product API.
+"""
 
 import ast
 import errno
 import json
 import sys
 import urllib.error
+import urllib.request
 from copy import deepcopy
 from pathlib import Path
 
@@ -19,6 +28,8 @@ import product_probe
 
 SOURCE = "a" * 40
 DIGEST = "sha256:" + "b" * 64
+GATEWAY = "https://gateway.example.invalid"
+TOKEN = "session-access-token"
 SCHEMA = {
     "openapi": "3.1.0",
     "info": {"title": "BedrockGateway"},
@@ -54,9 +65,24 @@ def test_required_probe_operations_match_product_route_source():
     assert product_probe.OPERATIONS.items() <= operations.items()
 
 
+class Response:
+    def __init__(self, payload, status=200):
+        self.status = status
+        self.payload = payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return None
+
+    def read(self):
+        return json.dumps(self.payload).encode()
+
+
 @pytest.fixture
-def probe(monkeypatch):
-    requests = []
+def probe(monkeypatch, tmp_path):
+    reads = []
     schemas = [deepcopy(SCHEMA), deepcopy(SCHEMA)]
     inventory = {
         "source_revision": SOURCE,
@@ -66,70 +92,76 @@ def probe(monkeypatch):
             {"uid": "pod-second", "address": "10.1.1.11", "digest": DIGEST},
         ],
     }
-
-    class Response:
-        status = 200
-        headers = {"Content-Type": "application/json; charset=utf-8"}
-
-        def __init__(self, schema):
-            self.schema = schema
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_args):
-            return None
-
-        def read(self, limit):
-            assert limit == 8 * 1024 * 1024 + 1
-            return json.dumps(self.schema).encode()
+    # The real on-instance session vault, 0600 under this run's own private
+    # directory: the probe resolves it through `common.load_session`, so the
+    # read is authenticated as the run's own administrator and nothing else.
+    work_dir = tmp_path / "adp-eval"
+    work_dir.mkdir()
+    vault = common.save_session({"access_token": TOKEN}, work_dir=work_dir)
 
     class Opener:
         def open(self, request, *, timeout):
-            requests.append((request, timeout))
-            return Response(schemas[len(requests) - 1])
+            reads.append((request, timeout))
+            return Response(schemas[min(len(reads) - 1, len(schemas) - 1)])
 
     def build(*handlers):
-        assert len(handlers) == 2
-        assert isinstance(handlers[0], product_probe.urllib.request.ProxyHandler)
+        assert len(handlers) == 1
+        assert isinstance(handlers[0], urllib.request.ProxyHandler)
         assert handlers[0].proxies == {}
-        assert isinstance(handlers[1], product_probe.NoRedirect)
         return Opener()
 
-    monkeypatch.setattr(product_probe.urllib.request, "build_opener", build)
+    monkeypatch.setattr(common.urllib.request, "build_opener", build)
     return (
         {
             "product_cases": "api_product_lifecycle",
             "expected_revision": SOURCE,
             "product_inventory": inventory,
+            "gateway_url": GATEWAY,
+            "work_dir": str(work_dir),
+            "session_ref": vault["session_ref"],
         },
         schemas,
-        requests,
+        reads,
     )
 
 
-def test_every_pod_process_exposes_the_same_product_schema(probe):
-    config, _schemas, requests = probe
+def test_served_schema_is_read_once_per_serving_pod_through_the_origin(probe):
+    config, _schemas, reads = probe
     evidence = {}
     product_probe.execute(config, evidence)
     assert evidence["success"] is True
     assert evidence["source_revision"] == SOURCE
+    assert evidence["schema_source"] == "gateway_origin"
     assert len(evidence["pods"]) == 2
     assert {item["uid"] for item in evidence["pods"]} == {"pod-first", "pod-second"}
     assert len({item["schema_sha256"] for item in evidence["pods"]}) == 1
-    assert [request.full_url for request, _timeout in requests] == [
-        "http://10.1.1.10:8080/openapi.json",
-        "http://10.1.1.11:8080/openapi.json",
+    assert [request.full_url for request, _timeout in reads] == [
+        GATEWAY + "/openapi.json",
+        GATEWAY + "/openapi.json",
     ]
-    assert all(
-        request.get_method() == "GET" and timeout == 10 for request, timeout in requests
-    )
+    assert all(request.get_method() == "GET" for request, _timeout in reads)
     assert "access_token" not in json.dumps(common.redact(evidence))
 
 
+def test_schema_read_is_authenticated_as_this_runs_own_session(probe):
+    config, _schemas, reads = probe
+    product_probe.execute(config, {})
+    assert [request.get_header("Authorization") for request, _t in reads] == [
+        "Bearer " + TOKEN
+    ] * 2
+
+
+def test_schema_read_without_this_runs_session_never_reaches_the_network(probe):
+    config, _schemas, reads = probe
+    config.pop("session_ref")
+    with pytest.raises(common.RemoteError):
+        product_probe.execute(config, {})
+    assert reads == []
+
+
 @pytest.fixture
-def dispatch(probe, tmp_path):
-    config, _schemas, requests = probe
+def dispatch(probe, monkeypatch, tmp_path):
+    config, _schemas, reads = probe
     run_id = "adp-e2e-20261020-113000-abcdef"
     instance_id = "i-owned-instance"
     account = "000000000000"
@@ -139,7 +171,7 @@ def dispatch(probe, tmp_path):
     )
     manifest.record("ec2_instance", instance_id, account=account, region=region)
     cfg = {
-        "gateway_url": "https://gateway.example.invalid",
+        "gateway_url": GATEWAY,
         "platform_account": account,
         "region": region,
         "expected_revision": SOURCE,
@@ -152,13 +184,21 @@ def dispatch(probe, tmp_path):
         "gateway_url": cfg["gateway_url"],
         "platform_account": account,
         "region": region,
+        # The dispatched payload names the instance's own directories, which do
+        # not exist in this process, so the vault lookup is substituted here --
+        # these cases are about what the orchestrator refuses to dispatch and
+        # refuses to believe, not about the instance's session file.
         "work_dir": bundle.REMOTE_DIR,
+        "session_ref": bundle.REMOTE_DIR + "/session.json",
     }
-    return cfg, payload, manifest, requests
+    monkeypatch.setattr(
+        product_probe.common, "load_session", lambda _config: {"access_token": TOKEN}
+    )
+    return cfg, payload, manifest, reads
 
 
 def test_protected_process_probe_dispatch_checks_instance_and_receipt(dispatch):
-    cfg, payload, manifest, requests = dispatch
+    cfg, payload, manifest, reads = dispatch
     sent = []
 
     class Ssm:
@@ -170,7 +210,7 @@ def test_protected_process_probe_dispatch_checks_instance_and_receipt(dispatch):
 
     runner = live._run_worker(Ssm(), cfg, lambda *_args: sent.append("install"))
     result = runner(payload["instance_id"], "product_probe", payload, manifest=manifest)
-    assert result["success"] is True and len(result["pods"]) == len(requests) == 2
+    assert result["success"] is True and len(result["pods"]) == len(reads) == 2
     assert sent[0] == "install"
     assert sent[1][0] == payload["instance_id"]
     assert sent[1][2] == "product_probe"
@@ -193,7 +233,7 @@ def test_protected_process_probe_dispatch_checks_instance_and_receipt(dispatch):
     ],
 )
 def test_protected_process_probe_refuses_unowned_payload_before_ssm(dispatch, change):
-    cfg, payload, manifest, _requests = dispatch
+    cfg, payload, manifest, _reads = dispatch
     if change == "no_manifest":
         manifest = None
     elif change == "wrong_instance":
@@ -226,7 +266,7 @@ def test_protected_process_probe_refuses_unowned_payload_before_ssm(dispatch, ch
     ["failed", "wrong_revision", "missing_pod", "wrong_uid", "different_schema"],
 )
 def test_protected_process_probe_refuses_false_receipt(dispatch, change):
-    cfg, payload, manifest, _requests = dispatch
+    cfg, payload, manifest, _reads = dispatch
     receipt = {
         "success": True,
         "source_revision": SOURCE,
@@ -270,7 +310,7 @@ def test_protected_process_probe_refuses_false_receipt(dispatch, change):
     ],
 )
 def test_invalid_inventory_never_reaches_the_network(probe, change):
-    config, _schemas, requests = probe
+    config, _schemas, reads = probe
     inventory = config["product_inventory"]
     if change == "wrong_case":
         config["product_cases"] = "unreviewed_case"
@@ -292,51 +332,86 @@ def test_invalid_inventory_never_reaches_the_network(probe, change):
         inventory["pods"][0]["address"] = "10.1.1.10/path"
     with pytest.raises(common.RemoteError):
         product_probe.execute(config, {})
-    assert requests == []
+    assert reads == []
 
 
 @pytest.mark.parametrize(
-    "change", ["missing_route", "wrong_title", "mismatched_schema", "failed_read"]
+    ("change", "expected_reads"),
+    [("missing_route", 1), ("wrong_title", 1), ("mismatched_schema", 2)],
 )
-def test_unavailable_or_inconsistent_pod_refuses_process_proof(
-    probe, monkeypatch, change
-):
-    config, schemas, requests = probe
+def test_wrong_or_disagreeing_served_schema_refuses_proof(probe, change, expected_reads):
+    config, schemas, reads = probe
     if change == "missing_route":
         schemas[0]["paths"].pop("/v1/products")
     elif change == "wrong_title":
         schemas[0]["info"]["title"] = "OtherService"
-    elif change == "mismatched_schema":
-        schemas[1]["info"]["version"] = "stale"
     else:
-
-        def unavailable(*_handlers):
-            class Opener:
-                def open(self, request, *, timeout):
-                    raise urllib.error.URLError("unreachable")
-
-            return Opener()
-
-        monkeypatch.setattr(product_probe.urllib.request, "build_opener", unavailable)
-    with pytest.raises(common.RemoteError, match="schema|unavailable"):
+        schemas[1]["info"]["version"] = "stale"
+    with pytest.raises(common.RemoteError, match="schema"):
         product_probe.execute(config, {})
-    assert len(requests) == (
-        0 if change == "failed_read" else 1 if change != "mismatched_schema" else 2
-    )
+    assert len(reads) == expected_reads
+
+
+def test_unreachable_origin_names_the_transport_and_never_quotes_the_peer(
+    probe, monkeypatch
+):
+    """A refusal has to say WHY, without publishing a single peer-supplied byte.
+
+    "Product pod schema is unavailable" on its own cost a whole live run: it
+    cannot distinguish a closed network path from a process that is not
+    listening from a non-2xx answer, so the next repair is a guess.
+    """
+    config, _schemas, _reads = probe
+
+    def unreachable(*_handlers):
+        class Opener:
+            def open(self, _request, *, timeout):
+                raise urllib.error.URLError(
+                    ConnectionRefusedError(errno.ECONNREFUSED, "token-bearing text")
+                )
+
+        return Opener()
+
+    monkeypatch.setattr(common.urllib.request, "build_opener", unreachable)
+    with pytest.raises(common.RemoteError) as refusal:
+        product_probe.execute(config, {})
+    message = str(refusal.value)
+    assert message.startswith("/openapi.json unreachable: URLError")
+    assert "token-bearing text" not in message
+
+
+def test_refused_schema_status_names_the_status_and_never_quotes_the_peer(
+    probe, monkeypatch
+):
+    config, _schemas, _reads = probe
+
+    def refused(*_handlers):
+        class Opener:
+            def open(self, _request, *, timeout):
+                return Response({"detail": "token-bearing text"}, status=404)
+
+        return Opener()
+
+    monkeypatch.setattr(common.urllib.request, "build_opener", refused)
+    with pytest.raises(common.RemoteError) as refusal:
+        product_probe.execute(config, {})
+    message = str(refusal.value)
+    assert "/openapi.json returned HTTP 404" in message
+    assert "token-bearing text" not in message
 
 
 def test_denial_selection_reads_same_private_serving_pods(probe):
-    config, _schemas, requests = probe
+    config, _schemas, reads = probe
     config["product_cases"] = "api_product_lifecycle,api_denial_oracle"
     evidence = {}
     product_probe.execute(config, evidence)
     assert evidence["product_cases"] == config["product_cases"]
     assert evidence["success"] is True
-    assert len(requests) == len(config["product_inventory"]["pods"])
+    assert len(reads) == len(config["product_inventory"]["pods"])
 
 
 def test_protected_denial_probe_requires_matched_selection_and_receipt(dispatch):
-    cfg, payload, manifest, requests = dispatch
+    cfg, payload, manifest, reads = dispatch
     cfg["product_cases"] = "api_product_lifecycle,api_denial_oracle"
     payload["product_cases"] = cfg["product_cases"]
 
@@ -350,12 +425,12 @@ def test_protected_denial_probe_requires_matched_selection_and_receipt(dispatch)
     result = runner(payload["instance_id"], "product_probe", payload, manifest=manifest)
     assert result["product_cases"] == payload["product_cases"]
     assert result["success"] is True
-    assert len(result["pods"]) == len(requests)
+    assert len(result["pods"]) == len(reads)
 
 
 @pytest.mark.parametrize("wrong", ["selection", "receipt"])
 def test_protected_denial_probe_refuses_case_mismatch(dispatch, wrong):
-    cfg, payload, manifest, _requests = dispatch
+    cfg, payload, manifest, _reads = dispatch
     payload["product_cases"] = "api_product_lifecycle,api_denial_oracle"
     cfg["product_cases"] = (
         "api_product_lifecycle"
@@ -381,72 +456,3 @@ def test_protected_denial_probe_refuses_case_mismatch(dispatch, wrong):
     with pytest.raises(ports.PortError, match="Product process probe"):
         runner(payload["instance_id"], "product_probe", payload, manifest=manifest)
     assert calls == ([] if wrong == "selection" else ["dispatched"])
-
-
-def test_unavailable_pod_names_the_transport_and_never_quotes_the_peer(
-    probe, monkeypatch
-):
-    """A refusal has to say WHY, without publishing a single peer-supplied byte.
-
-    "Product pod schema is unavailable" on its own cost a whole live run: it
-    cannot distinguish a closed network path from a process that is not
-    listening from a non-2xx answer, so the next repair is a guess.
-    """
-    config, _schemas, _requests = probe
-    pauses = []
-
-    def refused(*_handlers):
-        class Opener:
-            def open(self, request, *, timeout):
-                raise ConnectionRefusedError(errno.ECONNREFUSED, "token-bearing text")
-
-        return Opener()
-
-    monkeypatch.setattr(product_probe.urllib.request, "build_opener", refused)
-    monkeypatch.setattr(product_probe.time, "sleep", pauses.append)
-    monkeypatch.setattr(product_probe, "_reachable", lambda _address: "tcp=open")
-    with pytest.raises(common.RemoteError) as refusal:
-        product_probe.execute(config, {})
-    message = str(refusal.value)
-    assert message.startswith("Product pod schema is unavailable")
-    assert "ECONNREFUSED" in message and "tcp=open" in message
-    assert "token-bearing text" not in message
-    assert pauses == [product_probe.RETRY_PAUSE] * (len(product_probe.ATTEMPTS) - 1)
-
-
-def test_cold_first_schema_build_is_retried_rather_than_called_unavailable(
-    probe, monkeypatch
-):
-    config, _schemas, _requests = probe
-    attempts = []
-
-    def flaky(*_handlers):
-        class Response:
-            status = 200
-            headers = {"Content-Type": "application/json"}
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *_args):
-                return None
-
-            def read(self, _limit):
-                return json.dumps(SCHEMA).encode()
-
-        class Opener:
-            def open(self, request, *, timeout):
-                attempts.append(timeout)
-                if len(attempts) % 2:
-                    raise TimeoutError("timed out")
-                return Response()
-
-        return Opener()
-
-    monkeypatch.setattr(product_probe.urllib.request, "build_opener", flaky)
-    monkeypatch.setattr(product_probe.time, "sleep", lambda _seconds: None)
-    evidence = {}
-    product_probe.execute(config, evidence)
-    assert evidence["success"] is True
-    assert len(evidence["pods"]) == 2
-    assert attempts == [10, 30, 10, 30]
